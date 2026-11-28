@@ -27,6 +27,8 @@ const HSR_NAME: &str = "history.hsr";
 
 // persist.py's NewerFormatError, given again after a reload of the add-on (its handlers catch the new class)
 static NEWER: Mutex<Option<PyObject>> = Mutex::new(None);
+// hindsight/core/registry.py: create names histories with its new_uid, looked up at the call (tests set it)
+static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
 static MODS: [GILOnceCell<Py<PyModule>>; 5] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
                                                GILOnceCell::new(), GILOnceCell::new()];
@@ -66,6 +68,12 @@ fn get<'py>(py: Python<'py>, d: &Bound<'py, PyAny>, key: &Bound<'py, PyString>, 
 #[pyfunction]
 fn registry_setup(newer: PyObject) {
     *NEWER.lock().unwrap_or_else(|e| e.into_inner()) = Some(newer);
+}
+
+/// registry_module(module): the module whose new_uid Registry.create calls (hindsight/core/registry.py).
+#[pyfunction]
+fn registry_module(module: PyObject) {
+    *MODULE.lock().unwrap_or_else(|e| e.into_inner()) = Some(module);
 }
 
 fn newer_error(py: Python<'_>, found: &Bound<'_, PyAny>) -> PyErr {
@@ -163,7 +171,12 @@ impl Registry {
         if !h.is_none() {
             return Ok(h);
         }
-        let h = py.get_type_bound::<History>().call1((new_uid(py)?, PyList::new_bound(py, [obj_uid])))?;
+        let module = MODULE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.clone_ref(py));
+        let uid = match module {
+            Some(m) => m.bind(py).getattr(intern!(py, "new_uid"))?.call0()?,
+            None => new_uid(py)?,
+        };
+        let h = py.get_type_bound::<History>().call1((uid, PyList::new_bound(py, [obj_uid])))?;
         g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, &h)?;
         g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
         Ok(h)
@@ -701,6 +714,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.getattr(name)?.setattr("__module__", "hindsight_native")?;
     }
     m.add_function(wrap_pyfunction!(registry_setup, m)?)?;
+    m.add_function(wrap_pyfunction!(registry_module, m)?)?;
     m.add_function(wrap_pyfunction!(new_uid, m)?)?;
     m.add_function(wrap_pyfunction!(registry_from_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(settings_from_doc_py, m)?)?;

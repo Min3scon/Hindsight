@@ -8,8 +8,11 @@ histories and the settings stay Python objects.
 """
 from __future__ import annotations
 
+import sys
+
 from . import history as _history  # noqa: F401  (the engine's History is set up before a Registry makes one)
 from .native import ENGINE as _N
 
 new_uid = _N.new_uid
 Registry = _N.Registry
+_N.registry_module(sys.modules[__name__])     # Registry.create calls this module's new_uid

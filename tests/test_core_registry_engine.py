@@ -339,6 +339,19 @@ def test_registry_calls():
     assert len({registry.new_uid() for _ in range(1000)}) == 1000
 
 
+def test_create_takes_new_uid_from_its_module():
+    """Registry.create names a new history with the module's new_uid, looked up when it is called, as the reference's
+    global was: tests make uids repeatable by setting registry.new_uid."""
+    for mod in (rregistry, registry):
+        real = mod.new_uid
+        mod.new_uid = lambda: "fixed0123456789a"
+        try:
+            h = mod.Registry().create("obj")
+        finally:
+            mod.new_uid = real
+        assert h.uid == "fixed0123456789a", (mod.__name__, h.uid)
+
+
 # ------------------------------------------------------------------------------ the history folder
 def test_history_folder():
     """sidecar_dir, sidecar_file and sidecar_missing of many paths and wrong types; set_aside's new names (a fixed
@@ -416,7 +429,7 @@ def test_format4_writer_writes_what_it_wrote():
 
 def main():
     for t in (test_facades_name_the_engine, test_corpus_formats_1_to_4, test_hypothesis_files, test_helpers_hostile,
-              test_registry_calls, test_history_folder, test_format4_writer_writes_what_it_wrote):
+              test_registry_calls, test_create_takes_new_uid_from_its_module, test_history_folder, test_format4_writer_writes_what_it_wrote):
         R.run(t)
     R.finish()
 
