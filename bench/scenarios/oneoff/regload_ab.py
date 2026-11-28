@@ -14,7 +14,8 @@ from hindsight.core.registry import Registry
 from hindsight.core.types import Entry
 L = struct.Struct("<Q")
 blobs = []
-with open("/tmp/hs_saveload_cache/steps_100000_6000_0001.bin", "rb") as fh:
+with open(os.path.join(os.environ.get("HS_BENCH_CACHE") or os.path.join(tempfile.gettempdir(), "hs_saveload_cache"),
+                       "steps_100000_6000_0001.bin"), "rb") as fh:
     while len(blobs) < STEPS:
         h = fh.read(8)
         if not h: break

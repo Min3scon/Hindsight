@@ -24,7 +24,6 @@ const REG_MAGIC: &[u8] = b"HSR1";
 const TRAILER: &[u8] = b"HSRT";
 const FORMAT_VERSION: u32 = 4;
 const HSR_NAME: &str = "history.hsr";
-const SHARED_META: [&str; 4] = ["label", "mode", "target", "kind"];
 
 // persist.py's NewerFormatError, given again after a reload of the add-on (its handlers catch the new class)
 static NEWER: Mutex<Option<PyObject>> = Mutex::new(None);
@@ -48,6 +47,9 @@ fn call<'py>(py: Python<'py>, k: usize, name: &Bound<'py, PyString>, args: impl 
 }
 
 fn int_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    if v.is_exact_instance_of::<PyLong>() {
+        return Ok(v.clone());           // int(x) of an int is x itself
+    }
     py.get_type_bound::<PyLong>().call1((v,))
 }
 
@@ -509,8 +511,8 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
     }
     if let Ok(m) = meta.downcast_exact::<PyDict>() {
         let sd = strings.downcast_exact::<PyDict>().ok();
-        for k in SHARED_META {          // equal strings become one object (json makes one per step)
-            let k = PyString::new_bound(py, k);
+        let keys = [intern!(py, "label"), intern!(py, "mode"), intern!(py, "target"), intern!(py, "kind")];
+        for k in keys {                 // equal strings become one object (json makes one per step)
             let v = match m.get_item(&k)? {
                 Some(v) if v.is_exact_instance_of::<PyString>() => v,
                 _ => continue,
@@ -531,7 +533,11 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
     // max_seq[0] = max(max_seq[0], int(meta.get("seq", 0))), its TypeError, ValueError and AttributeError ignored
     let seq = || -> PyResult<()> {
         let cur = max_seq.get_item(0)?;
-        let s = int_of(py, &meta.call_method1(intern!(py, "get"), (intern!(py, "seq"), 0))?)?;
+        let s = match meta.downcast_exact::<PyDict>() {       // meta.get("seq", 0); a dict's own get without a call
+            Ok(m) => m.get_item(intern!(py, "seq"))?.unwrap_or_else(|| 0i32.to_object(py).into_bound(py)),
+            Err(_) => meta.call_method1(intern!(py, "get"), (intern!(py, "seq"), 0))?,
+        };
+        let s = int_of(py, &s)?;
         max_seq.set_item(0, if s.gt(&cur)? { s } else { cur })
     };
     match seq() {
@@ -539,11 +545,8 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
             || e.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => {}
         r => r?,
     }
-    let kw = PyDict::new_bound(py);
-    kw.set_item(intern!(py, "blob"), blob)?;
-    kw.set_item(intern!(py, "meta"), meta)?;
-    kw.set_item(intern!(py, "crc"), crc)?;
-    py.get_type_bound::<Entry>().call((), Some(&kw))
+    // Entry(blob=blob, meta=meta, crc=crc), its arguments in their order (step, blob, meta, crc): no keyword dict
+    py.get_type_bound::<Entry>().call1((py.None(), blob, meta, crc))
 }
 
 /// put_history(reg, h, hd, slots, report): history `h` from its saved header and its steps (None where one is
