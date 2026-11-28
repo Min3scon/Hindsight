@@ -305,10 +305,10 @@ def test_registry_written_and_read_like_the_reference():
     reg = build_registry(blobs)
     # a raw (unpacked) step in a history is packed on save: use the reference writer for the same registry
     live = format4_writer.registry_to_bytes(reg)
-    ref = rformat4_writer.registry_to_bytes(reg)
+    ref = rpersist.registry_to_bytes(reg)
     assert live == ref, "registry bytes differ"
     for codec in ("auto", "zstd", "lz4", "zlib", "none"):
-        assert format4_writer.registry_to_bytes(reg, codec) == rformat4_writer.registry_to_bytes(reg, codec), codec
+        assert format4_writer.registry_to_bytes(reg, codec) == rpersist.registry_to_bytes(reg, codec), codec
     ok = same(live, "whole")
     assert ok[0] == "ok" and not ok[1]["report"]["damaged"], ok
     assert sum(len(h[5]) for h in ok[1]["h"]) == 10
