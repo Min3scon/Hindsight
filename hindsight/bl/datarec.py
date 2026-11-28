@@ -376,8 +376,10 @@ def _refresh_mesh_users(read=None) -> None:
             _MESH_OF[uid] = ptr
         owners[ptr] = uid
     owned = set(owners.values())
-    for u in [u for u in _MESH_OF if u not in owned]:
-        del _MESH_OF[u]         # D190: an object that owns a mesh again (D187) reads it again, by D44 or D189
+    # D190: a user whose mesh another object records has a stale state of it, so owning it again (D187) reads it
+    # (D44, D189). A deleted or untracked object keeps its entry: D189 and Changes While Off start from its state
+    for u in [u for u in _MESH_OF if u in in_use and u not in owned]:
+        del _MESH_OF[u]
     _MESH_OWNER.clear()
     _MESH_OWNER.update(owners)
     _MESH_USERS.clear()
