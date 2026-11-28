@@ -91,6 +91,17 @@ def moves_only(DR, changes):
 static FB: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
 static MARSHAL: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
 static METHOD_TYPE: GILOnceCell<PyObject> = GILOnceCell::new();
+static STRICT: GILOnceCell<PyObject> = GILOnceCell::new(); // this module's same_values (R070)
+
+/// A global of the datarec module: its dict first (what LOAD_GLOBAL reads), else an attribute lookup.
+fn global<'py>(dr: &Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
+    if let Ok(m) = dr.downcast::<PyModule>() {
+        if let Some(v) = m.dict().get_item(name)? {
+            return Ok(v);
+        }
+    }
+    dr.getattr(name)
+}
 
 fn fallback(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     Ok(FB
@@ -280,7 +291,12 @@ fn datarec_same_values(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, Py
 
 /// The `try:` of _same_values.
 fn same_values_body(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, new: &Bound<'_, PyAny>) -> PyResult<bool> {
-    if dr.getattr(intern!(py, "_STRICT_SAME"))?.call1((old, new))?.is_truthy()? {
+    let ss = global(dr, intern!(py, "_STRICT_SAME"))?;
+    let strict = match STRICT.get(py) {
+        Some(f) if ss.is(f) => crate::same::same_values(old, new)?, // the engine's own: no Python call
+        _ => ss.call1((old, new))?.is_truthy()?,
+    };
+    if strict {
         return Ok(true);
     }
     let ko = old.call_method0(intern!(py, "keys"))?;
@@ -315,7 +331,7 @@ fn same_values_body(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny
 #[pyfunction]
 fn datarec_fast_diff_ok(py: Python<'_>, dr: &Bound<'_, PyAny>) -> PyResult<bool> {
     guard(|| {
-        let ad = dr.getattr(intern!(py, "adapters"))?;
+        let ad = global(dr, intern!(py, "adapters"))?;
         let base = ad.getattr(intern!(py, "Adapter"))?.getattr(intern!(py, "changed"))?;
         for a in ad.getattr(intern!(py, "ADAPTERS"))?.call_method0(intern!(py, "values"))?.iter()? {
             let f = getattr_or(&a?.getattr(intern!(py, "changed"))?, intern!(py, "__func__"), py.None().into_bound(py))?;
@@ -357,18 +373,18 @@ fn datarec_diff(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, n
 }
 
 fn diff_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyDict>, new: &Bound<'_, PyDict>) -> PyResult<PyObject> {
-    let adapters = dr.getattr(intern!(py, "adapters"))?;
-    let missing = dr.getattr(intern!(py, "MISSING"))?;
+    let adapters = global(dr, intern!(py, "adapters"))?;
+    let missing = global(dr, intern!(py, "MISSING"))?;
     let out = PyDict::new_bound(py);
     let failed = PySet::empty_bound(py)?;
-    let exact = truth(dr.getattr(intern!(py, "_fast_diff_ok"))?.call0()?);
+    let exact = truth(global(dr, intern!(py, "_fast_diff_ok"))?.call0()?);
     let dumps = marshal_dumps(py)?;
     let keys = owned(py, unsafe {
         let a = owned(py, ffi::PySet_New(old.as_ptr()))?;
         let b = owned(py, ffi::PySet_New(new.as_ptr()))?;
         ffi::PyNumber_Or(a.as_ptr(), b.as_ptr())
     })?;
-    let adapter_ok = dr.getattr(intern!(py, "adapter_ok"))?;
+    let adapter_ok = global(dr, intern!(py, "adapter_ok"))?;
     let body = intern!(py, "body:");
     let mut base: Option<Option<Bound<'_, PyAny>>> = None; // adapters.Adapter.changed, read once when first needed
     for k in keys.iter()? {
@@ -428,7 +444,7 @@ fn diff_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyDict>, new
         let changed = match changed {
             Ok(c) => c,
             Err(e) if is_exc(py, &e) => {
-                dr.getattr(intern!(py, "_adapter_failed"))?.call1((&aid, e.into_value(py), "diff"))?;
+                global(dr, intern!(py, "_adapter_failed"))?.call1((&aid, e.into_value(py), "diff"))?;
                 failed.add(&aid)?;
                 continue;
             }
@@ -459,8 +475,8 @@ fn method_type(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
 #[pyfunction]
 fn datarec_data_diff(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, new: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
-        let out = dr.getattr(intern!(py, "_diff"))?.call1((old, new))?;
-        for k in dr.getattr(intern!(py, "_moves_only"))?.call1((&out,))?.iter()? {
+        let out = global(dr, intern!(py, "_diff"))?.call1((old, new))?;
+        for k in global(dr, intern!(py, "_moves_only"))?.call1((&out,))?.iter()? {
             out.del_item(k?)?;
         }
         Ok(out.unbind())
@@ -491,9 +507,9 @@ fn slice<'py>(v: &Bound<'py, PyAny>, start: Option<isize>, stop: Option<isize>) 
 }
 
 fn moves_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, ch: &Bound<'_, PyDict>) -> PyResult<PyObject> {
-    let adapters = dr.getattr(intern!(py, "adapters"))?;
-    let missing = dr.getattr(intern!(py, "MISSING"))?;
-    let mat_paths = dr.getattr(intern!(py, "_MAT_PATHS"))?;
+    let adapters = global(dr, intern!(py, "adapters"))?;
+    let missing = global(dr, intern!(py, "MISSING"))?;
+    let mat_paths = global(dr, intern!(py, "_MAT_PATHS"))?;
     let items: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>)> = ch
         .items()
         .iter()
@@ -563,6 +579,7 @@ fn moves_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, ch: &Bound<'_, PyDict>) -> 
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let _ = STRICT.set(m.py(), m.getattr("same_values")?.unbind()); // same::register ran first (lib.rs)
     m.add_function(wrap_pyfunction!(datarec_same_values, m)?)?;
     m.add_function(wrap_pyfunction!(datarec_fast_diff_ok, m)?)?;
     m.add_function(wrap_pyfunction!(datarec_diff, m)?)?;
