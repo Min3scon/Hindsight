@@ -6,7 +6,7 @@ hindsight/core/framing.py's numpy code before R085 (the product through numpy's 
 equals them to the last bits only."""
 import numpy as np
 
-from hindsight.core import framing as F
+from . import framing as F
 from .history import MeshState
 from .types import JOIN, POSITION_KEY
 
