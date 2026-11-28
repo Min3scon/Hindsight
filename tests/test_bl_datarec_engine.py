@@ -367,10 +367,11 @@ def test_hostile_input():
                 same(name, *p, w=w)
         for ch in hostile_changes():
             same("_moves_only", ch, w=w)
-        for args in ((), (1,), (1, 2, 3)):
-            same("_same_values", *args, w=w)
-            same("_diff", *args, w=w)
-            same("_moves_only", *args, w=w)
+    for args in ((), (1,), (1, 2, 3)):         # a wrong count of arguments: a TypeError on each side (its message
+        for name in MOVED:                      # names the function, which is the engine's, given one more)
+            with world():
+                r = [side(m, name)(args) for m in (ref, datarec)]
+            assert r[0][:2] == r[1][:2] and (r[0][1] == "TypeError") == (r[0][0] == "raised"), (name, args, r)
     for depth in (70, 900, 5000):        # past the engine's walk (64) and past marshal's (2000)
         for kk in (("t_own", "p1"), ("object", "p1")):
             if depth > 900 and kk[0] == "object":

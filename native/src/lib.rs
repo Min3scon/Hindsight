@@ -200,6 +200,7 @@ mod journal;
 mod history;
 mod store;
 mod packer;
+mod datarec;
 
 // ------------------------------------------------------------------------------------ diff
 fn sub_rows<const N: usize>(a: &[u8], b: &[u8], idx: &[u32], per: usize, o: &mut [u8]) {
@@ -1468,5 +1469,6 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     history::register(m)?;
     store::register(m)?;
     packer::register(m)?;
+    datarec::register(m)?;
     Ok(())
 }
