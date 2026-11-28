@@ -375,6 +375,9 @@ def _refresh_mesh_users(read=None) -> None:
                     read.add(uid)
             _MESH_OF[uid] = ptr
         owners[ptr] = uid
+    owned = set(owners.values())
+    for u in [u for u in _MESH_OF if u not in owned]:
+        del _MESH_OF[u]         # D190: an object that owns a mesh again (D187) reads it again, by D44 or D189
     _MESH_OWNER.clear()
     _MESH_OWNER.update(owners)
     _MESH_USERS.clear()
