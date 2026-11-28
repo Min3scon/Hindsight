@@ -236,6 +236,7 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | `idle_60s_50obj` | 12.94 ms | 13.08 ms | 1.01, 1.01 (1.02, 1.03) | 9% / 68% (4% / 4%) |
 | | `packer_bench.py` (1,000 steps of 100k, 20 s phases, a fresh packer per phase, 3 alternating rounds, each root with its own engine) | | | the same in all three rounds: fresh and sculpting nothing recompressed, idle 19 against 18, strong 1 against 0; the one more on the Python side is the bench's submitted entry that nothing holds, which only the Python worker's local variable kept alive; thread CPU 0.00 to 0.02 s on both, Windows' 15.6 ms resolution | |
 | | `oneoff/packer_level_ab.py` (1,000 steps of 100k, 60 of 1M, 3 alternating rounds) | 31.6 s, 4.0 to 4.2 s wall | 31.1 s, 3.9 to 4.3 s | every step recompressed to the same bytes (8,945,282 and 4,911,421); CPU per step not comparable (the Python side's thread_time inside recompress, the engine's the process's less the main thread's) | |
+| | held memory (`held_once_mem_f5.py`, 100k vertices, 6,000 steps, 3 rounds, bpy 5.3, each root alone with its own engine; f71be99 against 97e4590) | after open 605.2 and 604.8 MB, save peak 693.4 and 694.2 MB | after open 603.5 and 603.6 MB, save peak 697.1 and 697.1 MB (519.7 MB before open) | 1.00 | save peak 678 to 698 MB over the rounds |
 
 ## Count
 
