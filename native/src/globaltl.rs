@@ -10,7 +10,7 @@ use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyDict, PyList, PyModule, PyTuple};
+use pyo3::types::{PyDict, PyList, PyModule, PyString, PyTuple};
 
 struct Cache {
     range: PyObject,
@@ -75,8 +75,8 @@ fn len_<'py>(x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     Ok(x.len()?.to_object(x.py()).into_bound(x.py()))
 }
 
-/// `o.get(k)` (exact dicts read directly)
-fn get<'py>(o: &Bound<'py, PyAny>, k: &str) -> PyResult<Bound<'py, PyAny>> {
+/// `o.get(k)` (exact dicts read directly; k interned)
+fn get<'py>(o: &Bound<'py, PyAny>, k: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
     let py = o.py();
     if let Ok(d) = o.downcast_exact::<PyDict>() {
         return Ok(d.get_item(k)?.unwrap_or_else(|| py.None().into_bound(py)));
@@ -192,8 +192,8 @@ fn visible_histories<'py>(reg: &Bound<'py, PyAny>, visible: Option<&Bound<'py, P
 fn group_key<'py>(e: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let py = e.py();
     let meta = intern!(py, "meta");
-    let extra = if is_dict(&e.getattr(meta)?) { get(&e.getattr(meta)?, "extra")? } else { py.None().into_bound(py) };
-    let op = if is_dict(&extra) { get(&extra, "op")? } else { py.None().into_bound(py) };
+    let extra = if is_dict(&e.getattr(meta)?) { get(&e.getattr(meta)?, intern!(py, "extra"))? } else { py.None().into_bound(py) };
+    let op = if is_dict(&extra) { get(&extra, intern!(py, "op"))? } else { py.None().into_bound(py) };
     if !op.is_none() {
         int_(&op)
     } else {
@@ -211,8 +211,8 @@ fn groups_of<'py>(reg: &Bound<'py, PyAny>, vis: Option<&Bound<'py, PyAny>>) -> P
             let m = e.getattr(intern!(py, "meta"))?;
             let (seq, op) = if is_dict(&m) {
                 let seq = m.get_item(intern!(py, "seq"))?;
-                let extra = get(&m, "extra")?;
-                (seq, if is_dict(&extra) { get(&extra, "op")? } else { py.None().into_bound(py) })
+                let extra = get(&m, intern!(py, "extra"))?;
+                (seq, if is_dict(&extra) { get(&extra, intern!(py, "op"))? } else { py.None().into_bound(py) })
             } else {
                 (e.getattr(intern!(py, "seq"))?, py.None().into_bound(py))
             };
@@ -263,7 +263,14 @@ fn position_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict
         let gi = int(py, gi as i64);
         for t in g?.iter()? {
             let [_seq, hid, i] = unpack3(&t?)?;
-            let d = by.as_any().call_method1(intern!(py, "setdefault"), (hid, PyDict::new_bound(py)))?;
+            let d = match by.get_item(&hid)? {          // by.setdefault(hid, {}): by is this function's own dict
+                Some(d) => d,
+                None => {
+                    let d = PyDict::new_bound(py).into_any();
+                    by.set_item(&hid, &d)?;
+                    d
+                }
+            };
             d.set_item(i, &gi)?;
         }
     }
@@ -341,18 +348,25 @@ fn plan_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
         let gi = int(py, gi as i64);
         for t in grp?.iter()? {
             let [_seq, hid, i] = unpack3(&t?)?;
-            let l = by.as_any().call_method1(intern!(py, "setdefault"), (hid, PyList::empty_bound(py)))?;
-            l.call_method1(intern!(py, "append"), (PyTuple::new_bound(py, [&gi, &i]),))?;
+            let l = match by.get_item(&hid)? {          // by.setdefault(hid, []).append: its own dict and lists
+                Some(l) => l.downcast_into::<PyList>()?,
+                None => {
+                    let l = PyList::empty_bound(py);
+                    by.set_item(&hid, &l)?;
+                    l
+                }
+            };
+            l.append(PyTuple::new_bound(py, [&gi, &i]))?;
         }
     }
     let one = int(py, 1);
     let out = PyDict::new_bound(py);
     for (hid, items) in by.iter() {
-        items.call_method0(intern!(py, "sort"))?;
+        let items = items.downcast_into::<PyList>()?;
+        items.sort()?;
         let (gis, pref) = (PyList::empty_bound(py), PyList::empty_bound(py));
         let mut m = int(py, 0);
-        for it in items.iter()? {
-            let it = it?;
+        for it in items.iter() {
             let (gi, i) = (it.get_item(0)?, it.get_item(1)?);
             if add(&i, &one)?.gt(&m)? {
                 m = add(&i, &one)?;
@@ -420,15 +434,15 @@ fn stroke(e: &Bound<'_, PyAny>) -> PyResult<bool> {
     let meta = intern!(py, "meta");
     let m = if is_dict(&e.getattr(meta)?) { e.getattr(meta)? } else { PyDict::new_bound(py).into_any() };
     let kind = if let Ok(d) = m.downcast_exact::<PyDict>() {
-        d.get_item("kind")?.unwrap_or_else(|| "DELTA".to_object(py).into_bound(py))
+        d.get_item(intern!(py, "kind"))?.unwrap_or_else(|| intern!(py, "DELTA").clone().into_any())
     } else {
-        m.call_method1(intern!(py, "get"), ("kind", "DELTA"))?
+        m.call_method1(intern!(py, "get"), (intern!(py, "kind"), intern!(py, "DELTA")))?
     };
-    if kind.ne("DELTA")? || !pys(py)?.strokes.bind(py).contains(get(&m, "mode")?)? {
+    if kind.ne(intern!(py, "DELTA"))? || !pys(py)?.strokes.bind(py).contains(get(&m, intern!(py, "mode"))?)? {
         return Ok(false);
     }
-    let extra = get(&m, "extra")?;
-    Ok(!(is_dict(&extra) && (extra.contains("op")? || extra.contains("_snapshots")?)))
+    let extra = get(&m, intern!(py, "extra"))?;
+    Ok(!(is_dict(&extra) && (extra.contains(intern!(py, "op"))? || extra.contains(intern!(py, "_snapshots"))?)))
 }
 
 #[pyfunction]
@@ -542,7 +556,16 @@ fn hist_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     let members = owned(py, unsafe { ffi::PySequence_Tuple(h.getattr(intern!(py, "members"))?.as_ptr()) })?;
     let n = len_(&h.getattr(entries)?)?;
     let end = |at: i64| -> PyResult<Bound<'py, PyAny>> {
-        Ok(if h.getattr(entries)?.is_truthy()? { h.getattr(entries)?.get_item(at)?.getattr(seq)? } else { int(py, 0) })
+        Ok(if h.getattr(entries)?.is_truthy()? {
+            let l = h.getattr(entries)?;
+            match l.downcast_exact::<PyList>() {
+                Ok(x) => x.get_item(if at < 0 { x.len() - 1 } else { 0 })?, // not empty: checked above
+                Err(_) => l.get_item(at)?,
+            }
+            .getattr(seq)?
+        } else {
+            int(py, 0)
+        })
     };
     let (first, last) = (end(0)?, end(-1)?);
     Ok(PyTuple::new_bound(py, [members, n, first, last]))
@@ -551,8 +574,8 @@ fn hist_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
 fn extend<'py>(state: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>, vis: &Bound<'py, PyAny>,
                sigs: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyList>>> {
     let py = reg.py();
-    let old = get(state, "sigs")?;
-    if old.is_none() || get(state, "vis")?.ne(vis)? || get(state, "reg")?.ne(id_(reg))? || set_(&old)?.ne(set_(sigs)?)? {
+    let old = get(state, intern!(py, "sigs"))?;
+    if old.is_none() || get(state, intern!(py, "vis"))?.ne(vis)? || get(state, intern!(py, "reg"))?.ne(id_(reg))? || set_(&old)?.ne(set_(sigs)?)? {
         return Ok(None);
     }
     let grown = PyList::empty_bound(py);
@@ -573,7 +596,7 @@ fn extend<'py>(state: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>, vis: &Bound<'
         return Ok(None);
     }
     let h = reg.getattr(intern!(py, "histories"))?.get_item(&u)?;
-    let groups = owned(py, unsafe { ffi::PySequence_List(state.get_item("groups")?.as_ptr()) })?.downcast_into::<PyList>()?;
+    let groups = owned(py, unsafe { ffi::PySequence_List(state.get_item(intern!(py, "groups"))?.as_ptr()) })?.downcast_into::<PyList>()?;
     if !vis.is_none() && hidden(&h.getattr(intern!(py, "members"))?, vis)? {
         return Ok(Some(groups));                          // not on the visible timeline
     }
@@ -624,8 +647,8 @@ fn kept_groups<'py>(state: &Bound<'py, PyAny>, ver: &Bound<'py, PyAny>, reg: &Bo
     let items = sigs.items();
     items.sort()?;
     let key = PyTuple::new_bound(py, [id_(reg), next, vis.clone(), items.to_tuple().into_any()]);
-    if get(state, "key")?.eq(&key)? {
-        return state.get_item("groups");
+    if get(state, intern!(py, "key"))?.eq(&key)? {
+        return state.get_item(intern!(py, "groups"));
     }
     let groups = match extend(state, reg, &vis, sigs.as_any())? {
         Some(g) => g,
