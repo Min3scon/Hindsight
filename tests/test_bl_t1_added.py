@@ -251,6 +251,47 @@ def test_undo_over_the_deleted_owner_of_a_shared_mesh():
         L.check_undo_matching(r)
 
 
+
+def test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again():
+    """Blender's undo brings back the deleted owner of a shared mesh, which owns it again (D187); a new
+    edit through it, then its delete again: the duplicate takes the mesh over as the owner recorded it
+    (D189), not as the duplicate last read it. So an Object Mode change to the mesh after that is a step
+    of its own: going back one global position leaves the mesh as it was after the delete, with the
+    edit made through the owner after the undo (it used to lose that edit: the duplicate kept the mesh
+    state it read before the undo)."""
+    r = L.Run([T.duplicate("A", linked=True),
+               T.edit("A", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("A"),
+               T.delete(["A"]),
+               T.edit("A.001", "scale", lambda: bpy.ops.transform.resize(value=(1.5, 1.5, 1.5))),
+               T.leave_edit("A.001")])
+    T.select()
+    for _ in range(2):                                  # Ctrl+Z over the scale, then over the delete
+        reg, vis = runtime.reg(), runtime._visible_uids()
+        L._emulate_blender_undo(globaltl.global_groups(reg, vis)[globaltl.global_position(reg, vis) - 1], "undo")
+    assert "A" in bpy.data.objects and not datarec.mesh_owned_elsewhere(bpy.data.objects["A"])
+    for op in (T.edit("A", "grab", lambda: bpy.ops.transform.translate(value=(0.3, 0, 0))), T.leave_edit("A"),
+               T.delete(["A"])):
+        r.add(op)
+    a1 = bpy.data.objects["A.001"]
+    want = [O.read_mesh(a1, O.mesh_state)]
+
+    def move_a_vertex():
+        a1.data.vertices[0].co.x += 0.25
+        a1.data.update()
+        return {"FINISHED"}
+    r.add(T.Op("a script moves a vertex of A.001", move_a_vertex, ["A.001"]))
+    want.append(O.read_mesh(a1, O.mesh_state))
+    sp = C.scene.hindsight
+    sp.use_global = True
+    try:
+        end = globaltl.global_position(runtime.reg(), runtime._visible_uids())
+        for k, i in ((1, 0), (0, 1)):
+            runtime.global_goto(C, end - k)
+            got = O.read_mesh(a1, O.mesh_state)
+            assert got == want[i], f"global position {end - k} of {end}: {O.diff(want[i], got)[:4]}"
+    finally:
+        sp.use_global = False
+
 def test_the_owner_of_a_shared_mesh_after_a_reload():
     """D45: after a reload the object whose history holds the shared mesh's steps records it (not the
     first by name): an edit through the other one isn't undone by scrubbing the first one's history."""
@@ -634,6 +675,7 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_the_owner_of_a_shared_mesh_deleted,
            test_the_owner_of_a_shared_mesh_deleted_by_the_operation_that_ends_a_visit,
            test_undo_over_the_deleted_owner_of_a_shared_mesh,
+           test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
            test_references_to_linked_objects, test_deleted_objects_come_back_complete,
