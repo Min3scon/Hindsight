@@ -19,6 +19,7 @@ Here:
 Run: blender -b --factory-startup --python tests/test_bl_older_builds.py (or tests/run_tests.py).
 """
 import importlib.util
+import json
 import shutil
 import tempfile
 
@@ -39,18 +40,14 @@ _expect = []
 
 
 def expect():
-    """{"v2": the pristine file's S and O at every position, "cases": ...}, rebuilt once from the file and the fixture
-    script's steps (not read from a stored file)."""
+    """{"v2": the pristine file's S and O at every position, as recorded.json holds them (recorded while the file was
+    made, not played back by this build), "cases": the older builds' edits added from the fixture script's K}."""
     if not _expect:
+        with open(os.path.join(FIX, "recorded.json"), encoding="utf-8") as fh:
+            v2 = json.load(fh)
+        assert v2["O"] == [[x, 0.0, 0.0] for x in MAKER.o_locations()[:-1]], v2["O"]
         open_file(V2_BLEND)
-        ob = bpy.data.objects["S"]
-        h = runtime.history_of(ob)
-        v2_s = []
-        for p in range(len(h.entries) + 1):
-            runtime._goto_history(h, p, True)
-            v2_s.append(positions(ob))
-        o = [[x, 0.0, 0.0] for x in MAKER.o_locations()]
-        _expect.append({"v2": {"S": v2_s, "O": o[:-1]}, "cases": MAKER.expected(v2_s)})
+        _expect.append({"v2": v2, "cases": MAKER.expected(v2["S"])})
     return _expect[0]
 
 

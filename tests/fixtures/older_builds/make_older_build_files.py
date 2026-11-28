@@ -15,8 +15,10 @@ or on PYTHONPATH); the older builds get their own (none for beta 2). Each run is
   recorded: Record everything is off), and saves over the file. That save leaves this build's file as scene.blend1
   (Save Versions); it is not kept, since it is v2/scene.blend byte for byte, and the test puts it back.
 
-The test does not read what the builds recorded: it plays back v2/scene.blend and expected() adds the older builds' edits from K. What the
-older build said on opening (no history, one "newer Hindsight" error, no traceback) is asserted here, when it is made.
+recorded.json holds S and O at every position as this build recorded them while it made v2/scene.blend (positions as
+float32 bytes in base64, locations as floats): the test's oracle for playing that file back. expected() adds the older
+builds' edits from K. What the older build said on opening (no history, one "newer Hindsight" error, no traceback) is
+asserted here, when it is made.
 """
 import io
 import json
@@ -193,7 +195,8 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(os.path.join(work, "v2"))
     v2_blend = os.path.join(work, "v2", "scene.blend")
-    run(blender, V2, ROOT, v2_blend)
+    recorded = run(blender, V2, ROOT, v2_blend)
+    assert not recorded.pop("traceback"), recorded
     cases = []
     old_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}     # each older build has its own engine
     for name in BUILDS:
@@ -213,6 +216,8 @@ def main():
     for d in ["v2"] + cases:
         shutil.rmtree(os.path.join(HERE, d), ignore_errors=True)
         shutil.copytree(os.path.join(work, d), os.path.join(HERE, d))
+    with open(os.path.join(HERE, "recorded.json"), "w", encoding="utf-8") as fh:
+        json.dump(recorded, fh, indent=0)
 
 
 if __name__ == "__main__":
