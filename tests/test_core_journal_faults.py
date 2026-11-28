@@ -28,6 +28,7 @@ import time
 import numpy as np
 
 from hindsight.core import persist
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.journal import Journal
 from hindsight.core.registry import Registry
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
@@ -304,7 +305,7 @@ class Session:
     def save(self, journal_reset=True):
         self.save_no += 1
         self.reg.save_id = f"{self.sid}-save{self.save_no}"
-        self.file = (persist.registry_to_bytes(self.reg), dict(self.mesh))
+        self.file = (format4_writer.registry_to_bytes(self.reg), dict(self.mesh))
         if journal_reset:
             self.journal.truncate(0)
             self.journal.append("SAVE", {"blend": "/x.blend", "save_id": self.reg.save_id, "s": self.sid})

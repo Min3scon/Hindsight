@@ -12,6 +12,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime
 from hindsight.core import persist
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 
 C = bpy.context
 
@@ -141,7 +142,7 @@ def test_file_is_smaller():
     H.save_format4(p)
     text = bpy.data.texts[persistence.TEXT_NAME]
     n = len(text[persistence.DATA_BIN_PROP])
-    assert n == len(persist.registry_to_bytes(runtime.reg())), n      # the registry's bytes, not their base64
+    assert n == len(format4_writer.registry_to_bytes(runtime.reg())), n      # the registry's bytes, not their base64
 
 
 if __name__ == "__main__":

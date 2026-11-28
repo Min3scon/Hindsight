@@ -13,7 +13,8 @@ import numpy as np
 
 from hindsight.core import codec, delta, step as stepmod
 from hindsight.core.history import History, MeshState
-from hindsight.core.persist import registry_from_bytes, registry_to_bytes
+from hindsight.core.persist import registry_from_bytes
+from tests.reference.format4_writer import registry_to_bytes
 from hindsight.core.registry import Registry
 from hindsight.core.types import CORNER_EDGE_KEY, CORNER_VERT_KEY, DATA, DELTA, EDGE_VERTS_KEY, FACE_OFFSETS_KEY, POSITION_KEY, TOPO, DataChange, Entry, Snapshot, Step
 

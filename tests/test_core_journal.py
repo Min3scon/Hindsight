@@ -488,7 +488,8 @@ def test_atomic_write():
 
 
 def test_registry_roundtrip():
-    from hindsight.core.persist import registry_to_bytes, registry_from_bytes
+    from hindsight.core.persist import registry_from_bytes
+    from tests.reference.format4_writer import registry_to_bytes
     reg, originals = _build_registry()
     b = registry_to_bytes(reg)
     assert isinstance(b, bytes) and b[:4] == b"HSR1"
@@ -616,8 +617,8 @@ def test_sidecar_streamed_both_ways():
     and loading must not hold the whole file next to the steps (it used to: 2 times the history)."""
     import tracemalloc
     from hindsight.core.history import History
-    from hindsight.core.persist import (HSR_NAME, load_sidecar, registry_from_bytes, registry_to_bytes,
-                                        sidecar_dir)
+    from hindsight.core.persist import HSR_NAME, load_sidecar, registry_from_bytes, sidecar_dir
+    from tests.reference.format4_writer import registry_to_bytes
     d = _tmp()
     try:
         blend = os.path.join(d, "s.blend")
@@ -1002,7 +1003,8 @@ def test_replay_file_changed_without_hindsight():
 
 
 def test_embed_base64():
-    from hindsight.core.persist import registry_to_bytes, registry_from_bytes
+    from hindsight.core.persist import registry_from_bytes
+    from tests.reference.format4_writer import registry_to_bytes
     reg, originals = _build_registry()
     s = base64.b64encode(registry_to_bytes(reg)).decode("ascii")
     assert isinstance(s, str)
