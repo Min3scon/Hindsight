@@ -192,6 +192,7 @@ mod hash;
 mod same;
 mod morph;
 mod framing;
+mod movie;
 mod format5;
 mod stepjson;
 mod types;
@@ -1460,6 +1461,7 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     same::register(m)?;
     morph::register(m)?;
     framing::register(m)?;
+    movie::register(m)?;
     format5::register(m)?;
     stepjson::register(m)?;
     types::register(m)?;

@@ -33,6 +33,7 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix, Vector
 
 from ..core import framing
+from ..core.native import ENGINE as _N
 from ..core.types import POSITION_KEY
 from . import guard, log, meshio, rigmark, runtime
 
@@ -633,12 +634,8 @@ def _bone_scale(m) -> float:
         return None
     if any(pb.bone.use_deform and pb.bone.bbone_segments > 1 for pb in arm.pose.bones):
         return None                         # B-Bones bend: each segment moves on its own
-    s = 1.0
-    for pb in arm.pose.bones:
-        if pb.bone.use_deform:
-            d = _np_matrix(pb.matrix) @ np.linalg.pinv(_np_matrix(pb.bone.matrix_local))
-            s = max(s, float(np.linalg.norm(d[:3, :3], 2)))
-    return s * _similarity_error(arm, m.id_data)
+    pairs = [(_np_matrix(pb.matrix), _np_matrix(pb.bone.matrix_local)) for pb in arm.pose.bones if pb.bone.use_deform]
+    return _N.camrig_bone_scale(pairs) * _similarity_error(arm, m.id_data)     # #138: the matrix math is the engine's
 
 
 def _similarity_error(arm, ob) -> float:
