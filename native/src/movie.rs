@@ -14,6 +14,7 @@ use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyDict, PyFloat, PyList, PyLong, PySlice, PyString, PyTuple};
 
 use crate::history::MeshState;
+use crate::types::unpack2;
 
 const POSITION_KEY: &str = "position|POINT|FLOAT_VECTOR";
 const JOIN: &str = "JOIN";
@@ -128,13 +129,9 @@ fn unpack<'py>(it: &Bound<'py, PyAny>, n: usize, conv: &dyn Fn(Bound<'py, PyAny>
     }
     Ok(out)
 }
-fn same<'py>(x: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(x)
-}
+/// `a, b = x`, Python's own unpacking for its errors ("cannot unpack non-iterable ...").
 fn pair<'py>(x: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-    let mut v = unpack(x, 2, &same)?;
-    let b = v.pop().unwrap();
-    Ok((v.pop().unwrap(), b))
+    unpack2(x.py(), x)
 }
 /// `with np.errstate(**kw): f()`
 fn errstate<'py, T>(py: Python<'py>, keys: &[&str], f: impl FnOnce() -> PyResult<T>) -> PyResult<T> {
@@ -186,10 +183,11 @@ fn lens_tangents<'py>(py: Python<'py>, lens_mm: &Bound<'py, PyAny>, sensor_width
     let lens = pf(py, pmax(fl(lens_mm)?, 1e-6));
     let fx = pf(py, pmax(fl(res_x)?, 1.0)).mul(pmax(fl(aspect_x.bind(py))?, 1e-6))?;
     let fy = pf(py, pmax(fl(res_y)?, 1.0)).mul(pmax(fl(aspect_y.bind(py))?, 1e-6))?;
-    let fit: String = py.get_type_bound::<PyString>().call1((sensor_fit,))?.call_method0(intern!(py, "upper"))?.extract()?;
-    let (horizontal, sensor) = if fit == "VERTICAL" {
+    // compared as a Python str: a lone surrogate has no Rust String
+    let fit = py.get_type_bound::<PyString>().call1((sensor_fit,))?.call_method0(intern!(py, "upper"))?;
+    let (horizontal, sensor) = if fit.eq("VERTICAL")? {
         (false, fl(sensor_height)?)
-    } else if fit == "HORIZONTAL" {
+    } else if fit.eq("HORIZONTAL")? {
         (true, fl(sensor_width)?)
     } else {
         (fx.ge(&fy)?, fl(sensor_width)?)
@@ -793,7 +791,7 @@ fn extents_radii<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, radii: &Bound
     for a in range(py, (0, p.len()?, chunk.bind(py)))?.iter()? {
         let a = a?;
         let end = a.add(chunk.bind(py))?;
-        let sl = PySlice::new_bound(py, a.extract()?, end.extract()?, 1);
+        let sl = py.get_type_bound::<PySlice>().call1((&a, &end))?; // Python ints: a chunk may pass 64 bits
         let (mut c, mut rr) = errstate(py, &["invalid", "over"], || {
             let c = matmul(&p.get_item(&sl)?.call_method1(intern!(py, "astype"), (f64t(py)?,))?, &b)?;
             let rr = np(py, "maximum")?.call1((r.get_item(&sl)?.call_method1(intern!(py, "astype"), (f64t(py)?,))?, 0.0))?;

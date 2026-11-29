@@ -225,6 +225,23 @@ def test_hostile_history_input():
     print("  test_hostile_history_input")
 
 
+def test_hostile_arguments():
+    """What hypothesis never draws: pairs that are not pairs, a fit string with a lone surrogate, a chunk past
+    64 bits."""
+    rng = np.random.default_rng(5)
+    p, r = rng.normal(size=(5, 3)), rng.uniform(0, 1, 5)
+    eye4 = np.eye(4)
+    for g in (1, None, 2.5, (eye4,), (eye4, eye4, eye4), "ab", [eye4]):
+        same("reach", p, p, [g])
+        equiv.check(ref_bone.bone_scale, ENGINE.camrig_bone_scale, [g])
+    for fit in ("\ud800", "vertical\udfff", "HORIZONTAL", b"VERTICAL"):
+        same("lens_tangents", 50, 36, 24, fit, 1920, 1080)
+    m = ref.view_basis(0.3, 0.2)
+    for chunk in (2**63, 2**64, 2**63 - 1, 3, -(2**63)):
+        same("extents_radii", p, r, m, 0.4, 0.3, chunk=chunk)
+    print("  test_hostile_arguments")
+
+
 def test_bone_scale():
     m4 = hs.one_of(arr(16, (4, 4)), arr(16, (4, 4)), arr(9, (3, 3)), hs.just(np.eye(4)), odd)
 
@@ -240,6 +257,6 @@ def test_bone_scale():
 
 
 for t in (test_facade_holds_no_algorithm, test_scalar_functions, test_extents_and_merges, test_envelope_and_reach,
-          test_history_walks, test_cached_target, test_hostile_history_input, test_bone_scale):
+          test_history_walks, test_cached_target, test_hostile_history_input, test_hostile_arguments, test_bone_scale):
     H.run(t)
 H.finish()
