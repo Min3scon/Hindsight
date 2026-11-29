@@ -352,6 +352,16 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     e = bpy.data.objects["E"]
     h = runtime.reg().history_for(idmap.uid_of(e))
     s = next(i for i, x in enumerate(h.entries) if (x.meta.get("extra") or {}).get("mesh") == "switched")
+    sw = h.entries[s].load()            # D197: a DATA step with no records, so older builds cross it as nothing
+    assert sw.kind == "DATA" and not sw.records and set(sw.extra["_snapshots"]) == {"before", "after"}, sw.kind
+    n0, latest = len(h.entries), L._own(O.object_state(e, derived=False))
+    runtime._goto_history(h, s, True)
+    datarec.refresh_mesh_users()
+    bpy.data.objects["A"].location.x += 1.0     # D196: an operation on another object leaves E's future as it was
+    L.tick_like("move A")
+    assert len(h.entries) == n0, [x.meta.get("extra") for x in h.entries[s:]]
+    runtime._goto_history(h, n0, True)
+    assert L._own(O.object_state(e, derived=False)) == latest, "E's latest state"
     runtime._goto_history(h, s, True)
     then = L._own(O.object_state(e, derived=False))
     move_a_vertex()
@@ -386,6 +396,52 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     for pos, want in ((0, L._own(r.states[0]["E"], r.renames)), (n + 1, last)):
         runtime._goto_history(h, pos, True)
         assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
+
+
+def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
+    """D195: E gets a mesh of its own, a linked duplicate named D (first by name) shares it, a script moves a vertex
+    (E's step), E's history back before that step, save, reload: E records the mesh (its steps are ahead of its
+    cursor, D45), so a later edit goes into E's history and scrubbing E keeps it."""
+    import tempfile
+
+    def own_mesh():
+        e = bpy.data.objects["E"]
+        e.data = e.data.copy()
+        return {"FINISHED"}
+
+    def rename_dup():
+        bpy.data.objects["E.001"].name = "D"
+        return {"FINISHED"}
+
+    def move_a_vertex():
+        me = bpy.data.objects["E"].data
+        me.vertices[0].co.x += 0.25
+        me.update()
+        return {"FINISHED"}
+    L.Run([T.Op("E.data = a copy", own_mesh, ["E"]), T.duplicate("E", linked=True),
+           T.Op("rename E.001 to D", rename_dup, ["E.001"]),
+           T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
+    h = runtime.history_of(bpy.data.objects["E"])
+    last = max(i for i, x in enumerate(h.entries) if x.meta.get("kind") != "DATA")
+    runtime._goto_history(h, last, True)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_d45_"), "d45.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    datarec.refresh_mesh_users()
+    from tests import oracle as O
+    e, d = bpy.data.objects["E"], bpy.data.objects["D"]
+    assert datarec.mesh_owner_name(e) == "E", "after a reload"
+    nd = len(runtime.history_of(d).entries)
+    e.data.vertices[1].co.x += 0.5
+    e.data.update()
+    L.tick_like("a script moves vertex 1 of the shared mesh")
+    h = runtime.history_of(e)
+    assert (len(h.entries), len(runtime.history_of(d).entries)) == (last + 1, nd), "the edit is E's step"
+    end = O.read_mesh(e, O.mesh_state)
+    runtime._goto_history(h, 0, True)
+    runtime._goto_history(h, len(h.entries), True)
+    assert O.read_mesh(e, O.mesh_state) == end, "scrubbing E's history undid the later edit"
 
 
 def test_the_owner_of_a_shared_mesh_after_a_reload():
@@ -773,7 +829,9 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_undo_over_the_deleted_owner_of_a_shared_mesh,
            test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again,
            test_linking_an_edited_objects_data_onto_a_shared_mesh,
-           test_an_object_takes_over_a_shared_mesh_after_linking_its_data, test_the_owner_of_a_shared_mesh_after_a_reload,
+           test_an_object_takes_over_a_shared_mesh_after_linking_its_data,
+           test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
+           test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
            test_references_to_linked_objects, test_deleted_objects_come_back_complete,
            test_deleted_object_comes_back_as_last_seen,
