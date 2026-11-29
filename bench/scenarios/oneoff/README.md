@@ -9,6 +9,10 @@ with the median save and open times, the .blend size and the memory peak while s
 `AB {...}` line with the open time, how much the process grew over the open, the history's size and how many
 of its steps are decoded.
 
+`replay_core_ab.py CODE_ROOT [N]` (24.8, #136): `persist.replay` alone, no Blender: N (3,000) journaled steps of
+one history onto an empty registry, and a join's RESET with the N steps written again onto a registry holding
+them; prints one `AB {...}` line with the best and median ms of 15 runs.
+
 `rawsave_ab.py CODE_ROOT VERTICES` (R066): what a save spends building the history it writes
 (`registry_parts`, tests/reference/format4_writer.py since 24.6) with the newest 64 steps of a mesh still unpacked; prints one `AB {...}` line.
 

@@ -274,6 +274,10 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | `oneoff/embed_ab.py` (a private copy without its /proc memory lines, which Windows lacks: save and open times only, no tracemalloc; both roots on this branch's engine; 4 to 6 alternating rounds, three times, the third in ABBA order) | save 595.6 ms, open 974.0 ms (best, first run) | 572.7 ms, 885.7 ms | save 0.96, 1.38 (0.93, 0.96; 1.06, 1.04); open 0.91, 1.26 (0.89, 1.00; 1.12, 1.02) | save 25% / 46% (44% / 30%; 58% / 62%), open 33% / 83% (10% / 51%; 29% / 25%) |
 | | core only (`registry_from_format5` of the corpus's big_format5, then `registry_to_format5` twice; no tracemalloc; medians of 5, 2 alternating rounds) | open 222.9 to 301.6 ms, save 11.3 to 12.9 ms, the save after 14.2 to 46.7 ms | 126.2 to 181.1 ms, 4.1 to 5.7 ms, 3.8 to 5.1 ms | open 0.42 to 0.81, save 0.32 to 0.50 | |
 | | `held_once_mem_f5.py` (5 rounds, working set, medians) | after open 268.4 MB, save peak 340.9 MB | 268.4 MB, 343.0 MB | 1.00, 1.01 | save peak A 330.5 to 342.2, B 320.8 to 344.2 |
+| 24.8 (#136): the journal replay in the engine (df5e117 against 6c92d6c, each root its own 0.22.0 build, the same but for replay.rs; an alternating runner, not `bench/ab.py`, which has no group for the one-offs: 5 rounds A B, run twice; `bench/results/ab_df5e117_vs_136.txt`; the full suites ran alongside) | `oneoff/replay_ab.py` (a private copy without its /proc lines; 3,000 strokes at 100k, open with Crash Recovery Interrupted) | 660.9 ms | 609.1 ms | 0.92, 0.99 (0.96, 1.04) | 8% / 21% (19% / 40%) |
+| | `oneoff/open_journal_ab.py` (the same, 3,000 strokes) | 597.9 ms | 585.3 ms | 0.98, 1.00 (1.02, 0.98) | 40% / 41% (21% / 35%) |
+| | core only (`oneoff/replay_core_ab.py`, no Blender): 3,000 journaled steps onto an empty registry | 62.5 ms | 51.2 ms | 0.82, 0.96 (0.92, 0.89) | 22% / 65% (32% / 24%) |
+| | core only: a join's RESET and its 3,000 steps written again (settle) | 73.9 ms | 65.7 ms | 0.89, 0.85 (0.88, 0.88) | 40% / 24% (19% / 27%) |
 
 ## Count
 

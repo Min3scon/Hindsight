@@ -204,6 +204,7 @@ mod globaltl;
 mod datarec;
 mod registry;
 mod persist5;
+mod replay;
 
 // ------------------------------------------------------------------------------------ diff
 fn sub_rows<const N: usize>(a: &[u8], b: &[u8], idx: &[u32], per: usize, o: &mut [u8]) {
@@ -1476,5 +1477,6 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     datarec::register(m)?;
     registry::register(m)?;
     persist5::register(m)?;
+    replay::register(m)?;
     Ok(())
 }

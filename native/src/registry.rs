@@ -1,7 +1,7 @@
 //! The registry and the reading of formats 1 to 4 (#134, 24.6): `Registry` (the histories by uid, which history each
 //! object uses, the step counter and the file's settings) and `new_uid`; `registry_from_bytes` (a history blob or a
 //! history file read in slices, `FileBytes`), with `settings_from_doc`, `registry_entry`, `put_history` and
-//! `clamp_hist` (format 5 and the journal replay, still Python, call them too); the history folder: `sidecar_dir`,
+//! `clamp_hist` (format 5, persist5.rs, and the journal replay, replay.rs, call them too); the history folder: `sidecar_dir`,
 //! `sidecar_file`, `load_sidecar`, `set_aside`, `sidecar_missing`. The Python they replace is
 //! tests/reference/registry.py and tests/reference/format4_reader.py. The settings, metas and histories stay Python
 //! objects; every function does what the Python did, in the same order, through the same Python operations, so results
@@ -49,7 +49,7 @@ fn call<'py>(py: Python<'py>, k: usize, name: &Bound<'py, PyString>, args: impl 
     module(py, k)?.getattr(name)?.call1(args)
 }
 
-fn int_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn int_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     if v.is_exact_instance_of::<PyLong>() {
         return Ok(v.clone());           // int(x) of an int is x itself
     }
@@ -674,7 +674,7 @@ fn put_history(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd:
 
 /// clamp_hist(h): the cursor and the morph target inside the history's entries.
 #[pyfunction]
-fn clamp_hist(py: Python<'_>, h: &Bound<'_, PyAny>) -> PyResult<()> {
+pub(crate) fn clamp_hist(py: Python<'_>, h: &Bound<'_, PyAny>) -> PyResult<()> {
     let (cursor, morph) = (intern!(py, "cursor"), intern!(py, "morph_target"));
     let n = h.getattr(intern!(py, "entries"))?.len()?;
     if h.getattr(cursor)?.gt(n)? {
