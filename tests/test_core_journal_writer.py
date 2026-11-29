@@ -212,10 +212,35 @@ def test_the_writer_never_takes_the_gil():
             shutil.rmtree(d, ignore_errors=True)
 
 
+def test_closed_never_waits_for_the_writer():
+    """_on_journal reads j.closed before every record, so it must not wait while the writer writes a big record (R079's
+    closed was `self._fh is None`, with no lock; review of #144, problem 1). A 256 MB record handed over: no read of
+    closed while it is written takes 5 ms, or a tenth of the write's time on a loaded PC."""
+    d = tempfile.mkdtemp(prefix="hs_jwriter_")
+    try:
+        j = J.Journal(os.path.join(d, "j.hsj"))
+        big = bytes(256 << 20)
+        t_all, worst, n = time.perf_counter(), 0.0, 0
+        j.append_later("STEP", {"hist": "h", "at": 0}, big)
+        while J.writer_pending():
+            t0 = time.perf_counter()
+            assert not j.closed
+            worst, n = max(worst, time.perf_counter() - t0), n + 1
+        took = time.perf_counter() - t_all
+        J.writer_drain()
+        assert [r[2] for r in j.read()] == [big]
+        j.close()
+        assert j.closed
+        print(f"  closed: worst {worst * 1e3:.2f} ms over {n} reads, the write {took * 1e3:.0f} ms")
+        assert worst < max(0.005, took / 10), (worst, took, n)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for t in (test_records_in_order_as_the_python_writer,
               test_a_step_edited_or_let_go_after_the_hand_off_writes_as_handed,
               test_a_write_error_is_reported_at_the_next_drain, test_stopping_writes_every_record_handed_over,
-              test_the_writer_never_takes_the_gil):
+              test_the_writer_never_takes_the_gil, test_closed_never_waits_for_the_writer):
         H.run(t)
     H.finish()

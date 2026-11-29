@@ -430,10 +430,10 @@ impl MeshState {
 }
 
 // --------------------------------------------------------------------------- History
-const HS: &[&str] = &["uid", "members", "entries", "cursor", "enabled", "morph_target", "unknown"];
+const HS: &[&str] = &["uid", "members", "entries", "cursor", "enabled", "morph_target", "unknown", "recovered_cursor"];
 
-/// Undo timeline of one object (or of several after a join).
-#[pyclass(name = "History", dict, weakref, subclass)]
+/// Undo timeline of one object (or of several after a join). No `dict`: pyo3 0.22's GC traverse would not see it.
+#[pyclass(name = "History", weakref, subclass)]
 pub struct History {
     #[pyo3(get, set)] uid: PyObject,
     #[pyo3(get, set)] members: PyObject,
@@ -442,6 +442,7 @@ pub struct History {
     #[pyo3(get, set)] enabled: PyObject,
     #[pyo3(get, set)] morph_target: PyObject,
     #[pyo3(get, set)] unknown: PyObject,       // steps read at open in an encoding this build doesn't know (#66)
+    #[pyo3(get, set)] recovered_cursor: PyObject, // the last journaled cursor, set by core/persist.py's replay
 }
 
 /// A TOPO step's `before` is the mesh the TOPO step before it left (its `after`): where the two are bit for bit the
@@ -632,7 +633,7 @@ impl History {
             };
             Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty_bound(py).into_any().unbind(),
                          cursor: 0i64.into_py(py), enabled: true.into_py(py), morph_target: py.None(),
-                         unknown: 0i64.into_py(py) })
+                         unknown: 0i64.into_py(py), recovered_cursor: py.None() })
         })
     }
 
@@ -826,7 +827,7 @@ impl History {
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
         for f in [&self.uid, &self.members, &self.entries, &self.cursor, &self.enabled, &self.morph_target,
-                  &self.unknown] {
+                  &self.unknown, &self.recovered_cursor] {
             v.call(f)?;
         }
         Ok(())
@@ -835,7 +836,7 @@ impl History {
     fn __clear__(&mut self) {
         Python::with_gil(|py| {
             for f in [&mut self.uid, &mut self.members, &mut self.entries, &mut self.cursor, &mut self.enabled,
-                      &mut self.morph_target, &mut self.unknown] {
+                      &mut self.morph_target, &mut self.unknown, &mut self.recovered_cursor] {
                 *f = py.None();
             }
         })
