@@ -170,6 +170,34 @@ def test_hypothesis_calls():
     run()
 
 
+def test_header_too_long_is_refused():
+    """Review of #144, problem 7 (owner point): a header longer than scan reads back (64 MiB) is refused at append and
+    append_later with a ValueError, writing nothing, so reopening can't cut off the records after it. The engine leaves
+    the reference here, which writes it. A header of exactly 64 MiB is still written and read back."""
+    import tempfile
+    limit = 64 * 2 ** 20
+    for how in ("append", "append_later"):
+        for header, kept in (({"x": "a" * (limit - 8)}, True), ({"x": "a" * (limit - 7)}, False),
+                             ({"x": "é" * (limit // 6)}, False)):   # é: 1 character, 6 bytes of JSON
+            path = os.path.join(tempfile.mkdtemp(), "j.hsj")
+            j = journal.Journal(path)
+            j.append("CURSOR", {"c": 1})
+            try:
+                getattr(j, how)("META", header)
+                err = None
+            except ValueError as e:
+                err = str(e)
+            j.append_later("CURSOR", {"c": 2})
+            journal.writer_drain()
+            j.flush(False)
+            j.close()
+            got = [(r, h.get("c")) for r, h, _p in journal.Journal(path).read()]
+            want = [("CURSOR", 1)] + [("META", None)] * kept + [("CURSOR", 2)]
+            assert (got, err is None) == (want, kept), (how, len(header["x"]), got, err)
+            assert kept or "header" in err, err
+            del header, j, got
+
+
 def test_journal_holds_no_algorithm():
     """journal.py names the engine's Journal: no JSON, framing or file work of its own, and nothing under hindsight/
     reaches the reference."""
@@ -183,6 +211,6 @@ def test_journal_holds_no_algorithm():
 
 for t in (test_constants_are_the_references, test_journal_holds_no_algorithm, test_corpus_journals,
           test_cut_at_every_byte, test_every_byte_flipped, test_hostile_records, test_hostile_calls, test_hostile_paths,
-          test_hypothesis_calls):
+          test_hypothesis_calls, test_header_too_long_is_refused):
     H.run(t)
 H.finish()
