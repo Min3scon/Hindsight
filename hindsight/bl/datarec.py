@@ -17,7 +17,8 @@ import bpy
 
 from ..core.history import DATA_MARK, MeshState
 from ..core.native import ENGINE as _ENGINE
-from ..core.types import DATA, MISSING, TOPO, DataChange, Entry, Step
+from ..core.step import SNAPSHOTS_KEY
+from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 
@@ -345,7 +346,7 @@ _WALKS: dict = {}
 def _mesh_steps(es, cursor, applied) -> bool:
     for i in range(cursor - 1, -1, -1):
         x = es[i].meta
-        if x.get("kind") != DATA:
+        if x.get("kind") != DATA or is_switch(x):
             return True             # a step that changes the mesh too is of the new mesh
         if (x.get("extra") or {}).get("mesh"):
             break                   # D195: not applied, its steps up to the next change of mesh count (D45)
@@ -359,7 +360,8 @@ def _mesh_steps(es, cursor, applied) -> bool:
 
 
 def is_switch(meta) -> bool:
-    """#157: a step that switches which mesh an object's mesh state is of (TOPO: its state before and after)"""
+    """#157: a step that switches which mesh an object's mesh state is of. D197: a DATA step with no records (older
+    builds cross it as nothing), its state before and after in extra["_snapshots"] ("before", "after")"""
     return (meta.get("extra") or {}).get("mesh") == "switched"
 
 
@@ -420,16 +422,16 @@ def _refresh_mesh_users(read=None) -> None:
         if _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
             mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
             es = h.entries[:h.cursor] if h is not None else ()
-            if read is None and mine is not None and mine.counts and not _mesh_steps(es, len(es), True) \
-                    and any(e.meta.get("kind") != DATA for e in es):
+            ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
+            if ahead is None and read is None and mine is not None and mine.counts \
+                    and not _mesh_steps(es, len(es), True) and any(e.meta.get("kind") != DATA for e in es):
                 # #157: its history holds another mesh's steps (before a change of mesh): the switch of its mesh state
                 # is a step of this operation (_commit), so going back past it plays them on that mesh's state
                 _SWITCHES[uid] = mine.to_snapshot()
                 _DIRTY.setdefault(uid, _now())
             old = rt._STATES.get(keep) if keep not in in_use and _MESH_OF.get(keep) == ptr else None
-            ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
             if ahead is not None:       # #157: back before its switch, the mesh is as that switch left it
-                s = ahead.load().after
+                s = ahead.load().extra[SNAPSHOTS_KEY]["after"]
                 old = MeshState(s.counts, s.arrays)
             if old is not None and old.counts:
                 # D189: the owner is gone (deleted): its successor starts from the mesh as the owner
@@ -1051,11 +1053,15 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
         sw = _SWITCHES.pop(uid, None)
         h = rt.reg().history_for(uid)
+        if sw is None and (changes or mesh_step is not None) and h is not None:
+            # D196: back before its switch, only a step of its own cuts the switch ahead, so it is made again
+            ahead = next_switch(h, uid, h.cursor)
+            sw = ahead.load().extra[SNAPSHOTS_KEY]["before"] if ahead is not None else None
         if sw is not None and h is not None and h.enabled and not h.held():
             # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is
             # the next step). Crossing it writes nothing (runtime._crossings)
-            place(h, Step(seq=rt.reg().new_seq(), label=label, mode="OBJECT", target=uid, time=_now(), kind=TOPO,
-                          before=sw, after=st.to_snapshot(), extra={"mesh": "switched"}))
+            place(h, Step(seq=rt.reg().new_seq(), label=label, mode="OBJECT", target=uid, time=_now(), kind=DATA,
+                          extra={"mesh": "switched", SNAPSHOTS_KEY: {"before": sw, "after": st.to_snapshot()}}))
         if not changes and mesh_step is None:
             if is_scene:
                 _BODY_DIRTY.clear()

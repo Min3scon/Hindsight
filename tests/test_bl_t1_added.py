@@ -348,6 +348,16 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     e = bpy.data.objects["E"]
     h = runtime.reg().history_for(idmap.uid_of(e))
     s = next(i for i, x in enumerate(h.entries) if (x.meta.get("extra") or {}).get("mesh") == "switched")
+    sw = h.entries[s].load()            # D197: a DATA step with no records, so older builds cross it as nothing
+    assert sw.kind == "DATA" and not sw.records and set(sw.extra["_snapshots"]) == {"before", "after"}, sw.kind
+    n0, latest = len(h.entries), L._own(O.object_state(e, derived=False))
+    runtime._goto_history(h, s, True)
+    datarec.refresh_mesh_users()
+    bpy.data.objects["A"].location.x += 1.0     # D196: an operation on another object leaves E's future as it was
+    L.tick_like("move A")
+    assert len(h.entries) == n0, [x.meta.get("extra") for x in h.entries[s:]]
+    runtime._goto_history(h, n0, True)
+    assert L._own(O.object_state(e, derived=False)) == latest, "E's latest state"
     runtime._goto_history(h, s, True)
     then = L._own(O.object_state(e, derived=False))
     move_a_vertex()

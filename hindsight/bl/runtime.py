@@ -13,6 +13,7 @@ from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
 from ..core.history import MeshState
 from ..core.registry import Registry, new_uid
+from ..core.step import SNAPSHOTS_KEY
 from ..core.store import Packer
 from ..core.types import (
     JOURNAL_CODEC, SETTINGS, Snapshot, Step, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
@@ -1541,6 +1542,8 @@ def _crossings(h, pos: int, states: dict):
         yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook)
         h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
         target = es[i].target
+        if target in states:            # D197: a DATA step with no records, so its state is set here
+            states[target].set_snapshot(es[i].load().extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
