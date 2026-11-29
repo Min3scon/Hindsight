@@ -202,6 +202,7 @@ mod store;
 mod packer;
 mod undo;
 mod multires;
+mod scrubber;
 mod globaltl;
 
 // ------------------------------------------------------------------------------------ diff
@@ -1473,6 +1474,7 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     packer::register(m)?;
     undo::register(m)?;
     multires::register(m)?;
+    scrubber::register(m)?;
     globaltl::register(m)?;
     Ok(())
 }
