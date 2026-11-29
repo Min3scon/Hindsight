@@ -487,16 +487,6 @@ fn encode_raw<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>, codec: &Bound<'py, 
     })
 }
 
-/// The value under `uid` in a list of (uid, value) kept as a dict keeps it (a later one replaces it in place).
-fn slot_of<'py, T>(v: &[(Bound<'py, PyAny>, T)], uid: &Bound<'py, PyAny>) -> PyResult<Option<usize>> {
-    for (i, (u, _)) in v.iter().enumerate() {
-        if u.eq(uid)? {
-            return Ok(Some(i));
-        }
-    }
-    Ok(None)
-}
-
 /// registry_to_format5(reg, codec="auto") -> (index part, {history uid: [step parts]}): every step of the registry in
 /// step parts of up to PART_LIMIT bytes of steps; only the steps added since the step parts in `reg.parts` are
 /// encoded, only the step parts they changed built; `reg.parts` becomes this save's.
@@ -513,21 +503,26 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
         let old = getattr_or(py, reg, intern!(py, "parts"), py.None().into_bound(py))?;
         let old = if old.is_truthy()? { old } else { PyDict::new_bound(py).into_any() };
         let cached_of = |uid: &Bound<'py, PyAny>| old.call_method1(intern!(py, "get"), (uid, PyTuple::empty_bound(py)));
-        let mut locs: Vec<(Bound<'py, PyAny>, Loc<'py>)> = Vec::new();
+        // locs[slot[uid]]: a dict keyed by uid, as the reference's, so a save is linear in the histories (#135 review 1)
+        let (mut locs, slot): (Vec<Loc<'py>>, _) = (Vec::new(), PyDict::new_bound(py));
         for h in &hists {
             let uid = h.getattr(intern!(py, "uid"))?;
             let l = located_map(py, &cached_of(&uid)?)?;
-            match slot_of(&locs, &uid)? {
-                Some(k) => locs[k].1 = l,
-                None => locs.push((uid, l)),
+            match slot.get_item(&uid)? {
+                Some(k) => locs[k.extract::<usize>()?] = l,
+                None => {
+                    slot.set_item(&uid, locs.len())?;
+                    locs.push(l);
+                }
             }
         }
+        let slot_of = |uid: &Bound<'py, PyAny>| -> PyResult<usize> { slot.as_any().get_item(uid)?.extract() };
         let mut raw = Vec::new();
         for h in &hists {
-            let k = slot_of(&locs, &h.getattr(intern!(py, "uid"))?)?.unwrap_or(0);
+            let k = slot_of(&h.getattr(intern!(py, "uid"))?)?;
             for e in h.getattr(intern!(py, "entries"))?.iter()? {
                 let e = e?;
-                if !e.getattr(intern!(py, "step"))?.is_none() && !locs[k].1.contains_key(&id(&e)) {
+                if !e.getattr(intern!(py, "step"))?.is_none() && !locs[k].contains_key(&id(&e)) {
                     raw.push(e);
                 }
             }
@@ -543,7 +538,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
         let mut built = Vec::new();
         for h in &hists {
             let uid = h.getattr(intern!(py, "uid"))?;
-            let loc = &locs[slot_of(&locs, &uid)?.unwrap_or(0)].1;
+            let loc = &locs[slot_of(&uid)?];
             let mut step_bytes = |e: &Bound<'py, PyAny>| -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
                 let bc = e.getattr(intern!(py, "_bc"))?;      // R046: packed steps carry their CRC-32
                 let (b, c) = (bc.get_item(0)?, bc.get_item(1)?);

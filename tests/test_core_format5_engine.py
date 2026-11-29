@@ -330,7 +330,7 @@ def test_damaged_saves_open_the_same(plan, limit, damage):
 
 def test_hostile_index_parts():
     """Index parts the engine builds from hostile JSON: huge and wrong step counts, lengths of the wrong type, keys
-    missing, a newer format, histories of the wrong shape."""
+    missing, a newer format, histories of the wrong shape. Each raises what the reference raises; none aborts."""
     plan = {"hists": [{"members": 1, "steps": [(False, 1), (True, 2), (False, 3)], "cursor": 2, "morph": None,
                        "enabled": True}], "use_global": False, "preserve": True, "disabled": [], "sid": "z",
             "chosen": False}
@@ -339,6 +339,8 @@ def test_hostile_index_parts():
     doc = persist.index_doc(index, None)
     uid = doc["histories"][0]["uid"]
     edits = [("n_huge", lambda d: d["histories"][0]["parts"][0].update(n=10 ** 12)),
+             # #135 review 2: a count its own "len" allows, next to a short step part, sized part_salvage's slots
+             ("n_and_len_huge", lambda d: d["histories"][0]["parts"][0].update(n=2 ** 40, len=2 ** 43)),
              ("n_negative", lambda d: d["histories"][0]["parts"][0].update(n=-1)),
              ("n_str", lambda d: d["histories"][0]["parts"][0].update(n="3")),
              ("len_str", lambda d: d["histories"][0]["parts"][0].update(len="x")),
