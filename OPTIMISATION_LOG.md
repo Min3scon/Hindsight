@@ -278,6 +278,12 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | `oneoff/open_journal_ab.py` (the same, 3,000 strokes) | 597.9 ms | 585.3 ms | 0.98, 1.00 (1.02, 0.98) | 40% / 41% (21% / 35%) |
 | | core only (`oneoff/replay_core_ab.py`, no Blender): 3,000 journaled steps onto an empty registry | 62.5 ms | 51.2 ms | 0.82, 0.96 (0.92, 0.89) | 22% / 65% (32% / 24%) |
 | | core only: a join's RESET and its 3,000 steps written again (settle) | 73.9 ms | 65.7 ms | 0.89, 0.85 (0.88, 0.88) | 40% / 24% (19% / 27%) |
+| 24.10 (#138): Movie Mode framing, the morph target and the bone scale math in the engine (0.22.0 at ee6f61c against 16b7382, its engine built locally with no version bump, on `PYTHONPATH`; `bench/results/ab_ee6f61c_vs_138-run1.md`, `-run2.md`, `oneoff_138_ab.txt`; 3 alternating rounds each, run twice; bpy 5.3.0, this Windows PC under heavy load from parallel work) | `movie_addon_ms_per_frame_100k` | 0.6025 ms, med 0.663 | 0.6103 ms, med 0.6563 | 1.01 (0.99); again 0.95 (0.89) | 9% / 7%; again 27% / 19% |
+| | `movie_frame_set_ms_per_frame_100k` | 6.419 ms, med 7.363 | 6.641 ms, med 7.343 | 1.03 (1.00); again 0.97 (0.95) | 10% / 8%; again 28% / 16% |
+| | `oneoff/frame_walk.py` (100k vertices, 301 steps, `history_extents_multi`; the extents it prints are equal on both sides) | 49.4 ms (49.4 to 50.9) | 48.6 ms (48.6 to 53.0) | 0.98 | the rounds' spread 3% / 9% |
+| | `oneoff/morph_begin.py` (99,856 vertices) | first begin 4.74 ms, later median 2.2 ms | first begin 5.5 ms, later median 2.09 ms | the later begins 0.95 (min 1.83 against 1.62); the first begin 5.5 to 9.2 against 4.7 to 6.3, the one place the run swung, the walk is in numpy on both sides | |
+| | `oneoff/morph_dab.py` (99,856 vertices, 109,754 moved) | median 1.11 to 1.43 ms, min 0.90 | median 1.23 to 1.32 ms, min 0.74 | 0.92 to 1.11 | |
+| | why no win: the engine functions call the same Python and numpy operations in the same order (that is what keeps BLAS sums and NaN signs bit for bit), so the work is numpy's on both sides; the move buys the facade, not time | | | within the noise, as the target says | |
 
 ## Count
 
