@@ -200,6 +200,8 @@ mod journal;
 mod history;
 mod store;
 mod packer;
+mod undo;
+mod multires;
 mod globaltl;
 
 // ------------------------------------------------------------------------------------ diff
@@ -1469,6 +1471,8 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     history::register(m)?;
     store::register(m)?;
     packer::register(m)?;
+    undo::register(m)?;
+    multires::register(m)?;
     globaltl::register(m)?;
     Ok(())
 }

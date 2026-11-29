@@ -10,12 +10,12 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
-from ..core.delta import view_bits
 from ..core.history import MeshState
+from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DELTA, TOPO, CHANNEL_TYPES, split_key,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -57,17 +57,10 @@ _DYN_LAST: dict = {}     # uid -> Dyntopo was on when the object's state was las
 _DYN_WANT: dict = {}     # uid -> Dyntopo on or off after the jump being written (_dyn_at)
 
 
-def _dyn_at(h, pos: int) -> bool:
-    """Whether Dyntopo was on at history position pos: each step committed with Dyntopo on (or just
-    turned off) holds extra["dyn"] = [before, after] (D145); no record means off."""
-    with contextlib.suppress(Exception):
-        if pos > 0:
-            d = (h.entries[pos - 1].meta.get("extra") or {}).get("dyn")
-            return bool(d and d[1])
-        if h.entries:
-            d = (h.entries[0].meta.get("extra") or {}).get("dyn")
-            return bool(d and d[0])
-    return False
+# Undo matching is the engine's (24.12, #140; native/src/undo.rs); its Python is tests/reference/undo_match.py.
+#   _dyn_at(h, pos) -> bool: whether Dyntopo was on at history position pos: each step committed with Dyntopo on
+#       (or just turned off) holds extra["dyn"] = [before, after] (D145); no record (or one that can't be read): off.
+_dyn_at = _ENGINE.undo_dyn_at
 
 
 def _flush_dyntopo(obj) -> bool:
@@ -625,42 +618,12 @@ def prime_states() -> None:
 
 
 # ----------------------------------------------------------------------------- recording
-def _deltas_match(seen: Step, rec: Step, st: MeshState, inverse: bool) -> bool:
-    """True if the change `seen` (diffed from `st`) is exactly `rec` undone (inverse) or redone."""
-    if seen.kind != DELTA or rec.kind != DELTA or len(seen.deltas) != len(rec.deltas):
-        return False
-    by_key = {d.key: d for d in rec.deltas}
-    for d in seen.deltas:
-        e = by_key.get(d.key)
-        if e is None:
-            return False
-        before = st.light.get(d.key)
-        if before is None:
-            before = np.zeros(int(st.counts[split_key(d.key)[1]]) * key_width(d.key), dtype=key_dtype(d.key))
-        if not D.same_change(d, e, before, inverse):
-            return False
-    return True
-
-
-def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool:
-    """True if `new` (observed change, diffed from `st`) is exactly `old` undone (inverse) or redone."""
-    if new.kind == DELTA:
-        return _deltas_match(new, old, st, inverse)
-    if new.kind == TOPO and old.kind == TOPO and old.before is not None:
-
-        def same(s1, s2):
-            if s1.counts != s2.counts:
-                return False
-            for k in set(s1.arrays) | set(s2.arrays):
-                if k not in s1.arrays or k not in s2.arrays:
-                    return False
-                a, b = s1.arrays[k], s2.arrays[k]      # bit for bit, without a bytes copy of each mesh
-                if a.dtype != b.dtype or not np.array_equal(view_bits(a), view_bits(b)):
-                    return False
-            return True
-        return (same(new.after, old.before) and same(new.before, old.after)) or \
-               (same(new.after, old.after) and same(new.before, old.before))
-    return False
+#   _deltas_match(seen, rec, st, inverse) -> bool: True if the change `seen` (diffed from `st`) is exactly `rec`
+#       undone (inverse) or redone, delta by delta (core/delta.py's same_change).
+#   _inverse_matches(new, old, st, inverse) -> bool: the same for any step: deltas as above, a TOPO step when its two
+#       snapshots are `old`'s swapped (undone) or the same (redone), counts equal and arrays bit for bit.
+_deltas_match = _ENGINE.undo_deltas_match
+_inverse_matches = _ENGINE.undo_inverse_matches
 
 
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
@@ -726,14 +689,9 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     return Step(seq=0, label=label, mode=mode, target=uid, time=time.time(), kind=DELTA, deltas=deltas)
 
 
-def _apply_to_state(st: MeshState, step: Step) -> None:
-    if step.kind == DELTA:
-        for d in step.deltas:
-            st.apply_delta(d, True)
-        st.removed.clear()
-    else:
-        st.set_snapshot(step.after)
-        st.removed.clear()
+#   _apply_to_state(st, step): the state moved across the step (its deltas forward, or its after snapshot), nothing
+#       left to remove.
+_apply_to_state = _ENGINE.undo_apply_to_state
 
 
 WEIGHTS_CLAMPED: set = set()  # object uids whose last restore put back weights outside 0 to 1 clamped
