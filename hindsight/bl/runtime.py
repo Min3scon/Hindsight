@@ -1530,6 +1530,26 @@ STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every st
                 "this one can't be crossed. Update Hindsight to go past it")
 
 
+def _crossings(h, pos: int, states: dict):
+    """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
+    which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
+    of the mesh it leaves, what is written after it of the mesh it starts"""
+    es, fwd = h.entries, pos > h.cursor
+    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
+    for i in (sw if fwd else sw[::-1]):
+        b = h.cursor
+        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook)
+        h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
+        target = es[i].target
+        ob = find_object(target)
+        if fwd and ob is not None:
+            datarec._MESH_OF[target] = ob.data.as_pointer()
+        else:
+            datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
+    b = h.cursor
+    yield b, h.goto(pos, states, join_hook=_join_hook)
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1558,66 +1578,68 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
         log.warn(STOPPED_TEXT)
     before = h.cursor
-    changes = h.goto(pos, states, join_hook=_join_hook)
+    changes = {}
     wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = final and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
-    for target, keys in changes.items():
-        ob = _find_any(target)
-        st = states.get(target) or _STATES.get(target)
-        mesh_keys, data_keys = datarec.split_keys(keys)
-        if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
-            ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
-        if ob is None or st is None:
-            continue
-        if not isinstance(ob, bpy.types.Object):
-            if data_keys:
+    for b, part in _crossings(h, pos, states):
+        for target, keys in part.items():
+            changes.setdefault(target, set()).update(keys)
+            ob = _find_any(target)
+            st = states.get(target) or _STATES.get(target)
+            mesh_keys, data_keys = datarec.split_keys(keys)
+            if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
+                ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
+            if ob is None or st is None:
+                continue
+            if not isinstance(ob, bpy.types.Object):
+                if data_keys:
+                    datarec.write(ob, st, data_keys)
+                    wrote_data = True
+                continue
+            # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
+            # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
+            # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
+            relink_last = False
+            if "data" in data_keys.get("rna", ()):
+                v = st.values.get(("rna", "data"))
+                later = ob.data if h.cursor < b else idmap.find(v) if isinstance(v, str) else None
+                mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
+                relink_last = (h.cursor < b) == (mine and datarec.next_switch(h, target, max(b, h.cursor)) is None)
+                if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
+                    with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+                        bpy.ops.object.mode_set(mode="OBJECT")
+            if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-            continue
-        # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
-        # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
-        # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
-        relink_last = False
-        if "data" in data_keys.get("rna", ()):
-            v = st.values.get(("rna", "data"))
-            later = ob.data if pos < before else idmap.find(v) if isinstance(v, str) else None
-            mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
-            relink_last = (pos < before) == mine
-            if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
-                with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+            if not mesh_keys:
+                if relink_last:
+                    datarec.write(ob, st, data_keys)
+                    wrote_data = True
+                _after_mesh_write(ob)
+                continue
+            # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
+            editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
+            if editor is not None:
+                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="OBJECT")
-        if data_keys and not relink_last:
-            datarec.write(ob, st, data_keys)
-            wrote_data = True
-        if not mesh_keys:
+            fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
+            if fp and target not in meshes:
+                meshes[target] = [mesh_fingerprint(ob), None]
+            if ob.type == "MESH":
+                _DYN_WANT[target] = _dyn_at(h, pos)
+            _write_state(ob, st, mesh_keys, final)
+            _after_mesh_write(ob)
+            if fp:
+                meshes[target][1] = mesh_fingerprint(ob)
+            if editor is not None:
+                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+                    bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-            _after_mesh_write(ob)
-            continue
-        # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
-        editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
-        if editor is not None:
-            with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                bpy.ops.object.mode_set(mode="OBJECT")
-        fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
-        if fp and target not in meshes:
-            meshes[target] = [mesh_fingerprint(ob), None]
-        if ob.type == "MESH":
-            _DYN_WANT[target] = _dyn_at(h, pos)
-        _write_state(ob, st, mesh_keys, final)
-        _after_mesh_write(ob)
-        if fp:
-            meshes[target][1] = mesh_fingerprint(ob)
-        if editor is not None:
-            with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                bpy.ops.object.mode_set(mode="EDIT")
-        if relink_last:
-            datarec.write(ob, st, data_keys)
-            wrote_data = True
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}

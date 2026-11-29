@@ -17,7 +17,7 @@ import bpy
 
 from ..core.history import DATA_MARK, MeshState
 from ..core.native import ENGINE as _ENGINE
-from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, MISSING, TOPO, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 
@@ -62,6 +62,7 @@ _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry up
 _MESH_USERS: dict = {}       # mesh pointer -> [the tracked object that records it (its owner)]
 _MESH_OWNER: dict = {}       # mesh pointer -> owner uid (kept while it uses the mesh, D39)
 _MESH_OF: dict = {}          # owner uid -> pointer of the mesh its state was read from (D44)
+_SWITCHES: dict = {}         # uid -> its mesh state (a Snapshot) before it started recording another mesh (#157)
 OBJECT_DEEP_MAX = 1_000_000  # vertices; above this an Object Mode check compares counts and values only
 
 
@@ -357,6 +358,21 @@ def _mesh_steps(es, cursor, applied) -> bool:
     return False
 
 
+def is_switch(meta) -> bool:
+    """#157: a step that switches which mesh an object's mesh state is of (TOPO: its state before and after)"""
+    return (meta.get("extra") or {}).get("mesh") == "switched"
+
+
+def next_switch(h, uid: str, i: int):
+    """#157: the entry at or after i that switches uid's mesh state, when uid's next mesh step is one (so its mesh
+    steps before i are of the mesh it used before a change of mesh), else None"""
+    for e in h.entries[i:]:
+        x = e.meta
+        if e.target == uid and (x.get("kind") != DATA or (x.get("extra") or {}).get("mesh")):
+            return e if is_switch(x) else None
+    return None
+
+
 def _refresh_mesh_users(read=None) -> None:
     """read: a set that gets the uid of every object whose mesh state this read again."""
     users = {}
@@ -402,12 +418,24 @@ def _refresh_mesh_users(read=None) -> None:
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
         if _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
+            mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
+            es = h.entries[:h.cursor] if h is not None else ()
+            if read is None and mine is not None and mine.counts and not _mesh_steps(es, len(es), True) \
+                    and any(e.meta.get("kind") != DATA for e in es):
+                # #157: its history holds another mesh's steps (before a change of mesh): the switch of its mesh state
+                # is a step of this operation (_commit), so going back past it plays them on that mesh's state
+                _SWITCHES[uid] = mine.to_snapshot()
+                _DIRTY.setdefault(uid, _now())
             old = rt._STATES.get(keep) if keep not in in_use and _MESH_OF.get(keep) == ptr else None
+            ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
+            if ahead is not None:       # #157: back before its switch, the mesh is as that switch left it
+                s = ahead.load().after
+                old = MeshState(s.counts, s.arrays)
             if old is not None and old.counts:
                 # D189: the owner is gone (deleted): its successor starts from the mesh as the owner
                 # recorded it and compares the mesh at the next commit, so a change no step holds yet
                 # (a visit through the successor that the same operation ended) becomes its step
-                s, mine = old.to_snapshot(), rt._STATES.get(uid)
+                s = old.to_snapshot()
                 rt._STATES[uid] = MeshState(s.counts, s.arrays, mine.values if mine is not None else None)
                 _MESH_DIRTY.add(uid)
             else:
@@ -956,6 +984,21 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
     tracked = tracked_uids()  # read again after _track_new adds objects
     fast = _fast_diff_ok()
+
+    def place(h, step):
+        nonlocal op_first
+        if op_first is None:
+            op_first = step.seq
+            if group is not None:
+                group[0] = op_first
+        else:
+            step.extra = dict(step.extra or {}, op=op_first)
+        at = h.cursor
+        if h.push(step):
+            rt._journal("TRUNC", {"hist": h.uid, "keep": at})
+        rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
+        rt._enforce(h)
+        steps.append(step)
     for uid in targets:
         if uid not in tracked:
             continue
@@ -1006,6 +1049,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 _BODIES[uid] = _pack_body(adapters.object_body(idb))
             except Exception as e:
                 log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
+        sw = _SWITCHES.pop(uid, None)
+        h = rt.reg().history_for(uid)
+        if sw is not None and h is not None and h.enabled and not h.held():
+            # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is
+            # the next step). Crossing it writes nothing (runtime._crossings)
+            place(h, Step(seq=rt.reg().new_seq(), label=label, mode="OBJECT", target=uid, time=_now(), kind=TOPO,
+                          before=sw, after=st.to_snapshot(), extra={"mesh": "switched"}))
         if not changes and mesh_step is None:
             if is_scene:
                 _BODY_DIRTY.clear()
@@ -1041,7 +1091,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if "data" in by_adapter.get("rna", ()):
             extra["mesh"] = "changed"   # #156: the owner check reads this without unpacking the step
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
-        h = rt.reg().history_for(uid)
         if h is not None and (not h.enabled or h.held()):
             continue
         if h is None:
@@ -1066,25 +1115,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         kind=DATA, records=records, extra=extra)
             if settled and label == "Change" and not extra and group is None:
                 _RECENT[uid] = (step.seq, _now())
-        if op_first is None:
-            op_first = step.seq
-            if group is not None:
-                group[0] = op_first
-        else:
-            step.extra = dict(step.extra or {}, op=op_first)
-        at = h.cursor
-        removed = h.push(step)
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
         for r in records:
             st.apply_record(r, True)
         st.snaps.update(extra.get("_snapshots") or {})
-        if removed:
-            rt._journal("TRUNC", {"hist": h.uid, "keep": at})
-        entry = h.entries[-1]
-        rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(entry))
-        rt._enforce(h)
-        steps.append(step)
+        place(h, step)
     if steps:
         drop_undone_jumps()   # a new step: Blender can no longer redo the jumps it undid
         rt.tag_redraw_all()
@@ -1654,6 +1690,7 @@ def prime() -> None:
 def forget() -> None:
     _DIRTY.clear()
     _WALKS.clear()
+    _SWITCHES.clear()
     _RECENT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
