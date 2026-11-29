@@ -1609,7 +1609,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if "data" in data_keys.get("rna", ()):
                 v = st.values.get(("rna", "data"))
                 if isinstance(v, str) and idmap.find(v) is None:
-                    datarec.remake_mesh(h, v)       # #160: a mesh nothing used, so Blender didn't save it
+                    datarec.remake_mesh(h, v, h.cursor < b)     # #160: a mesh nothing used, so Blender didn't save it
                 later = ob.data if h.cursor < b else idmap.find(v) if isinstance(v, str) else None
                 mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
                 relink_last = (h.cursor < b) == (mine and datarec.next_switch(h, target, max(b, h.cursor)) is None)

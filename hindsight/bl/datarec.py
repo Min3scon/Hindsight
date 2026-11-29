@@ -1731,12 +1731,13 @@ def left_at(h):
     return None
 
 
-def remake_mesh(h, mu: str):
+def remake_mesh(h, mu: str, back: bool):
     """#160: mesh mu, which a change of mesh in h left with no users (so Blender didn't save it), made again from the
-    snapshot that step kept, with its name and uid. Returns it, or None.
+    snapshot that step kept, with its name and uid. D198: going back, the step just crossed (the first at or after the
+    cursor); going forward, the last one before it. Returns it, or None.
     shortcut: geometry and attributes only (as a deleted object's mesh, L12): no shape keys, materials or custom
     properties of its own; keep the mesh itself if those are wanted back"""
-    for e in h.entries:
+    for e in (h.entries[h.cursor:] if back else reversed(h.entries[:h.cursor])):
         left = (e.meta.get("extra") or {}).get("mesh_left")
         if left and left[0] == mu:
             snap = ((e.load().extra or {}).get("_snapshots") or {}).get(mu)
