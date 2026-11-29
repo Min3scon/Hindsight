@@ -320,6 +320,10 @@ def test_linking_an_edited_objects_data_onto_a_shared_mesh():
     prefs.FORCE["record_scope"] = "EVERYTHING"
     datarec.refresh_mesh_users()
     assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "B", "after a reload"
+    # #160: back past the change of mesh after the reload too (the grid has no users, so Blender didn't save it;
+    # E's mesh state was read from the cylinder: index 80 out of range (32))
+    L.check_object_histories(r, full=True)
+    L.check_global(r, full=True)
 
 
 def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
@@ -375,7 +379,11 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     prefs.FORCE["record_scope"] = "EVERYTHING"
     e = bpy.data.objects["E"]
     h = runtime.reg().history_for(idmap.uid_of(e))
-    for pos, want in ((s + 1, then), (s, then), (n + 1, last)):      # (the grid isn't saved: it has no users)
+    for pos, want in ((s + 1, then), (s, then), (n + 1, last)):
+        runtime._goto_history(h, pos, True)
+        assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
+    # #160: and back past the change of mesh to its start (the grid had no users, so Blender didn't save it)
+    for pos, want in ((0, L._own(r.states[0]["E"], r.renames)), (n + 1, last)):
         runtime._goto_history(h, pos, True)
         assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
 
