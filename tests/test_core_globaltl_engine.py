@@ -188,6 +188,9 @@ def canon(o):
         return ("History", canon(o.uid), canon(o.members), canon(o.entries), canon(o.cursor))
     if isinstance(o, Entry):
         return ("Entry", canon(o.meta), o.blob)
+    if isinstance(o, Registry):     # the engine's since #134: its fields are getsets, no __dict__
+        return ("Registry", {n: canon(getattr(o, n, "<unset>")) for n, d in vars(Registry).items()
+                             if type(d).__name__ == "getset_descriptor" and not n.startswith("__")})
     if isinstance(o, (list, tuple)):
         return type(o)(canon(x) for x in o)
     if isinstance(o, dict) and type(o) is dict:

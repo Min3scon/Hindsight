@@ -93,7 +93,7 @@ def state(reg):
             if type(e.meta) is dict:
                 shape += [(k, ids.setdefault(id(e.meta[k]), len(ids))) for k in SHARED if k in e.meta]
         hs.append((uid, h.uid, list(h.members), h.cursor, h.enabled, h.morph_target, getattr(h, "unknown", NONE),
-                   getattr(h, "recovered_cursor", NONE), steps))
+                   getattr(h, "recovered_cursor", None), steps))    # the engine's History holds it, None at first
     out = {"hists": hs, "shared": shape}
     out.update({n: getattr(reg, n, NONE) for n in ("by_object", "next_seq", "everything", "named_off", "unnamed_on",
                                                    "everything_chosen", "saved", "replay_report", "save_id")})
