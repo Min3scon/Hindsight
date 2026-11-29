@@ -39,8 +39,8 @@ fn pys(py: Python<'_>) -> PyResult<&Cache> {
     })
 }
 
-/// The bytes of `a` and `b` and their item size, when both are C-contiguous ndarrays of the same dtype object whose
-/// kind is in `kinds`; else None (the caller asks numpy).
+/// The bytes of `a` and `b` and their item size, when both are C-contiguous ndarrays of the same native-order dtype
+/// object whose kind is in `kinds`; else None (the caller asks numpy).
 fn plain<'py>(c: &Cache, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>, kinds: &str) -> PyResult<Option<(Buf, Buf, usize, bool)>> {
     let py = a.py();
     let nd = c.ndarray.bind(py);
@@ -48,7 +48,8 @@ fn plain<'py>(c: &Cache, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>, kinds: &s
         return Ok(None);
     }
     let (da, db) = (a.getattr(intern!(py, "dtype"))?, b.getattr(intern!(py, "dtype"))?);
-    if !da.is(&db) {
+    // native byte order only: is_negation reads the items as native integers
+    if !da.is(&db) || !da.getattr(intern!(py, "isnative"))?.is_truthy()? {
         return Ok(None);
     }
     let kind: String = da.getattr(intern!(py, "kind"))?.extract()?;

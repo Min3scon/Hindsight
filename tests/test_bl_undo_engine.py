@@ -153,6 +153,12 @@ def _hostile_deltas():
     yield rec, _Raises(), a, True
     yield ChannelDelta(k, np.zeros(0, np.uint32), np.zeros((0, 1), np.uint32), (True, True), ADD), rec, a, True
     yield ChannelDelta(k, idx, v[:, :0], (True, True), ADD), ChannelDelta(k, idx, v[:, :0], (True, True), ADD), a, True
+    for dt in (">i2", ">i4", ">u4", ">i8"):     # byte-swapped: the same dtype object, so the fast path sees them
+        rv = np.array([[1], [2]], dt)
+        sv = rv.copy()
+        sv[:] = -rv
+        assert sv.dtype is rv.dtype
+        yield ChannelDelta(k, idx, sv, (True, True), ADD), ChannelDelta(k, idx, rv, (True, True), ADD), a, True
 
 
 def test_same_change_hostile():
