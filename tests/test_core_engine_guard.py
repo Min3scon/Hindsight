@@ -159,6 +159,58 @@ def test_a_panic_in_datarec_ends_up_in_the_feature_guard():
     _ends_up_in_the_feature_guard("datarec", lambda: datarec._moves_only(changes))
 
 
+def test_a_panic_in_registry_ends_up_in_the_feature_guard():
+    """registry.rs (#134): Registry.__setstate__ walks the state dict with pyo3's iterator, which panics when the dict
+    changes size. A subclass whose __setattr__ adds to that dict makes it change."""
+    from hindsight.core.registry import Registry
+    state = {"next_seq": 1, "use_global": False}
+
+    class Grows(Registry):
+        def __setattr__(self, name, value):
+            state.setdefault("more", 0)
+            super().__setattr__(name, value)
+
+    _ends_up_in_the_feature_guard("registry", lambda: Grows().__setstate__(state))
+
+
+def test_a_panic_in_persist5_ends_up_in_the_feature_guard():
+    """persist5.rs (#135): meta_for_json walks a step's extra dict with pyo3's iterator, which panics when the dict
+    changes size. A key whose `!=` adds to that dict makes it change."""
+    from hindsight.core import persist
+    extra = {"_snapshots": []}
+
+    class Key(str):
+        __hash__ = str.__hash__
+
+        def __ne__(self, other):
+            extra.setdefault("more", 0)
+            return True
+
+    extra[Key("k")] = 1
+    _ends_up_in_the_feature_guard("saving", lambda: persist._meta_for_json({"extra": extra}))
+
+
+def test_a_panic_in_movie_ends_up_in_the_feature_guard():
+    """movie.rs (#138): fit reads an extent's six numbers by index once its shape says (6,). numpy.asarray, looked up
+    at each call, hands back here an extent whose shape says (6,) and whose tolist() holds one number, so the engine
+    indexes past its end (a panic)."""
+    import numpy
+    from hindsight.core import framing
+    real = numpy.asarray
+
+    class Lying:
+        shape = (6,)
+
+        def tolist(self):
+            return [0.0]
+
+    numpy.asarray = lambda x, *a, **k: x if isinstance(x, Lying) else real(x, *a, **k)
+    try:
+        _ends_up_in_the_feature_guard("movie", lambda: framing.fit(Lying(), numpy.eye(4), 1.0, 1.0))
+    finally:
+        numpy.asarray = real
+
+
 def test_a_failure_inside_set_snapshot_reaches_python():
     """PR #144 review of the fix branches: `MeshState.set_snapshot` dropped `set_arrays`' result, so when setting the
     arrays failed it carried on and returned success with the old arrays kept. Here `set_arrays` fails because a second
@@ -209,6 +261,8 @@ if __name__ == "__main__":
         sys.exit(0)
     for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard,
               test_a_panic_in_globaltl_ends_up_in_the_feature_guard, test_a_panic_in_datarec_ends_up_in_the_feature_guard,
+              test_a_panic_in_registry_ends_up_in_the_feature_guard, test_a_panic_in_persist5_ends_up_in_the_feature_guard,
+              test_a_panic_in_movie_ends_up_in_the_feature_guard,
               test_a_failure_inside_set_snapshot_reaches_python):
         R.run(t)
     R.finish()
