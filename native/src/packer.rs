@@ -103,12 +103,38 @@ enum Done {
     Unused(Pin<Buf>), // handed over, not started: the packer stopped
 }
 
+impl Done {
+    fn release(self, py: Python<'_>) {
+        match self {
+            Done::Packed(_, p) => p.release(py),
+            Done::Strong(_, p) | Done::Unused(p) => p.release(py),
+            Done::Failed => {}
+        }
+    }
+}
+
+/// What the thread of a packer that is gone (let go before its thread ended) pinned: the next call into any packer
+/// releases it with the GIL, as journal.rs's `release` does.
+static ORPHANS: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+
+fn release_orphans(py: Python<'_>) {
+    let v = std::mem::take(&mut *ORPHANS.lock().unwrap_or_else(|e| e.into_inner()));
+    for d in v {
+        d.release(py);
+    }
+}
+
+fn orphan(g: &mut St) {
+    ORPHANS.lock().unwrap_or_else(|e| e.into_inner()).append(&mut g.done);
+}
+
 struct St {
     work: VecDeque<Work>,
     pending: usize, // handed over, not done by the thread (the Python packer's _pending)
     hurry: usize,   // drains waiting: pack right away
     stopped: bool,
     alive: bool,
+    gone: bool, // the Packer was let go: what the thread hands back goes to ORPHANS
     last_submit: f64,
     last_activity: f64,
     offers: bool,             // the main thread holds steps to recompress, not handed over yet
@@ -208,6 +234,9 @@ fn run(sh: Arc<Shared>, t: Times) {
     if let Some(b) = g.staged.take() {
         g.done.push(Done::Unused(b));
     }
+    if g.gone {
+        orphan(&mut g);
+    }
     g.alive = false;
     drop(g);
     sh.cv.notify_all();
@@ -306,6 +335,7 @@ impl Packer {
 
     /// Take the thread's results in (main thread), then hand over the next step to recompress if it is ready for one.
     fn take_in(&self, py: Python<'_>) {
+        release_orphans(py);
         let done = std::mem::take(&mut self.sh.lock().done);
         let mut m = self.main();
         for d in done {
@@ -343,11 +373,17 @@ impl Packer {
         }
         drop(g);
         let next = if ready { self.next_offer(py, &mut m) } else { None };
-        let pin = next.and_then(|(e, bc, blob)| {
-            let pin = Buf::new(&blob, false).ok()?;
-            m.staged = Some((e.unbind(), bc.unbind()));
-            Some(Pin::new(pin))
-        });
+        let pin = match next.map(|(e, bc, blob)| Buf::new(&blob, false).map(|b| (e, bc, b))) {
+            Some(Ok((e, bc, b))) => {
+                m.staged = Some((e.unbind(), bc.unbind()));
+                Some(Pin::new(b))
+            }
+            Some(Err(err)) => {
+                m.fail(py, err); // not a buffer: the reference's recompress raised, so counted and the turn spent
+                None
+            }
+            None => None,
+        };
         let mut g = self.sh.lock();
         match pin {
             Some(p) => g.staged = Some(p),
@@ -365,6 +401,7 @@ impl Packer {
     #[new]
     #[pyo3(signature = (recompress_idle=true))]
     fn new(py: Python<'_>, recompress_idle: bool) -> PyResult<Self> {
+        release_orphans(py);
         let (store, step) = MODS.get(py).ok_or_else(|| PyRuntimeError::new_err("hindsight_native: packer_setup was not called"))?;
         let (store, step_parts) = (store.bind(py), step.bind(py).getattr("step_parts")?.unbind());
         let f = |k: &str| store.getattr(k)?.extract::<f64>();
@@ -378,6 +415,7 @@ impl Packer {
                 hurry: 0,
                 stopped: false,
                 alive: true,
+                gone: false,
                 last_submit: 0.0,
                 last_activity: f64::NEG_INFINITY,
                 offers: false,
@@ -593,7 +631,10 @@ impl Packer {
             return;
         }
         let Some((e, bc, blob)) = self.next_offer(py, &mut m) else { return };
-        let Ok(buf) = Buf::new(&blob, false) else { return };
+        let buf = match Buf::new(&blob, false) {
+            Ok(b) => b,
+            Err(err) => return m.fail(py, err),
+        };
         self.sh.lock().tried += 1;
         let b = buf.bytes();
         let r = py.allow_threads(|| catch_unwind(AssertUnwindSafe(|| recompress_core(b))));
@@ -605,9 +646,11 @@ impl Packer {
 
 impl Drop for Packer {
     fn drop(&mut self) {
-        // the thread finishes what it was handed and ends; what it pinned then is leaked, never released without the GIL
+        // the thread finishes what it was handed and ends; what it pinned goes to ORPHANS, released at the next call
         let mut g = self.sh.lock();
         g.stopped = true;
+        g.gone = true;
+        orphan(&mut g);
         self.sh.poke(g);
     }
 }
