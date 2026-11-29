@@ -11,6 +11,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyDict, PyList, PyModule, PyString, PyTuple};
+use crate::guard;
 
 struct Cache {
     range: PyObject,
@@ -184,21 +185,25 @@ fn vis_hs<'py>(reg: &Bound<'py, PyAny>, vis: Option<&Bound<'py, PyAny>>) -> PyRe
 #[pyfunction]
 #[pyo3(signature = (reg, visible=None))]
 fn visible_histories<'py>(reg: &Bound<'py, PyAny>, visible: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyList>> {
-    vis_hs(reg, visible)
+    guard(|| {
+        vis_hs(reg, visible)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (e))]
 fn group_key<'py>(e: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = e.py();
-    let meta = intern!(py, "meta");
-    let extra = if is_dict(&e.getattr(meta)?) { get(&e.getattr(meta)?, intern!(py, "extra"))? } else { py.None().into_bound(py) };
-    let op = if is_dict(&extra) { get(&extra, intern!(py, "op"))? } else { py.None().into_bound(py) };
-    if !op.is_none() {
-        int_(&op)
-    } else {
-        e.getattr(intern!(py, "seq"))
-    }
+    guard(|| {
+        let py = e.py();
+        let meta = intern!(py, "meta");
+        let extra = if is_dict(&e.getattr(meta)?) { get(&e.getattr(meta)?, intern!(py, "extra"))? } else { py.None().into_bound(py) };
+        let op = if is_dict(&extra) { get(&extra, intern!(py, "op"))? } else { py.None().into_bound(py) };
+        if !op.is_none() {
+            int_(&op)
+        } else {
+            e.getattr(intern!(py, "seq"))
+        }
+    })
 }
 
 fn groups_of<'py>(reg: &Bound<'py, PyAny>, vis: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyList>> {
@@ -241,142 +246,152 @@ fn groups_of<'py>(reg: &Bound<'py, PyAny>, vis: Option<&Bound<'py, PyAny>>) -> P
 #[pyfunction]
 #[pyo3(signature = (reg, visible=None))]
 fn global_groups<'py>(reg: &Bound<'py, PyAny>, visible: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyList>> {
-    groups_of(reg, visible)
+    guard(|| {
+        groups_of(reg, visible)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (reg, visible=None, groups=None))]
 fn global_length<'py>(reg: &Bound<'py, PyAny>, visible: Option<&Bound<'py, PyAny>>,
                      groups: Option<&Bound<'py, PyAny>>) -> PyResult<usize> {
-    match groups {
-        None => Ok(groups_of(reg, visible)?.len()),
-        Some(g) => g.len(),
-    }
+    guard(|| {
+        match groups {
+            None => Ok(groups_of(reg, visible)?.len()),
+            Some(g) => g.len(),
+        }
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (groups))]
 fn position_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    let py = groups.py();
-    let by = PyDict::new_bound(py);
-    for (gi, g) in groups.iter()?.enumerate() {
-        let gi = int(py, gi as i64);
-        for t in g?.iter()? {
-            let [_seq, hid, i] = unpack3(&t?)?;
-            let d = match by.get_item(&hid)? {          // by.setdefault(hid, {}): by is this function's own dict
-                Some(d) => d,
-                None => {
-                    let d = PyDict::new_bound(py).into_any();
-                    by.set_item(&hid, &d)?;
-                    d
-                }
-            };
-            d.set_item(i, &gi)?;
-        }
-    }
-    let n = len_(groups)?;
-    let one = int(py, 1);
-    let out = PyDict::new_bound(py);
-    for (hid, d) in by.iter() {
-        let top = add(&pys(py)?.max.bind(py).call1((&d,))?, &one)?;
-        let suf = owned(py, unsafe { ffi::PyNumber_Multiply(PyList::new_bound(py, [&n]).as_ptr(), add(&top, &one)?.as_ptr()) })?;
-        let mut m = n.clone();
-        for i in range(&sub(&top, &one)?, &int(py, -1), Some(-1))?.iter()? {
-            let i = i?;
-            let gi = get_obj(&d, &i)?;
-            if !gi.is_none() && gi.lt(&m)? {
-                m = gi;
+    guard(|| {
+        let py = groups.py();
+        let by = PyDict::new_bound(py);
+        for (gi, g) in groups.iter()?.enumerate() {
+            let gi = int(py, gi as i64);
+            for t in g?.iter()? {
+                let [_seq, hid, i] = unpack3(&t?)?;
+                let d = match by.get_item(&hid)? {          // by.setdefault(hid, {}): by is this function's own dict
+                    Some(d) => d,
+                    None => {
+                        let d = PyDict::new_bound(py).into_any();
+                        by.set_item(&hid, &d)?;
+                        d
+                    }
+                };
+                d.set_item(i, &gi)?;
             }
-            suf.set_item(i, &m)?;
         }
-        out.set_item(hid, suf)?;
-    }
-    Ok(out)
+        let n = len_(groups)?;
+        let one = int(py, 1);
+        let out = PyDict::new_bound(py);
+        for (hid, d) in by.iter() {
+            let top = add(&pys(py)?.max.bind(py).call1((&d,))?, &one)?;
+            let suf = owned(py, unsafe { ffi::PyNumber_Multiply(PyList::new_bound(py, [&n]).as_ptr(), add(&top, &one)?.as_ptr()) })?;
+            let mut m = n.clone();
+            for i in range(&sub(&top, &one)?, &int(py, -1), Some(-1))?.iter()? {
+                let i = i?;
+                let gi = get_obj(&d, &i)?;
+                if !gi.is_none() && gi.lt(&m)? {
+                    m = gi;
+                }
+                suf.set_item(i, &m)?;
+            }
+            out.set_item(hid, suf)?;
+        }
+        Ok(out)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (reg, visible=None, groups=None, index=None))]
 fn global_position<'py>(reg: &Bound<'py, PyAny>, visible: Option<&Bound<'py, PyAny>>, groups: Option<&Bound<'py, PyAny>>,
                         index: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    let py = reg.py();
-    let (uid, cursor) = (intern!(py, "uid"), intern!(py, "cursor"));
-    if let (Some(index), Some(groups)) = (index, groups) {
-        let mut pos = len_(groups)?;
-        for h in vis_hs(reg, visible)?.iter() {
-            let suf = get_obj(index, &h.getattr(uid)?)?;
-            if !suf.is_none() && h.getattr(cursor)?.lt(len_(&suf)?)? {
-                let v = suf.get_item(h.getattr(cursor)?)?;
-                if v.lt(&pos)? {
-                    pos = v;
+    guard(|| {
+        let py = reg.py();
+        let (uid, cursor) = (intern!(py, "uid"), intern!(py, "cursor"));
+        if let (Some(index), Some(groups)) = (index, groups) {
+            let mut pos = len_(groups)?;
+            for h in vis_hs(reg, visible)?.iter() {
+                let suf = get_obj(index, &h.getattr(uid)?)?;
+                if !suf.is_none() && h.getattr(cursor)?.lt(len_(&suf)?)? {
+                    let v = suf.get_item(h.getattr(cursor)?)?;
+                    if v.lt(&pos)? {
+                        pos = v;
+                    }
                 }
             }
+            return Ok(pos);
         }
-        return Ok(pos);
-    }
-    let cur = PyDict::new_bound(py);
-    for h in vis_hs(reg, visible)?.iter() {
-        let k = h.getattr(uid)?;
-        cur.set_item(k, h.getattr(cursor)?)?;
-    }
-    let built;
-    let groups = match groups {
-        Some(g) => g,
-        None => {
-            built = groups_of(reg, visible)?.into_any();
-            &built
+        let cur = PyDict::new_bound(py);
+        for h in vis_hs(reg, visible)?.iter() {
+            let k = h.getattr(uid)?;
+            cur.set_item(k, h.getattr(cursor)?)?;
         }
-    };
-    let mut n: i64 = 0;
-    'groups: for g in groups.iter()? {
-        for t in g?.iter()? {
-            let [_seq, hid, i] = unpack3(&t?)?;
-            if !i.lt(cur.as_any().get_item(hid)?)? {
-                break 'groups;
+        let built;
+        let groups = match groups {
+            Some(g) => g,
+            None => {
+                built = groups_of(reg, visible)?.into_any();
+                &built
             }
+        };
+        let mut n: i64 = 0;
+        'groups: for g in groups.iter()? {
+            for t in g?.iter()? {
+                let [_seq, hid, i] = unpack3(&t?)?;
+                if !i.lt(cur.as_any().get_item(hid)?)? {
+                    break 'groups;
+                }
+            }
+            n += 1;
         }
-        n += 1;
-    }
-    Ok(int(py, n))
+        Ok(int(py, n))
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (groups))]
 fn plan_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    let py = groups.py();
-    let by = PyDict::new_bound(py);
-    for (gi, grp) in groups.iter()?.enumerate() {
-        let gi = int(py, gi as i64);
-        for t in grp?.iter()? {
-            let [_seq, hid, i] = unpack3(&t?)?;
-            let l = match by.get_item(&hid)? {          // by.setdefault(hid, []).append: its own dict and lists
-                Some(l) => l.downcast_into::<PyList>()?,
-                None => {
-                    let l = PyList::empty_bound(py);
-                    by.set_item(&hid, &l)?;
-                    l
-                }
-            };
-            l.append(PyTuple::new_bound(py, [&gi, &i]))?;
-        }
-    }
-    let one = int(py, 1);
-    let out = PyDict::new_bound(py);
-    for (hid, items) in by.iter() {
-        let items = items.downcast_into::<PyList>()?;
-        items.sort()?;
-        let (gis, pref) = (PyList::empty_bound(py), PyList::empty_bound(py));
-        let mut m = int(py, 0);
-        for it in items.iter() {
-            let (gi, i) = (it.get_item(0)?, it.get_item(1)?);
-            if add(&i, &one)?.gt(&m)? {
-                m = add(&i, &one)?;
+    guard(|| {
+        let py = groups.py();
+        let by = PyDict::new_bound(py);
+        for (gi, grp) in groups.iter()?.enumerate() {
+            let gi = int(py, gi as i64);
+            for t in grp?.iter()? {
+                let [_seq, hid, i] = unpack3(&t?)?;
+                let l = match by.get_item(&hid)? {          // by.setdefault(hid, []).append: its own dict and lists
+                    Some(l) => l.downcast_into::<PyList>()?,
+                    None => {
+                        let l = PyList::empty_bound(py);
+                        by.set_item(&hid, &l)?;
+                        l
+                    }
+                };
+                l.append(PyTuple::new_bound(py, [&gi, &i]))?;
             }
-            gis.append(gi)?;
-            pref.append(&m)?;
         }
-        out.set_item(hid, PyTuple::new_bound(py, [gis.into_any(), pref.into_any()]))?;
-    }
-    Ok(out)
+        let one = int(py, 1);
+        let out = PyDict::new_bound(py);
+        for (hid, items) in by.iter() {
+            let items = items.downcast_into::<PyList>()?;
+            items.sort()?;
+            let (gis, pref) = (PyList::empty_bound(py), PyList::empty_bound(py));
+            let mut m = int(py, 0);
+            for it in items.iter() {
+                let (gi, i) = (it.get_item(0)?, it.get_item(1)?);
+                if add(&i, &one)?.gt(&m)? {
+                    m = add(&i, &one)?;
+                }
+                gis.append(gi)?;
+                pref.append(&m)?;
+            }
+            out.set_item(hid, PyTuple::new_bound(py, [gis.into_any(), pref.into_any()]))?;
+        }
+        Ok(out)
+    })
 }
 
 fn plan<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, vis: Option<&Bound<'py, PyAny>>,
@@ -426,7 +441,9 @@ fn plan<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, vis: Option<&Bound<
 #[pyo3(signature = (reg, g, visible=None, groups=None, index=None))]
 fn plan_global_goto<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, visible: Option<&Bound<'py, PyAny>>,
                          groups: Option<&Bound<'py, PyAny>>, index: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyDict>> {
-    plan(reg, g, visible, groups, index)
+    guard(|| {
+        plan(reg, g, visible, groups, index)
+    })
 }
 
 fn stroke(e: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -448,102 +465,108 @@ fn stroke(e: &Bound<'_, PyAny>) -> PyResult<bool> {
 #[pyfunction]
 #[pyo3(signature = (e))]
 fn stroke_step(e: &Bound<'_, PyAny>) -> PyResult<bool> {
-    stroke(e)
+    guard(|| {
+        stroke(e)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (reg, g, visible=None, groups=None, index=None))]
 fn transition<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, visible: Option<&Bound<'py, PyAny>>,
                    groups: Option<&Bound<'py, PyAny>>, index: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyList>> {
-    let py = reg.py();
-    let target = plan(reg, g, visible, groups, index)?;
-    let (uid, cursor, entries, members, seq) =
-        (intern!(py, "uid"), intern!(py, "cursor"), intern!(py, "entries"), intern!(py, "members"), intern!(py, "seq"));
-    let (undo, redo, free) = (PyList::empty_bound(py), PyList::empty_bound(py), PyDict::new_bound(py));
-    for h in vis_hs(reg, visible)?.iter() {
-        let (k, c) = (h.getattr(uid)?, h.getattr(cursor)?);
-        let t = target.get_item(&k)?.unwrap_or(c);
-        let one = h.getattr(members)?.len()? == 1;
-        let steps = |lo: &Bound<'py, PyAny>, hi: &Bound<'py, PyAny>, out: &Bound<'py, PyList>| -> PyResult<()> {
-            for i in range(lo, hi, None)?.iter()? {
-                let i = i?;
-                out.append(tuple3(&h.getattr(entries)?.get_item(&i)?.getattr(seq)?, &h.getattr(uid)?, &i))?;
-                let f = one && stroke(&h.getattr(entries)?.get_item(&i)?)?;
-                free.set_item(PyTuple::new_bound(py, [h.getattr(uid)?, i]), f)?;
-            }
-            Ok(())
-        };
-        steps(&t, &h.getattr(cursor)?, &undo)?;
-        steps(&h.getattr(cursor)?, &t, &redo)?;
-    }
-    let mut moves: Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>, bool)> = Vec::new();
-    sort_reverse(&undo)?;
-    redo.sort()?;
-    let one = int(py, 1);
-    for (items, u) in [(undo, true), (redo, false)] {
-        let run = PyDict::new_bound(py);        // R056: history uid -> its move in the current run of stroke steps
-        for t in items.iter() {
-            let [_seq, hid, i] = unpack3(&t)?;
-            let cur = if u { i.clone() } else { add(&i, &one)? };
-            let same_last = |moves: &Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>, bool)>| -> PyResult<bool> {
-                Ok(match moves.last() {
-                    Some(last) => last.0.eq(&hid)? && last.2 == u,
-                    None => false,
-                })
+    guard(|| {
+        let py = reg.py();
+        let target = plan(reg, g, visible, groups, index)?;
+        let (uid, cursor, entries, members, seq) =
+            (intern!(py, "uid"), intern!(py, "cursor"), intern!(py, "entries"), intern!(py, "members"), intern!(py, "seq"));
+        let (undo, redo, free) = (PyList::empty_bound(py), PyList::empty_bound(py), PyDict::new_bound(py));
+        for h in vis_hs(reg, visible)?.iter() {
+            let (k, c) = (h.getattr(uid)?, h.getattr(cursor)?);
+            let t = target.get_item(&k)?.unwrap_or(c);
+            let one = h.getattr(members)?.len()? == 1;
+            let steps = |lo: &Bound<'py, PyAny>, hi: &Bound<'py, PyAny>, out: &Bound<'py, PyList>| -> PyResult<()> {
+                for i in range(lo, hi, None)?.iter()? {
+                    let i = i?;
+                    out.append(tuple3(&h.getattr(entries)?.get_item(&i)?.getattr(seq)?, &h.getattr(uid)?, &i))?;
+                    let f = one && stroke(&h.getattr(entries)?.get_item(&i)?)?;
+                    free.set_item(PyTuple::new_bound(py, [h.getattr(uid)?, i]), f)?;
+                }
+                Ok(())
             };
-            if free.as_any().get_item(PyTuple::new_bound(py, [&hid, &i]))?.is_truthy()? {
-                if let Some(k) = run.get_item(&hid)? {
-                    let k: usize = k.extract()?;
-                    moves[k] = (hid, cur, u);
+            steps(&t, &h.getattr(cursor)?, &undo)?;
+            steps(&h.getattr(cursor)?, &t, &redo)?;
+        }
+        let mut moves: Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>, bool)> = Vec::new();
+        sort_reverse(&undo)?;
+        redo.sort()?;
+        let one = int(py, 1);
+        for (items, u) in [(undo, true), (redo, false)] {
+            let run = PyDict::new_bound(py);        // R056: history uid -> its move in the current run of stroke steps
+            for t in items.iter() {
+                let [_seq, hid, i] = unpack3(&t)?;
+                let cur = if u { i.clone() } else { add(&i, &one)? };
+                let same_last = |moves: &Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>, bool)>| -> PyResult<bool> {
+                    Ok(match moves.last() {
+                        Some(last) => last.0.eq(&hid)? && last.2 == u,
+                        None => false,
+                    })
+                };
+                if free.as_any().get_item(PyTuple::new_bound(py, [&hid, &i]))?.is_truthy()? {
+                    if let Some(k) = run.get_item(&hid)? {
+                        let k: usize = k.extract()?;
+                        moves[k] = (hid, cur, u);
+                        continue;
+                    }
+                    if same_last(&moves)? {
+                        *moves.last_mut().unwrap() = (hid.clone(), cur, u);
+                    } else {
+                        moves.push((hid.clone(), cur, u));
+                    }
+                    run.set_item(hid, moves.len() - 1)?;
                     continue;
                 }
+                run.clear();
                 if same_last(&moves)? {
-                    *moves.last_mut().unwrap() = (hid.clone(), cur, u);
+                    *moves.last_mut().unwrap() = (hid, cur, u);
                 } else {
-                    moves.push((hid.clone(), cur, u));
+                    moves.push((hid, cur, u));
                 }
-                run.set_item(hid, moves.len() - 1)?;
-                continue;
-            }
-            run.clear();
-            if same_last(&moves)? {
-                *moves.last_mut().unwrap() = (hid, cur, u);
-            } else {
-                moves.push((hid, cur, u));
             }
         }
-    }
-    let out = PyList::empty_bound(py);
-    for (hid, cur, _) in moves {
-        out.append(PyTuple::new_bound(py, [hid, cur]))?;
-    }
-    Ok(out)
+        let out = PyList::empty_bound(py);
+        for (hid, cur, _) in moves {
+            out.append(PyTuple::new_bound(py, [hid, cur]))?;
+        }
+        Ok(out)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (reg, old_g, new_g, visible=None, groups=None))]
 fn pivot_entry<'py>(reg: &Bound<'py, PyAny>, old_g: &Bound<'py, PyAny>, new_g: &Bound<'py, PyAny>,
                     visible: Option<&Bound<'py, PyAny>>, groups: Option<&Bound<'py, PyAny>>) -> PyResult<PyObject> {
-    let py = reg.py();
-    let built;
-    let groups = match groups {
-        Some(g) => g,
-        None => {
-            built = groups_of(reg, visible)?.into_any();
-            &built
+    guard(|| {
+        let py = reg.py();
+        let built;
+        let groups = match groups {
+            Some(g) => g,
+            None => {
+                built = groups_of(reg, visible)?.into_any();
+                &built
+            }
+        };
+        if !groups.is_truthy()? {
+            return Ok(py.None());
         }
-    };
-    if !groups.is_truthy()? {
-        return Ok(py.None());
-    }
-    let one = int(py, 1);
-    let k = if new_g.lt(old_g)? {
-        min_(new_g.clone(), sub(&len_(groups)?, &one)?)?
-    } else {
-        max_(int(py, 0), sub(&min_(new_g.clone(), len_(groups)?)?, &one)?)?
-    };
-    let [_seq, hid, i] = unpack3(&groups.get_item(k)?.get_item(0)?)?;
-    Ok(PyTuple::new_bound(py, [hid, i]).into_any().unbind())
+        let one = int(py, 1);
+        let k = if new_g.lt(old_g)? {
+            min_(new_g.clone(), sub(&len_(groups)?, &one)?)?
+        } else {
+            max_(int(py, 0), sub(&min_(new_g.clone(), len_(groups)?)?, &one)?)?
+        };
+        let [_seq, hid, i] = unpack3(&groups.get_item(k)?.get_item(0)?)?;
+        Ok(PyTuple::new_bound(py, [hid, i]).into_any().unbind())
+    })
 }
 
 // ------------------------------------------------------------------------------ bl/runtime.py's kept groups
@@ -551,24 +574,26 @@ fn pivot_entry<'py>(reg: &Bound<'py, PyAny>, old_g: &Bound<'py, PyAny>, new_g: &
 #[pyfunction]
 #[pyo3(signature = (h))]
 fn hist_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
-    let py = h.py();
-    let (entries, seq) = (intern!(py, "entries"), intern!(py, "seq"));
-    let members = owned(py, unsafe { ffi::PySequence_Tuple(h.getattr(intern!(py, "members"))?.as_ptr()) })?;
-    let n = len_(&h.getattr(entries)?)?;
-    let end = |at: i64| -> PyResult<Bound<'py, PyAny>> {
-        Ok(if h.getattr(entries)?.is_truthy()? {
-            let l = h.getattr(entries)?;
-            match l.downcast_exact::<PyList>() {
-                Ok(x) => x.get_item(if at < 0 { x.len() - 1 } else { 0 })?, // not empty: checked above
-                Err(_) => l.get_item(at)?,
-            }
-            .getattr(seq)?
-        } else {
-            int(py, 0)
-        })
-    };
-    let (first, last) = (end(0)?, end(-1)?);
-    Ok(PyTuple::new_bound(py, [members, n, first, last]))
+    guard(|| {
+        let py = h.py();
+        let (entries, seq) = (intern!(py, "entries"), intern!(py, "seq"));
+        let members = owned(py, unsafe { ffi::PySequence_Tuple(h.getattr(intern!(py, "members"))?.as_ptr()) })?;
+        let n = len_(&h.getattr(entries)?)?;
+        let end = |at: i64| -> PyResult<Bound<'py, PyAny>> {
+            Ok(if h.getattr(entries)?.is_truthy()? {
+                let l = h.getattr(entries)?;
+                match l.downcast_exact::<PyList>() {
+                    Ok(x) => x.get_item(if at < 0 { x.len() - 1 } else { 0 })?, // not empty: checked above
+                    Err(_) => l.get_item(at)?,
+                }
+                .getattr(seq)?
+            } else {
+                int(py, 0)
+            })
+        };
+        let (first, last) = (end(0)?, end(-1)?);
+        Ok(PyTuple::new_bound(py, [members, n, first, last]))
+    })
 }
 
 fn extend<'py>(state: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>, vis: &Bound<'py, PyAny>,
@@ -628,51 +653,55 @@ fn extend<'py>(state: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>, vis: &Bound<'
 #[pyo3(signature = (state, reg, vis, sigs))]
 fn extend_groups<'py>(state: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>, vis: &Bound<'py, PyAny>,
                       sigs: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyList>>> {
-    extend(state, reg, vis, sigs)
+    guard(|| {
+        extend(state, reg, vis, sigs)
+    })
 }
 
 #[pyfunction]
 #[pyo3(signature = (state, ver, reg, vis))]
 fn kept_groups<'py>(state: &Bound<'py, PyAny>, ver: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>,
                     vis: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = reg.py();
-    let vis = pys(py)?.frozenset.bind(py).call1((vis,))?;
-    let sigs = PyDict::new_bound(py);
-    for h in reg.getattr(intern!(py, "histories"))?.call_method0(intern!(py, "values"))?.iter()? {
-        let h = h?;
-        let k = h.getattr(intern!(py, "uid"))?;
-        sigs.set_item(k, hist_sig(&h)?)?;
-    }
-    let next = reg.getattr(intern!(py, "next_seq"))?;
-    let items = sigs.items();
-    items.sort()?;
-    let key = PyTuple::new_bound(py, [id_(reg), next, vis.clone(), items.to_tuple().into_any()]);
-    if get(state, intern!(py, "key"))?.eq(&key)? {
-        return state.get_item(intern!(py, "groups"));
-    }
-    let groups = match extend(state, reg, &vis, sigs.as_any())? {
-        Some(g) => g,
-        None => groups_of(reg, Some(&vis))?,
-    };
-    let one = int(py, 1);
-    let exact = state.downcast_exact::<PyDict>().ok();
-    match exact {
-        Some(d) => d.clear(),
-        None => drop(state.call_method0(intern!(py, "clear"))?),
-    }
-    let v = add(&ver.get_item(0)?, &one)?;
-    let kw = PyDict::new_bound(py);
-    for (k, x) in [("key", key.into_any()), ("groups", groups.clone().into_any()), ("vis", vis), ("reg", id_(reg)),
-                   ("sigs", sigs.into_any()), ("ver", v)] {
-        kw.set_item(k, x)?;
-    }
-    match exact {
-        Some(d) => d.update(kw.as_mapping())?,
-        None => drop(state.call_method(intern!(py, "update"), (), Some(&kw))?),
-    }
-    let bumped = owned(py, unsafe { ffi::PyNumber_InPlaceAdd(ver.get_item(0)?.as_ptr(), one.as_ptr()) })?;
-    ver.set_item(0, bumped)?;
-    Ok(groups.into_any())
+    guard(|| {
+        let py = reg.py();
+        let vis = pys(py)?.frozenset.bind(py).call1((vis,))?;
+        let sigs = PyDict::new_bound(py);
+        for h in reg.getattr(intern!(py, "histories"))?.call_method0(intern!(py, "values"))?.iter()? {
+            let h = h?;
+            let k = h.getattr(intern!(py, "uid"))?;
+            sigs.set_item(k, hist_sig(&h)?)?;
+        }
+        let next = reg.getattr(intern!(py, "next_seq"))?;
+        let items = sigs.items();
+        items.sort()?;
+        let key = PyTuple::new_bound(py, [id_(reg), next, vis.clone(), items.to_tuple().into_any()]);
+        if get(state, intern!(py, "key"))?.eq(&key)? {
+            return state.get_item(intern!(py, "groups"));
+        }
+        let groups = match extend(state, reg, &vis, sigs.as_any())? {
+            Some(g) => g,
+            None => groups_of(reg, Some(&vis))?,
+        };
+        let one = int(py, 1);
+        let exact = state.downcast_exact::<PyDict>().ok();
+        match exact {
+            Some(d) => d.clear(),
+            None => drop(state.call_method0(intern!(py, "clear"))?),
+        }
+        let v = add(&ver.get_item(0)?, &one)?;
+        let kw = PyDict::new_bound(py);
+        for (k, x) in [("key", key.into_any()), ("groups", groups.clone().into_any()), ("vis", vis), ("reg", id_(reg)),
+                       ("sigs", sigs.into_any()), ("ver", v)] {
+            kw.set_item(k, x)?;
+        }
+        match exact {
+            Some(d) => d.update(kw.as_mapping())?,
+            None => drop(state.call_method(intern!(py, "update"), (), Some(&kw))?),
+        }
+        let bumped = owned(py, unsafe { ffi::PyNumber_InPlaceAdd(ver.get_item(0)?.as_ptr(), one.as_ptr()) })?;
+        ver.set_item(0, bumped)?;
+        Ok(groups.into_any())
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
