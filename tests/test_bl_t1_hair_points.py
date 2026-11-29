@@ -133,7 +133,7 @@ def test_points_grow_back_keeps_values():
 
 
 def test_points_grow_back_keeps_unrecorded_types():
-    """B2, B3, D191: attributes Hindsight can't record (strings, pairs of 16-bit integers) are left alone
+    """B2, B3, D192: attributes Hindsight can't record (strings, pairs of 16-bit integers) are left alone
     when a point cloud is given its points back: they aren't removed, the first points keep their values,
     as resizing keeps them, on Blender 5.1's way round its resize bug too, and the new points' strings are
     empty (Blender's resize leaves them uninitialised)."""
