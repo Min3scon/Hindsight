@@ -182,7 +182,8 @@ def test_facades_name_the_engine():
     for name in ("registry_to_format5", "registry_from_format5", "hand_over", "take_back", "index_doc",
                  "parts_to_bytes", "_Part", "_located", "_history_parts", "_encode_raw", "_json_default",
                  "_meta_for_json", "_hist_doc", "_registry_doc"):
-        assert getattr(persist, name) is getattr(N, name.lstrip("_") if name != "_Part" else "_Part"), name
+        eng = {"_Part": "_Part", "_json_default": "meta_json_default", "parts_to_bytes": "join_parts"}.get(name, name.lstrip("_"))
+        assert getattr(persist, name) is getattr(N, eng), name
     tree = ast.parse(open(persist.__file__, encoding="utf-8").read())
     defs = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
     assert not defs & {"registry_to_format5", "registry_from_format5", "hand_over", "take_back", "index_doc",
