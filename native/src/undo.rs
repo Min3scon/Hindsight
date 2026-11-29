@@ -13,6 +13,7 @@ use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyDict, PyLong, PyModule};
 
 use crate::Buf;
+use crate::guard;
 
 struct Cache {
     np: Py<PyModule>,
@@ -86,14 +87,16 @@ fn view_bits<'py>(c: &Cache, arr: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyA
 
 #[pyfunction]
 fn undo_as_xor<'py>(d: &Bound<'py, PyAny>, before: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = d.py();
-    if d.getattr(intern!(py, "op"))?.eq(0)? || d.getattr(intern!(py, "idx"))?.getattr(intern!(py, "size"))?.eq(0)? {
-        return d.getattr(intern!(py, "vals"));
-    }
-    let c = pys(py)?;
-    let w = d.getattr(intern!(py, "vals"))?.getattr(intern!(py, "shape"))?.get_item(1)?;
-    let ob = view_bits(c, before)?.call_method1(intern!(py, "reshape"), (-1, w))?.get_item(d.getattr(intern!(py, "idx"))?)?;
-    ob.bitxor(ob.add(d.getattr(intern!(py, "vals"))?)?)
+    guard(|| {
+        let py = d.py();
+        if d.getattr(intern!(py, "op"))?.eq(0)? || d.getattr(intern!(py, "idx"))?.getattr(intern!(py, "size"))?.eq(0)? {
+            return d.getattr(intern!(py, "vals"));
+        }
+        let c = pys(py)?;
+        let w = d.getattr(intern!(py, "vals"))?.getattr(intern!(py, "shape"))?.get_item(1)?;
+        let ob = view_bits(c, before)?.call_method1(intern!(py, "reshape"), (-1, w))?.get_item(d.getattr(intern!(py, "idx"))?)?;
+        ob.bitxor(ob.add(d.getattr(intern!(py, "vals"))?)?)
+    })
 }
 
 /// seen == 0 - rec, wrapping, element by element (numpy's `np.zeros_like(rec) - rec` for integer arrays).
@@ -112,85 +115,89 @@ fn is_negation(s: &[u8], r: &[u8], size: usize) -> bool {
 #[pyfunction]
 fn undo_same_change<'py>(seen: &Bound<'py, PyAny>, rec: &Bound<'py, PyAny>, before: &Bound<'py, PyAny>,
                          inverse: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = seen.py();
-    let c = pys(py)?;
-    let no = || PyBool::new_bound(py, false).to_owned().into_any();
-    if !array_equal(c, &seen.getattr(intern!(py, "idx"))?, &rec.getattr(intern!(py, "idx"))?)? {
-        return Ok(no());
-    }
-    let op = intern!(py, "op");
-    let vals = intern!(py, "vals");
-    let shape = intern!(py, "shape");
-    if seen.getattr(op)?.eq(1)? && rec.getattr(op)?.eq(1)? {
-        let want = if inverse.is_truthy()? {
-            let rv = rec.getattr(vals)?;
-            let sv = seen.getattr(vals)?;
-            if let Some((s, r, size, same_shape)) = plain(c, &sv, &rv, "iu")? {
-                return Ok(PyBool::new_bound(py, same_shape && is_negation(s.bytes(), r.bytes(), size)).to_owned().into_any());
+    guard(|| {
+        let py = seen.py();
+        let c = pys(py)?;
+        let no = || PyBool::new_bound(py, false).to_owned().into_any();
+        if !array_equal(c, &seen.getattr(intern!(py, "idx"))?, &rec.getattr(intern!(py, "idx"))?)? {
+            return Ok(no());
+        }
+        let op = intern!(py, "op");
+        let vals = intern!(py, "vals");
+        let shape = intern!(py, "shape");
+        if seen.getattr(op)?.eq(1)? && rec.getattr(op)?.eq(1)? {
+            let want = if inverse.is_truthy()? {
+                let rv = rec.getattr(vals)?;
+                let sv = seen.getattr(vals)?;
+                if let Some((s, r, size, same_shape)) = plain(c, &sv, &rv, "iu")? {
+                    return Ok(PyBool::new_bound(py, same_shape && is_negation(s.bytes(), r.bytes(), size)).to_owned().into_any());
+                }
+                c.np.bind(py).getattr(intern!(py, "zeros_like"))?.call1((&rv,))?.sub(rec.getattr(vals)?)?
+            } else {
+                rec.getattr(vals)?
+            };
+            let same = seen.getattr(vals)?.getattr(shape)?.rich_compare(want.getattr(shape)?, CompareOp::Eq)?;
+            if !same.is_truthy()? {
+                return Ok(same);
             }
-            c.np.bind(py).getattr(intern!(py, "zeros_like"))?.call1((&rv,))?.sub(rec.getattr(vals)?)?
-        } else {
-            rec.getattr(vals)?
-        };
-        let same = seen.getattr(vals)?.getattr(shape)?.rich_compare(want.getattr(shape)?, CompareOp::Eq)?;
+            return Ok(PyBool::new_bound(py, array_equal(c, &seen.getattr(vals)?, &want)?).to_owned().into_any());
+        }
+        // a format 2 step (XOR) is the same change in both directions
+        let a = undo_as_xor(seen, before)?;
+        if !rec.getattr(op)?.eq(0)? {
+            return Ok(no());
+        }
+        let b = rec.getattr(vals)?;
+        if b.is_none() {
+            return Ok(no());
+        }
+        let same = a.getattr(shape)?.rich_compare(b.getattr(shape)?, CompareOp::Eq)?;
         if !same.is_truthy()? {
             return Ok(same);
         }
-        return Ok(PyBool::new_bound(py, array_equal(c, &seen.getattr(vals)?, &want)?).to_owned().into_any());
-    }
-    // a format 2 step (XOR) is the same change in both directions
-    let a = undo_as_xor(seen, before)?;
-    if !rec.getattr(op)?.eq(0)? {
-        return Ok(no());
-    }
-    let b = rec.getattr(vals)?;
-    if b.is_none() {
-        return Ok(no());
-    }
-    let same = a.getattr(shape)?.rich_compare(b.getattr(shape)?, CompareOp::Eq)?;
-    if !same.is_truthy()? {
-        return Ok(same);
-    }
-    Ok(PyBool::new_bound(py, array_equal(c, &a, &b)?).to_owned().into_any())
+        Ok(PyBool::new_bound(py, array_equal(c, &a, &b)?).to_owned().into_any())
+    })
 }
 
 #[pyfunction]
 fn undo_deltas_match(seen: &Bound<'_, PyAny>, rec: &Bound<'_, PyAny>, st: &Bound<'_, PyAny>,
                      inverse: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let py = seen.py();
-    let (kind, deltas, key) = (intern!(py, "kind"), intern!(py, "deltas"), intern!(py, "key"));
-    if seen.getattr(kind)?.ne("DELTA")? || rec.getattr(kind)?.ne("DELTA")?
-        || seen.getattr(deltas)?.len()? != rec.getattr(deltas)?.len()? {
-        return Ok(false);
-    }
-    let by_key = PyDict::new_bound(py);
-    for d in rec.getattr(deltas)?.iter()? {
-        let d = d?;
-        by_key.set_item(d.getattr(key)?, &d)?;
-    }
-    let c = pys(py)?;
-    let eng = c.eng.bind(py);
-    for d in seen.getattr(deltas)?.iter()? {
-        let d = d?;
-        let Some(e) = by_key.get_item(d.getattr(key)?)? else { return Ok(false) };
-        if e.is_none() {
+    guard(|| {
+        let py = seen.py();
+        let (kind, deltas, key) = (intern!(py, "kind"), intern!(py, "deltas"), intern!(py, "key"));
+        if seen.getattr(kind)?.ne("DELTA")? || rec.getattr(kind)?.ne("DELTA")?
+            || seen.getattr(deltas)?.len()? != rec.getattr(deltas)?.len()? {
             return Ok(false);
         }
-        let mut before = st.getattr(intern!(py, "light"))?.call_method1(intern!(py, "get"), (d.getattr(key)?,))?;
-        if before.is_none() {
-            let counts = st.getattr(intern!(py, "counts"))?;
-            let dom = eng.getattr(intern!(py, "split_key"))?.call1((d.getattr(key)?,))?.get_item(1)?;
-            let n = py.get_type_bound::<PyLong>().call1((counts.get_item(dom)?,))?;
-            let n = n.mul(eng.getattr(intern!(py, "key_width"))?.call1((d.getattr(key)?,))?)?;
-            let kw = PyDict::new_bound(py);
-            kw.set_item("dtype", eng.getattr(intern!(py, "key_dtype"))?.call1((d.getattr(key)?,))?)?;
-            before = c.np.bind(py).getattr(intern!(py, "zeros"))?.call((n,), Some(&kw))?;
+        let by_key = PyDict::new_bound(py);
+        for d in rec.getattr(deltas)?.iter()? {
+            let d = d?;
+            by_key.set_item(d.getattr(key)?, &d)?;
         }
-        if !undo_same_change(&d, &e, &before, inverse)?.is_truthy()? {
-            return Ok(false);
+        let c = pys(py)?;
+        let eng = c.eng.bind(py);
+        for d in seen.getattr(deltas)?.iter()? {
+            let d = d?;
+            let Some(e) = by_key.get_item(d.getattr(key)?)? else { return Ok(false) };
+            if e.is_none() {
+                return Ok(false);
+            }
+            let mut before = st.getattr(intern!(py, "light"))?.call_method1(intern!(py, "get"), (d.getattr(key)?,))?;
+            if before.is_none() {
+                let counts = st.getattr(intern!(py, "counts"))?;
+                let dom = eng.getattr(intern!(py, "split_key"))?.call1((d.getattr(key)?,))?.get_item(1)?;
+                let n = py.get_type_bound::<PyLong>().call1((counts.get_item(dom)?,))?;
+                let n = n.mul(eng.getattr(intern!(py, "key_width"))?.call1((d.getattr(key)?,))?)?;
+                let kw = PyDict::new_bound(py);
+                kw.set_item("dtype", eng.getattr(intern!(py, "key_dtype"))?.call1((d.getattr(key)?,))?)?;
+                before = c.np.bind(py).getattr(intern!(py, "zeros"))?.call((n,), Some(&kw))?;
+            }
+            if !undo_same_change(&d, &e, &before, inverse)?.is_truthy()? {
+                return Ok(false);
+            }
         }
-    }
-    Ok(true)
+        Ok(true)
+    })
 }
 
 /// A TOPO step's two snapshots hold the same mesh: the same counts, the same arrays bit for bit.
@@ -226,34 +233,38 @@ fn same_snapshot(c: &Cache, s1: &Bound<'_, PyAny>, s2: &Bound<'_, PyAny>) -> PyR
 #[pyfunction]
 fn undo_inverse_matches(new: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, st: &Bound<'_, PyAny>,
                         inverse: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let py = new.py();
-    let kind = intern!(py, "kind");
-    if new.getattr(kind)?.eq("DELTA")? {
-        return undo_deltas_match(new, old, st, inverse);
-    }
-    if new.getattr(kind)?.eq("TOPO")? && old.getattr(kind)?.eq("TOPO")? && !old.getattr(intern!(py, "before"))?.is_none() {
-        let c = pys(py)?;
-        let (before, after) = (intern!(py, "before"), intern!(py, "after"));
-        return Ok((same_snapshot(c, &new.getattr(after)?, &old.getattr(before)?)?
-                   && same_snapshot(c, &new.getattr(before)?, &old.getattr(after)?)?)
-            || (same_snapshot(c, &new.getattr(after)?, &old.getattr(after)?)?
-                && same_snapshot(c, &new.getattr(before)?, &old.getattr(before)?)?));
-    }
-    Ok(false)
+    guard(|| {
+        let py = new.py();
+        let kind = intern!(py, "kind");
+        if new.getattr(kind)?.eq("DELTA")? {
+            return undo_deltas_match(new, old, st, inverse);
+        }
+        if new.getattr(kind)?.eq("TOPO")? && old.getattr(kind)?.eq("TOPO")? && !old.getattr(intern!(py, "before"))?.is_none() {
+            let c = pys(py)?;
+            let (before, after) = (intern!(py, "before"), intern!(py, "after"));
+            return Ok((same_snapshot(c, &new.getattr(after)?, &old.getattr(before)?)?
+                       && same_snapshot(c, &new.getattr(before)?, &old.getattr(after)?)?)
+                || (same_snapshot(c, &new.getattr(after)?, &old.getattr(after)?)?
+                    && same_snapshot(c, &new.getattr(before)?, &old.getattr(before)?)?));
+        }
+        Ok(false)
+    })
 }
 
 #[pyfunction]
 fn undo_apply_to_state(st: &Bound<'_, PyAny>, step: &Bound<'_, PyAny>) -> PyResult<()> {
-    let py = st.py();
-    if step.getattr(intern!(py, "kind"))?.eq("DELTA")? {
-        for d in step.getattr(intern!(py, "deltas"))?.iter()? {
-            st.call_method1(intern!(py, "apply_delta"), (d?, true))?;
+    guard(|| {
+        let py = st.py();
+        if step.getattr(intern!(py, "kind"))?.eq("DELTA")? {
+            for d in step.getattr(intern!(py, "deltas"))?.iter()? {
+                st.call_method1(intern!(py, "apply_delta"), (d?, true))?;
+            }
+        } else {
+            st.call_method1(intern!(py, "set_snapshot"), (step.getattr(intern!(py, "after"))?,))?;
         }
-    } else {
-        st.call_method1(intern!(py, "set_snapshot"), (step.getattr(intern!(py, "after"))?,))?;
-    }
-    st.getattr(intern!(py, "removed"))?.call_method0(intern!(py, "clear"))?;
-    Ok(())
+        st.getattr(intern!(py, "removed"))?.call_method0(intern!(py, "clear"))?;
+        Ok(())
+    })
 }
 
 fn dyn_record(h: &Bound<'_, PyAny>, i: Bound<'_, PyAny>, side: usize) -> PyResult<bool> {
@@ -271,20 +282,22 @@ fn dyn_record(h: &Bound<'_, PyAny>, i: Bound<'_, PyAny>, side: usize) -> PyResul
 /// Whether Dyntopo was on at history position pos (D145): any Exception reading the records means off.
 #[pyfunction]
 fn undo_dyn_at(h: &Bound<'_, PyAny>, pos: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let py = h.py();
-    let r = (|| -> PyResult<bool> {
-        if pos.gt(0)? {
-            return dyn_record(h, pos.sub(1)?, 1);
+    guard(|| {
+        let py = h.py();
+        let r = (|| -> PyResult<bool> {
+            if pos.gt(0)? {
+                return dyn_record(h, pos.sub(1)?, 1);
+            }
+            if h.getattr(intern!(py, "entries"))?.is_truthy()? {
+                return dyn_record(h, 0i32.into_py(py).into_bound(py), 0);
+            }
+            Ok(false)
+        })();
+        match r {
+            Err(e) if e.is_instance_of::<PyException>(py) => Ok(false),
+            r => r,
         }
-        if h.getattr(intern!(py, "entries"))?.is_truthy()? {
-            return dyn_record(h, 0i32.into_py(py).into_bound(py), 0);
-        }
-        Ok(false)
-    })();
-    match r {
-        Err(e) if e.is_instance_of::<PyException>(py) => Ok(false),
-        r => r,
-    }
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

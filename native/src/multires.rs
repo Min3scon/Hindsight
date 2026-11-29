@@ -6,6 +6,7 @@ use pyo3::exceptions::PyException;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyList, PyMemoryView, PyModule, PySlice, PyTuple};
+use crate::guard;
 
 const OWN_IDS: [&[u8; 4]; 2] = [b"ME\0\0", b"KE\0\0"]; // the mesh and its shape keys; DATA blocks follow their owner
 
@@ -80,45 +81,49 @@ fn read<'py>(raw: &Bound<'py, PyAny>) -> PyResult<(Option<Bound<'py, PyAny>>, Ve
 
 #[pyfunction]
 fn multires_blend_blocks<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
-    let py = raw.py();
-    let (_, found) = read(raw)?;
-    Ok(PyList::new_bound(py, found.iter().map(|(p, c, n)| PyTuple::new_bound(py, [p.into_py(py), PyBytes::new_bound(py, c).into_any().unbind(), n.into_py(py)]))))
+    guard(|| {
+        let py = raw.py();
+        let (_, found) = read(raw)?;
+        Ok(PyList::new_bound(py, found.iter().map(|(p, c, n)| PyTuple::new_bound(py, [p.into_py(py), PyBytes::new_bound(py, c).into_any().unbind(), n.into_py(py)]))))
+    })
 }
 
 #[pyfunction]
 fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = raw.py();
-    let kw = pyo3::types::PyDict::new_bound(py);
-    kw.set_item("digest_size", 16)?;
-    let h = py.import_bound(intern!(py, "hashlib"))?.getattr(intern!(py, "blake2b"))?.call((), Some(&kw))?;
-    let update = h.getattr(intern!(py, "update"))?;
-    let (src, found) = read(raw)?;
-    if found.is_empty() {
-        update.call1((raw,))?;
-        return h.call_method0(intern!(py, "digest"));
-    }
-    let mv = PyMemoryView::from_bound(src.as_ref().unwrap())?;
-    let mut own = false;
-    let mut run: Option<(usize, usize)> = None; // adjacent own blocks, fed in one update
-    for (pos, code, n) in found {
-        if &code != b"DATA" {
-            own = OWN_IDS.contains(&&code);
+    guard(|| {
+        let py = raw.py();
+        let kw = pyo3::types::PyDict::new_bound(py);
+        kw.set_item("digest_size", 16)?;
+        let h = py.import_bound(intern!(py, "hashlib"))?.getattr(intern!(py, "blake2b"))?.call((), Some(&kw))?;
+        let update = h.getattr(intern!(py, "update"))?;
+        let (src, found) = read(raw)?;
+        if found.is_empty() {
+            update.call1((raw,))?;
+            return h.call_method0(intern!(py, "digest"));
         }
-        if own {
-            run = match run {
-                Some((a, b)) if b == pos => Some((a, pos + n)),
-                Some((a, b)) => {
-                    update.call1((mv.get_item(PySlice::new_bound(py, a as isize, b as isize, 1))?,))?;
-                    Some((pos, pos + n))
-                }
-                None => Some((pos, pos + n)),
-            };
+        let mv = PyMemoryView::from_bound(src.as_ref().unwrap())?;
+        let mut own = false;
+        let mut run: Option<(usize, usize)> = None; // adjacent own blocks, fed in one update
+        for (pos, code, n) in found {
+            if &code != b"DATA" {
+                own = OWN_IDS.contains(&&code);
+            }
+            if own {
+                run = match run {
+                    Some((a, b)) if b == pos => Some((a, pos + n)),
+                    Some((a, b)) => {
+                        update.call1((mv.get_item(PySlice::new_bound(py, a as isize, b as isize, 1))?,))?;
+                        Some((pos, pos + n))
+                    }
+                    None => Some((pos, pos + n)),
+                };
+            }
         }
-    }
-    if let Some((a, b)) = run {
-        update.call1((mv.get_item(PySlice::new_bound(py, a as isize, b as isize, 1))?,))?;
-    }
-    h.call_method0(intern!(py, "digest"))
+        if let Some((a, b)) = run {
+            update.call1((mv.get_item(PySlice::new_bound(py, a as isize, b as isize, 1))?,))?;
+        }
+        h.call_method0(intern!(py, "digest"))
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

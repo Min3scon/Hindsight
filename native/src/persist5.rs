@@ -68,8 +68,11 @@ fn crc<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny
 
 /// format5_setup(persist): the module whose settings and names the functions below read at each call.
 #[pyfunction]
-fn format5_setup(module: PyObject) {
-    *MODULE.lock().unwrap_or_else(|e| e.into_inner()) = Some(module);
+fn format5_setup(module: PyObject) -> PyResult<()> {
+    guard(|| {
+        *MODULE.lock().unwrap_or_else(|e| e.into_inner()) = Some(module);
+        Ok(())
+    })
 }
 
 // ------------------------------------------------------------------------------------------- the header JSON
@@ -77,23 +80,25 @@ fn format5_setup(module: PyObject) {
 /// bytes keep the real data).
 #[pyfunction]
 fn meta_json_default<'py>(py: Python<'py>, o: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let np = imp(py, NUMPY)?;
-    if o.is_instance(&np.getattr(intern!(py, "integer"))?)? {
-        return int(py, o);
-    }
-    if o.is_instance(&np.getattr(intern!(py, "floating"))?)? {
-        return builtin(py, intern!(py, "float"))?.call1((o,));
-    }
-    if o.is_instance(&np.getattr(intern!(py, "bool_"))?)? {
-        return builtin(py, intern!(py, "bool"))?.call1((o,));
-    }
-    if o.is_instance(&np.getattr(intern!(py, "ndarray"))?)? {
-        return o.call_method0(intern!(py, "tolist"));
-    }
-    if o.is_instance_of::<PySet>() || o.is_instance_of::<PyFrozenSet>() || o.is_instance_of::<PyTuple>() {
-        return builtin(py, intern!(py, "list"))?.call1((o,));
-    }
-    Ok(py.None().into_bound(py))
+    guard(|| {
+        let np = imp(py, NUMPY)?;
+        if o.is_instance(&np.getattr(intern!(py, "integer"))?)? {
+            return int(py, o);
+        }
+        if o.is_instance(&np.getattr(intern!(py, "floating"))?)? {
+            return builtin(py, intern!(py, "float"))?.call1((o,));
+        }
+        if o.is_instance(&np.getattr(intern!(py, "bool_"))?)? {
+            return builtin(py, intern!(py, "bool"))?.call1((o,));
+        }
+        if o.is_instance(&np.getattr(intern!(py, "ndarray"))?)? {
+            return o.call_method0(intern!(py, "tolist"));
+        }
+        if o.is_instance_of::<PySet>() || o.is_instance_of::<PyFrozenSet>() || o.is_instance_of::<PyTuple>() {
+            return builtin(py, intern!(py, "list"))?.call1((o,));
+        }
+        Ok(py.None().into_bound(py))
+    })
 }
 
 fn dumps<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -111,35 +116,39 @@ fn loads<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyA
 /// meta_for_json(meta): a copy of a step's meta for the JSON, its extra without "_snapshots".
 #[pyfunction]
 fn meta_for_json<'py>(py: Python<'py>, meta: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let src = if meta.is_truthy()? { meta.clone() } else { PyDict::new_bound(py).into_any() };
-    let m = builtin(py, intern!(py, "dict"))?.call1((src,))?;
-    let extra = m.call_method1(intern!(py, "get"), (intern!(py, "extra"),))?;
-    if let Ok(x) = extra.downcast::<PyDict>() {
-        if x.contains(intern!(py, "_snapshots"))? {
-            let kept = PyDict::new_bound(py);
-            for (k, v) in x.iter() {
-                if k.ne(intern!(py, "_snapshots"))? {
-                    kept.set_item(k, v)?;
+    guard(|| {
+        let src = if meta.is_truthy()? { meta.clone() } else { PyDict::new_bound(py).into_any() };
+        let m = builtin(py, intern!(py, "dict"))?.call1((src,))?;
+        let extra = m.call_method1(intern!(py, "get"), (intern!(py, "extra"),))?;
+        if let Ok(x) = extra.downcast::<PyDict>() {
+            if x.contains(intern!(py, "_snapshots"))? {
+                let kept = PyDict::new_bound(py);
+                for (k, v) in x.iter() {
+                    if k.ne(intern!(py, "_snapshots"))? {
+                        kept.set_item(k, v)?;
+                    }
                 }
+                m.set_item(intern!(py, "extra"), kept)?;
             }
-            m.set_item(intern!(py, "extra"), kept)?;
         }
-    }
-    Ok(m)
+        Ok(m)
+    })
 }
 
 /// hist_doc(h): a history's header in the index part (its step parts added by the save).
 #[pyfunction]
 fn hist_doc<'py>(py: Python<'py>, h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    let mt = h.getattr(intern!(py, "morph_target"))?;
-    let d = PyDict::new_bound(py);
-    d.set_item(intern!(py, "uid"), h.getattr(intern!(py, "uid"))?)?;
-    d.set_item(intern!(py, "members"), builtin(py, intern!(py, "list"))?.call1((h.getattr(intern!(py, "members"))?,))?)?;
-    d.set_item(intern!(py, "cursor"), int(py, &h.getattr(intern!(py, "cursor"))?)?)?;
-    d.set_item(intern!(py, "enabled"), h.getattr(intern!(py, "enabled"))?.is_truthy()?)?;
-    d.set_item(intern!(py, "morph_target"), if mt.is_none() { mt } else { int(py, &mt)? })?;
-    d.set_item(intern!(py, "n_entries"), h.getattr(intern!(py, "entries"))?.len()?)?;
-    Ok(d)
+    guard(|| {
+        let mt = h.getattr(intern!(py, "morph_target"))?;
+        let d = PyDict::new_bound(py);
+        d.set_item(intern!(py, "uid"), h.getattr(intern!(py, "uid"))?)?;
+        d.set_item(intern!(py, "members"), builtin(py, intern!(py, "list"))?.call1((h.getattr(intern!(py, "members"))?,))?)?;
+        d.set_item(intern!(py, "cursor"), int(py, &h.getattr(intern!(py, "cursor"))?)?)?;
+        d.set_item(intern!(py, "enabled"), h.getattr(intern!(py, "enabled"))?.is_truthy()?)?;
+        d.set_item(intern!(py, "morph_target"), if mt.is_none() { mt } else { int(py, &mt)? })?;
+        d.set_item(intern!(py, "n_entries"), h.getattr(intern!(py, "entries"))?.len()?)?;
+        Ok(d)
+    })
 }
 
 fn getattr_or<'py>(py: Python<'py>, o: &Bound<'py, PyAny>, name: &Bound<'py, PyString>, default: Bound<'py, PyAny>)
@@ -151,32 +160,34 @@ fn getattr_or<'py>(py: Python<'py>, o: &Bound<'py, PyAny>, name: &Bound<'py, PyS
 #[pyfunction]
 fn registry_doc<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, fmt: &Bound<'py, PyAny>, hjson: &Bound<'py, PyAny>)
                      -> PyResult<Bound<'py, PyAny>> {
-    let none = || py.None().into_bound(py);
-    let empty = || PyTuple::empty_bound(py).into_any();
-    let sorted = builtin(py, intern!(py, "sorted"))?;
-    let doc = PyDict::new_bound(py);
-    doc.set_item(intern!(py, "version"), fmt)?;
-    doc.set_item(intern!(py, "format"), fmt)?;
-    doc.set_item(intern!(py, "writer"), md(py)?.getattr(intern!(py, "WRITER"))?)?;
-    doc.set_item(intern!(py, "next_seq"), int(py, &reg.getattr(intern!(py, "next_seq"))?)?)?;
-    doc.set_item(intern!(py, "use_global"), reg.getattr(intern!(py, "use_global"))?.is_truthy()?)?;
-    doc.set_item(intern!(py, "preserve_modes"), reg.getattr(intern!(py, "preserve_modes"))?.is_truthy()?)?;
-    doc.set_item(intern!(py, "by_object"), builtin(py, intern!(py, "dict"))?.call1((reg.getattr(intern!(py, "by_object"))?,))?)?;
-    for k in [intern!(py, "disabled"), intern!(py, "everything")] {
-        let v = getattr_or(py, reg, k, empty())?;
-        doc.set_item(k, sorted.call1((if v.is_truthy()? { v } else { empty() },))?)?;
-    }
-    let saved = getattr_or(py, reg, intern!(py, "saved"), none())?;
-    doc.set_item(intern!(py, "saved"), if saved.is_truthy()? { saved } else { PyDict::new_bound(py).into_any() })?;
-    doc.set_item(intern!(py, "histories"), hjson)?;
-    if getattr_or(py, reg, intern!(py, "everything_chosen"), false.into_py(py).into_bound(py))?.is_truthy()? {
-        doc.set_item(intern!(py, "everything_chosen"), true)?;
-    }
-    let sid = getattr_or(py, reg, intern!(py, "save_id"), none())?;
-    if sid.is_truthy()? {
-        doc.set_item(intern!(py, "save_id"), sid.str()?)?;
-    }
-    dumps(py, doc.as_any())
+    guard(|| {
+        let none = || py.None().into_bound(py);
+        let empty = || PyTuple::empty_bound(py).into_any();
+        let sorted = builtin(py, intern!(py, "sorted"))?;
+        let doc = PyDict::new_bound(py);
+        doc.set_item(intern!(py, "version"), fmt)?;
+        doc.set_item(intern!(py, "format"), fmt)?;
+        doc.set_item(intern!(py, "writer"), md(py)?.getattr(intern!(py, "WRITER"))?)?;
+        doc.set_item(intern!(py, "next_seq"), int(py, &reg.getattr(intern!(py, "next_seq"))?)?)?;
+        doc.set_item(intern!(py, "use_global"), reg.getattr(intern!(py, "use_global"))?.is_truthy()?)?;
+        doc.set_item(intern!(py, "preserve_modes"), reg.getattr(intern!(py, "preserve_modes"))?.is_truthy()?)?;
+        doc.set_item(intern!(py, "by_object"), builtin(py, intern!(py, "dict"))?.call1((reg.getattr(intern!(py, "by_object"))?,))?)?;
+        for k in [intern!(py, "disabled"), intern!(py, "everything")] {
+            let v = getattr_or(py, reg, k, empty())?;
+            doc.set_item(k, sorted.call1((if v.is_truthy()? { v } else { empty() },))?)?;
+        }
+        let saved = getattr_or(py, reg, intern!(py, "saved"), none())?;
+        doc.set_item(intern!(py, "saved"), if saved.is_truthy()? { saved } else { PyDict::new_bound(py).into_any() })?;
+        doc.set_item(intern!(py, "histories"), hjson)?;
+        if getattr_or(py, reg, intern!(py, "everything_chosen"), false.into_py(py).into_bound(py))?.is_truthy()? {
+            doc.set_item(intern!(py, "everything_chosen"), true)?;
+        }
+        let sid = getattr_or(py, reg, intern!(py, "save_id"), none())?;
+        if sid.is_truthy()? {
+            doc.set_item(intern!(py, "save_id"), sid.str()?)?;
+        }
+        dumps(py, doc.as_any())
+    })
 }
 
 // ------------------------------------------------------------------------------------------- the step parts
@@ -247,11 +258,13 @@ impl Part {
     #[new]
     fn py_new<'py>(py: Python<'py>, part: &Bound<'py, PyAny>, first: &Bound<'py, PyAny>, listed: &Bound<'py, PyAny>,
                    offs: &Bound<'py, PyAny>, lens: &Bound<'py, PyAny>, crcs: &Bound<'py, PyAny>) -> PyResult<Self> {
-        let p = new_part(py, part, first, listed, offs, lens, crcs)?;
-        let b = p.borrow();
-        Ok(Part { bytes: b.bytes.clone_ref(py), first: b.first.clone_ref(py), listed: b.listed.clone_ref(py),
-                  keys: b.keys.clone_ref(py), offs: b.offs.clone_ref(py), lens: b.lens.clone_ref(py),
-                  crcs: b.crcs.clone_ref(py), size: b.size.clone_ref(py) })
+        guard(|| {
+            let p = new_part(py, part, first, listed, offs, lens, crcs)?;
+            let b = p.borrow();
+            Ok(Part { bytes: b.bytes.clone_ref(py), first: b.first.clone_ref(py), listed: b.listed.clone_ref(py),
+                      keys: b.keys.clone_ref(py), offs: b.offs.clone_ref(py), lens: b.lens.clone_ref(py),
+                      crcs: b.crcs.clone_ref(py), size: b.size.clone_ref(py) })
+        })
     }
 
     /// Its steps, in order: weakly (a step that goes isn't kept alive by the last save's step parts), each with the
@@ -430,9 +443,11 @@ fn history_parts<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<'py
 /// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, quick (on a thread of encode_raw's).
 #[pyfunction]
 fn encode_one<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, codec: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
-    let b = e.call_method1(intern!(py, "to_bytes"), (codec, 0))?;
-    let c = crc(py, &b)?;
-    Ok(PyTuple::new_bound(py, [b, c]))
+    guard(|| {
+        let b = e.call_method1(intern!(py, "to_bytes"), (codec, 0))?;
+        let c = crc(py, &b)?;
+        Ok(PyTuple::new_bound(py, [b, c]))
+    })
 }
 
 type Done<'py> = HashMap<usize, (Bound<'py, PyAny>, Bound<'py, PyAny>)>;
@@ -721,26 +736,28 @@ struct Lost {
 #[pymethods]
 impl Lost {
     fn __call__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let mut prev = None;
-        for l in [self.got.bind(py), self.slots.bind(py)] {
-            for k in (0..l.len()).rev() {
-                let e = l.get_item(k)?;
-                if !e.is_none() {
-                    prev = Some(e);
+        guard(|| {
+            let mut prev = None;
+            for l in [self.got.bind(py), self.slots.bind(py)] {
+                for k in (0..l.len()).rev() {
+                    let e = l.get_item(k)?;
+                    if !e.is_none() {
+                        prev = Some(e);
+                        break;
+                    }
+                }
+                if prev.is_some() {
                     break;
                 }
             }
-            if prev.is_some() {
-                break;
-            }
-        }
-        let d = PyDict::new_bound(py);
-        d.set_item(intern!(py, "seq"), match prev { Some(e) => e.getattr(intern!(py, "seq"))?, None => 0i64.into_py(py).into_bound(py) })?;
-        d.set_item(intern!(py, "label"), md(py)?.getattr(intern!(py, "NEWER_STEP_LABEL"))?)?;
-        let members = self.hd.bind(py).call_method1(intern!(py, "get"), (intern!(py, "members"),))?;
-        let members = if members.is_truthy()? { members } else { PyList::new_bound(py, [""]).into_any() };
-        d.set_item(intern!(py, "target"), members.get_item(0)?)?;
-        Ok(d)
+            let d = PyDict::new_bound(py);
+            d.set_item(intern!(py, "seq"), match prev { Some(e) => e.getattr(intern!(py, "seq"))?, None => 0i64.into_py(py).into_bound(py) })?;
+            d.set_item(intern!(py, "label"), md(py)?.getattr(intern!(py, "NEWER_STEP_LABEL"))?)?;
+            let members = self.hd.bind(py).call_method1(intern!(py, "get"), (intern!(py, "members"),))?;
+            let members = if members.is_truthy()? { members } else { PyList::new_bound(py, [""]).into_any() };
+            d.set_item(intern!(py, "target"), members.get_item(0)?)?;
+            Ok(d)
+        })
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -920,7 +937,9 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
 /// join_parts(parts) -> bytes: the buffers in `parts` joined (the history as the .blend stores it, R061).
 #[pyfunction]
 fn join_parts<'py>(py: Python<'py>, parts: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    PyBytes::new_bound(py, b"").call_method1(intern!(py, "join"), (parts,))
+    guard(|| {
+        PyBytes::new_bound(py, b"").call_method1(intern!(py, "join"), (parts,))
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

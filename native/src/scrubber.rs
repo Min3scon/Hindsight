@@ -12,6 +12,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyDict, PyFloat, PyList, PyLong, PyModule, PyTuple};
+use crate::guard;
 
 // scrubber.py's HIT_PAD, FONT_SIZE and WIDE_PANEL
 const HIT_PAD: f64 = 10.0;
@@ -203,12 +204,14 @@ fn layout<'py>(defaults: &Bound<'py, PyAny>, region_w: &Bound<'py, PyAny>, regio
 fn scrub_layout<'py>(defaults: &Bound<'py, PyAny>, region_w: &Bound<'py, PyAny>, region_h: &Bound<'py, PyAny>,
                      ui_scale: &Bound<'py, PyAny>, prefs_like: &Bound<'py, PyAny>, insets: Opt<'py>,
                      digits: Opt<'py>) -> PyResult<Bound<'py, PyDict>> {
-    let given = |o: &Opt<'py>| match o {
-        Opt::Given(v) => Some(v.clone()),
-        Opt::Missing => None,
-    };
-    let (insets, digits) = (given(&insets), given(&digits));
-    layout(defaults, region_w, region_h, ui_scale, prefs_like, insets.as_ref(), digits.as_ref())
+    guard(|| {
+        let given = |o: &Opt<'py>| match o {
+            Opt::Given(v) => Some(v.clone()),
+            Opt::Missing => None,
+        };
+        let (insets, digits) = (given(&insets), given(&digits));
+        layout(defaults, region_w, region_h, ui_scale, prefs_like, insets.as_ref(), digits.as_ref())
+    })
 }
 
 /// _layout_cached(region_w, region_h, ui_scale, prefs_like, insets, digits), with DEFAULTS and the cache dict first.
@@ -217,38 +220,42 @@ fn scrub_layout<'py>(defaults: &Bound<'py, PyAny>, region_w: &Bound<'py, PyAny>,
 fn scrub_layout_cached<'py>(defaults: &Bound<'py, PyAny>, cache: &Bound<'py, PyDict>, region_w: &Bound<'py, PyAny>,
                             region_h: &Bound<'py, PyAny>, ui_scale: &Bound<'py, PyAny>, prefs_like: &Bound<'py, PyAny>,
                             insets: &Bound<'py, PyAny>, digits: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = cache.py();
-    let mut key = vec![region_w.clone(), region_h.clone(), ui_scale.clone(), insets.clone(), digits.clone()];
-    for n in LAYOUT_PREFS {
-        key.push(pref(defaults, prefs_like, n)?);
-    }
-    let key = PyTuple::new_bound(py, key);
-    if let Some(lay) = cache.get_item(&key)? {
-        if !lay.is_none() {
-            return Ok(lay);
+    guard(|| {
+        let py = cache.py();
+        let mut key = vec![region_w.clone(), region_h.clone(), ui_scale.clone(), insets.clone(), digits.clone()];
+        for n in LAYOUT_PREFS {
+            key.push(pref(defaults, prefs_like, n)?);
         }
-    }
-    let lay = layout(defaults, region_w, region_h, ui_scale, prefs_like, Some(insets), Some(digits))?;
-    if cache.len() >= 16 {
-        cache.clear();
-    }
-    cache.set_item(key, &lay)?;
-    Ok(lay.into_any())
+        let key = PyTuple::new_bound(py, key);
+        if let Some(lay) = cache.get_item(&key)? {
+            if !lay.is_none() {
+                return Ok(lay);
+            }
+        }
+        let lay = layout(defaults, region_w, region_h, ui_scale, prefs_like, Some(insets), Some(digits))?;
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.set_item(key, &lay)?;
+        Ok(lay.into_any())
+    })
 }
 
 #[pyfunction]
 fn scrub_pos_from_x<'py>(x: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
                          -> PyResult<Bound<'py, PyAny>> {
-    let py = x.py();
-    let length = to_int(length)?;
-    let [x0, _, x1, _] = unpack::<4>(&lay.get_item(intern!(py, "bar"))?)?;
-    if length.le(0)? || x1.le(&x0)? {
-        return Ok(0i32.into_py(py).into_bound(py));
-    }
-    let q = fl(py, to_float(x)?).sub(&x0)?.div(x1.sub(&x0)?)?;
-    let t = min2(fl(py, 1.0), max2(fl(py, 0.0), q)?)?;
-    let v = pys(py)?.floor.bind(py).call1((t.mul(&length)?.add(0.5)?,))?;
-    to_int(&v)
+    guard(|| {
+        let py = x.py();
+        let length = to_int(length)?;
+        let [x0, _, x1, _] = unpack::<4>(&lay.get_item(intern!(py, "bar"))?)?;
+        if length.le(0)? || x1.le(&x0)? {
+            return Ok(0i32.into_py(py).into_bound(py));
+        }
+        let q = fl(py, to_float(x)?).sub(&x0)?.div(x1.sub(&x0)?)?;
+        let t = min2(fl(py, 1.0), max2(fl(py, 0.0), q)?)?;
+        let v = pys(py)?.floor.bind(py).call1((t.mul(&length)?.add(0.5)?,))?;
+        to_int(&v)
+    })
 }
 
 fn x_from_pos<'py>(pos: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
@@ -266,26 +273,30 @@ fn x_from_pos<'py>(pos: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length: &Bo
 #[pyfunction]
 fn scrub_x_from_pos<'py>(pos: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
                          -> PyResult<Bound<'py, PyAny>> {
-    x_from_pos(pos, lay, length)
+    guard(|| {
+        x_from_pos(pos, lay, length)
+    })
 }
 
 /// "dot", "bar" or None for a region-space point.
 #[pyfunction]
 fn scrub_hit_test<'py>(x: &Bound<'py, PyAny>, y: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>) -> PyResult<PyObject> {
-    let py = x.py();
-    let get = intern!(py, "get");
-    let [cx, cy, r] = unpack::<3>(&lay.get_item(intern!(py, "dot"))?)?;
-    let rr = r.add(lay.call_method1(get, (intern!(py, "dot_pad"), 0.0))?)?;
-    if x.sub(&cx)?.pow(2, py.None())?.add(y.sub(&cy)?.pow(2, py.None())?)?.le(rr.mul(&rr)?)? {
-        return Ok(intern!(py, "dot").clone().into_any().unbind());
-    }
-    let [x0, y0, x1, y1] = unpack::<4>(&lay.get_item(intern!(py, "bar"))?)?;
-    let pad = lay.call_method1(get, (intern!(py, "hit_pad"), HIT_PAD))?;
-    let padx = lay.call_method1(get, (intern!(py, "hit_pad_x"), 0.0))?;
-    if x0.sub(&padx)?.le(x)? && x.le(x1.add(&padx)?)? && y0.sub(&pad)?.le(y)? && y.le(y1.add(&pad)?)? {
-        return Ok(intern!(py, "bar").clone().into_any().unbind());
-    }
-    Ok(py.None())
+    guard(|| {
+        let py = x.py();
+        let get = intern!(py, "get");
+        let [cx, cy, r] = unpack::<3>(&lay.get_item(intern!(py, "dot"))?)?;
+        let rr = r.add(lay.call_method1(get, (intern!(py, "dot_pad"), 0.0))?)?;
+        if x.sub(&cx)?.pow(2, py.None())?.add(y.sub(&cy)?.pow(2, py.None())?)?.le(rr.mul(&rr)?)? {
+            return Ok(intern!(py, "dot").clone().into_any().unbind());
+        }
+        let [x0, y0, x1, y1] = unpack::<4>(&lay.get_item(intern!(py, "bar"))?)?;
+        let pad = lay.call_method1(get, (intern!(py, "hit_pad"), HIT_PAD))?;
+        let padx = lay.call_method1(get, (intern!(py, "hit_pad_x"), 0.0))?;
+        if x0.sub(&padx)?.le(x)? && x.le(x1.add(&padx)?)? && y0.sub(&pad)?.le(y)? && y.le(y1.add(&pad)?)? {
+            return Ok(intern!(py, "bar").clone().into_any().unbind());
+        }
+        Ok(py.None())
+    })
 }
 
 // ------------------------------------------------------------------------------------------------ shapes
@@ -457,35 +468,47 @@ fn morph_x<'py>(lay: &Bound<'py, PyAny>, morph_target: &Bound<'py, PyAny>, lengt
 
 #[pyfunction]
 fn scrub_geo_track<'py>(lay: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    geo_track(lay)
+    guard(|| {
+        geo_track(lay)
+    })
 }
 
 #[pyfunction]
 fn scrub_geo_core<'py>(lay: &Bound<'py, PyAny>, hover: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    geo_core(lay, hover)
+    guard(|| {
+        geo_core(lay, hover)
+    })
 }
 
 #[pyfunction]
 fn scrub_geo_fill<'py>(lay: &Bound<'py, PyAny>, xp: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    geo_fill(lay, xp)
+    guard(|| {
+        geo_fill(lay, xp)
+    })
 }
 
 #[pyfunction]
 fn scrub_geo_handle<'py>(lay: &Bound<'py, PyAny>, xp: &Bound<'py, PyAny>, hover: &Bound<'py, PyAny>)
                          -> PyResult<Bound<'py, PyDict>> {
-    geo_handle(lay, xp, hover)
+    guard(|| {
+        geo_handle(lay, xp, hover)
+    })
 }
 
 #[pyfunction]
 fn scrub_geo_tick<'py>(lay: &Bound<'py, PyAny>, xm: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
-    geo_tick(lay, xm)
+    guard(|| {
+        geo_tick(lay, xm)
+    })
 }
 
 /// x of the morph target tick, or None when there is no tick.
 #[pyfunction]
 fn scrub_morph_x<'py>(lay: &Bound<'py, PyAny>, morph_target: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
                       -> PyResult<Bound<'py, PyAny>> {
-    morph_x(lay, morph_target, length)
+    guard(|| {
+        morph_x(lay, morph_target, length)
+    })
 }
 
 /// {name: [(x, y), ...]} triangle lists, drawn in scrubber's DRAW_ORDER; *_aa are one-pixel soft edges.
@@ -494,19 +517,21 @@ fn scrub_morph_x<'py>(lay: &Bound<'py, PyAny>, morph_target: &Bound<'py, PyAny>,
 fn scrub_geometry<'py>(lay: &Bound<'py, PyAny>, pos: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>,
                        morph_target: Option<&Bound<'py, PyAny>>, hover: Option<&Bound<'py, PyAny>>)
                        -> PyResult<Bound<'py, PyDict>> {
-    let py = lay.py();
-    let none = py.None().into_bound(py);
-    let (mt, hv) = (morph_target.unwrap_or(&none), hover.unwrap_or(&none));
-    let xp = x_from_pos(pos, lay, length)?;
-    let g = geo_track(lay)?;
-    for part in [geo_fill(lay, &xp)?, geo_handle(lay, &xp, hv)?, geo_core(lay, hv)?] {
-        g.update(part.as_mapping())?;
-    }
-    let xm = morph_x(lay, mt, length)?;
-    if !xm.is_none() {
-        g.update(geo_tick(lay, &xm)?.as_mapping())?;
-    }
-    Ok(g)
+    guard(|| {
+        let py = lay.py();
+        let none = py.None().into_bound(py);
+        let (mt, hv) = (morph_target.unwrap_or(&none), hover.unwrap_or(&none));
+        let xp = x_from_pos(pos, lay, length)?;
+        let g = geo_track(lay)?;
+        for part in [geo_fill(lay, &xp)?, geo_handle(lay, &xp, hv)?, geo_core(lay, hv)?] {
+            g.update(part.as_mapping())?;
+        }
+        let xm = morph_x(lay, mt, length)?;
+        if !xm.is_none() {
+            g.update(geo_tick(lay, &xm)?.as_mapping())?;
+        }
+        Ok(g)
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

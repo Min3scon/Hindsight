@@ -67,14 +67,20 @@ fn get<'py>(py: Python<'py>, d: &Bound<'py, PyAny>, key: &Bound<'py, PyString>, 
 
 /// registry_setup(NewerFormatError): the class persist.py raises for a format from the future.
 #[pyfunction]
-fn registry_setup(newer: PyObject) {
-    *NEWER.lock().unwrap_or_else(|e| e.into_inner()) = Some(newer);
+fn registry_setup(newer: PyObject) -> PyResult<()> {
+    guard(|| {
+        *NEWER.lock().unwrap_or_else(|e| e.into_inner()) = Some(newer);
+        Ok(())
+    })
 }
 
 /// registry_module(module): the module whose new_uid Registry.create calls (hindsight/core/registry.py).
 #[pyfunction]
-fn registry_module(module: PyObject) {
-    *MODULE.lock().unwrap_or_else(|e| e.into_inner()) = Some(module);
+fn registry_module(module: PyObject) -> PyResult<()> {
+    guard(|| {
+        *MODULE.lock().unwrap_or_else(|e| e.into_inner()) = Some(module);
+        Ok(())
+    })
 }
 
 fn newer_error(py: Python<'_>, found: &Bound<'_, PyAny>) -> PyErr {
@@ -91,8 +97,10 @@ fn newer_error(py: Python<'_>, found: &Bound<'_, PyAny>) -> PyErr {
 /// new_uid() -> str: uuid.uuid4().hex[:16].
 #[pyfunction]
 fn new_uid(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    let u = py.import_bound(intern!(py, "uuid"))?.call_method0(intern!(py, "uuid4"))?;
-    u.getattr(intern!(py, "hex"))?.get_item(PySlice::new_bound(py, 0, 16, 1))
+    guard(|| {
+        let u = py.import_bound(intern!(py, "uuid"))?.call_method0(intern!(py, "uuid4"))?;
+        u.getattr(intern!(py, "hex"))?.get_item(PySlice::new_bound(py, 0, 16, 1))
+    })
 }
 
 // --------------------------------------------------------------------------- Registry
@@ -145,137 +153,167 @@ macro_rules! g { ($s:expr, $f:ident) => {{ let o = $s.borrow().$f.clone_ref($s.p
 impl Registry {
     #[new]
     fn new(py: Python<'_>) -> PyResult<Self> {
-        Registry::fresh(py)
+        guard(|| {
+            Registry::fresh(py)
+        })
     }
 
     fn new_seq<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let py = slf.py();
-        let s = g!(slf, next_seq);
-        let one: PyObject = 1.into_py(py);
-        // SAFETY: both are live objects and the GIL is held; `s += 1` as the Python did
-        let n = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_InPlaceAdd(s.as_ptr(), one.as_ptr())) }?;
-        slf.borrow_mut().next_seq = n.unbind();
-        Ok(s)
+        guard(|| {
+            let py = slf.py();
+            let s = g!(slf, next_seq);
+            let one: PyObject = 1.into_py(py);
+            // SAFETY: both are live objects and the GIL is held; `s += 1` as the Python did
+            let n = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_InPlaceAdd(s.as_ptr(), one.as_ptr())) }?;
+            slf.borrow_mut().next_seq = n.unbind();
+            Ok(s)
+        })
     }
 
     fn history_for<'py>(slf: &Bound<'py, Self>, obj_uid: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let py = slf.py();
-        let hid = g!(slf, by_object).call_method1(intern!(py, "get"), (obj_uid,))?;
-        if hid.is_truthy()? {
-            g!(slf, histories).call_method1(intern!(py, "get"), (hid,))
-        } else {
-            Ok(py.None().into_bound(py))
-        }
+        guard(|| {
+            let py = slf.py();
+            let hid = g!(slf, by_object).call_method1(intern!(py, "get"), (obj_uid,))?;
+            if hid.is_truthy()? {
+                g!(slf, histories).call_method1(intern!(py, "get"), (hid,))
+            } else {
+                Ok(py.None().into_bound(py))
+            }
+        })
     }
 
     fn create<'py>(slf: &Bound<'py, Self>, obj_uid: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-        let py = slf.py();
-        let h = slf.call_method1(intern!(py, "history_for"), (obj_uid,))?;
-        if !h.is_none() {
-            return Ok(h);
-        }
-        let module = MODULE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.clone_ref(py));
-        let uid = match module {
-            Some(m) => m.bind(py).getattr(intern!(py, "new_uid"))?.call0()?,
-            None => new_uid(py)?,
-        };
-        let h = py.get_type_bound::<History>().call1((uid, PyList::new_bound(py, [obj_uid])))?;
-        g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, &h)?;
-        g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
-        Ok(h)
+        guard(|| {
+            let py = slf.py();
+            let h = slf.call_method1(intern!(py, "history_for"), (obj_uid,))?;
+            if !h.is_none() {
+                return Ok(h);
+            }
+            let module = MODULE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m.clone_ref(py));
+            let uid = match module {
+                Some(m) => m.bind(py).getattr(intern!(py, "new_uid"))?.call0()?,
+                None => new_uid(py)?,
+            };
+            let h = py.get_type_bound::<History>().call1((uid, PyList::new_bound(py, [obj_uid])))?;
+            g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, &h)?;
+            g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
+            Ok(h)
+        })
     }
 
     /// Make obj_uid share history h (join / merged timelines).
     fn attach(slf: &Bound<'_, Self>, obj_uid: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>) -> PyResult<()> {
-        let py = slf.py();
-        g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
-        if !h.getattr(intern!(py, "members"))?.contains(obj_uid)? {
-            h.getattr(intern!(py, "members"))?.call_method1(intern!(py, "append"), (obj_uid,))?;
-        }
-        g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, h)
+        guard(|| {
+            let py = slf.py();
+            g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
+            if !h.getattr(intern!(py, "members"))?.contains(obj_uid)? {
+                h.getattr(intern!(py, "members"))?.call_method1(intern!(py, "append"), (obj_uid,))?;
+            }
+            g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, h)
+        })
     }
 
     fn remove_object(slf: &Bound<'_, Self>, obj_uid: &Bound<'_, PyAny>) -> PyResult<()> {
-        let py = slf.py();
-        let hid = g!(slf, by_object).call_method1(intern!(py, "pop"), (obj_uid, py.None()))?;
-        if hid.is_none() {
-            return Ok(());
-        }
-        let h = g!(slf, histories).call_method1(intern!(py, "get"), (&hid,))?;
-        if h.is_none() {
-            return Ok(());
-        }
-        let members = intern!(py, "members");
-        if h.getattr(members)?.contains(obj_uid)? {
-            h.getattr(members)?.call_method1(intern!(py, "remove"), (obj_uid,))?;
-        }
-        if !h.getattr(members)?.is_truthy()? {
-            g!(slf, histories).call_method1(intern!(py, "pop"), (hid, py.None()))?;
-        }
-        Ok(())
+        guard(|| {
+            let py = slf.py();
+            let hid = g!(slf, by_object).call_method1(intern!(py, "pop"), (obj_uid, py.None()))?;
+            if hid.is_none() {
+                return Ok(());
+            }
+            let h = g!(slf, histories).call_method1(intern!(py, "get"), (&hid,))?;
+            if h.is_none() {
+                return Ok(());
+            }
+            let members = intern!(py, "members");
+            if h.getattr(members)?.contains(obj_uid)? {
+                h.getattr(members)?.call_method1(intern!(py, "remove"), (obj_uid,))?;
+            }
+            if !h.getattr(members)?.is_truthy()? {
+                g!(slf, histories).call_method1(intern!(py, "pop"), (hid, py.None()))?;
+            }
+            Ok(())
+        })
     }
 
     fn all<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        let py = slf.py();
-        py.get_type_bound::<PyList>().call1((g!(slf, histories).call_method0(intern!(py, "values"))?,))
+        guard(|| {
+            let py = slf.py();
+            py.get_type_bound::<PyList>().call1((g!(slf, histories).call_method0(intern!(py, "values"))?,))
+        })
     }
 
     fn clear(slf: &Bound<'_, Self>) -> PyResult<()> {
-        let mut fresh = Registry::fresh(slf.py())?;
-        let mut r = slf.borrow_mut();
-        // the reference's clear() runs __init__, which leaves the attributes it doesn't set
-        (fresh.save_id, fresh.replay_report) = (r.save_id.take(), r.replay_report.take());
-        *r = fresh;
-        Ok(())
+        guard(|| {
+            let mut fresh = Registry::fresh(slf.py())?;
+            let mut r = slf.borrow_mut();
+            // the reference's clear() runs __init__, which leaves the attributes it doesn't set
+            (fresh.save_id, fresh.replay_report) = (r.save_id.take(), r.replay_report.take());
+            *r = fresh;
+            Ok(())
+        })
     }
 
     /// save_id: which save the history goes with; an AttributeError until set, as the reference's attribute.
     #[getter]
     fn get_save_id(&self, py: Python<'_>) -> PyResult<PyObject> {
-        unset_or(py, &self.save_id, "save_id")
+        guard(|| {
+            unset_or(py, &self.save_id, "save_id")
+        })
     }
 
     #[setter]
-    fn set_save_id(&mut self, v: PyObject) {
-        self.save_id = Some(v);
+    fn set_save_id(&mut self, v: PyObject) -> PyResult<()> {
+        guard(|| {
+            self.save_id = Some(v);
+            Ok(())
+        })
     }
 
     /// replay_report: {"stopped": {history uid: steps left out}} of the last journal replay; set as save_id is.
     #[getter]
     fn get_replay_report(&self, py: Python<'_>) -> PyResult<PyObject> {
-        unset_or(py, &self.replay_report, "replay_report")
+        guard(|| {
+            unset_or(py, &self.replay_report, "replay_report")
+        })
     }
 
     #[setter]
-    fn set_replay_report(&mut self, v: PyObject) {
-        self.replay_report = Some(v);
+    fn set_replay_report(&mut self, v: PyObject) -> PyResult<()> {
+        guard(|| {
+            self.replay_report = Some(v);
+            Ok(())
+        })
     }
 
     /// A copy (copy.deepcopy, pickle): made empty, then each attribute set from the state, as the reference's
     /// __dict__ is.
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let state = PyDict::new_bound(py);
-        if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {      // a Python subclass's own attributes
-            state.update(d.downcast::<PyDict>()?.as_mapping())?;
-        }
-        for name in RS {
-            state.set_item(name, slf.getattr(*name)?)?;
-        }
-        let r = slf.borrow();
-        for (name, v) in [("save_id", &r.save_id), ("replay_report", &r.replay_report)] {
-            if let Some(v) = v {
-                state.set_item(name, v)?;
+        guard(|| {
+            let py = slf.py();
+            let state = PyDict::new_bound(py);
+            if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {      // a Python subclass's own attributes
+                state.update(d.downcast::<PyDict>()?.as_mapping())?;
             }
-        }
-        Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
+            for name in RS {
+                state.set_item(name, slf.getattr(*name)?)?;
+            }
+            let r = slf.borrow();
+            for (name, v) in [("save_id", &r.save_id), ("replay_report", &r.replay_report)] {
+                if let Some(v) = v {
+                    state.set_item(name, v)?;
+                }
+            }
+            Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
+        })
     }
 
     fn __setstate__(slf: &Bound<'_, Self>, state: &Bound<'_, PyDict>) -> PyResult<()> {
-        for (k, v) in state.iter() {
-            slf.setattr(k.downcast_into::<PyString>()?, v)?;
-        }
-        Ok(())
+        guard(|| {
+            for (k, v) in state.iter() {
+                slf.setattr(k.downcast_into::<PyString>()?, v)?;
+            }
+            Ok(())
+        })
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -320,13 +358,17 @@ pub struct FileBytes {
 impl FileBytes {
     #[new]
     fn new(py: Python<'_>, fh: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let st = call(py, OS, intern!(py, "fstat"), (fh.call_method0(intern!(py, "fileno"))?,))?;
-        let n = st.getattr(intern!(py, "st_size"))?.extract()?;
-        Ok(FileBytes { fh: fh.clone().unbind(), n, pos: None })
+        guard(|| {
+            let st = call(py, OS, intern!(py, "fstat"), (fh.call_method0(intern!(py, "fileno"))?,))?;
+            let n = st.getattr(intern!(py, "st_size"))?.extract()?;
+            Ok(FileBytes { fh: fh.clone().unbind(), n, pos: None })
+        })
     }
 
-    fn __len__(&self) -> usize {
-        self.n
+    fn __len__(&self) -> PyResult<usize> {
+        guard(|| Ok({
+            self.n
+        }))
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -675,23 +717,25 @@ fn put_history(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd:
 /// clamp_hist(h): the cursor and the morph target inside the history's entries.
 #[pyfunction]
 pub(crate) fn clamp_hist(py: Python<'_>, h: &Bound<'_, PyAny>) -> PyResult<()> {
-    let (cursor, morph) = (intern!(py, "cursor"), intern!(py, "morph_target"));
-    let n = h.getattr(intern!(py, "entries"))?.len()?;
-    if h.getattr(cursor)?.gt(n)? {
-        h.setattr(cursor, n)?;
-    }
-    if h.getattr(cursor)?.lt(0)? {
-        h.setattr(cursor, 0)?;
-    }
-    let mt = match h.getattr(morph) {
-        Ok(m) => m,
-        Err(e) if e.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if !mt.is_none() && (mt.gt(n)? || mt.lt(0)?) {
-        h.setattr(morph, py.None())?;
-    }
-    Ok(())
+    guard(|| {
+        let (cursor, morph) = (intern!(py, "cursor"), intern!(py, "morph_target"));
+        let n = h.getattr(intern!(py, "entries"))?.len()?;
+        if h.getattr(cursor)?.gt(n)? {
+            h.setattr(cursor, n)?;
+        }
+        if h.getattr(cursor)?.lt(0)? {
+            h.setattr(cursor, 0)?;
+        }
+        let mt = match h.getattr(morph) {
+            Ok(m) => m,
+            Err(e) if e.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if !mt.is_none() && (mt.gt(n)? || mt.lt(0)?) {
+            h.setattr(morph, py.None())?;
+        }
+        Ok(())
+    })
 }
 
 // --------------------------------------------------------------------------- the history folder
@@ -703,62 +747,72 @@ fn path_fn<'py>(py: Python<'py>, name: &Bound<'py, PyString>, args: impl IntoPy<
 /// sidecar_dir(blend_path) -> str: the history folder next to the .blend, "<stem>_hindsight".
 #[pyfunction]
 fn sidecar_dir<'py>(py: Python<'py>, blend_path: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let d = path_fn(py, intern!(py, "dirname"), (path_fn(py, intern!(py, "abspath"), (blend_path,))?,))?;
-    let base = path_fn(py, intern!(py, "basename"), (blend_path,))?;
-    let stem = path_fn(py, intern!(py, "splitext"), (base,))?.get_item(0)?;
-    path_fn(py, intern!(py, "join"), (d, stem.add(intern!(py, "_hindsight"))?))
+    guard(|| {
+        let d = path_fn(py, intern!(py, "dirname"), (path_fn(py, intern!(py, "abspath"), (blend_path,))?,))?;
+        let base = path_fn(py, intern!(py, "basename"), (blend_path,))?;
+        let stem = path_fn(py, intern!(py, "splitext"), (base,))?.get_item(0)?;
+        path_fn(py, intern!(py, "join"), (d, stem.add(intern!(py, "_hindsight"))?))
+    })
 }
 
 /// sidecar_file(blend_path) -> str: its history file.
 #[pyfunction]
 fn sidecar_file<'py>(py: Python<'py>, blend_path: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    path_fn(py, intern!(py, "join"), (sidecar_dir(py, blend_path)?, HSR_NAME))
+    guard(|| {
+        path_fn(py, intern!(py, "join"), (sidecar_dir(py, blend_path)?, HSR_NAME))
+    })
 }
 
 /// load_sidecar(blend_path): the registry in the history folder, or None when there is no history file.
 #[pyfunction]
 fn load_sidecar<'py>(py: Python<'py>, blend_path: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let path = path_fn(py, intern!(py, "join"), (sidecar_dir(py, blend_path)?, HSR_NAME))?;
-    if !path_fn(py, intern!(py, "isfile"), (&path,))?.is_truthy()? {
-        return Ok(py.None().into_bound(py));
-    }
-    let kw = PyDict::new_bound(py);
-    kw.set_item(intern!(py, "buffering"), 1 << 20)?;    // the steps are read one by one
-    let fh = module(py, BUILTINS)?.getattr(intern!(py, "open"))?.call((path, "rb"), Some(&kw))?;
-    let r = FileBytes::new(py, &fh).and_then(|f| Bound::new(py, f)).and_then(|f| registry_from_bytes(py, f.as_any()));
-    // shortcut: closed with close(), not __exit__ with the error; the same for files (a with block's close)
-    let closed = fh.call_method0(intern!(py, "close"));
-    let r = r?;
-    closed?;
-    Ok(r)
+    guard(|| {
+        let path = path_fn(py, intern!(py, "join"), (sidecar_dir(py, blend_path)?, HSR_NAME))?;
+        if !path_fn(py, intern!(py, "isfile"), (&path,))?.is_truthy()? {
+            return Ok(py.None().into_bound(py));
+        }
+        let kw = PyDict::new_bound(py);
+        kw.set_item(intern!(py, "buffering"), 1 << 20)?;    // the steps are read one by one
+        let fh = module(py, BUILTINS)?.getattr(intern!(py, "open"))?.call((path, "rb"), Some(&kw))?;
+        let r = FileBytes::new(py, &fh).and_then(|f| Bound::new(py, f)).and_then(|f| registry_from_bytes(py, f.as_any()));
+        // shortcut: closed with close(), not __exit__ with the error; the same for files (a with block's close)
+        let closed = fh.call_method0(intern!(py, "close"));
+        let r = r?;
+        closed?;
+        Ok(r)
+    })
 }
 
 /// set_aside(path) -> str | None: rename an unreadable history file so the next save can't overwrite it; the new
 /// name.
 #[pyfunction]
 fn set_aside<'py>(py: Python<'py>, path: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    if !path_fn(py, intern!(py, "isfile"), (path,))?.is_truthy()? {
-        return Ok(py.None().into_bound(py));
-    }
-    let stamp = call(py, TIME, intern!(py, "strftime"), ("%Y%m%d-%H%M%S",))?;
-    // Python strings all the way, as the f-string: a path may hold lone surrogates (surrogateescape), which no Rust
-    // String can
-    let fmt = |o: &Bound<'py, PyAny>| o.call_method1(intern!(py, "__format__"), ("",));
-    let base = fmt(path)?.add(".unreadable-")?.add(fmt(&stamp)?)?;
-    let mut dst = base.clone();
-    let mut n = 1u64;
-    while path_fn(py, intern!(py, "exists"), (&dst,))?.is_truthy()? {
-        n += 1;
-        dst = base.add(format!("-{n}"))?;
-    }
-    call(py, OS, intern!(py, "replace"), (path, &dst))?;
-    Ok(dst)
+    guard(|| {
+        if !path_fn(py, intern!(py, "isfile"), (path,))?.is_truthy()? {
+            return Ok(py.None().into_bound(py));
+        }
+        let stamp = call(py, TIME, intern!(py, "strftime"), ("%Y%m%d-%H%M%S",))?;
+        // Python strings all the way, as the f-string: a path may hold lone surrogates (surrogateescape), which no Rust
+        // String can
+        let fmt = |o: &Bound<'py, PyAny>| o.call_method1(intern!(py, "__format__"), ("",));
+        let base = fmt(path)?.add(".unreadable-")?.add(fmt(&stamp)?)?;
+        let mut dst = base.clone();
+        let mut n = 1u64;
+        while path_fn(py, intern!(py, "exists"), (&dst,))?.is_truthy()? {
+            n += 1;
+            dst = base.add(format!("-{n}"))?;
+        }
+        call(py, OS, intern!(py, "replace"), (path, &dst))?;
+        Ok(dst)
+    })
 }
 
 /// sidecar_missing(blend_path, expected) -> bool: a history folder was expected and isn't there.
 #[pyfunction]
 fn sidecar_missing(py: Python<'_>, blend_path: &Bound<'_, PyAny>, expected: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(expected.is_truthy()? && !path_fn(py, intern!(py, "isdir"), (sidecar_dir(py, blend_path)?,))?.is_truthy()?)
+    guard(|| {
+        Ok(expected.is_truthy()? && !path_fn(py, intern!(py, "isdir"), (sidecar_dir(py, blend_path)?,))?.is_truthy()?)
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
