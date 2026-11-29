@@ -13,7 +13,7 @@ history.py call the engine. The Python versions are in tests/reference/.
 """
 from __future__ import annotations
 
-API = 21                    # the module's API number (native/src/lib.rs) this code is written for
+API = 22                    # the module's API number (native/src/lib.rs) this code is written for
 # API 1: diff, apply, pack, unpack.  API 2: + apply_steps.  API 3: + codecs, step container,
 # recompress, the exceptions CorruptStep, CorruptBlob, CorruptDelta, NewerFormatError.  API 4: step_encode
 # packs the records itself (takes arrays), + record (diff, pack and codec of a stroke in one call).
@@ -41,6 +41,29 @@ API = 21                    # the module's API number (native/src/lib.rs) this c
 # API 20: + enforce, enforce_caps, enforce_tiers, total_bytes, CapsMemo, caps_sig, packer_key, store_can_gain: the
 # caps, the tiers and the caps memo (store.py, #154).
 # API 21: + Packer, packer_setup, packer_hook: the packer's thread (store.py, #155); step_parts taken unquick for it.
+# API 22 (one bump for 24.6 to 24.12): + Registry, new_uid, registry_setup, registry_module, registry_from_bytes,
+#   _FileBytes, settings_from_doc, registry_entry, put_history, clamp_hist, sidecar_dir, sidecar_file, load_sidecar,
+#   set_aside, sidecar_missing: the registry and formats 1 to 4 (registry.py, persist.py, #134).
+#   + format5_setup, registry_to_format5, registry_from_format5, hand_over, take_back, index_doc, join_parts, located,
+#   history_parts, encode_raw, encode_one, meta_json_default, meta_for_json, hist_doc, registry_doc, _Part, _Lost:
+#   format 5's save and open (persist.py, #135).
+#   + journal_belongs, save_point, journal_entry, replay_group, replay: the crash journal's replay (persist.py, #136).
+#   + visible_histories, group_key, global_groups, global_length, position_index, global_position, plan_index,
+#   plan_global_goto, transition, stroke_step, pivot_entry, hist_sig, kept_groups, extend_groups: the global timeline,
+#   jump planning and bl/runtime.py's kept groups (globaltl.py, #137).
+#   + framing_view_basis, framing_directions, framing_lens_tangents, framing_extents, framing_extents_multi,
+#   framing_extents_radii, framing_ball_extents, framing_box_from_extents, framing_bounds, framing_merge,
+#   framing_merge_bounds, framing_envelope, framing_fit, framing_plus, framing_reach, framing_shifted, framing_shrink,
+#   framing_history_extents_multi, framing_history_vertex_reach, framing_light_rig, morph_target_positions,
+#   morph_cached_target, camrig_bone_scale: Movie Mode framing, the morph target and the bone scale math (framing.py,
+#   morph.py, bl/camrig.py, #138).
+#   + datarec_same_values, datarec_fast_diff_ok, datarec_diff, datarec_data_diff, datarec_moves_only: the data
+#   recorder's comparisons (bl/datarec.py, #139).
+#   + undo_as_xor, undo_same_change, undo_dyn_at, undo_deltas_match, undo_inverse_matches, undo_apply_to_state,
+#   multires_blend_blocks, multires_hash_of, scrub_layout, scrub_layout_cached, scrub_pos_from_x, scrub_x_from_pos,
+#   scrub_hit_test, scrub_geometry, scrub_geo_track, scrub_geo_core, scrub_geo_fill, scrub_geo_handle, scrub_geo_tick,
+#   scrub_morph_x: undo matching (bl/runtime.py, delta.py), the Multires blocks (bl/multires.py) and the slider's layout
+#   and shapes (bl/scrubber.py) (#140).
 
 
 class EngineMissing(ImportError):
