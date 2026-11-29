@@ -335,6 +335,28 @@ def refresh_mesh_users() -> None:
         _refresh_mesh_users()
 
 
+# uid -> [(history, cursor, steps, newest step number), up to its cursor, also after]: _mesh_steps of a history,
+# kept until it changes (#156: a walk on every refresh was users x steps; a step merged into the newest keeps
+# its number, but only a DATA step into a DATA step)
+_WALKS: dict = {}
+
+
+def _mesh_steps(es, cursor, applied) -> bool:
+    for i in range(cursor - 1, -1, -1):
+        x = es[i].meta
+        if x.get("kind") != DATA:
+            return True             # a step that changes the mesh too is of the new mesh
+        if (x.get("extra") or {}).get("mesh"):
+            break                   # D195: not applied, its steps up to the next change of mesh count (D45)
+    for i in range(cursor, len(es) if not applied else 0):
+        x = es[i].meta
+        if (x.get("extra") or {}).get("mesh"):
+            return False
+        if x.get("kind") != DATA:
+            return True
+    return False
+
+
 def _refresh_mesh_users(read=None) -> None:
     """read: a set that gets the uid of every object whose mesh state this read again."""
     users = {}
@@ -346,17 +368,38 @@ def _refresh_mesh_users(read=None) -> None:
     in_use = {u for us in users.values() for _n, u, _o in us}
     rt = _rt()
 
-    def records_mesh(u, applied):
+    def records_mesh(u, applied, ptr):
+        """u's history holds steps of the mesh it uses: up to its cursor (applied), else up to its next change of
+        mesh too (D45). #156: the steps before a change of mesh are of the mesh it used before, and so are all
+        of them while its mesh state is of another mesh (a change of mesh not recorded yet)"""
         h = rt.reg().history_for(u)
-        return h is not None and any(e.meta.get("kind") != DATA for e in h.entries[:h.cursor if applied else None])
+        if h is None or _MESH_OF.get(u, ptr) != ptr:
+            return False
+        es = h.entries
+        key = (id(h), h.cursor, len(es), es[-1].meta.get("seq") if es else None)
+        w = _WALKS.get(u)
+        if w is None or w[0] != key:
+            w = _WALKS[u] = [key, None, None]
+        i = 1 if applied else 2
+        if w[i] is None:
+            w[i] = _mesh_steps(es, h.cursor, applied)
+        return w[i]
+
+    def owner(ptr, us, keep):
+        # the object whose history holds this mesh's steps up to its cursor (the owner kept first), then the owner
+        # kept (while it uses the mesh), then (D45) the one whose history holds any, then the first by name. So an
+        # owner that took over at a delete gives the mesh back when Blender's undo of the delete brings the object
+        # that recorded it back (its own steps undone first). Read lazily: each walk is users x steps (#156)
+        us = sorted(us, key=lambda t: (t[1] != keep, t[0]))
+        for _n, u, _o in us:
+            if records_mesh(u, True, ptr):
+                return u
+        if us[0][1] == keep:
+            return keep
+        return next((u for _n, u, _o in us if records_mesh(u, False, ptr)), us[0][1])
     for ptr, us in users.items():
         keep = _MESH_OWNER.get(ptr)
-        # the object whose history holds this mesh's steps up to its cursor, then the owner kept (while
-        # it uses the mesh), then (D45) the one whose history holds any, then the first by name. So an
-        # owner that took over at a delete gives the mesh back when Blender's undo of the delete brings
-        # the object that recorded it back (its own steps undone first)
-        uid = us[0][1] if len(us) == 1 else \
-            min((not records_mesh(u, True), u != keep, not records_mesh(u, False), n, u) for n, u, _o in us)[4]
+        uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
         if _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
             old = rt._STATES.get(keep) if keep not in in_use and _MESH_OF.get(keep) == ptr else None
@@ -995,6 +1038,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             _BODY_DIRTY.clear()
         if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
+        if "data" in by_adapter.get("rna", ()):
+            extra["mesh"] = "changed"   # #156: the owner check reads this without unpacking the step
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         h = rt.reg().history_for(uid)
         if h is not None and (not h.enabled or h.held()):
@@ -1608,6 +1653,7 @@ def prime() -> None:
 
 def forget() -> None:
     _DIRTY.clear()
+    _WALKS.clear()
     _RECENT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()

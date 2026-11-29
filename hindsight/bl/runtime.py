@@ -1577,9 +1577,18 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
             continue
-        # D44: steps that change which mesh the object uses: going back, its mesh is written before it
-        # goes back to the earlier mesh; going forward, after it uses the later one
-        relink_last = pos < before and "data" in data_keys.get("rna", ())
+        # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
+        # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
+        # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
+        relink_last = False
+        if "data" in data_keys.get("rna", ()):
+            v = st.values.get(("rna", "data"))
+            later = ob.data if pos < before else idmap.find(v) if isinstance(v, str) else None
+            mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
+            relink_last = (pos < before) == mine
+            if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
+                with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+                    bpy.ops.object.mode_set(mode="OBJECT")
         if data_keys and not relink_last:
             datarec.write(ob, st, data_keys)
             wrote_data = True
