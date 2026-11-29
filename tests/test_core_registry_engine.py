@@ -201,6 +201,96 @@ def test_hypothesis_files():
     run()
 
 
+def _lying(n, bad_crc=False, **hd):
+    """A format 2 file holding two steps whose first history claims `n` (a second history claims `n` too): the rest
+    are missing. A cut format 3 or 4 file skips the header CRC, so a damaged file can say the same."""
+    bl = _steps()[:2]
+    crcs = [zlib.crc32(b) ^ (bad_crc and i == 0) for i, b in enumerate(bl)]
+    hists = [dict({"uid": "H0", "members": ["o0"], "n_entries": n, "crcs": crcs}, **hd),
+             {"uid": "H1", "members": ["o1"], "n_entries": n, "cursor": 1}]
+    js = json.dumps({"format": 2, "histories": hists}).encode()
+    return b"HSR1" + struct.pack("<I", len(js)) + js + b"".join(struct.pack("<Q", len(b)) + b for b in bl)
+
+
+def test_lying_step_count():
+    """A header's n_entries far past the steps the file holds (review of #134, problem 3): the reference's registry
+    wherever the reference can hold its list of missing steps, with no such list (no memory or time that grows with
+    the count), and the reference's MemoryError past the most steps a Python list can hold."""
+    import tracemalloc
+    n = 20_000
+    for c in (None, -1, 0, 1, 2, 3, n - 1, n, n + 5):
+        for mt in (None, 0, 1, 2, 3, n):
+            for bad in (False, True):
+                hd = {} if c is None else {"cursor": c}
+                equiv.check(ref.registry_from_bytes, persist.registry_from_bytes, _lying(n, bad, morph_target=mt,
+                                                                                         **hd), key=full)
+    tracemalloc.start()
+    try:
+        t = time.perf_counter()
+        persist.registry_from_bytes(_lying(10 ** 7, cursor=1))
+        peak, t = tracemalloc.get_traced_memory()[1], time.perf_counter() - t
+    finally:
+        tracemalloc.stop()
+    assert peak < 1 << 20 and t < 0.5, (peak, t)         # the list of 10**7 missing steps was 80 MB
+    big = 10 ** 15
+    reg = persist.registry_from_bytes(_lying(big, cursor=1))
+    assert [len(h.entries) for h in reg.histories.values()] == [2, 0], reg.histories
+    assert reg.load_report["damaged"] == [
+        {"uid": "H0", "members": ["o0"], "kept": 2, "lost": big - 2, "before_saved": False, "lost_before": 0},
+        {"uid": "H1", "members": ["o1"], "kept": 0, "lost": big, "before_saved": True, "lost_before": 1}]
+    for n in (sys.maxsize // 8 + 1, 2 ** 64, 2 ** 70):
+        try:
+            persist.registry_from_bytes(_lying(n))
+            raise AssertionError(f"read a file claiming {n} steps")
+        except MemoryError as e:
+            assert str(e) == "", e
+
+
+def test_gc_frees_cycles_through_a_registry():
+    """The cycle collector reaches what a registry holds (gc.get_referents) and a cycle through one is freed: through
+    a field, through save_id (which settings_from_doc and persistence.py set) and through a Python subclass's own
+    attribute, as the reference's are (review of #134, problem 2)."""
+    import gc
+    import weakref
+
+    class W:
+        pass
+
+    class Sub(registry.Registry):
+        pass
+
+    def save_id(w):
+        r = registry.Registry()
+        r.save_id = w
+        return r
+
+    def sub(w):
+        s = Sub()
+        s.extra = w
+        return s
+
+    def reach(o, w):
+        near = gc.get_referents(o)              # the object's fields, its __dict__ or the dict's values
+        return any(x is w for x in near + [y for x in near for y in gc.get_referents(x)])
+
+    def held_and_freed(make):
+        w = W()
+        o = make(w)
+        found = reach(o, w)
+        w.o, r = o, weakref.ref(w)
+        del o, w
+        gc.collect()
+        return found, r() is None
+
+    def saved(w):
+        r = registry.Registry()
+        r.saved = {"x": w}
+        return r
+
+    for name, make in (("saved", saved), ("save_id", save_id), ("subclass", sub)):
+        assert held_and_freed(make) == (True, True), name
+
+
 # ------------------------------------------------------------------------------ the helpers format 5 and replay use
 class H:
     """A duck-typed history for _clamp_hist and _put_history: whatever entries, cursor and morph target it is given."""
@@ -367,12 +457,13 @@ def test_history_folder():
     real = time.strftime
     time.strftime = lambda fmt, *a: "20261128-120000"
     try:
-        for taken in (0, 1, 3):
+        # a lone surrogate: bpy.data.filepath decodes a non-UTF-8 name with surrogateescape (review of #134, problem 1)
+        for taken, name in [(t, n) for t in (0, 1, 3) for n in ("history.hsr", "caf\udce9_x.hsr")]:
             outs = []
             for m in (ref, persist):
                 d = tempfile.mkdtemp(prefix="hs134_")
                 try:
-                    p = os.path.join(d, "history.hsr")
+                    p = os.path.join(d, name)
                     open(p, "wb").write(b"x")
                     for k in range(taken):
                         open(p + ".unreadable-20261128-120000" + ("" if k == 0 else f"-{k + 1}"), "wb").close()
@@ -428,7 +519,8 @@ def test_format4_writer_writes_what_it_wrote():
 
 
 def main():
-    for t in (test_facades_name_the_engine, test_corpus_formats_1_to_4, test_hypothesis_files, test_helpers_hostile,
+    for t in (test_facades_name_the_engine, test_corpus_formats_1_to_4, test_hypothesis_files, test_lying_step_count,
+              test_gc_frees_cycles_through_a_registry, test_helpers_hostile,
               test_registry_calls, test_create_takes_new_uid_from_its_module, test_history_folder, test_format4_writer_writes_what_it_wrote):
         R.run(t)
     R.finish()

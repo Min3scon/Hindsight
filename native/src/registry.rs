@@ -8,7 +8,7 @@
 //! and exceptions are the reference's. The steps' bytes are cut out, checked and made into entries here.
 use std::sync::Mutex;
 
-use pyo3::exceptions::{PyException, PyMemoryError, PyTypeError, PyUnicodeDecodeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyException, PyMemoryError, PyTypeError, PyUnicodeDecodeError, PyValueError};
 use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -24,6 +24,7 @@ const REG_MAGIC: &[u8] = b"HSR1";
 const TRAILER: &[u8] = b"HSRT";
 const FORMAT_VERSION: u32 = 4;
 const HSR_NAME: &str = "history.hsr";
+const LIST_MAX: usize = isize::MAX as usize / std::mem::size_of::<usize>();  // PY_SSIZE_T_MAX / sizeof(PyObject *)
 
 // persist.py's NewerFormatError, given again after a reload of the add-on (its handlers catch the new class)
 static NEWER: Mutex<Option<PyObject>> = Mutex::new(None);
@@ -98,8 +99,8 @@ fn new_uid(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 const RS: &[&str] = &["histories", "by_object", "next_seq", "use_global", "preserve_modes", "disabled", "everything",
                       "file_default", "everything_chosen", "unnamed_on", "named_off", "load_report", "saved", "parts"];
 
-/// Registry of all histories in the open file.
-#[pyclass(name = "Registry", dict, weakref, subclass)]
+/// Registry of all histories in the open file. No `dict`: pyo3 0.22's GC traverse would not see it.
+#[pyclass(name = "Registry", weakref, subclass)]
 pub struct Registry {
     #[pyo3(get, set)] histories: PyObject,          // history uid -> History
     #[pyo3(get, set)] by_object: PyObject,          // object uid -> history uid
@@ -115,6 +116,7 @@ pub struct Registry {
     #[pyo3(get, set)] load_report: PyObject,        // set by registry_from_bytes
     #[pyo3(get, set)] saved: PyObject,              // uid -> {"mesh": fingerprint, "values": [...]} as last saved (D46)
     #[pyo3(get, set)] parts: PyObject,              // history uid -> its step parts as last saved or read (#65)
+    save_id: Option<PyObject>,                      // set by settings_from_doc and persistence.py; None: not set
 }
 
 impl Registry {
@@ -125,7 +127,7 @@ impl Registry {
             histories: dict(), by_object: dict(), next_seq: 1.into_py(py), use_global: false.into_py(py),
             preserve_modes: true.into_py(py), disabled: set()?, everything: set()?, file_default: false.into_py(py),
             everything_chosen: false.into_py(py), unnamed_on: py.None(), named_off: set()?, load_report: py.None(),
-            saved: dict(), parts: dict(),
+            saved: dict(), parts: dict(), save_id: None,
         })
     }
 
@@ -218,9 +220,23 @@ impl Registry {
     }
 
     fn clear(slf: &Bound<'_, Self>) -> PyResult<()> {
-        let fresh = Registry::fresh(slf.py())?;
-        *slf.borrow_mut() = fresh;
+        let mut fresh = Registry::fresh(slf.py())?;
+        let mut r = slf.borrow_mut();
+        fresh.save_id = r.save_id.take();       // the reference's clear() runs __init__, which leaves save_id
+        *r = fresh;
         Ok(())
+    }
+
+    /// save_id: which save the history goes with; an AttributeError until set, as the reference's attribute.
+    #[getter]
+    fn get_save_id(&self, py: Python<'_>) -> PyResult<PyObject> {
+        self.save_id.as_ref().map(|s| s.clone_ref(py))
+            .ok_or_else(|| PyAttributeError::new_err("'Registry' object has no attribute 'save_id'"))
+    }
+
+    #[setter]
+    fn set_save_id(&mut self, v: PyObject) {
+        self.save_id = Some(v);
     }
 
     /// A copy (copy.deepcopy, pickle): made empty, then each attribute set from the state, as the reference's
@@ -228,11 +244,14 @@ impl Registry {
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
         let py = slf.py();
         let state = PyDict::new_bound(py);
-        if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {
+        if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {      // a Python subclass's own attributes
             state.update(d.downcast::<PyDict>()?.as_mapping())?;
         }
         for name in RS {
             state.set_item(name, slf.getattr(*name)?)?;
+        }
+        if let Some(s) = &slf.borrow().save_id {
+            state.set_item(intern!(py, "save_id"), s)?;
         }
         Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
     }
@@ -250,6 +269,9 @@ impl Registry {
                   &self.named_off, &self.load_report, &self.saved, &self.parts] {
             v.call(f)?;
         }
+        if let Some(s) = &self.save_id {
+            v.call(s)?;
+        }
         Ok(())
     }
 
@@ -258,7 +280,8 @@ impl Registry {
             for f in self.fields() {
                 *f = py.None();
             }
-        })
+        });
+        self.save_id = None;
     }
 }
 
@@ -414,21 +437,24 @@ fn registry_from_bytes<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<
             let metas = get(py, &hd, metas_k, PyList::empty_bound(py))?;
             let crcs = hd.call_method1(intern!(py, "get"), (crcs_k,))?;
             let want = int_of(py, &get(py, &hd, n_k, 0)?)?;
-            // range(want): a negative count is no steps; one past memory fails as the Python's list would
-            let want: usize = if want.lt(0)? { 0 } else { want.extract()? };
-            let slots = PyList::empty_bound(py);   // per stored step: its Entry, or None when damaged or missing
+            // range(want): a negative count is no steps; past the most a Python list holds, the Python's list of
+            // steps fails with MemoryError whatever the memory
+            let want: usize = if want.lt(0)? { 0 } else { want.extract().ok().filter(|&w| w <= LIST_MAX)
+                .ok_or_else(|| PyMemoryError::new_err(()))? };
+            let slots = PyList::empty_bound(py);   // per stored step: its Entry, or None when damaged
+            let mut missing = 0;                   // the steps after them, all missing: counted, never listed
             for i in 0..want {
                 if truncated || pos + 8 > size {
                     truncated = true;
-                    slots.append(py.None())?;
-                    continue;
+                    missing = want - i;
+                    break;
                 }
                 let n = mv.uint(py, pos, 8)?;
                 pos += 8;
                 if n > (size - pos) as u64 {
                     truncated = true;
-                    slots.append(py.None())?;
-                    continue;
+                    missing = want - i;
+                    break;
                 }
                 let blob = mv.get(py, pos, pos + n as usize)?;
                 pos += n as usize;
@@ -443,7 +469,7 @@ fn registry_from_bytes<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<
                 let meta = if i < metas.len()? { metas.get_item(i)? } else { py.None().into_bound(py) };
                 slots.append(entry(py, blob.as_any(), meta, crc.into_py(py).bind(py), &strings, max_seq.as_any(), None)?)?;
             }
-            put_history(py, &reg, &h, &hd, slots.as_any(), &report)?;
+            put_history(py, &reg, &h, &hd, slots.as_any(), missing, &report)?;
         }
         let next_seq = intern!(py, "next_seq");
         let top = max_seq.get_item(0)?;
@@ -568,12 +594,14 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
 #[pyo3(name = "put_history")]
 fn put_history_py(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd: &Bound<'_, PyAny>,
                   slots: &Bound<'_, PyAny>, report: &Bound<'_, PyAny>) -> PyResult<()> {
-    guard(|| put_history(py, reg, h, hd, slots, report))
+    guard(|| put_history(py, reg, h, hd, slots, 0, report))
 }
 
+/// `missing`: None slots after `slots`, counted rather than listed (a header's count can claim any number).
 fn put_history(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd: &Bound<'_, PyAny>,
-               slots: &Bound<'_, PyAny>, report: &Bound<'_, PyAny>) -> PyResult<()> {
-    let want = slots.len()?;
+               slots: &Bound<'_, PyAny>, missing: usize, report: &Bound<'_, PyAny>) -> PyResult<()> {
+    let listed = slots.len()?;
+    let want = listed + missing;
     let c = int_of(py, &get(py, hd, intern!(py, "cursor"), want)?)?;
     let saved_cursor: usize = if c.gt(want)? { want } else if c.gt(0)? { c.extract()? } else { 0 };
     let mut bad = Vec::new();
@@ -581,6 +609,11 @@ fn put_history(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd:
         if e?.is_none() {
             bad.push(i);
         }
+    }
+    // of the missing run listed..want, only the last before the cursor and the first at or after it count below
+    if missing > 0 {
+        bad.extend(saved_cursor.checked_sub(1).filter(|&i| i >= listed));
+        bad.extend(Some(saved_cursor.max(listed)).filter(|&i| i < want));
     }
     let mt = hd.call_method1(intern!(py, "get"), (intern!(py, "morph_target"),))?;
     let mut mt = if mt.is_none() { mt } else { int_of(py, &mt)? };
@@ -687,15 +720,15 @@ fn set_aside<'py>(py: Python<'py>, path: &Bound<'py, PyAny>) -> PyResult<Bound<'
         return Ok(py.None().into_bound(py));
     }
     let stamp = call(py, TIME, intern!(py, "strftime"), ("%Y%m%d-%H%M%S",))?;
-    let fmt = |o: &Bound<'py, PyAny>| -> PyResult<String> {
-        o.call_method1(intern!(py, "__format__"), ("",))?.extract()
-    };
-    let (p, s) = (fmt(path)?, fmt(&stamp)?);
-    let mut dst = PyString::new_bound(py, &format!("{p}.unreadable-{s}")).into_any();
+    // Python strings all the way, as the f-string: a path may hold lone surrogates (surrogateescape), which no Rust
+    // String can
+    let fmt = |o: &Bound<'py, PyAny>| o.call_method1(intern!(py, "__format__"), ("",));
+    let base = fmt(path)?.add(".unreadable-")?.add(fmt(&stamp)?)?;
+    let mut dst = base.clone();
     let mut n = 1u64;
     while path_fn(py, intern!(py, "exists"), (&dst,))?.is_truthy()? {
         n += 1;
-        dst = PyString::new_bound(py, &format!("{p}.unreadable-{s}-{n}")).into_any();
+        dst = base.add(format!("-{n}"))?;
     }
     call(py, OS, intern!(py, "replace"), (path, &dst))?;
     Ok(dst)
