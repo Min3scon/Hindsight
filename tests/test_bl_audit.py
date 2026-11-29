@@ -238,7 +238,6 @@ def test_global_timeline_is_built_once_until_it_changes():
         H.fake_stroke(ob, i)
         assert H.commit(ob) is not None
     runtime.set_global(C, True)
-    built = []
     real = globaltl.global_groups
 
     def fresh():                                     # the truth, built from scratch
@@ -250,14 +249,13 @@ def test_global_timeline_is_built_once_until_it_changes():
         info = runtime.scrub_info(C)
         return info["pos"], info["len"]
 
-    globaltl.global_groups = lambda reg, visible=None: built.append(1) or real(reg, visible)
     try:
         assert shown() == fresh() == (5, 5)
-        n = len(built)
-        for _ in range(5):
+        n = runtime._GROUPS_VER[0]                  # counts every build and extension of the kept groups (24.9: built
+        for _ in range(5):                          # in the engine, out of reach of a patched global_groups)
             assert shown() == (5, 5)
             runtime.step_list(C)
-        assert len(built) == n, f"built {len(built) - n} more times for the same history"
+        assert runtime._GROUPS_VER[0] == n, f"built {runtime._GROUPS_VER[0] - n} more times for the same history"
         runtime.goto(C, 2)                           # a jump moves the position, not the timeline
         assert shown() == fresh() and shown()[0] == 2
         runtime.goto(C, 5)
@@ -285,7 +283,6 @@ def test_global_timeline_is_built_once_until_it_changes():
         runtime.reset_history(C, a)
         assert shown() == fresh()
     finally:
-        globaltl.global_groups = real
         runtime.set_global(C, False)
 
 

@@ -245,6 +245,14 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | the same, a 100 KB record handed to the writer (its drain included) | 73.01 µs | 71.06 µs | 0.97, 0.92 | 73 to 95 / 71 to 85 µs |
 | | the same, a read of `closed` with the writer idle | 339.8 ns | 172.3 ns | 0.51, 0.52 | 340 to 382 / 172 to 197 ns |
 | | a read of `closed` while the writer writes a 256 MB record (`test_closed_never_waits_for_the_writer`, bpy 5.3) | worst 279 ms, during a 391 ms write | worst 31 ms (the scheduler, under load) over 941,698 reads, during an 861 ms write | | |
+| 24.9 (#137): the global timeline, jump planning and the kept groups in the engine (0.22.0 at ee6f61c against 2a87265, its engine built locally with no version bump, on `PYTHONPATH`; `bench/results/ab_ee6f61c_vs_137-run1.md`, `-run2.md`, `groups_ab_ee6f61c_vs_137.txt`; the PC under heavy load from parallel work, best times swinging 0.62 to 1.51 in both directions in scenarios the move doesn't touch) | `redraw_viewport_50obj_global` | 0.2104 ms | 0.1523 ms | 0.72, 0.92 (1.03, 1.01) | 14% / 18% (19% / 36%) |
+| | `redraw_panel_50obj_global` | 0.2816 ms | 0.249 ms | 0.88, 0.93 (1.14, 1.01) | 19% / 7% (7% / 12%) |
+| | `redraw_viewport_50obj_global_filtered` | 0.1504 ms | 0.1471 ms | 0.98, 0.95 (0.94, 0.95) | 10% / 24% (26% / 34%) |
+| | `jump_3000_back_100k` | 83.77 ms | 80.11 ms | 0.96, 1.00 (0.89, 0.95) | 14% / 12% (21% / 16%) |
+| | `jump_1_fwd_100k` | 0.0355 ms | 0.0346 ms | 0.97, 0.93 (0.80, 1.00) | 18% / 13% (21% / 52%) |
+| | all 33 of `draw` and `jumps` | | | medians 0.90 to 1.06 but `jump_3000_back_1m` 1.16 (spread 47% / 59%; again 0.96); again 0.85 to 1.09 (`redraw_viewport_50obj_object_filtered` 1.09, spread 52% / 19%, 0.97 in the first run) | |
+| | `oneoff/groups_ab.py`: `global_groups` over 20 histories of 500 and 5,000 steps (5 alternating rounds, run twice; its `groups_before_r073` control within 3% on both sides) | 10k: 18.3 ms; 100k: 292.7 ms | 10k: 14.0 ms; 100k: 233.8 ms | 10k: 0.77, 0.82 (0.86, 0.86); 100k: 0.80, 0.72 (0.69, 0.76) | 10k: 13% / 29% (18% / 17%); 100k: 14% / 23% (9% / 17%) |
+| | in one process (best of 7 to 201 calls, 20 histories of 5,000 steps; reference against engine) | `global_groups` 110.8, `plan_index` 46.5, `position_index` 29.7, `transition` of 3,000 back 4.95 ms, the kept groups' hit at 50 histories 47.1 us | 108.5, 43.4, 26.9, 4.06 ms, 46.0 us | 0.98, 0.93, 0.91, 0.82, 0.98 | |
 
 ## Count
 
