@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import bpy
 from .. import log
 from .core import _UI_PROPS, set_struct_values, struct_values
 from .keys import _GEOM_CACHE
@@ -136,11 +137,11 @@ def _write_legacy_frame(f, fr) -> None:
 
 
 # ---- hair curves and point clouds (D134): generic attributes
-def _attrs_of(owner) -> dict:
+def _attrs_of(owner, hidden=False) -> dict:
     out = {}
     for a in owner.attributes:
         kw = _ATTR_KEY.get(a.data_type)
-        if kw is None or a.name.startswith("."):
+        if kw is None or (a.name.startswith(".") and not hidden):
             continue
         key, width = kw
         kind = float if a.data_type in ("FLOAT", "FLOAT_VECTOR", "FLOAT2", "FLOAT_COLOR", "BYTE_COLOR",
@@ -197,12 +198,33 @@ def _write_points(pc, g) -> None:
     n = g.get("n", 0)
     if len(pc.points) != n:
         if hasattr(pc, "resize"):
-            pc.resize(n)
+            if bpy.app.version[:2] == (5, 1) and 0 < len(pc.points) < n:
+                _grow_from_empty(pc, n)
+            else:
+                pc.resize(n)
         else:
             log.error_once(("points", "resize"), "points added or removed can't be put back on this Blender version")
             return
     _write_attrs(pc, g.get("attrs") or {})
     pc.update_tag()
+
+
+def _grow_from_empty(pc, n) -> None:
+    """B2: Blender 5.1's PointCloud.resize corrupts the heap when a cloud that was shrunk grows again
+    (5.2 and later are clean). Growing from no points is safe, but resize(0) clears every value, so the points the
+    cloud keeps get their values back, hidden attributes too, as resize(n) would have kept them."""
+    # shortcut: STRING and INT16_2D attributes (never recorded) lose their values here; read them too if anyone uses them
+    kept = _attrs_of(pc, hidden=True)
+    pc.resize(0)
+    pc.resize(n)
+    for name, (_domain, dtype, vals) in kept.items():
+        a = pc.attributes.get(name)
+        if a is None:
+            continue
+        key, width = _ATTR_KEY[dtype]
+        buf = _bulk(a.data, key, n, width, type(vals[0]))
+        buf[:len(vals)] = vals
+        a.data.foreach_set(key, buf)
 
 
 def _geom_print(d, t):

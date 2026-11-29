@@ -81,6 +81,55 @@ def test_hair_and_points():
     assert read() == states[-1], (read(), states[-1])
 
 
+def test_hair_and_points_repeated():
+    """B2: Blender 5.1's PointCloud.resize corrupts the heap when a shrunk cloud grows again; going back
+    over "fewer points" did that, and running the walk a few times in one process crashed 5.1 every time."""
+    for _ in range(5):
+        test_hair_and_points()
+
+
+def attr_values(pc):
+    out = {}
+    for a in pc.attributes:
+        key, width = {"FLOAT": ("value", 1), "INT": ("value", 1), "FLOAT_VECTOR": ("vector", 3)}[a.data_type]
+        buf = [0] * (width * len(a.data)) if a.data_type == "INT" else [0.0] * (width * len(a.data))
+        a.data.foreach_get(key, buf)
+        out[a.name] = [round(x, 4) for x in buf]
+    return out
+
+
+def test_points_grow_back_keeps_values():
+    """B2: a point cloud given its points back keeps every attribute value: the recorded ones (position,
+    radius, added attributes) from the record, and the first points' values of the ones Hindsight doesn't
+    record (hidden attributes), as resizing keeps them. Blender 5.1's way round its resize bug starts the
+    cloud again from no points, which clears every value."""
+    if not RESIZE:
+        print("  SKIP: this Blender (4.2, 5.0) can't give a point cloud points from Python")
+        return
+    L.fresh_scene()
+    pc = bpy.data.pointclouds.new("Pts")
+    pob = bpy.data.objects.new("Pts", pc)
+    C.scene.collection.objects.link(pob)
+    pc.resize(5)
+    pc.attributes["position"].data.foreach_set("vector", [0.1 * i for i in range(15)])
+    pc.attributes.new("radius", "FLOAT", "POINT").data.foreach_set("value", [0.5, 0.6, 0.7, 0.8, 0.9])
+    pc.attributes.new("heat", "FLOAT", "POINT").data.foreach_set("value", [1.0, 2.0, 3.0, 4.0, 5.0])
+    pc.attributes.new("id", "INT", "POINT").data.foreach_set("value", [10, 11, 12, 13, 14])
+    pc.attributes.new(".hid", "INT", "POINT").data.foreach_set("value", [7, 8, 9, 10, 11])
+    L.track_all()
+    L.tick_like("baseline")
+    before = attr_values(pc)
+    pc.resize(3)
+    L.tick_like("fewer points")
+    h = runtime.history_of(pob)
+    runtime._goto_history(h, 0, True)
+    after = attr_values(pc)
+    want = dict(before, **{".hid": before[".hid"][:3] + [0, 0]})   # not recorded: resizing keeps the first 3
+    assert after == want, (after, want)
+
+
 if __name__ == "__main__":
     H.run(test_hair_and_points)
+    H.run(test_hair_and_points_repeated)
+    H.run(test_points_grow_back_keeps_values)
     H.finish()
