@@ -249,7 +249,11 @@ def test_embed_save_blender_fails_to_write():
 
 def test_embed_save_fails_before_the_old_copy_is_touched():
     """Packing one history's steps fails, before the last save's copy is touched."""
-    _save_fails_and_keeps_the_last_save("_history_parts", "parts")
+    # 24.7 (#135): packing is the engine's now, so the fault goes in through the counter it writes at each part
+    class Failing(dict):
+        def __setitem__(self, k, v):
+            raise MemoryError("test: out of memory building the stored history")
+    _save_fails_and_keeps_the_last_save("SAVE_WORK", "parts", fake=Failing(encoded=0, built=0))
 
 
 def test_embed_save_fails_as_blender_stores_it():
