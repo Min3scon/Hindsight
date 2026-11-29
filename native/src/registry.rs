@@ -117,6 +117,7 @@ pub struct Registry {
     #[pyo3(get, set)] saved: PyObject,              // uid -> {"mesh": fingerprint, "values": [...]} as last saved (D46)
     #[pyo3(get, set)] parts: PyObject,              // history uid -> its step parts as last saved or read (#65)
     save_id: Option<PyObject>,                      // set by settings_from_doc and persistence.py; None: not set
+    replay_report: Option<PyObject>,                // set by core/persist.py's journal replay; None: not set
 }
 
 impl Registry {
@@ -127,7 +128,7 @@ impl Registry {
             histories: dict(), by_object: dict(), next_seq: 1.into_py(py), use_global: false.into_py(py),
             preserve_modes: true.into_py(py), disabled: set()?, everything: set()?, file_default: false.into_py(py),
             everything_chosen: false.into_py(py), unnamed_on: py.None(), named_off: set()?, load_report: py.None(),
-            saved: dict(), parts: dict(), save_id: None,
+            saved: dict(), parts: dict(), save_id: None, replay_report: None,
         })
     }
 
@@ -222,7 +223,8 @@ impl Registry {
     fn clear(slf: &Bound<'_, Self>) -> PyResult<()> {
         let mut fresh = Registry::fresh(slf.py())?;
         let mut r = slf.borrow_mut();
-        fresh.save_id = r.save_id.take();       // the reference's clear() runs __init__, which leaves save_id
+        // the reference's clear() runs __init__, which leaves the attributes it doesn't set
+        (fresh.save_id, fresh.replay_report) = (r.save_id.take(), r.replay_report.take());
         *r = fresh;
         Ok(())
     }
@@ -230,13 +232,23 @@ impl Registry {
     /// save_id: which save the history goes with; an AttributeError until set, as the reference's attribute.
     #[getter]
     fn get_save_id(&self, py: Python<'_>) -> PyResult<PyObject> {
-        self.save_id.as_ref().map(|s| s.clone_ref(py))
-            .ok_or_else(|| PyAttributeError::new_err("'Registry' object has no attribute 'save_id'"))
+        unset_or(py, &self.save_id, "save_id")
     }
 
     #[setter]
     fn set_save_id(&mut self, v: PyObject) {
         self.save_id = Some(v);
+    }
+
+    /// replay_report: {"stopped": {history uid: steps left out}} of the last journal replay; set as save_id is.
+    #[getter]
+    fn get_replay_report(&self, py: Python<'_>) -> PyResult<PyObject> {
+        unset_or(py, &self.replay_report, "replay_report")
+    }
+
+    #[setter]
+    fn set_replay_report(&mut self, v: PyObject) {
+        self.replay_report = Some(v);
     }
 
     /// A copy (copy.deepcopy, pickle): made empty, then each attribute set from the state, as the reference's
@@ -250,8 +262,11 @@ impl Registry {
         for name in RS {
             state.set_item(name, slf.getattr(*name)?)?;
         }
-        if let Some(s) = &slf.borrow().save_id {
-            state.set_item(intern!(py, "save_id"), s)?;
+        let r = slf.borrow();
+        for (name, v) in [("save_id", &r.save_id), ("replay_report", &r.replay_report)] {
+            if let Some(v) = v {
+                state.set_item(name, v)?;
+            }
         }
         Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
     }
@@ -269,7 +284,7 @@ impl Registry {
                   &self.named_off, &self.load_report, &self.saved, &self.parts] {
             v.call(f)?;
         }
-        if let Some(s) = &self.save_id {
+        for s in [&self.save_id, &self.replay_report].into_iter().flatten() {
             v.call(s)?;
         }
         Ok(())
@@ -281,8 +296,14 @@ impl Registry {
                 *f = py.None();
             }
         });
-        self.save_id = None;
+        (self.save_id, self.replay_report) = (None, None);
     }
+}
+
+/// An attribute the reference sets only sometimes: its value, or the AttributeError of one never set.
+fn unset_or(py: Python<'_>, v: &Option<PyObject>, name: &str) -> PyResult<PyObject> {
+    v.as_ref().map(|v| v.clone_ref(py))
+        .ok_or_else(|| PyAttributeError::new_err(format!("'Registry' object has no attribute '{name}'")))
 }
 
 // --------------------------------------------------------------------------- reading formats 1 to 4

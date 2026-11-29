@@ -43,7 +43,7 @@ def full(reg):
     """Everything a read registry holds: its settings, the load report, each history (uid, members, cursor, enabled,
     morph target, unknown) and each step (bytes, CRC, meta, still packed), and which metas share a string object."""
     out = {n: getattr(reg, n) for n in RS if n != "histories"}
-    out["save_id"] = getattr(reg, "save_id", "<unset>")
+    out["save_id"], out["replay_report"] = getattr(reg, "save_id", "<unset>"), getattr(reg, "replay_report", "<unset>")
     ids, shape = {}, []
     hs = []
     for uid, h in reg.histories.items():
@@ -248,8 +248,8 @@ def test_lying_step_count():
 
 def test_gc_frees_cycles_through_a_registry():
     """The cycle collector reaches what a registry holds (gc.get_referents) and a cycle through one is freed: through
-    a field, through save_id (which settings_from_doc and persistence.py set) and through a Python subclass's own
-    attribute, as the reference's are (review of #134, problem 2)."""
+    a field, through save_id and replay_report (which settings_from_doc, persistence.py and the journal replay set) and
+    through a Python subclass's own attribute, as the reference's are (review of #134, problem 2)."""
     import gc
     import weakref
 
@@ -262,6 +262,11 @@ def test_gc_frees_cycles_through_a_registry():
     def save_id(w):
         r = registry.Registry()
         r.save_id = w
+        return r
+
+    def replay_report(w):
+        r = registry.Registry()
+        r.replay_report = {"stopped": w}
         return r
 
     def sub(w):
@@ -287,7 +292,7 @@ def test_gc_frees_cycles_through_a_registry():
         r.saved = {"x": w}
         return r
 
-    for name, make in (("saved", saved), ("save_id", save_id), ("subclass", sub)):
+    for name, make in (("saved", saved), ("save_id", save_id), ("replay_report", replay_report), ("subclass", sub)):
         assert held_and_freed(make) == (True, True), name
 
 
@@ -382,13 +387,13 @@ def _state(reg, names):
         if isinstance(reg.by_object, dict) else reg.by_object
     out["histories"] = [(names.setdefault(k, len(names)), _norm(h, names)) for k, h in reg.histories.items()] \
         if isinstance(reg.histories, dict) else reg.histories
-    out["save_id"] = getattr(reg, "save_id", "<unset>")
+    out["save_id"], out["replay_report"] = getattr(reg, "save_id", "<unset>"), getattr(reg, "replay_report", "<unset>")
     return out
 
 
 def run_calls(Reg, Hist, ops):
     reg, names, log = Reg(), {}, []
-    reg.save_id = "kept by clear()"
+    reg.save_id, reg.replay_report = "kept by clear()", {"stopped": {"kept": 1}}
     for op, a, b in ops:
         try:
             if op == "set":
