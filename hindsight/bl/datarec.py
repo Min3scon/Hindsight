@@ -1096,6 +1096,16 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             extra["mesh"] = "changed"   # #156: the owner check reads this without unpacking the step
+            was = by_adapter["rna"]["data"][0]
+            me = idmap.find(was) if isinstance(was, str) else None
+            keeps = mesh_owned_elsewhere(idb) and st.counts     # #156: its mesh state stays of the mesh it leaves
+            if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
+                # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
+                # won't save it)
+                from . import meshio
+                extra.setdefault("_snapshots", {})[was] = st.to_snapshot() if keeps else meshio.read_snapshot(me)
+                if not me.users:
+                    extra["mesh_left"] = [was, me.name]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -1691,6 +1701,55 @@ def prime() -> None:
             if idb is not None:
                 # nothing changes in between: an owner's mesh state just read isn't read twice
                 baseline(idb, uid, refresh=True, _mesh_read=uid in read)
+            h = _rt().reg().history_for(uid)
+            e = left_at(h) if h is not None and mesh_owned_elsewhere(idb) else None
+            if e is not None:
+                # #160: its steps up to its cursor are of the mesh it used before a change of mesh (#156): its mesh
+                # state is of that one, as in the session that saved it (it was read from the mesh it uses now)
+                step = e.load()
+                was = next((r.changes["data"][0] for r in step.records
+                            if r.adapter == "rna" and "data" in r.changes), None)
+                snap = ((step.extra or {}).get("_snapshots") or {}).get(was)
+                me = idmap.find(was) if snap is None and isinstance(was, str) else None
+                if me is not None:      # a file saved before #160: that mesh as it is now
+                    from . import meshio
+                    snap = meshio.read_snapshot(me)
+                if snap is not None:
+                    _rt()._STATES[uid] = MeshState(snap.counts, snap.arrays, _state(uid).values)
+
+
+def left_at(h):
+    """#160: the entry whose change of mesh left the mesh h's object's mesh state is of, when its steps up to its
+    cursor are of another mesh than the one it uses now (the first change of mesh after its last mesh step), else
+    None"""
+    found = None
+    for e in reversed(h.entries[:h.cursor]):
+        if e.meta.get("kind") != DATA or is_switch(e.meta):
+            return found
+        if (e.meta.get("extra") or {}).get("mesh"):
+            found = e
+    return None
+
+
+def remake_mesh(h, mu: str, back: bool):
+    """#160: mesh mu, which a change of mesh in h left with no users (so Blender didn't save it), made again from the
+    snapshot that step kept, with its name and uid. D198: going back, the step just crossed (the first at or after the
+    cursor); going forward, the last one before it. Returns it, or None.
+    shortcut: geometry and attributes only (as a deleted object's mesh, L12): no shape keys, materials or custom
+    properties of its own; keep the mesh itself if those are wanted back"""
+    for e in (h.entries[h.cursor:] if back else reversed(h.entries[:h.cursor])):
+        left = (e.meta.get("extra") or {}).get("mesh_left")
+        if left and left[0] == mu:
+            snap = ((e.load().extra or {}).get("_snapshots") or {}).get(mu)
+            if snap is None:
+                return None
+            from . import meshio
+            me = bpy.data.meshes.new(left[1])
+            meshio.write_snapshot(me, snap)
+            me[idmap.UID_PROP] = mu
+            idmap.note(me, mu)
+            return me
+    return None
 
 
 def forget() -> None:

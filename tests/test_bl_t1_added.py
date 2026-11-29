@@ -320,6 +320,10 @@ def test_linking_an_edited_objects_data_onto_a_shared_mesh():
     prefs.FORCE["record_scope"] = "EVERYTHING"
     datarec.refresh_mesh_users()
     assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "B", "after a reload"
+    # #160: back past the change of mesh after the reload too (the grid has no users, so Blender didn't save it;
+    # E's mesh state was read from the cylinder: index 80 out of range (32))
+    L.check_object_histories(r, full=True)
+    L.check_global(r, full=True)
 
 
 def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
@@ -385,9 +389,62 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     prefs.FORCE["record_scope"] = "EVERYTHING"
     e = bpy.data.objects["E"]
     h = runtime.reg().history_for(idmap.uid_of(e))
-    for pos, want in ((s + 1, then), (s, then), (n + 1, last)):      # (the grid isn't saved: it has no users)
+    for pos, want in ((s + 1, then), (s, then), (n + 1, last)):
         runtime._goto_history(h, pos, True)
         assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
+    # #160: and back past the change of mesh to its start (the grid had no users, so Blender didn't save it)
+    for pos, want in ((0, L._own(r.states[0]["E"], r.renames)), (n + 1, last)):
+        runtime._goto_history(h, pos, True)
+        assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
+
+
+def test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it():
+    """D198: E leaves the grid (no users), picks it back (the mesh browser), a script moves a vertex, E leaves it
+    again. Save, reload: back one position, the grid is made again as the second change of mesh left it (it was
+    made from the first: vertex 0 x -1.0, want -0.75). Saved one position further back (the grid not saved), forward
+    one: the grid is made as the first change of mesh left it."""
+    import tempfile
+    grid = []
+
+    def link_data():
+        e = bpy.data.objects["E"]
+        if not grid:
+            grid.append(e.data.name)
+        e.data = bpy.data.objects["B"].data
+        return {"FINISHED"}
+
+    def grid_back():
+        bpy.data.objects["E"].data = bpy.data.meshes[grid[0]]
+        return {"FINISHED"}
+
+    def move_a_vertex():
+        me = bpy.data.objects["E"].data
+        me.vertices[0].co.x += 0.25
+        me.update()
+        return {"FINISHED"}
+    r = L.Run([T.Op("E.data = B.data", link_data, ["E"]), T.Op("E.data = the grid", grid_back, ["E"]),
+               T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"]),
+               T.Op("E.data = B.data again", link_data, ["E"])])
+    uid = idmap.uid_of(bpy.data.objects["E"])
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_twice_"), "twice.blend")
+
+    def reload_at(pos):
+        h = runtime.reg().history_for(uid)
+        runtime._goto_history(h, pos, True)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        datarec.refresh_mesh_users()
+        return runtime.reg().history_for(uid)
+
+    def at(h, pos):
+        runtime._goto_history(h, pos, True)
+        return L._own(O.object_state(bpy.data.objects["E"], derived=False))
+    h = reload_at(4)
+    assert at(h, 3) == L._own(r.states[3]["E"], r.renames), "back one after a reload"
+    h = reload_at(1)
+    assert grid[0] not in bpy.data.meshes, "the grid had no users, so it wasn't saved"
+    assert at(h, 2) == L._own(r.states[2]["E"], r.renames), "forward one after a reload"
 
 
 def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
@@ -822,6 +879,7 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again,
            test_linking_an_edited_objects_data_onto_a_shared_mesh,
            test_an_object_takes_over_a_shared_mesh_after_linking_its_data,
+           test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
