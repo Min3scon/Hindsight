@@ -447,21 +447,26 @@ def test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it():
     assert at(h, 2) == L._own(r.states[2]["E"], r.renames), "forward one after a reload"
 
 
-def _left_and_made_again(dress, own=False):
+def _left_and_made_again(dress, own=False, flush=True, edit=None):
     """#163: E's grid, dressed by dress(E) before recording, is left with no users by E.data = B.data (so Blender
     won't save it). E's history back one position and forward one, then saved, reloaded and the same again (the grid
     is made again, #160): E is as it was at each, and B and its mesh are untouched (they took the grid's material
     slots before). own: E gets a copy of B's mesh instead, which nothing else records (so the step keeps the grid
-    as it is, not E's state). Returns the grid made again (E's mesh back there)."""
+    as it is, not E's state). Returns the grid made again (E's mesh back there). #164: flush False leaves the
+    dressing's depsgraph update to reach Hindsight after E is recorded (a geometry update of the grid pending at the
+    change of mesh); edit(E) runs in the same operation, before the change of mesh."""
     import tempfile
 
     def setup():
         L.fresh_scene()
         dress(bpy.data.objects["E"])
-        bpy.context.view_layer.update()     # the dressing's updates reach Hindsight before E is recorded
+        if flush:
+            bpy.context.view_layer.update()     # the dressing's updates reach Hindsight before E is recorded
 
     def link_data():
         me = bpy.data.objects["B"].data
+        if edit is not None:
+            edit(bpy.data.objects["E"])
         bpy.data.objects["E"].data = me.copy() if own else me
         return {"FINISHED"}
     r = L.Run([T.Op("E.data = B.data", link_data, ["E"])], setup=setup)
@@ -513,6 +518,71 @@ def test_a_mesh_made_again_keeps_its_shape_keys():
         kb = grid.shape_keys.key_blocks["Raised"]
         assert (round(kb.value, 6), kb.slider_max, kb.relative_key.name) == (0.3, 2.0, "Basis"), own
         assert all(abs(p.co.z - 0.5) < 1e-6 for p in kb.data), own
+
+
+def _dress_red(e):
+    e.data.materials.append(bpy.data.materials.new("Grid red"))
+
+
+def _dress_keys(e):
+    e.shape_key_add(name="Basis", from_mix=False)
+    kb = e.shape_key_add(name="Raised", from_mix=False)
+    for p in kb.data:
+        p.co.z += 0.5
+
+
+def test_a_change_of_mesh_with_an_update_of_the_mesh_it_leaves():
+    """#164: the dressing's geometry update of E's grid reaches Hindsight with E.data = B.data (one operation). E's
+    step was a mesh step of the mesh it uses now (B's mesh compared with the grid), so after a reload E took B's mesh
+    and back one wrote the grid's 81 vertices onto it."""
+    for dress in (_dress_red, _dress_keys):
+        grid = _left_and_made_again(dress, flush=False)
+        assert len(grid.vertices) == 81, dress.__name__
+
+
+def test_a_script_edits_the_mesh_it_leaves_and_changes_mesh():
+    """#164: one operation moves a vertex of E's grid, then sets E.data = B.data. The move is E's step with the
+    change of mesh (a mesh step of the grid): back one, the grid is as before the move, before and after a reload,
+    and B's mesh is untouched. Forward one again, the grid (no users) is as the operation left it."""
+    def move_a_vertex(e):
+        e.data.vertices[0].co.x += 0.25
+        e.data.update()
+    grid = _left_and_made_again(lambda e: None, edit=move_a_vertex)
+    assert abs(grid.vertices[0].co.x + 0.75) < 1e-6, grid.vertices[0].co.x
+
+
+def test_a_mesh_left_by_that_step_is_made_again_as_it_left_it():
+    """#164: as above, then E picks the grid back (the mesh browser). Saved between the two (the grid not saved),
+    reloaded, forward one: the grid is made again as the first operation left it (vertex 0 x -0.75), not as E's
+    state was before its move (-1.0)."""
+    import tempfile
+    grid = []
+
+    def move_and_link():
+        e = bpy.data.objects["E"]
+        grid.append(e.data.name)
+        e.data.vertices[0].co.x += 0.25
+        e.data.update()
+        e.data = bpy.data.objects["B"].data
+        return {"FINISHED"}
+
+    def grid_back():
+        bpy.data.objects["E"].data = bpy.data.meshes[grid[0]]
+        return {"FINISHED"}
+    r = L.Run([T.Op("move a vertex of E's mesh, E.data = B.data", move_and_link, ["E"]),
+               T.Op("E.data = the grid", grid_back, ["E"])])
+    uid = idmap.uid_of(bpy.data.objects["E"])
+    runtime._goto_history(runtime.reg().history_for(uid), 1, True)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_leftmoved_"), "leftmoved.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    datarec.refresh_mesh_users()
+    assert grid[0] not in bpy.data.meshes, "the grid had no users, so it wasn't saved"
+    h = runtime.reg().history_for(uid)
+    runtime._goto_history(h, len(h.entries), True)      # (picking the grid back is two steps: #157's switch too)
+    now = L._own(O.object_state(bpy.data.objects["E"], derived=False))
+    assert now == L._own(r.states[2]["E"], r.renames), O.diff(now, L._own(r.states[2]["E"], r.renames))[:4]
 
 
 def test_a_mesh_made_again_keeps_its_custom_properties():
@@ -960,6 +1030,9 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it,
            test_a_mesh_made_again_keeps_its_materials, test_a_mesh_made_again_keeps_its_shape_keys,
            test_a_mesh_made_again_keeps_its_custom_properties,
+           test_a_change_of_mesh_with_an_update_of_the_mesh_it_leaves,
+           test_a_script_edits_the_mesh_it_leaves_and_changes_mesh,
+           test_a_mesh_left_by_that_step_is_made_again_as_it_left_it,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,

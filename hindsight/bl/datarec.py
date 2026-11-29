@@ -343,12 +343,16 @@ def refresh_mesh_users() -> None:
 _WALKS: dict = {}
 
 
+LEFT = "left"      # #164: extra["mesh"] of a change of mesh whose mesh step is of the mesh it leaves
+
+
 def _mesh_steps(es, cursor, applied) -> bool:
     for i in range(cursor - 1, -1, -1):
         x = es[i].meta
-        if x.get("kind") != DATA or is_switch(x):
+        m = (x.get("extra") or {}).get("mesh")
+        if (x.get("kind") != DATA and m != LEFT) or m == "switched":
             return True             # a step that changes the mesh too is of the new mesh
-        if (x.get("extra") or {}).get("mesh"):
+        if m:
             break                   # D195: not applied, its steps up to the next change of mesh count (D45)
     for i in range(cursor, len(es) if not applied else 0):
         x = es[i].meta
@@ -945,11 +949,21 @@ def _mesh_step(ob, uid: str, label: str):
     object's mesh, as an unsaved Step, or None."""
     rt = _rt()
     st = rt._STATES.get(uid)
+    me = ob.data
+    if st is not None and mesh_owned_elsewhere(ob):
+        # #164: it left the mesh its state is of for one another object records (#156): the step is of the mesh it
+        # leaves (extra["mesh"] LEFT), never of this one compared with that state, which stays of the mesh it leaves
+        was = st.values.get(("rna", "data"))
+        left = idmap.find(was) if isinstance(was, str) else None
+        if left is not me:
+            if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob):
+                return None
+            me = left
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
-    deep = "corners" if len(ob.data.vertices) <= OBJECT_DEEP_MAX else False
-    return rt._observe(ob, st, True, label, "OBJECT", deep=deep)
+    deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
+    return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
 
 
 @guard.guarded("datarec")
@@ -1095,15 +1109,27 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
-            extra["mesh"] = "changed"   # #156: the owner check reads this without unpacking the step
             was = by_adapter["rna"]["data"][0]
             me = idmap.find(was) if isinstance(was, str) else None
             keeps = mesh_owned_elsewhere(idb) and st.counts     # #156: its mesh state stays of the mesh it leaves
+            if keeps and mesh_step is None and mesh and idb.mode == "OBJECT" and adapter_ok("object_mesh"):
+                # #164: and that mesh may have changed in this operation too: its update comes after the owner check
+                # (finish_operation), so nothing marked it in _MESH_DIRTY
+                try:
+                    mesh_step = _mesh_step(idb, uid, label)
+                except Exception as e:
+                    _adapter_failed("object_mesh", e, "capture")
+            # #156: the owner check reads this without unpacking the step. #164: LEFT, its mesh step is of that mesh
+            extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
                 from . import meshio
                 snap = st.to_snapshot() if keeps else meshio.read_snapshot(me)
+                if keeps and mesh_step is not None:     # #164: as this step leaves it
+                    left = MeshState(snap.counts, snap.arrays)
+                    rt._apply_to_state(left, mesh_step)
+                    snap = left.to_snapshot()
                 extra.setdefault("_snapshots", {})[was] = snap
                 if not me.users:
                     # #163: and what it has besides geometry: its materials (references), custom properties and
@@ -1735,6 +1761,8 @@ def left_at(h):
     None"""
     found = None
     for e in reversed(h.entries[:h.cursor]):
+        if (e.meta.get("extra") or {}).get("mesh") == LEFT:
+            return e                # #164: its mesh step is the last one, of the mesh it leaves
         if e.meta.get("kind") != DATA or is_switch(e.meta):
             return found
         if (e.meta.get("extra") or {}).get("mesh"):
