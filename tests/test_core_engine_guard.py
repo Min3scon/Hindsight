@@ -109,10 +109,55 @@ def test_a_panic_in_the_engine_ends_up_in_the_feature_guard():
         guard.reset()
 
 
+def test_a_failure_inside_set_snapshot_reaches_python():
+    """PR #144 review of the fix branches: `MeshState.set_snapshot` dropped `set_arrays`' result, so when setting the
+    arrays failed it carried on and returned success with the old arrays kept. Here `set_arrays` fails because a second
+    thread holds the state (its own `set_arrays` frees old arrays whose `__del__` waits); the failure must reach Python."""
+    import threading
+    from types import SimpleNamespace
+    from hindsight.core import history
+    ms = history.MeshState({}, {})
+    go_b, in_del, release, b_done = (threading.Event() for _ in range(4))
+    waits = []
+
+    class HeldWhileFreed(dict):
+        def __del__(self):          # thread B, inside its set_arrays: the state stays borrowed until this returns
+            in_del.set()
+            waits.append(release.wait(10))
+
+    class FreedAtTheFailure:
+        def __del__(self):          # thread A: the failed set_arrays lets go of the new arrays; B finishes meanwhile
+            release.set()
+            waits.append(b_done.wait(10))
+
+    def items():
+        go_b.set()
+        waits.append(in_del.wait(10))
+        yield ".x|POINT|FLOAT", [FreedAtTheFailure()]
+
+    def b():
+        waits.append(go_b.wait(10))
+        ms.arrays = {}
+        b_done.set()
+
+    ms.arrays = HeldWhileFreed()
+    tb = threading.Thread(target=b)
+    tb.start()
+    try:
+        ms.set_snapshot(SimpleNamespace(counts={}, arrays=SimpleNamespace(items=items)))
+        got = None
+    except RuntimeError as e:
+        got = str(e)
+    tb.join(30)
+    assert waits == [True] * 4, waits
+    assert got == "hindsight_native: internal error", got
+
+
 if __name__ == "__main__":
     if "--reentry" in sys.argv:
         _reentry_child()
         sys.exit(0)
-    for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard):
+    for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard,
+              test_a_failure_inside_set_snapshot_reaches_python):
         R.run(t)
     R.finish()

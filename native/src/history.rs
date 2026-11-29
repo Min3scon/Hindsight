@@ -359,7 +359,7 @@ impl MeshState {
                     arrays.set_item(k, n.getattr(intern!(py, "array"))?.call((v,), Some(&kw))?)?;
                 }
             }
-            Self::set_arrays(slf, arrays.into_any().unbind());
+            Self::set_arrays(slf, arrays.into_any().unbind())?;
             let new_keys = set_of(py, &g!(slf, arr))?;
             let op = module(py, &OPERATOR, "operator")?;
             let r = op.getattr(intern!(py, "ior"))?.call1((g!(slf, removed), old_keys.sub(&new_keys)?))?;
