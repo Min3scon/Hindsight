@@ -91,8 +91,12 @@ def test_hair_and_points_repeated():
 def attr_values(pc):
     out = {}
     for a in pc.attributes:
-        key, width = {"FLOAT": ("value", 1), "INT": ("value", 1), "FLOAT_VECTOR": ("vector", 3)}[a.data_type]
-        buf = [0] * (width * len(a.data)) if a.data_type == "INT" else [0.0] * (width * len(a.data))
+        if a.data_type == "STRING":                 # no bulk access for strings
+            out[a.name] = [d.value for d in a.data]
+            continue
+        key, width = {"FLOAT": ("value", 1), "INT": ("value", 1), "INT16_2D": ("value", 2),
+                      "FLOAT_VECTOR": ("vector", 3)}[a.data_type]
+        buf = [0] * (width * len(a.data)) if a.data_type.startswith("INT") else [0.0] * (width * len(a.data))
         a.data.foreach_get(key, buf)
         out[a.name] = [round(x, 4) for x in buf]
     return out
@@ -128,8 +132,38 @@ def test_points_grow_back_keeps_values():
     assert after == want, (after, want)
 
 
+def test_points_grow_back_keeps_unrecorded_types():
+    """B2, B3, D191: attributes Hindsight can't record (strings, pairs of 16-bit integers) are left alone
+    when a point cloud is given its points back: they aren't removed, the first points keep their values,
+    as resizing keeps them, on Blender 5.1's way round its resize bug too, and the new points' strings are
+    empty (Blender's resize leaves them uninitialised)."""
+    if not RESIZE:
+        print("  SKIP: this Blender (4.2, 5.0) can't give a point cloud points from Python")
+        return
+    L.fresh_scene()
+    pc = bpy.data.pointclouds.new("Pts")
+    pob = bpy.data.objects.new("Pts", pc)
+    C.scene.collection.objects.link(pob)
+    pc.resize(5)
+    pc.attributes.new("pair", "INT16_2D", "POINT").data.foreach_set("value", list(range(1, 11)))
+    for name in ("label", ".tag"):
+        for d, v in zip(pc.attributes.new(name, "STRING", "POINT").data, (b"a", b"bb", b"ccc", b"dd", b"e")):
+            d.value = v
+    L.track_all()
+    L.tick_like("baseline")
+    before = attr_values(pc)
+    pc.resize(3)
+    L.tick_like("fewer points")
+    runtime._goto_history(runtime.history_of(pob), 0, True)
+    after = attr_values(pc)
+    want = dict(before, pair=before["pair"][:6] + [0] * 4, label=before["label"][:3] + [b"", b""],
+                **{".tag": before[".tag"][:3] + [b"", b""]})    # not recorded: resizing keeps the first 3
+    assert after == want, (after, want)
+
+
 if __name__ == "__main__":
     H.run(test_hair_and_points)
     H.run(test_hair_and_points_repeated)
     H.run(test_points_grow_back_keeps_values)
+    H.run(test_points_grow_back_keeps_unrecorded_types)
     H.finish()
