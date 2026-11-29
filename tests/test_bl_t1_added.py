@@ -447,6 +447,80 @@ def test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it():
     assert at(h, 2) == L._own(r.states[2]["E"], r.renames), "forward one after a reload"
 
 
+def _left_and_made_again(dress):
+    """#163: E's grid, dressed by dress(E) before recording, is left with no users by E.data = B.data (so Blender
+    won't save it). E's history back one position and forward one, then saved, reloaded and the same again (the grid
+    is made again, #160): E is as it was at each, and B and its mesh are untouched (they took the grid's material
+    slots before). Returns the grid made again (E's mesh back there)."""
+    import tempfile
+
+    def setup():
+        L.fresh_scene()
+        dress(bpy.data.objects["E"])
+        bpy.context.view_layer.update()     # the dressing's updates reach Hindsight before E is recorded
+
+    def link_data():
+        bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        return {"FINISHED"}
+    r = L.Run([T.Op("E.data = B.data", link_data, ["E"])], setup=setup)
+    uid = idmap.uid_of(bpy.data.objects["E"])
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_dressed_"), "dressed.blend")
+
+    def walk(when):
+        h = runtime.reg().history_for(uid)
+        E, B = bpy.data.objects["E"], bpy.data.objects["B"]
+        for pos, where in ((0, f"back one {when}"), (1, f"forward one {when}")):
+            runtime._goto_history(h, pos, True)
+            assert L._own(O.object_state(E, derived=False)) == L._own(r.states[pos]["E"], r.renames), where
+            assert L._own(O.object_state(B, derived=False)) == L._own(r.states[pos]["B"], r.renames), "B, " + where
+            assert not [k for k in B.data.keys() if "hindsight" not in k], "B's mesh has no custom properties, " + where
+            if pos == 0:
+                grid = E.data
+        return grid
+    walk("before a reload")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    datarec.refresh_mesh_users()
+    assert not any(me.users == 0 for me in bpy.data.meshes), "the grid had no users, so it wasn't saved"
+    return walk("after a reload")
+
+
+def test_a_mesh_made_again_keeps_its_materials():
+    """#163: E's grid has a material in a slot linked to the mesh (the only user of that material). After a save, a
+    reload and a walk back past E.data = B.data, the grid made again had an empty slot."""
+    def dress(e):
+        e.data.materials.append(bpy.data.materials.new("Grid red"))
+    grid = _left_and_made_again(dress)
+    assert [m.name if m else None for m in grid.materials] == ["Grid red"]
+
+
+def test_a_mesh_made_again_keeps_its_shape_keys():
+    """#163: E's grid has shape keys (a Basis and a raised one at 0.3, relative to the Basis). After a save, a reload
+    and a walk back past E.data = B.data, the grid made again had none."""
+    def dress(e):
+        e.shape_key_add(name="Basis", from_mix=False)
+        kb = e.shape_key_add(name="Raised", from_mix=False)
+        for p in kb.data:
+            p.co.z += 0.5
+        kb.value, kb.slider_max = 0.3, 2.0
+    grid = _left_and_made_again(dress)
+    assert grid.shape_keys is not None and [k.name for k in grid.shape_keys.key_blocks] == ["Basis", "Raised"]
+    kb = grid.shape_keys.key_blocks["Raised"]
+    assert (round(kb.value, 6), kb.slider_max, kb.relative_key.name) == (0.3, 2.0, "Basis")
+    assert all(abs(p.co.z - 0.5) < 1e-6 for p in kb.data)
+
+
+def test_a_mesh_made_again_keeps_its_custom_properties():
+    """#163: E's grid has custom properties of its own. After a save, a reload and a walk back past E.data = B.data,
+    the grid made again had none."""
+    def dress(e):
+        e.data["note"] = "the grid's own"
+        e.data["weights"] = [0.25, 0.5]
+    grid = _left_and_made_again(dress)
+    assert (grid.get("note"), list(grid.get("weights", ()))) == ("the grid's own", [0.25, 0.5])
+
+
 def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
     """D195: E gets a mesh of its own, a linked duplicate named D (first by name) shares it, a script moves a vertex
     (E's step), E's history back before that step, save, reload: E records the mesh (its steps are ahead of its
@@ -880,6 +954,8 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_linking_an_edited_objects_data_onto_a_shared_mesh,
            test_an_object_takes_over_a_shared_mesh_after_linking_its_data,
            test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it,
+           test_a_mesh_made_again_keeps_its_materials, test_a_mesh_made_again_keeps_its_shape_keys,
+           test_a_mesh_made_again_keeps_its_custom_properties,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,

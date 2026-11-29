@@ -1103,9 +1103,17 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
                 from . import meshio
-                extra.setdefault("_snapshots", {})[was] = st.to_snapshot() if keeps else meshio.read_snapshot(me)
+                snap = st.to_snapshot() if keeps else meshio.read_snapshot(me)
+                extra.setdefault("_snapshots", {})[was] = snap
                 if not me.users:
-                    extra["mesh_left"] = [was, me.name]
+                    # #163: and what it has besides geometry: its materials (references), custom properties and
+                    # shape key list (values; the keys' positions in the snapshot, the object's state has them
+                    # when it keeps it)
+                    keys = me.shape_keys
+                    if keys and not keeps:
+                        snap.arrays.update(meshio.read_shapes(me))
+                    extra["mesh_left"] = [was, me.name, [adapters.ref_of_material(m) for m in me.materials],
+                                          adapters.id_props(me), adapters.shape_key_list(keys) if keys else None]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -1278,8 +1286,11 @@ def split_keys(keys) -> tuple:
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    items = list(data_keys.items())
+    if "data" in data_keys.get("rna", ()):
+        items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
     with rt.suspended():
-        for aid, paths in data_keys.items():
+        for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
             if a is None or not adapter_ok(aid):
                 continue
@@ -1734,9 +1745,8 @@ def left_at(h):
 def remake_mesh(h, mu: str, back: bool):
     """#160: mesh mu, which a change of mesh in h left with no users (so Blender didn't save it), made again from the
     snapshot that step kept, with its name and uid. D198: going back, the step just crossed (the first at or after the
-    cursor); going forward, the last one before it. Returns it, or None.
-    shortcut: geometry and attributes only (as a deleted object's mesh, L12): no shape keys, materials or custom
-    properties of its own; keep the mesh itself if those are wanted back"""
+    cursor); going forward, the last one before it. #163: with its materials, custom properties and shape keys (a step
+    from before #163 has none of them). Returns it, or None."""
     for e in (h.entries[h.cursor:] if back else reversed(h.entries[:h.cursor])):
         left = (e.meta.get("extra") or {}).get("mesh_left")
         if left and left[0] == mu:
@@ -1746,6 +1756,18 @@ def remake_mesh(h, mu: str, back: bool):
             from . import meshio
             me = bpy.data.meshes.new(left[1])
             meshio.write_snapshot(me, snap)
+            mats, props, keys = (list(left[2:]) + [None] * 3)[:3]
+            for ref in mats or ():
+                me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
+            if props:
+                adapters.write_id_props(me, props)
+            if keys:
+                ob = bpy.data.objects.new(me.name, me)      # Blender makes shape keys through an object only
+                try:
+                    adapters._write_shapekeys(ob, keys)
+                    meshio.write_extras(ob, me, {k: a for k, a in snap.arrays.items() if meshio.is_extra(k)})
+                finally:
+                    bpy.data.objects.remove(ob)
             me[idmap.UID_PROP] = mu
             idmap.note(me, mu)
             return me
