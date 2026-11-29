@@ -63,3 +63,5 @@ radius about 3% of the vertices); the median time of `morph.apply_morph_at` and 
 `morph_begin.py CODE_ROOT N` (R084): the start of 10 Morph History strokes (`begin`), the first and the later ones.
 `frame_walk.py CODE_ROOT N STEPS [prof]` (R085): Movie Mode's framing walk over STEPS strokes at N vertices, 3 bases;
 HS_ENGINE puts an unpacked engine first on the path (both probes).
+`journal_write_ab.py CODE_ROOT` (#144 review): the journal's write path as `_on_journal` runs it, with no mesh work; prints one
+`AB {...}` line. Put each side's engine first with PYTHONPATH and alternate the two.

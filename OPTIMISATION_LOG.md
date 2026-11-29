@@ -237,6 +237,14 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | `packer_bench.py` (1,000 steps of 100k, 20 s phases, a fresh packer per phase, 3 alternating rounds, each root with its own engine) | | | the same in all three rounds: fresh and sculpting nothing recompressed, idle 19 against 18, strong 1 against 0; the one more on the Python side is the bench's submitted entry that nothing holds, which only the Python worker's local variable kept alive; thread CPU 0.00 to 0.02 s on both, Windows' 15.6 ms resolution | |
 | | `oneoff/packer_level_ab.py` (1,000 steps of 100k, 60 of 1M, 3 alternating rounds) | 31.6 s, 4.0 to 4.2 s wall | 31.1 s, 3.9 to 4.3 s | every step recompressed to the same bytes (8,945,282 and 4,911,421); CPU per step not comparable (the Python side's thread_time inside recompress, the engine's the process's less the main thread's) | |
 | | held memory (`held_once_mem_f5.py`, 100k vertices, 6,000 steps, 3 rounds, bpy 5.3, each root alone with its own engine; f71be99 against 97e4590) | after open 605.2 and 604.8 MB, save peak 693.4 and 694.2 MB | after open 603.5 and 603.6 MB, save peak 697.1 and 697.1 MB (519.7 MB before open) | 1.00 | save peak 678 to 698 MB over the rounds |
+| #144 review, problems 1 and 2: `Journal.closed` read without the journal's lock, `History` without a `__dict__` (ee6f61c against 5aa2662, both 0.22.0 built here with one toolchain; `bench/results/ab_ee6f61c-local_vs_fjournal-run5.md`, `-run6.md`; runs 1 to 4, `ab_ee6f61c_vs_fjournal-run1.md` to `-run4.md`, against the shipped wheel) | `commit_100k` | 1.168 ms | 1.203 ms | 1.03, 0.99 (0.95, 1.02) | 21% / 108% (28% / 71%) |
+| | `commit_1m` | 7.836 ms | 7.781 ms | 0.99, 0.85 (1.16, 1.16); against the shipped wheel 0.74, 1.21; 0.91, 1.23; 0.90, 0.97; 1.07, 1.27 | 140% / 186% (149% / 65%); 58% to 442% against the shipped wheel, the PC at 100% CPU |
+| | `goto_bl_1_100k` | 0.4067 ms | 0.3776 ms | 0.93, 0.93 (1.13, 1.04) | 47% / 89% (53% / 56%) |
+| | `goto_bl_300_100k` | 8.091 ms | 8.159 ms | 1.01, 0.99 (1.02, 1.01) | 7% / 16% (9% / 14%) |
+| | `oneoff/journal_write_ab.py`, _on_journal's write path with no mesh work (7 alternating rounds, each engine on `PYTHONPATH`): a small record the main thread writes | 6.415 µs | 6.296 µs | 0.98, 0.96 | 6.4 to 11.6 / 6.3 to 7.4 µs |
+| | the same, a 100 KB record handed to the writer (its drain included) | 73.01 µs | 71.06 µs | 0.97, 0.92 | 73 to 95 / 71 to 85 µs |
+| | the same, a read of `closed` with the writer idle | 339.8 ns | 172.3 ns | 0.51, 0.52 | 340 to 382 / 172 to 197 ns |
+| | a read of `closed` while the writer writes a 256 MB record (`test_closed_never_waits_for_the_writer`, bpy 5.3) | worst 279 ms, during a 391 ms write | worst 31 ms (the scheduler, under load) over 941,698 reads, during an 861 ms write | | |
 
 ## Count
 
