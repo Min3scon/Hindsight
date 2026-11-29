@@ -348,7 +348,7 @@ def _mesh_steps(es, cursor, applied) -> bool:
         if x.get("kind") != DATA:
             return True             # a step that changes the mesh too is of the new mesh
         if (x.get("extra") or {}).get("mesh"):
-            return False
+            break                   # D195: not applied, its steps up to the next change of mesh count (D45)
     for i in range(cursor, len(es) if not applied else 0):
         x = es[i].meta
         if (x.get("extra") or {}).get("mesh"):
