@@ -397,6 +397,16 @@ fn record_prefix(code: u8, hb: &[u8], n: usize) -> Vec<u8> {
     prefix
 }
 
+/// A record's header JSON. Owner point (review of #144, problem 7): one longer than scan reads back is refused, since
+/// opening the file would cut it off and every record after it; the reference writes it.
+fn header_json(py: Python<'_>, header: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    let hb = if header.is_none() { b"{}".to_vec() } else { stepjson::journal_dumps(py, header)? };
+    if hb.len() as u64 > MAX_HEADER {
+        return Err(PyValueError::new_err(format!("journal header too long ({} bytes, at most {MAX_HEADER})", hb.len())));
+    }
+    Ok(hb)
+}
+
 fn record_crc(prefix: &[u8], data: &[u8]) -> u32 {
     let mut h = crc32fast::Hasher::new();
     h.update(prefix);
@@ -504,7 +514,7 @@ impl Journal {
             }
             *self.kept() = None;
             let code = rtype_code(rtype)?;
-            let hb = if header.is_none() { b"{}".to_vec() } else { stepjson::journal_dumps(py, header)? };
+            let hb = header_json(py, header)?;
             let payload = match payload {
                 None => PyBytes::new_bound(py, b""),
                 Some(p) => exact_bytes(py, &p)?,
@@ -537,7 +547,7 @@ impl Journal {
     ) -> PyResult<()> {
         guard(|| {
             let code = rtype_code(rtype)?;
-            let hb = if header.is_none() { b"{}".to_vec() } else { stepjson::journal_dumps(py, header)? };
+            let hb = header_json(py, header)?;
             let body = match (parts.filter(|p| !p.is_none()), payload.filter(|p| !p.is_none())) {
                 (Some(p), _) => Body::Step(step::take_parts(p, codec, true)?),
                 (None, Some(p)) => Body::Bytes(Buf::new(exact_bytes(py, p)?.as_any(), false)?),
