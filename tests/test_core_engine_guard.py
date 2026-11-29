@@ -4,7 +4,8 @@ is an ordinary engine failure.
 - 4: the packer runs Python while it takes results in (an entry's `__setattr__`, a GC finalizer, a weakref callback).
   If that Python calls the packer again, the call must return (taking in waits for the outer call; reading a counter
   raises RuntimeError), never lock the packer's state a second time on the same thread, which hangs Blender.
-- 5: a panic in the engine's Rust (`types.rs`, `history.rs`, `store.rs`, `packer.rs`) must reach Python as
+- 5: a panic in the engine's Rust (`types.rs`, `history.rs`, `store.rs`, `packer.rs`, and since the merge of #137 and
+  #139 `globaltl.rs` and `datarec.rs`) must reach Python as
   `RuntimeError("hindsight_native: internal error")`, like the other modules (dev/RUST_DESIGN.md, GIL rule 4), so the
   feature guard (`hindsight/bl/guard.py`, `except Exception`) catches it. pyo3's own PanicException is a
   BaseException and goes past it.
@@ -20,7 +21,7 @@ sys.path.insert(0, ROOT)
 import tests.runner as R  # noqa: E402
 from hindsight.bl import guard  # noqa: E402
 from hindsight.core import step as S, store  # noqa: E402
-from hindsight.core.types import Entry  # noqa: E402
+from hindsight.core.types import MISSING, Entry  # noqa: E402
 
 
 def _reentry_child():
@@ -109,6 +110,55 @@ def test_a_panic_in_the_engine_ends_up_in_the_feature_guard():
         guard.reset()
 
 
+def _ends_up_in_the_feature_guard(name, call):
+    guard.reset()
+    try:
+        try:
+            r = guard.guarded(name)(call)()
+        except BaseException as e:      # noqa: B036 - the bug: pyo3's PanicException is not an Exception
+            raise AssertionError(f"{type(e).__name__} went past the feature guard: {e}")
+        assert r is None and [n for n, *_ in guard.failed()] == [name], (r, guard.failed())
+        assert guard.failed()[0][2] == "RuntimeError: hindsight_native: internal error", guard.failed()
+    finally:
+        guard.reset()
+
+
+def test_a_panic_in_globaltl_ends_up_in_the_feature_guard():
+    """globaltl.rs (#137): plan_index walks its own dict of histories with pyo3's iterator, which panics when the dict
+    changes size. A step index whose `+ 1` adds a history to that dict (found through gc) makes it change."""
+    import gc
+    from hindsight.core import globaltl
+    hid = object()
+
+    class Index(int):
+        def __add__(self, other):
+            for r in gc.get_referrers(hid):
+                if type(r) is dict and any(k is hid for k in r) and type(r[hid]) is list:
+                    r[object()] = []
+            return int(self) + other
+
+    _ends_up_in_the_feature_guard("header", lambda: globaltl.plan_index([[(1, hid, Index(0))]]))
+
+
+def test_a_panic_in_datarec_ends_up_in_the_feature_guard():
+    """datarec.rs (#139): _moves_only checks that every change is a pair, then runs Python (`k[0] == "object"`) before
+    it reads the slots pair. A key whose `==` turns that pair into () leaves the engine's two sets unbuilt (indexed
+    past their end, a panic)."""
+    from hindsight.bl import datarec
+    changes = {}
+
+    class Path(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            changes[("object", "slots")] = ()
+            return False
+
+    changes[(Path("mesh"), ".x")] = (MISSING, 1)
+    changes[("object", "slots")] = (MISSING, MISSING)
+    _ends_up_in_the_feature_guard("datarec", lambda: datarec._moves_only(changes))
+
+
 def test_a_failure_inside_set_snapshot_reaches_python():
     """PR #144 review of the fix branches: `MeshState.set_snapshot` dropped `set_arrays`' result, so when setting the
     arrays failed it carried on and returned success with the old arrays kept. Here `set_arrays` fails because a second
@@ -158,6 +208,7 @@ if __name__ == "__main__":
         _reentry_child()
         sys.exit(0)
     for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard,
+              test_a_panic_in_globaltl_ends_up_in_the_feature_guard, test_a_panic_in_datarec_ends_up_in_the_feature_guard,
               test_a_failure_inside_set_snapshot_reaches_python):
         R.run(t)
     R.finish()
