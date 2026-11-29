@@ -447,11 +447,12 @@ def test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it():
     assert at(h, 2) == L._own(r.states[2]["E"], r.renames), "forward one after a reload"
 
 
-def _left_and_made_again(dress):
+def _left_and_made_again(dress, own=False):
     """#163: E's grid, dressed by dress(E) before recording, is left with no users by E.data = B.data (so Blender
     won't save it). E's history back one position and forward one, then saved, reloaded and the same again (the grid
     is made again, #160): E is as it was at each, and B and its mesh are untouched (they took the grid's material
-    slots before). Returns the grid made again (E's mesh back there)."""
+    slots before). own: E gets a copy of B's mesh instead, which nothing else records (so the step keeps the grid
+    as it is, not E's state). Returns the grid made again (E's mesh back there)."""
     import tempfile
 
     def setup():
@@ -460,7 +461,8 @@ def _left_and_made_again(dress):
         bpy.context.view_layer.update()     # the dressing's updates reach Hindsight before E is recorded
 
     def link_data():
-        bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        me = bpy.data.objects["B"].data
+        bpy.data.objects["E"].data = me.copy() if own else me
         return {"FINISHED"}
     r = L.Run([T.Op("E.data = B.data", link_data, ["E"])], setup=setup)
     uid = idmap.uid_of(bpy.data.objects["E"])
@@ -497,18 +499,20 @@ def test_a_mesh_made_again_keeps_its_materials():
 
 def test_a_mesh_made_again_keeps_its_shape_keys():
     """#163: E's grid has shape keys (a Basis and a raised one at 0.3, relative to the Basis). After a save, a reload
-    and a walk back past E.data = B.data, the grid made again had none."""
+    and a walk back past E.data = B.data, the grid made again had none. The same with a copy of B's mesh (the
+    positions are then read from the grid, not E's state)."""
     def dress(e):
         e.shape_key_add(name="Basis", from_mix=False)
         kb = e.shape_key_add(name="Raised", from_mix=False)
         for p in kb.data:
             p.co.z += 0.5
         kb.value, kb.slider_max = 0.3, 2.0
-    grid = _left_and_made_again(dress)
-    assert grid.shape_keys is not None and [k.name for k in grid.shape_keys.key_blocks] == ["Basis", "Raised"]
-    kb = grid.shape_keys.key_blocks["Raised"]
-    assert (round(kb.value, 6), kb.slider_max, kb.relative_key.name) == (0.3, 2.0, "Basis")
-    assert all(abs(p.co.z - 0.5) < 1e-6 for p in kb.data)
+    for own in (False, True):
+        grid = _left_and_made_again(dress, own)
+        assert grid.shape_keys is not None and [k.name for k in grid.shape_keys.key_blocks] == ["Basis", "Raised"]
+        kb = grid.shape_keys.key_blocks["Raised"]
+        assert (round(kb.value, 6), kb.slider_max, kb.relative_key.name) == (0.3, 2.0, "Basis"), own
+        assert all(abs(p.co.z - 0.5) < 1e-6 for p in kb.data), own
 
 
 def test_a_mesh_made_again_keeps_its_custom_properties():
