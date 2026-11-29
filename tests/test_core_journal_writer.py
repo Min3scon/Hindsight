@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 
+import numpy as np
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
@@ -25,7 +27,7 @@ from tests.test_core_topopack import edit, handed_step  # noqa: E402
 from hindsight.bl import runtime  # noqa: E402
 from hindsight.core import journal as J, step as S  # noqa: E402
 from hindsight.core.native import ENGINE as _N  # noqa: E402
-from hindsight.core.types import JOURNAL_CODEC, Entry  # noqa: E402
+from hindsight.core.types import DELTA, JOURNAL_CODEC, ChannelDelta, Entry, Step  # noqa: E402
 
 
 class RefSide:
@@ -237,10 +239,76 @@ def test_closed_never_waits_for_the_writer():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def _unencodable_step():
+    """A step whose parts are taken but whose encode fails (its indices out of order): only the writer finds out."""
+    d = ChannelDelta(".sculpt_mask|POINT|FLOAT", np.array([3, 1], np.uint32), np.array([[5], [9]], np.uint32),
+                     (True, True), 1)
+    return Step(seq=1, label="Stroke", mode="SCULPT", target="Cube", time=1.0, kind=DELTA, deltas=[d])
+
+
+def test_an_encode_error_in_the_writer_is_reported_at_the_next_drain():
+    """Review 6: a step the writer can't encode: the next drain raises what the Python writer raised, once; the records
+    before and after it stay."""
+    out = []
+    for side in (RefSide, EngineSide):
+        d = tempfile.mkdtemp(prefix="hs_jwriter_")
+        try:
+            path = os.path.join(d, "j.hsj")
+            j = side.J.Journal(path)
+            side.put(j, "CURSOR", {"hist": "h", "cursor": 1}, None)
+            side.put(j, "STEP", {"hist": "h", "at": 1}, runtime.step_payload(Entry(_unencodable_step())))
+            side.put(j, "CURSOR", {"hist": "h", "cursor": 2}, None)
+            try:
+                side.drain()
+                got = None
+            except ValueError as e:
+                got = repr(e)
+            side.drain()                     # reported once
+            j.close()
+            out.append((got, [(r[0], r[1].get("cursor")) for r in side.J.Journal(path).read()]))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    assert out[0] == out[1] and out[0][0] is not None, out
+
+
+def test_hostile_input_to_append_later_raises_at_the_call():
+    """Review 6: append_later takes what it is given on the main thread, so hostile parts, a payload that isn't bytes,
+    an unknown record type or codec, or a header JSON can't write raise there and hand nothing over; the records
+    around them are written."""
+    good = S.step_parts(handed_step())
+    hostile = [dict(parts=7), dict(parts=()), dict(parts=good[:5]), dict(parts=good + (None,)),
+               dict(parts=(7,) + good[1:]), dict(parts=good[:1] + ("seq",) + good[2:]),
+               dict(parts=good[:7] + ("abc",) + good[8:]), dict(parts=good[:7] + ([("k", 1)],) + good[8:]),
+               dict(parts=good[:8] + ([object()],) + good[9:]), dict(parts=good[:11] + ("records",)),
+               dict(payload="not bytes"),
+               dict(parts=good, codec=5), dict(rtype="NOPE"), dict(header={"x": object()})]
+    d = tempfile.mkdtemp(prefix="hs_jwriter_")
+    try:
+        j = J.Journal(os.path.join(d, "j.hsj"))
+        j.append_later("CURSOR", {"hist": "h", "cursor": 0})
+        for kw in hostile:
+            a = {"rtype": "STEP", "header": {"hist": "h", "at": 1}, **kw}
+            try:
+                j.append_later(a.pop("rtype"), a.pop("header"), **a)
+            except (TypeError, ValueError, KeyError, OverflowError):   # KeyError: RTYPES[rtype], as the reference
+                pass
+            else:
+                raise AssertionError(f"append_later took {kw}")
+        j.append_later("CURSOR", {"hist": "h", "cursor": 1})
+        J.writer_drain()
+        assert [(r[0], r[1].get("cursor")) for r in j.read()] == [("CURSOR", 0), ("CURSOR", 1)], j.read()
+        j.close()
+    finally:
+        J.writer_drain()
+        shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     for t in (test_records_in_order_as_the_python_writer,
               test_a_step_edited_or_let_go_after_the_hand_off_writes_as_handed,
               test_a_write_error_is_reported_at_the_next_drain, test_stopping_writes_every_record_handed_over,
-              test_the_writer_never_takes_the_gil, test_closed_never_waits_for_the_writer):
+              test_the_writer_never_takes_the_gil, test_closed_never_waits_for_the_writer,
+              test_an_encode_error_in_the_writer_is_reported_at_the_next_drain,
+              test_hostile_input_to_append_later_raises_at_the_call):
         H.run(t)
     H.finish()
