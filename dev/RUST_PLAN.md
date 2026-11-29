@@ -57,7 +57,7 @@ merging the stack, in the order of the pull requests (on #24).
    the references of `core/types.py`, `step.py`, `topopack.py`, `codec.py` and `crc.py` (`tests/reference/step.py`,
    `delta.py`, `types.py`, `framing_extents.py`, `topopack.py`, and `v1_persist.py`'s `Entry`, `step_from_bytes` and
    `SETTINGS`); 24.4 (#132) those of `core/history.py` (`v1_persist.py:224`, `:455`, `framing_extents.py:10`); 24.5a (#154) and 24.5b (#155) none (no reference imports `core/store.py`;
-   its Packer is `tests/reference/store.py`'s since 24.5b); 24.6 (#134) `v1_persist.py`'s `registry.Registry` (`:225`); 24.7 (#135) none (`tests/reference/format5.py` imports the reference registry, history, types and format 1 to 4 reader). `tests/test_core_reference.py`
+   its Packer is `tests/reference/store.py`'s since 24.5b); 24.6 (#134) `v1_persist.py`'s `registry.Registry` (`:225`); 24.7 (#135) none (`tests/reference/format5.py` imports the reference registry, history, types and format 1 to 4 reader); 24.8 (#136) none (`tests/reference/replay.py` imports the reference history, step, types and format 1 to 4 reader), and `persist` joins `FACADES`, `format4_writer.py`'s read of `persist.WRITER` (a name, no code) allowed by name. `tests/test_core_reference.py`
    fails if a reference imports a facade (its `FACADES`, which each move adds to) and keeps failing if anything under `hindsight/` imports a reference module.
 2. **Equivalence, test first.** Before the engine code: property tests (hypothesis), the corpus of real files from
    formats 1 to 5 (#129) and hostile input (cut short, flipped bytes, huge lengths, wrong types) compare engine and
