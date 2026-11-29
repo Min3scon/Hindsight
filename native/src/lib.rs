@@ -202,6 +202,7 @@ mod store;
 mod packer;
 mod globaltl;
 mod datarec;
+mod registry;
 
 // ------------------------------------------------------------------------------------ diff
 fn sub_rows<const N: usize>(a: &[u8], b: &[u8], idx: &[u32], per: usize, o: &mut [u8]) {
@@ -1472,5 +1473,6 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     packer::register(m)?;
     globaltl::register(m)?;
     datarec::register(m)?;
+    registry::register(m)?;
     Ok(())
 }

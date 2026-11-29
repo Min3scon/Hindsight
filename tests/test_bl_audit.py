@@ -6,6 +6,7 @@ import bpy
 import numpy as np
 
 import tests.harness as H
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.bl import datarec, idmap, log, runtime
 from hindsight.bl import prefs
 from hindsight.core.types import POSITION_KEY, TOPO, Snapshot, Step
@@ -172,10 +173,10 @@ def _journal_and_live(strokes, verts=2000, n=50, saved_after=0):
     try:
         ob = H.make_mesh(verts)
         H.enter(ob, "SCULPT")
-        blob = persist.registry_to_bytes(runtime.reg())
+        blob = format4_writer.registry_to_bytes(runtime.reg())
         for i in range(strokes):
             if i == saved_after:
-                blob = persist.registry_to_bytes(runtime.reg())
+                blob = format4_writer.registry_to_bytes(runtime.reg())
                 del recs[:]
             H.fake_stroke(ob, i, n=n)
             assert runtime.commit(ob) is not None

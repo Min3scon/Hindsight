@@ -369,7 +369,7 @@ def test_delete_past_keeps_later():
     st = record(ob, ["position"] * 6, range(6))
     h = runtime.history_of(ob)
     runtime.goto(C, 3)
-    from hindsight.core.persist import registry_to_bytes
+    from tests.reference.format4_writer import registry_to_bytes
     size_before = len(registry_to_bytes(runtime.reg()))
     assert runtime.delete_past(C, ob) == 3
     assert len(registry_to_bytes(runtime.reg())) < size_before, "saved history must shrink"

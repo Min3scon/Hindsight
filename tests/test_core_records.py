@@ -15,6 +15,7 @@ import zlib
 import numpy as np
 
 from hindsight.core import codec, delta, persist, step as stepmod
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.history import History, MeshState
 from hindsight.core.registry import Registry
 from hindsight.core.types import DATA, DELTA, MISSING, POSITION_KEY, DataChange, Step
@@ -221,7 +222,7 @@ def test_memory_and_file_format():
     h.push(st)
     h.push(Step(2, "Move", "OBJECT", "o", 0.0, DATA, records=[DataChange("xform", "o", {"name": ("a", "b")})]))
     h.entries[0].pack()
-    blob = persist.registry_to_bytes(reg)
+    blob = format4_writer.registry_to_bytes(reg)
     reg2 = persist.registry_from_bytes(blob)
     assert reg2.load_report["format"] == 4
     h2 = reg2.history_for("o")

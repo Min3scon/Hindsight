@@ -1,4 +1,5 @@
-"""Registry serialisation, sidecar folder and journal replay (pure Python, no bpy).
+"""Registry serialisation, history folder and journal replay (no bpy). Formats 1 to 4 and the history folder are
+read in the engine (24.6, #134); V2 writes only format 5.
 
 Registry blob (``history.hsr`` / embedded ID property):
 
@@ -33,13 +34,14 @@ import binascii
 import json
 import os
 import struct
-import time
 import weakref
 from itertools import accumulate
 from .crc import crc32
 
 import numpy as np
 
+from . import history as _history  # noqa: F401  (the engine's History is set up first)
+from .native import ENGINE as _N
 from .types import Entry, Slice
 
 REG_MAGIC = b"HSR1"
@@ -58,7 +60,6 @@ HSR_NAME = "history.hsr"
 INDEX_NAME = "index.json"
 
 _U32 = struct.Struct("<I")
-_U64 = struct.Struct("<Q")
 
 
 def _json_default(o):
@@ -88,24 +89,9 @@ def _meta_for_json(meta: dict) -> dict:
     return m
 
 
-def _clamp_hist(h) -> None:
-    n = len(h.entries)
-    if h.cursor > n:
-        h.cursor = n
-    if h.cursor < 0:
-        h.cursor = 0
-    mt = getattr(h, "morph_target", None)
-    if mt is not None and (mt > n or mt < 0):
-        h.morph_target = None
-
-
 # ---------------------------------------------------------------------------
-# registry <-> bytes
+# the raw steps a save encodes, the history header (format 5's writer)
 # ---------------------------------------------------------------------------
-def registry_to_bytes(reg, codec: str = "auto") -> bytes:
-    return b"".join(registry_parts(reg, codec))
-
-
 # R066: the raw steps a save has to encode (the newest of each history are kept unpacked) are encoded on
 # a few threads when there is much to encode: the engine packs and compresses without the GIL, so four
 # threads take about a third of the time of one (64 strokes of a 1M mesh: about 50 ms on one).
@@ -131,45 +117,6 @@ def _encode_raw(raw, codec: str) -> dict:
         done = list(pool.map(enc, raw))
     ENCODED_ON_THREADS[0] = len(raw)
     return {id(e): r for e, r in zip(raw, done)}
-
-
-def registry_parts(reg, codec: str = "auto") -> list:
-    """The registry blob as a list of buffers (the step blobs themselves, not copies): written to a
-    file one after another, the history is never held twice while saving."""
-    hists = list(reg.histories.values())
-    pre = _encode_raw([e for h in hists for e in h.entries if e.step is not None], codec)
-    blobs = []
-    hjson = []
-    for h in hists:
-        b, crcs, metas = _hist_steps(h, pre, codec)
-        blobs += b
-        hjson.append(dict(_hist_doc(h), metas=metas, crcs=crcs))
-    js = _registry_doc(reg, FORMAT_VERSION, hjson)
-    parts = [REG_MAGIC, _U32.pack(len(js)), js]
-    for b in blobs:
-        parts.append(_U64.pack(len(b)))
-        parts.append(b)
-    parts += [TRAILER, _U32.pack(crc32(js) & 0xFFFFFFFF)]
-    return parts
-
-
-def _hist_steps(h, pre, codec: str):
-    """A history's steps as a save writes them: (bytes, CRC-32s, metas). Packed steps as they are, raw ones in
-    the quick encoding (from `pre` when they were encoded on threads)."""
-    blobs, crcs, metas = [], [], []
-    for e in h.entries:
-        b, crc = e.blob_crc()               # R046: packed steps carry their CRC-32
-        if b is None:
-            hit = pre.get(id(e))
-            if hit is not None:
-                b, crc = hit
-            else:
-                b = e.to_bytes(codec, 0)    # raw steps: the quick form (main thread)
-                crc = crc32(b) & 0xFFFFFFFF
-        blobs.append(b)
-        crcs.append(crc)
-        metas.append(_meta_for_json(e.meta))
-    return blobs, crcs, metas
 
 
 def _hist_doc(h) -> dict:
@@ -480,208 +427,22 @@ def parts_to_bytes(parts) -> bytes:
     return b"".join(parts)
 
 
-class _FileBytes:
-    """A history file read in slices (each slice is read when asked for), so loading holds each
-    step once instead of the whole file plus every step."""
-
-    def __init__(self, fh):
-        self._fh = fh
-        self._n = os.fstat(fh.fileno()).st_size
-        self._pos = None              # where the file is now (steps are read in order: no seeks)
-
-    def __len__(self) -> int:
-        return self._n
-
-    def __getitem__(self, sl: slice) -> bytes:
-        start, stop = sl.start, sl.stop
-        if start is None or stop is None or start < 0 or stop < 0 or stop > self._n:
-            start, stop, _step = sl.indices(self._n)
-        if start != self._pos:
-            self._fh.seek(start)
-        out = self._fh.read(max(0, stop - start))
-        self._pos = start + len(out)
-        return out
-
-
-def registry_from_bytes(b):
-    """Parse a registry blob (bytes, or a history file through _FileBytes). Raises ValueError if it
-    is not a Hindsight blob at all, and NewerFormatError for a format from the future. Damaged or
-    missing steps are dropped (never applied) and reported in ``reg.load_report``."""
-    from .history import History
-    from .registry import Registry
-
-    mv = b if isinstance(b, _FileBytes) else memoryview(b)
-    if len(mv) < 8 or bytes(mv[:4]) != REG_MAGIC:
-        raise ValueError("not a Hindsight registry blob")
-    (jlen,) = _U32.unpack(mv[4:8])
-    pos = 8 + jlen
-    if pos > len(mv):
-        raise ValueError("truncated Hindsight registry blob (header)")
-    try:
-        doc = json.loads(bytes(mv[8:pos]).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError(f"damaged Hindsight registry header: {exc}") from exc
-    found = int(doc.get("format", doc.get("version", 1)) or 1)
-    if found > FORMAT_VERSION:
-        raise NewerFormatError(found)
-    if found >= 3 and len(mv) >= pos + 8 and bytes(mv[-8:-4]) == TRAILER:
-        (want,) = _U32.unpack(mv[len(mv) - 4:])
-        if crc32(mv[8:pos]) & 0xFFFFFFFF != want:
-            raise ValueError("damaged Hindsight registry header (checksum)")
-
-    reg = Registry()
-    report = _settings_from_doc(reg, doc, found)
-    max_seq = [0]
-    strings = {}                     # per load: label, mode, target and kind values shared between steps
-    truncated = False
-    size = len(mv)
-    for hd in doc.get("histories", []):
-        h = History(hd["uid"], list(hd.get("members", [])))
-        metas = hd.get("metas", [])
-        crcs = hd.get("crcs")
-        want = int(hd.get("n_entries", 0))
-        slots = []       # per stored step: its Entry, or None when it is damaged or missing
-        for i in range(want):
-            if truncated or pos + 8 > size:
-                truncated = True
-                slots.append(None)
-                continue
-            (n,) = _U64.unpack(mv[pos:pos + 8])
-            pos += 8
-            if pos + n > size:
-                truncated = True
-                slots.append(None)
-                continue
-            blob = bytes(mv[pos:pos + n])
-            pos += n
-            crc = crc32(blob) & 0xFFFFFFFF
-            if crcs is not None and i < len(crcs) and crc != int(crcs[i]):
-                slots.append(None)
-                continue
-            slots.append(_entry(blob, metas[i] if i < len(metas) else None, crc, strings, max_seq))
-        _put_history(reg, h, hd, slots, report)
-    if reg.next_seq <= max_seq[0]:
-        reg.next_seq = max_seq[0] + 1
-    reg.load_report = report
-    return reg
-
-
-def _settings_from_doc(reg, doc, found) -> dict:
-    """The registry's settings from a saved header (format 1 to 5); the load report to fill in."""
-    report = {"format": found, "writer": doc.get("writer", "Hindsight 1.0.0-beta.1 or older"),
-              "migrated": found < FORMAT_VERSION, "damaged": []}
-    reg.next_seq = int(doc.get("next_seq", 1))
-    reg.use_global = bool(doc.get("use_global", False))
-    reg.preserve_modes = bool(doc.get("preserve_modes", True))
-    reg.by_object = dict(doc.get("by_object", {}))
-    saved = doc.get("saved")
-    reg.saved = dict(saved) if isinstance(saved, dict) else {}
-    sid = doc.get("save_id")
-    reg.save_id = str(sid) if sid else None
-    if hasattr(reg, "disabled"):
-        reg.disabled = set(doc.get("disabled", []))
-    if hasattr(reg, "everything"):
-        reg.everything = set(doc.get("everything", []))
-    reg.everything_chosen = bool(doc.get("everything_chosen", False))
-    return report
-
-
-def _entry(blob, meta, crc, strings: dict, max_seq: list, lost=None):
-    """A saved step as an Entry, or None when it has no meta and its own bytes can't give one; a step in an
-    unknown encoding gets the meta `lost()` gives instead, when there is a `lost`."""
-    if meta is None:
-        from .step import UnknownEncoding, step_from_bytes
-        try:
-            meta = step_from_bytes(blob[:]).meta()      # a Slice gives a copy
-        except UnknownEncoding:
-            if lost is None:
-                return None
-            meta = lost()
-        except MemoryError:
-            raise                       # not damage: the load fails and keeps every part (#11 review 1)
-        except Exception:
-            return None
-    if type(meta) is dict:
-        for k in _SHARED_META:      # equal strings become one object (json makes one per step)
-            v = meta.get(k)
-            if type(v) is str:
-                meta[k] = strings.setdefault(v, v)
-    try:
-        max_seq[0] = max(max_seq[0], int(meta.get("seq", 0)))
-    except (TypeError, ValueError, AttributeError):
-        pass
-    return Entry(blob=blob, meta=meta, crc=crc)
-
-
-def _put_history(reg, h, hd, slots: list, report: dict) -> None:
-    """History `h` from its saved header and its steps (None where one is damaged or missing), into `reg`."""
-    want = len(slots)
-    saved_cursor = max(0, min(int(hd.get("cursor", want)), want))
-    bad = [i for i, e in enumerate(slots) if e is None]
-    mt = hd.get("morph_target")
-    mt = None if mt is None else int(mt)
-    if not bad:
-        entries, cursor = slots, saved_cursor
-    else:
-        # Every step undoes and redoes itself, so a damaged step cuts the history in two: the
-        # object was saved after the steps up to the cursor, and only the steps between the last
-        # damaged one before the cursor and the first damaged one after it can be reached from
-        # there. That run is kept (as if the oldest steps had been dropped by the step cap).
-        early = [i for i in bad if i < saved_cursor]
-        late = [i for i in bad if i >= saved_cursor]
-        lo = early[-1] + 1 if early else 0
-        hi = late[0] if late else want
-        entries, cursor = slots[lo:hi], saved_cursor - lo
-        if mt is not None:
-            mt = mt - lo if lo <= mt <= hi else None
-        report["damaged"].append({"uid": h.uid, "members": list(h.members), "kept": len(entries),
-                                  "lost": want - len(entries), "before_saved": bool(early),
-                                  "lost_before": lo})
-    h.entries = entries
-    h.cursor = cursor
-    h.enabled = bool(hd.get("enabled", True))
-    h.morph_target = mt
-    _clamp_hist(h)
-    reg.histories[h.uid] = h
-
-
 # ---------------------------------------------------------------------------
-# sidecar folder
+# formats 1 to 4 and the history folder: the engine's (24.6, #134; their Python is tests/reference/format4_reader.py).
+# V2 writes only format 5 (dev/FORMAT5_V1.md): the format 4 writer is tests/reference/format4_writer.py.
 # ---------------------------------------------------------------------------
-def sidecar_dir(blend_path: str) -> str:
-    d = os.path.dirname(os.path.abspath(blend_path))
-    stem = os.path.splitext(os.path.basename(blend_path))[0]
-    return os.path.join(d, stem + "_hindsight")
-
-
-def load_sidecar(blend_path: str):
-    path = os.path.join(sidecar_dir(blend_path), HSR_NAME)
-    if not os.path.isfile(path):
-        return None
-    with open(path, "rb", buffering=1 << 20) as fh:   # the steps are read one by one
-        return registry_from_bytes(_FileBytes(fh))
-
-
-def sidecar_file(blend_path: str) -> str:
-    return os.path.join(sidecar_dir(blend_path), HSR_NAME)
-
-
-def set_aside(path: str) -> str | None:
-    """Rename an unreadable history file so the next save can't overwrite it. Returns the new name."""
-    if not os.path.isfile(path):
-        return None
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    dst = f"{path}.unreadable-{stamp}"
-    n = 1
-    while os.path.exists(dst):
-        n += 1
-        dst = f"{path}.unreadable-{stamp}-{n}"
-    os.replace(path, dst)
-    return dst
-
-
-def sidecar_missing(blend_path: str, expected: bool) -> bool:
-    return bool(expected) and not os.path.isdir(sidecar_dir(blend_path))
+_N.registry_setup(NewerFormatError)
+_FileBytes = _N._FileBytes             # a history file read in slices, each step once
+registry_from_bytes = _N.registry_from_bytes
+_settings_from_doc = _N.settings_from_doc
+_entry = _N.registry_entry
+_put_history = _N.put_history
+_clamp_hist = _N.clamp_hist
+sidecar_dir = _N.sidecar_dir
+load_sidecar = _N.load_sidecar
+sidecar_file = _N.sidecar_file
+set_aside = _N.set_aside
+sidecar_missing = _N.sidecar_missing
 
 
 # ---------------------------------------------------------------------------

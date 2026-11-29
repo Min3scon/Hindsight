@@ -222,7 +222,7 @@ def registry_from_bytes(b):
     is not a Hindsight blob at all, and NewerFormatError for a format from the future. Damaged or
     missing steps are dropped (never applied) and reported in ``reg.load_report``."""
     from .history import History
-    from hindsight.core.registry import Registry
+    from .registry import Registry
 
     mv = b if isinstance(b, _FileBytes) else memoryview(b)
     if len(mv) < 8 or bytes(mv[:4]) != REG_MAGIC:
