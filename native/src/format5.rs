@@ -163,18 +163,27 @@ fn part_read<'py>(py: Python<'py>, part: &Bound<'py, PyAny>) -> PyResult<PyObjec
 /// against its CRC-32. A damaged one is replaced by the steps' prefix: a step starts at "HSS3" with the CRC-32 of
 /// its bytes from 8 to the next such start (or the part's end), found forward from `begin` to the first gap and
 /// backward from the end to the last; every step between is lost. Encoding 1 has no prefix CRC: never found so.
+/// The n slots are Python's `[None] * n` (MemoryError for a count no memory holds, as the reference's), never an
+/// allocation sized by the index part's JSON: only the steps found are held here (#135 review 2).
 #[pyfunction]
 fn part_salvage<'py>(
     py: Python<'py>,
     part: &Bound<'py, PyAny>,
     n: usize,
     begin: usize,
-) -> PyResult<(Option<Bound<'py, PyBytes>>, Vec<Option<(usize, u64, u32)>>)> {
+) -> PyResult<(Option<Bound<'py, PyBytes>>, Bound<'py, PyAny>)> {
     guard(|| {
         let p = Buf::new(part, false)?;
         let b = p.bytes();
         let end = b.len();
-        let mut slots: Vec<Option<(usize, u64, u32)>> = vec![None; n];
+        let mut rows: Vec<(usize, (usize, u64, u32))> = Vec::new();     // (slot, step) for each step found
+        let slots = |rows: Vec<(usize, (usize, u64, u32))>| -> PyResult<Bound<'py, PyAny>> {
+            let s = PyList::new_bound(py, [py.None()]).as_any().mul(n)?;
+            for (i, r) in rows {
+                s.set_item(i, r)?;
+            }
+            Ok(s)
+        };
         let table = TABLE_FIXED as u128 + ROW as u128 * n as u128;
         let intact = end >= TABLE_FIXED + 4
             && &b[..4] == PART_MAGIC
@@ -188,15 +197,15 @@ fn part_salvage<'py>(
             .map(|(m, _)| PyBytes::new_bound(py, m));
         if intact {
             let mut o = begin as u128;
-            for (i, s) in slots.iter_mut().enumerate() {
+            for i in 0..n {     // n rows fit in the part: `intact` checked it
                 let r = TABLE_FIXED + ROW * i;
                 let (l, c) = (u64_le(b, r), u32_le(b, r + 8));
                 if o + l as u128 <= end as u128 && crc(&b[o as usize..(o + l as u128) as usize]) == c {
-                    *s = Some((o as usize, l, c));
+                    rows.push((i, (o as usize, l, c)));
                 }
                 o += l as u128;
             }
-            return Ok((metas, slots));
+            return Ok((metas, slots(rows)?));
         }
         const STEP: &[u8; 4] = b"HSS3";
         let starts: Vec<usize> = if begin < end {
@@ -204,7 +213,7 @@ fn part_salvage<'py>(
         } else {
             Vec::new()
         };
-        let row = |s: usize, e: usize| Some((s, (e - s) as u64, crc(&b[s..e])));
+        let row = |s: usize, e: usize| (s, (e - s) as u64, crc(&b[s..e]));
         // forward: each step ends at the first later start (or the end) where its prefix CRC matches
         let (mut at, mut found) = (begin, 0);
         while found < n && at + 8 <= end && &b[at..at + 4] == STEP {
@@ -217,7 +226,7 @@ fn part_salvage<'py>(
                 h.clone().finalize() == want
             });
             let Some(q) = next else { break };
-            slots[found] = row(at, q);
+            rows.push((found, row(at, q)));
             found += 1;
             at = q;
         }
@@ -236,10 +245,10 @@ fn part_salvage<'py>(
             });
             let Some(c) = hit else { break };
             back -= 1;
-            slots[back] = row(c, hi);
+            rows.push((back, row(c, hi)));
             hi = c;
         }
-        Ok((metas, slots))
+        Ok((metas, slots(rows)?))
     })
 }
 

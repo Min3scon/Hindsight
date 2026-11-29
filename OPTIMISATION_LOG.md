@@ -267,6 +267,13 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | before `registry_entry` made fewer Python objects per step (df3f2d5, run alone) | | | `open_embed_100k_6000` 1.06, 1.06 (1.05, 1.06), spread 6% / 12% (7% / 3%). The bench times the open under tracemalloc (5.4 s; 0.75 s without): profiled without it, 730 to 757 ms against 745 to 836 ms. For the owner on #134 | |
 | | format 5's open, core only (`registry_from_format5` of the corpus's big_format5, under tracemalloc, 3 alternating rounds) | 467 to 506 ms | 455 to 496 ms | level (format 4 from bytes, the same registry: 0.36) | |
 | | `oneoff/regload_ab.py` (6,000 steps of 100k, 5 alternating rounds, twice, each root with its own engine) | file 112.99 ms, bytes 78.37 ms | 86.32 ms, 53.2 ms | file 0.76, 0.81 (0.77, 0.79); bytes 0.68, 0.76 (0.76, 0.78) | 13% / 15% and 10% / 8% (18% / 18%, 15% / 14%) |
+| 24.7 (#135): format 5's save and open in the engine (30bbdda against 13f61ce, each root its own 0.22.0 build, the same but for persist5.rs; `bench/results/ab_30bbdda_vs_135-run1.md`, `-run2.md`; the full suites ran alongside, the machine 100% busy) | `save_embed_100k_6000` | 1791 ms | 1739 ms | 0.97, 0.96 (1.05, 0.96) | 22% / 26% (57% / 35%) |
+| | `open_embed_100k_6000` | 6081 ms | 6419 ms | 1.06, 0.98 (1.06, 1.09) | 10% / 16% (39% / 15%) |
+| | `save_embed_100k_1000` | 1634 ms | 1490 ms | 0.91, 0.84 (0.97, 0.92) | 24% / 16% (16% / 53%) |
+| | `open_embed_100k_1000` | 5824 ms | 5446 ms | 0.94, 0.93 (0.98, 1.02) | 20% / 15% (29% / 24%) |
+| | `oneoff/embed_ab.py` (a private copy without its /proc memory lines, which Windows lacks: save and open times only, no tracemalloc; both roots on this branch's engine; 4 to 6 alternating rounds, three times, the third in ABBA order) | save 595.6 ms, open 974.0 ms (best, first run) | 572.7 ms, 885.7 ms | save 0.96, 1.38 (0.93, 0.96; 1.06, 1.04); open 0.91, 1.26 (0.89, 1.00; 1.12, 1.02) | save 25% / 46% (44% / 30%; 58% / 62%), open 33% / 83% (10% / 51%; 29% / 25%) |
+| | core only (`registry_from_format5` of the corpus's big_format5, then `registry_to_format5` twice; no tracemalloc; medians of 5, 2 alternating rounds) | open 222.9 to 301.6 ms, save 11.3 to 12.9 ms, the save after 14.2 to 46.7 ms | 126.2 to 181.1 ms, 4.1 to 5.7 ms, 3.8 to 5.1 ms | open 0.42 to 0.81, save 0.32 to 0.50 | |
+| | `held_once_mem_f5.py` (5 rounds, working set, medians) | after open 268.4 MB, save peak 340.9 MB | 268.4 MB, 343.0 MB | 1.00, 1.01 | save peak A 330.5 to 342.2, B 320.8 to 344.2 |
 
 ## Count
 
