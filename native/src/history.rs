@@ -12,6 +12,7 @@ use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBytes, PyDict, PyList, PyLong, PyModule, PySet, PySlice, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
+use crate::guard;
 use crate::types::{bind, unpack2};
 
 static MODS: GILOnceCell<(PyObject, PyObject, PyObject)> = GILOnceCell::new(); // the delta, step, topopack facades
@@ -24,8 +25,10 @@ const SNAPSHOTS_KEY: &str = "_snapshots";
 /// `delta.view_bits`, `step.is_unknown`, `topopack.TOPO_KEYS`, `unpack_array`, `packed_bytes`).
 #[pyfunction]
 fn history_setup(py: Python<'_>, delta: PyObject, step: PyObject, topopack: PyObject) -> PyResult<()> {
-    let _ = MODS.set(py, (delta, step, topopack));
-    Ok(())
+    guard(|| {
+        let _ = MODS.set(py, (delta, step, topopack));
+        Ok(())
+    })
 }
 
 fn mods(py: Python<'_>) -> PyResult<&(PyObject, PyObject, PyObject)> {
@@ -141,214 +144,243 @@ impl MeshState {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let a = bind(py, "MeshState", &["counts", "arrays", "values"], 2, args, kwargs)?;
-        let counts = dict_of(py, a[0].as_ref().unwrap())?;
-        let arr = a[1].clone().unwrap();
-        let values = match &a[2] {
-            Some(v) if v.is_truthy()? => v.clone(),
-            _ => PyDict::new_bound(py).into_any(),
-        };
-        let values = dict_of(py, &values)?;
-        Ok(MeshState { counts: counts.unbind(), arr: arr.unbind(), removed: PySet::empty_bound(py)?.into_any().unbind(),
-                       values: values.unbind(), snaps: PyDict::new_bound(py).into_any().unbind(), topo: py.None() })
+        guard(|| {
+            let a = bind(py, "MeshState", &["counts", "arrays", "values"], 2, args, kwargs)?;
+            let counts = dict_of(py, a[0].as_ref().unwrap())?;
+            let arr = a[1].clone().unwrap();
+            let values = match &a[2] {
+                Some(v) if v.is_truthy()? => v.clone(),
+                _ => PyDict::new_bound(py).into_any(),
+            };
+            let values = dict_of(py, &values)?;
+            Ok(MeshState { counts: counts.unbind(), arr: arr.unbind(), removed: PySet::empty_bound(py)?.into_any().unbind(),
+                           values: values.unbind(), snaps: PyDict::new_bound(py).into_any().unbind(), topo: py.None() })
+        })
     }
 
     /// Every array of the baseline, the topology unpacked if it was packed (it stays unpacked until the next idle
     /// packing).
     #[getter(arrays)]
     fn get_arrays(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        if !g!(slf, topo).is_none() {
-            Self::unpack(slf)?;
-        }
-        Ok(g!(slf, arr).unbind())
+        guard(|| {
+            if !g!(slf, topo).is_none() {
+                Self::unpack(slf)?;
+            }
+            Ok(g!(slf, arr).unbind())
+        })
     }
 
     #[setter(arrays)]
-    fn set_arrays(slf: &Bound<'_, Self>, value: PyObject) {
-        let py = slf.py();
-        let mut m = slf.borrow_mut();
-        m.arr = value;
-        m.topo = py.None();
+    fn set_arrays(slf: &Bound<'_, Self>, value: PyObject) -> PyResult<()> {
+        guard(|| {
+            let py = slf.py();
+            let mut m = slf.borrow_mut();
+            m.arr = value;
+            m.topo = py.None();
+            Ok(())
+        })
     }
 
     /// The arrays without unpacking: every channel; the topology keys only while not packed.
     #[getter]
-    fn light(slf: &Bound<'_, Self>) -> PyObject {
-        g!(slf, arr).unbind()
+    fn light(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
+        guard(|| Ok(g!(slf, arr).unbind()))
     }
 
-    fn is_packed(slf: &Bound<'_, Self>) -> bool {
-        !g!(slf, topo).is_none()
+    fn is_packed(slf: &Bound<'_, Self>) -> PyResult<bool> {
+        guard(|| Ok(!g!(slf, topo).is_none()))
     }
 
     /// {topology key: xxh3-128 checksum} while packed, else None.
     fn topo_hashes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let t = g!(slf, topo);
-        if t.is_none() {
-            return Ok(py.None());
-        }
-        let out = PyDict::new_bound(py);
-        for item in t.call_method0(intern!(py, "items"))?.iter()? {
-            let (k, p) = unpack2(py, &item?)?;
-            out.set_item(k, p.get_item(3)?)?;
-        }
-        Ok(out.into_any().unbind())
+        guard(|| {
+            let py = slf.py();
+            let t = g!(slf, topo);
+            if t.is_none() {
+                return Ok(py.None());
+            }
+            let out = PyDict::new_bound(py);
+            for item in t.call_method0(intern!(py, "items"))?.iter()? {
+                let (k, p) = unpack2(py, &item?)?;
+                out.set_item(k, p.get_item(3)?)?;
+            }
+            Ok(out.into_any().unbind())
+        })
     }
 
     fn all_keys(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let a = set_of(py, &g!(slf, arr))?;
-        let t = g!(slf, topo);
-        let t = if t.is_truthy()? { t } else { PyTuple::empty_bound(py).into_any() };
-        Ok(a.bitor(set_of(py, &t)?)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let a = set_of(py, &g!(slf, arr))?;
+            let t = g!(slf, topo);
+            let t = if t.is_truthy()? { t } else { PyTuple::empty_bound(py).into_any() };
+            Ok(a.bitor(set_of(py, &t)?)?.unbind())
+        })
     }
 
     /// The topology arrays to pack now ({key: array}), or None (packed already, or none).
     fn pack_job(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        if !g!(slf, topo).is_none() {
-            return Ok(py.None());
-        }
-        let keys = topo(py, intern!(py, "TOPO_KEYS"))?;
-        let job = PyDict::new_bound(py);
-        for k in keys.iter()? {
-            let k = k?;
-            let arr = g!(slf, arr);
-            if arr.contains(&k)? {
-                job.set_item(&k, arr.get_item(&k)?)?;
+        guard(|| {
+            let py = slf.py();
+            if !g!(slf, topo).is_none() {
+                return Ok(py.None());
             }
-        }
-        Ok(if job.is_truthy()? { job.into_any().unbind() } else { py.None() })
+            let keys = topo(py, intern!(py, "TOPO_KEYS"))?;
+            let job = PyDict::new_bound(py);
+            for k in keys.iter()? {
+                let k = k?;
+                let arr = g!(slf, arr);
+                if arr.contains(&k)? {
+                    job.set_item(&k, arr.get_item(&k)?)?;
+                }
+            }
+            Ok(if job.is_truthy()? { job.into_any().unbind() } else { py.None() })
+        })
     }
 
     /// Put the packed form in place of the arrays packed, unless any of them was replaced meanwhile (then the job
     /// is dropped). Main thread only.
     fn finish_pack(slf: &Bound<'_, Self>, job: &Bound<'_, PyAny>, packed: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let py = slf.py();
-        if !g!(slf, topo).is_none() || set_of(py, job)?.ne(set_of(py, packed)?)? {
-            return Ok(false);
-        }
-        for item in job.call_method0(intern!(py, "items"))?.iter()? {
-            let (k, a) = unpack2(py, &item?)?;
-            if !g!(slf, arr).call_method1(intern!(py, "get"), (k,))?.is(&a) {
+        guard(|| {
+            let py = slf.py();
+            if !g!(slf, topo).is_none() || set_of(py, job)?.ne(set_of(py, packed)?)? {
                 return Ok(false);
             }
-        }
-        for k in job.iter()? {
-            g!(slf, arr).del_item(k?)?;
-        }
-        slf.borrow_mut().topo = packed.clone().unbind();
-        Ok(true)
+            for item in job.call_method0(intern!(py, "items"))?.iter()? {
+                let (k, a) = unpack2(py, &item?)?;
+                if !g!(slf, arr).call_method1(intern!(py, "get"), (k,))?.is(&a) {
+                    return Ok(false);
+                }
+            }
+            for k in job.iter()? {
+                g!(slf, arr).del_item(k?)?;
+            }
+            slf.borrow_mut().topo = packed.clone().unbind();
+            Ok(true)
+        })
     }
 
     fn _unpack_topo(slf: &Bound<'_, Self>) -> PyResult<()> {
-        Self::unpack(slf)
+        guard(|| {
+            Self::unpack(slf)
+        })
     }
 
     fn nbytes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let packed_bytes = topo(py, intern!(py, "packed_bytes"))?;
-        let mut total = 0i64.into_py(py).into_bound(py);
-        for a in g!(slf, arr).call_method0(intern!(py, "values"))?.iter()? {
-            total = total.add(a?.getattr(intern!(py, "nbytes"))?)?;
-        }
-        let total = int_of(py, &total)?;
-        let t = g!(slf, topo);
-        let extra = if t.is_truthy()? { packed_bytes.call1((t,))? } else { 0i64.into_py(py).into_bound(py) };
-        Ok(total.add(extra)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let packed_bytes = topo(py, intern!(py, "packed_bytes"))?;
+            let mut total = 0i64.into_py(py).into_bound(py);
+            for a in g!(slf, arr).call_method0(intern!(py, "values"))?.iter()? {
+                total = total.add(a?.getattr(intern!(py, "nbytes"))?)?;
+            }
+            let total = int_of(py, &total)?;
+            let t = g!(slf, topo);
+            let extra = if t.is_truthy()? { packed_bytes.call1((t,))? } else { 0i64.into_py(py).into_bound(py) };
+            Ok(total.add(extra)?.unbind())
+        })
     }
 
     /// Set the recorded values to the side of the change we move to. Returns the changed keys.
     fn apply_record(slf: &Bound<'_, Self>, rec: &Bound<'_, PyAny>, forward: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let out = PySet::empty_bound(py)?;
-        let a = rec.getattr(intern!(py, "adapter"))?;
-        let missing = eng(py)?.getattr(intern!(py, "MISSING"))?;
-        for item in rec.getattr(intern!(py, "changes"))?.call_method0(intern!(py, "items"))?.iter()? {
-            let (path, pair) = unpack2(py, &item?)?;
-            let (old, new) = unpack2(py, &pair)?;
-            let v = if forward.is_truthy()? { new } else { old };
-            let k = PyTuple::new_bound(py, [&a, &path]);
-            let values = g!(slf, values);
-            if v.is(&missing) {
-                values.call_method1(intern!(py, "pop"), (k, py.None()))?;
-            } else {
-                values.set_item(k, v)?;
+        guard(|| {
+            let py = slf.py();
+            let out = PySet::empty_bound(py)?;
+            let a = rec.getattr(intern!(py, "adapter"))?;
+            let missing = eng(py)?.getattr(intern!(py, "MISSING"))?;
+            for item in rec.getattr(intern!(py, "changes"))?.call_method0(intern!(py, "items"))?.iter()? {
+                let (path, pair) = unpack2(py, &item?)?;
+                let (old, new) = unpack2(py, &pair)?;
+                let v = if forward.is_truthy()? { new } else { old };
+                let k = PyTuple::new_bound(py, [&a, &path]);
+                let values = g!(slf, values);
+                if v.is(&missing) {
+                    values.call_method1(intern!(py, "pop"), (k, py.None()))?;
+                } else {
+                    values.set_item(k, v)?;
+                }
+                out.add(PyTuple::new_bound(py, [intern!(py, DATA_MARK).clone().into_any(), a.clone(), path]))?;
             }
-            out.add(PyTuple::new_bound(py, [intern!(py, DATA_MARK).clone().into_any(), a.clone(), path]))?;
-        }
-        Ok(out.into_any().unbind())
+            Ok(out.into_any().unbind())
+        })
     }
 
     fn _ensure(slf: &Bound<'_, Self>, key: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        Ok(Self::ensure(slf, key)?.unbind())
+        guard(|| {
+            Ok(Self::ensure(slf, key)?.unbind())
+        })
     }
 
     fn apply_delta(slf: &Bound<'_, Self>, d: &Bound<'_, PyAny>, forward: &Bound<'_, PyAny>) -> PyResult<()> {
-        let py = slf.py();
-        let key = d.getattr(intern!(py, "key"))?;
-        let arr = Self::ensure(slf, &key)?;
-        if d.getattr(intern!(py, "idx"))?.len()? != 0 {
-            // idx is unique, so the fancy-index read/modify/write is exact
-            delta_fn(py, intern!(py, "apply"))?.call1((arr, d, forward))?;
-        }
-        let ex = d.getattr(intern!(py, "exists"))?;
-        let exists = if forward.is_truthy()? { ex.get_item(1)? } else { ex.get_item(0)? };
-        if exists.is_truthy()? {
-            g!(slf, removed).call_method1(intern!(py, "discard"), (&key,))?;
-        } else {
-            g!(slf, arr).call_method1(intern!(py, "pop"), (&key, py.None()))?;
-            g!(slf, removed).call_method1(intern!(py, "add"), (&key,))?;
-        }
-        Ok(())
+        guard(|| {
+            let py = slf.py();
+            let key = d.getattr(intern!(py, "key"))?;
+            let arr = Self::ensure(slf, &key)?;
+            if d.getattr(intern!(py, "idx"))?.len()? != 0 {
+                // idx is unique, so the fancy-index read/modify/write is exact
+                delta_fn(py, intern!(py, "apply"))?.call1((arr, d, forward))?;
+            }
+            let ex = d.getattr(intern!(py, "exists"))?;
+            let exists = if forward.is_truthy()? { ex.get_item(1)? } else { ex.get_item(0)? };
+            if exists.is_truthy()? {
+                g!(slf, removed).call_method1(intern!(py, "discard"), (&key,))?;
+            } else {
+                g!(slf, arr).call_method1(intern!(py, "pop"), (&key, py.None()))?;
+                g!(slf, removed).call_method1(intern!(py, "add"), (&key,))?;
+            }
+            Ok(())
+        })
     }
 
     fn set_snapshot(slf: &Bound<'_, Self>, snap: &Bound<'_, PyAny>) -> PyResult<()> {
-        let py = slf.py();
-        let topo_keys = topo(py, intern!(py, "TOPO_KEYS"))?;
-        let old_keys = Self::all_keys(slf)?.into_bound(py);   // no unpacking only to be replaced
-        let counts = dict_of(py, &snap.getattr(intern!(py, "counts"))?)?;
-        slf.borrow_mut().counts = counts.unbind();
-        let arrays = PyDict::new_bound(py);
-        let n = np(py)?;
-        for item in snap.getattr(intern!(py, "arrays"))?.call_method0(intern!(py, "items"))?.iter()? {
-            let (k, v) = unpack2(py, &item?)?;
-            if topo_keys.contains(&k)? {
-                // R080: nothing writes topology in place (a change of it is a new snapshot), so the baseline holds
-                // the step's own arrays, read-only so that a write would fail instead of changing the step. The
-                // channels are copied: strokes write the baseline's in place.
-                let a = n.getattr(intern!(py, "asarray"))?.call1((v,))?;
-                let flags = a.getattr(intern!(py, "flags"))?;
-                if flags.getattr(intern!(py, "writeable"))?.is_truthy()? {
-                    flags.setattr(intern!(py, "writeable"), false)?;
+        guard(|| {
+            let py = slf.py();
+            let topo_keys = topo(py, intern!(py, "TOPO_KEYS"))?;
+            let old_keys = Self::all_keys(slf)?.into_bound(py);   // no unpacking only to be replaced
+            let counts = dict_of(py, &snap.getattr(intern!(py, "counts"))?)?;
+            slf.borrow_mut().counts = counts.unbind();
+            let arrays = PyDict::new_bound(py);
+            let n = np(py)?;
+            for item in snap.getattr(intern!(py, "arrays"))?.call_method0(intern!(py, "items"))?.iter()? {
+                let (k, v) = unpack2(py, &item?)?;
+                if topo_keys.contains(&k)? {
+                    // R080: nothing writes topology in place (a change of it is a new snapshot), so the baseline holds
+                    // the step's own arrays, read-only so that a write would fail instead of changing the step. The
+                    // channels are copied: strokes write the baseline's in place.
+                    let a = n.getattr(intern!(py, "asarray"))?.call1((v,))?;
+                    let flags = a.getattr(intern!(py, "flags"))?;
+                    if flags.getattr(intern!(py, "writeable"))?.is_truthy()? {
+                        flags.setattr(intern!(py, "writeable"), false)?;
+                    }
+                    arrays.set_item(k, a)?;
+                } else {
+                    let kw = PyDict::new_bound(py);
+                    kw.set_item(intern!(py, "copy"), true)?;
+                    arrays.set_item(k, n.getattr(intern!(py, "array"))?.call((v,), Some(&kw))?)?;
                 }
-                arrays.set_item(k, a)?;
-            } else {
-                let kw = PyDict::new_bound(py);
-                kw.set_item(intern!(py, "copy"), true)?;
-                arrays.set_item(k, n.getattr(intern!(py, "array"))?.call((v,), Some(&kw))?)?;
             }
-        }
-        Self::set_arrays(slf, arrays.into_any().unbind());
-        let new_keys = set_of(py, &g!(slf, arr))?;
-        let op = module(py, &OPERATOR, "operator")?;
-        let r = op.getattr(intern!(py, "ior"))?.call1((g!(slf, removed), old_keys.sub(&new_keys)?))?;
-        slf.borrow_mut().removed = r.unbind();
-        let r = op.getattr(intern!(py, "isub"))?.call1((g!(slf, removed), new_keys))?;
-        slf.borrow_mut().removed = r.unbind();
-        Ok(())
+            Self::set_arrays(slf, arrays.into_any().unbind());
+            let new_keys = set_of(py, &g!(slf, arr))?;
+            let op = module(py, &OPERATOR, "operator")?;
+            let r = op.getattr(intern!(py, "ior"))?.call1((g!(slf, removed), old_keys.sub(&new_keys)?))?;
+            slf.borrow_mut().removed = r.unbind();
+            let r = op.getattr(intern!(py, "isub"))?.call1((g!(slf, removed), new_keys))?;
+            slf.borrow_mut().removed = r.unbind();
+            Ok(())
+        })
     }
 
     fn to_snapshot(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let counts = dict_of(py, &g!(slf, counts))?;
-        let arrays = PyDict::new_bound(py);
-        for item in Self::get_arrays(slf)?.into_bound(py).call_method0(intern!(py, "items"))?.iter()? {
-            let (k, v) = unpack2(py, &item?)?;
-            arrays.set_item(k, v.call_method0(intern!(py, "copy"))?)?;
-        }
-        Ok(eng(py)?.getattr(intern!(py, "Snapshot"))?.call1((counts, arrays))?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let counts = dict_of(py, &g!(slf, counts))?;
+            let arrays = PyDict::new_bound(py);
+            for item in Self::get_arrays(slf)?.into_bound(py).call_method0(intern!(py, "items"))?.iter()? {
+                let (k, v) = unpack2(py, &item?)?;
+                arrays.set_item(k, v.call_method0(intern!(py, "copy"))?)?;
+            }
+            Ok(eng(py)?.getattr(intern!(py, "Snapshot"))?.call1((counts, arrays))?.unbind())
+        })
     }
 
     #[classattr]
@@ -358,22 +390,26 @@ impl MeshState {
 
     /// A copy (copy.deepcopy, pickle): rebuilt by the constructor, then every slot set as the reference's are.
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let m = slf.borrow();
-        let args = (m.counts.clone_ref(py), m.arr.clone_ref(py), m.values.clone_ref(py));
-        let state = PyTuple::new_bound(py, [&m.counts, &m.arr, &m.removed, &m.values, &m.snaps, &m.topo]);
-        Ok((slf.get_type(), args, state).into_py(py))
+        guard(|| {
+            let py = slf.py();
+            let m = slf.borrow();
+            let args = (m.counts.clone_ref(py), m.arr.clone_ref(py), m.values.clone_ref(py));
+            let state = PyTuple::new_bound(py, [&m.counts, &m.arr, &m.removed, &m.values, &m.snaps, &m.topo]);
+            Ok((slf.get_type(), args, state).into_py(py))
+        })
     }
 
     fn __setstate__(slf: &Bound<'_, Self>, state: &Bound<'_, PyTuple>) -> PyResult<()> {
-        let mut m = slf.borrow_mut();
-        m.counts = state.get_item(0)?.unbind();
-        m.arr = state.get_item(1)?.unbind();
-        m.removed = state.get_item(2)?.unbind();
-        m.values = state.get_item(3)?.unbind();
-        m.snaps = state.get_item(4)?.unbind();
-        m.topo = state.get_item(5)?.unbind();
-        Ok(())
+        guard(|| {
+            let mut m = slf.borrow_mut();
+            m.counts = state.get_item(0)?.unbind();
+            m.arr = state.get_item(1)?.unbind();
+            m.removed = state.get_item(2)?.unbind();
+            m.values = state.get_item(3)?.unbind();
+            m.snaps = state.get_item(4)?.unbind();
+            m.topo = state.get_item(5)?.unbind();
+            Ok(())
+        })
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -587,175 +623,205 @@ impl History {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let a = bind(py, "History", &["uid", "members"], 1, args, kwargs)?;
-        let uid = a[0].clone().unwrap();
-        let members = match &a[1] {
-            Some(m) if m.is_truthy()? => py.get_type_bound::<PyList>().call1((m,))?,
-            _ => PyList::new_bound(py, [&uid]).into_any(),
-        };
-        Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty_bound(py).into_any().unbind(),
-                     cursor: 0i64.into_py(py), enabled: true.into_py(py), morph_target: py.None(),
-                     unknown: 0i64.into_py(py) })
+        guard(|| {
+            let a = bind(py, "History", &["uid", "members"], 1, args, kwargs)?;
+            let uid = a[0].clone().unwrap();
+            let members = match &a[1] {
+                Some(m) if m.is_truthy()? => py.get_type_bound::<PyList>().call1((m,))?,
+                _ => PyList::new_bound(py, [&uid]).into_any(),
+            };
+            Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty_bound(py).into_any().unbind(),
+                         cursor: 0i64.into_py(py), enabled: true.into_py(py), morph_target: py.None(),
+                         unknown: 0i64.into_py(py) })
+        })
     }
 
     fn __len__(slf: &Bound<'_, Self>) -> PyResult<usize> {
-        g!(slf, entries).len()
+        guard(|| {
+            g!(slf, entries).len()
+        })
     }
 
     fn __repr__(slf: &Bound<'_, Self>) -> PyResult<String> {
-        let (uid, cur) = (g!(slf, uid).repr()?, g!(slf, cursor).str()?);
-        Ok(format!("<History {} {}/{}>", uid, cur, g!(slf, entries).len()?))
+        guard(|| {
+            let (uid, cur) = (g!(slf, uid).repr()?, g!(slf, cursor).str()?);
+            Ok(format!("<History {} {}/{}>", uid, cur, g!(slf, entries).len()?))
+        })
     }
 
     fn future_count(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let n = g!(slf, entries).len()?.into_py(py).into_bound(py);
-        Ok(n.sub(g!(slf, cursor))?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let n = g!(slf, entries).len()?.into_py(py).into_bound(py);
+            Ok(n.sub(g!(slf, cursor))?.unbind())
+        })
     }
 
     /// (first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't cross a
     /// step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md).
     fn reach(slf: &Bound<'_, Self>) -> PyResult<(PyObject, PyObject)> {
-        let py = slf.py();
-        let mut lo = 0usize;
-        let hi = g!(slf, entries).len()?;
-        if g!(slf, unknown).is_truthy()? {
-            let is_unknown = mods(py)?.1.bind(py).getattr(intern!(py, "is_unknown"))?;
-            for (i, e) in g!(slf, entries).iter()?.enumerate() {
-                let e = e?;
-                if e.getattr(intern!(py, "step"))?.is_none()
-                    && is_unknown.call1((e.getattr(intern!(py, "_bc"))?.get_item(0)?,))?.is_truthy()? {
-                    if i.into_py(py).into_bound(py).ge(g!(slf, cursor))? {
-                        return Ok((lo.into_py(py), i.into_py(py)));
+        guard(|| {
+            let py = slf.py();
+            let mut lo = 0usize;
+            let hi = g!(slf, entries).len()?;
+            if g!(slf, unknown).is_truthy()? {
+                let is_unknown = mods(py)?.1.bind(py).getattr(intern!(py, "is_unknown"))?;
+                for (i, e) in g!(slf, entries).iter()?.enumerate() {
+                    let e = e?;
+                    if e.getattr(intern!(py, "step"))?.is_none()
+                        && is_unknown.call1((e.getattr(intern!(py, "_bc"))?.get_item(0)?,))?.is_truthy()? {
+                        if i.into_py(py).into_bound(py).ge(g!(slf, cursor))? {
+                            return Ok((lo.into_py(py), i.into_py(py)));
+                        }
+                        lo = i + 1;
                     }
-                    lo = i + 1;
                 }
             }
-        }
-        Ok((lo.into_py(py), hi.into_py(py)))
+            Ok((lo.into_py(py), hi.into_py(py)))
+        })
     }
 
     /// Is a step this build can't read after the cursor? Recording would cut it, so the history is held: kept as it
     /// is and not recorded into.
     fn held(slf: &Bound<'_, Self>) -> PyResult<bool> {
-        let py = slf.py();
-        let hi = slf.call_method0(intern!(py, "reach"))?.get_item(1)?;
-        hi.lt(g!(slf, entries).len()?)
+        guard(|| {
+            let py = slf.py();
+            let hi = slf.call_method0(intern!(py, "reach"))?.get_item(1)?;
+            hi.lt(g!(slf, entries).len()?)
+        })
     }
 
     fn truncate_future(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let dropped = g!(slf, entries).get_item(slice(py, g!(slf, cursor).unbind(), py.None())?)?;
-        g!(slf, entries).del_item(slice(py, g!(slf, cursor).unbind(), py.None())?)?;
-        let mt = g!(slf, morph_target);
-        if !mt.is_none() && mt.gt(g!(slf, cursor))? {
-            slf.borrow_mut().morph_target = py.None();
-        }
-        Ok(dropped.unbind())
+        guard(|| {
+            let py = slf.py();
+            let dropped = g!(slf, entries).get_item(slice(py, g!(slf, cursor).unbind(), py.None())?)?;
+            g!(slf, entries).del_item(slice(py, g!(slf, cursor).unbind(), py.None())?)?;
+            let mt = g!(slf, morph_target);
+            if !mt.is_none() && mt.gt(g!(slf, cursor))? {
+                slf.borrow_mut().morph_target = py.None();
+            }
+            Ok(dropped.unbind())
+        })
     }
 
     fn push(slf: &Bound<'_, Self>, step: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let dropped = slf.call_method0(intern!(py, "truncate_future"))?;
-        let e = eng(py)?;
-        if step.is_instance(&e.getattr(intern!(py, "Step"))?)? && g!(slf, entries).is_truthy()? {
-            share_chain(py, &g!(slf, entries).get_item(-1)?, step)?;
-        }
-        let entry = e.getattr(intern!(py, "Entry"))?;
-        let item = if step.is_instance(&entry)? { step.clone() } else { entry.call1((step,))? };
-        g!(slf, entries).call_method1(intern!(py, "append"), (item,))?;
-        slf.borrow_mut().cursor = g!(slf, entries).len()?.into_py(py);
-        Ok(dropped.unbind())
+        guard(|| {
+            let py = slf.py();
+            let dropped = slf.call_method0(intern!(py, "truncate_future"))?;
+            let e = eng(py)?;
+            if step.is_instance(&e.getattr(intern!(py, "Step"))?)? && g!(slf, entries).is_truthy()? {
+                share_chain(py, &g!(slf, entries).get_item(-1)?, step)?;
+            }
+            let entry = e.getattr(intern!(py, "Entry"))?;
+            let item = if step.is_instance(&entry)? { step.clone() } else { entry.call1((step,))? };
+            g!(slf, entries).call_method1(intern!(py, "append"), (item,))?;
+            slf.borrow_mut().cursor = g!(slf, entries).len()?.into_py(py);
+            Ok(dropped.unbind())
+        })
     }
 
     fn drop_oldest(slf: &Bound<'_, Self>, n: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let n = int_of(py, n)?;
-        let len = g!(slf, entries).len()?.into_py(py).into_bound(py);
-        let n = py_max(0i64.into_py(py).into_bound(py), py_min(n, len)?)?;
-        if n.eq(0)? {
-            return Ok(0i64.into_py(py));
-        }
-        g!(slf, entries).del_item(slice(py, py.None(), n.clone().unbind())?)?;
-        let c = py_max(0i64.into_py(py).into_bound(py), g!(slf, cursor).sub(&n)?)?;
-        slf.borrow_mut().cursor = c.unbind();
-        let mt = g!(slf, morph_target);
-        if !mt.is_none() {
-            let mt = mt.sub(&n)?;
-            slf.borrow_mut().morph_target = if mt.ge(0)? { mt.unbind() } else { py.None() };
-        }
-        Ok(n.unbind())
+        guard(|| {
+            let py = slf.py();
+            let n = int_of(py, n)?;
+            let len = g!(slf, entries).len()?.into_py(py).into_bound(py);
+            let n = py_max(0i64.into_py(py).into_bound(py), py_min(n, len)?)?;
+            if n.eq(0)? {
+                return Ok(0i64.into_py(py));
+            }
+            g!(slf, entries).del_item(slice(py, py.None(), n.clone().unbind())?)?;
+            let c = py_max(0i64.into_py(py).into_bound(py), g!(slf, cursor).sub(&n)?)?;
+            slf.borrow_mut().cursor = c.unbind();
+            let mt = g!(slf, morph_target);
+            if !mt.is_none() {
+                let mt = mt.sub(&n)?;
+                slf.borrow_mut().morph_target = if mt.ge(0)? { mt.unbind() } else { py.None() };
+            }
+            Ok(n.unbind())
+        })
     }
 
     fn delete_past(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        Ok(slf.call_method1(intern!(slf.py(), "drop_oldest"), (g!(slf, cursor),))?.unbind())
+        guard(|| {
+            Ok(slf.call_method1(intern!(slf.py(), "drop_oldest"), (g!(slf, cursor),))?.unbind())
+        })
     }
 
     fn reset(slf: &Bound<'_, Self>) -> PyResult<()> {
-        let py = slf.py();
-        let mut m = slf.borrow_mut();
-        m.entries = PyList::empty_bound(py).into_any().unbind();
-        m.cursor = 0i64.into_py(py);
-        m.morph_target = py.None();
-        Ok(())
+        guard(|| {
+            let py = slf.py();
+            let mut m = slf.borrow_mut();
+            m.entries = PyList::empty_bound(py).into_any().unbind();
+            m.cursor = 0i64.into_py(py);
+            m.morph_target = py.None();
+            Ok(())
+        })
     }
 
     fn positions_of(slf: &Bound<'_, Self>, target: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let out = PyList::empty_bound(py);
-        for (i, e) in g!(slf, entries).iter()?.enumerate() {
-            if e?.getattr(intern!(py, "target"))?.eq(target)? {
-                out.append(i)?;
+        guard(|| {
+            let py = slf.py();
+            let out = PyList::empty_bound(py);
+            for (i, e) in g!(slf, entries).iter()?.enumerate() {
+                if e?.getattr(intern!(py, "target"))?.eq(target)? {
+                    out.append(i)?;
+                }
             }
-        }
-        Ok(out.into_any().unbind())
+            Ok(out.into_any().unbind())
+        })
     }
 
     #[pyo3(signature = (pos, states, join_hook=None))]
     fn goto(slf: &Bound<'_, Self>, pos: &Bound<'_, PyAny>, states: &Bound<'_, PyAny>,
             join_hook: Option<&Bound<'_, PyAny>>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (lo, hi) = unpack2(py, &slf.call_method0(intern!(py, "reach"))?)?;
-        let pos = py_max(lo, py_min(int_of(py, pos)?, hi)?)?;
-        let changed = PyDict::new_bound(py);
-        let cur = g!(slf, cursor);
-        if pos.ne(&cur)? {
-            let forward = pos.gt(&cur)?;
-            let range = builtin(py, intern!(py, "range"))?;
-            let order = if forward {
-                range.call1((&cur, &pos))?
-            } else {
-                range.call1((cur.sub(1)?, pos.sub(1)?, -1))?
-            };
-            let all = g!(slf, entries);
-            let entries = order.iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?;
-            let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
-            let none = py.None().into_bound(py);
-            cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed)?;
-        }
-        slf.borrow_mut().cursor = pos.unbind();
-        Ok(changed.into_any().unbind())
+        guard(|| {
+            let py = slf.py();
+            let (lo, hi) = unpack2(py, &slf.call_method0(intern!(py, "reach"))?)?;
+            let pos = py_max(lo, py_min(int_of(py, pos)?, hi)?)?;
+            let changed = PyDict::new_bound(py);
+            let cur = g!(slf, cursor);
+            if pos.ne(&cur)? {
+                let forward = pos.gt(&cur)?;
+                let range = builtin(py, intern!(py, "range"))?;
+                let order = if forward {
+                    range.call1((&cur, &pos))?
+                } else {
+                    range.call1((cur.sub(1)?, pos.sub(1)?, -1))?
+                };
+                let all = g!(slf, entries);
+                let entries = order.iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?;
+                let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
+                let none = py.None().into_bound(py);
+                cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed)?;
+            }
+            slf.borrow_mut().cursor = pos.unbind();
+            Ok(changed.into_any().unbind())
+        })
     }
 
     /// A copy (copy.deepcopy, pickle): rebuilt by the constructor, then each attribute set from the state, as the
     /// reference's __dict__ is.
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let state = PyDict::new_bound(py);
-        if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {
-            state.update(d.downcast::<PyDict>()?.as_mapping())?;
-        }
-        for name in HS {
-            state.set_item(name, slf.getattr(*name)?)?;
-        }
-        Ok((slf.get_type(), (g!(slf, uid),), state).into_py(py))
+        guard(|| {
+            let py = slf.py();
+            let state = PyDict::new_bound(py);
+            if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {
+                state.update(d.downcast::<PyDict>()?.as_mapping())?;
+            }
+            for name in HS {
+                state.set_item(name, slf.getattr(*name)?)?;
+            }
+            Ok((slf.get_type(), (g!(slf, uid),), state).into_py(py))
+        })
     }
 
     fn __setstate__(slf: &Bound<'_, Self>, state: &Bound<'_, PyDict>) -> PyResult<()> {
-        for (k, v) in state.iter() {
-            slf.setattr(k.downcast_into::<PyString>()?, v)?;
-        }
-        Ok(())
+        guard(|| {
+            for (k, v) in state.iter() {
+                slf.setattr(k.downcast_into::<PyString>()?, v)?;
+            }
+            Ok(())
+        })
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {

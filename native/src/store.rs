@@ -11,6 +11,7 @@ use pyo3::pyclass::CompareOp;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyFrozenSet, PyList, PyModule, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
+use crate::guard;
 
 const STEP_MAGIC: &[u8; 4] = b"HSS3";
 const QUICK_FLAG: u8 = 8; // step.QUICK_FLAG
@@ -101,34 +102,36 @@ fn can_gain_bytes(b: &[u8]) -> bool {
 /// bytes alone.
 #[pyfunction]
 pub(crate) fn store_can_gain(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<bool> {
-    if let Ok(b) = blob.downcast_exact::<PyBytes>() {
-        return Ok(can_gain_bytes(b.as_bytes()));
-    }
-    if let Ok(b) = blob.downcast_exact::<PyByteArray>() {
-        return Ok(can_gain_bytes(&b.to_vec()));
-    }
-    let n = blob.len()?;
-    if n < 13 {
-        return Ok(true);
-    }
-    let four = int_obj(py, 4);
-    let head = blob.get_item(owned(py, unsafe { ffi::PySlice_New(std::ptr::null_mut(), four.as_ptr(), std::ptr::null_mut()) })?)?;
-    if head.rich_compare(PyBytes::new_bound(py, STEP_MAGIC), CompareOp::Ne)?.is_truthy()? {
-        return Ok(true);
-    }
-    let b8 = blob.get_item(8)?;
-    let b9 = blob.get_item(9)?;
-    let hl = b8.bitor(b9.lshift(8)?)?;
-    let n = n.to_object(py).into_bound(py);
-    if n.le(int_obj(py, 10).add(&hl)?)? {
-        return Ok(true);
-    }
-    if blob.get_item(12)?.bitand(QUICK_FLAG)?.is_truthy()? {
-        return Ok(true);
-    }
-    let code = blob.get_item(int_obj(py, 10).add(&hl)?)?;
-    let strong = STRONG_SET.get_or_try_init(py, || PyFrozenSet::new_bound(py, &STRONG).map(|s| s.into_any().unbind()))?;
-    Ok(!strong.bind(py).contains(code)?)
+    guard(|| {
+        if let Ok(b) = blob.downcast_exact::<PyBytes>() {
+            return Ok(can_gain_bytes(b.as_bytes()));
+        }
+        if let Ok(b) = blob.downcast_exact::<PyByteArray>() {
+            return Ok(can_gain_bytes(&b.to_vec()));
+        }
+        let n = blob.len()?;
+        if n < 13 {
+            return Ok(true);
+        }
+        let four = int_obj(py, 4);
+        let head = blob.get_item(owned(py, unsafe { ffi::PySlice_New(std::ptr::null_mut(), four.as_ptr(), std::ptr::null_mut()) })?)?;
+        if head.rich_compare(PyBytes::new_bound(py, STEP_MAGIC), CompareOp::Ne)?.is_truthy()? {
+            return Ok(true);
+        }
+        let b8 = blob.get_item(8)?;
+        let b9 = blob.get_item(9)?;
+        let hl = b8.bitor(b9.lshift(8)?)?;
+        let n = n.to_object(py).into_bound(py);
+        if n.le(int_obj(py, 10).add(&hl)?)? {
+            return Ok(true);
+        }
+        if blob.get_item(12)?.bitand(QUICK_FLAG)?.is_truthy()? {
+            return Ok(true);
+        }
+        let code = blob.get_item(int_obj(py, 10).add(&hl)?)?;
+        let strong = STRONG_SET.get_or_try_init(py, || PyFrozenSet::new_bound(py, &STRONG).map(|s| s.into_any().unbind()))?;
+        Ok(!strong.bind(py).contains(code)?)
+    })
 }
 
 /// store.enforce_tiers: pack every entry older than the newest `settings.raw_steps` of each history.
@@ -136,45 +139,49 @@ pub(crate) fn store_can_gain(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResul
 #[pyo3(signature = (histories, settings, packer=None))]
 fn enforce_tiers<'py>(py: Python<'py>, histories: &Bound<'py, PyAny>, settings: &Bound<'py, PyAny>,
                       packer: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    let raw = max_(0, int_(&settings.getattr(intern!(py, "raw_steps"))?)?)?;
-    let codec = settings.getattr(intern!(py, "compression"))?;
-    let mut saved = int_obj(py, 0);
-    for h in histories.iter()? {
-        let entries = h?.getattr(intern!(py, "entries"))?;
-        // range(len(entries) - raw): raw >= 0, so only a hugely negative count doesn't fit
-        let n: i64 = len_obj(&entries)?.sub(&raw)?.extract().unwrap_or(i64::MIN);
-        for i in 0..n.max(0) {
-            let e = entries.get_item(i)?;
-            if e.getattr(intern!(py, "step"))?.is_none() {
-                continue;
-            }
-            match packer {
-                Some(p) => {
-                    p.call_method1(intern!(py, "submit"), (&e, &codec))?;
+    guard(|| {
+        let raw = max_(0, int_(&settings.getattr(intern!(py, "raw_steps"))?)?)?;
+        let codec = settings.getattr(intern!(py, "compression"))?;
+        let mut saved = int_obj(py, 0);
+        for h in histories.iter()? {
+            let entries = h?.getattr(intern!(py, "entries"))?;
+            // range(len(entries) - raw): raw >= 0, so only a hugely negative count doesn't fit
+            let n: i64 = len_obj(&entries)?.sub(&raw)?.extract().unwrap_or(i64::MIN);
+            for i in 0..n.max(0) {
+                let e = entries.get_item(i)?;
+                if e.getattr(intern!(py, "step"))?.is_none() {
+                    continue;
                 }
-                None => {
-                    let b = nbytes(&e)?;
-                    e.call_method1(intern!(py, "pack"), (&codec,))?;
-                    let d = b.sub(nbytes(&e)?)?;
-                    saved = iadd(&saved, &d)?;
+                match packer {
+                    Some(p) => {
+                        p.call_method1(intern!(py, "submit"), (&e, &codec))?;
+                    }
+                    None => {
+                        let b = nbytes(&e)?;
+                        e.call_method1(intern!(py, "pack"), (&codec,))?;
+                        let d = b.sub(nbytes(&e)?)?;
+                        saved = iadd(&saved, &d)?;
+                    }
                 }
             }
         }
-    }
-    Ok(saved)
+        Ok(saved)
+    })
 }
 
 /// store.total_bytes
 #[pyfunction]
 fn total_bytes<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let py = histories.py();
-    let mut s = int_obj(py, 0);
-    for h in histories.iter()? {
-        for e in h?.getattr(intern!(py, "entries"))?.iter()? {
-            s = s.add(nbytes(&e?)?)?;
+    guard(|| {
+        let py = histories.py();
+        let mut s = int_obj(py, 0);
+        for h in histories.iter()? {
+            for e in h?.getattr(intern!(py, "entries"))?.iter()? {
+                s = s.add(nbytes(&e?)?)?;
+            }
         }
-    }
-    int_(&s)
+        int_(&s)
+    })
 }
 
 /// store._drop
@@ -193,84 +200,90 @@ fn drop_<'py>(h: &Bound<'py, PyAny>, n: &Bound<'py, PyAny>) -> PyResult<Bound<'p
 #[pyo3(signature = (histories, settings, stats=None))]
 fn enforce_caps<'py>(py: Python<'py>, histories: &Bound<'py, PyAny>, settings: &Bound<'py, PyAny>,
                      stats: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    let mut dropped = int_obj(py, 0);
-    let max_steps = max_(1, int_(&settings.getattr(intern!(py, "max_steps"))?)?)?;
-    for h in histories.iter()? {
-        let h = h?;
-        let a = len_obj(&h.getattr(intern!(py, "entries"))?)?.sub(&max_steps)?;
-        let over = min_(a, int_(&h.getattr(intern!(py, "cursor"))?)?)?;
-        if over.gt(0)? {
-            dropped = iadd(&dropped, &drop_(&h, &over)?)?;
+    guard(|| {
+        let mut dropped = int_obj(py, 0);
+        let max_steps = max_(1, int_(&settings.getattr(intern!(py, "max_steps"))?)?)?;
+        for h in histories.iter()? {
+            let h = h?;
+            let a = len_obj(&h.getattr(intern!(py, "entries"))?)?.sub(&max_steps)?;
+            let over = min_(a, int_(&h.getattr(intern!(py, "cursor"))?)?)?;
+            if over.gt(0)? {
+                dropped = iadd(&dropped, &drop_(&h, &over)?)?;
+            }
         }
-    }
-    let limit = int_(&settings.getattr(intern!(py, "memory_limit_mb"))?)?.mul(1i64 << 20)?;
-    let mut total = total_bytes(histories)?;
-    if let Some(st) = stats {
-        st.set_item(intern!(py, "memory_dropped"), 0)?;
-        st.set_item(intern!(py, "total"), &total)?;
-        st.set_item(intern!(py, "stuck"), false)?;
-    }
-    if total.le(&limit)? {
-        return Ok(dropped);
-    }
-    // plan: merge histories by seq of their oldest remaining entry; count drops per history
-    let mut plan = vec![0i64; histories.len()?];
-    let heap = PyList::empty_bound(py);
-    for (i, h) in histories.iter()?.enumerate() {
-        let h = h?;
-        if !h.getattr(intern!(py, "entries"))?.is_truthy()? || !h.getattr(intern!(py, "cursor"))?.gt(0)? {
-            continue;
+        let limit = int_(&settings.getattr(intern!(py, "memory_limit_mb"))?)?.mul(1i64 << 20)?;
+        let mut total = total_bytes(histories)?;
+        if let Some(st) = stats {
+            st.set_item(intern!(py, "memory_dropped"), 0)?;
+            st.set_item(intern!(py, "total"), &total)?;
+            st.set_item(intern!(py, "stuck"), false)?;
         }
-        let seq = seq_of(&h.getattr(intern!(py, "entries"))?.get_item(0)?)?;
-        heap.append(PyTuple::new_bound(py, [seq.unbind(), i.to_object(py)]))?;
-    }
-    let hq = heapq(py)?;
-    hq.call_method1(intern!(py, "heapify"), (&heap,))?;
-    let target = int_(&limit.mul(EVICT_TO)?)?;
-    while total.gt(&target)? && heap.len() > 0 {
-        let item = hq.call_method1(intern!(py, "heappop"), (&heap,))?;
-        let i: usize = item.get_item(1)?.extract()?;
-        let entries = histories.get_item(i)?.getattr(intern!(py, "entries"))?;
-        let j = plan[i];
-        total = isub(&total, &nbytes(&entries.get_item(j)?)?)?;
-        plan[i] = j + 1;
-        let cap = min_(len_obj(&entries)?, int_(&histories.get_item(i)?.getattr(intern!(py, "cursor"))?)?)?;
-        if int_obj(py, j + 1).lt(cap)? {
-            let seq = seq_of(&entries.get_item(j + 1)?)?;
-            hq.call_method1(intern!(py, "heappush"), (&heap, PyTuple::new_bound(py, [seq.unbind(), i.to_object(py)])))?;
+        if total.le(&limit)? {
+            return Ok(dropped);
         }
-    }
-    for (i, n) in plan.iter().enumerate() {
-        dropped = iadd(&dropped, &drop_(&histories.get_item(i)?, &int_obj(py, *n))?)?;
-    }
-    if let Some(st) = stats {
-        st.set_item(intern!(py, "memory_dropped"), plan.iter().sum::<i64>())?;
-        st.set_item(intern!(py, "total"), &total)?;
-        st.set_item(intern!(py, "stuck"), total.rich_compare(&target, CompareOp::Gt)?)?; // the loop ran out of steps that may go
-    }
-    Ok(dropped)
+        // plan: merge histories by seq of their oldest remaining entry; count drops per history
+        let mut plan = vec![0i64; histories.len()?];
+        let heap = PyList::empty_bound(py);
+        for (i, h) in histories.iter()?.enumerate() {
+            let h = h?;
+            if !h.getattr(intern!(py, "entries"))?.is_truthy()? || !h.getattr(intern!(py, "cursor"))?.gt(0)? {
+                continue;
+            }
+            let seq = seq_of(&h.getattr(intern!(py, "entries"))?.get_item(0)?)?;
+            heap.append(PyTuple::new_bound(py, [seq.unbind(), i.to_object(py)]))?;
+        }
+        let hq = heapq(py)?;
+        hq.call_method1(intern!(py, "heapify"), (&heap,))?;
+        let target = int_(&limit.mul(EVICT_TO)?)?;
+        while total.gt(&target)? && heap.len() > 0 {
+            let item = hq.call_method1(intern!(py, "heappop"), (&heap,))?;
+            let i: usize = item.get_item(1)?.extract()?;
+            let entries = histories.get_item(i)?.getattr(intern!(py, "entries"))?;
+            let j = plan[i];
+            total = isub(&total, &nbytes(&entries.get_item(j)?)?)?;
+            plan[i] = j + 1;
+            let cap = min_(len_obj(&entries)?, int_(&histories.get_item(i)?.getattr(intern!(py, "cursor"))?)?)?;
+            if int_obj(py, j + 1).lt(cap)? {
+                let seq = seq_of(&entries.get_item(j + 1)?)?;
+                hq.call_method1(intern!(py, "heappush"), (&heap, PyTuple::new_bound(py, [seq.unbind(), i.to_object(py)])))?;
+            }
+        }
+        for (i, n) in plan.iter().enumerate() {
+            dropped = iadd(&dropped, &drop_(&histories.get_item(i)?, &int_obj(py, *n))?)?;
+        }
+        if let Some(st) = stats {
+            st.set_item(intern!(py, "memory_dropped"), plan.iter().sum::<i64>())?;
+            st.set_item(intern!(py, "total"), &total)?;
+            st.set_item(intern!(py, "stuck"), total.rich_compare(&target, CompareOp::Gt)?)?; // the loop ran out of steps that may go
+        }
+        Ok(dropped)
+    })
 }
 
 /// store._sig: changes when a history's steps or cursor change (not when its steps are packed).
 #[pyfunction]
 fn caps_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
-    let py = h.py();
-    let e = h.getattr(intern!(py, "entries"))?;
-    let (ih, ie, n) = (id_(h), id_(&e), e.len()?.to_object(py));
-    let cur = int_(&h.getattr(intern!(py, "cursor"))?)?.unbind();
-    let first = if e.is_truthy()? { id_(&e.get_item(0)?) } else { 0.to_object(py) };
-    let last = if e.is_truthy()? { id_(&e.get_item(-1)?) } else { 0.to_object(py) };
-    Ok(PyTuple::new_bound(py, [ih, ie, n, cur, first, last]))
+    guard(|| {
+        let py = h.py();
+        let e = h.getattr(intern!(py, "entries"))?;
+        let (ih, ie, n) = (id_(h), id_(&e), e.len()?.to_object(py));
+        let cur = int_(&h.getattr(intern!(py, "cursor"))?)?.unbind();
+        let first = if e.is_truthy()? { id_(&e.get_item(0)?) } else { 0.to_object(py) };
+        let last = if e.is_truthy()? { id_(&e.get_item(-1)?) } else { 0.to_object(py) };
+        Ok(PyTuple::new_bound(py, [ih, ie, n, cur, first, last]))
+    })
 }
 
 /// store._packer_key: changes whenever the packer has changed the size of a step.
 #[pyfunction]
 #[pyo3(signature = (packer))]
 fn packer_key(py: Python<'_>, packer: Option<&Bound<'_, PyAny>>) -> PyResult<PyObject> {
-    Ok(match packer {
-        None => py.None(),
-        Some(p) => PyTuple::new_bound(py, [p.getattr(intern!(py, "packed"))?, p.getattr(intern!(py, "recompressed"))?,
-                                           p.getattr(intern!(py, "errors"))?]).into_any().unbind(),
+    guard(|| {
+        Ok(match packer {
+            None => py.None(),
+            Some(p) => PyTuple::new_bound(py, [p.getattr(intern!(py, "packed"))?, p.getattr(intern!(py, "recompressed"))?,
+                                               p.getattr(intern!(py, "errors"))?]).into_any().unbind(),
+        })
     })
 }
 
@@ -303,53 +316,57 @@ impl CapsMemo {
 
     fn remember(slf: &Bound<'_, Self>, histories: &Bound<'_, PyAny>, total: &Bound<'_, PyAny>, pkey: PyObject,
                 skey: PyObject) -> PyResult<()> {
-        let py = slf.py();
-        let sigs = PyDict::new_bound(py);
-        for h in histories.iter()? {
-            let h = h?;
-            let k = h.getattr(intern!(py, "uid"))?;
-            sigs.set_item(k, caps_sig(&h)?)?;
-        }
-        let bytes = PyDict::new_bound(py);
-        for h in histories.iter()? {
-            let h = h?;
-            let k = h.getattr(intern!(py, "uid"))?;
-            bytes.set_item(k, sum_nbytes(&h.getattr(intern!(py, "entries"))?)?)?;
-        }
-        let st = PyDict::new_bound(py);
-        st.set_item(intern!(py, "sigs"), sigs)?;
-        st.set_item(intern!(py, "bytes"), bytes)?;
-        st.set_item(intern!(py, "total"), int_(total)?)?;
-        st.set_item(intern!(py, "packer"), pkey)?;
-        st.set_item(intern!(py, "settings"), skey)?;
-        slf.borrow_mut().state = st.into_any().unbind();
-        Ok(())
+        guard(|| {
+            let py = slf.py();
+            let sigs = PyDict::new_bound(py);
+            for h in histories.iter()? {
+                let h = h?;
+                let k = h.getattr(intern!(py, "uid"))?;
+                sigs.set_item(k, caps_sig(&h)?)?;
+            }
+            let bytes = PyDict::new_bound(py);
+            for h in histories.iter()? {
+                let h = h?;
+                let k = h.getattr(intern!(py, "uid"))?;
+                bytes.set_item(k, sum_nbytes(&h.getattr(intern!(py, "entries"))?)?)?;
+            }
+            let st = PyDict::new_bound(py);
+            st.set_item(intern!(py, "sigs"), sigs)?;
+            st.set_item(intern!(py, "bytes"), bytes)?;
+            st.set_item(intern!(py, "total"), int_(total)?)?;
+            st.set_item(intern!(py, "packer"), pkey)?;
+            st.set_item(intern!(py, "settings"), skey)?;
+            slf.borrow_mut().state = st.into_any().unbind();
+            Ok(())
+        })
     }
 
     #[pyo3(signature = (histories, changed, pkey, skey))]
     fn usable(slf: &Bound<'_, Self>, histories: &Bound<'_, PyAny>, changed: Option<&Bound<'_, PyAny>>,
               pkey: &Bound<'_, PyAny>, skey: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let py = slf.py();
-        let st = slf.borrow().state.clone_ref(py).into_bound(py); // no borrow held while Python runs
-        let Some(changed) = changed else { return Ok(false) };
-        if st.is_none() || st.get_item(intern!(py, "packer"))?.ne(pkey)?
-            || st.get_item(intern!(py, "settings"))?.ne(skey)? {
-            return Ok(false);
-        }
-        let sigs = st.get_item(intern!(py, "sigs"))?;
-        if sigs.len()? != histories.len()? || !sigs.contains(changed.getattr(intern!(py, "uid"))?)? {
-            return Ok(false);
-        }
-        for h in histories.iter()? {
-            let h = h?;
-            if !h.is(changed) {
-                let had = sigs.call_method1(intern!(py, "get"), (h.getattr(intern!(py, "uid"))?,))?;
-                if had.ne(caps_sig(&h)?)? {
-                    return Ok(false);
+        guard(|| {
+            let py = slf.py();
+            let st = slf.borrow().state.clone_ref(py).into_bound(py); // no borrow held while Python runs
+            let Some(changed) = changed else { return Ok(false) };
+            if st.is_none() || st.get_item(intern!(py, "packer"))?.ne(pkey)?
+                || st.get_item(intern!(py, "settings"))?.ne(skey)? {
+                return Ok(false);
+            }
+            let sigs = st.get_item(intern!(py, "sigs"))?;
+            if sigs.len()? != histories.len()? || !sigs.contains(changed.getattr(intern!(py, "uid"))?)? {
+                return Ok(false);
+            }
+            for h in histories.iter()? {
+                let h = h?;
+                if !h.is(changed) {
+                    let had = sigs.call_method1(intern!(py, "get"), (h.getattr(intern!(py, "uid"))?,))?;
+                    if had.ne(caps_sig(&h)?)? {
+                        return Ok(false);
+                    }
                 }
             }
-        }
-        Ok(true)
+            Ok(true)
+        })
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -370,46 +387,48 @@ fn enforce<'py>(py: Python<'py>, histories: &Bound<'py, PyAny>, settings: &Bound
                 packer: Option<&Bound<'py, PyAny>>, stats: Option<&Bound<'py, PyAny>>,
                 memo: Option<&Bound<'py, PyAny>>, changed: Option<&Bound<'py, PyAny>>,
                 on_caps: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyList>> {
-    let stats = match stats {
-        Some(s) => s.clone(),
-        None => PyDict::new_bound(py).into_any(),
-    };
-    let pkey = packer_key(py, packer)?;
-    let skey = settings_key(settings)?;
-    if let Some(m) = memo {
-        let ch = changed.map_or_else(|| py.None(), |c| c.clone().unbind());
-        if m.call_method1(intern!(py, "usable"), (histories, ch, &pkey, &skey))?.is_truthy()? {
-            return enforce_one(changed.unwrap_or(&py.None().into_bound(py)), settings, packer, &stats, m, on_caps);
+    guard(|| {
+        let stats = match stats {
+            Some(s) => s.clone(),
+            None => PyDict::new_bound(py).into_any(),
+        };
+        let pkey = packer_key(py, packer)?;
+        let skey = settings_key(settings)?;
+        if let Some(m) = memo {
+            let ch = changed.map_or_else(|| py.None(), |c| c.clone().unbind());
+            if m.call_method1(intern!(py, "usable"), (histories, ch, &pkey, &skey))?.is_truthy()? {
+                return enforce_one(changed.unwrap_or(&py.None().into_bound(py)), settings, packer, &stats, m, on_caps);
+            }
+            m.call_method0(intern!(py, "clear"))?;
         }
-        m.call_method0(intern!(py, "clear"))?;
-    }
-    let mut before = Vec::new();
-    for h in histories.iter()? {
-        before.push(h?.getattr(intern!(py, "entries"))?.len()?);
-    }
-    enforce_caps(py, histories, settings, Some(&stats))?;
-    let drops = PyList::empty_bound(py);
-    for (h, n) in histories.iter()?.zip(before.iter()) {
-        let h = h?;
-        if *n != h.getattr(intern!(py, "entries"))?.len()? {
-            let d = *n as i64 - h.getattr(intern!(py, "entries"))?.len()? as i64;
-            drops.append(PyTuple::new_bound(py, [h.unbind(), d.to_object(py)]))?;
+        let mut before = Vec::new();
+        for h in histories.iter()? {
+            before.push(h?.getattr(intern!(py, "entries"))?.len()?);
         }
-    }
-    if let Some(cb) = on_caps {
-        cb.call1((&drops, &stats))?;
-    }
-    let saved = enforce_tiers(py, histories, settings, packer)?;
-    let t = stats.get_item(intern!(py, "total"))?.sub(saved)?;
-    stats.set_item(intern!(py, "total"), t)?;
-    if let Some(m) = memo {
-        if stats.get_item(intern!(py, "stuck"))?.is_truthy()? {
-            m.call_method1(intern!(py, "remember"), (histories, stats.get_item(intern!(py, "total"))?, &pkey, &skey))?;
-            let t = m.getattr(intern!(py, "state"))?.get_item(intern!(py, "total"))?;
-            stats.set_item(intern!(py, "total"), t)?;
+        enforce_caps(py, histories, settings, Some(&stats))?;
+        let drops = PyList::empty_bound(py);
+        for (h, n) in histories.iter()?.zip(before.iter()) {
+            let h = h?;
+            if *n != h.getattr(intern!(py, "entries"))?.len()? {
+                let d = *n as i64 - h.getattr(intern!(py, "entries"))?.len()? as i64;
+                drops.append(PyTuple::new_bound(py, [h.unbind(), d.to_object(py)]))?;
+            }
         }
-    }
-    Ok(drops)
+        if let Some(cb) = on_caps {
+            cb.call1((&drops, &stats))?;
+        }
+        let saved = enforce_tiers(py, histories, settings, packer)?;
+        let t = stats.get_item(intern!(py, "total"))?.sub(saved)?;
+        stats.set_item(intern!(py, "total"), t)?;
+        if let Some(m) = memo {
+            if stats.get_item(intern!(py, "stuck"))?.is_truthy()? {
+                m.call_method1(intern!(py, "remember"), (histories, stats.get_item(intern!(py, "total"))?, &pkey, &skey))?;
+                let t = m.getattr(intern!(py, "state"))?.get_item(intern!(py, "total"))?;
+                stats.set_item(intern!(py, "total"), t)?;
+            }
+        }
+        Ok(drops)
+    })
 }
 
 /// store._enforce_one: enforce for the case CapsMemo describes, the other histories have nothing that may go.

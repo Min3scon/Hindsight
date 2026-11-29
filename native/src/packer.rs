@@ -10,7 +10,7 @@ use std::collections::{HashSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,7 @@ use pyo3::types::{PyBytes, PyList};
 
 use crate::step::{self, recompress_core, Enc, StepErr};
 use crate::store::store_can_gain;
-use crate::Buf;
+use crate::{guard, Buf};
 
 // ------------------------------------------------------------------------------------------- test hooks and clock
 static FAKE: AtomicU64 = AtomicU64::new(u64::MAX); // the test's clock (f64 bits); MAX: the real one
@@ -252,8 +252,14 @@ pub struct Packer {
 }
 
 impl Packer {
-    fn main(&self) -> MutexGuard<'_, Main> {
-        self.m.lock().unwrap_or_else(|e| e.into_inner())
+    /// Python run while this is held (a setattr, a GC pass it starts) may call the packer back: that call gets an
+    /// error instead of locking it a second time on this thread, which would hang.
+    fn main(&self) -> PyResult<MutexGuard<'_, Main>> {
+        match self.m.try_lock() {
+            Ok(g) => Ok(g),
+            Err(TryLockError::Poisoned(e)) => Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) => Err(PyRuntimeError::new_err("hindsight_native: the packer was called back while busy")),
+        }
     }
 
     /// The next offer that may gain, oldest first, as the Python worker picked it: the entry, its `_bc` and its blob.
@@ -306,8 +312,8 @@ impl Packer {
 
     /// Take the thread's results in (main thread), then hand over the next step to recompress if it is ready for one.
     fn take_in(&self, py: Python<'_>) {
+        let Ok(mut m) = self.main() else { return }; // called back from the Python below: the outer call takes in
         let done = std::mem::take(&mut self.sh.lock().done);
-        let mut m = self.main();
         for d in done {
             match d {
                 Done::Packed(r, enc) => {
@@ -417,21 +423,23 @@ impl Packer {
 
     /// Offer packed entries (for example after loading a file) for idle-time recompression.
     fn queue_recompress(&self, py: Python<'_>, entries: &Bound<'_, PyAny>) -> PyResult<()> {
-        if !self.recompress {
-            return Ok(());
-        }
-        {
-            let mut m = self.main();
-            for e in entries.iter()? {
-                let e = e?;
-                let b = e.getattr(intern!(py, "_bc"))?.get_item(0)?; // a Slice is read by index, not copied (#125)
-                if !b.is_none() && store_can_gain(py, &b)? {
-                    m.strong.push_back(self.wref.call1(py, (&e,))?);
+        guard(|| {
+            if !self.recompress {
+                return Ok(());
+            }
+            {
+                let mut m = self.main()?;
+                for e in entries.iter()? {
+                    let e = e?;
+                    let b = e.getattr(intern!(py, "_bc"))?.get_item(0)?; // a Slice is read by index, not copied (#125)
+                    if !b.is_none() && store_can_gain(py, &b)? {
+                        m.strong.push_back(self.wref.call1(py, (&e,))?);
+                    }
                 }
             }
-        }
-        self.take_in(py);
-        Ok(())
+            self.take_in(py);
+            Ok(())
+        })
     }
 
     /// The user is working (a step was recorded, a jump made): recompression waits until USER_IDLE_S has passed
@@ -441,129 +449,152 @@ impl Packer {
     }
 
     fn submit(&self, py: Python<'_>, entry: &Bound<'_, PyAny>, codec: &str) -> PyResult<()> {
-        self.take_in(py);
-        let step = entry.getattr(intern!(py, "step"))?;
-        if step.is_none() {
-            return Ok(());
-        }
-        {
-            let g = self.sh.lock();
-            if g.stopped || !g.alive {
-                drop(g);
-                entry.call_method1(intern!(py, "pack"), (codec,))?;
+        guard(|| {
+            self.take_in(py);
+            let step = entry.getattr(intern!(py, "step"))?;
+            if step.is_none() {
                 return Ok(());
             }
-        }
-        if !self.main().inflight.insert(entry.as_ptr() as usize) {
-            return Ok(());
-        }
-        // the JSON now, on the main thread: the thread gets no Python values (owner point 1)
-        let parts = self.step_parts.call1(py, (&step,)).and_then(|p| step::take_parts(p.bind(py), codec, false));
-        let (work, err) = match parts {
-            Ok(enc) => (Work::Pack(Pin::new(enc)), None),
-            Err(e) => (Work::Failed, Some(e)), // as the worker did: counted, the entry stays raw
-        };
-        self.main().packs.push_back((entry.clone().unbind(), step.unbind(), err));
-        let mut g = self.sh.lock();
-        g.last_submit = now();
-        g.work.push_back(work);
-        g.pending += 1;
-        self.sh.poke(g);
-        Ok(())
+            {
+                let g = self.sh.lock();
+                if g.stopped || !g.alive {
+                    drop(g);
+                    entry.call_method1(intern!(py, "pack"), (codec,))?;
+                    return Ok(());
+                }
+            }
+            if !self.main()?.inflight.insert(entry.as_ptr() as usize) {
+                return Ok(());
+            }
+            // the JSON now, on the main thread: the thread gets no Python values (owner point 1)
+            let parts = self.step_parts.call1(py, (&step,)).and_then(|p| step::take_parts(p.bind(py), codec, false));
+            let (work, err) = match parts {
+                Ok(enc) => (Work::Pack(Pin::new(enc)), None),
+                Err(e) => (Work::Failed, Some(e)), // as the worker did: counted, the entry stays raw
+            };
+            self.main()?.packs.push_back((entry.clone().unbind(), step.unbind(), err));
+            let mut g = self.sh.lock();
+            g.last_submit = now();
+            g.work.push_back(work);
+            g.pending += 1;
+            self.sh.poke(g);
+            Ok(())
+        })
     }
 
-    fn pending(&self, py: Python<'_>) -> usize {
-        let n = self.sh.lock().pending;
-        self.take_in(py);
-        n
+    fn pending(&self, py: Python<'_>) -> PyResult<usize> {
+        guard(|| {
+            let n = self.sh.lock().pending;
+            self.take_in(py);
+            Ok(n)
+        })
     }
 
     /// Wait (the GIL released) until every step handed over is packed, then take them in.
     #[pyo3(signature = (timeout=None))]
-    fn drain(&self, py: Python<'_>, timeout: Option<f64>) {
-        {
-            let mut g = self.sh.lock();
-            g.hurry += 1;
-            self.sh.poke(g);
-        }
-        let sh = &*self.sh;
-        py.allow_threads(|| {
-            let g = sh.lock();
-            let mut g = match timeout {
-                None => sh.cv.wait_while(g, |s| s.pending > 0).unwrap_or_else(|e| e.into_inner()),
-                Some(t) => sh.cv.wait_timeout_while(g, secs(t), |s| s.pending > 0).unwrap_or_else(|e| e.into_inner()).0,
-            };
-            g.hurry -= 1;
-        });
-        self.take_in(py);
+    fn drain(&self, py: Python<'_>, timeout: Option<f64>) -> PyResult<()> {
+        guard(|| {
+            {
+                let mut g = self.sh.lock();
+                g.hurry += 1;
+                self.sh.poke(g);
+            }
+            let sh = &*self.sh;
+            py.allow_threads(|| {
+                let g = sh.lock();
+                let mut g = match timeout {
+                    None => sh.cv.wait_while(g, |s| s.pending > 0).unwrap_or_else(|e| e.into_inner()),
+                    Some(t) => sh.cv.wait_timeout_while(g, secs(t), |s| s.pending > 0).unwrap_or_else(|e| e.into_inner()).0,
+                };
+                g.hurry -= 1;
+            });
+            self.take_in(py);
+            Ok(())
+        })
     }
 
     /// Stop the thread once the steps handed over are packed (at most 10 s, the GIL released); later steps are
     /// packed right away on the main thread.
-    fn stop(&self, py: Python<'_>) {
-        {
-            let mut g = self.sh.lock();
-            if g.stopped {
-                return;
+    fn stop(&self, py: Python<'_>) -> PyResult<()> {
+        guard(|| {
+            {
+                let mut g = self.sh.lock();
+                if g.stopped {
+                    return Ok(());
+                }
+                g.stopped = true;
+                self.sh.poke(g);
             }
-            g.stopped = true;
-            self.sh.poke(g);
-        }
-        let sh = &*self.sh;
-        let gone = py.allow_threads(|| {
-            let g = sh.lock();
-            !sh.cv.wait_timeout_while(g, Duration::from_secs(10), |s| s.alive).unwrap_or_else(|e| e.into_inner()).0.alive
-        });
-        if gone {
-            if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let _ = py.allow_threads(|| t.join());
+            let sh = &*self.sh;
+            let gone = py.allow_threads(|| {
+                let g = sh.lock();
+                !sh.cv.wait_timeout_while(g, Duration::from_secs(10), |s| s.alive).unwrap_or_else(|e| e.into_inner()).0.alive
+            });
+            if gone {
+                if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let _ = py.allow_threads(|| t.join());
+                }
             }
-        }
-        self.take_in(py);
+            self.take_in(py);
+            Ok(())
+        })
     }
 
     /// Take the thread's results in now (Blender's tick calls this, so a packed step replaces its raw one soon).
     #[pyo3(name = "take_in")]
-    fn take_in_py(&self, py: Python<'_>) {
-        self.take_in(py);
+    fn take_in_py(&self, py: Python<'_>) -> PyResult<()> {
+        guard(|| {
+            self.take_in(py);
+            Ok(())
+        })
     }
 
     #[getter]
-    fn packed(&self, py: Python<'_>) -> u64 {
-        self.take_in(py);
-        self.main().packed
+    fn packed(&self, py: Python<'_>) -> PyResult<u64> {
+        guard(|| {
+            self.take_in(py);
+            Ok(self.main()?.packed)
+        })
     }
 
     #[getter]
-    fn recompressed(&self, py: Python<'_>) -> u64 {
-        self.take_in(py);
-        self.main().recompressed
+    fn recompressed(&self, py: Python<'_>) -> PyResult<u64> {
+        guard(|| {
+            self.take_in(py);
+            Ok(self.main()?.recompressed)
+        })
     }
 
     #[getter]
-    fn errors(&self, py: Python<'_>) -> u64 {
-        self.take_in(py);
-        self.main().errors
+    fn errors(&self, py: Python<'_>) -> PyResult<u64> {
+        guard(|| {
+            self.take_in(py);
+            Ok(self.main()?.errors)
+        })
     }
 
     #[getter]
-    fn last_error(&self, py: Python<'_>) -> Option<String> {
-        self.take_in(py);
-        self.main().last_error.clone()
+    fn last_error(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        guard(|| {
+            self.take_in(py);
+            Ok(self.main()?.last_error.clone())
+        })
     }
 
     /// Weak refs to the entries still to recompress (the one handed over and not started first).
     #[getter]
-    fn _strong<'py>(&self, py: Python<'py>) -> Bound<'py, PyList> {
-        self.take_in(py);
-        let started = self.sh.lock().staged.is_none();
-        let m = self.main();
-        let mut out = Vec::new();
-        if let (false, Some((e, _))) = (started, &m.staged) {
-            out.push(self.wref.call1(py, (e,)).unwrap_or_else(|_| py.None()));
-        }
-        out.extend(m.strong.iter().map(|w| w.clone_ref(py)));
-        PyList::new_bound(py, out)
+    fn _strong<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        guard(|| {
+            self.take_in(py);
+            let started = self.sh.lock().staged.is_none();
+            let m = self.main()?;
+            let mut out = Vec::new();
+            if let (false, Some((e, _))) = (started, &m.staged) {
+                out.push(self.wref.call1(py, (e,)).unwrap_or_else(|_| py.None()));
+            }
+            out.extend(m.strong.iter().map(|w| w.clone_ref(py)));
+            Ok(PyList::new_bound(py, out))
+        })
     }
 
     #[getter]
@@ -586,20 +617,23 @@ impl Packer {
     }
 
     /// One turn of idle recompression on the calling thread (tests): the next offer that may gain, recompressed.
-    fn _recompress_one(&self, py: Python<'_>) {
-        self.take_in(py);
-        let mut m = self.main();
-        if self.sh.lock().stopped {
-            return;
-        }
-        let Some((e, bc, blob)) = self.next_offer(py, &mut m) else { return };
-        let Ok(buf) = Buf::new(&blob, false) else { return };
-        self.sh.lock().tried += 1;
-        let b = buf.bytes();
-        let r = py.allow_threads(|| catch_unwind(AssertUnwindSafe(|| recompress_core(b))));
-        let r = r.map_err(|_| None).and_then(|r| r.map_err(Some));
-        drop(buf);
-        self.take_strong(py, &mut m, &e, &bc, r);
+    fn _recompress_one(&self, py: Python<'_>) -> PyResult<()> {
+        guard(|| {
+            self.take_in(py);
+            let mut m = self.main()?;
+            if self.sh.lock().stopped {
+                return Ok(());
+            }
+            let Some((e, bc, blob)) = self.next_offer(py, &mut m) else { return Ok(()) };
+            let Ok(buf) = Buf::new(&blob, false) else { return Ok(()) };
+            self.sh.lock().tried += 1;
+            let b = buf.bytes();
+            let r = py.allow_threads(|| catch_unwind(AssertUnwindSafe(|| recompress_core(b))));
+            let r = r.map_err(|_| None).and_then(|r| r.map_err(Some));
+            drop(buf);
+            self.take_strong(py, &mut m, &e, &bc, r);
+            Ok(())
+        })
     }
 }
 

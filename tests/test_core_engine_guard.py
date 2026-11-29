@@ -1,0 +1,118 @@
+"""PR #144 review, problems 4 and 5: the engine never hangs when Python it runs calls back into it, and a panic in it
+is an ordinary engine failure.
+
+- 4: the packer runs Python while it takes results in (an entry's `__setattr__`, a GC finalizer, a weakref callback).
+  If that Python calls the packer again, the call must return (taking in waits for the outer call; reading a counter
+  raises RuntimeError), never lock the packer's state a second time on the same thread, which hangs Blender.
+- 5: a panic in the engine's Rust (`types.rs`, `history.rs`, `store.rs`, `packer.rs`) must reach Python as
+  `RuntimeError("hindsight_native: internal error")`, like the other modules (dev/RUST_DESIGN.md, GIL rule 4), so the
+  feature guard (`hindsight/bl/guard.py`, `except Exception`) catches it. pyo3's own PanicException is a
+  BaseException and goes past it.
+Run: <bpy python> tests/test_core_engine_guard.py"""
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import tests.runner as R  # noqa: E402
+from hindsight.bl import guard  # noqa: E402
+from hindsight.core import step as S, store  # noqa: E402
+from hindsight.core.types import Entry  # noqa: E402
+
+
+def _reentry_child():
+    """Runs in its own process (a hang would freeze the test run): a packed step taken in through an entry whose
+    `__setattr__` calls the packer back."""
+    from tests import corpus as C
+    for k, v in {"QUIET_S": 0.05, "IDLE_S": 0.02, "USER_IDLE_S": 60.0, "DUTY": 1.0}.items():
+        setattr(store, k, v)
+    p = store.Packer()
+    seen = []
+
+    class CallsBack(Entry):
+        def __setattr__(self, k, v):
+            seen.append(["take_in", p.take_in()])
+            seen.append(["pending", p.pending()])
+            try:
+                seen.append(["packed", p.packed])
+            except RuntimeError:
+                seen.append(["packed", "RuntimeError"])
+            super().__setattr__(k, v)
+
+    blob = next(bytes(b) for b in C.steps() if len(b) < 200_000)
+    e = CallsBack(S.step_from_bytes(blob))
+    p.submit(e, "zlib")
+    p.drain(timeout=20.0)
+    out = {"packed_entry": e.is_packed(), "packed": p.packed, "errors": p.errors, "seen": seen}
+    p.stop()
+    print("RESULT " + json.dumps(out), flush=True)
+
+
+def test_a_callback_into_the_packer_never_hangs():
+    try:
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--reentry"], capture_output=True, text=True,
+                           timeout=120)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("the packer hung when Python it ran called it back")
+    line = next((ln for ln in r.stdout.splitlines() if ln.startswith("RESULT ")), None)
+    assert line, (r.returncode, r.stdout[-2000:], r.stderr[-2000:])
+    out = json.loads(line[7:])
+    assert out["packed_entry"] and out["packed"] == 1 and out["errors"] == 0, out
+    # the entry's blob and step were set: each time taking in waited for the outer call, a counter raised
+    assert out["seen"] == [["take_in", None], ["pending", 0], ["packed", "RuntimeError"]] * 2, out["seen"]
+
+
+class _E:
+    meta = {"seq": 1}
+
+    def nbytes(self):
+        return 1000
+
+
+class _H:
+    def __init__(self):
+        self.entries, self.cursor = [_E(), _E()], 2
+
+    def drop_oldest(self, n):
+        del self.entries[:n]
+        self.cursor -= n
+        return n
+
+
+class _Lying(list):
+    """Iterates over more histories than its len() says: enforce_caps' plan, sized by len(), is indexed past its end
+    (a panic in store.rs)."""
+
+    def __len__(self):
+        return 0
+
+
+def test_a_panic_in_the_engine_ends_up_in_the_feature_guard():
+    guard.reset()
+
+    @guard.guarded("saving")
+    def save():
+        store.enforce_caps(_Lying([_H()]), type("Settings", (), {"max_steps": 100, "memory_limit_mb": 0})())
+        return "done"
+
+    try:
+        r = save()
+    except BaseException as e:      # noqa: B036 - the bug: pyo3's PanicException is not an Exception
+        raise AssertionError(f"{type(e).__name__} went past the feature guard: {e}")
+    try:
+        assert r is None and [n for n, *_ in guard.failed()] == ["saving"], (r, guard.failed())
+        assert guard.failed()[0][2] == "RuntimeError: hindsight_native: internal error", guard.failed()
+    finally:
+        guard.reset()
+
+
+if __name__ == "__main__":
+    if "--reentry" in sys.argv:
+        _reentry_child()
+        sys.exit(0)
+    for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard):
+        R.run(t)
+    R.finish()
