@@ -7,6 +7,7 @@ ENCODED_ON_THREADS) and leave the same step parts and steps behind; a save hande
 missing or damaged loses the same steps; every format 5 file of the corpus, its damaged copies and wrong types,
 hypothesis-damaged saves and hostile index parts open to the same registry (every step's bytes, CRC, meta, which
 metas share their strings, the step parts held, the load report) or the same exception (class and message).
+The corpus's histories inside .blend files need bpy to be read out: tests/test_core_corpus_engine.py has them.
 Run: <bpy python> tests/test_core_format5_engine.py"""
 import ast
 import json
@@ -287,12 +288,17 @@ def opened(parts):
     return r
 
 
+def open_corpus(parts):
+    """A format 5 history of the corpus and each damaged copy: the same registry or error."""
+    assert not isinstance(opened(parts), BaseException)
+    for name, bad in C.damaged_parts(parts):
+        opened(bad)
+
+
 def test_corpus_format5():
-    files = [C.payload(p, k) for p, k, _f in C.FILES if k == "parts"] + [C.make("big_format5")]
-    for parts in files:
-        assert not isinstance(opened(parts), BaseException)
-        for name, bad in C.damaged_parts(parts):
-            opened(bad)
+    """The big format 5 history corpus.py makes, its damaged copies and wrong types. The corpus's format 5 files are
+    .blend files, which need bpy to be read: test_core_corpus_engine opens those."""
+    open_corpus(C.make("big_format5"))
     for name, bad in C.wrong_types("parts"):
         opened(bad)
 

@@ -143,8 +143,13 @@ def test_a_panic_in_globaltl_ends_up_in_the_feature_guard():
 def test_a_panic_in_datarec_ends_up_in_the_feature_guard():
     """datarec.rs (#139): _moves_only checks that every change is a pair, then runs Python (`k[0] == "object"`) before
     it reads the slots pair. A key whose `==` turns that pair into () leaves the engine's two sets unbuilt (indexed
-    past their end, a panic)."""
-    from hindsight.bl import datarec
+    past their end, a panic). The engine is given what hindsight/bl/datarec.py gives it (`_moves_only` is
+    `partial(ENGINE.datarec_moves_only, <that module>)`), a stand-in with the globals it reads, since that module
+    imports bpy and this test runs without Blender (the Native engine workflow)."""
+    import types
+    from hindsight.core.native import ENGINE
+    datarec = types.SimpleNamespace(adapters=types.SimpleNamespace(assignment_path=lambda path: False),
+                                    MISSING=MISSING, _MAT_PATHS=())
     changes = {}
 
     class Path(str):
@@ -156,7 +161,7 @@ def test_a_panic_in_datarec_ends_up_in_the_feature_guard():
 
     changes[(Path("mesh"), ".x")] = (MISSING, 1)
     changes[("object", "slots")] = (MISSING, MISSING)
-    _ends_up_in_the_feature_guard("datarec", lambda: datarec._moves_only(changes))
+    _ends_up_in_the_feature_guard("datarec", lambda: ENGINE.datarec_moves_only(datarec, changes))
 
 
 def test_a_panic_in_registry_ends_up_in_the_feature_guard():

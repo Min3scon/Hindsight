@@ -6,9 +6,11 @@ hypothesis-drawn files with hostile headers, steps and lengths give the same reg
 meta, which metas share their strings, cursors, settings, the load report) or the same exception (class and message),
 from bytes and from a history file; random sequences of Registry calls leave the same state. The format 4 writer
 left hindsight/ for tests/reference/format4_writer.py and writes the bytes it wrote before the move.
+The corpus's histories inside .blend files need bpy to be read out: tests/test_core_corpus_engine.py has them.
 Run: <bpy python> tests/test_core_registry_engine.py"""
 import ast
 import copy
+import errno
 import hashlib
 import json
 import os
@@ -105,10 +107,10 @@ def test_facades_name_the_engine():
 
 
 # ------------------------------------------------------------------------------ the corpus and hostile input
-def test_corpus_formats_1_to_4():
-    """Every format 1 to 4 file of the corpus, each damaged copy and each wrong type: the same registry or error."""
+def read_corpus(files):
+    """Each (path, kind) of the corpus and each damaged copy: the same registry or error. The number of copies."""
     n = 0
-    for path, kind in OLD:
+    for path, kind in files:
         data = C.payload(path, kind)
         reg = same_read(data)
         assert reg.histories and reg.load_report["format"] == C.header_format(data), path
@@ -116,6 +118,14 @@ def test_corpus_formats_1_to_4():
             (same_read if i % 5 == 0 else lambda b: equiv.check(ref.registry_from_bytes, persist.registry_from_bytes,
                                                                b, key=full))(bad)
             n += 1
+    return n
+
+
+def test_corpus_formats_1_to_4():
+    """Every format 1 to 4 history file of the corpus, each damaged copy and each wrong type: the same registry or
+    error. The ones in a .blend's history Text need bpy to be read: test_core_corpus_engine reads those."""
+    files = [(p, k) for p, k in OLD if k == "registry"]
+    n = read_corpus(files)
     data = C.payload("beta2/folder/scene_hindsight/history.hsr", "registry")
     a = np.frombuffer(data, np.uint8)
     odd = data[:len(data) // 4 * 4]
@@ -127,7 +137,7 @@ def test_corpus_formats_1_to_4():
     for _name, x in hostile:
         equiv.check(ref.registry_from_bytes, persist.registry_from_bytes, x, key=full)
         n += 1
-    print(f"  test_corpus_formats_1_to_4 ({len(OLD)} files, {n} damaged or hostile inputs)")
+    print(f"  test_corpus_formats_1_to_4 ({len(files)} files, {n} damaged or hostile inputs)")
 
 
 JS = st.recursive(st.none() | st.booleans() | st.integers(-2 ** 70, 2 ** 70) | st.floats() | st.text(max_size=5),
@@ -469,7 +479,13 @@ def test_history_folder():
                 d = tempfile.mkdtemp(prefix="hs134_")
                 try:
                     p = os.path.join(d, name)
-                    open(p, "wb").write(b"x")
+                    try:
+                        open(p, "wb").write(b"x")
+                    except OSError as e:        # macOS holds only UTF-8 names, so no .blend there has this one
+                        if e.errno != errno.EILSEQ:
+                            raise
+                        outs.append(("refused", m.set_aside(p)))
+                        continue
                     for k in range(taken):
                         open(p + ".unreadable-20261128-120000" + ("" if k == 0 else f"-{k + 1}"), "wb").close()
                     r = m.set_aside(p)
