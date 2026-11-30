@@ -322,7 +322,7 @@ def test_hostile_blocks():
             for p in data[:4]:
                 check_all(_put(raw, p + so, s, 4), blocks, info)
         lp = blocks[2][0] + (16 if hs == 32 else 4)
-        check_all(_put(raw, lp, 1 << 40, 8 if hs == 32 else 4), blocks, info)
+        check_all(_put(raw, lp, (1 << 40) if hs == 32 else 0x7FFFFFFF, 8 if hs == 32 else 4), blocks, info)
         other = raw[:7] + (b"-v" if hs == 32 else b"17") + raw[9:]
         check_all(other, blocks, info)
         break

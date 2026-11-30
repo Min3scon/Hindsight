@@ -92,9 +92,10 @@ def test_nothing_in_hindsight_imports_the_reference():
     assert stepmod._N is native.ENGINE and codec._N is native.ENGINE
 
 
-# hindsight/core modules that are facades of the engine, their Python in tests/reference (dev/RUST_PLAN.md)
+# modules that are facades of the engine (under hindsight/core, or under hindsight/ when dotted), their Python in
+# tests/reference (dev/RUST_PLAN.md)
 FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
-           "step", "store", "topopack", "types")
+           "step", "store", "topopack", "types", "bl.adapters.snapdigest")
 # a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
 NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
 
@@ -103,7 +104,7 @@ def test_no_reference_imports_a_facade():
     """Rule 1 (dev/RUST_PLAN.md): a reference imports the reference copy of a moved module, never its facade, so no
     test checks the engine against itself (#144's review). Not counted: pure(), whose job is to patch delta's facade,
     and make_step_corpus.py, which writes the corpus with both sides."""
-    facades = {"hindsight.core." + f for f in FACADES}
+    facades = {("hindsight." if "." in f else "hindsight.core.") + f for f in FACADES}
     bad = []
     folder = os.path.join(ROOT, "tests", "reference")
     for f in sorted(os.listdir(folder)):
