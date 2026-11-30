@@ -5,7 +5,7 @@ is an ordinary engine failure.
   If that Python calls the packer again, the call must return (taking in waits for the outer call; reading a counter
   raises RuntimeError), never lock the packer's state a second time on the same thread, which hangs Blender.
 - 5: a panic in the engine's Rust (`types.rs`, `history.rs`, `store.rs`, `packer.rs`, and since the merge of #137 and
-  #139 `globaltl.rs` and `datarec.rs`) must reach Python as
+  #139 `globaltl.rs` and `datarec.rs`, since #168 `snapdigest.rs`) must reach Python as
   `RuntimeError("hindsight_native: internal error")`, like the other modules (dev/RUST_DESIGN.md, GIL rule 4), so the
   feature guard (`hindsight/bl/guard.py`, `except Exception`) catches it. pyo3's own PanicException is a
   BaseException and goes past it.
@@ -211,6 +211,24 @@ def test_a_panic_in_movie_ends_up_in_the_feature_guard():
         numpy.asarray = real
 
 
+def test_a_panic_in_snapdigest_ends_up_in_the_feature_guard():
+    """snapdigest.rs (#168): _digest numbers the blocks in the order numpy.argsort, looked up at each call, gives their
+    addresses. An argsort that hands back an index past the blocks makes the engine index past their end (a panic)."""
+    import numpy
+    from hindsight.bl import multires
+    from hindsight.bl.adapters import snapdigest
+    raw = (b"BLENDER-v402" + b"DATA" + (8).to_bytes(4, "little") + (7).to_bytes(8, "little") + bytes(8) + bytes(8)
+           + b"ENDB" + bytes(20))
+    blocks = multires.blend_blocks(raw)
+    assert len(blocks) == 2, blocks
+    real = numpy.argsort
+    numpy.argsort = lambda a, *x, **k: numpy.full(len(a), 10 ** 6)
+    try:
+        _ends_up_in_the_feature_guard("loose", lambda: snapdigest._digest(raw, blocks))
+    finally:
+        numpy.argsort = real
+
+
 def test_a_failure_inside_set_snapshot_reaches_python():
     """PR #144 review of the fix branches: `MeshState.set_snapshot` dropped `set_arrays`' result, so when setting the
     arrays failed it carried on and returned success with the old arrays kept. Here `set_arrays` fails because a second
@@ -262,7 +280,7 @@ if __name__ == "__main__":
     for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard,
               test_a_panic_in_globaltl_ends_up_in_the_feature_guard, test_a_panic_in_datarec_ends_up_in_the_feature_guard,
               test_a_panic_in_registry_ends_up_in_the_feature_guard, test_a_panic_in_persist5_ends_up_in_the_feature_guard,
-              test_a_panic_in_movie_ends_up_in_the_feature_guard,
+              test_a_panic_in_movie_ends_up_in_the_feature_guard, test_a_panic_in_snapdigest_ends_up_in_the_feature_guard,
               test_a_failure_inside_set_snapshot_reaches_python):
         R.run(t)
     R.finish()
