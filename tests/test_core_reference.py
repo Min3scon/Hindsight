@@ -576,7 +576,11 @@ def test_errors_and_exceptions():
     assert issubclass(delta.CorruptDelta, ValueError)
     E = native.ENGINE
     assert stepmod.CorruptStep is E.CorruptStep and codec.CorruptBlob is E.CorruptBlob
-    assert delta.CorruptDelta is E.CorruptDelta and issubclass(E.NewerFormatError, ValueError)
+    assert delta.CorruptDelta is E.CorruptDelta
+    # one NewerFormatError (#144 whole-branch review, problem 4): the registry and format 5 readers raise
+    # persist.py's, so the engine exports none that code could catch in vain
+    from hindsight.core import persist
+    assert issubclass(persist.NewerFormatError, ValueError) and not hasattr(E, "NewerFormatError")
     for bad in (b"", b"HSS3", b"HSS3" + bytes(20), b"XXXX" + bytes(40), b"HSS1" + bytes(10)):
         try:
             stepmod.step_from_bytes(bad)
