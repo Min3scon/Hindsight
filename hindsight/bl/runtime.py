@@ -1909,7 +1909,7 @@ def scrub_info(context, cached: bool = False):
         except Exception:
             _SCRUB.clear()
     try:
-        locked = _movie_locked(context)
+        locked = False if off else _movie_locked(context)    # Movie Mode locks global history only
         if not off and use_global(context):
             vis = _visible_uids()
             groups = _groups(vis)
