@@ -106,6 +106,38 @@ def test_positions_and_hits():
             equiv.check(ref.hit_test, S.hit_test, x0, y0 - 9.5, short)
 
 
+class Fl(float):
+    """A float whose arithmetic is its own: read as a plain float, x_from_pos would skip it."""
+    def __sub__(self, o):
+        return Fl(7.0)
+
+    __rsub__ = __sub__
+
+    def __add__(self, o):
+        return Fl(9.0)
+
+
+class In(int):
+    """An int whose float() is its own."""
+    def __float__(self):
+        return 99.0
+
+
+def test_positions_of_subclasses():
+    """x_from_pos and _morph_x compute in f64 for exact floats and ints (#141's object-mode redraws); a float or int
+    subclass keeps its own arithmetic and float(), as the Python does (red with the exact checks loosened)."""
+    S = _s()
+    lay = next(_layouts(1, 3))
+    x0, y0, x1, y1 = lay["bar"]
+    assert type(x0) is float and type(x1) is float, lay["bar"]     # what the fast path takes
+    for bar in ((Fl(x0), y0, x1, y1), (x0, y0, Fl(x1), y1)):
+        equiv.check(ref.x_from_pos, S.x_from_pos, 3, dict(lay, bar=bar), 10)
+        equiv.check(ref._morph_x, S._morph_x, dict(lay, bar=bar), 3, 10)
+    for pos, length in ((In(3), 10), (3, In(10)), (In(3), In(10)), (Fl(2.5), 10), (True, 10), (3, True)):
+        equiv.check(ref.x_from_pos, S.x_from_pos, pos, lay, length)
+        equiv.check(ref._morph_x, S._morph_x, lay, pos, length)
+
+
 def test_shapes():
     S = _s()
     for i, lay in enumerate(_layouts(60, 3)):
@@ -287,7 +319,8 @@ def _call(f, *args):
 
 
 def main():
-    for t in (test_names_the_engine, test_layout_by_seed, test_layout_hypothesis, test_positions_and_hits, test_shapes,
+    for t in (test_names_the_engine, test_layout_by_seed, test_layout_hypothesis, test_positions_and_hits,
+              test_positions_of_subclasses, test_shapes,
               test_layout_cache, test_layout_hostile, test_shapes_hostile, test_cache_hostile):
         R.run(t)
     R.finish()

@@ -473,10 +473,9 @@ def test_random():
 
 def main():
     H.fresh()
-    for t in (test_the_walks_are_the_engines, test_same, test_same_deep, test_without_animated, test_mark_animated,
-              test_split_keys, test_since_save, test_since_save_corpus, test_random):
-        if not sys.argv[1:] or t.__name__ in sys.argv[1:]:
-            H.run(t)
+    for t in H.chosen([test_the_walks_are_the_engines, test_same, test_same_deep, test_without_animated,
+                       test_mark_animated, test_split_keys, test_since_save, test_since_save_corpus, test_random]):
+        H.run(t)
     H.finish()
 
 

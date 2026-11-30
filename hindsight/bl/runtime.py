@@ -10,7 +10,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
-from ..core.history import MeshState, histories_key
+from ..core.history import MeshState, histories_key, scrub_fields
 from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.store import Packer
@@ -1516,22 +1516,10 @@ STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every st
                 "this one can't be crossed. Update Hindsight to go past it")
 
 
-def _multires_stops(h, pos: int) -> list:
-    """D221: where a jump to pos stops on its way: just past the last Multires step it crosses, if a delta
-    step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to
-    the mesh, not to zeros (the state held the snapshot alone); a snapshot before it is written over anyway."""
-    fwd = pos > h.cursor
-    stop, delta = None, False
-    for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
-        m = h.entries[i].meta
-        m = m if isinstance(m, dict) else {}
-        if (m.get("extra") or {}).get("multires"):
-            stop, delta = (i + 1 if fwd else i), False
-        elif m.get("kind") == "TOPO":
-            stop = None                      # a whole mesh again
-        elif m.get("kind") == "DELTA":
-            delta = True
-    return [stop] if stop is not None and delta else []
+# _multires_stops(h, pos): D221, where a jump to pos stops on its way: just past the last Multires step it crosses, if a
+# delta step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to the
+# mesh, not to zeros; a snapshot before it is written over anyway. The engine's (native/src/multires.rs, #141).
+_multires_stops = _ENGINE.multires_stops
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
@@ -1895,6 +1883,7 @@ def scrub_info(context, cached: bool = False):
     """Where the slider is: {"pos", "len", "cap", "global", "locked", "morph_target"} or None.
     cached (for drawing only, which asks several times per redraw): in global mode the answer is
     kept until _scrub_key changes. Operators that act on the answer leave it off."""
+    off = False                   # global history read as off just now: not read again (#141, 3 answers a redraw)
     if cached:
         try:
             if use_global(context):
@@ -1904,11 +1893,12 @@ def scrub_info(context, cached: bool = False):
                     _SCRUB.update(key=key, info=scrub_info(context))
                 info = _SCRUB["info"]
                 return dict(info) if info is not None else None
+            off = True
         except Exception:
             _SCRUB.clear()
     try:
-        locked = _movie_locked(context)
-        if use_global(context):
+        locked = False if off else _movie_locked(context)    # Movie Mode locks global history only
+        if not off and use_global(context):
             vis = _visible_uids()
             groups = _groups(vis)
             n = globaltl.global_length(_REG, vis, groups)
@@ -1920,8 +1910,9 @@ def scrub_info(context, cached: bool = False):
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "cap": SETTINGS.max_steps, "global": False,
-                "locked": locked, "morph_target": h.morph_target}
+        pos, n, morph = scrub_fields(h)            # h.cursor, len(h.entries), h.morph_target in one engine call
+        return {"pos": pos, "len": n, "cap": SETTINGS.max_steps, "global": False, "locked": locked,
+                "morph_target": morph}
     except Exception:
         return None
 
