@@ -334,6 +334,12 @@ def sk_points(kb):
 
 def read_extras(ob, me) -> dict:
     out = read_weights(ob, me)
+    out.update(read_shapes(me))
+    return out
+
+
+def read_shapes(me) -> dict:
+    out = {}
     sk = getattr(me, "shape_keys", None)
     if sk is not None:
         for i, kb in enumerate(sk.key_blocks):
