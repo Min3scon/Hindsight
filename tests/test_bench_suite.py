@@ -70,7 +70,20 @@ def test_ab_runs_where_there_is_no_load_average():
     assert p.returncode == 0 and os.path.isfile(out), (p.stderr or p.stdout)[-400:]
 
 
+def test_jumps_runs_one_scenario():
+    """#141: jumps.py --only jump_1_fwd_100k reports that jump: the closing start-state check ran where the history
+    stood after the last case (only the drag ends at step 0), so a single jump stopped with "start state differs"."""
+    import json
+    import subprocess
+    p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "scenarios", "jumps.py"), ROOT, "--quick",
+                        "--only", "jump_1_fwd_100k"], capture_output=True, text=True, timeout=600,
+                       env=dict(os.environ, HS_BENCH_FIXTURES=tempfile.mkdtemp()))
+    res = json.loads(p.stdout.strip().splitlines()[-1])["results"]
+    assert "error" not in res.get("jump_1_fwd_100k", {"error": "missing"}), (res, p.stderr[-400:])
+
+
 H.run(test_loadavg_is_none_without_getloadavg)
+H.run(test_jumps_runs_one_scenario)
 H.run(test_native_env_puts_the_roots_own_wheel_first)
 H.run(test_ab_runs_where_there_is_no_load_average)
 H.run(test_idle_clock_sees_a_millisecond)
