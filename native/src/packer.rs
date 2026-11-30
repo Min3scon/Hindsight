@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBytes, PyList};
 
 use crate::step::{self, recompress_core, Enc, StepErr};
@@ -56,13 +55,15 @@ fn packer_hook(clock: Option<f64>, log: bool) -> Vec<(&'static str, u32)> {
     std::mem::take(&mut *LOG.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-static MODS: GILOnceCell<(PyObject, PyObject)> = GILOnceCell::new();
+// given again after a reload of the add-on (as registry_setup's class)
+static MODS: Mutex<Option<(PyObject, PyObject)>> = Mutex::new(None);
 
 /// packer_setup(store, step): the modules a Packer reads when it is made: store's QUIET_S, IDLE_S, USER_IDLE_S, DUTY
 /// and STRONG_MAX_BYTES (tests and benchmarks set them first) and step's step_parts.
 #[pyfunction]
-fn packer_setup(py: Python<'_>, store: PyObject, step: PyObject) {
-    let _ = MODS.set(py, (store, step));
+fn packer_setup(store: PyObject, step: PyObject) {
+    // the old modules are dropped after the lock is let go: their teardown may run Python
+    let _old = MODS.lock().unwrap_or_else(|e| e.into_inner()).replace((store, step));
 }
 
 fn secs(s: f64) -> Duration {
@@ -408,7 +409,8 @@ impl Packer {
     #[pyo3(signature = (recompress_idle=true))]
     fn new(py: Python<'_>, recompress_idle: bool) -> PyResult<Self> {
         release_orphans(py);
-        let (store, step) = MODS.get(py).ok_or_else(|| PyRuntimeError::new_err("hindsight_native: packer_setup was not called"))?;
+        let mods = MODS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(a, b)| (a.clone_ref(py), b.clone_ref(py)));
+        let (store, step) = mods.ok_or_else(|| PyRuntimeError::new_err("hindsight_native: packer_setup was not called"))?;
         let (store, step_parts) = (store.bind(py), step.bind(py).getattr("step_parts")?.unbind());
         let f = |k: &str| store.getattr(k)?.extract::<f64>();
         let (quiet, idle, user_idle, duty) = (f("QUIET_S")?, f("IDLE_S")?, f("USER_IDLE_S")?, f("DUTY")?);
