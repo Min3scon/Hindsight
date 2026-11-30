@@ -127,6 +127,24 @@ def _diff(a, b, at="top", seen=None):
     return None if a == b else at
 
 
+def nan_as_nan(o):
+    """The key for results of float arithmetic (equiv.check(..., key=equiv.nan_as_nan)): o with every NaN in its
+    floats and numpy scalars and arrays (inside lists, tuples and dicts) made numpy's one NaN; every other bit still
+    counts (-0.0 is not 0.0, a NaN is not a number). There a reference's NaN bits are not a function of its input:
+    CPython 3.13's x * y of two NaNs keeps one's bits until it specialises the line, the other's after."""
+    t = type(o)
+    if t in (list, tuple):
+        return t(nan_as_nan(x) for x in o)
+    if t is dict:
+        return {k: nan_as_nan(v) for k, v in o.items()}
+    if isinstance(o, np.ndarray) and o.dtype.kind == "f":
+        o = o.copy()
+        o[np.isnan(o)] = np.nan
+    elif isinstance(o, (float, np.floating)) and o != o:
+        return t(np.nan)
+    return o
+
+
 def _names(o):
     """The attributes set on an object: its __dict__ and every __slots__ slot that holds a value."""
     out = set(getattr(o, "__dict__", None) or ())

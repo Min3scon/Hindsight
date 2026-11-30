@@ -3,7 +3,8 @@ core/morph.py, bl/morph.py's `_target_positions` and the matrix math of bl/camri
 against tests/reference/framing.py, morph.py and bone_scale.py, bit for bit through tests/equiv.py (result, what is
 written in place, exception class and message): input drawn by hypothesis (numbers, arrays of any float or other
 dtype and shape, NaN and infinities, junk), the histories test_core_framing builds walked from every kind of cursor,
-and hostile input.
+and hostile input. The framing functions' results compare a NaN as NaN (equiv.nan_as_nan): on Python 3.13 the
+reference's own NaN bits change once CPython specialises its x * y.
 Run: <bpy python> tests/test_core_framing_move.py"""
 import copy
 import os
@@ -73,7 +74,8 @@ def walked(ref_f, eng_f, h, st, *rest):
 
 
 def same(name, *args, **kw):
-    equiv.check(getattr(ref, name), getattr(F, name), *args, **kw)
+    """NaN as NaN in the result: the reference's float arithmetic gives no fixed NaN bits (equiv.nan_as_nan)."""
+    equiv.check(getattr(ref, name), getattr(F, name), *args, key=equiv.nan_as_nan, **kw)
 
 
 def test_facade_holds_no_algorithm():
@@ -96,6 +98,11 @@ def test_scalar_functions():
         same("lens_tangents", a, b, c, fit, e, f, g, i)
         same("shrink", a, b, c)
     go()
+    nan = float("nan")
+    for _ in range(3):      # CPython 3.13 specialises the reference's sa * ce, which then keeps the other NaN's bits
+        ref.view_basis(nan, nan)
+    same("view_basis", nan, nan)
+    same("view_basis", -nan, nan)
     print("  test_scalar_functions")
 
 
@@ -256,7 +263,27 @@ def test_bone_scale():
     print("  test_bone_scale")
 
 
+def test_similarity_error():
+    """Whole-branch review of #144, problem 2: `_bone_scale`'s last factor (from the armature's and the mesh's world
+    matrices, how much the change between their spaces stretches one direction against another) is the engine's
+    too, against tests/reference/bone_scale.py."""
+    m4 = hs.one_of(arr(16, (4, 4)), arr(16, (4, 4)), arr(9, (3, 3)), hs.just(np.eye(4)), odd)
+
+    @SET
+    @given(m4, m4)
+    def go(a, b):
+        equiv.check(ref_bone.similarity_error, ENGINE.camrig_similarity_error, a, b)
+    go()
+    rng = np.random.default_rng(4)
+    eye4, flat = np.eye(4), np.diag([2.0, 2.0, 1e-13, 1.0])
+    for a, b in [(rng.normal(size=(4, 4)), rng.normal(size=(4, 4))) for _ in range(20)] + [
+            (eye4, eye4), (eye4 * 3, eye4), (eye4, flat), (flat, eye4), (eye4, np.zeros((4, 4)))]:
+        equiv.check(ref_bone.similarity_error, ENGINE.camrig_similarity_error, a, b)
+    print("  test_similarity_error")
+
+
 for t in (test_facade_holds_no_algorithm, test_scalar_functions, test_extents_and_merges, test_envelope_and_reach,
-          test_history_walks, test_cached_target, test_hostile_history_input, test_hostile_arguments, test_bone_scale):
+          test_history_walks, test_cached_target, test_hostile_history_input, test_hostile_arguments, test_bone_scale,
+          test_similarity_error):
     H.run(t)
 H.finish()

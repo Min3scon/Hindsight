@@ -123,6 +123,8 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
 # ---------------------------------------------------------------------------
 FORMAT5 = 5
 PART_LIMIT = 4 << 20            # a step part is full at this many bytes of steps (a starting value, #41)
+MOST_STEPS = 1 << 22            # #144: steps an index part may list for one history, 42 times the most any keeps
+                                # (prefs max_steps, at most 100,000); more is MemoryError, needing no part data
 # The stub on V1's Text: a V1 history header with no steps, so older builds say "saved by a newer Hindsight"
 # and keep the Text as it is. V2 writes it and never reads it: it knows format 5 by its parts.
 _STUB_JSON = b'{"format":5,"version":5,"writer":"Hindsight 2.0.0"}'
@@ -345,6 +347,14 @@ def registry_from_format5(index, index_copy, take):
             if not 0 <= n <= int(pd["len"]) // 8:
                 # each step takes 8 bytes or more; the engine and the slots below trust n (#127 review 5)
                 raise ValueError(f"the index part lists {n} steps for a step part of {pd['len']} bytes")
+            if len(slots) + n > MOST_STEPS:
+                raise MemoryError(f"the index part lists more than {MOST_STEPS} steps for one history")
+            size = len(p) if p is not None else 0
+            if n > size // 8 and n > (begin := int(pd.get("begin", 0))) // 8:
+                # #144: neither its bytes nor its step table (12 bytes a step, before "begin") hold n steps, so "len"
+                # lies; the n slots below would take memory no machine holds (macOS kills the process filling them)
+                raise MemoryError(f"the index part lists {n} steps for a step part of {size} bytes whose steps begin "
+                                  f"at byte {begin}")
             if p is not None:
                 try:
                     whole = len(p) == int(pd["len"]) and crc32(p) & 0xFFFFFFFF == int(pd["crc"])

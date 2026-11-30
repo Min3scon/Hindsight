@@ -285,6 +285,168 @@ def test_a_jump_keeps_the_meshs_id():
     print("PASS test_a_jump_keeps_the_meshs_id")
 
 
+def test_record_everything_takes_no_mesh_step_after_a_visit():
+    """Window scenario multires (two strokes in one visit gave two steps): with Record everything on, the
+    update that leaving Sculpt Mode sends was compared, once it settled, with the state the visit's step
+    left (its Multires snapshot alone), so the topology differed: a second step, "Change", and going
+    forward to it gave neither mesh (its after holds no displacement). D185 made it settle in 0.3 s,
+    inside the scenario's wait."""
+    from hindsight.bl import datarec
+    from tests import t1_gate_lib as L
+    ob = setup()
+    datarec.record_file_default()
+    L.tick_like("baseline")
+    states = [(top_hash(ob), mesh_hash(ob))]
+    states.append(visit(ob, 1))
+    settle(ob)
+    assert labels(ob) == ["Multires Sculpt"], labels(ob)
+    # a state still holding the snapshot alone (a jump from a frame handler writes a copy) is read again
+    runtime._STATES[runtime.obj_uid(ob)].set_snapshot(runtime.history_of(ob).entries[0].load().after)
+    settle(ob)
+    assert labels(ob) == ["Multires Sculpt"], labels(ob)
+    check_positions(ob, states, [0, 1])
+    print("PASS test_record_everything_takes_no_mesh_step_after_a_visit")
+
+
+def settle(ob):
+    """What the depsgraph handler notes for a mesh update, then the settle timer's commit, without the wait."""
+    from hindsight.bl import datarec, idmap
+    uid = idmap.uid_of(ob)
+    datarec._DIRTY[uid] = datarec._now()
+    datarec._MESH_DIRTY.add(uid)
+    datarec.tick(flush=True)
+
+
+def labels(ob):
+    h = runtime.history_of(ob)
+    return None if h is None else [e.meta.get("label") for e in h.entries]
+
+
+def move(ob, x=1.0):
+    """An Object Mode change of the base mesh (what Set Origin does to it)."""
+    from mathutils import Matrix
+    ob.data.transform(Matrix.Translation((x, 0.0, 0.0)))
+    ob.data.update()
+    settle(ob)
+    return (top_hash(ob), mesh_hash(ob))
+
+
+def start():
+    """A Multires object recorded with Record everything, and the states it has been in."""
+    from hindsight.bl import datarec
+    from tests import t1_gate_lib as L
+    ob = setup()
+    datarec.record_file_default()
+    L.tick_like("baseline")
+    return ob, [(top_hash(ob), mesh_hash(ob))]
+
+
+def check_positions_off(ob, states, order):
+    """check_positions with Record Multires off: the history recorded with it on still jumps right."""
+    prefs.FORCE["record_multires"] = False
+    try:
+        check_positions(ob, states, order)
+    finally:
+        prefs.FORCE["record_multires"] = True
+
+
+def test_record_everything_keeps_an_object_mode_change():
+    """Review of D221's first fix (it skipped every Multires object): an Object Mode mesh change on a
+    Multires object is a step before a visit, after one (settled or not) and after a jump back to the
+    visit's step; jumps across both, in one go or step by step, keep the move and the displacement,
+    with Record Multires on or off."""
+    ob, states = start()
+    states.append(move(ob))
+    assert labels(ob) == ["Change"], labels(ob)
+    states.append(visit(ob, 1))
+    settle(ob)
+    assert labels(ob) == ["Change", "Multires Sculpt"], labels(ob)
+    assert runtime._multires_stops(runtime.history_of(ob), 0) == [1]     # the snapshot, then the move undone
+    check_positions(ob, states, [0, 2, 1, 2, 0, 1])
+    check_positions_off(ob, states, [2, 0, 2, 1, 0])
+
+    ob, states = start()
+    states.append(visit(ob, 1))
+    states.append(move(ob))                     # before the update leaving Sculpt Mode settled
+    assert labels(ob) == ["Multires Sculpt", "Change"], labels(ob)
+    check_positions(ob, states, [0, 2])
+
+    ob, states = start()
+    states.append(visit(ob, 1))
+    settle(ob)
+    states.append(move(ob))
+    assert labels(ob) == ["Multires Sculpt", "Change"], labels(ob)
+    assert runtime._multires_stops(runtime.history_of(ob), 0) == []      # the move undone, then the snapshot
+    check_positions(ob, states, [0, 2, 1, 2, 0, 1, 0, 2])
+    check_positions_off(ob, states, [0, 2, 1, 0, 2])
+    runtime.goto(C, 1)
+    states[2:] = [move(ob, -0.5)]
+    assert labels(ob) == ["Multires Sculpt", "Change"] and len(set(states)) == 3, (labels(ob), states)
+    check_positions(ob, states, [0, 2, 1, 2, 0, 2])
+    print("PASS test_record_everything_keeps_an_object_mode_change")
+
+
+def test_a_long_jump_restores_one_snapshot():
+    """Review of ff8ac7b: a jump across visits and Object Mode changes stopped past every Multires step a
+    delta step followed, one restore each; every snapshot but the last is written over on the way."""
+    ob, states = start()
+    for seed, x in ((1, 1.0), (2, -0.5)):
+        states.append(visit(ob, seed))
+        settle(ob)
+        states.append(move(ob, x))
+    assert labels(ob) == ["Multires Sculpt", "Change"] * 2 and len(set(states)) == 5, labels(ob)
+    h = runtime.history_of(ob)
+    runtime.goto(C, 0)
+    assert runtime._multires_stops(h, 4) == [3], runtime._multires_stops(h, 4)
+    real, calls = multires.restore, []
+    multires.restore = lambda *a: (calls.append(1), real(*a))[1]
+    try:
+        runtime.goto(C, 4)
+    finally:
+        multires.restore = real
+    assert len(calls) == 1, calls
+    assert runtime._multires_stops(h, 0) == []
+    check_positions(ob, states, [4, 0, 4, 1, 3, 0, 2, 4])
+    print("PASS test_a_long_jump_restores_one_snapshot")
+
+
+def test_jumps_in_sculpt_mode_over_an_object_mode_change():
+    """Jumps while in Sculpt Mode (from a frame handler too, as Movie Mode plays: the restore waits for a
+    timer, which runs between frames) across a visit and an Object Mode change: the steps stay as they
+    were (leaving Sculpt Mode takes no step) and each position is exact afterwards."""
+    if bpy.app.version < (5, 0, 0):
+        print("SKIP test_jumps_in_sculpt_mode_over_an_object_mode_change: D223 (4.2 takes a step on leaving)")
+        return
+    for handler in (False, True):
+        ob, states = start()
+        states.append(visit(ob, 1))
+        settle(ob)
+        states.append(move(ob))
+        h = runtime.history_of(ob)
+        H.enter(ob, "SCULPT")
+        runtime._tick_once()
+        real, later = bpy.app.timers.register, []
+        bpy.app.timers.register = lambda f, first_interval=0.0, **k: later.append(f)
+        try:
+            for pos in (1, 0, 2, 1, 0, 1, 2):
+                runtime.IN_HANDLER[0] = handler
+                try:
+                    runtime.goto(C, pos)
+                finally:
+                    runtime.IN_HANDLER[0] = False
+                while later:                 # the timers run between frames: the restore, then the visit's baseline
+                    later.pop(0)()
+                runtime._tick_once()
+        finally:
+            bpy.app.timers.register = real
+        H.enter(ob, "OBJECT")
+        runtime._tick_once()
+        settle(ob)
+        assert labels(ob) == ["Multires Sculpt", "Change"] and h.cursor == 2, (handler, labels(ob), h.cursor)
+        check_positions(ob, states, [2, 0, 2, 1])
+    print("PASS test_jumps_in_sculpt_mode_over_an_object_mode_change")
+
+
 def test_digest_reads_the_mesh_not_its_materials():
     """D150: a visit is compared by a digest of the mesh's own blocks in the written file. Blender 5.0 to
     5.2 write a material a little differently each time (one byte in its data changes between two writes
@@ -326,7 +488,9 @@ if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
-              test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id):
+              test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
+              test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
+              test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()
