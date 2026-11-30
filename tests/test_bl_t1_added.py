@@ -292,6 +292,82 @@ def test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again():
     finally:
         sp.use_global = False
 
+
+def test_linking_an_edited_objects_data_onto_a_shared_mesh():
+    """#156: an Edit Mode grab on E, Alt+D on B, then E.data = B.data (Ctrl+L, Link Object Data) and a script
+    moves a vertex of the shared mesh. E's steps are of its old mesh, so B keeps recording the shared mesh,
+    and every history and the global timeline are exact at every position (E used to take the mesh over and
+    play the grid's arrays onto the cylinder: index 80 out of range (32))."""
+    def link_data():
+        bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        return {"FINISHED"}
+
+    def move_a_vertex():
+        me = bpy.data.objects["B"].data
+        me.vertices[0].co.x += 0.25
+        me.update()
+        return {"FINISHED"}
+    r = L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
+               T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]),
+               T.Op("a script moves a vertex of B's mesh", move_a_vertex, ["B"])])
+    assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "B"
+    L.check_object_histories(r, full=True)
+    L.check_global(r, full=True)
+    import tempfile                                     # the change of mesh is in the saved history too
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_link_"), "link.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    datarec.refresh_mesh_users()
+    assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "B", "after a reload"
+
+
+def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
+    """D195: E gets a mesh of its own, a linked duplicate named D (first by name) shares it, a script moves a vertex
+    (E's step), E's history back before that step, save, reload: E records the mesh (its steps are ahead of its
+    cursor, D45), so a later edit goes into E's history and scrubbing E keeps it."""
+    import tempfile
+
+    def own_mesh():
+        e = bpy.data.objects["E"]
+        e.data = e.data.copy()
+        return {"FINISHED"}
+
+    def rename_dup():
+        bpy.data.objects["E.001"].name = "D"
+        return {"FINISHED"}
+
+    def move_a_vertex():
+        me = bpy.data.objects["E"].data
+        me.vertices[0].co.x += 0.25
+        me.update()
+        return {"FINISHED"}
+    L.Run([T.Op("E.data = a copy", own_mesh, ["E"]), T.duplicate("E", linked=True),
+           T.Op("rename E.001 to D", rename_dup, ["E.001"]),
+           T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
+    h = runtime.history_of(bpy.data.objects["E"])
+    last = max(i for i, x in enumerate(h.entries) if x.meta.get("kind") != "DATA")
+    runtime._goto_history(h, last, True)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_d45_"), "d45.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    datarec.refresh_mesh_users()
+    from tests import oracle as O
+    e, d = bpy.data.objects["E"], bpy.data.objects["D"]
+    assert datarec.mesh_owner_name(e) == "E", "after a reload"
+    nd = len(runtime.history_of(d).entries)
+    e.data.vertices[1].co.x += 0.5
+    e.data.update()
+    L.tick_like("a script moves vertex 1 of the shared mesh")
+    h = runtime.history_of(e)
+    assert (len(h.entries), len(runtime.history_of(d).entries)) == (last + 1, nd), "the edit is E's step"
+    end = O.read_mesh(e, O.mesh_state)
+    runtime._goto_history(h, 0, True)
+    runtime._goto_history(h, len(h.entries), True)
+    assert O.read_mesh(e, O.mesh_state) == end, "scrubbing E's history undid the later edit"
+
+
 def test_the_owner_of_a_shared_mesh_after_a_reload():
     """D45: after a reload the object whose history holds the shared mesh's steps records it (not the
     first by name): an edit through the other one isn't undone by scrubbing the first one's history."""
@@ -676,6 +752,8 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_the_owner_of_a_shared_mesh_deleted_by_the_operation_that_ends_a_visit,
            test_undo_over_the_deleted_owner_of_a_shared_mesh,
            test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again,
+           test_linking_an_edited_objects_data_onto_a_shared_mesh,
+           test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
            test_references_to_linked_objects, test_deleted_objects_come_back_complete,
