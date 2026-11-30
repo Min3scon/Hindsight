@@ -3,7 +3,8 @@ core/morph.py, bl/morph.py's `_target_positions` and the matrix math of bl/camri
 against tests/reference/framing.py, morph.py and bone_scale.py, bit for bit through tests/equiv.py (result, what is
 written in place, exception class and message): input drawn by hypothesis (numbers, arrays of any float or other
 dtype and shape, NaN and infinities, junk), the histories test_core_framing builds walked from every kind of cursor,
-and hostile input.
+and hostile input. The framing functions' results compare a NaN as NaN (equiv.nan_as_nan): on Python 3.13 the
+reference's own NaN bits change once CPython specialises its x * y.
 Run: <bpy python> tests/test_core_framing_move.py"""
 import copy
 import os
@@ -73,7 +74,8 @@ def walked(ref_f, eng_f, h, st, *rest):
 
 
 def same(name, *args, **kw):
-    equiv.check(getattr(ref, name), getattr(F, name), *args, **kw)
+    """NaN as NaN in the result: the reference's float arithmetic gives no fixed NaN bits (equiv.nan_as_nan)."""
+    equiv.check(getattr(ref, name), getattr(F, name), *args, key=equiv.nan_as_nan, **kw)
 
 
 def test_facade_holds_no_algorithm():
