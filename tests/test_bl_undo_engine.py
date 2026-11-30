@@ -363,14 +363,15 @@ def test_dyn_at():
 
 # ------------------------------------------------------------------------------------------------ multires
 def _blend(new_header, blocks, endb=True, tail=b""):
+    """blocks: (code, data[, SDNA number[, address]])."""
     if new_header:
         out, head = bytearray(b"BLENDER17-01v0500"), struct.Struct("<4siQqq")
-        pack = (lambda code, data: head.pack(code, 1, 0x1000, len(data), 1) + data)
+        pack = (lambda code, data, s=1, a=0x1000: head.pack(code, s, a, len(data), 1) + data)
     else:
         out, head = bytearray(b"BLENDER-v402"), struct.Struct("<4siQii")
-        pack = (lambda code, data: head.pack(code, len(data), 0x1000, 1, 1) + data)
-    for code, data in blocks:
-        out += pack(code, data)
+        pack = (lambda code, data, s=1, a=0x1000: head.pack(code, len(data), a, s, 1) + data)
+    for b in blocks:
+        out += pack(*b)
     if endb:
         out += pack(b"ENDB", b"")
     return bytes(out + tail)
@@ -406,9 +407,29 @@ def test_multires_blocks():
     hostile = [bytearray(cases[0]), memoryview(cases[0]), memoryview(cases[0]).cast("I") if len(cases[0]) % 4 == 0
                else memoryview(b"BLENDERx"), np.frombuffer(cases[0], np.uint8), "BLENDER-v402", None, 5, [66, 76],
                list(cases[0])]
+    # D223: raw data (SDNA number 0) beside structs, at other addresses; a Multires mesh as Blender writes it
+    codes = [b"ME\x00\x00", b"KE\x00\x00", b"DATA", b"DATA", b"OB\x00\x00", b"DNA1"]
+    for new in (True, False):
+        for _ in range(16):
+            cases.append(_blend(new, [(rng.choice(codes), rng.randbytes(rng.randrange(0, 40)), rng.choice((0, 0, 1, 2)),
+                                       rng.choice((0, 0x1000, rng.getrandbits(48)))) for _ in range(rng.randrange(1, 9))]))
+    import bpy
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2)
+    ob = bpy.context.active_object
+    ob.modifiers.new("Multires", "MULTIRES")
+    bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+    real = multires.snapshot_bytes(ob.data)
+    cases += [real, multires.snapshot_bytes(ob.data)]
+    for _ in range(24):
+        flip = bytearray(real)
+        flip[rng.randrange(12, len(flip))] ^= 1 << rng.randrange(8)
+        cases.append(bytes(flip))
+    hostile += [bytearray(real), memoryview(real)]
+    from tests.test_bl_snapdigest_engine import same    # a flipped DNA can hold itself: RecursionError by its start
     for raw in cases + hostile:
         equiv.check(rmr.blend_blocks, multires.blend_blocks, raw)
-        equiv.check(rmr.hash_of, multires.hash_of, raw)
+        same(rmr.hash_of, multires.hash_of, raw)
 
 
 def main():
