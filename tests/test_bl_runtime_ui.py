@@ -232,7 +232,25 @@ def test_scrub_info_cache_never_stale():
     runtime.set_global(C, False)
 
 
+def test_scrub_info_reads_global_once():
+    """#141's object-mode redraws: a cached answer per object reads the global setting once (it was read twice, three
+    answers a redraw) and is the uncached answer, which reads it once as before."""
+    obs = _two_objects(4)
+    runtime.set_global(C, False)
+    C.view_layer.objects.active = obs[0]
+    real, n = runtime.use_global, []
+    runtime.use_global = lambda context=None: n.append(1) or real(context)
+    try:
+        for cached in (True, False):
+            n.clear()
+            got = runtime.scrub_info(C, cached=cached)
+            reads = len(n)
+            assert reads == 1 and got == _fresh_answer() and got["len"] == 4, (cached, reads, got)
+    finally:
+        runtime.use_global = real
+
+
 for f in [test_visible_uids_same_answers, test_step_list_same_rows, test_memory_stats_same_numbers,
-          test_scrub_info_cache_never_stale]:
+          test_scrub_info_cache_never_stale, test_scrub_info_reads_global_once]:
     H.run(f)
 H.finish()

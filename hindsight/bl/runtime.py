@@ -1895,6 +1895,7 @@ def scrub_info(context, cached: bool = False):
     """Where the slider is: {"pos", "len", "cap", "global", "locked", "morph_target"} or None.
     cached (for drawing only, which asks several times per redraw): in global mode the answer is
     kept until _scrub_key changes. Operators that act on the answer leave it off."""
+    off = False                   # global history read as off just now: not read again (#141, 3 answers a redraw)
     if cached:
         try:
             if use_global(context):
@@ -1904,11 +1905,12 @@ def scrub_info(context, cached: bool = False):
                     _SCRUB.update(key=key, info=scrub_info(context))
                 info = _SCRUB["info"]
                 return dict(info) if info is not None else None
+            off = True
         except Exception:
             _SCRUB.clear()
     try:
         locked = _movie_locked(context)
-        if use_global(context):
+        if not off and use_global(context):
             vis = _visible_uids()
             groups = _groups(vis)
             n = globaltl.global_length(_REG, vis, groups)
