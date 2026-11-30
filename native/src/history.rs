@@ -843,7 +843,46 @@ impl History {
     }
 }
 
+/// `tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in histories.values())` in one call: runtime's
+/// _scrub_key builds it up to three times per redraw, and four getters per history cost 19 us a key at 50 objects
+/// (#141). A History's own fields are read directly; a subclass (which may override them) through getattr.
+#[pyfunction]
+fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
+    guard(|| {
+        let py = histories.py();
+        let tuple = |o: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            match o.downcast_exact::<PyList>() {
+                Ok(l) => Ok(l.to_tuple().into_any()),
+                Err(_) => py.get_type_bound::<PyTuple>().call1((o,)),
+            }
+        };
+        let mut out = Vec::new();
+        for h in histories.call_method0(intern!(py, "values"))?.iter()? {
+            let h = h?;
+            let t = match h.downcast_exact::<History>() {
+                Ok(c) => {  // fields cloned out before len and tuple, which may run Python that sets them
+                    let (uid, cursor, entries) = {
+                        let b = c.borrow();
+                        (b.uid.bind(py).clone(), b.cursor.bind(py).clone(), b.entries.bind(py).clone())
+                    };
+                    let n = entries.len()?.into_py(py).into_bound(py);
+                    let members = c.borrow().members.bind(py).clone();
+                    [uid, cursor, n, tuple(&members)?]
+                }
+                Err(_) => {  // in the generator's order: uid, cursor, len(entries), tuple(members)
+                    let (uid, cursor) = (h.getattr(intern!(py, "uid"))?, h.getattr(intern!(py, "cursor"))?);
+                    let n = h.getattr(intern!(py, "entries"))?.len()?.into_py(py).into_bound(py);
+                    [uid, cursor, n, tuple(&h.getattr(intern!(py, "members"))?)?]
+                }
+            };
+            out.push(PyTuple::new_bound(py, t));
+        }
+        Ok(PyTuple::new_bound(py, out))
+    })
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(histories_key, m)?)?;
     m.add_class::<MeshState>()?;
     m.add_class::<History>()?;
     for name in ["MeshState", "History"] {

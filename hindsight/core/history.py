@@ -21,3 +21,4 @@ SNAPSHOTS_KEY = "_snapshots"   # same key as step.SNAPSHOTS_KEY
 _N.history_setup(_delta, _step, _topopack)
 MeshState = _N.MeshState
 History = _N.History
+histories_key = _N.histories_key
