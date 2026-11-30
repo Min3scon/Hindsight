@@ -102,13 +102,16 @@ merging the stack, in the order of the pull requests (on #24).
 | 24.10 | #138 | `core/framing.py`, `core/morph.py`, math in `bl/morph.py`, the matrix math of `_bone_scale` in `bl/camrig.py` | #132 | `movie`, `oneoff/frame_walk.py`, `morph_*.py` | `movie_addon_ms_per_frame_100k` 0.4932 ms (11%) |
 | 24.11 | #139 | comparisons in `bl/datarec.py` (not `_jump_matches`) | #131 | `datarec`, `oneoff/same_values_ab.py` | `dr_finish_move_500` 61.29 ms (14%); `dr_on_update_500` 0.1796 ms (15%) |
 | 24.12 | #140 | undo matching (`bl/runtime.py`, `same_change` and `as_xor` in `core/delta.py`), slider shapes (`bl/scrubber.py`), `bl/multires.py` blocks | #132 | `commit`, `editmode`, `draw` | `commit_100k` 0.6423 ms (38%); `edit_step_100k` 40.98 ms (11%); `redraw_viewport_50obj_object` 0.0492 ms (7%) |
-| 24.13 | #141 | nothing: the list below made final, the engine required everywhere | #130 to #140 | every scenario, one `bench/ab.py` of 24.1's commit against 24.13's | all of `bench/results/baseline_8dbb008.md` |
+| 24.14 | #168 | `bl/adapters/snapdigest.py`, the .blend snapshot digest (found by 24.13's scan) | #140 | `datarec`, a one-off of `_dna_digest` over real snapshots | to be measured by the move |
+| 24.15 | #169 | `same` and `_without_animated` (`bl/adapters/core.py`), `_mark_animated` (`bl/adapters/idprops.py`), `split_keys` (`bl/datarec.py`), `_since_save` (`bl/persistence.py`) (found by 24.13's scan) | #139, #140 | `datarec`, `jumps`, `saveload` | to be measured by the move |
+| 24.13 | #141 | nothing: the list below made final, the engine required everywhere | #130 to #140, #168, #169 | every scenario, one `bench/ab.py` of 24.1's commit against 24.13's | all of `bench/results/baseline_8dbb008.md` |
 
 **Measured.** 24.3a (#146; `bench/ab.py`, 5 alternating rounds, run twice, 5.3.0 module, this Windows PC, 62332d0 against 4ae6ef2): `commit_100k` 0.6335 ms, median ratio 0.95 (spread 13% / 3%; again 1.02, 4% / 17%); `jump_3000_back_100k` 56.9 ms, 0.99 (3% / 4%; again 0.99, 1% / 16%); every `commit` and `jumps` median ratio 0.95 to 1.02, inside the A/A band; the JSON over the corpus's steps 0.52 (writing), 0.43 (reading) and 0.68 (`read_header`) of before (`OPTIMISATION_LOG.md`, "Rust moves"). 24.3b (#147; the same conditions, 50d5098 (0.15.0) against 1ad083d (0.16.0)): `commit_100k` 0.6479 ms, 1.02, 1.02 (spread 7% / 7%; again 1.02, 1.00); `jump_3000_back_100k` 57.62 ms, 1.02, 1.02 (7% / 7%; again 1.01, 1.02); `edit_step_100k` 39.46 ms, 1.01, 1.00 (again 1.00, 0.95); all 26 of `commit`, `jumps` and `editmode` best times 1.00 to 1.02 (again 0.96 to 1.04), medians 0.97 to 1.05 (0.93 to 1.04), inside the A/A band; `held_once_mem_f5.py` after open 605.5 and 605.0 MB against 604.5 and 604.8 MB, save peak 693.4 and 692.1 MB against 692.2 and 693.3 MB: none slower or bigger beyond noise. 24.3c (#148; the same conditions, 294345b (0.16.0) against 3349156 (0.17.0)): `commit_100k` 0.7032 ms, 1.01, 1.00 (24% / 16%; again 1.03, 0.96); `jump_3000_back_100k` 60.6 ms, 0.99, 0.96 (34% / 9%; again 1.03, 0.99); `edit_step_300k` 119.1 ms, 0.98, 1.10 (9% / 27%; again 1.04, 1.08; a third run of `editmode` 0.98, 1.01); all 26 of `commit`, `jumps` and `editmode` best times 0.96 to 1.03 (again 0.87 to 1.04; third run 0.98 to 1.05), medians 0.88 to 1.10 (0.84 to 1.27), above the band only `edit_step_300k` (gone in the third run) and `goto_bl_1_100k` 1.27 once (spread 151% / 63%, best time 1.01); `held_once_mem_f5.py` after open 604.6 and 605.4 MB against 604.7 and 604.9 MB, save peak 693.0 and 693.9 MB against 691.8 and 693.7 MB: none slower or bigger beyond noise. 24.2a (#152; the same conditions, b98173e (0.17.0) against 04e811a (0.18.0)): `commit_100k` 0.6369 ms, best and median ratio 0.98, 0.98 (spread 17% / 4%; again 0.97, 0.95, 20% / 4%); all four of `commit` 0.91 to 1.00 (medians 0.92 to 0.99); `oneoff/open_journal_ab.py` (3,000 strokes, 5 alternating rounds, run twice) 265.2 ms, 0.96, 0.99 (13% / 11%; again 0.97, 0.97, 10% / 3%): none slower. 24.2b (#153; the same conditions, 4f4e44d (0.18.0) against 0696991 (0.19.0)): `commit_100k` 0.6281 ms, 0.99, 0.96 (59% / 5%; again 0.99, 0.98, 7% / 6%); `commit_1m` 3.841 ms, 0.96, 1.01 (34% / 6%; again 0.99, 1.00, 3% / 13%); all four of `commit` best times 0.96 to 1.02 (0.98 to 0.99), medians 0.96 to 1.07 (0.98 to 1.00), above the band only `goto_bl_1_100k` 1.07 once (35% / 8%; again 0.99); `open_journal_ab.py` 313.9 ms, 1.00, 1.02 (11% / 11%; again 0.99, 0.98, 15% / 5%): none slower beyond noise. 24.4 (#132; the same conditions, abb16a2 (0.19.0) against 3b2894a (0.20.0)): `jump_3000_back_100k` 58.37 ms, 1.01, 0.99 (2% / 4%; again 1.00, 1.00); `commit_100k` 0.6392 ms, 1.01, 1.02 (again 1.01, 1.02); every `commit` and `jumps` best time 0.98 to 1.04, but `jump_1_fwd_100k` and `jump_1_back_100k` 1.10 in both runs (26.3 to 28.9 us): slower beyond noise, for the owner on #132 (accepted provisionally by the orchestrator under the keep-working instruction). 24.5a (#154; the same conditions, 8336140 (0.20.0) against e64ba92 (0.21.0)): `commit_100k` 0.6572 ms, 1.01, 1.07 (spread 23% / 83%; again 1.03, 1.04); `commit_1m` 4.205 ms, 1.02, 0.98 (again 1.05, 0.98); all four of `commit` best times 0.97 to 1.05, medians 0.94 to 1.04 but `commit_100k`'s 1.07 once; `enforce` alone 167 us against 169 us: none slower beyond noise. 24.5b (#155; the same conditions, f71be99 (0.21.0) against 300a647 (0.22.0)): `commit_100k` 0.6185 ms, 0.96, 1.07 (spread 39% / 64%; again 1.01, 1.01); `commit_1m` 3.755 ms, 0.97, 0.95 (again 1.00, 1.01); `idle_60s_1obj` 1.02, 1.02 (again 0.99, 1.01) and `idle_60s_50obj` 1.01, 1.01 (again 1.02, 1.03); `packer_bench.py` (1,000 steps of 100k, 3 alternating rounds) the same in all three rounds (idle 19 recompressed against 18, the one more a step only the Python worker's local variable kept alive); `oneoff/packer_level_ab.py` every step recompressed to the same bytes; `held_once_mem_f5.py` (f71be99 against 97e4590) after open 603.5 and 603.6 MB against 605.2 and 604.8 MB, save peak 697.1 MB against 693.4 and 694.2 MB (678 to 698 MB over the rounds): none slower or bigger beyond noise. 24.6 (#134; the same conditions, ee6f61c (0.22.0) against b8eca73 (its own 0.22.0 build), the full suites alongside): `open_embed_100k_6000` 5789 ms, 1.01, 1.05 (spread 7% / 12%; again 1.04, 1.07); `open_embed_100k_1000` 1.02, 1.03 (again 1.01, 0.99); `oneoff/regload_ab.py` (6,000 steps of 100k) 0.76, 0.81 from the file and 0.68, 0.76 from bytes (again 0.77, 0.79 and 0.76, 0.78). The open's medians 1.05 to 1.07 in four runs come from tracemalloc, which the bench's open runs under (profiled without it: 730 to 757 ms against 745 to 836 ms): for the owner on #134. 24.7 (#135; the same conditions, 30bbdda against 13f61ce (each its own 0.22.0 build, the same but for persist5.rs), the full suites alongside): `save_embed_100k_6000` 1739 ms, 0.97, 0.96 (spread 22% / 26%; again 1.05, 0.96); `open_embed_100k_6000` 6419 ms, 1.06, 0.98 (10% / 16%; again 1.06, 1.09, 39% / 15%); the 1,000-step save and open 0.84 to 1.02; `oneoff/embed_ab.py` (a Windows copy, times only, three runs) save medians 1.38, 0.96, 1.04 and open 1.26, 1.00, 1.02 inside spreads of 25% to 83%; core only (no tracemalloc) open 0.42 to 0.81 and save 0.32 to 0.50 of before; `held_once_mem_f5.py` after open 268.4 MB against 268.4 MB, save peak 343.0 MB against 340.9 MB (A 330.5 to 342.2, B 320.8 to 344.2): none slower or bigger beyond noise. 24.8 (#136; this PC, the 5.3.0 module, df5e117 against 6c92d6c (each its own 0.22.0 build, the same but for replay.rs), 5 alternating rounds run twice, the full suites alongside): `oneoff/replay_ab.py` (a Windows copy, 3,000 strokes at 100k) 609.1 ms, 0.92, 0.99 (spread 8% / 21%; again 0.96, 1.04, 19% / 40%); `open_journal_ab.py` 585.3 ms, 0.98, 1.00 (40% / 41%; again 1.02, 0.98); core only (`oneoff/replay_core_ab.py`, 3,000 steps) 0.82, 0.96 and a join's rewrite 0.89, 0.85 (again 0.92, 0.89 and 0.88, 0.88): none slower beyond noise. 24.9 (#137; this PC, the 5.3.0 module, ee6f61c (0.22.0) against 2a87265 (its engine built locally, no version bump), `bench/ab.py` `draw` and `jumps` run twice, the PC under heavy load): `redraw_viewport_50obj_global` 0.1523 ms, 0.72, 0.92 (spread 14% / 18%; again 1.03, 1.01); `jump_3000_back_100k` 80.11 ms, 0.96, 1.00 (14% / 12%; again 0.89, 0.95); all 33 of `draw` and `jumps` medians 0.90 to 1.06 but `jump_3000_back_1m` 1.16 once (47% / 59%; again 0.96), again 0.85 to 1.09; `oneoff/groups_ab.py` (`global_groups` over 20 histories, 5 alternating rounds, run twice) 10k 14.0 ms, 0.77, 0.82 (13% / 29%; again 0.86, 0.86) and 100k 233.8 ms, 0.80, 0.72 (14% / 23%; again 0.69, 0.76): none slower beyond noise. 24.10 (#138; the same conditions, ee6f61c against 16b7382, `bench/ab.py` `movie`, 3 alternating rounds, run twice): `movie_addon_ms_per_frame_100k` 0.6103 ms, 1.01, 0.99 (9% / 7%; again 0.95, 0.89, 27% / 19%); `movie_frame_set_ms_per_frame_100k` 6.641 ms, 1.03, 1.00 (10% / 8%; again 0.97, 0.95); `oneoff/frame_walk.py` 48.6 ms against 49.4 ms (0.98, the same extents); `oneoff/morph_begin.py` the later begins 0.95, `oneoff/morph_dab.py` 0.92 to 1.11: inside the noise, as the move's target says (the engine calls the same numpy operations in the same order, which keeps the results bit for bit). 24.11 (#139; the same conditions, ee6f61c (0.22.0 as committed) against 59b0499 (the same version built locally), `bench/ab.py --only datarec` run twice): `dr_finish_move_500` 105.0 ms, 0.99, 1.04 (5% / 12%; again 0.99, 1.07); `dr_on_update_500` 0.2404 ms, 0.94, 1.02 (31% / 38%; again 0.97, 1.07); `dr_finish_nochange_500` 1.02, 1.05 (again 1.02, 0.97); `dr_prime_500` 1.04, 1.04 (again 1.08, 1.08), which runs none of the moved code (the build's A/A 1.03, 0.95); `oneoff/same_values_ab.py` 1.02, 1.03 (33% / 34%), after 59b0499 replaced a first version (308da0a) at 1.08, 1.10; the five functions alone (in one process) medians 0.68 to 0.96: none slower beyond noise. 24.12 (#140; the same conditions, 0bbb843 against 321d919, both engines built locally, each wheel given its own file name, `bench/ab.py` `commit`, `editmode` and `draw` run twice): all 13 of `draw` best times 0.91 to 1.09 and medians 0.94 to 1.08 (second run); `commit_1m` 9.578 ms, 1.19, 1.03 (105% / 185%; again 1.14, 0.52) and `edit_step_300k` 254.1 ms, 1.10, 1.05 (47% / 20%; again 1.07, 1.12) above 1.05 in both runs, where the move adds one `_apply_to_state` per step (0.8 us against 8 to 250 ms): the machine; in one process `layout` 0.69 and `pos_from_x` 1.78, `hit_test` 2.32 (0.96 to 2.22 us, 1.3 us more per mouse move over a viewport, in no group), a redraw's own share 0.25 us more against 70 to 300 us: none slower beyond noise in the scenarios. 24.14 (#168; the same conditions, 49a1291 (0.23.0 as committed) against 1b24003 (the same version built locally with `snapdigest.rs`), each wheel given its own file name): `oneoff/snapdigest_ab.py` (`_dna_digest` over 30 snapshots, 4.39 MB, 5 alternating rounds, run twice) 59.50 ms against 11.61 ms, 0.20, 0.19 (spread 22% / 9%; again 0.18, 0.18); `_dna_info` cold 0.19, 0.20 (again 0.20, 0.21); `bench/ab.py --only datarec` (3 rounds, run twice) best times 0.95 to 1.16, medians 1.00 to 1.09, `dr_finish_move_500` 1.07, 1.08 (again 0.95, 1.08), where none of the scenarios runs the moved code (counted: 0 snapshots, 0 digests): none slower beyond noise. 24.15 (#169; the same conditions, 49a1291 against the branch's own 0.23.0 build with `walks.rs`, each side its own engine on `PYTHONPATH`, `bench/ab.py` `datarec`, `jumps` and `saveload`, 3 rounds, run twice, `datarec` and `jumps` a third time, the full suites alongside): `dr_finish_move_500` 102.3 ms, 1.03, 0.97 (3% / 32%; again 1.04, 1.04; third 1.03, 1.00); `jump_3000_back_100k` 95.61 ms, 1.02, 1.03 (again 0.92, 0.95; third 1.10, 1.01); `open_embed_100k_6000` 0.97, 0.97 (again 0.96, 1.04); all 29 best times 0.86 to 1.25 and medians 0.85 to 1.31 over the runs, none above 1.05 in every run (the moved code barely runs in these groups: `_without_animated` 5 calls in all of `datarec`, none of the five in `jumps` or `saveload`); a global jump in `test_bl_t1_perf.py`'s medium scene (4 alternating processes per side, bpy 5.0) 0.95, B faster in each pair; the five alone (in one process) 0.04 to 1.00: none slower beyond noise. R090 (#141's redraw regression, v2/24-fix-redraw, `bench/ab.py --only redraw`, 49a1291 against the fix, run twice): `history.histories_key` builds `_scrub_key`'s tuple in one engine call; `redraw_viewport_50obj_global` 0.70, 0.68 (again 0.69, 0.69; 0.204 to 0.138 ms best); the four global redraws 0.62 to 0.97; against 24.1 (8dbb008) the global redraws are back (0.95 to 1.26 best, 0.98 to 1.14 median), the object-mode ones stay about 6 us (8%) over, spread over the engine calls of 24.4 to 24.12. R091 (#141's one-step jump, v2/24-fix-perf2, `bench/ab.py --only jump_1_,commit_100k`, 5 rounds, run twice): `History.goto` reads an exact History's, Entry's and MeshState's fields directly; `jump_1_fwd_100k` 0.89, 0.92 (again 0.90, 0.93; A/A 0.99 to 1.06) against 49a1291 and 0.92, 0.92 (again 0.95, 0.88) against 8dbb008; `jump_1_back_100k` 0.97, 0.93 (again 0.91, 0.89); the glue of a goto 4.23 to 4.34 us down to 2.47 to 2.53 us; `commit_100k` noise. Both measured on 0.23.0 with the fix's engine built locally; 0.24.0 ships them (rule 4). #141 owner point 7 (v2/24-multires-stops, D221's `_multires_stops` in the engine, quick `bench/ab.py` on bpy 5.3, 3 alternating rounds, fe0fded with 0.24.0 against the branch's own build): median `jump_100k_fwd` 0.85, `jump_100k_back` 0.87, `jump_1000_back` 0.81, `jump_1_fwd` 1.02 (noise). R092 to R094 (#141's object-mode redraws, v2/24-fix-objredraw): `history.scrub_fields` reads `scrub_info`'s cursor, step count and morph target in one engine call, `Registry.history_for` reads an exact dict by an exact str (0.45 to 0.20 us), `scrub_x_from_pos` and `scrub_morph_x` compute in f64 for exact numbers (0.53 to 0.25 to 0.39 us) (R092); a cached `scrub_info` reads the global setting once (5.5 to 5.05 us, R093) and skips the Movie Mode lock while global history is off (5.14 to 4.4 to 4.5 us; 24.1 5.1, R094); `bench/ab.py --only redraw`, 7 alternating rounds, run twice: the six object-mode redraws 0.97 to 0.99 and 0.97 to 1.01 best against 24.1 (8dbb008), 0.87 to 0.95 best both times against f42c6c9 (`redraw_viewport_50obj_object` 0.0551 to 0.0495 ms best); A/A 0.97 to 1.03 best, medians noise under this load (A/A 0.78 to 1.46). Both measured on 0.24.1 with the branch's engine built locally; 0.25.0 ships them (rule 4).
 
 One helper works at a time, in this order: 24.1, 24.3, 24.2, then 24.4 to 24.13 by number (24.2 encodes steps the
 engine holds, so it waits for 24.3: owner point 1). Before and after numbers per scenario are added here by each
-move. A function the 24.13 scan finds with no owner becomes a new move, blocking 24.13, before 24.13 closes. The
+move. A function the 24.13 scan finds with no owner becomes a new move, blocking 24.13, before 24.13 closes: it found
+two, 24.14 (#168) and 24.15 (#169), built after 24.12 and before 24.13 closes. The
 blockers are GitHub issue dependencies, repeated in each sub-issue's "Blocked by"; 24.1's (the owner's merge) is text
 only.
 
@@ -164,36 +167,122 @@ The review of #142 asked for design choices. These are the answers the moves fol
    at a time, as soon as the user is idle, so the thread's own idle wait (IDLE_S, USER_IDLE_S, DUTY) is unchanged.
    The alternative, a GIL-holding callback from the thread, breaks GIL rule 3.
 
+7. **Where glue ends (24.13, #141).** `tools/glue_scan.py` finds 135 functions under `hindsight/` that call neither
+   Blender nor the engine. A function only computes, and so moves, when it walks data without Blender: a loop or
+   recursion over values, keys, records or bytes (ten of them, 24.14 and 24.15). A one-line lookup, prefix test or
+   formula (`codec_of`, `version_of`, `kind_of`, `owned_path`, `_movie_frames`), a single numpy or stdlib call
+   (`clamp_weights`, `_same_extents`, marshal in `_pack_body`), and the add-on's own state (caches, the log, the guard,
+   the slider's drag, the self-check's lines) stay: a call into the engine costs about as much as each of them, and
+   the state is the add-on's, not Blender's or the history's. If the owner draws the line lower, the lines marked
+   "owner point 7" in the glue list are the next move.
+
 ## What stays in Python
 
-First version; #141 makes it final. Each stays because it needs Blender's Python API, or is glue that only calls
-Blender or the engine.
+Final (#141). Each module stays because it needs Blender's Python API, or is glue that only calls Blender or the
+engine. `tests/test_tools_glue_scan.py` fails if a module under `hindsight/` is missing here or one named here is gone.
 
 - `hindsight/__init__.py`, `bl/__init__.py`, `bl/reg.py`, `bl/ops_core.py`, `bl/ui_panel.py`, `bl/ui_menu.py`,
-  `bl/header.py`, `bl/props.py`, `bl/slider_prop.py`, `bl/prefs.py`: registration, operators, panels, menus,
-  properties and preferences are Blender types.
+  `bl/header.py`, `bl/props.py`, `bl/slider_prop.py`, `bl/prefs.py`, `bl/notice.py`: registration, operators, panels,
+  menus, properties and preferences are Blender types.
 - `Settings` in `core/types.py`: a dataclass, because `bl/prefs.py:37` and `bl/selfcheck.py:54` call
   `dataclasses.fields` on it.
 - `bl/meshio.py`: mesh arrays are read and written with `foreach_get` and `foreach_set`.
 - `bl/adapters/`, the reading in `bl/datarec.py`: RNA reads and writes of every recorded datablock. `_jump_matches`
-  too: it reads each history's cursor and calls `find_object` and `mesh_fingerprint` (its `_data_diff` moves, #139).
-- `bl/runtime.py` (besides #137 and #140): depsgraph and undo handlers, timers, mode changes, and the commit that
-  reads Blender and calls the engine.
-- `bl/persistence.py` (besides #130): load and save handlers, the history's bytes in the .blend, file paths.
+  too: it reads each history's cursor and calls `find_object` and `mesh_fingerprint` (its `_data_diff` moved, #139).
+  The snapshot digest `bl/adapters/snapdigest.py` moved (24.14, #168).
+- `bl/runtime.py`: depsgraph and undo handlers, timers, mode changes, and the commit that reads Blender and calls the
+  engine.
+- `bl/persistence.py`: load and save handlers, the history's bytes in the .blend, file paths.
 - `bl/idmap.py`: the uids live in ID properties.
-- `bl/camrig.py`, `bl/movie.py` (besides #138): camera and light objects, frame handlers. `_bone_scale` reads the
-  Armature modifier and its pose bones (its matrix math moves), `_basis_matrix` builds a `mathutils.Matrix`.
-- `bl/morph.py` (besides #138): the brush operator, its tool, the hit and radius under the cursor, the start and
-  end of a stroke.
-- `bl/scrubber.py` (besides #140): drawing with `gpu` and `blf`, region events, `region_insets` (it walks
-  `area.regions`).
-- `bl/multires.py` (besides #140): `bpy.data.libraries.write` and `load`.
+- `bl/camrig.py`, `bl/movie.py`: camera and light objects, frame handlers. `_bone_scale` reads the Armature modifier
+  and its pose bones (its matrix math moved, #138), `_basis_matrix` builds a `mathutils.Matrix`.
+- `bl/morph.py`: the brush operator, its tool, the hit and radius under the cursor, the start and end of a stroke.
+- `bl/scrubber.py`: drawing with `gpu` and `blf`, region events, `region_insets` (it walks `area.regions`).
+- `bl/multires.py`: `bpy.data.libraries.write` and `load`.
 - `bl/joinsep.py`, `bl/dupsep.py`, `bl/filtering.py`, `bl/cleanup.py`, `bl/selfcheck.py`, `bl/warnings.py`:
   hooks and checks on Blender's objects and operators.
-- `bl/guard.py`, `bl/log.py`, `bl/beta.py`, `bl/ctx.py`, `bl/rigmark.py`: glue around Blender's callbacks.
-- The facades `core/__init__.py`, `native.py` and, as `FACADES` in `tests/test_core_reference.py` lists them, `codec.py`,
-  `crc.py`, `delta.py`, `framing.py`, `globaltl.py`, `history.py`, `journal.py`, `morph.py`, `persist.py`, `registry.py`,
-  `step.py`, `store.py`, `topopack.py`, `types.py` (24.6 to 24.12 added `registry`, `persist`, `globaltl`, `framing` and
-  `morph`; 24.14 `bl.adapters.snapdigest`), and those later moves leave: they check Python arguments and call the
-  engine. `FACADE_NAMES` lists single functions that are facades in modules that are not (24.15: `same`,
+- `bl/guard.py`, `bl/log.py`, `bl/ctx.py`, `bl/rigmark.py`: glue around Blender's callbacks.
+- The facades `core/__init__.py`, `core/native.py` and, as `FACADES` in `tests/test_core_reference.py` lists them,
+  `core/codec.py`, `core/crc.py`, `core/delta.py`, `core/framing.py`, `core/globaltl.py`, `core/history.py`,
+  `core/journal.py`, `core/morph.py`, `core/persist.py`, `core/registry.py`, `core/step.py`, `core/store.py`,
+  `core/topopack.py`, `core/types.py` (24.6 to 24.12 added `registry`, `persist`, `globaltl`, `framing` and `morph`;
+  24.14 `bl.adapters.snapdigest`), and those later moves leave: they check Python arguments and call the engine. `FACADE_NAMES` lists single functions that are facades in modules that are not (24.15: `same`,
   `_without_animated`, `_mark_animated`, `split_keys`, `_since_save`; #141 owner point 7: `bl.runtime._multires_stops`).
+
+### Glue that calls neither Blender nor the engine
+
+`tools/glue_scan.py` lists every function under `hindsight/` whose body reaches neither Blender nor the engine (its
+docstring says how it decides; a call on an object it can't follow, such as `entry.history.push(...)`, doesn't count,
+so some below reach the engine that way). Each is named here with its reason; `tests/test_tools_glue_scan.py` fails if
+one is missing or a name here is no longer found. Owner point 7 says where glue ends.
+
+- `core/codec.py` `available`, `codec_of`, `is_strong`: the four codec names, and the codec byte at a blob's head
+  looked up in a table (owner point 7).
+- `core/delta.py` `view_bits`: a numpy view of the same memory, handed to the engine (no copy, no loop).
+- `core/persist.py` `NewerFormatError.__init__`: the exception's message.
+- `core/step.py` `version_of`: a blob's four magic bytes compared with two constants (owner point 7).
+- `bl/adapters/__init__.py` `kind_of`: a recorded path's kind by its prefix (owner point 7).
+- `bl/adapters/colls.py` `_walk_colls`: walks a Blender collection's children (`c.children`).
+- `bl/adapters/core.py` `Adapter.capture`, `Adapter.write`: abstract, they raise NotImplementedError.
+- `bl/adapters/core.py` `RNAAdapter.id_types`, `kind_on`: the allowlist as a tuple; a lookup in the enabled kinds.
+- `bl/adapters/core.py` `_anim_base`, `_live`, `_props`: read a struct's RNA and its F-curves (`bl_rna`, `mute`,
+  `group`), given as `st`, `f` and `anim`.
+- `bl/adapters/core.py` `drop_changed_refs`: the references waiting for a deleted object (D60), kept in a dict.
+- `bl/adapters/extparts.py` `_part`, `_put`, `_upd`: call one reader and log its failure.
+- `bl/adapters/geometry.py` `_curve_sizes`, `_geom_print`, `_stroke_sizes`, `_write_attrs`, `_write_drawing`,
+  `_write_hair`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
+  and `owner` (`foreach_get`, `attributes.remove`, `resize`).
+- `bl/adapters/idprops.py` `_own_prop`, `assignment_path`, `owned_path`: prefix tests on a property name or a
+  recorded path (owner point 7).
+- `bl/adapters/loose.py` `forget_snapshots`: clears its caches (file load, undo).
+- `bl/adapters/materials.py` `forget_materials`, `_item_key`, `_sock_index`: clears its caches; a recorded socket's
+  key; the index of a Blender socket in its node's list.
+- `bl/camrig.py` `_camera_data`, `_live`, `_radius`, `_np_matrix`: set a camera's data, read a modifier's
+  visibility and a curve's radius attribute, a `mathutils.Matrix` as a numpy array (given as `cd`, `m`, `data`).
+- `bl/camrig.py` `_same_extents`: two extents compared with `numpy.array_equal` (owner point 7).
+- `bl/cleanup.py` `describe`: the confirmation dialog's lines.
+- `bl/datarec.py` `_body`, `_pack_body`: a kept body stored as marshal bytes and read back (the stdlib's C).
+- `bl/datarec.py` `_jump_candidate`, `drop_undone_jumps`, `forget`: the list of Blender's undo jumps and the dirty
+  set, kept between handlers.
+- `bl/datarec.py` `_note_update`, `_now`, `_settle_time`: the clock that waits out a UI drag (D147).
+- `bl/datarec.py` `_rt`, `adapter_ok`, `_scene_deleted`, `ref_label`: the runtime module, an adapter's guard state, the
+  runtime's kept values of a scene, the sidebar's name for a waiting reference.
+- `bl/datarec.py` `is_switch`: a one-line lookup of #157's change-of-mesh mark in a step's meta (owner point 7).
+- `bl/dupsep.py` `_result`: an operator's result set.
+- `bl/guard.py` `failed`, `last_ok`, `mark_ok`, `ok`, `on_fail`: which features failed, for the sidebar and the guard.
+- `bl/idmap.py` `forget`, `frame.__enter__`, `frame.__exit__`, `frame_cache`, `in_frame`: the cache of uid lookups
+  (ID properties) for one frame.
+- `bl/log.py` `_emit`, `_kind`, `error`, `error_once`, `forget`, `info`, `warn`: the console log.
+- `bl/meshio.py` `_buf`, `keep_buffers`: reusable numpy buffers for `foreach_get`.
+- `bl/meshio.py` `_recordable`, `_write_vgroup`: a mesh attribute's type and domain; writes a vertex group (given as
+  `attr` and `g`).
+- `bl/meshio.py` `clamp_weights`: clips a weight array in place before `foreach_set` (numpy, owner point 7).
+- `bl/meshio.py` `is_extra`, `print_algo`: prefix tests on a channel key and a stored fingerprint (owner point 7).
+- `bl/morph.py` `_refuse`, `active`: the brush's last message and whether a session runs.
+- `bl/movie.py` `_Proxy.__getattr__`, `_Proxy.__init__`, `_active`, `_takes_vis`: the scene's settings with some
+  values overridden, Movie Mode's switch, the signature of `runtime.goto`.
+- `bl/movie.py` `_movie_frames`: one formula, the frames n steps take (owner point 7).
+- `bl/multires.py` `_tmp_path`: a temporary .blend for `libraries.write`.
+- `bl/persistence.py` `_codec`, `_recovery`, `_drop_save_notes`, `_note`: two preferences, the sidebar's load notes.
+- `bl/persistence.py` `_drain_packer`, `_take_folder_histories`: drain the engine's packer, move the engine's histories
+  between registries (through `runtime.packer`, `reg` and `folder`).
+- `bl/persistence.py` `_holds_history`, `_new_session`, `_same_path`, `_session_key`: which keys a Text's ID
+  properties hold, the crash journal's session id, file paths.
+- `bl/prefs.py` `_root_package`: the add-on's package name.
+- `bl/reg.py` `remove_keymaps`: removes keymap items (`km.keymap_items`).
+- `bl/runtime.py` `_journal`, `_journal_drop`: hand a record to the crash journal's hook.
+- `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
+  `st`, `h` and `_STATES`).
+- `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
+- `bl/runtime.py` `_shared`, `settings`, `suspended.__enter__`, `suspended.__exit__`: one kept copy of an equal
+  string Blender gives, the settings, recording paused.
+- `bl/scrubber.py` `_Drag.__init__`, `_colors`, `_lighten`, `_soft`, `_layout_key`, `_pref`, `counter_digits`: the
+  slider's drag state, colours, preferences and counter width (its shapes run in the engine, #140).
+- `bl/scrubber.py` `_forget_cache`, `_note_digits`, `_report`, `_runtime`, `draw_handler_installed`: its caches, its
+  error log, the runtime module, whether its draw handler is in.
+- `bl/selfcheck.py` `_check_slider`, `_check_startup`, `_clear_status`, `_package`, `_settings_lines`, `_summary`,
+  `addon_version`, `summary`: the self-check's lines (guard state, start-up errors, the workspaces' status text, the
+  manifest's version).
+- `bl/ui_menu.py` `_rt`: the runtime module.
+- `bl/ui_panel.py` `_call`, `_everything_on`, `_mb`, `_mod`, `_rt`, `_startup_errors`, `_wrapped`: the panel's calls
+  into the runtime and its text.
