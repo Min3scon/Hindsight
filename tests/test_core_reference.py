@@ -96,10 +96,11 @@ def test_nothing_in_hindsight_imports_the_reference():
 # tests/reference (dev/RUST_PLAN.md)
 FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
            "step", "store", "topopack", "types", "bl.adapters.snapdigest")
-# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py)
+# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py;
+# #141 owner point 7, tests/reference/multires_stops.py)
 FACADE_NAMES = ("bl.adapters.same", "bl.adapters._without_animated", "bl.adapters._mark_animated",
                 "bl.adapters.core.same", "bl.adapters.core._without_animated", "bl.adapters.idprops._mark_animated",
-                "bl.datarec.split_keys", "bl.persistence._since_save")
+                "bl.datarec.split_keys", "bl.persistence._since_save", "bl.runtime._multires_stops")
 # a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
 NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
 
