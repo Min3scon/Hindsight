@@ -426,7 +426,7 @@ fn words_array<'py>(py: Python<'py>, w: &[i64]) -> PyResult<Bound<'py, PyAny>> {
     np.getattr(intern!(py, "frombuffer"))?.call1((PyByteArray::new_bound(py, &b), np.getattr(intern!(py, "int64"))?))
 }
 
-fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, info: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, info: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let py = raw.py();
     if !blocks.is_truthy()? {
         return blake(py, raw, 16)?.call_method0(intern!(py, "digest"));
@@ -577,37 +577,43 @@ fn snapdigest_digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     guard(|| digest(raw, blocks, info))
 }
 
+/// `_dna_of(raw, blocks)` with the cache `dinfo` (DNA id -> _dna_info): (DNA block, its id, its _dna_info).
+pub(crate) fn dna_of<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, dinfo: &Bound<'py, PyDict>) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    let py = raw.py();
+    PyMemoryView::from_bound(raw)?; // the reference's memoryview(raw): its error for what isn't bytes
+    let mut dna = vec![];
+    {
+        let buf = Buf::new(raw, false)?;
+        for item in blocks.iter()? {
+            let (p, c, n) = block(item)?;
+            if c.as_deref() == Some(&b"DNA1"[..]) {
+                dna.extend_from_slice(sl(buf.bytes(), p, p.wrapping_add(n)));
+            }
+        }
+    }
+    let dna = PyBytes::new_bound(py, &dna);
+    let did = if blocks.is_truthy()? {
+        blake(py, dna.as_any(), 8)?.call_method0(intern!(py, "hexdigest"))?
+    } else {
+        PyString::new_bound(py, "").into_any()
+    };
+    if did.is_truthy()? && !dinfo.contains(&did)? {
+        dinfo.set_item(&did, dna_info(raw, blocks)?)?;
+    }
+    let info = match dinfo.get_item(&did)? {
+        Some(i) => i,
+        None => PyTuple::new_bound(py, [(-1i64).into_py(py), PyDict::new_bound(py).into_any().unbind()]).into_any(),
+    };
+    Ok((dna, did, info))
+}
+
 /// `_dna_digest(raw, blocks)` with the facade's cache `dinfo` (DNA id -> _dna_info): (DNA block, its id, _digest).
 #[pyfunction]
 fn snapdigest_dna_digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, dinfo: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
-        let py = raw.py();
-        PyMemoryView::from_bound(raw)?; // the reference's memoryview(raw): its error for what isn't bytes
-        let mut dna = vec![];
-        {
-            let buf = Buf::new(raw, false)?;
-            for item in blocks.iter()? {
-                let (p, c, n) = block(item)?;
-                if c.as_deref() == Some(&b"DNA1"[..]) {
-                    dna.extend_from_slice(sl(buf.bytes(), p, p.wrapping_add(n)));
-                }
-            }
-        }
-        let dna = PyBytes::new_bound(py, &dna);
-        let did = if blocks.is_truthy()? {
-            blake(py, dna.as_any(), 8)?.call_method0(intern!(py, "hexdigest"))?
-        } else {
-            PyString::new_bound(py, "").into_any()
-        };
-        if did.is_truthy()? && !dinfo.contains(&did)? {
-            dinfo.set_item(&did, dna_info(raw, blocks)?)?;
-        }
-        let info = match dinfo.get_item(&did)? {
-            Some(i) => i,
-            None => PyTuple::new_bound(py, [(-1i64).into_py(py), PyDict::new_bound(py).into_any().unbind()]).into_any(),
-        };
+        let (dna, did, info) = dna_of(raw, blocks, dinfo)?;
         let d = digest(raw, blocks, &info)?;
-        Ok(PyTuple::new_bound(py, [dna.into_any(), did, d]))
+        Ok(PyTuple::new_bound(raw.py(), [dna.into_any(), did, d]))
     })
 }
 

@@ -78,7 +78,9 @@ merging the stack, in the order of the pull requests (on #24).
    built and measured on 0.22.0 with no bump of their own and ship as a single engine bump, 0.23.0 and API 22 (part
    B2), one `native.py` line under API 22 naming what each move added; 24.14 (#168), 24.15 (#169), #141's two fixes
    (R090, R091) and the review's engine fixes were built and measured on 0.23.0 and ship as one more, 0.24.0 and
-   API 23 (part C2), the API 23 lines naming what each added or dropped.
+   API 23 (part C2), the API 23 lines naming what each added or dropped. Engine fixes that add or drop no name
+   (D223's Multires digest, the non-finite check before an SVD: merge D) ship as a patch, 0.24.1 with API 23, as
+   0.5.1 did.
 5. **As every ticket.** GIL and error rules of `dev/RUST_DESIGN.md`; full suites on Blender 4.2, 5.0, 5.1, 5.2 and
    5.3 before pushing; commit subjects end with `[skip ci]`; a draft PR into `claude/lucid-brahmagupta-9gsdsn`.
    A sub-issue that turns out bigger than one helper's context is split again before work starts.
