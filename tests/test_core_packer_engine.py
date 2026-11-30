@@ -6,6 +6,9 @@ against the Python packer (tests/reference/store.py) with a fake clock: random s
 offers (some damaged), activity and drains, then the user goes idle and the packer stops; the same entries packed and
 recompressed in the same order, with the same bytes, counters and errors. Stopping packs every step handed over; a
 step packed or replaced meanwhile is left alone; the thread packs while the main thread holds the GIL.
+The same bytes: zstd's only where python-zstandard has the engine's libzstd. With another one (Blender 4.2 and 5.0.1
+bundle older builds) the reference's zstd bodies are compressed again by the engine (_engine_zstd), so everything but
+the zstd bytes is still compared: header, codec, data, checksums, and what recompress decides from them.
 Run: <bpy python> tests/test_core_packer_engine.py"""
 import os
 import random
@@ -19,9 +22,9 @@ sys.path.insert(0, ROOT)
 
 import numpy as np  # noqa: E402
 import tests.runner as R  # noqa: E402
-from tests import corpus as C  # noqa: E402
-from tests.reference import store as ref  # noqa: E402
-from hindsight.core import step as S, store  # noqa: E402
+from tests import corpus as C, equiv  # noqa: E402
+from tests.reference import codec as rcodec, step as rstep, store as ref  # noqa: E402
+from hindsight.core import codec, step as S, store  # noqa: E402
 from hindsight.core.native import ENGINE as _N  # noqa: E402
 from hindsight.core.types import POSITION_KEY, TOPO, Entry, Snapshot, Step  # noqa: E402
 
@@ -54,6 +57,26 @@ def damaged(blob):
     return bytes(b)
 
 
+SAME_ZSTD = equiv.PY_ZSTD == equiv.ENGINE_ZSTD
+
+
+def _engine_zstd(blob):
+    """The reference's step blob with its zstd body as the engine's libzstd writes it. python-zstandard with another
+    libzstd (Blender 4.2 bundles 0.16.0, libzstd 1.5.0; 5.0.1 0.23.0, 1.5.6) writes other zstd bytes for the same data,
+    and only those differ: the body is decompressed (the frame's content size checked against the header's raw length)
+    and compressed again by the engine at the same level. Magic, header and codec id stay as the reference wrote them;
+    its checksum is checked, then made again. So it equals the engine's blob only if all of those and the data do."""
+    mv = memoryview(blob)
+    assert mv[:4] == rstep.STEP_MAGIC and zlib.crc32(mv[8:]) == int.from_bytes(mv[4:8], "little"), "checksum"
+    at = 10 + int.from_bytes(mv[8:10], "little")
+    if mv[at] not in (rcodec.ZSTD, rcodec.ZSTD_MAX):
+        return blob
+    raw = rcodec.decompress(mv[at:], rstep._FIXED.unpack_from(mv, 10)[-1])
+    body = codec.compress(raw, "zstd", mv[at] == rcodec.ZSTD_MAX)
+    prefix = mv[8:at]
+    return b"".join((mv[:4], zlib.crc32(body, zlib.crc32(prefix)).to_bytes(4, "little"), prefix, body))
+
+
 class _Clock:
     """The reference's time module with monotonic() on the test's clock."""
 
@@ -79,6 +102,8 @@ class RefSide:
 
         def parts_to_bytes(parts, codec):
             out = enc(parts, codec)
+            if not SAME_ZSTD:          # then the packers are compared by everything but the zstd bytes
+                out = _engine_zstd(out)
             self.log.append(("pack", zlib.crc32(out)))
             return out
 
@@ -237,6 +262,41 @@ def test_stopping_packs_every_step_handed_over():
             p.submit(e, "zlib")                           # after stop, packed right away
             assert e.is_packed(), side.name
     assert out[0] == out[1] and out[0][0] == len(blobs), (out[0][:2], out[1][:2])
+
+
+def _with(blob, raw=None, seq=None):
+    """The reference's blob with its data or its step number changed, still well formed (zstd by python-zstandard)."""
+    mv = memoryview(blob)
+    at = 10 + int.from_bytes(mv[8:10], "little")
+    prefix = bytearray(mv[8:at])
+    if seq is not None:
+        prefix[6:14] = seq.to_bytes(8, "little")             # the header's seq (rstep._FIXED, after its four bytes)
+    body = rcodec.compress(raw, "zstd") if raw is not None else bytes(mv[at:])
+    return b"".join((rstep.STEP_MAGIC, zlib.crc32(body, zlib.crc32(prefix)).to_bytes(4, "little"), prefix, body))
+
+
+def test_only_the_zstd_bytes_are_set_aside():
+    """_engine_zstd, what the reference packer's blobs go through where python-zstandard has another libzstd: the
+    engine's blob for the same step, from the reference's (on 1.5.0 and 1.5.6 corpus step 10's zstd bytes differ);
+    other data, another header field or a broken checksum stay different from it."""
+    st = S.step_from_bytes(corpus()[10])
+    a, want = ref.parts_to_bytes(st, "auto"), S.step_to_bytes(st, "auto")
+    assert _engine_zstd(a) == want
+    for c in ("zlib", "none"):
+        assert _engine_zstd(ref.parts_to_bytes(st, c)) == S.step_to_bytes(st, c), c
+    assert _with(a) == a
+    raw = bytearray(rcodec.decompress(a[10 + int.from_bytes(a[8:10], "little"):]))
+    raw[len(raw) // 2] ^= 1
+    assert _engine_zstd(_with(a, raw=bytes(raw))) != want, "other data"
+    assert _engine_zstd(_with(a, seq=st.seq + 1)) != want, "another header"
+    bad = bytearray(a)
+    bad[-1] ^= 1
+    try:
+        _engine_zstd(bytes(bad))
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("a broken checksum was taken")
 
 
 def test_a_step_packed_or_replaced_meanwhile_is_left_alone():
@@ -410,8 +470,10 @@ def test_store_is_a_facade():
 
 
 if __name__ == "__main__":
+    print("zstd bytes compared" if SAME_ZSTD else f"zstd compared by content: python-zstandard has libzstd "
+          f"{equiv.PY_ZSTD}, the engine {equiv.ENGINE_ZSTD}")
     for t in (test_same_as_the_python_packer, test_stopping_packs_every_step_handed_over,
-              test_a_step_packed_or_replaced_meanwhile_is_left_alone, test_results_are_taken_in_on_the_main_thread,
+              test_only_the_zstd_bytes_are_set_aside, test_a_step_packed_or_replaced_meanwhile_is_left_alone, test_results_are_taken_in_on_the_main_thread,
               test_the_packer_never_takes_the_gil, test_a_packer_let_go_early_frees_the_steps_it_held,
               test_hostile_input_is_counted_as_the_python_packer_counted_it, test_store_is_a_facade):
         R.run(t)

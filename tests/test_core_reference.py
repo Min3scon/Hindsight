@@ -146,15 +146,9 @@ def corpus_data():
             RNG.integers(0, 3, 200000, dtype=np.uint8).tobytes(), RNG.bytes(70000) + bytes(70000)]
 
 
-# libzstd the engine is built with (native/Cargo.lock: zstd-sys 2.1.3+zstd.1.5.7). zstd's output bytes
-# are only the same with the same libzstd: where python-zstandard has another one (CI pins 0.23.0 with
-# 1.5.6, Blender 4.2 bundles an older one), zstd is compared by what decompresses, not by bytes.
-ENGINE_ZSTD = (1, 5, 7)
-try:
-    import zstandard as _zs
-    PY_ZSTD = tuple(_zs.ZSTD_VERSION)
-except Exception:
-    PY_ZSTD = (0, 0, 0)
+# libzstd the engine is built with (native/Cargo.lock's zstd-sys) and python-zstandard's: zstd's output bytes
+# are only the same with the same libzstd, elsewhere zstd is compared by what decompresses, not by bytes.
+ENGINE_ZSTD, PY_ZSTD = equiv.ENGINE_ZSTD, equiv.PY_ZSTD
 
 
 def bytes_comparable(name) -> bool:
