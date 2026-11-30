@@ -246,10 +246,9 @@ def test_random():
 
 def main():
     H.fresh()
-    for t in (test_stops_are_the_engines, test_goto_history_sees_a_patched_stops, test_stops, test_engine_history,
-              test_hostile, test_random):
-        if not sys.argv[1:] or t.__name__ in sys.argv[1:]:
-            H.run(t)
+    for t in H.chosen([test_stops_are_the_engines, test_goto_history_sees_a_patched_stops, test_stops,
+                       test_engine_history, test_hostile, test_random]):
+        H.run(t)
     H.finish()
 
 
