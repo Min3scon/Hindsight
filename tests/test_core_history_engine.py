@@ -268,6 +268,44 @@ def test_histories_key():
         assert len(got) == 2 and got[0] == got[1], (field, got)
 
 
+def test_goto_sees_subclass_overrides():
+    """goto reads an exact History's reach and an exact Entry's fields directly (#141: the getters cost a one-step jump
+    2 us); a subclass may override them, so goto still reads a subclass's: a reach that stops at 5, an entry whose
+    target, step, meta and blob are counted as read. The states and the cursor are those of plain classes."""
+    start, steps, packed = make(1)
+    blobs = blobs_of(steps, packed)
+    read = []
+
+    def counted(name):
+        base = getattr(types.Entry, name)
+        return property(lambda self: read.append(name) or base.__get__(self),
+                        None if base.__set__ is None else lambda self, v: base.__set__(self, v))
+
+    class Seen(types.Entry):
+        __slots__ = ()
+        target, step, meta, blob = counted("target"), counted("step"), counted("meta"), counted("blob")
+
+    class Capped(history.History):
+        def reach(self):
+            return 0, 5
+
+    def jumped(hist, entry, to):
+        h = hist("h1", ["objA", "objB"])
+        h.entries = [entry(step=equiv.like(s, types)) if b is None else entry(blob=b, meta=copy.deepcopy(s.meta()))
+                     for s, b in zip(steps, blobs)]
+        states = {u: history.MeshState(start[0], {k: v.copy() for k, v in start[1].items()}) for u in ("objA", "objB")}
+        changed = [_changed(h.goto(p, states)) for p in to]
+        return changed, h.cursor, {u: _state_digest(st) for u, st in states.items()}
+
+    n = len(steps)
+    walk = [n, 0, n // 2, n]
+    plain = jumped(history.History, types.Entry, walk)
+    assert equiv._diff(jumped(history.History, Seen, walk), plain) is None
+    assert set(read) == {"target", "step", "meta", "blob"}, set(read)
+    capped = jumped(Capped, types.Entry, walk)
+    assert capped[1] == 5 and equiv._diff(capped, jumped(history.History, types.Entry, [5, 0, 5, 5])) is None
+
+
 def test_random_histories_jumped():
     """Every position forward and back, raw and packed steps, from two seeds."""
     for seed in (1, 2):
@@ -426,8 +464,8 @@ def test_gc_frees_cycles_through_a_history():
         assert held_and_freed(make) == (True, True), name
 
 
-for t in (test_history_holds_no_algorithm, test_histories_key, test_random_histories_jumped, test_corpus_histories_jumped,
-          test_damaged_and_unknown_steps, test_hostile_calls, test_hypothesis_calls,
+for t in (test_history_holds_no_algorithm, test_histories_key, test_goto_sees_subclass_overrides,
+          test_random_histories_jumped, test_corpus_histories_jumped, test_damaged_and_unknown_steps, test_hostile_calls, test_hypothesis_calls,
           test_gc_frees_cycles_through_a_history):
     H.run(t)
 H.finish()
