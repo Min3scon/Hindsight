@@ -1195,8 +1195,24 @@ fn cached_target<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, st: &Bound<'py, Py
 }
 
 // ------------------------------------------------------------------ bones
+/// tests/reference/bone_scale.py's `_bad`: a NaN or an infinity in a float array among `xs` (LAPACK's SVD can loop
+/// forever on one: numpy 2.4.6's pinv, #144's CI hang).
+fn bad(xs: &[&Bound<'_, PyAny>]) -> PyResult<bool> {
+    for x in xs {
+        let py = x.py();
+        let kind = np(py, "asarray")?.call1((*x,))?.getattr(intern!(py, "dtype"))?.getattr(intern!(py, "kind"))?;
+        if PyString::new_bound(py, "fc").contains(kind)?
+            && !np(py, "isfinite")?.call1((*x,))?.call_method0(intern!(py, "all"))?.is_truthy()?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The matrix math of bl/camrig.py's `_bone_scale`: for each deforming bone's (pose matrix, rest matrix), the
-/// 2-norm of the 3x3 part of pose @ pinv(rest); the largest, at least 1.
+/// 2-norm of the 3x3 part of pose @ pinv(rest); the largest, at least 1. inf for a NaN or an infinity in a matrix
+/// or in pose @ pinv(rest).
 #[pyfunction]
 #[pyo3(name = "camrig_bone_scale")]
 fn bone_scale<'py>(py: Python<'py>, pairs: &Bound<'py, PyAny>) -> PyResult<f64> {
@@ -1206,7 +1222,13 @@ fn bone_scale<'py>(py: Python<'py>, pairs: &Bound<'py, PyAny>) -> PyResult<f64> 
         let s3 = PySlice::new_bound(py, 0, 3, 1);
         for p in pairs.iter()? {
             let (pose, rest) = pair(&p?)?;
+            if bad(&[&pose, &rest])? {
+                return Ok(f64::INFINITY);
+            }
             let d = matmul(&pose, &pinv.call1((rest,))?)?;
+            if bad(&[&d])? {
+                return Ok(f64::INFINITY);
+            }
             s = pmax(s, fl(&norm.call1((d.get_item((&s3, &s3))?, 2))?)?);
         }
         Ok(s)
@@ -1215,12 +1237,19 @@ fn bone_scale<'py>(py: Python<'py>, pairs: &Bound<'py, PyAny>) -> PyResult<f64> 
 
 /// The factor `_bone_scale` multiplies that by (bl/camrig.py's `_similarity_error`), from the armature's and the
 /// mesh's world matrices: the largest over the smallest singular value of the 3x3 part of pinv(arm) @ ob (1 for a
-/// change of spaces that keeps shapes), 1e6 when the smallest is at most 1e-12.
+/// change of spaces that keeps shapes), 1e6 when the smallest is at most 1e-12; inf for a NaN or an infinity in
+/// either matrix or in pinv(arm) @ ob.
 #[pyfunction]
 #[pyo3(name = "camrig_similarity_error")]
 fn similarity_error<'py>(py: Python<'py>, arm: &Bound<'py, PyAny>, ob: &Bound<'py, PyAny>) -> PyResult<f64> {
     guard(|| {
+        if bad(&[arm, ob])? {
+            return Ok(f64::INFINITY);
+        }
         let m = matmul(&la(py, "pinv")?.call1((arm,))?, ob)?;
+        if bad(&[&m])? {
+            return Ok(f64::INFINITY);
+        }
         let s3 = PySlice::new_bound(py, 0, 3, 1);
         let no_uv = kw(py, &[("compute_uv", false.into_py(py).into_bound(py))])?;
         let sv = la(py, "svd")?.call((m.get_item((&s3, &s3))?,), Some(&no_uv))?;
