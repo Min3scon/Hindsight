@@ -22,6 +22,9 @@ use pyo3::{PyTraverseError, PyVisit};
 use crate::guard;
 
 const FORMAT5: i64 = 5;
+/// #144: steps an index part may list for one history, 42 times the most any keeps (prefs max_steps, at most
+/// 100,000); more is MemoryError, needing no part data. tests/reference/format5.py's MOST_STEPS.
+const MOST_STEPS: usize = 1 << 22;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
@@ -891,6 +894,10 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
                 if n.lt(0)? || n.gt(floordiv.call1((int(py, &pd.get_item(intern!(py, "len"))?)?, 8))?)? {
                     return Err(PyValueError::new_err(format!("the index part lists {} steps for a step part of {} bytes",
                                                              n.str()?, pd.get_item(intern!(py, "len"))?.str()?)));
+                }
+                if n.add(slots.len())?.gt(MOST_STEPS)? {
+                    return Err(PyMemoryError::new_err(format!(
+                        "the index part lists more than {MOST_STEPS} steps for one history")));
                 }
                 let size = if p.is_none() { 0 } else { p.len()? };
                 if n.gt(size / 8)? {

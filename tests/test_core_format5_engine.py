@@ -373,9 +373,11 @@ def test_hostile_index_parts():
 
 
 def test_lying_step_count_builds_no_slots():
-    """CI on macOS (#144): an index part listing more steps (2**23, which its own "len" allows) than its step part's
-    bytes or its step table before "begin" can hold raises MemoryError on both sides, the step part short or missing,
-    and builds none of the slots. macOS hands out the memory for 2**40 slots and kills the process filling it."""
+    """CI on macOS (#144): an index part listing more steps than a history may hold raises MemoryError on both sides
+    and builds none of the slots: the ceiling of steps for one history (MOST_STEPS, 2**22, which its own "len" allows)
+    for a step part whose bytes and step table before "begin" can't hold them, short or missing; and, "begin" lying
+    too, more than the ceiling, in one step part short or missing, or across two. macOS hands out the memory for 2**40
+    slots and kills the process filling it."""
     plan = {"hists": [{"members": 1, "steps": [(False, 1), (True, 2), (False, 3)], "cursor": 2, "morph": None,
                        "enabled": True}], "use_global": False, "preserve": True, "disabled": [], "sid": "z",
             "chosen": False}
@@ -383,9 +385,16 @@ def test_lying_step_count_builds_no_slots():
     good = payload_of(index, parts)
     doc = persist.index_doc(index, None)
     uid = doc["histories"][0]["uid"]
-    doc["histories"][0]["parts"][0].update(n=2 ** 23, len=2 ** 26)
-    for kept in (True, False):
-        p = dict(good, index=persist._N.index_build(json.dumps(doc).encode()), index_copy=None)
+    c = 1 << 22         # the reference's and the engine's MOST_STEPS
+    short = {"n": c, "len": 8 * c}
+    over = {"n": c + 1, "len": 8 * c + 8, "begin": 8 * c + 8}
+    cases = [(lambda ps: ps[0].update(short), True), (lambda ps: ps[0].update(short), False),
+             (lambda ps: ps[0].update(over), True), (lambda ps: ps[0].update(over), False),
+             (lambda ps: ps.append(dict(ps[0], n=c, len=8 * c, begin=8 * c)), True)]     # part 1 missing
+    for k, (edit, kept) in enumerate(cases):
+        d = json.loads(json.dumps(doc))
+        edit(d["histories"][0]["parts"])
+        p = dict(good, index=persist._N.index_build(json.dumps(d).encode()), index_copy=None)
         p[uid] = dict(good[uid]) if kept else {}
         tracemalloc.start()
         try:
@@ -393,8 +402,8 @@ def test_lying_step_count_builds_no_slots():
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        assert isinstance(r, MemoryError) and peak < 50 << 20, (kept, r, peak >> 20)
-
+        assert isinstance(r, MemoryError) and ("more than" in str(r)) == (k >= 2) and peak < 50 << 20, (
+            k, r, peak >> 20)
 
 def main():
     for t in (test_facades_name_the_engine, test_json_helpers, test_saves_write_the_same, test_threads_encode_the_same,
