@@ -12,6 +12,7 @@ use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyDict, PyList, PyModule, PyString, PyTuple};
 use pyo3::PyTypeInfo;
 use pyo3::{PyTraverseError, PyVisit};
+use crate::guard;
 
 // The cycle collector sees what each object holds, as it does through a dataclass (gc.get_referents, cycles freed).
 macro_rules! gc_visit { ($v:ident, $s:ident; $($f:ident),*) => {{ $($v.call(&$s.$f)?;)* Ok(()) }} }
@@ -132,8 +133,10 @@ fn setup(py: Python<'_>) -> PyResult<&(PyObject, PyObject, PyObject)> {
 /// module whose `step_to_bytes` `Entry.pack` and `Entry.to_bytes` call.
 #[pyfunction]
 fn types_setup(py: Python<'_>, channel_types: PyObject, bits_dtype: PyObject, step_module: PyObject) -> PyResult<()> {
-    let _ = SETUP.set(py, (channel_types, bits_dtype, step_module));
-    Ok(())
+    guard(|| {
+        let _ = SETUP.set(py, (channel_types, bits_dtype, step_module));
+        Ok(())
+    })
 }
 
 fn iadd<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -260,27 +263,31 @@ impl ChannelDelta {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut a = bind(py, "ChannelDelta", CD, 3, args, kwargs)?;
-        Ok(ChannelDelta {
-            key: take(&mut a, 0, || unreachable!())?, idx: take(&mut a, 1, || unreachable!())?,
-            vals: take(&mut a, 2, || unreachable!())?,
-            exists: take(&mut a, 3, || Ok(EXISTS.get_or_init(py, || (true, true).into_py(py)).clone_ref(py)))?,
-            op: take(&mut a, 4, || Ok(0.into_py(py)))?,
+        guard(|| {
+            let mut a = bind(py, "ChannelDelta", CD, 3, args, kwargs)?;
+            Ok(ChannelDelta {
+                key: take(&mut a, 0, || unreachable!())?, idx: take(&mut a, 1, || unreachable!())?,
+                vals: take(&mut a, 2, || unreachable!())?,
+                exists: take(&mut a, 3, || Ok(EXISTS.get_or_init(py, || (true, true).into_py(py)).clone_ref(py)))?,
+                op: take(&mut a, 4, || Ok(0.into_py(py)))?,
+            })
         })
     }
 
     fn nbytes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (i, v) = { let s = slf.borrow(); (s.idx.clone_ref(py), s.vals.clone_ref(py)) };
-        let n = i.bind(py).getattr(intern!(py, "nbytes"))?.add(v.bind(py).getattr(intern!(py, "nbytes"))?)?;
-        Ok(builtin(py, "int")?.call1((n,))?.add(64)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let (i, v) = { let s = slf.borrow(); (s.idx.clone_ref(py), s.vals.clone_ref(py)) };
+            let n = i.bind(py).getattr(intern!(py, "nbytes"))?.add(v.bind(py).getattr(intern!(py, "nbytes"))?)?;
+            Ok(builtin(py, "int")?.call1((n,))?.add(64)?.unbind())
+        })
     }
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject { slots(py, CD) }
-    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { dc_cmp(slf.as_any(), o, op, "ChannelDelta") }
-    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { dc_repr(slf.as_any(), "ChannelDelta") }
-    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { reduce(slf.as_any(), CD) }
+    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { guard(|| dc_cmp(slf.as_any(), o, op, "ChannelDelta")) }
+    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| dc_repr(slf.as_any(), "ChannelDelta")) }
+    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| reduce(slf.as_any(), CD)) }
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> { gc_visit!(v, self; key, idx, vals, exists, op) }
     fn __clear__(&mut self) { gc_clear!(self; key, idx, vals, exists, op) }
 }
@@ -299,37 +306,43 @@ impl Snapshot {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut a = bind(py, "Snapshot", SN, 2, args, kwargs)?;
-        Ok(Snapshot { counts: take(&mut a, 0, || unreachable!())?, arrays: take(&mut a, 1, || unreachable!())? })
+        guard(|| {
+            let mut a = bind(py, "Snapshot", SN, 2, args, kwargs)?;
+            Ok(Snapshot { counts: take(&mut a, 0, || unreachable!())?, arrays: take(&mut a, 1, || unreachable!())? })
+        })
     }
 
     fn nbytes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let arrays = slf.borrow().arrays.clone_ref(py);
-        let mut items = Vec::new();
-        for a in arrays.bind(py).call_method0(intern!(py, "values"))?.iter()? {
-            items.push(a?.getattr(intern!(py, "nbytes"))?);
-        }
-        Ok(builtin(py, "int")?.call1((sum(py, items)?,))?.add(128)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let arrays = slf.borrow().arrays.clone_ref(py);
+            let mut items = Vec::new();
+            for a in arrays.bind(py).call_method0(intern!(py, "values"))?.iter()? {
+                items.push(a?.getattr(intern!(py, "nbytes"))?);
+            }
+            Ok(builtin(py, "int")?.call1((sum(py, items)?,))?.add(128)?.unbind())
+        })
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Snapshot> {
-        let py = slf.py();
-        let (c, arrays) = { let s = slf.borrow(); (s.counts.clone_ref(py), s.arrays.clone_ref(py)) };
-        let counts = builtin(py, "dict")?.call1((c,))?;
-        let out = PyDict::new_bound(py);
-        for kv in arrays.bind(py).call_method0(intern!(py, "items"))?.iter()? {
-            let (k, v) = unpack2(py, &kv?)?;
-            out.set_item(k, v.call_method0(intern!(py, "copy"))?)?;
-        }
-        Ok(Snapshot { counts: counts.unbind(), arrays: out.into_any().unbind() })
+        guard(|| {
+            let py = slf.py();
+            let (c, arrays) = { let s = slf.borrow(); (s.counts.clone_ref(py), s.arrays.clone_ref(py)) };
+            let counts = builtin(py, "dict")?.call1((c,))?;
+            let out = PyDict::new_bound(py);
+            for kv in arrays.bind(py).call_method0(intern!(py, "items"))?.iter()? {
+                let (k, v) = unpack2(py, &kv?)?;
+                out.set_item(k, v.call_method0(intern!(py, "copy"))?)?;
+            }
+            Ok(Snapshot { counts: counts.unbind(), arrays: out.into_any().unbind() })
+        })
     }
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject { slots(py, SN) }
-    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { dc_cmp(slf.as_any(), o, op, "Snapshot") }
-    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { dc_repr(slf.as_any(), "Snapshot") }
-    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { reduce(slf.as_any(), SN) }
+    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { guard(|| dc_cmp(slf.as_any(), o, op, "Snapshot")) }
+    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| dc_repr(slf.as_any(), "Snapshot")) }
+    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| reduce(slf.as_any(), SN)) }
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> { gc_visit!(v, self; counts, arrays) }
     fn __clear__(&mut self) { gc_clear!(self; counts, arrays) }
 }
@@ -378,29 +391,33 @@ impl DataChange {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut a = bind(py, "DataChange", DC, 3, args, kwargs)?;
-        Ok(DataChange { adapter: take(&mut a, 0, || unreachable!())?, target: take(&mut a, 1, || unreachable!())?,
-                        changes: take(&mut a, 2, || unreachable!())? })
+        guard(|| {
+            let mut a = bind(py, "DataChange", DC, 3, args, kwargs)?;
+            Ok(DataChange { adapter: take(&mut a, 0, || unreachable!())?, target: take(&mut a, 1, || unreachable!())?,
+                            changes: take(&mut a, 2, || unreachable!())? })
+        })
     }
 
     fn nbytes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let ch = slf.borrow().changes.clone_ref(py);
-        let ch = ch.bind(py);
-        let n = 96 + 48 * ch.len()? as i64;
-        let mut items = Vec::new();
-        for v in ch.call_method0(intern!(py, "values"))?.iter()? {
-            let (o, w) = unpack2(py, &v?)?;
-            items.push((value_size(py, &o, 0)? + value_size(py, &w, 0)?).into_py(py).into_bound(py));
-        }
-        Ok(n.into_py(py).bind(py).add(sum(py, items)?)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let ch = slf.borrow().changes.clone_ref(py);
+            let ch = ch.bind(py);
+            let n = 96 + 48 * ch.len()? as i64;
+            let mut items = Vec::new();
+            for v in ch.call_method0(intern!(py, "values"))?.iter()? {
+                let (o, w) = unpack2(py, &v?)?;
+                items.push((value_size(py, &o, 0)? + value_size(py, &w, 0)?).into_py(py).into_bound(py));
+            }
+            Ok(n.into_py(py).bind(py).add(sum(py, items)?)?.unbind())
+        })
     }
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject { slots(py, DC) }
-    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { dc_cmp(slf.as_any(), o, op, "DataChange") }
-    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { dc_repr(slf.as_any(), "DataChange") }
-    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { reduce(slf.as_any(), DC) }
+    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { guard(|| dc_cmp(slf.as_any(), o, op, "DataChange")) }
+    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| dc_repr(slf.as_any(), "DataChange")) }
+    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| reduce(slf.as_any(), DC)) }
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> { gc_visit!(v, self; adapter, target, changes) }
     fn __clear__(&mut self) { gc_clear!(self; adapter, target, changes) }
 }
@@ -428,56 +445,62 @@ impl Step {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut a = bind(py, "Step", ST, 4, args, kwargs)?;
-        let none = || Ok(py.None());
-        Ok(Step {
-            seq: take(&mut a, 0, || unreachable!())?, label: take(&mut a, 1, || unreachable!())?,
-            mode: take(&mut a, 2, || unreachable!())?, target: take(&mut a, 3, || unreachable!())?,
-            time: take(&mut a, 4, || Ok(0.0f64.into_py(py)))?,
-            kind: take(&mut a, 5, || Ok(intern!(py, "DELTA").clone().into_any().unbind()))?,
-            deltas: take(&mut a, 6, || Ok(PyList::empty_bound(py).into_any().unbind()))?,
-            before: take(&mut a, 7, none)?, after: take(&mut a, 8, none)?,
-            extra: take(&mut a, 9, || Ok(PyDict::new_bound(py).into_any().unbind()))?,
-            records: take(&mut a, 10, || Ok(PyList::empty_bound(py).into_any().unbind()))?,
+        guard(|| {
+            let mut a = bind(py, "Step", ST, 4, args, kwargs)?;
+            let none = || Ok(py.None());
+            Ok(Step {
+                seq: take(&mut a, 0, || unreachable!())?, label: take(&mut a, 1, || unreachable!())?,
+                mode: take(&mut a, 2, || unreachable!())?, target: take(&mut a, 3, || unreachable!())?,
+                time: take(&mut a, 4, || Ok(0.0f64.into_py(py)))?,
+                kind: take(&mut a, 5, || Ok(intern!(py, "DELTA").clone().into_any().unbind()))?,
+                deltas: take(&mut a, 6, || Ok(PyList::empty_bound(py).into_any().unbind()))?,
+                before: take(&mut a, 7, none)?, after: take(&mut a, 8, none)?,
+                extra: take(&mut a, 9, || Ok(PyDict::new_bound(py).into_any().unbind()))?,
+                records: take(&mut a, 10, || Ok(PyList::empty_bound(py).into_any().unbind()))?,
+            })
         })
     }
 
     fn nbytes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (d, r, b, a) = {
-            let s = slf.borrow();
-            (s.deltas.clone_ref(py), s.records.clone_ref(py), s.before.clone_ref(py), s.after.clone_ref(py))
-        };
-        let each = |l: &PyObject| -> PyResult<Vec<Bound<'_, PyAny>>> {
-            l.bind(py).iter()?.map(|x| x?.call_method0(intern!(py, "nbytes"))).collect()
-        };
-        let d = sum(py, each(&d)?)?;
-        let mut n = 256i64.into_py(py).into_bound(py).add(d)?;
-        n = n.add(sum(py, each(&r)?)?)?;
-        for s in [b, a] {
-            if !s.is_none(py) {
-                n = iadd(py, &n, &s.bind(py).call_method0(intern!(py, "nbytes"))?)?;
+        guard(|| {
+            let py = slf.py();
+            let (d, r, b, a) = {
+                let s = slf.borrow();
+                (s.deltas.clone_ref(py), s.records.clone_ref(py), s.before.clone_ref(py), s.after.clone_ref(py))
+            };
+            let each = |l: &PyObject| -> PyResult<Vec<Bound<'_, PyAny>>> {
+                l.bind(py).iter()?.map(|x| x?.call_method0(intern!(py, "nbytes"))).collect()
+            };
+            let d = sum(py, each(&d)?)?;
+            let mut n = 256i64.into_py(py).into_bound(py).add(d)?;
+            n = n.add(sum(py, each(&r)?)?)?;
+            for s in [b, a] {
+                if !s.is_none(py) {
+                    n = iadd(py, &n, &s.bind(py).call_method0(intern!(py, "nbytes"))?)?;
+                }
             }
-        }
-        Ok(n.unbind())
+            Ok(n.unbind())
+        })
     }
 
     fn meta(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let s = slf.borrow();
-        let m = PyDict::new_bound(py);
-        for (k, v) in [("seq", &s.seq), ("label", &s.label), ("mode", &s.mode), ("target", &s.target),
-                       ("time", &s.time), ("kind", &s.kind), ("extra", &s.extra)] {
-            m.set_item(k, v)?;
-        }
-        Ok(m.into_any().unbind())
+        guard(|| {
+            let py = slf.py();
+            let s = slf.borrow();
+            let m = PyDict::new_bound(py);
+            for (k, v) in [("seq", &s.seq), ("label", &s.label), ("mode", &s.mode), ("target", &s.target),
+                           ("time", &s.time), ("kind", &s.kind), ("extra", &s.extra)] {
+                m.set_item(k, v)?;
+            }
+            Ok(m.into_any().unbind())
+        })
     }
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject { slots(py, ST) }
-    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { dc_cmp(slf.as_any(), o, op, "Step") }
-    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { dc_repr(slf.as_any(), "Step") }
-    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { reduce(slf.as_any(), ST) }
+    fn __richcmp__(slf: &Bound<'_, Self>, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<PyObject> { guard(|| dc_cmp(slf.as_any(), o, op, "Step")) }
+    fn __repr__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| dc_repr(slf.as_any(), "Step")) }
+    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| reduce(slf.as_any(), ST)) }
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
         gc_visit!(v, self; seq, label, mode, target, time, kind, deltas, before, after, extra, records)
     }
@@ -509,63 +532,73 @@ impl Slice {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut a = bind(py, "Slice", SL, 3, args, kwargs)?;
-        let int = builtin(py, "int")?;
-        let part = take(&mut a, 0, || unreachable!())?;
-        let off = int.call1((a[1].take().unwrap(),))?.unbind();
-        let n = int.call1((a[2].take().unwrap(),))?.unbind();
-        Ok(Slice { part, off, n })
+        guard(|| {
+            let mut a = bind(py, "Slice", SL, 3, args, kwargs)?;
+            let int = builtin(py, "int")?;
+            let part = take(&mut a, 0, || unreachable!())?;
+            let off = int.call1((a[1].take().unwrap(),))?.unbind();
+            let n = int.call1((a[2].take().unwrap(),))?.unbind();
+            Ok(Slice { part, off, n })
+        })
     }
 
     fn __len__(slf: &Bound<'_, Self>) -> PyResult<usize> {
-        let py = slf.py();
-        let n: i64 = slf.borrow().n.extract(py)?;
-        usize::try_from(n).map_err(|_| PyValueError::new_err("__len__() should return >= 0"))
+        guard(|| {
+            let py = slf.py();
+            let n: i64 = slf.borrow().n.extract(py)?;
+            usize::try_from(n).map_err(|_| PyValueError::new_err("__len__() should return >= 0"))
+        })
     }
 
     /// A byte, or a copy of a run of bytes (step 1), as the step's own bytes would give.
     fn __getitem__(slf: &Bound<'_, Self>, i: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (p, off, n) = part_bytes(py, slf)?;
-        if i.get_type().is(&pyo3::types::PySlice::type_object_bound(py)) {
-            let r = i.call_method1(intern!(py, "indices"), (&n,))?;
-            let [a, z, _] = unpack3(py, &r)?;
-            let hi = if z.gt(&a)? { z } else { a.clone() };
-            let s = span(py, &off.add(&a)?, &off.add(hi)?)?;
-            return Ok(p.getattr(intern!(py, "bytes"))?.get_item(s)?.unbind());
-        }
-        let mut i = i.clone();
-        if i.lt(0)? {
-            i = iadd(py, &i, &n)?;
-        }
-        let inside = 0i64.into_py(py).into_bound(py).le(&i)? && i.lt(&n)?;
-        if !inside {
-            return Err(PyIndexError::new_err(i.unbind()));
-        }
-        Ok(p.getattr(intern!(py, "bytes"))?.get_item(off.add(i)?)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let (p, off, n) = part_bytes(py, slf)?;
+            if i.get_type().is(&pyo3::types::PySlice::type_object_bound(py)) {
+                let r = i.call_method1(intern!(py, "indices"), (&n,))?;
+                let [a, z, _] = unpack3(py, &r)?;
+                let hi = if z.gt(&a)? { z } else { a.clone() };
+                let s = span(py, &off.add(&a)?, &off.add(hi)?)?;
+                return Ok(p.getattr(intern!(py, "bytes"))?.get_item(s)?.unbind());
+            }
+            let mut i = i.clone();
+            if i.lt(0)? {
+                i = iadd(py, &i, &n)?;
+            }
+            let inside = 0i64.into_py(py).into_bound(py).le(&i)? && i.lt(&n)?;
+            if !inside {
+                return Err(PyIndexError::new_err(i.unbind()));
+            }
+            Ok(p.getattr(intern!(py, "bytes"))?.get_item(off.add(i)?)?.unbind())
+        })
     }
 
     /// The step's bytes, copied out (None while Blender holds the step part).
     fn copy(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (p, off, n) = part_bytes(py, slf)?;
-        let b = p.getattr(intern!(py, "bytes"))?;
-        if b.is_none() {
-            return Ok(py.None());
-        }
-        Ok(b.get_item(span(py, &off, &off.add(&n)?)?)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let (p, off, n) = part_bytes(py, slf)?;
+            let b = p.getattr(intern!(py, "bytes"))?;
+            if b.is_none() {
+                return Ok(py.None());
+            }
+            Ok(b.get_item(span(py, &off, &off.add(&n)?)?)?.unbind())
+        })
     }
 
     fn view(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (p, off, n) = part_bytes(py, slf)?;
-        let m = builtin(py, "memoryview")?.call1((p.getattr(intern!(py, "bytes"))?,))?;
-        Ok(m.get_item(span(py, &off, &off.add(&n)?)?)?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let (p, off, n) = part_bytes(py, slf)?;
+            let m = builtin(py, "memoryview")?.call1((p.getattr(intern!(py, "bytes"))?,))?;
+            Ok(m.get_item(span(py, &off, &off.add(&n)?)?)?.unbind())
+        })
     }
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject { slots(py, SL) }
-    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { reduce(slf.as_any(), SL) }
+    fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> { guard(|| reduce(slf.as_any(), SL)) }
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> { gc_visit!(v, self; part, off, n) }
     fn __clear__(&mut self) { gc_clear!(self; part, off, n) }
 }
@@ -610,73 +643,87 @@ impl Entry {
     #[new]
     #[pyo3(signature = (*args, **kwargs))]
     fn new(py: Python<'_>, args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let a = bind(py, "Entry", EN, 0, args, kwargs)?;
-        let get = |i: usize| a[i].clone().unwrap_or_else(|| py.None().into_bound(py));
-        let (step, blob, meta, crc) = (get(0), get(1), get(2), get(3));
-        let bc = if blob.is_none() {
-            no_blob(py)
-        } else {
-            let c = if !crc.is_none() { crc } else { crc_of(py, &blob)? };
-            (blob, c).into_py(py)
-        };
-        let meta = if !meta.is_none() {
-            meta
-        } else if step.is_truthy()? {
-            step.call_method0(intern!(py, "meta"))?
-        } else {
-            PyDict::new_bound(py).into_any()
-        };
-        Ok(Entry { meta: meta.unbind(), step: step.unbind(), bc, nb: py.None() })
+        guard(|| {
+            let a = bind(py, "Entry", EN, 0, args, kwargs)?;
+            let get = |i: usize| a[i].clone().unwrap_or_else(|| py.None().into_bound(py));
+            let (step, blob, meta, crc) = (get(0), get(1), get(2), get(3));
+            let bc = if blob.is_none() {
+                no_blob(py)
+            } else {
+                let c = if !crc.is_none() { crc } else { crc_of(py, &blob)? };
+                (blob, c).into_py(py)
+            };
+            let meta = if !meta.is_none() {
+                meta
+            } else if step.is_truthy()? {
+                step.call_method0(intern!(py, "meta"))?
+            } else {
+                PyDict::new_bound(py).into_any()
+            };
+            Ok(Entry { meta: meta.unbind(), step: step.unbind(), bc, nb: py.None() })
+        })
     }
 
     #[getter]
     fn get_blob(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let b = slf.borrow().bc.bind(py).get_item(0)?;
-        Ok(if is_slice(py, &b) { b.call_method0(intern!(py, "copy"))?.unbind() } else { b.unbind() })
+        guard(|| {
+            let py = slf.py();
+            let b = slf.borrow().bc.bind(py).get_item(0)?;
+            Ok(if is_slice(py, &b) { b.call_method0(intern!(py, "copy"))?.unbind() } else { b.unbind() })
+        })
     }
 
     #[setter]
     fn set_blob(slf: &Bound<'_, Self>, b: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
-        let py = slf.py();
-        let bc = match b {
-            Some(b) if !b.is_none() => (b, crc_of(py, b)?).into_py(py),
-            _ => no_blob(py),
-        };
-        slf.borrow_mut().bc = bc;
-        Ok(())
+        guard(|| {
+            let py = slf.py();
+            let bc = match b {
+                Some(b) if !b.is_none() => (b, crc_of(py, b)?).into_py(py),
+                _ => no_blob(py),
+            };
+            slf.borrow_mut().bc = bc;
+            Ok(())
+        })
     }
 
     /// (packed bytes, their CRC-32), read together; (None, None) while the step is raw.
     fn blob_crc(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let bc = slf.borrow().bc.clone_ref(py).into_bound(py);
-        let b = bc.get_item(0)?;
-        if is_slice(py, &b) {
-            return Ok((b.call_method0(intern!(py, "copy"))?, bc.get_item(1)?).into_py(py));
-        }
-        Ok(bc.unbind())
+        guard(|| {
+            let py = slf.py();
+            let bc = slf.borrow().bc.clone_ref(py).into_bound(py);
+            let b = bc.get_item(0)?;
+            if is_slice(py, &b) {
+                return Ok((b.call_method0(intern!(py, "copy"))?, bc.get_item(1)?).into_py(py));
+            }
+            Ok(bc.unbind())
+        })
     }
 
     #[getter]
     fn seq(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let m = slf.borrow().meta.clone_ref(py);
-        Ok(m.bind(py).get_item(intern!(py, "seq"))?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let m = slf.borrow().meta.clone_ref(py);
+            Ok(m.bind(py).get_item(intern!(py, "seq"))?.unbind())
+        })
     }
 
     #[getter]
     fn target(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let m = slf.borrow().meta.clone_ref(py);
-        Ok(m.bind(py).get_item(intern!(py, "target"))?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let m = slf.borrow().meta.clone_ref(py);
+            Ok(m.bind(py).get_item(intern!(py, "target"))?.unbind())
+        })
     }
 
     #[getter]
     fn kind(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let m = slf.borrow().meta.clone_ref(py);
-        Ok(m.bind(py).call_method1(intern!(py, "get"), ("kind", "DELTA"))?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let m = slf.borrow().meta.clone_ref(py);
+            Ok(m.bind(py).call_method1(intern!(py, "get"), ("kind", "DELTA"))?.unbind())
+        })
     }
 
     fn is_packed(&self, py: Python<'_>) -> bool {
@@ -684,83 +731,98 @@ impl Entry {
     }
 
     fn nbytes(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let (st, bc) = { let s = slf.borrow(); (s.step.clone_ref(py), s.bc.clone_ref(py)) };
-        if !st.is_none(py) {
-            return Ok(st.bind(py).call_method0(intern!(py, "nbytes"))?.unbind());
-        }
-        let b = bc.bind(py).get_item(0)?;     // a Slice gives its length without a copy
-        Ok(if b.is_none() { 128.into_py(py) } else { (b.len()? + 128).into_py(py) })
+        guard(|| {
+            let py = slf.py();
+            let (st, bc) = { let s = slf.borrow(); (s.step.clone_ref(py), s.bc.clone_ref(py)) };
+            if !st.is_none(py) {
+                return Ok(st.bind(py).call_method0(intern!(py, "nbytes"))?.unbind());
+            }
+            let b = bc.bind(py).get_item(0)?;     // a Slice gives its length without a copy
+            Ok(if b.is_none() { 128.into_py(py) } else { (b.len()? + 128).into_py(py) })
+        })
     }
 
     /// Return the Step, unpacking (without caching) if packed.
     fn load(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let st = slf.borrow().step.clone_ref(py);
-        if !st.is_none(py) {
-            return Ok(st);
-        }
-        step_from_bytes(py, &slf.getattr(intern!(py, "blob"))?)
+        guard(|| {
+            let py = slf.py();
+            let st = slf.borrow().step.clone_ref(py);
+            if !st.is_none(py) {
+                return Ok(st);
+            }
+            step_from_bytes(py, &slf.getattr(intern!(py, "blob"))?)
+        })
     }
 
     #[pyo3(signature = (codec = None))]
     fn pack(slf: &Bound<'_, Self>, codec: Option<PyObject>) -> PyResult<()> {
-        let py = slf.py();
-        // shortcut: an explicit codec=None is taken as "auto" (the Python passed None on); nothing passes None
-        let codec = codec.unwrap_or_else(|| "auto".into_py(py));
-        let st = slf.borrow().step.clone_ref(py);
-        if st.is_none(py) {
-            return Ok(());
-        }
-        let b = step_to_bytes(py)?.call1((st, codec))?;
-        slf.setattr(intern!(py, "blob"), b)?;
-        slf.borrow_mut().step = py.None();
-        Ok(())
+        guard(|| {
+            let py = slf.py();
+            // shortcut: an explicit codec=None is taken as "auto" (the Python passed None on); nothing passes None
+            let codec = codec.unwrap_or_else(|| "auto".into_py(py));
+            let st = slf.borrow().step.clone_ref(py);
+            if st.is_none(py) {
+                return Ok(());
+            }
+            let b = step_to_bytes(py)?.call1((st, codec))?;
+            slf.setattr(intern!(py, "blob"), b)?;
+            slf.borrow_mut().step = py.None();
+            Ok(())
+        })
     }
 
     /// Packed form. effort 0 (fast) for writes on the main thread; 1 (best) otherwise.
     #[pyo3(signature = (codec = None, effort = None))]
     fn to_bytes(slf: &Bound<'_, Self>, codec: Option<PyObject>, effort: Option<PyObject>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let codec = codec.unwrap_or_else(|| "auto".into_py(py));     // shortcut: as in pack
-        let effort = effort.unwrap_or_else(|| 1i64.into_py(py));
-        let b = slf.getattr(intern!(py, "blob"))?;
-        if !b.is_none() {
-            return Ok(b.unbind());
-        }
-        let st = slf.borrow().step.clone_ref(py);
-        Ok(step_to_bytes(py)?.call1((st, codec, effort))?.unbind())
+        guard(|| {
+            let py = slf.py();
+            let codec = codec.unwrap_or_else(|| "auto".into_py(py));     // shortcut: as in pack
+            let effort = effort.unwrap_or_else(|| 1i64.into_py(py));
+            let b = slf.getattr(intern!(py, "blob"))?;
+            if !b.is_none() {
+                return Ok(b.unbind());
+            }
+            let st = slf.borrow().step.clone_ref(py);
+            Ok(step_to_bytes(py)?.call1((st, codec, effort))?.unbind())
+        })
     }
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject { slots(py, &["meta", "step", "_bc", "_nbytes"]) }
 
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        let py = slf.py();
-        let s = slf.borrow();
-        let state = (s.meta.clone_ref(py), s.step.clone_ref(py), s.bc.clone_ref(py), s.nb.clone_ref(py));
-        Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
+        guard(|| {
+            let py = slf.py();
+            let s = slf.borrow();
+            let state = (s.meta.clone_ref(py), s.step.clone_ref(py), s.bc.clone_ref(py), s.nb.clone_ref(py));
+            Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
+        })
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> { gc_visit!(v, self; meta, step, bc, nb) }
     fn __clear__(&mut self) { gc_clear!(self; meta, step, bc, nb) }
 
-    fn __setstate__(slf: &Bound<'_, Self>, state: (PyObject, PyObject, PyObject, PyObject)) {
-        let mut s = slf.borrow_mut();
-        (s.meta, s.step, s.bc, s.nb) = state;
+    fn __setstate__(slf: &Bound<'_, Self>, state: (PyObject, PyObject, PyObject, PyObject)) -> PyResult<()> {
+        guard(|| {
+            let mut s = slf.borrow_mut();
+            (s.meta, s.step, s.bc, s.nb) = state;
+            Ok(())
+        })
     }
 }
 
 // --------------------------------------------------------------------------- key helpers
 #[pyfunction]
 fn make_key(py: Python<'_>, name: &Bound<'_, PyAny>, domain: &Bound<'_, PyAny>, data_type: &Bound<'_, PyAny>) -> PyResult<String> {
-    let f = |x: &Bound<'_, PyAny>| -> PyResult<String> {
-        if let Ok(s) = x.downcast_exact::<PyString>() {
-            return Ok(s.to_str()?.to_owned());
-        }
-        builtin(py, "format")?.call1((x,))?.extract()
-    };
-    Ok(format!("{}|{}|{}", f(name)?, f(domain)?, f(data_type)?))
+    guard(|| {
+        let f = |x: &Bound<'_, PyAny>| -> PyResult<String> {
+            if let Ok(s) = x.downcast_exact::<PyString>() {
+                return Ok(s.to_str()?.to_owned());
+            }
+            builtin(py, "format")?.call1((x,))?.extract()
+        };
+        Ok(format!("{}|{}|{}", f(name)?, f(domain)?, f(data_type)?))
+    })
 }
 
 fn split<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<[Bound<'py, PyAny>; 3]> {
@@ -769,7 +831,9 @@ fn split<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<[Bound<'py, 
 
 #[pyfunction]
 fn split_key<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
-    Ok(PyTuple::new_bound(py, split(py, key)?))
+    guard(|| {
+        Ok(PyTuple::new_bound(py, split(py, key)?))
+    })
 }
 
 fn channel<'py>(py: Python<'py>, key: &Bound<'py, PyAny>, i: usize) -> PyResult<Bound<'py, PyAny>> {
@@ -780,18 +844,24 @@ fn channel<'py>(py: Python<'py>, key: &Bound<'py, PyAny>, i: usize) -> PyResult<
 /// Native numpy dtype for a channel key.
 #[pyfunction]
 fn key_dtype<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    channel(py, key, 0)
+    guard(|| {
+        channel(py, key, 0)
+    })
 }
 
 #[pyfunction]
 fn key_width<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    channel(py, key, 1)
+    guard(|| {
+        channel(py, key, 1)
+    })
 }
 
 #[pyfunction]
 fn bits_dtype<'py>(py: Python<'py>, native_dtype: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let size = np(py)?.getattr(intern!(py, "dtype"))?.call1((native_dtype,))?.getattr(intern!(py, "itemsize"))?;
-    setup(py)?.1.bind(py).get_item(size)
+    guard(|| {
+        let size = np(py)?.getattr(intern!(py, "dtype"))?.call1((native_dtype,))?.getattr(intern!(py, "itemsize"))?;
+        setup(py)?.1.bind(py).get_item(size)
+    })
 }
 
 // --------------------------------------------------------------------------- step_from_bytes, same_step
@@ -811,84 +881,88 @@ fn snapshot<'py>(py: Python<'py>, parsed: &Bound<'py, PyAny>) -> PyResult<PyObje
 
 #[pyfunction]
 fn snapshot_from_bytes(py: Python<'_>, b: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-    snapshot(py, &eng(py)?.getattr(intern!(py, "snapshot_decode"))?.call1((b,))?)
+    guard(|| {
+        snapshot(py, &eng(py)?.getattr(intern!(py, "snapshot_decode"))?.call1((b,))?)
+    })
 }
 
 #[pyfunction]
 pub fn step_from_bytes(py: Python<'_>, b: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-    let e = eng(py)?;
-    let t = e.getattr(intern!(py, "step_decode"))?.call1((b,))?;
-    let g = |i: usize| t.get_item(i);
-    let extra = e.getattr(intern!(py, "step_extra"))?.call1((g(7)?,))?;
-    let numpy = np(py)?;
-    let (fromb, zeros, u32t) = (numpy.getattr(intern!(py, "frombuffer"))?, numpy.getattr(intern!(py, "zeros"))?,
-                                numpy.getattr(intern!(py, "uint32"))?);
-    let bits = setup(py)?.1.bind(py);
-    let deltas = PyList::empty_bound(py);
-    for d in g(9)?.iter()? {
-        let d = d?;
-        let f = |i: usize| d.get_item(i);
-        let (k, w) = (f(4)?, f(5)?);
-        let bdt = bits.get_item(f(6)?)?;
-        let dt = |x: &Bound<'_, PyAny>| -> PyResult<Bound<'_, PyDict>> {
-            let kw = PyDict::new_bound(py);
-            kw.set_item(intern!(py, "dtype"), x)?;
-            Ok(kw)
-        };
-        let (idx, vals) = if k.eq(0)? {
-            (zeros.call((0,), Some(&dt(&u32t)?))?, zeros.call(((0, &w),), Some(&dt(&bdt)?))?)
-        } else {
-            (fromb.call((f(7)?,), Some(&dt(&u32t)?))?,
-             fromb.call((f(8)?,), Some(&dt(&bdt)?))?.call_method1(intern!(py, "reshape"), (&k, &w))?)
-        };
-        let op = if f(1)?.is_truthy()? { 1 } else { 0 };
-        deltas.append(Py::new(py, ChannelDelta {
-            key: f(0)?.unbind(), idx: idx.unbind(), vals: vals.unbind(), exists: (f(2)?, f(3)?).into_py(py),
-            op: op.into_py(py),
-        })?)?;
-    }
-    let rest = || -> PyResult<(PyObject, PyObject, PyObject)> {
-        let side = |i: usize| -> PyResult<PyObject> {
-            let s = g(i)?;
-            if s.is_none() { Ok(py.None()) } else { snapshot(py, &s) }
-        };
-        let (before, after) = (side(10)?, side(11)?);
-        let snaps = g(12)?;
-        if !snaps.is_none() {
-            let m = PyDict::new_bound(py);
-            for x in snaps.iter()? {
-                let (uid, s) = unpack2(py, &x?)?;
-                m.set_item(uid, snapshot(py, &s)?)?;
-            }
-            extra.set_item(intern!(py, "_snapshots"), m)?;
+    guard(|| {
+        let e = eng(py)?;
+        let t = e.getattr(intern!(py, "step_decode"))?.call1((b,))?;
+        let g = |i: usize| t.get_item(i);
+        let extra = e.getattr(intern!(py, "step_extra"))?.call1((g(7)?,))?;
+        let numpy = np(py)?;
+        let (fromb, zeros, u32t) = (numpy.getattr(intern!(py, "frombuffer"))?, numpy.getattr(intern!(py, "zeros"))?,
+                                    numpy.getattr(intern!(py, "uint32"))?);
+        let bits = setup(py)?.1.bind(py);
+        let deltas = PyList::empty_bound(py);
+        for d in g(9)?.iter()? {
+            let d = d?;
+            let f = |i: usize| d.get_item(i);
+            let (k, w) = (f(4)?, f(5)?);
+            let bdt = bits.get_item(f(6)?)?;
+            let dt = |x: &Bound<'_, PyAny>| -> PyResult<Bound<'_, PyDict>> {
+                let kw = PyDict::new_bound(py);
+                kw.set_item(intern!(py, "dtype"), x)?;
+                Ok(kw)
+            };
+            let (idx, vals) = if k.eq(0)? {
+                (zeros.call((0,), Some(&dt(&u32t)?))?, zeros.call(((0, &w),), Some(&dt(&bdt)?))?)
+            } else {
+                (fromb.call((f(7)?,), Some(&dt(&u32t)?))?,
+                 fromb.call((f(8)?,), Some(&dt(&bdt)?))?.call_method1(intern!(py, "reshape"), (&k, &w))?)
+            };
+            let op = if f(1)?.is_truthy()? { 1 } else { 0 };
+            deltas.append(Py::new(py, ChannelDelta {
+                key: f(0)?.unbind(), idx: idx.unbind(), vals: vals.unbind(), exists: (f(2)?, f(3)?).into_py(py),
+                op: op.into_py(py),
+            })?)?;
         }
-        let rb = g(13)?;
-        let records = if rb.is_none() {
-            PyList::empty_bound(py).into_any()
-        } else {
-            e.getattr(intern!(py, "records_from_bytes"))?.call1((rb,))?
-        };
-        Ok((before, after, records.unbind()))
-    };
-    let (before, after, records) = match rest() {
-        Ok(x) => x,
-        Err(err) => {
-            let damaged = err.is_instance_of::<PyValueError>(py) || err.is_instance_of::<PyKeyError>(py)
-                || err.is_instance_of::<PyTypeError>(py) || err.is_instance_of::<PyUnicodeDecodeError>(py)
-                || err.is_instance_of::<PyRecursionError>(py);
-            if !damaged {
-                return Err(err);
+        let rest = || -> PyResult<(PyObject, PyObject, PyObject)> {
+            let side = |i: usize| -> PyResult<PyObject> {
+                let s = g(i)?;
+                if s.is_none() { Ok(py.None()) } else { snapshot(py, &s) }
+            };
+            let (before, after) = (side(10)?, side(11)?);
+            let snaps = g(12)?;
+            if !snaps.is_none() {
+                let m = PyDict::new_bound(py);
+                for x in snaps.iter()? {
+                    let (uid, s) = unpack2(py, &x?)?;
+                    m.set_item(uid, snapshot(py, &s)?)?;
+                }
+                extra.set_item(intern!(py, "_snapshots"), m)?;
             }
-            let msg = format!("step blob: damaged ({})", err.value_bound(py).str()?);
-            let new = PyErr::from_value_bound(e.getattr(intern!(py, "CorruptStep"))?.call1((msg,))?);
-            new.set_cause(py, Some(err));
-            return Err(new);
-        }
-    };
-    Ok(Py::new(py, Step {
-        seq: g(1)?.unbind(), label: g(4)?.unbind(), mode: g(5)?.unbind(), target: g(6)?.unbind(), time: g(2)?.unbind(),
-        kind: g(3)?.unbind(), deltas: deltas.into_any().unbind(), before, after, extra: extra.unbind(), records,
-    })?.into_any())
+            let rb = g(13)?;
+            let records = if rb.is_none() {
+                PyList::empty_bound(py).into_any()
+            } else {
+                e.getattr(intern!(py, "records_from_bytes"))?.call1((rb,))?
+            };
+            Ok((before, after, records.unbind()))
+        };
+        let (before, after, records) = match rest() {
+            Ok(x) => x,
+            Err(err) => {
+                let damaged = err.is_instance_of::<PyValueError>(py) || err.is_instance_of::<PyKeyError>(py)
+                    || err.is_instance_of::<PyTypeError>(py) || err.is_instance_of::<PyUnicodeDecodeError>(py)
+                    || err.is_instance_of::<PyRecursionError>(py);
+                if !damaged {
+                    return Err(err);
+                }
+                let msg = format!("step blob: damaged ({})", err.value_bound(py).str()?);
+                let new = PyErr::from_value_bound(e.getattr(intern!(py, "CorruptStep"))?.call1((msg,))?);
+                new.set_cause(py, Some(err));
+                return Err(new);
+            }
+        };
+        Ok(Py::new(py, Step {
+            seq: g(1)?.unbind(), label: g(4)?.unbind(), mode: g(5)?.unbind(), target: g(6)?.unbind(), time: g(2)?.unbind(),
+            kind: g(3)?.unbind(), deltas: deltas.into_any().unbind(), before, after, extra: extra.unbind(), records,
+        })?.into_any())
+    })
 }
 
 fn same_arrays(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -922,87 +996,89 @@ fn same_snap(py: Python<'_>, a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyRe
 /// equal XOR deltas, ADD only ADD). Used by HINDSIGHT_VERIFY and tests.
 #[pyfunction]
 fn same_step<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> PyResult<bool> {
-    let head = |s: &Bound<'_, PyAny>| -> PyResult<Py<PyTuple>> {
-        let v = ["seq", "label", "mode", "target", "kind"].iter().map(|n| s.getattr(*n)).collect::<PyResult<Vec<_>>>()?;
-        Ok(PyTuple::new_bound(py, v).unbind())
-    };
-    if head(a)?.bind(py).ne(head(b)?)? {
-        return Ok(false);
-    }
-    let float = builtin(py, "float")?;
-    let time = |s: &Bound<'_, PyAny>| -> PyResult<PyObject> {
-        let t = s.getattr(intern!(py, "time"))?;
-        let t = if t.is_truthy()? { t } else { 0.0f64.into_py(py).into_bound(py) };
-        Ok(float.call1((t,))?.unbind())
-    };
-    let deltas = intern!(py, "deltas");
-    if time(a)?.bind(py).ne(time(b)?)? || a.getattr(deltas)?.len()? != b.getattr(deltas)?.len()? {
-        return Ok(false);
-    }
-    let numpy = np(py)?;
-    let (asarray, int64, array_equal) = (numpy.getattr(intern!(py, "asarray"))?, numpy.getattr(intern!(py, "int64"))?,
-                                         numpy.getattr(intern!(py, "array_equal"))?);
-    let tuple = builtin(py, "tuple")?;
-    let (ia, ib) = (a.getattr(deltas)?.iter()?, b.getattr(deltas)?.iter()?);
-    for (x, y) in ia.zip(ib) {
-        let (x, y) = (x?, y?);
-        let id = |d: &Bound<'_, PyAny>| -> PyResult<Py<PyTuple>> {
-            let (k, o) = (d.getattr(intern!(py, "key"))?, d.getattr(intern!(py, "op"))?);
-            let ex = tuple.call1((d.getattr(intern!(py, "exists"))?,))?;
-            Ok(PyTuple::new_bound(py, [k, o, ex]).unbind())
+    guard(|| {
+        let head = |s: &Bound<'_, PyAny>| -> PyResult<Py<PyTuple>> {
+            let v = ["seq", "label", "mode", "target", "kind"].iter().map(|n| s.getattr(*n)).collect::<PyResult<Vec<_>>>()?;
+            Ok(PyTuple::new_bound(py, v).unbind())
         };
-        if id(&x)?.bind(py).ne(id(&y)?)? {
+        if head(a)?.bind(py).ne(head(b)?)? {
             return Ok(false);
         }
-        let i64 = |d: &Bound<'_, PyAny>| asarray.call1((d.getattr(intern!(py, "idx"))?, &int64));
-        if !array_equal.call1((i64(&x)?, i64(&y)?))?.is_truthy()? {
+        let float = builtin(py, "float")?;
+        let time = |s: &Bound<'_, PyAny>| -> PyResult<PyObject> {
+            let t = s.getattr(intern!(py, "time"))?;
+            let t = if t.is_truthy()? { t } else { 0.0f64.into_py(py).into_bound(py) };
+            Ok(float.call1((t,))?.unbind())
+        };
+        let deltas = intern!(py, "deltas");
+        if time(a)?.bind(py).ne(time(b)?)? || a.getattr(deltas)?.len()? != b.getattr(deltas)?.len()? {
             return Ok(false);
         }
-        let (xv, yv) = (asarray.call1((x.getattr(intern!(py, "vals"))?,))?, asarray.call1((y.getattr(intern!(py, "vals"))?,))?);
-        let flat = |v: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> { v.call_method1(intern!(py, "reshape"), (-1,))?.call_method0(intern!(py, "tobytes")) };
-        if xv.getattr(intern!(py, "dtype"))?.ne(yv.getattr(intern!(py, "dtype"))?)? || flat(&xv)?.ne(flat(&yv)?)? {
-            return Ok(false);
-        }
-    }
-    if !(same_snap(py, &a.getattr(intern!(py, "before"))?, &b.getattr(intern!(py, "before"))?)?
-         && same_snap(py, &a.getattr(intern!(py, "after"))?, &b.getattr(intern!(py, "after"))?)?) {
-        return Ok(false);
-    }
-    let e = eng(py)?;
-    let rtb = e.getattr(intern!(py, "records_to_bytes"))?;
-    if rtb.call1((a.getattr(intern!(py, "records"))?,))?.ne(rtb.call1((b.getattr(intern!(py, "records"))?,))?)? {
-        return Ok(false);
-    }
-    let dict = builtin(py, "dict")?;
-    let ex = |s: &Bound<'_, PyAny>| -> PyResult<PyObject> {
-        let x = s.getattr(intern!(py, "extra"))?;
-        let x = if x.is_truthy()? { x } else { PyDict::new_bound(py).into_any() };
-        Ok(dict.call1((x,))?.unbind())
-    };
-    let (ea, eb) = (ex(a)?.into_bound(py), ex(b)?.into_bound(py));
-    let pop = |d: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> { d.call_method1(intern!(py, "pop"), ("_snapshots", py.None())) };
-    let (sa, sb) = (pop(&ea)?, pop(&eb)?);
-    let (dumps, loads) = (e.getattr(intern!(py, "json_dumps"))?, e.getattr(intern!(py, "json_loads"))?);
-    let rt = |d: &Bound<'_, PyAny>| -> PyResult<PyObject> { Ok(loads.call1((dumps.call1((d,))?,))?.unbind()) };
-    if rt(&ea)?.bind(py).ne(rt(&eb)?)? {
-        return Ok(false);
-    }
-    if sa.is_none() != sb.is_none() {
-        return Ok(false);
-    }
-    if !sa.is_none() {
-        let list = builtin(py, "list")?;
-        if list.call1((&sa,))?.ne(list.call1((&sb,))?)? {
-            return Ok(false);
-        }
-        for k in sa.iter()? {
-            let k = k?;
-            if !same_snap(py, &sa.get_item(&k)?, &sb.get_item(&k)?)? {
+        let numpy = np(py)?;
+        let (asarray, int64, array_equal) = (numpy.getattr(intern!(py, "asarray"))?, numpy.getattr(intern!(py, "int64"))?,
+                                             numpy.getattr(intern!(py, "array_equal"))?);
+        let tuple = builtin(py, "tuple")?;
+        let (ia, ib) = (a.getattr(deltas)?.iter()?, b.getattr(deltas)?.iter()?);
+        for (x, y) in ia.zip(ib) {
+            let (x, y) = (x?, y?);
+            let id = |d: &Bound<'_, PyAny>| -> PyResult<Py<PyTuple>> {
+                let (k, o) = (d.getattr(intern!(py, "key"))?, d.getattr(intern!(py, "op"))?);
+                let ex = tuple.call1((d.getattr(intern!(py, "exists"))?,))?;
+                Ok(PyTuple::new_bound(py, [k, o, ex]).unbind())
+            };
+            if id(&x)?.bind(py).ne(id(&y)?)? {
+                return Ok(false);
+            }
+            let i64 = |d: &Bound<'_, PyAny>| asarray.call1((d.getattr(intern!(py, "idx"))?, &int64));
+            if !array_equal.call1((i64(&x)?, i64(&y)?))?.is_truthy()? {
+                return Ok(false);
+            }
+            let (xv, yv) = (asarray.call1((x.getattr(intern!(py, "vals"))?,))?, asarray.call1((y.getattr(intern!(py, "vals"))?,))?);
+            let flat = |v: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> { v.call_method1(intern!(py, "reshape"), (-1,))?.call_method0(intern!(py, "tobytes")) };
+            if xv.getattr(intern!(py, "dtype"))?.ne(yv.getattr(intern!(py, "dtype"))?)? || flat(&xv)?.ne(flat(&yv)?)? {
                 return Ok(false);
             }
         }
-    }
-    Ok(true)
+        if !(same_snap(py, &a.getattr(intern!(py, "before"))?, &b.getattr(intern!(py, "before"))?)?
+             && same_snap(py, &a.getattr(intern!(py, "after"))?, &b.getattr(intern!(py, "after"))?)?) {
+            return Ok(false);
+        }
+        let e = eng(py)?;
+        let rtb = e.getattr(intern!(py, "records_to_bytes"))?;
+        if rtb.call1((a.getattr(intern!(py, "records"))?,))?.ne(rtb.call1((b.getattr(intern!(py, "records"))?,))?)? {
+            return Ok(false);
+        }
+        let dict = builtin(py, "dict")?;
+        let ex = |s: &Bound<'_, PyAny>| -> PyResult<PyObject> {
+            let x = s.getattr(intern!(py, "extra"))?;
+            let x = if x.is_truthy()? { x } else { PyDict::new_bound(py).into_any() };
+            Ok(dict.call1((x,))?.unbind())
+        };
+        let (ea, eb) = (ex(a)?.into_bound(py), ex(b)?.into_bound(py));
+        let pop = |d: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> { d.call_method1(intern!(py, "pop"), ("_snapshots", py.None())) };
+        let (sa, sb) = (pop(&ea)?, pop(&eb)?);
+        let (dumps, loads) = (e.getattr(intern!(py, "json_dumps"))?, e.getattr(intern!(py, "json_loads"))?);
+        let rt = |d: &Bound<'_, PyAny>| -> PyResult<PyObject> { Ok(loads.call1((dumps.call1((d,))?,))?.unbind()) };
+        if rt(&ea)?.bind(py).ne(rt(&eb)?)? {
+            return Ok(false);
+        }
+        if sa.is_none() != sb.is_none() {
+            return Ok(false);
+        }
+        if !sa.is_none() {
+            let list = builtin(py, "list")?;
+            if list.call1((&sa,))?.ne(list.call1((&sb,))?)? {
+                return Ok(false);
+            }
+            for k in sa.iter()? {
+                let k = k?;
+                if !same_snap(py, &sa.get_item(&k)?, &sb.get_item(&k)?)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    })
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

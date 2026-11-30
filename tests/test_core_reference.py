@@ -1,4 +1,4 @@
-"""The Rust engine's step container and codecs against the Python reference (tests/reference), bit
+﻿"""The Rust engine's step container and codecs against the Python reference (tests/reference), bit
 for bit: bytes written, steps read, errors, hostile input. And: nothing under hindsight/ may import
 the reference.
 
@@ -93,7 +93,10 @@ def test_nothing_in_hindsight_imports_the_reference():
 
 
 # hindsight/core modules that are facades of the engine, their Python in tests/reference (dev/RUST_PLAN.md)
-FACADES = ("codec", "crc", "delta", "history", "journal", "step", "store", "topopack", "types")
+FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
+           "step", "store", "topopack", "types")
+# a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
+NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
 
 
 def test_no_reference_imports_a_facade():
@@ -112,7 +115,7 @@ def test_no_reference_imports_a_facade():
                 mods = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
             elif isinstance(node, ast.Import):
                 mods = [a.name for a in node.names]
-            bad += [f"{f}:{node.lineno} {m}" for m in mods if m in facades]
+            bad += [f"{f}:{node.lineno} {m}" for m in mods if m in facades and f"{f} {m}" not in NAME_ONLY]
     assert not bad, bad
 
 

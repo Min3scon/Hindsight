@@ -13,6 +13,7 @@ import numpy as np
 from hindsight.core import delta, journal as J, persist, step as stepmod, store
 from hindsight.core.native import ENGINE as _N
 from tests.reference import journal as RJ
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.types import DELTA, POSITION_KEY, Entry, Step
 
 
@@ -36,8 +37,8 @@ def test_embedded_bytes_of_a_registry_read_back():
         h.push(_step(i + 1, 50 + i))
     reg.histories = {"H": h}
     reg.by_object = {"obj": "H"}
-    data = persist.parts_to_bytes(persist.registry_parts(reg))
-    assert data == persist.registry_to_bytes(reg)
+    data = persist.parts_to_bytes(format4_writer.registry_parts(reg))
+    assert data == format4_writer.registry_to_bytes(reg)
     back = persist.registry_from_bytes(data)
     got = back.histories["H"].entries
     assert len(got) == 30 and all(stepmod.same_step(a.load(), b.load())
@@ -442,21 +443,21 @@ def test_save_encodes_raw_steps_on_threads():
     reg.histories = hs
     reg.by_object = {f"obj{k}": f"H{k}" for k in range(2)}
     reg.next_seq = 300
-    saved = (persist._ENCODE_THREADS, persist._PAR_MIN_BYTES)
+    saved = (format4_writer._ENCODE_THREADS, format4_writer._PAR_MIN_BYTES)
     try:
-        persist._ENCODE_THREADS, persist._PAR_MIN_BYTES = 1, 0
-        persist.ENCODED_ON_THREADS[0] = 0
-        one = b"".join(persist.registry_parts(reg))
-        assert persist.ENCODED_ON_THREADS[0] == 0
-        persist._ENCODE_THREADS, persist._PAR_MIN_BYTES = 4, 0
-        many = b"".join(persist.registry_parts(reg))
-        assert persist.ENCODED_ON_THREADS[0] == 40, persist.ENCODED_ON_THREADS[0]
+        format4_writer._ENCODE_THREADS, format4_writer._PAR_MIN_BYTES = 1, 0
+        format4_writer.ENCODED_ON_THREADS[0] = 0
+        one = b"".join(format4_writer.registry_parts(reg))
+        assert format4_writer.ENCODED_ON_THREADS[0] == 0
+        format4_writer._ENCODE_THREADS, format4_writer._PAR_MIN_BYTES = 4, 0
+        many = b"".join(format4_writer.registry_parts(reg))
+        assert format4_writer.ENCODED_ON_THREADS[0] == 40, format4_writer.ENCODED_ON_THREADS[0]
         assert many == one
-        persist._ENCODE_THREADS, persist._PAR_MIN_BYTES = 4, 1 << 40      # little to encode: one thread
-        persist.ENCODED_ON_THREADS[0] = 0
-        assert b"".join(persist.registry_parts(reg)) == one and persist.ENCODED_ON_THREADS[0] == 0
+        format4_writer._ENCODE_THREADS, format4_writer._PAR_MIN_BYTES = 4, 1 << 40      # little to encode: one thread
+        format4_writer.ENCODED_ON_THREADS[0] = 0
+        assert b"".join(format4_writer.registry_parts(reg)) == one and format4_writer.ENCODED_ON_THREADS[0] == 0
     finally:
-        persist._ENCODE_THREADS, persist._PAR_MIN_BYTES = saved
+        format4_writer._ENCODE_THREADS, format4_writer._PAR_MIN_BYTES = saved
     assert all(not e.is_packed() for h in hs.values() for e in h.entries[4:]), "saving packed the raw steps"
     back = persist.registry_from_bytes(many)
     for uid, h in hs.items():
@@ -481,7 +482,7 @@ def test_save_reuses_known_step_checksums():
     real = persist.crc32
     persist.crc32 = cz = _CountingCrc(real)
     try:
-        data = persist.registry_to_bytes(reg)
+        data = format4_writer.registry_to_bytes(reg)
     finally:
         persist.crc32 = real
     assert len(cz.sizes) <= 4 + 2, len(cz.sizes)          # the raw steps and the header, not all 40
@@ -492,7 +493,7 @@ def test_save_reuses_known_step_checksums():
     # loaded steps carry the CRC read from the file: saving them again checks nothing twice
     persist.crc32 = cz = _CountingCrc(real)
     try:
-        again = persist.registry_to_bytes(back)
+        again = format4_writer.registry_to_bytes(back)
     finally:
         persist.crc32 = real
     assert again == data and len(cz.sizes) <= 2, len(cz.sizes)
@@ -500,7 +501,7 @@ def test_save_reuses_known_step_checksums():
     e = back.histories["H"].entries[3]
     new = stepmod.recompress(e.blob) or bytes(e.blob)
     e.blob = new
-    back2 = persist.registry_from_bytes(persist.registry_to_bytes(back))
+    back2 = persist.registry_from_bytes(format4_writer.registry_to_bytes(back))
     assert not back2.load_report["damaged"] and back2.histories["H"].entries[3].blob == new
 
 

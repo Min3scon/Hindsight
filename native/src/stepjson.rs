@@ -815,7 +815,7 @@ fn step_extra<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>) -> PyResult<Bound<'
 
 /// read_header(b) -> dict: step metadata without decompressing the body (step.py's read_header).
 #[pyfunction]
-fn read_header<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn read_header<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let r = step::step_info(py, b)?.into_bound(py);
     guard(|| {
         let r = r.downcast::<PyTuple>()?;

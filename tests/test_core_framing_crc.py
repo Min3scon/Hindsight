@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(__file__))         # tests/: the reference co
 from reference import v1_journal as rjournal, v1_persist as rpersist               # noqa: E402
 from reference import journal as cjournal   # 24.2a: the scanner is the engine's; it is checked against this one (test_core_journal_engine.py)  # noqa: E402
 from hindsight.core import journal, native, persist, step as stepmod          # noqa: E402
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.history import History                                    # noqa: E402
 from hindsight.core.registry import Registry                                  # noqa: E402
 from hindsight.core.types import Entry                                        # noqa: E402
@@ -303,11 +304,11 @@ def test_registry_written_and_read_like_the_reference():
     blobs = corpus_blobs()
     reg = build_registry(blobs)
     # a raw (unpacked) step in a history is packed on save: use the reference writer for the same registry
-    live = persist.registry_to_bytes(reg)
+    live = format4_writer.registry_to_bytes(reg)
     ref = rpersist.registry_to_bytes(reg)
     assert live == ref, "registry bytes differ"
     for codec in ("auto", "zstd", "lz4", "zlib", "none"):
-        assert persist.registry_to_bytes(reg, codec) == rpersist.registry_to_bytes(reg, codec), codec
+        assert format4_writer.registry_to_bytes(reg, codec) == rpersist.registry_to_bytes(reg, codec), codec
     ok = same(live, "whole")
     assert ok[0] == "ok" and not ok[1]["report"]["damaged"], ok
     assert sum(len(h[5]) for h in ok[1]["h"]) == 10
@@ -316,7 +317,7 @@ def test_registry_written_and_read_like_the_reference():
 
 
 def test_registry_truncated_and_flipped_everywhere():
-    live = persist.registry_to_bytes(build_registry(corpus_blobs()))
+    live = format4_writer.registry_to_bytes(build_registry(corpus_blobs()))
     jl, doc, spans = layout(live)
     n = 0
     for cut in range(len(live) + 1):
@@ -403,12 +404,12 @@ def test_loaded_entries_keep_their_checksum():
     """Entry(blob, meta, crc=...) from the loader carries the CRC of its bytes (engine crc32), and
     the stored CRC list of what is written next time is the same."""
     blobs = corpus_blobs()
-    reg = persist.registry_from_bytes(persist.registry_to_bytes(build_registry(blobs)))
+    reg = persist.registry_from_bytes(format4_writer.registry_to_bytes(build_registry(blobs)))
     for h in reg.histories.values():
         for e in h.entries:
             b, crc = e.blob_crc()
             assert crc == zlib.crc32(b) and e.blob == b
-    again = persist.registry_to_bytes(reg)
+    again = format4_writer.registry_to_bytes(reg)
     _jl, doc, spans = layout(again)
     flat = [c for hd in doc["histories"] for c in hd["crcs"]]
     assert flat == [zlib.crc32(again[bp:bp + ln]) for _lp, bp, ln in spans]
@@ -422,7 +423,7 @@ def test_loaded_metas_share_their_strings():
     for h in reg.histories.values():
         for i, e in enumerate(h.entries):
             e.meta = dict(e.meta, label="Sculpt " + "x" * 3, mode="SCULPT", target="Cube", kind="DELTA", extra={"n": i})
-    data = persist.registry_to_bytes(reg)
+    data = format4_writer.registry_to_bytes(reg)
     live, ref = persist.registry_from_bytes(data), rpersist.registry_from_bytes(data)
     assert canon(live) == canon(ref)
     metas = [e.meta for h in live.histories.values() for e in h.entries]

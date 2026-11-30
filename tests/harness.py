@@ -24,6 +24,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from tests import runner  # noqa: E402
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 import hindsight  # noqa: E402
 from hindsight.bl import runtime, meshio  # noqa: E402
 from hindsight.bl import prefs
@@ -197,7 +198,7 @@ def save_format4(path, **kw):
         reg = runtime.reg()
         persistence._take_parts_back()      # #125: format 5's save handed the step parts over; an older build kept its copy
         del text[persistence.DATA_PROP]
-        text[persistence.DATA_BIN_PROP] = persist.parts_to_bytes(persist.registry_parts(reg))
+        text[persistence.DATA_BIN_PROP] = persist.parts_to_bytes(format4_writer.registry_parts(reg))
         text[persistence.SAVE_ID_PROP] = reg.save_id
     bpy.app.handlers.save_pre.append(as_format4)
     try:

@@ -10,12 +10,12 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
-from ..core.delta import view_bits
 from ..core.history import MeshState
+from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DELTA, TOPO, CHANNEL_TYPES, split_key,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -57,17 +57,10 @@ _DYN_LAST: dict = {}     # uid -> Dyntopo was on when the object's state was las
 _DYN_WANT: dict = {}     # uid -> Dyntopo on or off after the jump being written (_dyn_at)
 
 
-def _dyn_at(h, pos: int) -> bool:
-    """Whether Dyntopo was on at history position pos: each step committed with Dyntopo on (or just
-    turned off) holds extra["dyn"] = [before, after] (D145); no record means off."""
-    with contextlib.suppress(Exception):
-        if pos > 0:
-            d = (h.entries[pos - 1].meta.get("extra") or {}).get("dyn")
-            return bool(d and d[1])
-        if h.entries:
-            d = (h.entries[0].meta.get("extra") or {}).get("dyn")
-            return bool(d and d[0])
-    return False
+# Undo matching is the engine's (24.12, #140; native/src/undo.rs); its Python is tests/reference/undo_match.py.
+#   _dyn_at(h, pos) -> bool: whether Dyntopo was on at history position pos: each step committed with Dyntopo on
+#       (or just turned off) holds extra["dyn"] = [before, after] (D145); no record (or one that can't be read): off.
+_dyn_at = _ENGINE.undo_dyn_at
 
 
 def _flush_dyntopo(obj) -> bool:
@@ -625,42 +618,12 @@ def prime_states() -> None:
 
 
 # ----------------------------------------------------------------------------- recording
-def _deltas_match(seen: Step, rec: Step, st: MeshState, inverse: bool) -> bool:
-    """True if the change `seen` (diffed from `st`) is exactly `rec` undone (inverse) or redone."""
-    if seen.kind != DELTA or rec.kind != DELTA or len(seen.deltas) != len(rec.deltas):
-        return False
-    by_key = {d.key: d for d in rec.deltas}
-    for d in seen.deltas:
-        e = by_key.get(d.key)
-        if e is None:
-            return False
-        before = st.light.get(d.key)
-        if before is None:
-            before = np.zeros(int(st.counts[split_key(d.key)[1]]) * key_width(d.key), dtype=key_dtype(d.key))
-        if not D.same_change(d, e, before, inverse):
-            return False
-    return True
-
-
-def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool:
-    """True if `new` (observed change, diffed from `st`) is exactly `old` undone (inverse) or redone."""
-    if new.kind == DELTA:
-        return _deltas_match(new, old, st, inverse)
-    if new.kind == TOPO and old.kind == TOPO and old.before is not None:
-
-        def same(s1, s2):
-            if s1.counts != s2.counts:
-                return False
-            for k in set(s1.arrays) | set(s2.arrays):
-                if k not in s1.arrays or k not in s2.arrays:
-                    return False
-                a, b = s1.arrays[k], s2.arrays[k]      # bit for bit, without a bytes copy of each mesh
-                if a.dtype != b.dtype or not np.array_equal(view_bits(a), view_bits(b)):
-                    return False
-            return True
-        return (same(new.after, old.before) and same(new.before, old.after)) or \
-               (same(new.after, old.after) and same(new.before, old.before))
-    return False
+#   _deltas_match(seen, rec, st, inverse) -> bool: True if the change `seen` (diffed from `st`) is exactly `rec`
+#       undone (inverse) or redone, delta by delta (core/delta.py's same_change).
+#   _inverse_matches(new, old, st, inverse) -> bool: the same for any step: deltas as above, a TOPO step when its two
+#       snapshots are `old`'s swapped (undone) or the same (redone), counts equal and arrays bit for bit.
+_deltas_match = _ENGINE.undo_deltas_match
+_inverse_matches = _ENGINE.undo_inverse_matches
 
 
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
@@ -726,14 +689,9 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     return Step(seq=0, label=label, mode=mode, target=uid, time=time.time(), kind=DELTA, deltas=deltas)
 
 
-def _apply_to_state(st: MeshState, step: Step) -> None:
-    if step.kind == DELTA:
-        for d in step.deltas:
-            st.apply_delta(d, True)
-        st.removed.clear()
-    else:
-        st.set_snapshot(step.after)
-        st.removed.clear()
+#   _apply_to_state(st, step): the state moved across the step (its deltas forward, or its after snapshot), nothing
+#       left to remove.
+_apply_to_state = _ENGINE.undo_apply_to_state
 
 
 WEIGHTS_CLAMPED: set = set()  # object uids whose last restore put back weights outside 0 to 1 clamped
@@ -1742,29 +1700,12 @@ def mesh_fingerprint(ob, algo: str = "x3") -> str:
 _GROUPS = {}   # the global timeline's operations and the position on it, kept until they change
 
 
-def _hist_sig(h):
-    return (tuple(h.members), len(h.entries), h.entries[0].seq if h.entries else 0,
-            h.entries[-1].seq if h.entries else 0)
-
-
 def _groups(vis) -> list:
-    """globaltl.global_groups, kept between calls: the slider, the header, the sidebar and Movie
-    Mode ask for it on every redraw and every frame, and building it walks and sorts every step.
+    """globaltl.global_groups, kept between calls (globaltl.kept_groups, in the engine): the slider, the header, the
+    sidebar and Movie Mode ask for it on every redraw and every frame, and building it walks and sorts every step.
     A step recorded at the end of one history (the usual case) extends the kept groups; anything else
     (a history gains, loses or replaces steps or objects, what is visible changes) builds them again."""
-    vis = frozenset(vis)
-    sigs = {h.uid: _hist_sig(h) for h in _REG.histories.values()}
-    key = (id(_REG), _REG.next_seq, vis, tuple(sorted(sigs.items())))
-    if _GROUPS.get("key") == key:
-        return _GROUPS["groups"]
-    groups = _extend_groups(vis, sigs)
-    if groups is None:
-        groups = globaltl.global_groups(_REG, vis)
-    _GROUPS.clear()
-    _GROUPS.update(key=key, groups=groups, vis=vis, reg=id(_REG), sigs=sigs,
-                   ver=_GROUPS_VER[0] + 1)
-    _GROUPS_VER[0] += 1
-    return groups
+    return globaltl.kept_groups(_GROUPS, _GROUPS_VER, _REG, vis)
 
 
 _GROUPS_VER = [0]
@@ -1772,39 +1713,7 @@ _GROUPS_VER = [0]
 
 def _extend_groups(vis, sigs):
     """The kept groups with the one step appended since they were built, or None to build again."""
-    old = _GROUPS.get("sigs")
-    if old is None or _GROUPS.get("vis") != vis or _GROUPS.get("reg") != id(_REG) or set(old) != set(sigs):
-        return None
-    grown = [u for u in sigs if sigs[u] != old[u]]
-    if len(grown) != 1:
-        return None
-    u = grown[0]
-    om, olen, ofirst, olast = old[u]
-    m, n, first, last = sigs[u]
-    if m != om or n != olen + 1 or (olen and first != ofirst) or last <= olast:
-        return None
-    h = _REG.histories[u]
-    groups = list(_GROUPS["groups"])
-    if vis is not None and not (set(h.members) & vis):
-        return groups                                    # not on the visible timeline
-    if groups and last <= groups[-1][-1][0]:
-        return None                                      # not after every kept step: build again
-    e = h.entries[-1]
-    item = (e.seq, h.uid, n - 1)
-    gk = globaltl._group_key(e)
-    if gk != e.seq:                                      # D52: part of an operation already on it
-        for gi in range(len(groups) - 1, -1, -1):
-            g = groups[gi]
-            if globaltl._group_key(_entry(g[0])) == gk:
-                groups[gi] = sorted(g + [item])
-                return groups
-    groups.append([item])
-    return groups
-
-
-def _entry(t):
-    _seq, hid, i = t
-    return _REG.histories[hid].entries[i]
+    return globaltl.extend_groups(_GROUPS, _REG, vis, sigs)
 
 
 def _pos_index(groups):

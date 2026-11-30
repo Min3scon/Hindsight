@@ -29,6 +29,10 @@ sys.path.insert(0, os.path.abspath(A.core))
 import numpy as np  # noqa: E402
 
 from hindsight.core import delta, persist  # noqa: E402
+try:
+    from tests.reference import format4_writer as F4   # 24.6: the format 4 writer left hindsight/
+except ImportError:
+    F4 = persist                                        # a root from before 24.6
 from hindsight.core.history import History  # noqa: E402
 from hindsight.core.registry import Registry  # noqa: E402
 from hindsight.core.types import DELTA, TOPO, Snapshot, Step  # noqa: E402
@@ -138,7 +142,7 @@ for uid, (nv, nf) in (("objA", (300, 150)), ("objB", (120, 60))):
         for k, v in s.items():
             expected[f"{h.uid}|{pos}|{k}"] = v
 reg.next_seq = seq + 1
-blob = persist.registry_to_bytes(reg, A.codec)
+blob = F4.registry_to_bytes(reg, A.codec)
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, A.out + ".hsr"), "wb") as f:
     f.write(blob)

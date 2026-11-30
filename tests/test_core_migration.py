@@ -13,6 +13,7 @@ import random
 import numpy as np
 
 from hindsight.core import delta, persist, step as stepmod
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.history import MeshState
 from hindsight.core.types import ADD, DELTA, Entry, Step
 
@@ -76,7 +77,7 @@ def test_loads_and_plays_back():
 def test_saved_again_by_this_build():
     for name in FILES:
         reg = load(name)
-        blob = persist.registry_to_bytes(reg)
+        blob = format4_writer.registry_to_bytes(reg)
         reg2 = persist.registry_from_bytes(blob)
         assert reg2.load_report["format"] == persist.FORMAT_VERSION and not reg2.load_report["migrated"]
         check_all_positions(reg2, name + " resaved")
@@ -97,7 +98,7 @@ def test_repacked_in_the_background_form():
         assert after < before, (before, after)
         check_all_positions(reg, name + " repacked")
         # and once more through a save
-        check_all_positions(persist.registry_from_bytes(persist.registry_to_bytes(reg)), name + " repacked+saved")
+        check_all_positions(persist.registry_from_bytes(format4_writer.registry_to_bytes(reg)), name + " repacked+saved")
 
 
 def test_new_steps_on_top_of_old_ones():
@@ -116,7 +117,7 @@ def test_new_steps_on_top_of_old_ones():
             h.entries[-1].pack()                                     # format 3, packed
             tops[uid] = new
         check_all_positions(reg, name + " plus new", tops)
-        reg2 = persist.registry_from_bytes(persist.registry_to_bytes(reg))
+        reg2 = persist.registry_from_bytes(format4_writer.registry_to_bytes(reg))
         kinds = {stepmod.version_of(e.blob) for h in reg2.histories.values() for e in h.entries}
         assert kinds == {enc, 3}, kinds
         check_all_positions(reg2, name + " plus new, saved", tops)

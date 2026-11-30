@@ -35,7 +35,7 @@ pyo3::create_exception!(hindsight_native, NewerFormatError, PyValueError, "A fil
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyString};
 
 /// Bumped when a function's meaning changes; hindsight/core/native.py refuses a different one.
-const API: u32 = 21;
+const API: u32 = 22;
 
 const TAG_RAW: u8 = 255;
 const MAX_ORDER: u8 = 3;
@@ -192,6 +192,7 @@ mod hash;
 mod same;
 mod morph;
 mod framing;
+mod movie;
 mod format5;
 mod stepjson;
 mod types;
@@ -200,6 +201,14 @@ mod journal;
 mod history;
 mod store;
 mod packer;
+mod undo;
+mod multires;
+mod scrubber;
+mod globaltl;
+mod datarec;
+mod registry;
+mod persist5;
+mod replay;
 
 // ------------------------------------------------------------------------------------ diff
 fn sub_rows<const N: usize>(a: &[u8], b: &[u8], idx: &[u32], per: usize, o: &mut [u8]) {
@@ -1460,6 +1469,7 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     same::register(m)?;
     morph::register(m)?;
     framing::register(m)?;
+    movie::register(m)?;
     format5::register(m)?;
     stepjson::register(m)?;
     types::register(m)?;
@@ -1468,5 +1478,13 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     history::register(m)?;
     store::register(m)?;
     packer::register(m)?;
+    undo::register(m)?;
+    multires::register(m)?;
+    scrubber::register(m)?;
+    globaltl::register(m)?;
+    datarec::register(m)?;
+    registry::register(m)?;
+    persist5::register(m)?;
+    replay::register(m)?;
     Ok(())
 }

@@ -249,7 +249,23 @@ def test_embed_save_blender_fails_to_write():
 
 def test_embed_save_fails_before_the_old_copy_is_touched():
     """Packing one history's steps fails, before the last save's copy is touched."""
-    _save_fails_and_keeps_the_last_save("_history_parts", "parts")
+    # 24.7 (#135): packing is the engine's now, so the fault goes in through the counter it writes at each part
+    class Failing(dict):
+        def __setitem__(self, k, v):
+            raise MemoryError("test: out of memory building the stored history")
+    _save_fails_and_keeps_the_last_save("SAVE_WORK", "parts", fake=Failing(encoded=0, built=0))
+
+
+def test_embed_save_fails_after_the_parts_are_built():
+    """The parts are all built (the history's steps packed) and then it runs out of memory, still before the
+    last save's copy is touched. Since #135 the step parts are built inside the engine's registry_to_format5,
+    so the failure comes after the real call instead of in a Python helper that no longer exists."""
+    real = persist.registry_to_format5
+
+    def built_then_boom(reg, codec="auto"):
+        real(reg, codec)
+        raise MemoryError("test: out of memory after the parts were built")
+    _save_fails_and_keeps_the_last_save("registry_to_format5", "parts_built", fake=built_then_boom)
 
 
 def test_embed_save_fails_as_blender_stores_it():

@@ -226,6 +226,7 @@ struct Inner {
     size: u64,
     good: u64, // size up to which every record was written out whole
     fh: Option<BufWriter<Out>>,
+    closed: Arc<AtomicBool>, // fh is None; Journal.closed reads it without the lock the writer holds as it writes
 }
 
 impl Inner {
@@ -242,7 +243,14 @@ impl Inner {
         let _ = set_len(path, size);
         self.size = size;
         self.good = self.good.min(size);
-        self.fh = Some(open_append(path).map_err(Fail::Io)?);
+        self.reopen(path)
+    }
+
+    /// Open the file again to append to it; if that fails the journal is closed.
+    fn reopen(&mut self, path: &str) -> Result<(), Fail> {
+        let r = open_append(path).map_err(Fail::Io);
+        self.closed.store(r.is_err(), Ordering::Relaxed);
+        self.fh = Some(r?);
         Ok(())
     }
 
@@ -397,6 +405,16 @@ fn record_prefix(code: u8, hb: &[u8], n: usize) -> Vec<u8> {
     prefix
 }
 
+/// A record's header JSON. Owner point (review of #144, problem 7): one longer than scan reads back is refused, since
+/// opening the file would cut it off and every record after it; the reference writes it.
+fn header_json(py: Python<'_>, header: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
+    let hb = if header.is_none() { b"{}".to_vec() } else { stepjson::journal_dumps(py, header)? };
+    if hb.len() as u64 > MAX_HEADER {
+        return Err(PyValueError::new_err(format!("journal header too long ({} bytes, at most {MAX_HEADER})", hb.len())));
+    }
+    Ok(hb)
+}
+
 fn record_crc(prefix: &[u8], data: &[u8]) -> u32 {
     let mut h = crc32fast::Hasher::new();
     h.update(prefix);
@@ -436,6 +454,7 @@ pub struct Journal {
     #[pyo3(get)]
     path: String,
     inner: Arc<Mutex<Inner>>, // shared with the records waiting for the writer thread
+    closed: Arc<AtomicBool>,  // Inner's
     kept: Mutex<Option<(u64, Py<PyList>)>>, // R065: (size, records) of the scan on open, until read() takes them
 }
 
@@ -486,7 +505,9 @@ impl Journal {
                 kept = recs.map(|r| (size, r.unbind()));
             }
             let fh = open_append(&p).map_err(oserr)?;
-            Ok(Journal { path: p, inner: Arc::new(Mutex::new(Inner { size, good: size, fh: Some(fh) })), kept: Mutex::new(kept) })
+            let closed = Arc::new(AtomicBool::new(false));
+            let inner = Arc::new(Mutex::new(Inner { size, good: size, fh: Some(fh), closed: closed.clone() }));
+            Ok(Journal { path: p, inner, closed, kept: Mutex::new(kept) })
         })
     }
 
@@ -504,7 +525,7 @@ impl Journal {
             }
             *self.kept() = None;
             let code = rtype_code(rtype)?;
-            let hb = if header.is_none() { b"{}".to_vec() } else { stepjson::journal_dumps(py, header)? };
+            let hb = header_json(py, header)?;
             let payload = match payload {
                 None => PyBytes::new_bound(py, b""),
                 Some(p) => exact_bytes(py, &p)?,
@@ -537,7 +558,7 @@ impl Journal {
     ) -> PyResult<()> {
         guard(|| {
             let code = rtype_code(rtype)?;
-            let hb = if header.is_none() { b"{}".to_vec() } else { stepjson::journal_dumps(py, header)? };
+            let hb = header_json(py, header)?;
             let body = match (parts.filter(|p| !p.is_none()), payload.filter(|p| !p.is_none())) {
                 (Some(p), _) => Body::Step(step::take_parts(p, codec, true)?),
                 (None, Some(p)) => Body::Bytes(Buf::new(exact_bytes(py, p)?.as_any(), false)?),
@@ -604,12 +625,12 @@ impl Journal {
                 let mut g = self.inner();
                 let size = want.min(g.size);
                 if let Some(mut w) = g.fh.take() {
+                    self.closed.store(true, Ordering::Relaxed);
                     w.flush().map_err(Fail::Io)?;
                 }
                 set_len(&self.path, size).map_err(Fail::Io)?;
                 (g.size, g.good) = (size, size);
-                g.fh = Some(open_append(&self.path).map_err(Fail::Io)?);
-                Ok(())
+                g.reopen(&self.path)
             });
             done(py, r, &self.path)
         })
@@ -624,6 +645,7 @@ impl Journal {
                 }
                 let r = g.flush(&self.path, true);
                 g.fh = None;
+                self.closed.store(true, Ordering::Relaxed);
                 r
             });
             done(py, r, &self.path)
@@ -637,12 +659,13 @@ impl Journal {
             Some(mut w) => w.flush().map_err(Fail::Io),
             None => Ok(()),
         });
+        self.closed.store(true, Ordering::Relaxed);
         done(py, r, &self.path)
     }
 
     #[getter]
-    fn closed(&self, py: Python<'_>) -> bool {
-        py.allow_threads(|| self.inner().fh.is_none())
+    fn closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
     }
 
     fn __enter__(slf: Py<Self>) -> Py<Self> {
