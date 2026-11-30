@@ -13,6 +13,7 @@ import ast
 import json
 import os
 import sys
+import tracemalloc
 import types
 
 import numpy as np
@@ -371,9 +372,34 @@ def test_hostile_index_parts():
         opened(p)
 
 
+def test_lying_step_count_builds_no_slots():
+    """CI on macOS (#144): an index part listing more steps (2**23, which its own "len" allows) than its step part's
+    bytes or its step table before "begin" can hold raises MemoryError on both sides, the step part short or missing,
+    and builds none of the slots. macOS hands out the memory for 2**40 slots and kills the process filling it."""
+    plan = {"hists": [{"members": 1, "steps": [(False, 1), (True, 2), (False, 3)], "cursor": 2, "morph": None,
+                       "enabled": True}], "use_global": False, "preserve": True, "disabled": [], "sid": "z",
+            "chosen": False}
+    index, parts = persist.registry_to_format5(build(ENG, plan), "auto")
+    good = payload_of(index, parts)
+    doc = persist.index_doc(index, None)
+    uid = doc["histories"][0]["uid"]
+    doc["histories"][0]["parts"][0].update(n=2 ** 23, len=2 ** 26)
+    for kept in (True, False):
+        p = dict(good, index=persist._N.index_build(json.dumps(doc).encode()), index_copy=None)
+        p[uid] = dict(good[uid]) if kept else {}
+        tracemalloc.start()
+        try:
+            r = opened(p)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert isinstance(r, MemoryError) and peak < 50 << 20, (kept, r, peak >> 20)
+
+
 def main():
     for t in (test_facades_name_the_engine, test_json_helpers, test_saves_write_the_same, test_threads_encode_the_same,
-              test_writer_and_hist_doc, test_corpus_format5, test_damaged_saves_open_the_same, test_hostile_index_parts):
+              test_writer_and_hist_doc, test_corpus_format5, test_damaged_saves_open_the_same, test_hostile_index_parts,
+              test_lying_step_count_builds_no_slots):
         R.run(t)
     R.finish()
 

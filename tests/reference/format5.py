@@ -345,6 +345,12 @@ def registry_from_format5(index, index_copy, take):
             if not 0 <= n <= int(pd["len"]) // 8:
                 # each step takes 8 bytes or more; the engine and the slots below trust n (#127 review 5)
                 raise ValueError(f"the index part lists {n} steps for a step part of {pd['len']} bytes")
+            size = len(p) if p is not None else 0
+            if n > size // 8 and n > (begin := int(pd.get("begin", 0))) // 8:
+                # #144: neither its bytes nor its step table (12 bytes a step, before "begin") hold n steps, so "len"
+                # lies; the n slots below would take memory no machine holds (macOS kills the process filling them)
+                raise MemoryError(f"the index part lists {n} steps for a step part of {size} bytes whose steps begin "
+                                  f"at byte {begin}")
             if p is not None:
                 try:
                     whole = len(p) == int(pd["len"]) and crc32(p) & 0xFFFFFFFF == int(pd["crc"])
