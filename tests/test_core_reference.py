@@ -95,6 +95,10 @@ def test_nothing_in_hindsight_imports_the_reference():
 # hindsight/core modules that are facades of the engine, their Python in tests/reference (dev/RUST_PLAN.md)
 FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
            "step", "store", "topopack", "types")
+# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py)
+FACADE_NAMES = ("bl.adapters.same", "bl.adapters._without_animated", "bl.adapters._mark_animated",
+                "bl.adapters.core.same", "bl.adapters.core._without_animated", "bl.adapters.idprops._mark_animated",
+                "bl.datarec.split_keys", "bl.persistence._since_save")
 # a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
 NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
 
@@ -103,7 +107,7 @@ def test_no_reference_imports_a_facade():
     """Rule 1 (dev/RUST_PLAN.md): a reference imports the reference copy of a moved module, never its facade, so no
     test checks the engine against itself (#144's review). Not counted: pure(), whose job is to patch delta's facade,
     and make_step_corpus.py, which writes the corpus with both sides."""
-    facades = {"hindsight.core." + f for f in FACADES}
+    facades = {"hindsight.core." + f for f in FACADES} | {"hindsight." + f for f in FACADE_NAMES}
     bad = []
     folder = os.path.join(ROOT, "tests", "reference")
     for f in sorted(os.listdir(folder)):
