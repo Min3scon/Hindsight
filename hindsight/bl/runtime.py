@@ -10,7 +10,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
-from ..core.history import MeshState, histories_key
+from ..core.history import MeshState, histories_key, scrub_fields
 from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.store import Packer
@@ -1920,8 +1920,9 @@ def scrub_info(context, cached: bool = False):
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "cap": SETTINGS.max_steps, "global": False,
-                "locked": locked, "morph_target": h.morph_target}
+        pos, n, morph = scrub_fields(h)            # h.cursor, len(h.entries), h.morph_target in one engine call
+        return {"pos": pos, "len": n, "cap": SETTINGS.max_steps, "global": False, "locked": locked,
+                "morph_target": morph}
     except Exception:
         return None
 

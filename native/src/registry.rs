@@ -173,9 +173,16 @@ impl Registry {
     fn history_for<'py>(slf: &Bound<'py, Self>, obj_uid: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         guard(|| {
             let py = slf.py();
-            let hid = g!(slf, by_object).call_method1(intern!(py, "get"), (obj_uid,))?;
+            // d.get(k); an exact dict and str read directly (#141: 3 to 4 calls a redraw), a subclass's get still called
+            let get = |d: Bound<'py, PyAny>, k: &Bound<'py, PyAny>| match d.downcast_exact::<PyDict>() {
+                Ok(dd) if k.is_exact_instance_of::<PyString>() => {
+                    Ok(dd.get_item(k)?.unwrap_or_else(|| py.None().into_bound(py)))
+                }
+                _ => d.call_method1(intern!(py, "get"), (k,)),
+            };
+            let hid = get(g!(slf, by_object), obj_uid)?;
             if hid.is_truthy()? {
-                g!(slf, histories).call_method1(intern!(py, "get"), (hid,))
+                get(g!(slf, histories), &hid)
             } else {
                 Ok(py.None().into_bound(py))
             }
