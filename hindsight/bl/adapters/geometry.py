@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import bpy
 from .. import log
 from .core import _UI_PROPS, set_struct_values, struct_values
 from .keys import _GEOM_CACHE
@@ -136,6 +137,10 @@ def _write_legacy_frame(f, fr) -> None:
 
 
 # ---- hair curves and point clouds (D134): generic attributes
+_FLOATS = frozenset({"FLOAT", "FLOAT_VECTOR", "FLOAT2", "FLOAT_COLOR", "BYTE_COLOR", "QUATERNION", "FLOAT4X4"})
+_KEEP_KEY = dict(_ATTR_KEY, INT16_2D=("value", 2))     # every 5.1 type but STRING (read by item), for B2
+
+
 def _attrs_of(owner) -> dict:
     out = {}
     for a in owner.attributes:
@@ -143,14 +148,15 @@ def _attrs_of(owner) -> dict:
         if kw is None or a.name.startswith("."):
             continue
         key, width = kw
-        kind = float if a.data_type in ("FLOAT", "FLOAT_VECTOR", "FLOAT2", "FLOAT_COLOR", "BYTE_COLOR",
-                                        "QUATERNION", "FLOAT4X4") else int
+        kind = float if a.data_type in _FLOATS else int
         out[a.name] = [a.domain, a.data_type, _bulk(a.data, key, len(a.data), width, kind)]
     return out
 
 
 def _write_attrs(owner, want: dict) -> None:
-    for a in [a for a in owner.attributes if a.name not in want and not a.name.startswith(".")]:
+    # D192: an attribute of a type that is never recorded (STRING, INT16_2D) isn't the record's to remove
+    for a in [a for a in owner.attributes
+              if a.name not in want and not a.name.startswith(".") and a.data_type in _ATTR_KEY]:
         try:
             owner.attributes.remove(a)
         except Exception:
@@ -195,14 +201,49 @@ def _write_hair(c, g) -> None:
 
 def _write_points(pc, g) -> None:
     n = g.get("n", 0)
-    if len(pc.points) != n:
+    m = len(pc.points)
+    if m != n:
         if hasattr(pc, "resize"):
-            pc.resize(n)
+            if bpy.app.version[:2] == (5, 1) and 0 < m < n:
+                _grow_from_empty(pc, n)
+            else:
+                pc.resize(n)
+            for a in pc.attributes:          # B3: resize leaves the new points' strings uninitialised
+                if a.data_type == "STRING":
+                    for d in a.data[m:]:
+                        d.value = b""
         else:
             log.error_once(("points", "resize"), "points added or removed can't be put back on this Blender version")
             return
     _write_attrs(pc, g.get("attrs") or {})
     pc.update_tag()
+
+
+def _grow_from_empty(pc, n) -> None:
+    """B2: Blender 5.1's PointCloud.resize corrupts the heap when a cloud that was shrunk grows again
+    (5.2 and later are clean). Growing from no points is safe, but resize(0) clears every value, so the points the
+    cloud keeps get back the values of every attribute, hidden and never recorded ones too, as resize(n) keeps them."""
+    m = len(pc.points)
+    kept = []
+    for a in pc.attributes:                  # an unknown type raises here, before anything is cleared
+        if a.data_type == "STRING":          # no bulk access for strings
+            kept.append((a.name, None, 0, [d.value for d in a.data]))
+        else:
+            key, width = _KEEP_KEY[a.data_type]
+            kept.append((a.name, key, width, _bulk(a.data, key, m, width, float if a.data_type in _FLOATS else int)))
+    pc.resize(0)
+    pc.resize(n)
+    for name, key, width, vals in kept:
+        a = pc.attributes.get(name)
+        if a is None:
+            continue
+        if key is None:
+            for d, v in zip(a.data, vals):
+                d.value = v
+        else:
+            buf = _bulk(a.data, key, n, width, type(vals[0]))
+            buf[:len(vals)] = vals
+            a.data.foreach_set(key, buf)
 
 
 def _geom_print(d, t):
