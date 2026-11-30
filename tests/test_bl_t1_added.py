@@ -322,6 +322,74 @@ def test_linking_an_edited_objects_data_onto_a_shared_mesh():
     assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "B", "after a reload"
 
 
+def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
+    """#157: #156's scenario, then B and its linked duplicate are deleted, so E takes the cylinder over (D189),
+    and a script moves a vertex of it. E's history holds the grid's steps, the change of mesh, then the
+    cylinder's: every history and the global timeline are exact at every position (one mesh state played both
+    meshes' steps: index 80 out of range (32))."""
+    def link_data():
+        bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        return {"FINISHED"}
+
+    def move_a_vertex():
+        me = bpy.data.objects["E"].data
+        me.vertices[0].co.x += 0.25
+        me.update()
+        return {"FINISHED"}
+    r = L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
+               T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]), T.delete(["B", "B.001"]),
+               T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
+    assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "E"
+    L.check_object_histories(r, full=True)
+    L.check_global(r, full=True)
+    # E's history back to before the switch of its mesh state (on the cylinder, its state the grid's), then a new
+    # edit: the switch is made again, so going back past the edit puts the cylinder back (it was the grid's 81
+    # vertices written onto the cylinder: E's state was taken as the cylinder's)
+    e = bpy.data.objects["E"]
+    h = runtime.reg().history_for(idmap.uid_of(e))
+    s = next(i for i, x in enumerate(h.entries) if (x.meta.get("extra") or {}).get("mesh") == "switched")
+    sw = h.entries[s].load()            # D197: a DATA step with no records, so older builds cross it as nothing
+    assert sw.kind == "DATA" and not sw.records and set(sw.extra["_snapshots"]) == {"before", "after"}, sw.kind
+    n0, latest = len(h.entries), L._own(O.object_state(e, derived=False))
+    runtime._goto_history(h, s, True)
+    datarec.refresh_mesh_users()
+    bpy.data.objects["A"].location.x += 1.0     # D196: an operation on another object leaves E's future as it was
+    L.tick_like("move A")
+    assert len(h.entries) == n0, [x.meta.get("extra") for x in h.entries[s:]]
+    runtime._goto_history(h, n0, True)
+    assert L._own(O.object_state(e, derived=False)) == latest, "E's latest state"
+    runtime._goto_history(h, s, True)
+    then = L._own(O.object_state(e, derived=False))
+    move_a_vertex()
+    L.tick_like("a script moves a vertex of E's mesh")
+    moved = L._own(O.object_state(e, derived=False))
+    assert len(h.entries) == s + 2, [x.meta.get("extra") for x in h.entries[s:]]
+    for pos in (s + 1, s, len(h.entries)):
+        runtime._goto_history(h, pos, True)
+        assert L._own(O.object_state(e, derived=False)) == (moved if pos > s + 1 else then), pos
+    runtime._goto_history(h, 0, True)
+    assert L._own(O.object_state(e, derived=False)) == L._own(r.states[0]["E"], r.renames)
+    n = len(h.entries)                  # forward past the switch again: E records the cylinder from its state
+    runtime._goto_history(h, n, True)
+    move_a_vertex()
+    L.tick_like("a script moves a vertex of E's mesh")
+    assert len(h.entries) == n + 1, "the edit is a step"
+    last = L._own(O.object_state(e, derived=False))
+    runtime._goto_history(h, n, True)
+    assert L._own(O.object_state(e, derived=False)) == moved
+    import tempfile                                     # the switch is in the saved history too
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_switch_"), "switch.blend")
+    runtime._goto_history(h, n + 1, True)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    e = bpy.data.objects["E"]
+    h = runtime.reg().history_for(idmap.uid_of(e))
+    for pos, want in ((s + 1, then), (s, then), (n + 1, last)):      # (the grid isn't saved: it has no users)
+        runtime._goto_history(h, pos, True)
+        assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
+
+
 def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
     """D195: E gets a mesh of its own, a linked duplicate named D (first by name) shares it, a script moves a vertex
     (E's step), E's history back before that step, save, reload: E records the mesh (its steps are ahead of its
@@ -753,6 +821,7 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_undo_over_the_deleted_owner_of_a_shared_mesh,
            test_an_owner_that_comes_back_after_an_undo_then_is_deleted_again,
            test_linking_an_edited_objects_data_onto_a_shared_mesh,
+           test_an_object_takes_over_a_shared_mesh_after_linking_its_data,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
