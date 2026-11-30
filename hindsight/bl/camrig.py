@@ -626,8 +626,8 @@ def deforms_only(ob) -> bool:
 def _bone_scale(m) -> float:
     """For an Armature modifier that moves each vertex by a fixed blend of its bones' transforms
     (vertex groups, not bone envelopes, whose weights change with the position; no B-Bones): the
-    largest scale any deforming bone applies (1 for bones that only turn and move). None for any
-    other modifier."""
+    largest scale any deforming bone applies (1 for bones that only turn and move); inf when a
+    matrix holds a NaN or an infinity. None for any other modifier."""
     arm = getattr(m, "object", None) if m.type == "ARMATURE" else None
     if arm is None or arm.type != "ARMATURE" or arm.pose is None or not m.use_vertex_groups \
             or m.use_bone_envelopes:
@@ -730,7 +730,8 @@ def _bone_hull(ob, uid, local_basis, tx, ty):
         return None
     m = arms[0]
     arm = m.object
-    if _bone_scale(m) is None or m.use_deform_preserve_volume or m.use_multi_modifier:
+    # inf: a NaN or an infinity in the matrices, which the pinv below must not get (numpy 2.4.6's looped, #144)
+    if _bone_scale(m) in (None, math.inf) or m.use_deform_preserve_volume or m.use_multi_modifier:
         return None
     names = set(ob.vertex_groups.keys())
     bones = [pb for pb in arm.pose.bones if pb.bone.use_deform and pb.name in names]
