@@ -96,10 +96,11 @@ def test_nothing_in_hindsight_imports_the_reference():
 # tests/reference (dev/RUST_PLAN.md)
 FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
            "step", "store", "topopack", "types", "bl.adapters.snapdigest")
-# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py)
+# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py;
+# #141 owner point 7, tests/reference/multires_stops.py)
 FACADE_NAMES = ("bl.adapters.same", "bl.adapters._without_animated", "bl.adapters._mark_animated",
                 "bl.adapters.core.same", "bl.adapters.core._without_animated", "bl.adapters.idprops._mark_animated",
-                "bl.datarec.split_keys", "bl.persistence._since_save")
+                "bl.datarec.split_keys", "bl.persistence._since_save", "bl.runtime._multires_stops")
 # a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
 NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
 
@@ -146,15 +147,9 @@ def corpus_data():
             RNG.integers(0, 3, 200000, dtype=np.uint8).tobytes(), RNG.bytes(70000) + bytes(70000)]
 
 
-# libzstd the engine is built with (native/Cargo.lock: zstd-sys 2.1.3+zstd.1.5.7). zstd's output bytes
-# are only the same with the same libzstd: where python-zstandard has another one (CI pins 0.23.0 with
-# 1.5.6, Blender 4.2 bundles an older one), zstd is compared by what decompresses, not by bytes.
-ENGINE_ZSTD = (1, 5, 7)
-try:
-    import zstandard as _zs
-    PY_ZSTD = tuple(_zs.ZSTD_VERSION)
-except Exception:
-    PY_ZSTD = (0, 0, 0)
+# libzstd the engine is built with (native/Cargo.lock's zstd-sys) and python-zstandard's: zstd's output bytes
+# are only the same with the same libzstd, elsewhere zstd is compared by what decompresses, not by bytes.
+ENGINE_ZSTD, PY_ZSTD = equiv.ENGINE_ZSTD, equiv.PY_ZSTD
 
 
 def bytes_comparable(name) -> bool:

@@ -22,3 +22,4 @@ _N.history_setup(_delta, _step, _topopack)
 MeshState = _N.MeshState
 History = _N.History
 histories_key = _N.histories_key
+scrub_fields = _N.scrub_fields

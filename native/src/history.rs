@@ -952,8 +952,35 @@ fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTu
     })
 }
 
+/// `(h.cursor, len(h.entries), h.morph_target)` in one call: runtime.scrub_info's object-mode answer, three per redraw
+/// (#141). A History's own fields are read directly; a subclass (which may override them) through getattr, in that order.
+#[pyfunction]
+fn scrub_fields<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
+    guard(|| {
+        let py = h.py();
+        let n = |entries: Bound<'py, PyAny>| entries.len().map(|n| n.into_py(py).into_bound(py));
+        let t = match h.downcast_exact::<History>() {
+            Ok(c) => {  // cursor and entries cloned out before len, which may run Python that sets them
+                let (cursor, entries) = {
+                    let b = c.borrow();
+                    (b.cursor.bind(py).clone(), b.entries.bind(py).clone())
+                };
+                let n = n(entries)?;
+                [cursor, n, c.borrow().morph_target.bind(py).clone()]
+            }
+            Err(_) => {
+                let cursor = h.getattr(intern!(py, "cursor"))?;
+                let n = n(h.getattr(intern!(py, "entries"))?)?;
+                [cursor, n, h.getattr(intern!(py, "morph_target"))?]
+            }
+        };
+        Ok(PyTuple::new_bound(py, t))
+    })
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(histories_key, m)?)?;
+    m.add_function(wrap_pyfunction!(scrub_fields, m)?)?;
     m.add_class::<MeshState>()?;
     m.add_class::<History>()?;
     for name in ["MeshState", "History"] {

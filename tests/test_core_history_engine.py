@@ -268,6 +268,37 @@ def test_histories_key():
         assert len(got) == 2 and got[0] == got[1], (field, got)
 
 
+def test_scrub_fields():
+    """history.scrub_fields(h) is (h.cursor, len(h.entries), h.morph_target), runtime.scrub_info's object-mode read, in
+    one engine call (#141: three getters per answer, three answers per redraw). A subclass's overrides are read, in the
+    Python's order (a red check: a subclass read directly would skip them); entries that are not a list and errors
+    read as Python reads them."""
+    read = []
+
+    def counted(name, value):
+        return property(lambda self: read.append(name) or value)
+
+    class Sub(history.History):
+        cursor, entries, morph_target = counted("cursor", 7), counted("entries", [1, 2, 3]), counted("morph_target", 2)
+    a, b = history.History("a"), history.History("b")
+    a.entries.extend([1, 2])
+    a.cursor, a.morph_target = 1, 0
+    b.entries = (4, 5, 6, 7)
+    py = lambda h: (h.cursor, len(h.entries), h.morph_target)  # noqa: E731
+    for h in (a, b, history.History("c")):
+        assert history.scrub_fields(h) == py(h), h.uid
+    assert history.scrub_fields(Sub("s")) == (7, 3, 2) and read == ["cursor", "entries", "morph_target"], read
+    x = history.History("x")
+    x.entries = None
+    got = []
+    for f in (py, history.scrub_fields):
+        try:
+            f(x)
+        except TypeError as e:
+            got.append(str(e))
+    assert len(got) == 2 and got[0] == got[1], got
+
+
 def test_goto_sees_subclass_overrides():
     """goto reads an exact History's reach and an exact Entry's fields directly (#141: the getters cost a one-step jump
     2 us); a subclass may override them, so goto still reads a subclass's: a reach that stops at 5, an entry whose
@@ -464,7 +495,7 @@ def test_gc_frees_cycles_through_a_history():
         assert held_and_freed(make) == (True, True), name
 
 
-for t in (test_history_holds_no_algorithm, test_histories_key, test_goto_sees_subclass_overrides,
+for t in (test_history_holds_no_algorithm, test_histories_key, test_scrub_fields, test_goto_sees_subclass_overrides,
           test_random_histories_jumped, test_corpus_histories_jumped, test_damaged_and_unknown_steps, test_hostile_calls, test_hypothesis_calls,
           test_gc_frees_cycles_through_a_history):
     H.run(t)

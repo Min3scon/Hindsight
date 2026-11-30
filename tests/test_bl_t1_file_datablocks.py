@@ -827,8 +827,29 @@ def test_a_record_from_another_blender_keeps_the_loose_read_going():
     assert u in out[loose.INV_LOOSE] and out.get(DNA_PREFIX + out[SNAP_PREFIX + u][1]), sorted(out)[:6]
 
 
+def test_a_dna_record_compressed_by_another_libzstd_reads_as_recorded():
+    """A DNA record (zstd, base64) from a file saved by a build whose compressor wrote other bytes for the same DNA
+    (its id is a hash of the DNA): the file is opened and the record read is the recorded one, not the same DNA
+    compressed again here, which read as a change of the file at the first operation (D156)."""
+    import base64
+    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters.keys import DNA_PREFIX, SNAP_PREFIX
+    from hindsight.core import codec
+    _states, _h = _scene_ops([("make", lambda: setattr(D.images.new("Made", 4, 4), "use_fake_user", True))],
+                             lambda: "Made" in D.images)
+    sc = bpy.context.scene
+    st = runtime._STATES[idmap.uid_of(sc)]
+    key = ("scene", DNA_PREFIX + st.values[("scene", SNAP_PREFIX + idmap.uid_of(D.images["Made"]))][1])
+    other = base64.b64encode(codec.compress(loose._unb64(st.values[key]), "zlib")).decode("ascii")
+    st.values[key] = other
+    loose.forget_snapshots()                # as when the file is opened in a new session
+    loose._DNA.clear()
+    assert loose.scene_loose(sc).get(key[1]) == other
+
+
 REVIEW = [test_going_back_over_deleting_a_world_makes_no_material, test_made_again_uses_the_objects_it_used,
           test_a_record_from_another_blender_keeps_the_loose_read_going,
+          test_a_dna_record_compressed_by_another_libzstd_reads_as_recorded,
           test_going_back_over_an_image_setting_keeps_its_paint,
           test_going_back_over_keying_keeps_what_no_action_record_holds,
           test_a_datablock_that_cant_be_snapshotted_is_kept, test_an_inventory_from_before_snapshots_takes_nothing_away]

@@ -258,10 +258,27 @@ fn scrub_pos_from_x<'py>(x: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length:
     })
 }
 
+/// An exact int that fits an i64 (not bool or another subclass, which may have their own float()).
+fn exact_i64(v: &Bound<'_, PyAny>) -> Option<i64> {
+    v.downcast_exact::<PyLong>().ok().and_then(|i| i.extract::<i64>().ok())
+}
+
+fn exact_f64(v: &Bound<'_, PyAny>) -> Option<f64> {
+    v.downcast_exact::<PyFloat>().ok().map(|f| f.value())
+}
+
 fn x_from_pos<'py>(pos: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
                    -> PyResult<Bound<'py, PyAny>> {
     let py = pos.py();
     let [x0, _, x1, _] = unpack::<4>(&lay.get_item(intern!(py, "bar"))?)?;
+    // exact floats and ints: the Python's float arithmetic in f64, without its generic calls (#141, once a redraw)
+    let p = exact_i64(pos).map(|p| p as f64).or_else(|| exact_f64(pos));
+    if let (Some(a), Some(b), Some(n), Some(p)) = (exact_f64(&x0), exact_f64(&x1), exact_i64(length), p) {
+        if n <= 0 {
+            return Ok(x0);
+        }
+        return Ok(fl(py, a + (b - a) * fmin(1.0, fmax(0.0, p / n as f64))));
+    }
     if to_int(length)?.le(0)? {
         return Ok(x0);
     }
@@ -459,7 +476,7 @@ fn geo_tick<'py>(lay: &Bound<'py, PyAny>, xm: &Bound<'py, PyAny>) -> PyResult<Bo
 
 fn morph_x<'py>(lay: &Bound<'py, PyAny>, morph_target: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
                 -> PyResult<Bound<'py, PyAny>> {
-    if !morph_target.is_none() && length.gt(0)? {
+    if !morph_target.is_none() && exact_i64(length).map_or_else(|| length.gt(0), |n| Ok(n > 0))? {
         x_from_pos(morph_target, lay, length)
     } else {
         Ok(lay.py().None().into_bound(lay.py()))

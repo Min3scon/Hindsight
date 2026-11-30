@@ -20,11 +20,7 @@ from hindsight.core import native, step as S, store, topopack as T  # noqa: E402
 from hindsight.core.types import DATA, MISSING, TOPO, ChannelDelta, DataChange, Entry, Snapshot, Step  # noqa: E402
 
 RNG = np.random.default_rng(148)
-try:
-    import zstandard as _zs
-    SAME_ZSTD = tuple(_zs.ZSTD_VERSION) == (1, 5, 7)     # the engine's libzstd (test_core_reference.ENGINE_ZSTD)
-except Exception:
-    SAME_ZSTD = False
+SAME_ZSTD = equiv.PY_ZSTD == equiv.ENGINE_ZSTD     # python-zstandard has the engine's libzstd
 DTYPES = (np.int32, np.uint32, np.int8, np.uint8, np.int16, np.uint16, np.int64, np.uint64, np.bool_, np.float32,
           np.float64)
 

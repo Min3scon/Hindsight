@@ -230,3 +230,22 @@ def plain(o, _depth=0):
         return {k: plain(v, _depth + 1) for k, v in o.items()}
     return o
 
+
+
+def _engine_zstd() -> tuple:
+    """The libzstd the engine is built with: native/Cargo.lock's zstd-sys ("2.1.3+zstd.1.5.7"), the engine has no call
+    that says it."""
+    lock = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "native", "Cargo.lock"),
+                encoding="utf-8").read()
+    v = lock.split('name = "zstd-sys"\nversion = "', 1)[1].split('"', 1)[0]
+    return tuple(int(x) for x in v.split("+zstd.", 1)[1].split("."))
+
+
+# zstd writes the same bytes only with the same libzstd: where python-zstandard has another one (Blender 4.2 bundles
+# 0.16.0 with 1.5.0, 5.0.1 0.23.0 with 1.5.6), the tests compare zstd by what it decompresses to, not by its bytes
+ENGINE_ZSTD = _engine_zstd()
+try:
+    import zstandard as _zs
+    PY_ZSTD = tuple(_zs.ZSTD_VERSION)
+except Exception:
+    PY_ZSTD = (0, 0, 0)

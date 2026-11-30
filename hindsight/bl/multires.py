@@ -129,7 +129,10 @@ def restore(obj, arr) -> None:
 #   hash_of(raw) -> bytes: blake2b (16 bytes) of the mesh as written: its own blocks only (the mesh and its shape
 #       keys, each with the DATA blocks that follow it). D150: Blender 5.0 to 5.2 write a material slightly
 #       differently each time, so a digest of the whole file made a visit that changed nothing a step whenever the
-#       mesh had a material. Bytes that aren't read as blocks: a digest of every byte.
+#       mesh had a material. D223: 4.2 writes memory addresses (a block's head, the pointers to it) and the ID's
+#       depsgraph tags, which change while the mesh doesn't (leaving Sculpt Mode after a jump allocates a layer
+#       again): the structs are read as adapters/snapdigest reads them, the raw data without its address. Bytes that
+#       aren't read as blocks: a digest of every byte.
 blend_blocks = _ENGINE.multires_blend_blocks
 hash_of = _ENGINE.multires_hash_of
 
