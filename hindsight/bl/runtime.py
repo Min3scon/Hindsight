@@ -1516,22 +1516,10 @@ STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every st
                 "this one can't be crossed. Update Hindsight to go past it")
 
 
-def _multires_stops(h, pos: int) -> list:
-    """D221: where a jump to pos stops on its way: just past the last Multires step it crosses, if a delta
-    step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to
-    the mesh, not to zeros (the state held the snapshot alone); a snapshot before it is written over anyway."""
-    fwd = pos > h.cursor
-    stop, delta = None, False
-    for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
-        m = h.entries[i].meta
-        m = m if isinstance(m, dict) else {}
-        if (m.get("extra") or {}).get("multires"):
-            stop, delta = (i + 1 if fwd else i), False
-        elif m.get("kind") == "TOPO":
-            stop = None                      # a whole mesh again
-        elif m.get("kind") == "DELTA":
-            delta = True
-    return [stop] if stop is not None and delta else []
+# _multires_stops(h, pos): D221, where a jump to pos stops on its way: just past the last Multires step it crosses, if a
+# delta step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to the
+# mesh, not to zeros; a snapshot before it is written over anyway. The engine's (native/src/multires.rs, #141).
+_multires_stops = _ENGINE.multires_stops
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
