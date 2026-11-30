@@ -662,6 +662,8 @@ def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
+    if multires.active(obj):
+        return None      # a Multires object's step is the visit's (multires.end_visit): its state may be that snapshot
     me = me if me is not None else obj.data
     uid = obj_uid(obj)
     c = meshio.counts(me)

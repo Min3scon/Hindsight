@@ -285,6 +285,29 @@ def test_a_jump_keeps_the_meshs_id():
     print("PASS test_a_jump_keeps_the_meshs_id")
 
 
+def test_record_everything_takes_no_mesh_step_after_a_visit():
+    """Window scenario multires (two strokes in one visit gave two steps): with Record everything on, the
+    update that leaving Sculpt Mode sends was compared, once it settled, with the state the visit's step
+    left (its Multires snapshot alone), so the topology differed: a second step, "Change", and going
+    forward to it gave neither mesh (its after holds no displacement). D185 made it settle in 0.3 s,
+    inside the scenario's wait."""
+    from hindsight.bl import datarec, idmap
+    from tests import t1_gate_lib as L
+    ob = setup()
+    datarec.record_file_default()
+    L.tick_like("baseline")
+    states = [(top_hash(ob), mesh_hash(ob))]
+    states.append(visit(ob, 1))
+    uid = idmap.uid_of(ob)
+    datarec._DIRTY[uid] = datarec._now()        # what the depsgraph handler notes for that update
+    datarec._MESH_DIRTY.add(uid)
+    datarec.tick(flush=True)                    # the settle timer's commit, without the wait
+    h = runtime.history_of(ob)
+    assert [e.meta.get("label") for e in h.entries] == ["Multires Sculpt"], [e.meta.get("label") for e in h.entries]
+    check_positions(ob, states, [0, 1])
+    print("PASS test_record_everything_takes_no_mesh_step_after_a_visit")
+
+
 def test_digest_reads_the_mesh_not_its_materials():
     """D150: a visit is compared by a digest of the mesh's own blocks in the written file. Blender 5.0 to
     5.2 write a material a little differently each time (one byte in its data changes between two writes
@@ -326,7 +349,8 @@ if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
-              test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id):
+              test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
+              test_record_everything_takes_no_mesh_step_after_a_visit):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()
