@@ -665,7 +665,7 @@ def test_blenders_undo_of_that_jump():
     """D204: as above (one operation), with Blender's real undo of E's jump back one, then its redo: F's move of
     vertex 5 stays and nothing is recorded (before, the redo put the jump's wipe back). D205: the cursor follows
     both, with and without F (it stayed: the jump noted the fingerprint of the grid it wrote under E, and after the
-    undo E uses B's mesh). D206 (open): Ctrl+Z of E's step after that doesn't move the cursor back."""
+    undo E uses B's mesh). D206: Ctrl+Z of E's step after that, see test_blenders_undo_of_that_step."""
     from tests import t1_real_undo as RU
     for with_f in (True, False):
         L.fresh_scene()
@@ -699,6 +699,89 @@ def test_blenders_undo_of_that_jump():
                     assert abs(v[5].co.z - 1.0) < 1e-6, (direction, "F's move of vertex 5 was undone", v[5].co.z)
         finally:
             u.close()
+
+
+def test_blenders_undo_of_that_step():
+    """D206: Ctrl+Z and Ctrl+Shift+Z of E's one-operation step (vertex 0 of the grid moved and E.data = B.data, a
+    "left" step), with and without F, with and without Blender's undo of E's jump back one first. The cursor didn't
+    follow: back on the grid, E owned it again and read its state from it, so the undo found no change of the grid to
+    match (and the next tick recorded #157's switch); with F, or for the redo, E's mesh was another object's and
+    nothing compared the grid. After, E's jumps write the grid as recorded and leave B's mesh alone."""
+    from tests import t1_real_undo as RU
+    for with_f in (True, False):
+        for jump in (False, True):
+            L.fresh_scene()
+            if with_f:
+                bpy.context.scene.collection.objects.link(bpy.data.objects.new("F", bpy.data.objects["E"].data))
+            L.track_all()
+            u = RU.RealUndo()
+            try:
+                def move_and_link():
+                    me = bpy.data.objects["E"].data
+                    me.vertices[0].co.x += 0.25
+                    me.update()
+                    bpy.data.objects["E"].data = bpy.data.objects["B"].data
+                u.op("move vertex 0 of E's mesh, E.data = B.data", move_and_link)
+                h = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
+                grid = bpy.data.objects["F"].data.name if with_f else None
+                n0 = RU.lengths()
+                moves = ("undo", "redo", "undo")
+                if jump:
+                    runtime._goto_history(h, 0, True)
+                    moves = ("undo",) + moves
+                for direction in moves:
+                    label, problems = u.move(direction)
+                    L.tick_like("tick")
+                    where = (with_f, jump, direction, label)
+                    assert not problems, (where, problems)
+                    assert RU.lengths() == n0, (where, "a step was recorded", RU.lengths(), n0)
+                for pos, x0 in ((1, -0.75), (0, -1.0)):
+                    runtime._goto_history(h, pos, True)
+                    assert len(bpy.data.objects["B"].data.vertices) == 32, (with_f, jump, pos)
+                    me = bpy.data.objects["E"].data if pos == 0 else bpy.data.meshes.get(grid or "")
+                    if me is not None:
+                        assert abs(me.vertices[0].co.x - x0) < 1e-6, (with_f, jump, pos, me.vertices[0].co.x)
+            finally:
+                u.close()
+
+
+def test_blenders_undo_of_a_change_of_mesh():
+    """D207: a vertex of E's grid moved, then E.data = B.data (two operations, #156; B's mesh a copy of the grid with
+    its own positions). After Ctrl+Z of the second, Blender's undo read E's state of the grid again (E owns it again)
+    and queued #157's switch as if E's steps up to its cursor were of another mesh, from its cursor before the undo:
+    the next tick recorded it and cut the redo. After Ctrl+Shift+Z, E back one wrote the grid onto B's mesh."""
+    from tests import t1_real_undo as RU
+    L.fresh_scene()
+    b = bpy.data.objects["B"]
+    b.data = bpy.data.objects["E"].data.copy()
+    for v in b.data.vertices:
+        v.co.z += 2.0
+    L.track_all()
+    mine = [tuple(v.co) for v in b.data.vertices]
+    u = RU.RealUndo()
+    try:
+        def move0():
+            me = bpy.data.objects["E"].data
+            me.vertices[0].co.x += 0.25
+            me.update()
+
+        def link():
+            bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        u.op("move vertex 0 of E's mesh", move0)
+        u.op("E.data = B.data", link)
+        h = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
+        n0, seqs = RU.lengths(), [e.meta.get("seq") for e in h.entries]
+        for direction in ("undo", "redo"):
+            label, problems = u.move(direction)
+            L.tick_like("tick")
+            assert not problems, (direction, label, problems)
+            assert RU.lengths() == n0, (direction, "a step was recorded", RU.lengths(), n0)
+            assert [e.meta.get("seq") for e in h.entries] == seqs, (direction, "E's steps changed")
+        for pos in (0, 1, 2):
+            runtime._goto_history(h, pos, True)
+            assert [tuple(v.co) for v in bpy.data.objects["B"].data.vertices] == mine, (pos, "B's mesh was written")
+    finally:
+        u.close()
 
 
 def test_a_mesh_made_again_keeps_its_custom_properties():
@@ -1201,6 +1284,7 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_a_script_edits_the_mesh_it_leaves_and_changes_mesh,
            test_a_mesh_left_by_that_step_is_made_again_as_it_left_it, test_two_changes_of_mesh_in_a_row,
            test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left, test_blenders_undo_of_that_jump,
+           test_blenders_undo_of_that_step, test_blenders_undo_of_a_change_of_mesh,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
