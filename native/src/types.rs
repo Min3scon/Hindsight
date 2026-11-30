@@ -638,6 +638,24 @@ pub struct Entry {
     #[pyo3(get, set, name = "_nbytes")] nb: PyObject,
 }
 
+impl Entry {
+    /// What the `blob` getter returns: the packed bytes (a Slice copied out), or None while raw.
+    pub(crate) fn blob_of<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        let py = slf.py();
+        let b = slf.borrow().bc.bind(py).get_item(0)?;
+        Ok(if is_slice(py, &b) { b.call_method0(intern!(py, "copy"))? } else { b })
+    }
+
+    /// (meta, step) of an exact Entry read directly, and its `blob` getter; None for a subclass, which may override
+    /// them (History.goto's loop, #141: a getter through getattr is about 100 ns, read here about 10).
+    pub(crate) fn fields<'py>(e: &Bound<'py, PyAny>) -> Option<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, Entry>)> {
+        let c = e.downcast_exact::<Entry>().ok()?;
+        let py = e.py();
+        let b = c.borrow();
+        Some((b.meta.bind(py).clone(), b.step.bind(py).clone(), c.clone()))
+    }
+}
+
 #[pymethods]
 impl Entry {
     #[new]
@@ -666,11 +684,7 @@ impl Entry {
 
     #[getter]
     fn get_blob(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
-        guard(|| {
-            let py = slf.py();
-            let b = slf.borrow().bc.bind(py).get_item(0)?;
-            Ok(if is_slice(py, &b) { b.call_method0(intern!(py, "copy"))?.unbind() } else { b.unbind() })
-        })
+        guard(|| Ok(Self::blob_of(slf)?.unbind()))
     }
 
     #[setter]

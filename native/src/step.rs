@@ -1451,6 +1451,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ENCODINGS", PyTuple::new_bound(py, ENCODINGS))?;
     m.add("CorruptBlob", py.get_type_bound::<CorruptBlob>())?;
     m.add("CorruptDelta", py.get_type_bound::<CorruptDelta>())?;
-    m.add("NewerFormatError", py.get_type_bound::<NewerFormatError>())?;
     Ok(())
 }

@@ -635,15 +635,10 @@ def _bone_scale(m) -> float:
     if any(pb.bone.use_deform and pb.bone.bbone_segments > 1 for pb in arm.pose.bones):
         return None                         # B-Bones bend: each segment moves on its own
     pairs = [(_np_matrix(pb.matrix), _np_matrix(pb.bone.matrix_local)) for pb in arm.pose.bones if pb.bone.use_deform]
-    return _N.camrig_bone_scale(pairs) * _similarity_error(arm, m.id_data)     # #138: the matrix math is the engine's
-
-
-def _similarity_error(arm, ob) -> float:
-    """1 when the armature's and the mesh's transforms keep shapes (uniform scale); else how much
-    the change between their spaces can stretch one direction against another."""
-    m = np.linalg.pinv(_np_matrix(arm.matrix_world)) @ _np_matrix(ob.matrix_world)
-    sv = np.linalg.svd(m[:3, :3], compute_uv=False)
-    return float(sv[0] / sv[-1]) if sv[-1] > 1e-12 else 1e6
+    # #138: the matrix math is the engine's; times how much the change from the armature's space to the mesh's can
+    # stretch one direction against another (1 for a uniform scale)
+    return _N.camrig_bone_scale(pairs) * _N.camrig_similarity_error(_np_matrix(arm.matrix_world),
+                                                                    _np_matrix(m.id_data.matrix_world))
 
 
 def _stretch(ob, ev, bs) -> float:

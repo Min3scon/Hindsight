@@ -198,7 +198,7 @@ unsafe fn eq(x: *mut ffi::PyObject, y: *mut ffi::PyObject) -> Option<bool> {
 
 /// adapters.core.same(a, b) over exact builtin values: Some(its truth), or None when Python must answer (another
 /// type, nesting past MAX_DEPTH). Runs no Python code. SAFETY: a and b are live, the GIL is held.
-unsafe fn core_same(a: *mut ffi::PyObject, b: *mut ffi::PyObject, depth: u32) -> Option<bool> {
+pub(crate) unsafe fn core_same(a: *mut ffi::PyObject, b: *mut ffi::PyObject, depth: u32) -> Option<bool> {
     let t = ffi::Py_TYPE(a);
     if t != ffi::Py_TYPE(b) {
         return Some(false);

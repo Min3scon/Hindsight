@@ -2,9 +2,10 @@
 //! deltas, snapshots, recorded values) and `History` (entries, cursor, push and the chain sharing, truncate, drop the
 //! oldest, `goto` and the crossing of runs of steps). The Python they replace is tests/reference/history.py. The
 //! arrays, values and entries stay Python objects, held by the engine; every method does what the Python did, in the
-//! same order, through the same Python operations, so results and exceptions are the reference's. `goto` hands runs
-//! of packed DELTA steps of one object to `apply_steps` in one call (the GIL released there), as history.py's
-//! `_cross_runs` did; any other step is crossed one at a time.
+//! same order, through the same Python operations (goto reads an exact Entry's and MeshState's fields directly, #141),
+//! so results and exceptions are the reference's. `goto` hands runs of packed DELTA steps of one object to
+//! `apply_steps` in one call (the GIL released there), as history.py's `_cross_runs` did; any other step is crossed
+//! one at a time.
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -12,10 +13,16 @@ use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBytes, PyDict, PyList, PyLong, PyModule, PySet, PySlice, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
-use crate::guard;
-use crate::types::{bind, unpack2};
+use std::sync::Mutex;
 
-static MODS: GILOnceCell<(PyObject, PyObject, PyObject)> = GILOnceCell::new(); // the delta, step, topopack facades
+use crate::guard;
+use crate::types::{bind, unpack2, Entry};
+
+// the delta, step, topopack facades, given again after a reload of the add-on (as registry_setup's class)
+static MODS: Mutex<Option<[PyObject; 3]>> = Mutex::new(None);
+const DELTA: usize = 0;
+const STEP: usize = 1;
+const TOPOPACK: usize = 2;
 
 const TOPO_MARK: &str = "__TOPO__";
 const DATA_MARK: &str = "@";
@@ -24,23 +31,25 @@ const SNAPSHOTS_KEY: &str = "_snapshots";
 /// `hindsight/core/history.py` hands over the facades whose names the Python called (`delta.apply`,
 /// `delta.view_bits`, `step.is_unknown`, `topopack.TOPO_KEYS`, `unpack_array`, `packed_bytes`).
 #[pyfunction]
-fn history_setup(py: Python<'_>, delta: PyObject, step: PyObject, topopack: PyObject) -> PyResult<()> {
+fn history_setup(delta: PyObject, step: PyObject, topopack: PyObject) -> PyResult<()> {
     guard(|| {
-        let _ = MODS.set(py, (delta, step, topopack));
+        // the old modules are dropped after the lock is let go: their teardown may run Python
+        let _old = MODS.lock().unwrap_or_else(|e| e.into_inner()).replace([delta, step, topopack]);
         Ok(())
     })
 }
 
-fn mods(py: Python<'_>) -> PyResult<&(PyObject, PyObject, PyObject)> {
-    MODS.get(py).ok_or_else(|| PyTypeError::new_err("hindsight_native: history_setup was not called"))
+fn facade<'py>(py: Python<'py>, k: usize, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
+    let m = MODS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m[k].clone_ref(py));
+    m.ok_or_else(|| PyTypeError::new_err("hindsight_native: history_setup was not called"))?.bind(py).getattr(name)
 }
 
 fn delta_fn<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
-    mods(py)?.0.bind(py).getattr(name)
+    facade(py, DELTA, name)
 }
 
 fn topo<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
-    mods(py)?.2.bind(py).getattr(name)
+    facade(py, TOPOPACK, name)
 }
 
 // The modules, imported once: an import per call was most of the 2.5 us a one-step jump lost against the Python.
@@ -81,9 +90,14 @@ fn slice<'py>(py: Python<'py>, a: PyObject, b: PyObject) -> PyResult<Bound<'py, 
     py.get_type_bound::<PySlice>().call1((a, b))
 }
 
-/// `changed.setdefault(key, set())`
+/// `changed.setdefault(key, set())` (changed is goto's own dict, so read and set directly, #141)
 fn keys_of<'py>(changed: &Bound<'py, PyDict>, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    changed.call_method1(intern!(changed.py(), "setdefault"), (key, PySet::empty_bound(changed.py())?))
+    if let Some(s) = changed.get_item(key)? {
+        return Ok(s);
+    }
+    let s = PySet::empty_bound(changed.py())?.into_any();
+    changed.set_item(key, &s)?;
+    Ok(s)
 }
 
 // A field's object, the borrow let go at once (a Python call may set a field meanwhile).
@@ -477,10 +491,23 @@ fn share_chain<'py>(py: Python<'py>, prev: &Bound<'py, PyAny>, step: &Bound<'py,
 fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'py, PyAny>], forward: bool,
                    states: &Bound<'py, PyAny>, join_hook: &Bound<'py, PyAny>, changed: &Bound<'py, PyDict>) -> PyResult<()> {
     let (target_s, step_s, meta_s) = (intern!(py, "target"), intern!(py, "step"), intern!(py, "meta"));
+    let delta_s = intern!(py, "DELTA");
+    // An exact Entry's fields (and a MeshState's) are read directly, a subclass's through getattr: per entry, the
+    // getters cost about 0.5 us against the Python's 0.1 (#141). Same values, same order, same exceptions.
+    let target_of = |e: &Bound<'py, PyAny>| match Entry::fields(e) {
+        Some((meta, _, _)) => meta.get_item(target_s),
+        None => e.getattr(target_s),
+    };
+    let kind_of = |meta: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+        match meta.downcast_exact::<PyDict>() {
+            Ok(d) => Ok(d.get_item(intern!(py, "kind"))?.unwrap_or_else(|| delta_s.clone().into_any())),
+            Err(_) => meta.call_method1(intern!(py, "get"), (intern!(py, "kind"), delta_s)),
+        }
+    };
     let (n, mut i) = (entries.len(), 0usize);
     while i < n {
         let mut e = entries[i].clone();
-        let target = e.getattr(target_s)?;
+        let target = target_of(&e)?;
         if !states.contains(&target)? {
             i += 1;                     // object not being moved: skipped without unpacking
             continue;
@@ -489,11 +516,21 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
         let mut j = i;
         while j < n {
             let x = &entries[j];
-            if !x.getattr(step_s)?.is_none() || x.getattr(target_s)?.ne(&target)?
-                || x.getattr(meta_s)?.call_method1(intern!(py, "get"), (intern!(py, "kind"), intern!(py, "DELTA")))?.ne(intern!(py, "DELTA"))? {
-                break;
-            }
-            let b = x.getattr(intern!(py, "blob"))?;
+            let b = match Entry::fields(x) {
+                Some((meta, step, c)) => {
+                    if !step.is_none() || meta.get_item(target_s)?.ne(&target)? || kind_of(&meta)?.ne(delta_s)? {
+                        break;
+                    }
+                    Entry::blob_of(&c)?
+                }
+                None => {
+                    if !x.getattr(step_s)?.is_none() || x.getattr(target_s)?.ne(&target)?
+                        || kind_of(&x.getattr(meta_s)?)?.ne(delta_s)? {
+                        break;
+                    }
+                    x.getattr(intern!(py, "blob"))?
+                }
+            };
             if !b.is_exact_instance_of::<PyBytes>() {
                 break;
             }
@@ -502,11 +539,20 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
         }
         if !blobs.is_empty() {
             let st = states.get_item(&target)?;
-            let r = run.call1((PyList::new_bound(py, &blobs), st.getattr(intern!(py, "light"))?, forward))?;
+            let ms = st.downcast_exact::<MeshState>().ok();
+            let light = match ms {
+                Some(m) => g!(m, arr),
+                None => st.getattr(intern!(py, "light"))?,
+            };
+            let r = run.call1((PyList::new_bound(py, &blobs), light, forward))?;
             let (done, keys) = unpack2(py, &r)?;     // deltas: channels only (R069)
             if keys.is_truthy()? {
                 keys_of(changed, &target)?.call_method1(intern!(py, "update"), (&keys,))?;
-                st.getattr(intern!(py, "removed"))?.call_method1(intern!(py, "difference_update"), (&keys,))?;
+                let removed = match ms {
+                    Some(m) => g!(m, removed),
+                    None => st.getattr(intern!(py, "removed"))?,
+                };
+                removed.call_method1(intern!(py, "difference_update"), (&keys,))?;
             }
             let done: usize = done.extract()?;
             i += done;
@@ -666,7 +712,7 @@ impl History {
             let mut lo = 0usize;
             let hi = g!(slf, entries).len()?;
             if g!(slf, unknown).is_truthy()? {
-                let is_unknown = mods(py)?.1.bind(py).getattr(intern!(py, "is_unknown"))?;
+                let is_unknown = facade(py, STEP, intern!(py, "is_unknown"))?;
                 for (i, e) in g!(slf, entries).iter()?.enumerate() {
                     let e = e?;
                     if e.getattr(intern!(py, "step"))?.is_none()
@@ -777,20 +823,45 @@ impl History {
             join_hook: Option<&Bound<'_, PyAny>>) -> PyResult<PyObject> {
         guard(|| {
             let py = slf.py();
-            let (lo, hi) = unpack2(py, &slf.call_method0(intern!(py, "reach"))?)?;
-            let pos = py_max(lo, py_min(int_of(py, pos)?, hi)?)?;
+            // An exact History's reach called directly and its list of entries indexed in Rust; a subclass (which may
+            // override reach) and other values as the Python did (#141: the generic calls cost a one-step jump 2 us)
+            let (lo, hi) = if slf.as_any().is_exact_instance_of::<History>() {
+                let (lo, hi) = Self::reach(slf)?;
+                (lo.into_bound(py), hi.into_bound(py))
+            } else {
+                unpack2(py, &slf.call_method0(intern!(py, "reach"))?)?
+            };
+            let pos = if pos.is_exact_instance_of::<PyLong>() { pos.clone() } else { int_of(py, pos)? };
+            let pos = py_max(lo, py_min(pos, hi)?)?;
             let changed = PyDict::new_bound(py);
             let cur = g!(slf, cursor);
             if pos.ne(&cur)? {
                 let forward = pos.gt(&cur)?;
-                let range = builtin(py, intern!(py, "range"))?;
-                let order = if forward {
-                    range.call1((&cur, &pos))?
-                } else {
-                    range.call1((cur.sub(1)?, pos.sub(1)?, -1))?
-                };
                 let all = g!(slf, entries);
-                let entries = order.iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?;
+                let fast = match all.downcast_exact::<PyList>() {
+                    Ok(l) if cur.is_exact_instance_of::<PyLong>() && pos.is_exact_instance_of::<PyLong>() => {
+                        match (cur.extract::<usize>(), pos.extract::<usize>()) {
+                            (Ok(c), Ok(p)) => Some((l, c, p)),
+                            _ => None,     // negative or huge: Python's indexing
+                        }
+                    }
+                    _ => None,
+                };
+                let entries = match fast {
+                    Some((l, c, p)) => {
+                        let order: Vec<usize> = if forward { (c..p).collect() } else { (p..c).rev().collect() };
+                        order.into_iter().map(|i| l.get_item(i)).collect::<PyResult<Vec<_>>>()?
+                    }
+                    None => {
+                        let range = builtin(py, intern!(py, "range"))?;
+                        let order = if forward {
+                            range.call1((&cur, &pos))?
+                        } else {
+                            range.call1((cur.sub(1)?, pos.sub(1)?, -1))?
+                        };
+                        order.iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?
+                    }
+                };
                 let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
                 let none = py.None().into_bound(py);
                 cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed)?;
@@ -843,7 +914,46 @@ impl History {
     }
 }
 
+/// `tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in histories.values())` in one call: runtime's
+/// _scrub_key builds it up to three times per redraw, and four getters per history cost 19 us a key at 50 objects
+/// (#141). A History's own fields are read directly; a subclass (which may override them) through getattr.
+#[pyfunction]
+fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
+    guard(|| {
+        let py = histories.py();
+        let tuple = |o: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            match o.downcast_exact::<PyList>() {
+                Ok(l) => Ok(l.to_tuple().into_any()),
+                Err(_) => py.get_type_bound::<PyTuple>().call1((o,)),
+            }
+        };
+        let mut out = Vec::new();
+        for h in histories.call_method0(intern!(py, "values"))?.iter()? {
+            let h = h?;
+            let t = match h.downcast_exact::<History>() {
+                Ok(c) => {  // fields cloned out before len and tuple, which may run Python that sets them
+                    let (uid, cursor, entries) = {
+                        let b = c.borrow();
+                        (b.uid.bind(py).clone(), b.cursor.bind(py).clone(), b.entries.bind(py).clone())
+                    };
+                    let n = entries.len()?.into_py(py).into_bound(py);
+                    let members = c.borrow().members.bind(py).clone();
+                    [uid, cursor, n, tuple(&members)?]
+                }
+                Err(_) => {  // in the generator's order: uid, cursor, len(entries), tuple(members)
+                    let (uid, cursor) = (h.getattr(intern!(py, "uid"))?, h.getattr(intern!(py, "cursor"))?);
+                    let n = h.getattr(intern!(py, "entries"))?.len()?.into_py(py).into_bound(py);
+                    [uid, cursor, n, tuple(&h.getattr(intern!(py, "members"))?)?]
+                }
+            };
+            out.push(PyTuple::new_bound(py, t));
+        }
+        Ok(PyTuple::new_bound(py, out))
+    })
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(histories_key, m)?)?;
     m.add_class::<MeshState>()?;
     m.add_class::<History>()?;
     for name in ["MeshState", "History"] {

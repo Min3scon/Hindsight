@@ -40,6 +40,23 @@ def test_a_different_value_fails():
     assert "result" in fails(lambda: float("nan"), lambda: 1.0)
 
 
+def test_nan_as_nan_key():
+    """Results of float arithmetic: any NaN is NaN, every other bit still counts. CPython 3.13's x * y of two NaNs
+    gives one operand's bits until it specialises the line and the other's after, so a reference's NaN bits there
+    are not a function of its input."""
+    k = equiv.nan_as_nan
+    other = np.array([0x7FF4000000000001, 0xFFF8000000000000], np.uint64).view(np.float64)   # payload, sign
+    a = np.array([np.nan, np.nan, -0.0])
+    assert equiv.check(lambda: [float("nan"), {"t": (np.float32("nan"),)}], lambda: [-float("nan"),
+                       {"t": (-np.float32("nan"),)}], key=k) is not None
+    assert equiv.check(lambda: a, lambda: np.append(other, -0.0), key=k) is a
+    assert np.isnan(a[:2]).all() and other.view(np.uint64)[1] == 0xFFF8000000000000      # nothing changed in place
+    assert "result" in fails(lambda: float("nan"), lambda: 1.0, key=k)
+    assert "result" in fails(lambda: (0.0,), lambda: (-0.0,), key=k)
+    assert "result" in fails(lambda: np.array([np.nan, 0.0]), lambda: np.array([np.nan, -0.0]), key=k)
+    assert "result" in fails(lambda: np.full(2, np.nan, "f4"), lambda: np.full(2, np.nan), key=k)
+
+
 def test_different_bytes_written_fail():
     assert "h.bin" in fails(write, lambda p, d: write(p, d + b"!"), equiv.Out("h.bin"), b"abc")
     assert "h.bin" in fails(write, lambda p, d: None, equiv.Out("h.bin"), b"abc")
@@ -118,8 +135,8 @@ def test_registry_key_sees_the_load_report_and_runs_no_shipped_code():
         persist._meta_for_json = saved
 
 
-for t in (test_same_results_and_bytes_pass, test_a_different_value_fails, test_different_bytes_written_fail,
-          test_a_different_exception_fails, test_each_side_gets_its_own_copy,
+for t in (test_same_results_and_bytes_pass, test_a_different_value_fails, test_nan_as_nan_key,
+          test_different_bytes_written_fail, test_a_different_exception_fails, test_each_side_gets_its_own_copy,
           test_objects_compare_both_sides_names, test_registry_key_sees_the_load_report_and_runs_no_shipped_code):
     H.run(t)
 H.finish()
