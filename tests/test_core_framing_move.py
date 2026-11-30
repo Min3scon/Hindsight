@@ -256,7 +256,27 @@ def test_bone_scale():
     print("  test_bone_scale")
 
 
+def test_similarity_error():
+    """Whole-branch review of #144, problem 2: `_bone_scale`'s last factor (from the armature's and the mesh's world
+    matrices, how much the change between their spaces stretches one direction against another) is the engine's
+    too, against tests/reference/bone_scale.py."""
+    m4 = hs.one_of(arr(16, (4, 4)), arr(16, (4, 4)), arr(9, (3, 3)), hs.just(np.eye(4)), odd)
+
+    @SET
+    @given(m4, m4)
+    def go(a, b):
+        equiv.check(ref_bone.similarity_error, ENGINE.camrig_similarity_error, a, b)
+    go()
+    rng = np.random.default_rng(4)
+    eye4, flat = np.eye(4), np.diag([2.0, 2.0, 1e-13, 1.0])
+    for a, b in [(rng.normal(size=(4, 4)), rng.normal(size=(4, 4))) for _ in range(20)] + [
+            (eye4, eye4), (eye4 * 3, eye4), (eye4, flat), (flat, eye4), (eye4, np.zeros((4, 4)))]:
+        equiv.check(ref_bone.similarity_error, ENGINE.camrig_similarity_error, a, b)
+    print("  test_similarity_error")
+
+
 for t in (test_facade_holds_no_algorithm, test_scalar_functions, test_extents_and_merges, test_envelope_and_reach,
-          test_history_walks, test_cached_target, test_hostile_history_input, test_hostile_arguments, test_bone_scale):
+          test_history_walks, test_cached_target, test_hostile_history_input, test_hostile_arguments, test_bone_scale,
+          test_similarity_error):
     H.run(t)
 H.finish()

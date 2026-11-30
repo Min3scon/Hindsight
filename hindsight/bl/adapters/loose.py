@@ -224,6 +224,9 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
             if x is None:
                 return False
             td.libraries.write(out, {x}, fake_user=False)
+        # the temporary main is freed: let go of its Python objects now, before anything allocates (5.0 to 5.2 crash
+        # when they are let go later, at the return, once the engine's digest has reused that memory)
+        del td, x, src, dst
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change

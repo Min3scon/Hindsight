@@ -130,7 +130,7 @@ fails if anything under `hindsight/` imports them.
 | `index_build`, `index_read`, `part_build`, `part_read` (format 5's index part and step parts, built and read with their CRC-32s, the steps copied, never decoded; API 11) | `tests/test_core_format5.py` (the save and open of format 5 use them next, #64) |
 | `step_encoding`, `ENCODINGS` (1, 3, 4), `UnknownEncoding`: a step's encoding from its step prefix; a step in an encoding this build doesn't know is never decoded nor re-packed (API 12) | `core/step.py` `is_unknown`, `core/persist.py` (open), `core/history.py` `reach`, `held`; `tests/test_core_format5_encodings.py` (#66) |
 | step JSON: `json_dumps`, `json_loads`, `records_to_bytes`, `records_from_bytes`, `step_extra`, `read_header` (exact types read through the stable ABI, the same bytes as `json.dumps`; anything else, and every error, runs the reference's Python with the stdlib json inside the engine, so the exceptions are CPython's; API 14) | `core/step.py` (`_dumps`, `records_to_bytes`, `records_from_bytes`, `_extra`, `read_header`, `same_step`) |
-| errors `CorruptStep`, `CorruptBlob`, `CorruptDelta`, `NewerFormatError`, `EngineMissing` | `core/native.py` |
+| errors `CorruptStep`, `CorruptBlob`, `CorruptDelta`, `EngineMissing` (`NewerFormatError` is `core/persist.py`'s own) | `core/native.py` |
 
 Still Python: history, store, persist, journal, registry, global timeline, framing, morph, and the whole
 Blender side (by design: it needs bpy). The Python paths of `delta.py` live in `tests/reference/` for tests and A/B runs.

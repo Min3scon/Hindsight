@@ -4,6 +4,7 @@ from __future__ import annotations
 import bpy
 import contextlib
 import struct
+from ...core.native import ENGINE as _ENGINE
 from ...core.types import MISSING
 from .. import idmap, log
 from .keys import ANIMATED
@@ -157,18 +158,8 @@ def to_rna(v):
     return v
 
 
-def same(a, b) -> bool:
-    """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
-    equals the same NaN), lists element by element, everything else by type and value."""
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, float):
-        return _F64.pack(a) == _F64.pack(b)
-    if isinstance(a, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
-    return a == b
+# exact equality of normalised values, floats bit for bit: the engine's (native/src/walks.rs, #169)
+same = _ENGINE.adapters_same
 
 
 ENABLED_KINDS = [None]       # set of kind ids, or None for all (datarec keeps this up to date)
@@ -261,12 +252,9 @@ class Adapter:
 
 
 def _without_animated(a, b) -> bool:
-    """True if a and b differ outside what an animation sets (ANIMATED, whole or per item)."""
-    if a == ANIMATED or b == ANIMATED:
-        return False
-    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and (ANIMATED in a or ANIMATED in b):
-        return any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
-    return not same(a, b)
+    """True if a and b differ outside what an animation sets (ANIMATED, whole or per item): the engine's
+    (native/src/walks.rs, #169)."""
+    return _ENGINE.adapters_without_animated(a, b, ANIMATED)
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)

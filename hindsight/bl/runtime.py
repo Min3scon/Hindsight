@@ -10,7 +10,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
-from ..core.history import MeshState
+from ..core.history import MeshState, histories_key
 from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.store import Packer
@@ -1888,7 +1888,7 @@ def _scrub_key(context):
     # property sends no depsgraph update)
     return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
             filt, int(SETTINGS.max_steps), tracked, tuple(getattr(rigmark, "GEN", ())),
-            tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in _REG.histories.values()))
+            histories_key(_REG.histories))
 
 
 def scrub_info(context, cached: bool = False):

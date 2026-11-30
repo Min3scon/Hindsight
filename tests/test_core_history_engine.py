@@ -243,6 +243,31 @@ def test_history_holds_no_algorithm():
                                                                              ref.SNAPSHOTS_KEY)
 
 
+def test_histories_key():
+    """history.histories_key(d) is tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in d.values()),
+    runtime._scrub_key's histories part, in one engine call (#141: four getters per history cost 19 us a key at 50
+    objects, three keys per redraw). A subclass and members that are not a list read as Python reads them; errors too."""
+    class Sub(history.History):
+        cursor = property(lambda self: 7)
+    a, b, s = history.History("a"), history.History("b", ["b", "c"]), Sub("s")
+    a.entries.extend([1, 2])
+    a.cursor = 1
+    s.members = ("s", "t")
+    py = lambda d: tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in d.values())  # noqa: E731
+    for d in ({}, {"a": a}, {"a": a, "b": b, "s": s}):
+        assert history.histories_key(d) == py(d), d
+    for field in ("entries", "members"):
+        x = history.History("x")
+        setattr(x, field, None)
+        got = []
+        for f in (py, history.histories_key):
+            try:
+                f({"x": x})
+            except TypeError as e:
+                got.append(str(e))
+        assert len(got) == 2 and got[0] == got[1], (field, got)
+
+
 def test_random_histories_jumped():
     """Every position forward and back, raw and packed steps, from two seeds."""
     for seed in (1, 2):
@@ -401,7 +426,7 @@ def test_gc_frees_cycles_through_a_history():
         assert held_and_freed(make) == (True, True), name
 
 
-for t in (test_history_holds_no_algorithm, test_random_histories_jumped, test_corpus_histories_jumped,
+for t in (test_history_holds_no_algorithm, test_histories_key, test_random_histories_jumped, test_corpus_histories_jumped,
           test_damaged_and_unknown_steps, test_hostile_calls, test_hypothesis_calls,
           test_gc_frees_cycles_through_a_history):
     H.run(t)

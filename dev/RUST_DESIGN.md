@@ -40,7 +40,7 @@ Existing rule (`Buf` in `lib.rs`): a view is taken with `PyObject_GetBuffer`, re
 
 ## Errors
 
-Rust defines four exception classes, all `ValueError` subclasses, exported by the module: `CorruptBlob` (codec data damaged), `CorruptDelta` (record damaged), `CorruptStep` (container or header damaged; a delta or blob error inside a step is re-raised as `CorruptStep` with the old message form), and `NewerFormatError` (a format number above what this build reads; used by the registry reader in M5, defined in M1). The Python modules re-export the same class objects, so `except step.CorruptStep` keeps working. Messages stay the same as the Python text where tests or users saw them.
+Rust defines three exception classes, all `ValueError` subclasses, exported by the module: `CorruptBlob` (codec data damaged), `CorruptDelta` (record damaged) and `CorruptStep` (container or header damaged; a delta or blob error inside a step is re-raised as `CorruptStep` with the old message form). The Python modules re-export the same class objects, so `except step.CorruptStep` keeps working. A format number above what this build reads raises `persist.py`'s own `NewerFormatError` (with its `found`): the registry reader gets the class from `registry_setup`, the format 5 reader looks it up on `persist.py`, both again after a reload of the add-on. The engine exports no class of its own for it (its old one, which nothing raised, was dropped after the #144 whole-branch review). Messages stay the same as the Python text where tests or users saw them.
 
 ## Memory accounting
 

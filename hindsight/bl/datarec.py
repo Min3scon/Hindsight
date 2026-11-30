@@ -1080,14 +1080,9 @@ def _apply_continued(h, st, uid, step, records) -> None:
 
 # ----------------------------------------------------------------------------- playback
 def split_keys(keys) -> tuple:
-    """(mesh keys, {adapter: {paths}}) from the changed keys History.goto returns."""
-    mesh, data = set(), {}
-    for k in keys:
-        if isinstance(k, tuple) and k and k[0] == DATA_MARK:
-            data.setdefault(k[1], set()).add(k[2])
-        else:
-            mesh.add(k)
-    return mesh, data
+    """(mesh keys, {adapter: {paths}}) from the changed keys History.goto returns: the engine's
+    (native/src/walks.rs, #169)."""
+    return _ENGINE.datarec_split_keys(keys, DATA_MARK)
 
 
 def write(idb, st: MeshState, data_keys: dict) -> None:

@@ -26,6 +26,7 @@ import bpy
 from ..core import persist
 from ..core import journal as J
 from ..core.journal import Journal
+from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
@@ -819,16 +820,10 @@ def _report_replay(reg) -> None:
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
 
-def _since_save(recs, save_id=None) -> list:
-    """The records after the last SAVE (all of them without one), or after the last marker that the parts of save
-    `save_id` hold every step before it (#124: put on the Text when Hindsight was turned off); resync and parts
-    markers left out."""
-    start = 0
-    for i, r in enumerate(recs):
-        if r[0] == "SAVE" or (save_id and r[0] == "META" and r[1].get("parts") == save_id):
-            start = i + 1
-    return [r for r in recs[start:]
-            if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))]
+# _since_save(recs, save_id=None): the records after the last SAVE (all of them without one), or after the last
+# marker that the parts of save `save_id` hold every step before it (#124); resync and parts markers left out.
+# The engine's (native/src/walks.rs, #169).
+_since_save = _ENGINE.journal_since_save
 
 
 @bpy.app.handlers.persistent

@@ -92,9 +92,14 @@ def test_nothing_in_hindsight_imports_the_reference():
     assert stepmod._N is native.ENGINE and codec._N is native.ENGINE
 
 
-# hindsight/core modules that are facades of the engine, their Python in tests/reference (dev/RUST_PLAN.md)
+# modules that are facades of the engine (under hindsight/core, or under hindsight/ when dotted), their Python in
+# tests/reference (dev/RUST_PLAN.md)
 FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
-           "step", "store", "topopack", "types")
+           "step", "store", "topopack", "types", "bl.adapters.snapdigest")
+# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py)
+FACADE_NAMES = ("bl.adapters.same", "bl.adapters._without_animated", "bl.adapters._mark_animated",
+                "bl.adapters.core.same", "bl.adapters.core._without_animated", "bl.adapters.idprops._mark_animated",
+                "bl.datarec.split_keys", "bl.persistence._since_save")
 # a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
 NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
 
@@ -103,7 +108,8 @@ def test_no_reference_imports_a_facade():
     """Rule 1 (dev/RUST_PLAN.md): a reference imports the reference copy of a moved module, never its facade, so no
     test checks the engine against itself (#144's review). Not counted: pure(), whose job is to patch delta's facade,
     and make_step_corpus.py, which writes the corpus with both sides."""
-    facades = {"hindsight.core." + f for f in FACADES}
+    facades = ({("hindsight." if "." in f else "hindsight.core.") + f for f in FACADES}
+               | {"hindsight." + f for f in FACADE_NAMES})
     bad = []
     folder = os.path.join(ROOT, "tests", "reference")
     for f in sorted(os.listdir(folder)):
@@ -576,7 +582,11 @@ def test_errors_and_exceptions():
     assert issubclass(delta.CorruptDelta, ValueError)
     E = native.ENGINE
     assert stepmod.CorruptStep is E.CorruptStep and codec.CorruptBlob is E.CorruptBlob
-    assert delta.CorruptDelta is E.CorruptDelta and issubclass(E.NewerFormatError, ValueError)
+    assert delta.CorruptDelta is E.CorruptDelta
+    # one NewerFormatError (#144 whole-branch review, problem 4): the registry and format 5 readers raise
+    # persist.py's, so the engine exports none that code could catch in vain
+    from hindsight.core import persist
+    assert issubclass(persist.NewerFormatError, ValueError) and not hasattr(E, "NewerFormatError")
     for bad in (b"", b"HSS3", b"HSS3" + bytes(20), b"XXXX" + bytes(40), b"HSS1" + bytes(10)):
         try:
             stepmod.step_from_bytes(bad)

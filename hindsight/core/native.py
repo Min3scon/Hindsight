@@ -64,6 +64,8 @@ API = 22                    # the module's API number (native/src/lib.rs) this c
 #   scrub_hit_test, scrub_geometry, scrub_geo_track, scrub_geo_core, scrub_geo_fill, scrub_geo_handle, scrub_geo_tick,
 #   scrub_morph_x: undo matching (bl/runtime.py, delta.py), the Multires blocks (bl/multires.py) and the slider's layout
 #   and shapes (bl/scrubber.py) (#140).
+# Next bump (not bumped yet, so the 0.23.0 wheels lack it): + histories_key: _scrub_key's per-history tuple in one call
+#   (history.py, #141's redraw regression).
 
 
 class EngineMissing(ImportError):

@@ -31,7 +31,6 @@ pyo3::create_exception!(hindsight_native, CorruptStep, PyValueError, "A step blo
 pyo3::create_exception!(hindsight_native, UnknownEncoding, PyValueError, "A step in an encoding this build has no decoder for (a newer Hindsight's).");
 pyo3::create_exception!(hindsight_native, CorruptBlob, PyValueError, "Compressed data is damaged.");
 pyo3::create_exception!(hindsight_native, CorruptDelta, PyValueError, "A packed delta is damaged or not a delta at all.");
-pyo3::create_exception!(hindsight_native, NewerFormatError, PyValueError, "A file format newer than this build reads.");
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyString};
 
 /// Bumped when a function's meaning changes; hindsight/core/native.py refuses a different one.
@@ -209,6 +208,8 @@ mod datarec;
 mod registry;
 mod persist5;
 mod replay;
+mod snapdigest;
+mod walks;
 
 // ------------------------------------------------------------------------------------ diff
 fn sub_rows<const N: usize>(a: &[u8], b: &[u8], idx: &[u32], per: usize, o: &mut [u8]) {
@@ -1486,5 +1487,7 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     registry::register(m)?;
     persist5::register(m)?;
     replay::register(m)?;
+    snapdigest::register(m)?;
+    walks::register(m)?;
     Ok(())
 }

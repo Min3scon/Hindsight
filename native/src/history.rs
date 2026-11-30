@@ -12,10 +12,16 @@ use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBytes, PyDict, PyList, PyLong, PyModule, PySet, PySlice, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
+use std::sync::Mutex;
+
 use crate::guard;
 use crate::types::{bind, unpack2};
 
-static MODS: GILOnceCell<(PyObject, PyObject, PyObject)> = GILOnceCell::new(); // the delta, step, topopack facades
+// the delta, step, topopack facades, given again after a reload of the add-on (as registry_setup's class)
+static MODS: Mutex<Option<[PyObject; 3]>> = Mutex::new(None);
+const DELTA: usize = 0;
+const STEP: usize = 1;
+const TOPOPACK: usize = 2;
 
 const TOPO_MARK: &str = "__TOPO__";
 const DATA_MARK: &str = "@";
@@ -24,23 +30,25 @@ const SNAPSHOTS_KEY: &str = "_snapshots";
 /// `hindsight/core/history.py` hands over the facades whose names the Python called (`delta.apply`,
 /// `delta.view_bits`, `step.is_unknown`, `topopack.TOPO_KEYS`, `unpack_array`, `packed_bytes`).
 #[pyfunction]
-fn history_setup(py: Python<'_>, delta: PyObject, step: PyObject, topopack: PyObject) -> PyResult<()> {
+fn history_setup(delta: PyObject, step: PyObject, topopack: PyObject) -> PyResult<()> {
     guard(|| {
-        let _ = MODS.set(py, (delta, step, topopack));
+        // the old modules are dropped after the lock is let go: their teardown may run Python
+        let _old = MODS.lock().unwrap_or_else(|e| e.into_inner()).replace([delta, step, topopack]);
         Ok(())
     })
 }
 
-fn mods(py: Python<'_>) -> PyResult<&(PyObject, PyObject, PyObject)> {
-    MODS.get(py).ok_or_else(|| PyTypeError::new_err("hindsight_native: history_setup was not called"))
+fn facade<'py>(py: Python<'py>, k: usize, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
+    let m = MODS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|m| m[k].clone_ref(py));
+    m.ok_or_else(|| PyTypeError::new_err("hindsight_native: history_setup was not called"))?.bind(py).getattr(name)
 }
 
 fn delta_fn<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
-    mods(py)?.0.bind(py).getattr(name)
+    facade(py, DELTA, name)
 }
 
 fn topo<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
-    mods(py)?.2.bind(py).getattr(name)
+    facade(py, TOPOPACK, name)
 }
 
 // The modules, imported once: an import per call was most of the 2.5 us a one-step jump lost against the Python.
@@ -666,7 +674,7 @@ impl History {
             let mut lo = 0usize;
             let hi = g!(slf, entries).len()?;
             if g!(slf, unknown).is_truthy()? {
-                let is_unknown = mods(py)?.1.bind(py).getattr(intern!(py, "is_unknown"))?;
+                let is_unknown = facade(py, STEP, intern!(py, "is_unknown"))?;
                 for (i, e) in g!(slf, entries).iter()?.enumerate() {
                     let e = e?;
                     if e.getattr(intern!(py, "step"))?.is_none()
@@ -843,7 +851,46 @@ impl History {
     }
 }
 
+/// `tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in histories.values())` in one call: runtime's
+/// _scrub_key builds it up to three times per redraw, and four getters per history cost 19 us a key at 50 objects
+/// (#141). A History's own fields are read directly; a subclass (which may override them) through getattr.
+#[pyfunction]
+fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
+    guard(|| {
+        let py = histories.py();
+        let tuple = |o: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            match o.downcast_exact::<PyList>() {
+                Ok(l) => Ok(l.to_tuple().into_any()),
+                Err(_) => py.get_type_bound::<PyTuple>().call1((o,)),
+            }
+        };
+        let mut out = Vec::new();
+        for h in histories.call_method0(intern!(py, "values"))?.iter()? {
+            let h = h?;
+            let t = match h.downcast_exact::<History>() {
+                Ok(c) => {  // fields cloned out before len and tuple, which may run Python that sets them
+                    let (uid, cursor, entries) = {
+                        let b = c.borrow();
+                        (b.uid.bind(py).clone(), b.cursor.bind(py).clone(), b.entries.bind(py).clone())
+                    };
+                    let n = entries.len()?.into_py(py).into_bound(py);
+                    let members = c.borrow().members.bind(py).clone();
+                    [uid, cursor, n, tuple(&members)?]
+                }
+                Err(_) => {  // in the generator's order: uid, cursor, len(entries), tuple(members)
+                    let (uid, cursor) = (h.getattr(intern!(py, "uid"))?, h.getattr(intern!(py, "cursor"))?);
+                    let n = h.getattr(intern!(py, "entries"))?.len()?.into_py(py).into_bound(py);
+                    [uid, cursor, n, tuple(&h.getattr(intern!(py, "members"))?)?]
+                }
+            };
+            out.push(PyTuple::new_bound(py, t));
+        }
+        Ok(PyTuple::new_bound(py, out))
+    })
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(histories_key, m)?)?;
     m.add_class::<MeshState>()?;
     m.add_class::<History>()?;
     for name in ["MeshState", "History"] {

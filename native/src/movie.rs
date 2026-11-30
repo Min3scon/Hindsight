@@ -1213,6 +1213,22 @@ fn bone_scale<'py>(py: Python<'py>, pairs: &Bound<'py, PyAny>) -> PyResult<f64> 
     })
 }
 
+/// The factor `_bone_scale` multiplies that by (bl/camrig.py's `_similarity_error`), from the armature's and the
+/// mesh's world matrices: the largest over the smallest singular value of the 3x3 part of pinv(arm) @ ob (1 for a
+/// change of spaces that keeps shapes), 1e6 when the smallest is at most 1e-12.
+#[pyfunction]
+#[pyo3(name = "camrig_similarity_error")]
+fn similarity_error<'py>(py: Python<'py>, arm: &Bound<'py, PyAny>, ob: &Bound<'py, PyAny>) -> PyResult<f64> {
+    guard(|| {
+        let m = matmul(&la(py, "pinv")?.call1((arm,))?, ob)?;
+        let s3 = PySlice::new_bound(py, 0, 3, 1);
+        let no_uv = kw(py, &[("compute_uv", false.into_py(py).into_bound(py))])?;
+        let sv = la(py, "svd")?.call((m.get_item((&s3, &s3))?,), Some(&no_uv))?;
+        // indexed in the Python's order (sv[-1] first), so an empty sv raises the same IndexError
+        if sv.get_item(-1)?.gt(1e-12)? { fl(&sv.get_item(0)?.div(sv.get_item(-1)?)?) } else { Ok(1e6) }
+    })
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(view_basis, m)?)?;
     m.add_function(wrap_pyfunction!(lens_tangents, m)?)?;
@@ -1237,5 +1253,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(target_positions, m)?)?;
     m.add_function(wrap_pyfunction!(cached_target, m)?)?;
     m.add_function(wrap_pyfunction!(bone_scale, m)?)?;
+    m.add_function(wrap_pyfunction!(similarity_error, m)?)?;
     Ok(())
 }

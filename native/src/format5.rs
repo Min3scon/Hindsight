@@ -164,7 +164,8 @@ fn part_read<'py>(py: Python<'py>, part: &Bound<'py, PyAny>) -> PyResult<PyObjec
 /// its bytes from 8 to the next such start (or the part's end), found forward from `begin` to the first gap and
 /// backward from the end to the last; every step between is lost. Encoding 1 has no prefix CRC: never found so.
 /// The n slots are Python's `[None] * n` (MemoryError for a count no memory holds, as the reference's), never an
-/// allocation sized by the index part's JSON: only the steps found are held here (#135 review 2).
+/// allocation sized by the index part's JSON: only the steps found are held here (#135 review 2). A load never asks
+/// for more slots than the part's bytes, or its step table before `begin`, can hold (MemoryError first, #144).
 #[pyfunction]
 fn part_salvage<'py>(
     py: Python<'py>,
