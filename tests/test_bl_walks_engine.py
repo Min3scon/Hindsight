@@ -60,9 +60,14 @@ def same(name, *args):
 
 
 def same_nocopy(name, make):
-    """For input deepcopy can't take (nesting past the recursion limit): each side gets make()'s own."""
+    """For input deepcopy can't take (nesting past the recursion limit): each side gets make()'s own. A RecursionError
+    is compared by its class and the start of its message: the rest names the operation that crossed the limit, which
+    turns on how deep the caller's stack is (on Python 3.11 the reference's own message changes from one level of
+    caller to the next, in a cycle of three)."""
     outs = [side(getattr(mod, name))(make()) for mod in (ref, HOME[name])]
-    outs = [o if o[0] == "raised" else (o[0], repr(o[1])[:200], o[2]) for o in outs]
+    outs = [(o[0], repr(o[1])[:200], o[2]) if o[0] == "ok" else
+            (o[0], o[1], "maximum recursion depth exceeded", o[3]) if o[1] == "RecursionError"
+            and o[2].startswith("maximum recursion depth exceeded") else o for o in outs]
     assert outs[0] == outs[1], (name, outs)
 
 
