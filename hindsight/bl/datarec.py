@@ -1154,7 +1154,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                             snap.arrays.update(meshio.read_weights(ob, me))
                     extra["mesh_left"] = [was, me.name, [adapters.ref_of_material(m) for m in me.materials],
                                           adapters.id_props(me), adapters.shape_key_list(keys) if keys else None,
-                                          adapters.anim_values(me), adapters.anim_values(keys) if keys else None]
+                                          adapters.anim_values(me), adapters.anim_values(keys) if keys else None,
+                                          idmap.ref_of(keys)]     # D222: drivers that read the Key find it by this
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -1869,7 +1870,7 @@ def remake_mesh(h, mu: str, back: bool):
             from . import meshio
             me = bpy.data.meshes.new(left[1])
             meshio.write_snapshot(me, snap)
-            mats, props, keys, anim, keys_anim = (list(left[2:]) + [None] * 5)[:5]
+            mats, props, keys, anim, keys_anim, keys_uid = (list(left[2:]) + [None] * 6)[:6]
             for ref in mats or ():
                 me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
             if props:
@@ -1884,12 +1885,16 @@ def remake_mesh(h, mu: str, back: bool):
                     for name in groups:                     # D211
                         ob.vertex_groups.new(name=name)
                     meshio.write_extras(ob, me, extras)
+            # D222: the uids before the actions, so drivers that read the mesh or its Key find them
+            me[idmap.UID_PROP] = mu
+            idmap.note(me, mu)
+            if keys_uid and me.shape_keys is not None:
+                me.shape_keys[idmap.UID_PROP] = keys_uid
+                idmap.note(me.shape_keys, keys_uid)
             if anim:
                 adapters.write_anim(me, anim)
             if keys_anim and me.shape_keys is not None:
                 adapters.write_anim(me.shape_keys, keys_anim)
-            me[idmap.UID_PROP] = mu
-            idmap.note(me, mu)
             return me
     return None
 
