@@ -96,6 +96,11 @@ def test_scalar_functions():
         same("lens_tangents", a, b, c, fit, e, f, g, i)
         same("shrink", a, b, c)
     go()
+    nan = float("nan")
+    for _ in range(3):      # CPython 3.13 specialises the reference's sa * ce, which then keeps the other NaN's bits
+        ref.view_basis(nan, nan)
+    same("view_basis", nan, nan)
+    same("view_basis", -nan, nan)
     print("  test_scalar_functions")
 
 
