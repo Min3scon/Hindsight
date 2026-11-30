@@ -1657,7 +1657,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                     bpy.ops.object.mode_set(mode="OBJECT")
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
-                meshes[target] = [mesh_fingerprint(ob), None]
+                meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
             _write_state(ob, _owner_merge(ob, target, st, mesh_keys, was.get(target)) or st, mesh_keys, final)
@@ -1779,9 +1779,12 @@ def mesh_changed(ob, stored) -> bool:
     return algo is not None and mesh_fingerprint(ob, algo) != stored
 
 
-def mesh_fingerprint(ob, algo: str = "x3") -> str:
-    """meshio.fingerprint of an object's mesh (algo "x3" or "blake2b"), also in Edit Mode (read from a copy)."""
+def mesh_fingerprint(ob, algo: str = "x3", me=None) -> str:
+    """meshio.fingerprint of an object's mesh (algo "x3" or "blake2b"), also in Edit Mode (read from a copy). me: another
+    mesh, read with the object's extras (D205: one it doesn't use now)."""
     with_ob = ob if extras_on(ob) else None
+    if me is not None and me != ob.data:
+        return meshio.fingerprint(me, with_ob, algo)
     if ob.mode != "EDIT":
         return meshio.fingerprint(ob.data, with_ob, algo)
     with suspended():
