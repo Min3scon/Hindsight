@@ -187,6 +187,7 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
+    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
     _BASE[uid] = (digest, after)
     return r
 

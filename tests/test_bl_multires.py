@@ -291,21 +291,86 @@ def test_record_everything_takes_no_mesh_step_after_a_visit():
     left (its Multires snapshot alone), so the topology differed: a second step, "Change", and going
     forward to it gave neither mesh (its after holds no displacement). D185 made it settle in 0.3 s,
     inside the scenario's wait."""
-    from hindsight.bl import datarec, idmap
+    from hindsight.bl import datarec
     from tests import t1_gate_lib as L
     ob = setup()
     datarec.record_file_default()
     L.tick_like("baseline")
     states = [(top_hash(ob), mesh_hash(ob))]
     states.append(visit(ob, 1))
-    uid = idmap.uid_of(ob)
-    datarec._DIRTY[uid] = datarec._now()        # what the depsgraph handler notes for that update
-    datarec._MESH_DIRTY.add(uid)
-    datarec.tick(flush=True)                    # the settle timer's commit, without the wait
-    h = runtime.history_of(ob)
-    assert [e.meta.get("label") for e in h.entries] == ["Multires Sculpt"], [e.meta.get("label") for e in h.entries]
+    settle(ob)
+    assert labels(ob) == ["Multires Sculpt"], labels(ob)
+    # a state still holding the snapshot alone (a jump from a frame handler writes a copy) is read again
+    runtime._STATES[runtime.obj_uid(ob)].set_snapshot(runtime.history_of(ob).entries[0].load().after)
+    settle(ob)
+    assert labels(ob) == ["Multires Sculpt"], labels(ob)
     check_positions(ob, states, [0, 1])
     print("PASS test_record_everything_takes_no_mesh_step_after_a_visit")
+
+
+def settle(ob):
+    """What the depsgraph handler notes for a mesh update, then the settle timer's commit, without the wait."""
+    from hindsight.bl import datarec, idmap
+    uid = idmap.uid_of(ob)
+    datarec._DIRTY[uid] = datarec._now()
+    datarec._MESH_DIRTY.add(uid)
+    datarec.tick(flush=True)
+
+
+def labels(ob):
+    h = runtime.history_of(ob)
+    return None if h is None else [e.meta.get("label") for e in h.entries]
+
+
+def move(ob, x=1.0):
+    """An Object Mode change of the base mesh (what Set Origin does to it)."""
+    from mathutils import Matrix
+    ob.data.transform(Matrix.Translation((x, 0.0, 0.0)))
+    ob.data.update()
+    settle(ob)
+    return (top_hash(ob), mesh_hash(ob))
+
+
+def test_record_everything_keeps_an_object_mode_change():
+    """Review of D221's first fix (it skipped every Multires object): an Object Mode mesh change on a
+    Multires object is a step before a visit, after one (settled or not) and after a jump back to the
+    visit's step; jumps across both, in one go or step by step, keep the move and the displacement."""
+    from hindsight.bl import datarec
+    from tests import t1_gate_lib as L
+
+    def start():
+        ob = setup()
+        datarec.record_file_default()
+        L.tick_like("baseline")
+        return ob, [(top_hash(ob), mesh_hash(ob))]
+
+    ob, states = start()
+    states.append(move(ob))
+    assert labels(ob) == ["Change"], labels(ob)
+    states.append(visit(ob, 1))
+    settle(ob)
+    assert labels(ob) == ["Change", "Multires Sculpt"], labels(ob)
+    assert runtime._multires_stops(runtime.history_of(ob), 0) == [1]     # the snapshot, then the move undone
+    check_positions(ob, states, [0, 2, 1, 2, 0, 1])
+
+    ob, states = start()
+    states.append(visit(ob, 1))
+    states.append(move(ob))                     # before the update leaving Sculpt Mode settled
+    assert labels(ob) == ["Multires Sculpt", "Change"], labels(ob)
+    check_positions(ob, states, [0, 2])
+
+    ob, states = start()
+    states.append(visit(ob, 1))
+    settle(ob)
+    states.append(move(ob))
+    assert labels(ob) == ["Multires Sculpt", "Change"], labels(ob)
+    assert runtime._multires_stops(runtime.history_of(ob), 0) == []      # the move undone, then the snapshot
+    check_positions(ob, states, [0, 2, 1, 2, 0, 1, 0, 2])
+    runtime.goto(C, 1)
+    states[2:] = [move(ob, -0.5)]
+    assert labels(ob) == ["Multires Sculpt", "Change"] and len(set(states)) == 3, (labels(ob), states)
+    check_positions(ob, states, [0, 2, 1, 2, 0, 2])
+    print("PASS test_record_everything_keeps_an_object_mode_change")
 
 
 def test_digest_reads_the_mesh_not_its_materials():
@@ -350,7 +415,7 @@ if __name__ == "__main__":
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
-              test_record_everything_takes_no_mesh_step_after_a_visit):
+              test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()

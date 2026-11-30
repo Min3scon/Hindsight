@@ -626,11 +626,19 @@ _deltas_match = _ENGINE.undo_deltas_match
 _inverse_matches = _ENGINE.undo_inverse_matches
 
 
+def _read_back(obj, st: MeshState) -> None:
+    """D221: the state becomes the mesh as it is, in place. A Multires step's snapshot holds no mesh arrays:
+    a state holding it alone can't be diffed, and a later step's deltas would land on zeros."""
+    st.set_snapshot(read_mesh_snapshot(obj))
+    st.removed.clear()
+
+
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
-    if multires.active(obj):
-        return None      # a Multires object's step is the visit's (multires.end_visit): its state may be that snapshot
+    if multires.MR_KEY in st.light:      # D221: a Multires snapshot is no mesh to diff against
+        _read_back(obj, st)
+        return None
     me = me if me is not None else obj.data
     uid = obj_uid(obj)
     c = meshio.counts(me)
@@ -748,6 +756,7 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
                 me = obj.data
+                _read_back(obj, st)
             else:
                 meshio.write_snapshot(me, st.to_snapshot(), ob=obj)
             if mode != "OBJECT" and is_active:
@@ -1496,10 +1505,42 @@ STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every st
                 "this one can't be crossed. Update Hindsight to go past it")
 
 
+def _multires_stops(h, pos: int) -> list:
+    """D221: where a jump to pos stops on its way: just past each Multires step that a delta step follows
+    (before another snapshot). The snapshot is written and read back there, so the deltas apply to the mesh,
+    not to zeros (the state held the snapshot alone)."""
+    fwd = pos > h.cursor
+    stops, past = [], None
+    for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
+        m = h.entries[i].meta
+        m = m if isinstance(m, dict) else {}
+        if (m.get("extra") or {}).get("multires"):
+            past = i + 1 if fwd else i
+        elif m.get("kind") == "TOPO":
+            past = None                      # a whole mesh again
+        elif m.get("kind") == "DELTA" and past is not None:
+            stops.append(past)
+            past = None
+    return stops
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
     multires.flush()
+    stops = _multires_stops(h, pos) if multires.enabled() else ()
+    if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
+        own = acc is None
+        if own:
+            acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+        for p in stops:
+            _goto_history(h, p, final, acc)
+        changes = _goto_history(h, pos, final, acc)
+        if own:
+            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
+                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
+            datarec.resolve_missing_refs()
+        return changes
     states = {}
     for m in list(h.members):
         ob = find_object(m)
