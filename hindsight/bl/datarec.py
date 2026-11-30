@@ -343,12 +343,16 @@ def refresh_mesh_users() -> None:
 _WALKS: dict = {}
 
 
+LEFT = "left"      # #164: extra["mesh"] of a change of mesh whose mesh step is of the mesh it leaves
+
+
 def _mesh_steps(es, cursor, applied) -> bool:
     for i in range(cursor - 1, -1, -1):
         x = es[i].meta
-        if x.get("kind") != DATA or is_switch(x):
+        m = (x.get("extra") or {}).get("mesh")
+        if (x.get("kind") != DATA and m != LEFT) or m == "switched":
             return True             # a step that changes the mesh too is of the new mesh
-        if (x.get("extra") or {}).get("mesh"):
+        if m:
             break                   # D195: not applied, its steps up to the next change of mesh count (D45)
     for i in range(cursor, len(es) if not applied else 0):
         x = es[i].meta
@@ -357,6 +361,12 @@ def _mesh_steps(es, cursor, applied) -> bool:
         if x.get("kind") != DATA:
             return True
     return False
+
+
+def _of_another_mesh(h) -> bool:
+    """#157: h's steps up to its cursor hold another mesh's than the one its object uses (before a change of mesh)"""
+    es = h.entries[:h.cursor]
+    return not _mesh_steps(es, len(es), True) and any(e.meta.get("kind") != DATA for e in es)
 
 
 def is_switch(meta) -> bool:
@@ -375,8 +385,9 @@ def next_switch(h, uid: str, i: int):
     return None
 
 
-def _refresh_mesh_users(read=None) -> None:
-    """read: a set that gets the uid of every object whose mesh state this read again."""
+def _refresh_mesh_users(read=None, kept=()) -> None:
+    """read: a set that gets the uid of every object whose mesh state this read again. kept: objects whose mesh state
+    is of the mesh they use now (D206: Blender's undo of their "left" step), which it doesn't read again."""
     users = {}
     for uid in tracked_uids():
         ob = idmap.find(uid)
@@ -419,12 +430,13 @@ def _refresh_mesh_users(read=None) -> None:
         keep = _MESH_OWNER.get(ptr)
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
-        if _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
+        if uid in kept:
+            _MESH_OF[uid] = ptr
+        elif _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
             mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
-            es = h.entries[:h.cursor] if h is not None else ()
             ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
-            if ahead is None and read is None and mine is not None and mine.counts \
-                    and not _mesh_steps(es, len(es), True) and any(e.meta.get("kind") != DATA for e in es):
+            if ahead is None and read is None and mine is not None and mine.counts and h is not None \
+                    and _of_another_mesh(h):
                 # #157: its history holds another mesh's steps (before a change of mesh): the switch of its mesh state
                 # is a step of this operation (_commit), so going back past it plays them on that mesh's state
                 _SWITCHES[uid] = mine.to_snapshot()
@@ -945,11 +957,23 @@ def _mesh_step(ob, uid: str, label: str):
     object's mesh, as an unsaved Step, or None."""
     rt = _rt()
     st = rt._STATES.get(uid)
+    me = ob.data
+    if st is not None and mesh_owned_elsewhere(ob):
+        # #164: it left the mesh its state is of for one another object records (#156): the step is of the mesh it
+        # leaves (extra["mesh"] LEFT), never of this one compared with that state, which stays of the mesh it leaves
+        was = st.values.get(("rna", "data"))
+        left = idmap.find(was) if isinstance(was, str) else None
+        if left is not me:
+            h = rt.reg().history_for(uid)
+            if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
+                    or h is not None and _left_since_mesh_step(h, uid):
+                return None     # D203: also when its state is of a mesh an earlier change of mesh left
+            me = left
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
-    deep = "corners" if len(ob.data.vertices) <= OBJECT_DEEP_MAX else False
-    return rt._observe(ob, st, True, label, "OBJECT", deep=deep)
+    deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
+    return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
 
 
 @guard.guarded("datarec")
@@ -1095,15 +1119,27 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
-            extra["mesh"] = "changed"   # #156: the owner check reads this without unpacking the step
             was = by_adapter["rna"]["data"][0]
             me = idmap.find(was) if isinstance(was, str) else None
             keeps = mesh_owned_elsewhere(idb) and st.counts     # #156: its mesh state stays of the mesh it leaves
+            if keeps and mesh_step is None and mesh and idb.mode == "OBJECT" and adapter_ok("object_mesh"):
+                # #164: and that mesh may have changed in this operation too: its update comes after the owner check
+                # (finish_operation), so nothing marked it in _MESH_DIRTY
+                try:
+                    mesh_step = _mesh_step(idb, uid, label)
+                except Exception as e:
+                    _adapter_failed("object_mesh", e, "capture")
+            # #156: the owner check reads this without unpacking the step. #164: LEFT, its mesh step is of that mesh
+            extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
                 from . import meshio
                 snap = st.to_snapshot() if keeps else meshio.read_snapshot(me)
+                if keeps and mesh_step is not None:     # #164: as this step leaves it
+                    left = MeshState(snap.counts, snap.arrays)
+                    rt._apply_to_state(left, mesh_step)
+                    snap = left.to_snapshot()
                 extra.setdefault("_snapshots", {})[was] = snap
                 if not me.users:
                     # #163: and what it has besides geometry: its materials (references), custom properties and
@@ -1585,11 +1621,18 @@ def _jump_matches(j, seen: dict) -> bool:
     # must not exist now (a gone scene is in seen as {}, #110)
     if any(seen.get(uid) for uid in set(j["va"] if back else j["vb"]) - set(want)):
         return False
-    for uid, (fb, fa) in j["meshes"].items():
+    for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
-        if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob) != (fb if back else fa):
+        if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
+
+
+def _written(ob, written):
+    """D205: the mesh a jump wrote for ob (by name, which Blender's undo keeps), when ob doesn't use it now (a jump
+    across a change of mesh), else ob's mesh"""
+    me = bpy.data.meshes.get(written[0]) if written else None
+    return me if me is not None else ob.data
 
 
 @guard.guarded("datarec")
@@ -1605,7 +1648,8 @@ def on_undo(direction: str = "undo") -> None:
 
 def _on_undo(direction: str):
     rt = _rt()
-    refresh_mesh_users()
+    left, queued = _left_crossed(direction), set(_SWITCHES)
+    _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
     seen = {}
     for uid in tracked_uids():
         idb = idmap.find(uid)
@@ -1627,18 +1671,31 @@ def _on_undo(direction: str):
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
-                if ob is not None:
+                if ob is None:
+                    continue
+                me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
+                if me is not None and me != ob.data:
+                    # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
+                    from . import meshio
+                    snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
+                    rt._STATES[m] = MeshState(snap.counts, snap.arrays, _state(m).values)
+                else:
                     rt.refresh_state_any_mode(ob)
+                ou = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
+                owner = rt.find_object(ou) if ou and ou != m else None
+                if owner is not None:
+                    rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
         idb = idmap.find(uid)
         mesh_step = None
+        me = left.get(uid)
         if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" and st.counts \
-                and not mesh_owned_elsewhere(idb):
+                and (me is not None or not mesh_owned_elsewhere(idb)):
             # deep: an undone Edit Mode step can change the edges alone (Sort Mesh Elements)
-            mesh_step = rt._observe(idb, st, True, "Undo", "OBJECT", deep=True)
+            mesh_step = rt._observe(idb, st, True, "Undo", "OBJECT", me=me, deep=True)
             rt._NATIVE_PENDING.discard(uid)
         key = ("scene", adapters.SCENE_NAME)
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
@@ -1657,12 +1714,33 @@ def _on_undo(direction: str):
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
+    for uid in set(_SWITCHES) - queued:
+        h = rt.reg().history_for(uid)
+        if h is not None and h.uid in moved and not _of_another_mesh(h):
+            del _SWITCHES[uid]      # D207: queued from its cursor before the undo moved it (back before its change of mesh)
     if moved:
         rt.UNDO_MOVES[0] += 1
     _DIRTY.clear()
     _MESH_DIRTY.clear()
     rt.tag_redraw_all()
     return moved
+
+
+def _left_crossed(direction: str) -> dict:
+    """D206: object uid -> the mesh its #164 "left" step next to its cursor (the one Blender's undo or redo crosses) is
+    of. Its mesh state is of that mesh (#156), whichever it uses now and whoever records it, so the undo compares the
+    two (back on it, it owned it again and read its state from it: the step's change of it was lost to the compare)"""
+    out = {}
+    for h in _rt().reg().histories.values():
+        i = h.cursor - 1 if direction == "undo" else h.cursor
+        if not 0 <= i < len(h.entries) or (h.entries[i].meta.get("extra") or {}).get("mesh") != LEFT:
+            continue
+        e = h.entries[i]
+        was = next((r.changes["data"][0] for r in e.load().records if r.adapter == "rna" and "data" in r.changes), None)
+        me = idmap.find(was) if isinstance(was, str) else None
+        if isinstance(me, bpy.types.Mesh) and not me.is_editmode:
+            out[e.target] = me
+    return out
 
 
 def _step_matches(step, uid, diff: dict, mesh_step, st, inverse: bool) -> bool:
@@ -1738,11 +1816,29 @@ def left_at(h):
     None"""
     found = None
     for e in reversed(h.entries[:h.cursor]):
+        if (e.meta.get("extra") or {}).get("mesh") == LEFT:
+            return e                # #164: its mesh step is the last one, of the mesh it leaves
         if e.meta.get("kind") != DATA or is_switch(e.meta):
             return found
         if (e.meta.get("extra") or {}).get("mesh"):
             found = e
     return None
+
+
+def _left_since_mesh_step(h, uid: str) -> bool:
+    """D203: h holds a change of mesh of uid after its last mesh step (up to its cursor), so its mesh state
+    may be of a mesh it used before the one it uses now (#156). shortcut: also after a change of mesh that read the
+    state again (onto a mesh nothing else records, with no mesh step before it): a change of mesh then keeps the
+    pre-#164 "changed" step (D202), upgrade by marking the steps that keep the state"""
+    for e in reversed(h.entries[:h.cursor]):
+        if e.target != uid:
+            continue
+        m = (e.meta.get("extra") or {}).get("mesh")
+        if m and m != "switched":
+            return True
+        if m or e.meta.get("kind") != DATA:
+            return False
+    return False
 
 
 @contextlib.contextmanager
