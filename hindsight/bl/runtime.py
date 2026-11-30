@@ -660,9 +660,19 @@ def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool
     return False
 
 
+def _read_back(obj, st: MeshState) -> None:
+    """D221: the state becomes the mesh as it is, in place. A Multires step's snapshot holds no mesh arrays:
+    a state holding it alone can't be diffed, and a later step's deltas would land on zeros."""
+    st.set_snapshot(read_mesh_snapshot(obj))
+    st.removed.clear()
+
+
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
+    if multires.MR_KEY in st.light:      # D221: a Multires snapshot is no mesh to diff against
+        _read_back(obj, st)
+        return None
     me = me if me is not None else obj.data
     uid = obj_uid(obj)
     c = meshio.counts(me)
@@ -758,10 +768,12 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
     want = _DYN_WANT.pop(uid, None) if uid is not None else None
     want = dyn_now if want is None else (want and obj.mode == "SCULPT")
     dyn = dyn_now or want
+    mr_sculpt = obj.mode == "SCULPT" and multires.active(obj)
     with suspended():
-        if "__TOPO__" in keys or dyn:
+        if "__TOPO__" in keys or dyn or mr_sculpt:
             # D145: while Dyntopo is on the mesh is a BMesh that the next write-back would overwrite:
-            # leave Sculpt Mode, write, come back and turn Dyntopo on again (4.2 doesn't by itself)
+            # leave Sculpt Mode, write, come back and turn Dyntopo on again (4.2 doesn't by itself).
+            # D221: a Multires object's too (leaving, Sculpt Mode writes its own copy back: a visit's step)
             if dyn and "__TOPO__" not in keys:
                 keys = set(keys) | {"__TOPO__"}
             mode = obj.mode
@@ -770,12 +782,18 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 # Mode switches inside a frame/depsgraph handler crash Blender: defer to a timer.
                 name = obj.name
                 snap = st.to_snapshot()
+                mr = st.light.get(multires.MR_KEY)
+                removed = set(st.removed)
 
                 def _later():
                     ob = bpy.data.objects.get(name)
                     if ob is not None:
                         tmp = MeshState(snap.counts, snap.arrays)
-                        _write_state(ob, tmp, {"__TOPO__"}, final)
+                        tmp.removed.update(removed)
+                        _write_state(ob, tmp, keys, final)
+                        if mr is not None and st.light.get(multires.MR_KEY) is mr:
+                            st.set_snapshot(tmp.to_snapshot())     # D221: no jump since: the mesh, read back
+                            st.removed.clear()
                     return None
                 bpy.app.timers.register(_later, first_interval=0.0)
                 st.removed.clear()
@@ -785,8 +803,12 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
                 me = obj.data
-            else:
+                _read_back(obj, st)
+            elif "__TOPO__" in keys:
                 meshio.write_snapshot(me, st.to_snapshot(), ob=obj)
+            else:
+                meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys,
+                                     st.removed, ob=obj)
             if mode != "OBJECT" and is_active:
                 bpy.ops.object.mode_set(mode=mode)
                 d = obj.data
@@ -1571,10 +1593,41 @@ def _crossings(h, pos: int, states: dict):
     yield b, h.goto(pos, states, join_hook=_join_hook)
 
 
+def _multires_stops(h, pos: int) -> list:
+    """D221: where a jump to pos stops on its way: just past the last Multires step it crosses, if a delta
+    step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to
+    the mesh, not to zeros (the state held the snapshot alone); a snapshot before it is written over anyway."""
+    fwd = pos > h.cursor
+    stop, delta = None, False
+    for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
+        m = h.entries[i].meta
+        m = m if isinstance(m, dict) else {}
+        if (m.get("extra") or {}).get("multires"):
+            stop, delta = (i + 1 if fwd else i), False
+        elif m.get("kind") == "TOPO":
+            stop = None                      # a whole mesh again
+        elif m.get("kind") == "DELTA":
+            delta = True
+    return [stop] if stop is not None and delta else []
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
     multires.flush()
+    stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
+    if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
+        own = acc is None
+        if own:
+            acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+        for p in stops:
+            _goto_history(h, p, final, acc)
+        changes = _goto_history(h, pos, final, acc)
+        if own:
+            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
+                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
+            datarec.resolve_missing_refs()
+        return changes
     states = {}
     for m in list(h.members):
         ob = find_object(m)
