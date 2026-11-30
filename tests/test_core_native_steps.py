@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import test_core_codec as tc                                     # noqa: E402  (damaged-blob maker)
 from hindsight.core import codec, delta, native, step as stepmod   # noqa: E402
 from hindsight.core.history import History, MeshState           # noqa: E402
-from reference.history import History as RefHistory                # noqa: E402
+from reference.history import History as RefHistory                  # noqa: E402
 from hindsight.core.types import (                              # noqa: E402
     ADD, CHANNEL_TYPES, DATA, DELTA, MISSING, POSITION_KEY, TOPO, XOR,
     ChannelDelta, DataChange, Entry, Snapshot, Step, key_dtype, key_width, make_key,

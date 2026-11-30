@@ -33,6 +33,7 @@ from bpy.app.handlers import persistent
 from mathutils import Matrix, Vector
 
 from ..core import framing
+from ..core.native import ENGINE as _N
 from ..core.types import POSITION_KEY
 from . import guard, log, meshio, rigmark, runtime
 
@@ -625,28 +626,19 @@ def deforms_only(ob) -> bool:
 def _bone_scale(m) -> float:
     """For an Armature modifier that moves each vertex by a fixed blend of its bones' transforms
     (vertex groups, not bone envelopes, whose weights change with the position; no B-Bones): the
-    largest scale any deforming bone applies (1 for bones that only turn and move). None for any
-    other modifier."""
+    largest scale any deforming bone applies (1 for bones that only turn and move); inf when a
+    matrix holds a NaN or an infinity. None for any other modifier."""
     arm = getattr(m, "object", None) if m.type == "ARMATURE" else None
     if arm is None or arm.type != "ARMATURE" or arm.pose is None or not m.use_vertex_groups \
             or m.use_bone_envelopes:
         return None
     if any(pb.bone.use_deform and pb.bone.bbone_segments > 1 for pb in arm.pose.bones):
         return None                         # B-Bones bend: each segment moves on its own
-    s = 1.0
-    for pb in arm.pose.bones:
-        if pb.bone.use_deform:
-            d = _np_matrix(pb.matrix) @ np.linalg.pinv(_np_matrix(pb.bone.matrix_local))
-            s = max(s, float(np.linalg.norm(d[:3, :3], 2)))
-    return s * _similarity_error(arm, m.id_data)
-
-
-def _similarity_error(arm, ob) -> float:
-    """1 when the armature's and the mesh's transforms keep shapes (uniform scale); else how much
-    the change between their spaces can stretch one direction against another."""
-    m = np.linalg.pinv(_np_matrix(arm.matrix_world)) @ _np_matrix(ob.matrix_world)
-    sv = np.linalg.svd(m[:3, :3], compute_uv=False)
-    return float(sv[0] / sv[-1]) if sv[-1] > 1e-12 else 1e6
+    pairs = [(_np_matrix(pb.matrix), _np_matrix(pb.bone.matrix_local)) for pb in arm.pose.bones if pb.bone.use_deform]
+    # #138: the matrix math is the engine's; times how much the change from the armature's space to the mesh's can
+    # stretch one direction against another (1 for a uniform scale)
+    return _N.camrig_bone_scale(pairs) * _N.camrig_similarity_error(_np_matrix(arm.matrix_world),
+                                                                    _np_matrix(m.id_data.matrix_world))
 
 
 def _stretch(ob, ev, bs) -> float:
@@ -738,7 +730,8 @@ def _bone_hull(ob, uid, local_basis, tx, ty):
         return None
     m = arms[0]
     arm = m.object
-    if _bone_scale(m) is None or m.use_deform_preserve_volume or m.use_multi_modifier:
+    # inf: a NaN or an infinity in the matrices, which the pinv below must not get (numpy 2.4.6's looped, #144)
+    if _bone_scale(m) in (None, math.inf) or m.use_deform_preserve_volume or m.use_multi_modifier:
         return None
     names = set(ob.vertex_groups.keys())
     bones = [pb for pb in arm.pose.bones if pb.bone.use_deform and pb.name in names]

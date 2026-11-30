@@ -57,10 +57,27 @@ def _metas(metas):
     return json.dumps(metas, separators=(",", ":")).encode()
 
 
-def test_engine_api_13():
+def test_engine_api_14():
     # API 12 (#66): step_encoding, ENCODINGS, UnknownEncoding; decoding a later encoding raises UnknownEncoding
     # API 13 (#69): part_salvage (tests/test_core_format5_damage.py)
-    assert native.API == 13 and N.API == 13, (native.API, N.API)
+    # API 15 (#147): the step's shapes, step_from_bytes and same_step (tests/test_core_types_engine.py)
+    # API 16 (#148): topology packing (tests/test_core_topopack.py)
+    # API 17 (#152): the crash journal (tests/test_core_journal_engine.py)
+    # API 18 (#153): the journal's writer thread (tests/test_core_journal_writer.py)
+    # API 19 (#132): the history and its mesh state (tests/test_core_history_engine.py)
+    # API 20 (#154): the caps, the tiers and the caps memo (tests/test_core_store_engine.py)
+    # API 21 (#155): the packer's thread (tests/test_core_packer_engine.py)
+    # API 22 (#134 to #140, one bump): the registry, format 5's save and open, the replay, the global timeline, framing,
+    # the recorder's comparisons, undo matching, the Multires blocks and the slider's shapes
+    # API 23 (#168, #169 and #144's fixes, one bump): the snapshot digest, the last value walks, histories_key,
+    # camrig_similarity_error; the engine's own NewerFormatError dropped
+    # API 24 (#141's last two points, merge E): multires_stops, scrub_fields
+    assert native.API == 24 and N.API == 24 and N.topo_pack and N.Journal.append_later and N.journal_drain \
+        and N.History and N.MeshState and N.enforce and N.CapsMemo and N.store_can_gain and N.Packer and N.packer_setup \
+        and N.Registry and N.registry_to_format5 and N.replay and N.global_groups and N.framing_fit \
+        and N.datarec_diff and N.undo_same_change and N.scrub_layout and N.snapdigest_dna_digest and N.adapters_same \
+        and N.histories_key and N.camrig_similarity_error and not hasattr(N, "NewerFormatError") \
+        and N.multires_stops and N.scrub_fields, (native.API, N.API)
 
 
 def test_step_part_round_trip_bit_exact():
@@ -145,7 +162,7 @@ def test_index_part_round_trip_bit_exact():
         assert N.index_read(bad) is None
 
 
-for fn in (test_engine_api_13, test_step_part_round_trip_bit_exact, test_step_part_bytes, test_empty_step_part,
+for fn in (test_engine_api_14, test_step_part_round_trip_bit_exact, test_step_part_bytes, test_empty_step_part,
            test_damaged_step_part, test_wrong_arguments_refused, test_index_part_round_trip_bit_exact):
     R.run(fn)
 

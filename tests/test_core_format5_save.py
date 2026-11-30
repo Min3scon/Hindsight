@@ -6,6 +6,9 @@ bytes Hindsight read at open or built at an earlier save. Every step round-trips
 
 Plain Python plus numpy (no bpy needed); also runs inside Blender with `blender -b --python`.
 """
+import gc
+import time
+
 import numpy as np
 
 from hindsight.core import delta as D
@@ -212,8 +215,41 @@ def test_a_history_that_is_gone_loses_its_step_parts():
     assert list(reg.parts) == [A]
 
 
+def _many(n):
+    """n histories of one packed step each, saved once: the next save has nothing to encode or build."""
+    reg = Registry()
+    for k in range(n):
+        h = History(f"{k:016x}", [f"obj{k}"])
+        h.entries, h.cursor = [_packed(k + 1)], 1
+        reg.histories[h.uid] = h
+        reg.by_object[f"obj{k}"] = h.uid
+    reg.save_id = "135"
+    _save(reg)
+    return reg
+
+
+def test_save_time_grows_linearly_with_histories():
+    """#135 review 1: a save with nothing to build, 3000 histories against 300 (best of 5, taken in turn so the load
+    on the PC falls on both alike, the collector off): ten times the histories take about ten times as long, where
+    a search through the histories for each history took 40 to 50 times as long."""
+    regs = {n: _many(n) for n in (300, 3000)}
+    best = dict.fromkeys(regs, float("inf"))
+    gc.disable()
+    try:
+        for _ in range(5):
+            for n, reg in regs.items():
+                t = time.perf_counter()
+                P.registry_to_format5(reg)
+                best[n] = min(best[n], time.perf_counter() - t)
+    finally:
+        gc.enable()
+    ratio = best[3000] / best[300]
+    assert ratio < 20, f"3000 histories took {ratio:.0f} times as long as 300 ({best})"
+
+
 for fn in (test_save_after_n_new_steps_does_work_for_n_only, test_reopened_history_reuses_its_step_parts,
            test_oldest_steps_dropped_rebuild_one_step_part, test_going_back_and_recording_rebuilds_from_the_cursor,
-           test_packer_packing_a_step_rebuilds_its_step_part, test_a_history_that_is_gone_loses_its_step_parts):
+           test_packer_packing_a_step_rebuilds_its_step_part, test_a_history_that_is_gone_loses_its_step_parts,
+           test_save_time_grows_linearly_with_histories):
     R.run(fn)
 R.finish()

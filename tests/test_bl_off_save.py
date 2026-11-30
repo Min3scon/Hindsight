@@ -218,12 +218,19 @@ def test_turning_off_never_waits_for_the_packer():
     _steps(ob, range(3, 5))
     p, waited = runtime.packer, []
     assert p is not None
-    p.drain = lambda *a, **k: waited.append(a or k)
+
+    class _Spy:         # the engine's Packer is closed to patching: the real one, with a drain noted, not waited on
+        def __getattr__(self, name):
+            return getattr(p, name)
+
+        def drain(self, *a, **k):
+            waited.append(a or k)
+
+    runtime.packer = _Spy()
     try:
         _off()
     finally:
-        del p.drain
-        _on()
+        _on()           # a fresh packer; turning off stopped the real one through the spy
     assert not waited, f"turning off waited for the packer: {waited}"
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)

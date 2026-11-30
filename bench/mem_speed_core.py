@@ -18,13 +18,17 @@ import time
 
 import numpy as np
 from hindsight.core import delta, persist, step as stepmod
+try:
+    from tests.reference import format4_writer as F4   # 24.6: the format 4 writer left hindsight/
+except ImportError:
+    F4 = persist                                        # a root from before 24.6
 from hindsight.core.history import History
 from hindsight.core.registry import Registry
 from hindsight.core.types import (CORNER_EDGE_KEY, CORNER_VERT_KEY, DELTA, EDGE_VERTS_KEY, FACE_OFFSETS_KEY,
                                   POSITION_KEY, TOPO, Entry, Snapshot, Step)
 
 assert stepmod.__file__.startswith(ROOT), stepmod.__file__
-NEW = hasattr(persist, "registry_parts")
+NEW = hasattr(F4, "registry_parts")
 rng = np.random.default_rng(7)
 NV = 100_000
 
@@ -85,15 +89,15 @@ def main():
         else:
             os.makedirs(persist.sidecar_dir(blend))
             with open(persist.sidecar_file(blend), "wb") as fh:
-                fh.write(persist.registry_to_bytes(reg))
+                fh.write(F4.registry_to_bytes(reg))
         out["load_sidecar"] = med(lambda: persist.load_sidecar(blend), 9)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if NEW:
-        enc = lambda: base64.b64encode(persist.registry_to_bytes(reg)).decode("ascii")
+        enc = lambda: base64.b64encode(F4.registry_to_bytes(reg)).decode("ascii")
     else:
         def enc():
-            data = persist.registry_to_bytes(reg)
+            data = F4.registry_to_bytes(reg)
             return base64.b64encode(data).decode("ascii")
     out["embed_encode"] = med(enc, 9)
     s = enc()

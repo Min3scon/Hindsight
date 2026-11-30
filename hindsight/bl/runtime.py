@@ -10,13 +10,13 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
-from ..core.delta import view_bits
-from ..core.history import MeshState
+from ..core.history import MeshState, histories_key, scrub_fields
+from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -58,17 +58,10 @@ _DYN_LAST: dict = {}     # uid -> Dyntopo was on when the object's state was las
 _DYN_WANT: dict = {}     # uid -> Dyntopo on or off after the jump being written (_dyn_at)
 
 
-def _dyn_at(h, pos: int) -> bool:
-    """Whether Dyntopo was on at history position pos: each step committed with Dyntopo on (or just
-    turned off) holds extra["dyn"] = [before, after] (D145); no record means off."""
-    with contextlib.suppress(Exception):
-        if pos > 0:
-            d = (h.entries[pos - 1].meta.get("extra") or {}).get("dyn")
-            return bool(d and d[1])
-        if h.entries:
-            d = (h.entries[0].meta.get("extra") or {}).get("dyn")
-            return bool(d and d[0])
-    return False
+# Undo matching is the engine's (24.12, #140; native/src/undo.rs); its Python is tests/reference/undo_match.py.
+#   _dyn_at(h, pos) -> bool: whether Dyntopo was on at history position pos: each step committed with Dyntopo on
+#       (or just turned off) holds extra["dyn"] = [before, after] (D145); no record (or one that can't be read): off.
+_dyn_at = _ENGINE.undo_dyn_at
 
 
 def _flush_dyntopo(obj) -> bool:
@@ -201,15 +194,19 @@ class suspended:
 def step_payload(entry):
     """The journal payload of a step: a function giving its bytes, with `.size` (the step's size as it is held)
     for the journal to decide where to encode it (R079: a big step's record is encoded and written on a helper
-    thread). The step is taken now: the packer may pack the entry meanwhile."""
-    st, blob = entry.step, entry.blob
+    thread). The step is taken now, its JSON too (owner point 1): the packer may pack the entry meanwhile, and a later
+    edit of the step doesn't change what the journal writes. `.later` is what the engine's writer thread gets instead
+    (Journal.append_later: the blob, or the parts it encodes, #153)."""
+    from ..core import step as S
+    blob = entry.blob
+    parts = S.step_parts(entry.step) if blob is None else None
 
     def fn():
         if blob is not None:
             return blob
-        from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
-        return step_to_bytes(st, JOURNAL_CODEC, 0)
+        return S.parts_to_bytes(parts, JOURNAL_CODEC, 0)    # S.: tests patch core.step.parts_to_bytes
     fn.size = entry.nbytes()
+    fn.later = (blob, parts, JOURNAL_CODEC)
     return fn
 
 
@@ -622,42 +619,19 @@ def prime_states() -> None:
 
 
 # ----------------------------------------------------------------------------- recording
-def _deltas_match(seen: Step, rec: Step, st: MeshState, inverse: bool) -> bool:
-    """True if the change `seen` (diffed from `st`) is exactly `rec` undone (inverse) or redone."""
-    if seen.kind != DELTA or rec.kind != DELTA or len(seen.deltas) != len(rec.deltas):
-        return False
-    by_key = {d.key: d for d in rec.deltas}
-    for d in seen.deltas:
-        e = by_key.get(d.key)
-        if e is None:
-            return False
-        before = st.light.get(d.key)
-        if before is None:
-            before = np.zeros(int(st.counts[split_key(d.key)[1]]) * key_width(d.key), dtype=key_dtype(d.key))
-        if not D.same_change(d, e, before, inverse):
-            return False
-    return True
+#   _deltas_match(seen, rec, st, inverse) -> bool: True if the change `seen` (diffed from `st`) is exactly `rec`
+#       undone (inverse) or redone, delta by delta (core/delta.py's same_change).
+#   _inverse_matches(new, old, st, inverse) -> bool: the same for any step: deltas as above, a TOPO step when its two
+#       snapshots are `old`'s swapped (undone) or the same (redone), counts equal and arrays bit for bit.
+_deltas_match = _ENGINE.undo_deltas_match
+_inverse_matches = _ENGINE.undo_inverse_matches
 
 
-def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool:
-    """True if `new` (observed change, diffed from `st`) is exactly `old` undone (inverse) or redone."""
-    if new.kind == DELTA:
-        return _deltas_match(new, old, st, inverse)
-    if new.kind == TOPO and old.kind == TOPO and old.before is not None:
-
-        def same(s1, s2):
-            if s1.counts != s2.counts:
-                return False
-            for k in set(s1.arrays) | set(s2.arrays):
-                if k not in s1.arrays or k not in s2.arrays:
-                    return False
-                a, b = s1.arrays[k], s2.arrays[k]      # bit for bit, without a bytes copy of each mesh
-                if a.dtype != b.dtype or not np.array_equal(view_bits(a), view_bits(b)):
-                    return False
-            return True
-        return (same(new.after, old.before) and same(new.before, old.after)) or \
-               (same(new.after, old.after) and same(new.before, old.before))
-    return False
+def _read_back(obj, st: MeshState) -> None:
+    """D221: the state becomes the mesh as it is, in place. A Multires step's snapshot holds no mesh arrays:
+    a state holding it alone can't be diffed, and a later step's deltas would land on zeros."""
+    st.set_snapshot(read_mesh_snapshot(obj))
+    st.removed.clear()
 
 
 def _read_back(obj, st: MeshState) -> None:
@@ -733,14 +707,9 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     return Step(seq=0, label=label, mode=mode, target=uid, time=time.time(), kind=DELTA, deltas=deltas)
 
 
-def _apply_to_state(st: MeshState, step: Step) -> None:
-    if step.kind == DELTA:
-        for d in step.deltas:
-            st.apply_delta(d, True)
-        st.removed.clear()
-    else:
-        st.set_snapshot(step.after)
-        st.removed.clear()
+#   _apply_to_state(st, step): the state moved across the step (its deltas forward, or its after snapshot), nothing
+#       left to remove.
+_apply_to_state = _ENGINE.undo_apply_to_state
 
 
 WEIGHTS_CLAMPED: set = set()  # object uids whose last restore put back weights outside 0 to 1 clamped
@@ -1403,6 +1372,8 @@ def pack_idle_states(wait: bool = False) -> int:
 
 def _maybe_pack() -> None:
     p = packer
+    if p is not None:
+        p.take_in()       # the packer thread's results (#155): packed steps replace their raw ones here when idle
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
@@ -1593,22 +1564,10 @@ def _crossings(h, pos: int, states: dict):
     yield b, h.goto(pos, states, join_hook=_join_hook)
 
 
-def _multires_stops(h, pos: int) -> list:
-    """D221: where a jump to pos stops on its way: just past the last Multires step it crosses, if a delta
-    step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to
-    the mesh, not to zeros (the state held the snapshot alone); a snapshot before it is written over anyway."""
-    fwd = pos > h.cursor
-    stop, delta = None, False
-    for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
-        m = h.entries[i].meta
-        m = m if isinstance(m, dict) else {}
-        if (m.get("extra") or {}).get("multires"):
-            stop, delta = (i + 1 if fwd else i), False
-        elif m.get("kind") == "TOPO":
-            stop = None                      # a whole mesh again
-        elif m.get("kind") == "DELTA":
-            delta = True
-    return [stop] if stop is not None and delta else []
+# _multires_stops(h, pos): D221, where a jump to pos stops on its way: just past the last Multires step it crosses, if a
+# delta step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to the
+# mesh, not to zeros; a snapshot before it is written over anyway. The engine's (native/src/multires.rs, #141).
+_multires_stops = _ENGINE.multires_stops
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
@@ -1853,29 +1812,12 @@ def mesh_fingerprint(ob, algo: str = "x3", me=None) -> str:
 _GROUPS = {}   # the global timeline's operations and the position on it, kept until they change
 
 
-def _hist_sig(h):
-    return (tuple(h.members), len(h.entries), h.entries[0].seq if h.entries else 0,
-            h.entries[-1].seq if h.entries else 0)
-
-
 def _groups(vis) -> list:
-    """globaltl.global_groups, kept between calls: the slider, the header, the sidebar and Movie
-    Mode ask for it on every redraw and every frame, and building it walks and sorts every step.
+    """globaltl.global_groups, kept between calls (globaltl.kept_groups, in the engine): the slider, the header, the
+    sidebar and Movie Mode ask for it on every redraw and every frame, and building it walks and sorts every step.
     A step recorded at the end of one history (the usual case) extends the kept groups; anything else
     (a history gains, loses or replaces steps or objects, what is visible changes) builds them again."""
-    vis = frozenset(vis)
-    sigs = {h.uid: _hist_sig(h) for h in _REG.histories.values()}
-    key = (id(_REG), _REG.next_seq, vis, tuple(sorted(sigs.items())))
-    if _GROUPS.get("key") == key:
-        return _GROUPS["groups"]
-    groups = _extend_groups(vis, sigs)
-    if groups is None:
-        groups = globaltl.global_groups(_REG, vis)
-    _GROUPS.clear()
-    _GROUPS.update(key=key, groups=groups, vis=vis, reg=id(_REG), sigs=sigs,
-                   ver=_GROUPS_VER[0] + 1)
-    _GROUPS_VER[0] += 1
-    return groups
+    return globaltl.kept_groups(_GROUPS, _GROUPS_VER, _REG, vis)
 
 
 _GROUPS_VER = [0]
@@ -1883,39 +1825,7 @@ _GROUPS_VER = [0]
 
 def _extend_groups(vis, sigs):
     """The kept groups with the one step appended since they were built, or None to build again."""
-    old = _GROUPS.get("sigs")
-    if old is None or _GROUPS.get("vis") != vis or _GROUPS.get("reg") != id(_REG) or set(old) != set(sigs):
-        return None
-    grown = [u for u in sigs if sigs[u] != old[u]]
-    if len(grown) != 1:
-        return None
-    u = grown[0]
-    om, olen, ofirst, olast = old[u]
-    m, n, first, last = sigs[u]
-    if m != om or n != olen + 1 or (olen and first != ofirst) or last <= olast:
-        return None
-    h = _REG.histories[u]
-    groups = list(_GROUPS["groups"])
-    if vis is not None and not (set(h.members) & vis):
-        return groups                                    # not on the visible timeline
-    if groups and last <= groups[-1][-1][0]:
-        return None                                      # not after every kept step: build again
-    e = h.entries[-1]
-    item = (e.seq, h.uid, n - 1)
-    gk = globaltl._group_key(e)
-    if gk != e.seq:                                      # D52: part of an operation already on it
-        for gi in range(len(groups) - 1, -1, -1):
-            g = groups[gi]
-            if globaltl._group_key(_entry(g[0])) == gk:
-                groups[gi] = sorted(g + [item])
-                return groups
-    groups.append([item])
-    return groups
-
-
-def _entry(t):
-    _seq, hid, i = t
-    return _REG.histories[hid].entries[i]
+    return globaltl.extend_groups(_GROUPS, _REG, vis, sigs)
 
 
 def _pos_index(groups):
@@ -2037,13 +1947,14 @@ def _scrub_key(context):
     # property sends no depsgraph update)
     return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
             filt, int(SETTINGS.max_steps), tracked, tuple(getattr(rigmark, "GEN", ())),
-            tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in _REG.histories.values()))
+            histories_key(_REG.histories))
 
 
 def scrub_info(context, cached: bool = False):
     """Where the slider is: {"pos", "len", "cap", "global", "locked", "morph_target"} or None.
     cached (for drawing only, which asks several times per redraw): in global mode the answer is
     kept until _scrub_key changes. Operators that act on the answer leave it off."""
+    off = False                   # global history read as off just now: not read again (#141, 3 answers a redraw)
     if cached:
         try:
             if use_global(context):
@@ -2053,11 +1964,12 @@ def scrub_info(context, cached: bool = False):
                     _SCRUB.update(key=key, info=scrub_info(context))
                 info = _SCRUB["info"]
                 return dict(info) if info is not None else None
+            off = True
         except Exception:
             _SCRUB.clear()
     try:
-        locked = _movie_locked(context)
-        if use_global(context):
+        locked = False if off else _movie_locked(context)    # Movie Mode locks global history only
+        if not off and use_global(context):
             vis = _visible_uids()
             groups = _groups(vis)
             n = globaltl.global_length(_REG, vis, groups)
@@ -2069,8 +1981,9 @@ def scrub_info(context, cached: bool = False):
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "cap": SETTINGS.max_steps, "global": False,
-                "locked": locked, "morph_target": h.morph_target}
+        pos, n, morph = scrub_fields(h)            # h.cursor, len(h.entries), h.morph_target in one engine call
+        return {"pos": pos, "len": n, "cap": SETTINGS.max_steps, "global": False, "locked": locked,
+                "morph_target": morph}
     except Exception:
         return None
 

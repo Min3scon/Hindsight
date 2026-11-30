@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+from ...core.native import ENGINE as _ENGINE
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core
@@ -157,29 +158,9 @@ def _group_json(g, owner=None) -> dict:
 
 
 def _mark_animated(d: dict, anim) -> None:
-    """Paths an animation or driver sets ('["prop"]', 'addon.value') become ANIMATED in d."""
-    for p in anim:
-        if p.startswith('["'):
-            k = p[2:p.find('"]', 2)]
-            rest = p[p.find('"]', 2) + 2:]
-        else:
-            head = p.split(".", 1)
-            k, rest = head[0], ("." + head[1] if len(head) > 1 else "")
-            k = k.split("[", 1)[0]
-        if k not in d:
-            continue
-        node = d
-        key = k
-        ok = True
-        for part in [x for x in rest.split(".") if x]:
-            if "[" in part or not isinstance(node.get(key), dict):
-                ok = False
-                break
-            node, key = node[key], part
-        if ok and isinstance(node, dict) and key in node:
-            node[key] = ANIMATED
-        else:
-            d[k] = ANIMATED
+    """Paths an animation or driver sets ('["prop"]', 'addon.value') become ANIMATED in d: the engine's
+    (native/src/walks.rs, #169)."""
+    return _ENGINE.idprops_mark_animated(d, anim, ANIMATED)
 
 
 _NONE = {}                       # a shared empty group: never changed, so a value that is the same
