@@ -209,6 +209,7 @@ mod registry;
 mod persist5;
 mod replay;
 mod snapdigest;
+mod walks;
 
 // ------------------------------------------------------------------------------------ diff
 fn sub_rows<const N: usize>(a: &[u8], b: &[u8], idx: &[u32], per: usize, o: &mut [u8]) {
@@ -1487,5 +1488,6 @@ fn hindsight_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     persist5::register(m)?;
     replay::register(m)?;
     snapdigest::register(m)?;
+    walks::register(m)?;
     Ok(())
 }
