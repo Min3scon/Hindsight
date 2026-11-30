@@ -447,14 +447,15 @@ def test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it():
     assert at(h, 2) == L._own(r.states[2]["E"], r.renames), "forward one after a reload"
 
 
-def _left_and_made_again(dress, own=False, flush=True, edit=None):
+def _left_and_made_again(dress, own=False, in_op=None, before_save=None, flush=True):
     """#163: E's grid, dressed by dress(E) before recording, is left with no users by E.data = B.data (so Blender
     won't save it). E's history back one position and forward one, then saved, reloaded and the same again (the grid
     is made again, #160): E is as it was at each, and B and its mesh are untouched (they took the grid's material
     slots before). own: E gets a copy of B's mesh instead, which nothing else records (so the step keeps the grid
-    as it is, not E's state). Returns the grid made again (E's mesh back there). #164: flush False leaves the
+    as it is, not E's state). in_op(E) runs in that operation before the change of mesh, before_save() after the
+    walk before the reload. Returns the grid made again (E's mesh back there). #164: flush False leaves the
     dressing's depsgraph update to reach Hindsight after E is recorded (a geometry update of the grid pending at the
-    change of mesh); edit(E) runs in the same operation, before the change of mesh."""
+    change of mesh)."""
     import tempfile
 
     def setup():
@@ -465,8 +466,8 @@ def _left_and_made_again(dress, own=False, flush=True, edit=None):
 
     def link_data():
         me = bpy.data.objects["B"].data
-        if edit is not None:
-            edit(bpy.data.objects["E"])
+        if in_op:
+            in_op(bpy.data.objects["E"])
         bpy.data.objects["E"].data = me.copy() if own else me
         return {"FINISHED"}
     r = L.Run([T.Op("E.data = B.data", link_data, ["E"])], setup=setup)
@@ -485,6 +486,8 @@ def _left_and_made_again(dress, own=False, flush=True, edit=None):
                 grid = E.data
         return grid
     walk("before a reload")
+    if before_save:
+        before_save()
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
@@ -547,7 +550,7 @@ def test_a_script_edits_the_mesh_it_leaves_and_changes_mesh():
     def move_a_vertex(e):
         e.data.vertices[0].co.x += 0.25
         e.data.update()
-    grid = _left_and_made_again(lambda e: None, edit=move_a_vertex)
+    grid = _left_and_made_again(lambda e: None, in_op=move_a_vertex)
     assert abs(grid.vertices[0].co.x + 0.75) < 1e-6, grid.vertices[0].co.x
 
 
@@ -593,6 +596,56 @@ def test_a_mesh_made_again_keeps_its_custom_properties():
         e.data["weights"] = [0.25, 0.5]
     grid = _left_and_made_again(dress)
     assert (grid.get("note"), list(grid.get("weights", ()))) == ("the grid's own", [0.25, 0.5])
+
+
+def test_a_mesh_made_again_leaves_images_alone():
+    """D210: E's grid has a shape key and a material whose Image Texture node uses a packed image (pixels 0.2), and
+    E's state has read its baseline (as entering Texture Paint does) before E.data = B.data. The image is then
+    painted to 0.8 outside E's history, saved and reloaded: walking back past the change of mesh made the grid again
+    and wrote the baseline back onto the image (0.2 at both ends, the paint gone)."""
+    import numpy as np
+
+    def dress(e):
+        img = bpy.data.images.new("Tex", 4, 4)
+        img.pixels.foreach_set(np.full(64, 0.2, np.float32))
+        img.pack()
+        mat = bpy.data.materials.new("Grid tex")
+        mat.use_nodes = True
+        mat.node_tree.nodes.new("ShaderNodeTexImage").image = img
+        e.data.materials.append(mat)
+        e.shape_key_add(name="Basis", from_mix=False)
+
+    def paint():
+        img = bpy.data.images["Tex"]
+        px = np.full(64, 0.8, np.float32)
+        px[3::4] = 1.0
+        img.pixels.foreach_set(px)
+        img.pack()
+
+    def mean():
+        px = np.empty(64, np.float32)
+        bpy.data.images["Tex"].pixels.foreach_get(px)
+        return float(px.mean())
+    _left_and_made_again(dress, in_op=runtime.refresh_images, before_save=paint)
+    assert abs(mean() - 0.85) < 0.01, mean()
+
+
+def test_a_mesh_made_again_keeps_its_vertex_group_weights():
+    """D211: E's grid has a vertex group G (10 vertices at 0.7). After a save, a reload and a walk back past
+    E.data = B.data, G came back with no members. The same with a copy of B's mesh (the weights are then read from
+    the grid, not E's state)."""
+    import numpy as np
+    from hindsight.bl import meshio
+
+    def dress(e):
+        e.vertex_groups.new(name="G").add(list(range(10)), 0.7, "REPLACE")
+    for own in (False, True):
+        _left_and_made_again(dress, own)
+        E = bpy.data.objects["E"]
+        runtime._goto_history(runtime.reg().history_for(idmap.uid_of(E)), 0, True)
+        w = meshio.read_weights(E, E.data).get(meshio.vg_key("G"))
+        assert w is not None, own
+        assert np.allclose(w[:10], 0.7) and np.isnan(w[10:]).all(), (own, w)
 
 
 def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
@@ -1029,7 +1082,8 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_an_object_takes_over_a_shared_mesh_after_linking_its_data,
            test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it,
            test_a_mesh_made_again_keeps_its_materials, test_a_mesh_made_again_keeps_its_shape_keys,
-           test_a_mesh_made_again_keeps_its_custom_properties,
+           test_a_mesh_made_again_keeps_its_custom_properties, test_a_mesh_made_again_leaves_images_alone,
+           test_a_mesh_made_again_keeps_its_vertex_group_weights,
            test_a_change_of_mesh_with_an_update_of_the_mesh_it_leaves,
            test_a_script_edits_the_mesh_it_leaves_and_changes_mesh,
            test_a_mesh_left_by_that_step_is_made_again_as_it_left_it,
