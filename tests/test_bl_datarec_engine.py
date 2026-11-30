@@ -425,10 +425,9 @@ def test_fast_diff_ok_worlds():
 
 def main():
     H.fresh()
-    for t in (test_the_comparisons_are_the_engines, test_fast_diff_ok_worlds, test_hostile_input, test_corpus_records,
-              test_random_values, test_seeded_bulk):
-        if not sys.argv[1:] or t.__name__ in sys.argv[1:]:
-            H.run(t)
+    for t in H.chosen([test_the_comparisons_are_the_engines, test_fast_diff_ok_worlds, test_hostile_input,
+                       test_corpus_records, test_random_values, test_seeded_bulk]):
+        H.run(t)
     H.finish()
 
 

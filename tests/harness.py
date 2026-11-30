@@ -219,3 +219,4 @@ def _cleanup():
 
 runner.on_finish.append(_cleanup)
 run, finish = runner.run, runner.finish
+chosen = runner.chosen
