@@ -170,8 +170,10 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
     for u, c in seen.items():
         out[SNAP_PREFIX + u] = c[1]
         did = c[1][1]
-        if did and did not in _DNA and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
-            _DNA[did] = dna             # a record kept as another Blender wrote it (D156)
+        # the record as it was written (D156: by another Blender, or a compressor that wrote other bytes for the same
+        # DNA, whose hash the id is), not the DNA compressed again here, which would read as a change
+        if did and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
+            _DNA[did] = dna
         if did in _DNA:
             out[DNA_PREFIX + did] = _DNA[did]
         inv.append(u)
