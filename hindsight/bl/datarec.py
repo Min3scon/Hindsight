@@ -956,8 +956,10 @@ def _mesh_step(ob, uid: str, label: str):
         was = st.values.get(("rna", "data"))
         left = idmap.find(was) if isinstance(was, str) else None
         if left is not me:
-            if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob):
-                return None
+            h = rt.reg().history_for(uid)
+            if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
+                    or h is not None and _left_since_mesh_step(h, uid):
+                return None     # D203: also when its state is of a mesh an earlier change of mesh left
             me = left
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
@@ -1771,6 +1773,22 @@ def left_at(h):
         if (e.meta.get("extra") or {}).get("mesh"):
             found = e
     return None
+
+
+def _left_since_mesh_step(h, uid: str) -> bool:
+    """D203: h holds a change of mesh of uid after its last mesh step (up to its cursor), so its mesh state
+    may be of a mesh it used before the one it uses now (#156). shortcut: also after a change of mesh that read the
+    state again (onto a mesh nothing else records, with no mesh step before it): a change of mesh then keeps the
+    pre-#164 "changed" step (D202), upgrade by marking the steps that keep the state"""
+    for e in reversed(h.entries[:h.cursor]):
+        if e.target != uid:
+            continue
+        m = (e.meta.get("extra") or {}).get("mesh")
+        if m and m != "switched":
+            return True
+        if m or e.meta.get("kind") != DATA:
+            return False
+    return False
 
 
 @contextlib.contextmanager
