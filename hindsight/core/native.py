@@ -13,7 +13,7 @@ history.py call the engine. The Python versions are in tests/reference/.
 """
 from __future__ import annotations
 
-API = 22                    # the module's API number (native/src/lib.rs) this code is written for
+API = 23                    # the module's API number (native/src/lib.rs) this code is written for
 # API 1: diff, apply, pack, unpack.  API 2: + apply_steps.  API 3: + codecs, step container,
 # recompress, the exceptions CorruptStep, CorruptBlob, CorruptDelta, NewerFormatError.  API 4: step_encode
 # packs the records itself (takes arrays), + record (diff, pack and codec of a stroke in one call).
@@ -64,9 +64,16 @@ API = 22                    # the module's API number (native/src/lib.rs) this c
 #   scrub_hit_test, scrub_geometry, scrub_geo_track, scrub_geo_core, scrub_geo_fill, scrub_geo_handle, scrub_geo_tick,
 #   scrub_morph_x: undo matching (bl/runtime.py, delta.py), the Multires blocks (bl/multires.py) and the slider's layout
 #   and shapes (bl/scrubber.py) (#140).
-# Next bump (not bumped yet, so the 0.23.0 wheels lack it): + histories_key: _scrub_key's per-history tuple in one call
-#   (history.py, #141's redraw regression); History.goto reads an exact Entry's, MeshState's and History's own fields
-#   directly (no new name; #141's one-step jump).
+# API 23 (one bump for 24.14, 24.15 and #144's fixes): + snapdigest_heads, snapdigest_dna_info, snapdigest_ptr_words,
+#   snapdigest_digest, snapdigest_dna_digest: the .blend snapshot digest (bl/adapters/snapdigest.py, #168).
+#   + adapters_same, adapters_without_animated, idprops_mark_animated, datarec_split_keys, journal_since_save: the last
+#   value walks in bl/ (adapters/core.py, adapters/idprops.py, datarec.py, persistence.py, #169).
+#   + histories_key: _scrub_key's per-history tuple in one call (history.py, #141's redraw regression, R090);
+#   History.goto reads an exact History's, Entry's and MeshState's own fields directly (no new name, R091).
+#   + camrig_similarity_error: _bone_scale's last factor (bl/camrig.py, #144 review).
+#   - NewerFormatError: the engine's own class, which nothing raised; the readers raise persist.py's (#144 review).
+#   history_setup and packer_setup can be called again: they replace the modules they hold, as registry_setup does,
+#   so History and Packer follow a fresh import of the add-on (#144 review).
 
 
 class EngineMissing(ImportError):
