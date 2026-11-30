@@ -7,6 +7,8 @@ and hostile input. The framing functions' results compare a NaN as NaN (equiv.na
 reference's own NaN bits change once CPython specialises its x * y.
 Run: <bpy python> tests/test_core_framing_move.py"""
 import copy
+import faulthandler
+import math
 import os
 import sys
 
@@ -282,8 +284,28 @@ def test_similarity_error():
     print("  test_similarity_error")
 
 
+def test_non_finite_never_reaches_the_svd():
+    """#144's CI hang: with numpy 2.4.6 (Python 3.11 on Linux x86_64 and macOS) LAPACK's SVD inside pinv looped
+    forever on a matrix with one infinity that hypothesis drew. A NaN or an infinity in a matrix, or in the product
+    an SVD would get (here 1e-300 and 1e300 scales overflow it), gives inf first, in the engine and the reference
+    alike. A hang ends the run after 120 s instead of the CI job's timeout."""
+    faulthandler.dump_traceback_later(120, exit=True)
+    eye, tiny, huge = np.eye(4), np.eye(4) * 1e-300, np.eye(4) * 1e300
+    for v in (np.nan, np.inf, -np.inf):
+        bad = eye.copy()
+        bad[2, 0] = v                       # the shape that hung: one infinity below the diagonal
+        for a, b in ((bad, eye), (eye, bad), (bad.astype(np.float32), eye), (bad.tolist(), eye)):
+            assert equiv.check(ref_bone.similarity_error, ENGINE.camrig_similarity_error, a, b) == math.inf
+        for pairs in ([(eye, bad)], [(bad, eye)], [(eye, eye), (eye, bad)]):
+            assert equiv.check(ref_bone.bone_scale, ENGINE.camrig_bone_scale, pairs) == math.inf
+    assert equiv.check(ref_bone.similarity_error, ENGINE.camrig_similarity_error, tiny, huge) == math.inf
+    assert equiv.check(ref_bone.bone_scale, ENGINE.camrig_bone_scale, [(huge, tiny)]) == math.inf
+    faulthandler.cancel_dump_traceback_later()
+    print("  test_non_finite_never_reaches_the_svd")
+
+
 for t in (test_facade_holds_no_algorithm, test_scalar_functions, test_extents_and_merges, test_envelope_and_reach,
           test_history_walks, test_cached_target, test_hostile_history_input, test_hostile_arguments, test_bone_scale,
-          test_similarity_error):
+          test_similarity_error, test_non_finite_never_reaches_the_svd):
     H.run(t)
 H.finish()
