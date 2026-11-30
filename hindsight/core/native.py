@@ -74,6 +74,9 @@ API = 23                    # the module's API number (native/src/lib.rs) this c
 #   - NewerFormatError: the engine's own class, which nothing raised; the readers raise persist.py's (#144 review).
 #   history_setup and packer_setup can be called again: they replace the modules they hold, as registry_setup does,
 #   so History and Packer follow a fresh import of the add-on (#144 review).
+# Next bump (not in the 0.24.1 wheels, which lack scrub_fields until it): + scrub_fields: scrub_info's object-mode
+#   (cursor, len(entries), morph_target) in one call (history.py, #141's object-mode redraws, R092); Registry.history_for,
+#   scrub_x_from_pos and scrub_morph_x read exact dicts, str, int and float directly (no new name, R092).
 
 
 class EngineMissing(ImportError):

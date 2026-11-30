@@ -444,6 +444,35 @@ def test_registry_calls():
     assert len({registry.new_uid() for _ in range(1000)}) == 1000
 
 
+def test_history_for_reads_dict_subclasses():
+    """history_for reads exact dicts by str id directly (#141's object-mode redraws: 3 to 4 calls a redraw); a dict
+    subclass's own get is still called, as by_object.get and histories.get are in the Python (red with the exact-dict
+    check loosened), and other ids give the same results and errors."""
+    seen = []
+
+    class Spy(dict):
+        def get(self, k, d=None):
+            seen.append(k)
+            return dict.get(self, k, d)
+
+    out = []
+    for Reg, Hist in ((rregistry.Registry, rhistory.History), (registry.Registry, history.History)):
+        r = Reg()
+        h = r.create("a")
+        r.by_object.update({5: h.uid, ("t",): h.uid, "e": "", "n": "gone"})
+        seen.clear()
+        out.append([r.history_for(k) is h for k in ("a", "zz", 5, ("t",), "e", "n", 1.5, None)])
+        out[-1].append(r.history_for("n"))
+        for k in ([1], {}):
+            try:
+                r.history_for(k)
+            except TypeError as e:
+                out[-1].append(str(e))
+        r.by_object, r.histories = Spy(r.by_object), Spy(r.histories)
+        out[-1] += [r.history_for("a") is h, r.history_for("zz"), list(seen) == ["a", h.uid, "zz"]]
+    assert out[0] == out[1] and out[0][-1] is True and out[0][0] is True, out
+
+
 def test_create_takes_new_uid_from_its_module():
     """Registry.create names a new history with the module's new_uid, looked up when it is called, as the reference's
     global was: tests make uids repeatable by setting registry.new_uid."""
@@ -542,7 +571,8 @@ def test_format4_writer_writes_what_it_wrote():
 def main():
     for t in (test_facades_name_the_engine, test_corpus_formats_1_to_4, test_hypothesis_files, test_lying_step_count,
               test_gc_frees_cycles_through_a_registry, test_helpers_hostile,
-              test_registry_calls, test_create_takes_new_uid_from_its_module, test_history_folder, test_format4_writer_writes_what_it_wrote):
+              test_registry_calls, test_history_for_reads_dict_subclasses, test_create_takes_new_uid_from_its_module,
+              test_history_folder, test_format4_writer_writes_what_it_wrote):
         R.run(t)
     R.finish()
 
