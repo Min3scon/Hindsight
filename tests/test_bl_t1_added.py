@@ -663,37 +663,42 @@ def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
 
 def test_blenders_undo_of_that_jump():
     """D204: as above (one operation), with Blender's real undo of E's jump back one, then its redo: F's move of
-    vertex 5 stays and nothing is recorded (before, the redo put the jump's wipe back). D205 (open): the cursor
-    doesn't follow the undo of a jump across a change of mesh with a mesh step, with or without F."""
+    vertex 5 stays and nothing is recorded (before, the redo put the jump's wipe back). D205: the cursor follows
+    both, with and without F (it stayed: the jump noted the fingerprint of the grid it wrote under E, and after the
+    undo E uses B's mesh). D206 (open): Ctrl+Z of E's step after that doesn't move the cursor back."""
     from tests import t1_real_undo as RU
-    L.fresh_scene()
-    f = bpy.data.objects.new("F", bpy.data.objects["E"].data)
-    bpy.context.scene.collection.objects.link(f)
-    L.track_all()
-    u = RU.RealUndo()
-    try:
-        def move_and_link():
-            me = bpy.data.objects["E"].data
-            me.vertices[0].co.x += 0.25
-            me.update()
-            bpy.data.objects["E"].data = bpy.data.objects["B"].data
+    for with_f in (True, False):
+        L.fresh_scene()
+        if with_f:
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new("F", bpy.data.objects["E"].data))
+        L.track_all()
+        u = RU.RealUndo()
+        try:
+            def move_and_link():
+                me = bpy.data.objects["E"].data
+                me.vertices[0].co.x += 0.25
+                me.update()
+                bpy.data.objects["E"].data = bpy.data.objects["B"].data
 
-        def move5():
-            me = bpy.data.objects["F"].data
-            me.vertices[5].co.z = 1.0
-            me.update()
-        u.op("move vertex 0 of E's mesh, E.data = B.data", move_and_link)
-        u.op("move vertex 5 of F's mesh", move5)
-        runtime._goto_history(runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"])), 0, True)
-        n0 = RU.lengths()
-        for direction in ("undo", "redo"):
-            u.move(direction)
-            L.tick_like("tick")
-            assert RU.lengths() == n0, (direction, "a step was recorded")
-            v = bpy.data.objects["F"].data.vertices
-            assert abs(v[5].co.z - 1.0) < 1e-6, (direction, "F's move of vertex 5 was undone", v[5].co.z)
-    finally:
-        u.close()
+            def move5():
+                me = bpy.data.objects["F"].data
+                me.vertices[5].co.z = 1.0
+                me.update()
+            u.op("move vertex 0 of E's mesh, E.data = B.data", move_and_link)
+            if with_f:
+                u.op("move vertex 5 of F's mesh", move5)
+            runtime._goto_history(runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"])), 0, True)
+            n0 = RU.lengths()
+            for direction in ("undo", "redo", "undo"):
+                label, problems = u.move(direction)
+                L.tick_like("tick")
+                assert not problems, (with_f, direction, label, problems)
+                assert RU.lengths() == n0, (with_f, direction, "a step was recorded")
+                if with_f:
+                    v = bpy.data.objects["F"].data.vertices
+                    assert abs(v[5].co.z - 1.0) < 1e-6, (direction, "F's move of vertex 5 was undone", v[5].co.z)
+        finally:
+            u.close()
 
 
 def test_a_mesh_made_again_keeps_its_custom_properties():

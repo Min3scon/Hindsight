@@ -1613,11 +1613,18 @@ def _jump_matches(j, seen: dict) -> bool:
     # must not exist now (a gone scene is in seen as {}, #110)
     if any(seen.get(uid) for uid in set(j["va"] if back else j["vb"]) - set(want)):
         return False
-    for uid, (fb, fa) in j["meshes"].items():
+    for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
-        if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob) != (fb if back else fa):
+        if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
+
+
+def _written(ob, written):
+    """D205: the mesh a jump wrote for ob (by name, which Blender's undo keeps), when ob doesn't use it now (a jump
+    across a change of mesh), else ob's mesh"""
+    me = bpy.data.meshes.get(written[0]) if written else None
+    return me if me is not None else ob.data
 
 
 @guard.guarded("datarec")
@@ -1655,8 +1662,20 @@ def _on_undo(direction: str):
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
-                if ob is not None:
+                if ob is None:
+                    continue
+                me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
+                if me is not None and me != ob.data:
+                    # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
+                    from . import meshio
+                    snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
+                    rt._STATES[m] = MeshState(snap.counts, snap.arrays, _state(m).values)
+                else:
                     rt.refresh_state_any_mode(ob)
+                ou = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
+                owner = rt.find_object(ou) if ou and ou != m else None
+                if owner is not None:
+                    rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
     for uid, vals in seen.items():
         st = _state(uid)
