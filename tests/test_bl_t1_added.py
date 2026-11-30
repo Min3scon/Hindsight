@@ -648,6 +648,36 @@ def test_a_mesh_made_again_keeps_its_vertex_group_weights():
         assert np.allclose(w[:10], 0.7) and np.isnan(w[10:]).all(), (own, w)
 
 
+def test_a_mesh_made_again_keeps_its_animation():
+    """D220: E's grid has a shape key whose value is keyed (0 at frame 1, 1 at frame 10) and an action of its own
+    (its custom property glow, 0.1 at frame 1, 0.5 at frame 10). After a save, a reload and a walk back past
+    E.data = B.data, the grid made again had neither action, so nothing played. The same with a copy of B's mesh."""
+    def dress(e):
+        e.shape_key_add(name="Basis", from_mix=False)
+        kb = e.shape_key_add(name="Raised", from_mix=False)
+        for f, v in ((1, 0.0), (10, 1.0)):
+            kb.value = v
+            kb.keyframe_insert("value", frame=f)
+        for f, v in ((1, 0.1), (10, 0.5)):
+            e.data["glow"] = v
+            e.data.keyframe_insert('["glow"]', frame=f)
+        played[:] = [e.data.animation_data.action.name, e.data.shape_keys.animation_data.action.name]
+    played = []
+    for own in (False, True):
+        grid = _left_and_made_again(dress, own)
+        assert getattr(grid.animation_data, "action", None) is not None, own
+        assert getattr(grid.shape_keys.animation_data, "action", None) is not None, own
+        assert [grid.animation_data.action.name, grid.shape_keys.animation_data.action.name] == played, own
+        E = bpy.data.objects["E"]
+        runtime._goto_history(runtime.reg().history_for(idmap.uid_of(E)), 0, True)
+        assert E.data == grid, own
+        for f, k, glow in ((10, 1.0, 0.5), (1, 0.0, 0.1)):
+            bpy.context.scene.frame_set(f)
+            got = (round(grid.shape_keys.key_blocks["Raised"].value, 5), round(grid["glow"], 5))
+            assert got == (k, glow), (own, f, got)
+        bpy.context.scene.frame_set(1)
+
+
 def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
     """D195: E gets a mesh of its own, a linked duplicate named D (first by name) shares it, a script moves a vertex
     (E's step), E's history back before that step, save, reload: E records the mesh (its steps are ahead of its
@@ -1083,7 +1113,7 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_a_mesh_left_twice_is_made_again_as_the_step_crossed_left_it,
            test_a_mesh_made_again_keeps_its_materials, test_a_mesh_made_again_keeps_its_shape_keys,
            test_a_mesh_made_again_keeps_its_custom_properties, test_a_mesh_made_again_leaves_images_alone,
-           test_a_mesh_made_again_keeps_its_vertex_group_weights,
+           test_a_mesh_made_again_keeps_its_vertex_group_weights, test_a_mesh_made_again_keeps_its_animation,
            test_a_change_of_mesh_with_an_update_of_the_mesh_it_leaves,
            test_a_script_edits_the_mesh_it_leaves_and_changes_mesh,
            test_a_mesh_left_by_that_step_is_made_again_as_it_left_it,
