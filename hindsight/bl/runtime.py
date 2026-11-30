@@ -634,13 +634,6 @@ def _read_back(obj, st: MeshState) -> None:
     st.removed.clear()
 
 
-def _read_back(obj, st: MeshState) -> None:
-    """D221: the state becomes the mesh as it is, in place. A Multires step's snapshot holds no mesh arrays:
-    a state holding it alone can't be diffed, and a later step's deltas would land on zeros."""
-    st.set_snapshot(read_mesh_snapshot(obj))
-    st.removed.clear()
-
-
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
