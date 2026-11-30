@@ -62,7 +62,9 @@ merging the stack, in the order of the pull requests (on #24).
 2. **Equivalence, test first.** Before the engine code: property tests (hypothesis), the corpus of real files from
    formats 1 to 5 (#129) and hostile input (cut short, flipped bytes, huge lengths, wrong types) compare engine and
    reference bit for bit: results, bytes written, exception class and message. Hostile input never crashes the
-   engine or allocates past the bounds in `dev/RUST_DESIGN.md` ("Memory accounting").
+   engine or allocates past the bounds in `dev/RUST_DESIGN.md` ("Memory accounting"). One exception: where the
+   reference's NaN bits are not a function of its input, a NaN is compared as NaN (`equiv.nan_as_nan`); CPython 3.13's
+   `x * y` of two NaNs keeps one's bits until it specialises the line and the other's after (#138's framing).
 3. **Measured, as `OPTIMISATION_LOG.md` says.** The scenarios a move touches (named in its sub-issue) are run before
    and after with `bench/ab.py` (alternating processes, at least 3 rounds, usually 5), conditions stated: sizes,
    Blender version, machine. Target: none slower or bigger beyond the A/B's noise, held memory not higher. Each ratio
