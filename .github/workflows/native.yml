@@ -44,7 +44,7 @@ jobs:
           failed=0
           for t in $(grep -L harness tests/test_core_*.py); do   # harness.py imports bpy: those files need Blender
             echo "::group::$t"
-            python "$t" || failed=1
+            python -u "$t" || failed=1   # unbuffered: a test file killed by the OS still shows its PASS and FAIL lines
             echo "::endgroup::"
           done
           exit $failed
