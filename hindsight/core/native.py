@@ -65,7 +65,8 @@ API = 22                    # the module's API number (native/src/lib.rs) this c
 #   scrub_morph_x: undo matching (bl/runtime.py, delta.py), the Multires blocks (bl/multires.py) and the slider's layout
 #   and shapes (bl/scrubber.py) (#140).
 # Next bump (not bumped yet, so the 0.23.0 wheels lack it): + histories_key: _scrub_key's per-history tuple in one call
-#   (history.py, #141's redraw regression).
+#   (history.py, #141's redraw regression); History.goto reads an exact Entry's, MeshState's and History's own fields
+#   directly (no new name; #141's one-step jump).
 
 
 class EngineMissing(ImportError):
