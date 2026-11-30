@@ -588,6 +588,114 @@ def test_a_mesh_left_by_that_step_is_made_again_as_it_left_it():
     assert now == L._own(r.states[2]["E"], r.renames), O.diff(now, L._own(r.states[2]["E"], r.renames))[:4]
 
 
+def test_two_changes_of_mesh_in_a_row():
+    """D203 (review of #166): E.data = B.data, then E.data = C.data (two operations, Ctrl+L twice). The second took
+    the mesh E's state is of from the mesh E used (B's), so it compared B's mesh with E's state of the grid (#156)
+    and made that its mesh step ("left"): E back one wrote the grid's 81 vertices onto B's mesh, and Blender's undo
+    of the second no longer matched the history."""
+    def link(src):
+        def run():
+            bpy.data.objects["E"].data = bpy.data.objects[src].data
+            return {"FINISHED"}
+        return T.Op(f"E.data = {src}.data", run, ["E"])
+    r = L.Run([link("B"), link("C")])
+    L.check_undo_matching(r)
+    h = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
+    for pos in (1, 0, 2):
+        runtime._goto_history(h, pos, True)
+        assert len(bpy.data.objects["B"].data.vertices) == 32, (pos, len(bpy.data.objects["B"].data.vertices))
+        for name in ("E", "B", "C"):
+            now = L._own(O.object_state(bpy.data.objects[name], derived=False))
+            want = L._own(r.states[pos][name], r.renames)
+            assert now == want, (name, pos, O.diff(now, want)[:4])
+
+
+def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
+    """D204 (review of #166): F is a linked duplicate of E's grid. One operation moves vertex 0 and sets E.data =
+    B.data (a "left" step of the grid, #164), so F records the grid and moves vertex 5 (a step of F's). E back one
+    wrote E's whole state of the grid, which never saw F's move: vertex 5 went back, and the next tick made that a
+    step of F's. The same with the move and the change of mesh as two operations (#156), and after a reload."""
+    import tempfile
+    for one_op in (True, False):
+        def setup():
+            L.fresh_scene()
+            f = bpy.data.objects.new("F", bpy.data.objects["E"].data)
+            bpy.context.scene.collection.objects.link(f)
+
+        def move0():
+            me = bpy.data.objects["E"].data
+            me.vertices[0].co.x += 0.25
+            me.update()
+            return {"FINISHED"}
+
+        def link():
+            if one_op:
+                move0()
+            bpy.data.objects["E"].data = bpy.data.objects["B"].data
+            return {"FINISHED"}
+
+        def move5():
+            me = bpy.data.objects["F"].data
+            me.vertices[5].co.z = 1.0
+            me.update()
+            return {"FINISHED"}
+        ops = [] if one_op else [T.Op("move vertex 0 of E's mesh", move0, ["E"])]
+        L.Run(ops + [T.Op("E.data = B.data", link, ["E"]), T.Op("move vertex 5 of F's mesh", move5, ["F"])],
+              setup=setup)
+        uid, fu = idmap.uid_of(bpy.data.objects["E"]), idmap.uid_of(bpy.data.objects["F"])
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_dupleft_"), "dupleft.blend")
+        for when in ("before a reload", "after a reload"):
+            if when == "after a reload":
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                bpy.ops.wm.open_mainfile(filepath=path)
+                prefs.FORCE["record_scope"] = "EVERYTHING"
+                datarec.refresh_mesh_users()
+            h, n = runtime.reg().history_for(uid), len(runtime.reg().history_for(fu).entries)
+            for pos, x0 in ((0, -1.0), (len(h.entries), -0.75)):
+                runtime._goto_history(h, pos, True)
+                L.tick_like("tick")
+                v = bpy.data.objects["F"].data.vertices
+                where = f"one_op {one_op}, E at {pos} {when}"
+                assert abs(v[0].co.x - x0) < 1e-6, (where, v[0].co.x)
+                assert abs(v[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone", v[5].co.z)
+                assert len(runtime.reg().history_for(fu).entries) == n, (where, "a step of F's was recorded")
+
+
+def test_blenders_undo_of_that_jump():
+    """D204: as above (one operation), with Blender's real undo of E's jump back one, then its redo: F's move of
+    vertex 5 stays and nothing is recorded (before, the redo put the jump's wipe back). D205 (open): the cursor
+    doesn't follow the undo of a jump across a change of mesh with a mesh step, with or without F."""
+    from tests import t1_real_undo as RU
+    L.fresh_scene()
+    f = bpy.data.objects.new("F", bpy.data.objects["E"].data)
+    bpy.context.scene.collection.objects.link(f)
+    L.track_all()
+    u = RU.RealUndo()
+    try:
+        def move_and_link():
+            me = bpy.data.objects["E"].data
+            me.vertices[0].co.x += 0.25
+            me.update()
+            bpy.data.objects["E"].data = bpy.data.objects["B"].data
+
+        def move5():
+            me = bpy.data.objects["F"].data
+            me.vertices[5].co.z = 1.0
+            me.update()
+        u.op("move vertex 0 of E's mesh, E.data = B.data", move_and_link)
+        u.op("move vertex 5 of F's mesh", move5)
+        runtime._goto_history(runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"])), 0, True)
+        n0 = RU.lengths()
+        for direction in ("undo", "redo"):
+            u.move(direction)
+            L.tick_like("tick")
+            assert RU.lengths() == n0, (direction, "a step was recorded")
+            v = bpy.data.objects["F"].data.vertices
+            assert abs(v[5].co.z - 1.0) < 1e-6, (direction, "F's move of vertex 5 was undone", v[5].co.z)
+    finally:
+        u.close()
+
+
 def test_a_mesh_made_again_keeps_its_custom_properties():
     """#163: E's grid has custom properties of its own. After a save, a reload and a walk back past E.data = B.data,
     the grid made again had none."""
@@ -1116,7 +1224,8 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_a_mesh_made_again_keeps_its_vertex_group_weights, test_a_mesh_made_again_keeps_its_animation,
            test_a_change_of_mesh_with_an_update_of_the_mesh_it_leaves,
            test_a_script_edits_the_mesh_it_leaves_and_changes_mesh,
-           test_a_mesh_left_by_that_step_is_made_again_as_it_left_it,
+           test_a_mesh_left_by_that_step_is_made_again_as_it_left_it, test_two_changes_of_mesh_in_a_row,
+           test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left, test_blenders_undo_of_that_jump,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
