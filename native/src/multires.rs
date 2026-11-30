@@ -2,12 +2,12 @@
 //! The Python they replace is tests/reference/multires_blocks.py. The digest is still Python's own
 //! `hashlib.blake2b(digest_size=16)`, fed the same bytes (adjacent blocks of the mesh in one `update`, which gives the
 //! same digest as one per block).
-//! Also bl/runtime.py's `_multires_stops` (D221, #141 owner point 7), whose Python is tests/reference/multires_stops.py.
+//! Also bl/runtime.py's `_multires_stops` (D221, #141 owner point 7); its Python is tests/reference/multires_stops.py.
 use pyo3::exceptions::PyException;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
-use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyMemoryView, PyModule, PySlice, PyTuple};
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyLong, PyMemoryView, PyModule, PySlice, PyString, PyTuple};
 use crate::guard;
 
 const OWN_IDS: [&[u8; 4]; 2] = [b"ME\0\0", b"KE\0\0"]; // the mesh and its shape keys; DATA blocks follow their owner
@@ -128,38 +128,54 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
     })
 }
 
+/// `m.get(k)`: an exact dict's is its own lookup (the same hash and == calls, no bound method or argument tuple);
+/// anything else's through its own get.
+fn get_of<'py>(m: &Bound<'py, PyAny>, k: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
+    match m.downcast_exact::<PyDict>() {
+        Ok(d) => Ok(d.get_item(k)?.unwrap_or_else(|| m.py().None().into_bound(m.py()))),
+        Err(_) => m.call_method1(intern!(m.py(), "get"), (k,)),
+    }
+}
+
 /// runtime._multires_stops (D221): where a jump to pos stops on its way, just past the last Multires step it crosses
 /// if a delta step follows it (before a whole mesh). The reference's operations in its order through the object
-/// protocol (cursor and entries read as often, isinstance, get, truth, ==, Python's range and int arithmetic), so a
-/// history, entry or value of any kind sees the same calls and the exceptions are CPython's own.
+/// protocol (cursor read twice and entries once a step, isinstance, get, truth, ==), so a history, entry or value of
+/// any kind sees the same calls and the exceptions are CPython's own. Exact int bounds that fit an isize are walked
+/// here; any other bounds go through Python's own range and int arithmetic.
 #[pyfunction]
 fn multires_stops<'py>(h: &Bound<'py, PyAny>, pos: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
     guard(|| {
         let py = h.py();
-        let (cursor, entries, meta, get) =
-            (intern!(py, "cursor"), intern!(py, "entries"), intern!(py, "meta"), intern!(py, "get"));
+        let (cursor, entries, meta) = (intern!(py, "cursor"), intern!(py, "entries"), intern!(py, "meta"));
         let fwd = pos.rich_compare(h.getattr(cursor)?, CompareOp::Gt)?;
-        let range = py.import_bound(intern!(py, "builtins"))?.getattr(intern!(py, "range"))?;
-        let walk = if fwd.is_truthy()? {
-            range.call1((h.getattr(cursor)?, pos))?
-        } else {
-            range.call1((h.getattr(cursor)?.sub(1)?, pos.sub(1)?, -1))?
+        let fwd_now = fwd.is_truthy()?;
+        let c = h.getattr(cursor)?;
+        let exact =
+            |o: &Bound<'py, PyAny>| o.is_exact_instance_of::<PyLong>().then(|| o.extract::<isize>().ok()).flatten();
+        let walk: Box<dyn Iterator<Item = PyResult<Bound<'py, PyAny>>>> = match (exact(&c), exact(pos)) {
+            (Some(a), Some(b)) if fwd_now => Box::new((a..b).map(move |i| Ok(i.into_py(py).into_bound(py)))),
+            (Some(a), Some(b)) => Box::new((b..a).rev().map(move |i| Ok(i.into_py(py).into_bound(py)))),
+            _ => {
+                let range = py.import_bound(intern!(py, "builtins"))?.getattr(intern!(py, "range"))?;
+                let r = if fwd_now { range.call1((c, pos))? } else { range.call1((c.sub(1)?, pos.sub(1)?, -1))? };
+                Box::new(r.iter()?)
+            }
         };
         let dict = py.get_type_bound::<PyDict>();
         let (mut stop, mut delta): (Option<Bound<'py, PyAny>>, bool) = (None, false);
-        for i in walk.iter()? {
+        for i in walk {
             let i = i?;
             let m = h.getattr(entries)?.get_item(&i)?.getattr(meta)?;
             if !m.is_instance(&dict)? {
                 continue;                   // the reference's {}: no extra, no kind
             }
-            let x = m.call_method1(get, (intern!(py, "extra"),))?;
-            if x.is_truthy()? && x.call_method1(get, (intern!(py, "multires"),))?.is_truthy()? {
+            let x = get_of(&m, intern!(py, "extra"))?;
+            if x.is_truthy()? && get_of(&x, intern!(py, "multires"))?.is_truthy()? {
                 stop = Some(if fwd.is_truthy()? { i.add(1)? } else { i });
                 delta = false;
-            } else if m.call_method1(get, (intern!(py, "kind"),))?.eq(intern!(py, "TOPO"))? {
+            } else if get_of(&m, intern!(py, "kind"))?.eq(intern!(py, "TOPO"))? {
                 stop = None;                // a whole mesh again
-            } else if m.call_method1(get, (intern!(py, "kind"),))?.eq(intern!(py, "DELTA"))? {
+            } else if get_of(&m, intern!(py, "kind"))?.eq(intern!(py, "DELTA"))? {
                 delta = true;
             }
         }

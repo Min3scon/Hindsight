@@ -214,7 +214,8 @@ def test_hostile():
     same(loud([D, mr()], 2, Pos(0)))
     same(loud([mr(), D, mr(), D], Pos(0), Pos(4)))
     for cursor, pos in ((1.5, 2), (0, 1.5), (None, 2), (0, None), ("1", 2), (True, 2), (0, True), (2, False),
-                        (2 ** 70, 0), (0, 2 ** 70), (-2 ** 70, 0), (2 ** 64, 2 ** 64 + 2)):
+                        (2 ** 70, 0), (0, 2 ** 70), (-2 ** 70, 0), (2 ** 64, 2 ** 64 + 2), (2 ** 63 - 2, 2 ** 63 - 1),
+                        (2 ** 63 - 1, 2 ** 63), (-2 ** 63 + 1, -2 ** 63), (-2 ** 63, -2 ** 63 - 1), (5, -2 ** 63)):
         same(loud([mr(), D], cursor, pos))
     same(lambda: (Plain(0, None), 2))
     same(lambda: (Plain(0, {0: Ent(mr()), 1: Ent(D)}), 2))
