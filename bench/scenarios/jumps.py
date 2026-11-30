@@ -141,6 +141,7 @@ def case(nv, n, tag):
             bk.append((t2 - t1) * 1000)
         out[f"drag_5000_fwd_{tag}"] = K.stats(fw, events=n // 50, vertices=nv)
         out[f"drag_5000_back_{tag}"] = K.stats(bk, events=n // 50, vertices=nv)
+    h.goto(0, states)                # only the drag ends at step 0; a single named jump ends anywhere
     assert arr().tobytes() == start.tobytes(), "start state differs"
     h.goto(n, states)
     assert arr().tobytes() == end.tobytes(), "end state differs"

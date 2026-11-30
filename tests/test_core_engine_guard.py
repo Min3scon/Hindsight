@@ -218,18 +218,19 @@ def test_a_panic_in_movie_ends_up_in_the_feature_guard():
 
 def test_a_panic_in_snapdigest_ends_up_in_the_feature_guard():
     """snapdigest.rs (#168): _digest numbers the blocks in the order numpy.argsort, looked up at each call, gives their
-    addresses. An argsort that hands back an index past the blocks makes the engine index past their end (a panic)."""
+    addresses. An argsort that hands back an index past the blocks makes the engine index past their end (a panic).
+    The engine functions are called as bl/multires.py's `blend_blocks` and bl/adapters/snapdigest.py's `_digest` call
+    them, since those modules import bpy and this test runs without Blender (the Native engine workflow)."""
     import numpy
-    from hindsight.bl import multires
-    from hindsight.bl.adapters import snapdigest
+    from hindsight.core.native import ENGINE
     raw = (b"BLENDER-v402" + b"DATA" + (8).to_bytes(4, "little") + (7).to_bytes(8, "little") + bytes(8) + bytes(8)
            + b"ENDB" + bytes(20))
-    blocks = multires.blend_blocks(raw)
+    blocks = ENGINE.multires_blend_blocks(raw)
     assert len(blocks) == 2, blocks
     real = numpy.argsort
     numpy.argsort = lambda a, *x, **k: numpy.full(len(a), 10 ** 6)
     try:
-        _ends_up_in_the_feature_guard("loose", lambda: snapdigest._digest(raw, blocks))
+        _ends_up_in_the_feature_guard("loose", lambda: ENGINE.snapdigest_digest(raw, blocks, (-1, {})))
     finally:
         numpy.argsort = real
 
