@@ -186,6 +186,7 @@ namespace Hindsight.Editor
                 EditorApplication.update += PollDirty;
                 EditorSceneManager.newSceneCreated += OnNewScene;
                 EditorSceneManager.sceneOpened += OnSceneOpened;
+                EditorSceneManager.sceneClosing += OnSceneClosing;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
                 polling = new EditorHistoryPolling(data);
@@ -425,6 +426,9 @@ namespace Hindsight.Editor
         private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode) => Rebaseline(scene, false);
         private static void OnSceneOpened(Scene scene, OpenSceneMode mode) => Rebaseline(scene, false);
         private static void OnSceneSaved(Scene scene) => Rebaseline(scene, true);
+        // The closing scene's objects still exist: a step still pending is recorded with their values now, not after
+        // Unity destroyed them, which recorded nothing or deletes of them (found in #179).
+        private static void OnSceneClosing(Scene scene, bool removingScene) => CommitNow();
         private static void OnSceneClosed(Scene scene)
         {
             if (!Active) return;
@@ -1352,6 +1356,7 @@ namespace Hindsight.Editor
             EditorApplication.update -= PollDirty;
             EditorSceneManager.newSceneCreated -= OnNewScene;
             EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.sceneClosing -= OnSceneClosing;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
             EditorApplication.update -= CommitWhenSettled;
