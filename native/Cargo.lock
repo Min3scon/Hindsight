@@ -87,18 +87,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hindsight_native"
+name = "hindsight_cabi"
+version = "0.25.0"
+dependencies = [
+ "crc32fast",
+ "hindsight_core",
+ "serde_json",
+]
+
+[[package]]
+name = "hindsight_core"
 version = "0.25.0"
 dependencies = [
  "crc32fast",
  "flate2",
  "libz-sys",
  "lz4-sys",
+ "serde",
+ "serde_json",
+ "zstd-safe",
+]
+
+[[package]]
+name = "hindsight_native"
+version = "0.25.0"
+dependencies = [
+ "crc32fast",
+ "hindsight_core",
  "pyo3",
  "serde",
  "serde_json",
  "xxhash-rust",
- "zstd-safe",
 ]
 
 [[package]]

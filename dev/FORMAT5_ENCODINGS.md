@@ -66,7 +66,7 @@ Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests
 | `HSS3` | 4 | 4 | format 4 histories: steps with data records (adapters other than the mesh recorder) | `decode_v3`, with the data records section |
 | `HSS3` | 5 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
 
-(Decoders in `native/src/step.rs`.) Packed steps and steps written quickly (the crash journal and saving, header flag
+(Decoders in `native/core/src/step.rs`.) Packed steps and steps written quickly (the crash journal and saving, header flag
 8: values stored as they are) are the same encodings; the flag marks a step written with its recipe's quick settings,
 not another encoding. Encodings 3 and 4 already fit the step prefix, so **no step needs re-encoding to fit**.
 

@@ -381,3 +381,27 @@ pub fn decompress(blob_: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
     }
     Ok(out)
 }
+
+/// The codec a name asks for: "auto" (or none) is zstd, an unknown name zlib.
+pub fn resolve_name(name: &str) -> u8 {
+    let n = if name.is_empty() { "auto".to_string() } else { name.to_lowercase() };
+    if n == "auto" {
+        return ZSTD;
+    }
+    id_of(&n).unwrap_or(ZLIB)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_resolves_as_the_binding_always_did() {
+        assert_eq!([resolve_name(""), resolve_name("AUTO"), resolve_name("lz4"), resolve_name("brotli")], [ZSTD, ZSTD, LZ4, ZLIB]);
+        let data = vec![5u8; 4096];
+        for id in [NONE, ZLIB, LZ4, ZSTD, ZSTD_MAX, ZLIB_MAX] {
+            let z = compress(&data, id, false).ok().expect("compressed");
+            assert_eq!(decompress(&z, Some(4096)).ok(), Some(data.clone()), "{}", name_of(id));
+        }
+    }
+}
