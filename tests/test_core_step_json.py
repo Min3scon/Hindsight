@@ -31,7 +31,8 @@ class Odd:
         self.tag = "odd"
 
 
-EDGE_FLOATS = [0.0, -0.0, 1.0, -1.0, 0.1, 1e16, 1e15, 9999999999999998.0, 1e-4, 1e-5, 1e22, 1e-7, 5e-324,
+EDGE_FLOATS = [0.0, -0.0, 1.0, -1.0, 0.1, 1e16, 1e15, 9999999999999998.0, 1e-4, 1e-5, 1e22, 1e-7,
+               struct.unpack("<d", struct.pack("<q", 1))[0],     # 5e-324: the literal is 0.0 where Python flushes
                2.2250738585072014e-308, 1.7976931348623157e308, 123.456, 1 / 3, float("nan"), float("inf"),
                float("-inf"), 2.0 ** 53, 2.0 ** 63, 0.30000000000000004, 100.0, 1e100, 3.4028234663852886e38]
 
@@ -124,7 +125,7 @@ def test_hypothesis_values():
         from hypothesis import given, settings, strategies as hs, HealthCheck
     except ImportError:
         raise R.Skip("hypothesis not installed")
-    leaf = hs.none() | hs.booleans() | hs.integers() | hs.floats(allow_nan=True) | hs.text()
+    leaf = hs.none() | hs.booleans() | hs.integers() | equiv.floats(hs, allow_nan=True) | hs.text()
     vals = hs.recursive(leaf, lambda c: hs.lists(c) | hs.dictionaries(hs.text(), c) | hs.tuples(c, c), max_leaves=30)
 
     @settings(max_examples=400, deadline=None, suppress_health_check=list(HealthCheck))

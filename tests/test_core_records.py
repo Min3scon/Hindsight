@@ -21,7 +21,8 @@ from hindsight.core.registry import Registry
 from hindsight.core.types import DATA, DELTA, MISSING, POSITION_KEY, DataChange, Step
 
 stepmod.VERIFY = True
-WEIRD = [0.0, -0.0, math.inf, -math.inf, 5e-324, -5e-324, 1.1754943508222875e-38, 3.4028234663852886e+38,
+TINY = struct.unpack("<d", struct.pack("<q", 1))[0]   # 5e-324: the literal is 0.0 where Python flushes (#215)
+WEIRD = [0.0, -0.0, math.inf, -math.inf, TINY, -TINY, 1.1754943508222875e-38, 3.4028234663852886e+38,
          0.1, 1 / 3, -2.5, 1e300]
 
 

@@ -28,15 +28,14 @@ const MOST_STEPS: usize = 1 << 22;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
-static MODS: [GILOnceCell<Py<PyModule>>; 6] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
-                                               GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new()];
-const NAMES: [&str; 6] = ["builtins", "json", "numpy", "weakref", "concurrent.futures", "itertools"];
+static MODS: [GILOnceCell<Py<PyModule>>; 5] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
+                                               GILOnceCell::new(), GILOnceCell::new()];
+const NAMES: [&str; 5] = ["builtins", "numpy", "weakref", "concurrent.futures", "itertools"];
 const BUILTINS: usize = 0;
-const JSON: usize = 1;
-const NUMPY: usize = 2;
-const WEAKREF: usize = 3;
-const FUTURES: usize = 4;
-const ITERTOOLS: usize = 5;
+const NUMPY: usize = 1;
+const WEAKREF: usize = 2;
+const FUTURES: usize = 3;
+const ITERTOOLS: usize = 4;
 
 fn imp(py: Python<'_>, k: usize) -> PyResult<&Bound<'_, PyModule>> {
     Ok(MODS[k].get_or_try_init(py, || py.import_bound(NAMES[k]).map(Bound::unbind))?.bind(py))
@@ -108,12 +107,12 @@ fn dumps<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, P
     let kw = PyDict::new_bound(py);
     kw.set_item(intern!(py, "separators"), (",", ":"))?;
     kw.set_item(intern!(py, "default"), engine(py)?.getattr(intern!(py, "meta_json_default"))?)?;
-    imp(py, JSON)?.getattr(intern!(py, "dumps"))?.call((obj,), Some(&kw))?.call_method1(intern!(py, "encode"), ("utf-8",))
+    crate::stepjson::exact(py)?.getattr(intern!(py, "dumps"))?.call((obj,), Some(&kw))?.call_method1(intern!(py, "encode"), ("utf-8",))
 }
 
 fn loads<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let s = builtin(py, intern!(py, "bytes"))?.call1((b,))?.call_method1(intern!(py, "decode"), ("utf-8",))?;
-    imp(py, JSON)?.getattr(intern!(py, "loads"))?.call1((s,))
+    crate::stepjson::exact(py)?.getattr(intern!(py, "loads"))?.call1((s,))
 }
 
 /// meta_for_json(meta): a copy of a step's meta for the JSON, its extra without "_snapshots".

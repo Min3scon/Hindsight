@@ -184,7 +184,19 @@ def merge(a, b):
 
 
 def fit(ext, basis, tan_x, tan_y, min_distance: float = 1e-3):
-    """Closest camera on the basis' viewing direction with every point of `ext` in frame."""
+    """Closest camera on the basis' viewing direction with every point of `ext` in frame. With IEEE floats where
+    the thread flushes subnormals (Blender 5.3's Linux binary): a subnormal tangent is > 0 and divides as itself, as
+    the engine's fit runs (#215)."""
+    from tests import runner
+    flushed = runner.ieee_floats()
+    try:
+        return _fit(ext, basis, tan_x, tan_y, min_distance)
+    finally:
+        if flushed:
+            runner.flush_subnormals()
+
+
+def _fit(ext, basis, tan_x, tan_y, min_distance):
     if ext is None:
         return None
     e = np.asarray(ext, np.float64)

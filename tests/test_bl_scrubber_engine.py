@@ -75,7 +75,7 @@ def test_layout_by_seed():
 def test_layout_hypothesis():
     from hypothesis import given, settings, strategies as st
     S = _s()
-    num = st.one_of(st.floats(), st.integers(-10**6, 10**6), st.integers(-2**80, 2**80), st.none(), st.booleans())
+    num = st.one_of(equiv.floats(st), st.integers(-10**6, 10**6), st.integers(-2**80, 2**80), st.none(), st.booleans())
 
     @settings(max_examples=400, deadline=None, derandomize=True)
     @given(num, num, num, st.tuples(num, num, num), st.integers(-10**30, 10**30), num, num, num, num)

@@ -5,10 +5,11 @@
 //! A fast path reads exact types only (dict with str keys, list, tuple, str, int, float, bool, None;
 //! for the records the DataChange class and MISSING that `json_setup` gave) through the stable ABI with the GIL
 //! held; writing runs no Python code, so nothing it walks can change under it. Floats are written by float's
-//! own `repr`, NaN and the infinities as json writes them, strings with json's `ensure_ascii` escapes. Anything else
-//! (another type or a subclass, nesting past 200, a lone surrogate, an int past CPython's digit limit, bytes that aren't plain JSON of
-//! the expected shape) gives up before any effect and runs the reference's Python, embedded below, with the
-//! stdlib json: so the result is the same and the exceptions are CPython's own, word for word (owner point 6 of
+//! own `repr` (a subnormal from its bits, #215), NaN and the infinities as json writes them, strings with json's
+//! `ensure_ascii` escapes. Anything else (another type or a subclass, nesting past 200, a lone surrogate, an int
+//! past CPython's digit limit, bytes that aren't plain JSON of the expected shape) gives up before any effect and
+//! runs the reference's Python, embedded below, with the stdlib json (through exactjson.py, so floats stay exact
+//! under DAZ): so the result is the same and the exceptions are CPython's own, word for word (owner point 6 of
 //! #144, provisional). No Python JSON runs while a step's values are of the types the add-on writes.
 
 use std::io::Write;
@@ -107,6 +108,7 @@ def extra(raw):
 "#;
 
 static PY: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static EXACT: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
 static MISSING: AtomicPtr<ffi::PyObject> = AtomicPtr::new(std::ptr::null_mut());
 static DATACHANGE: AtomicPtr<ffi::PyObject> = AtomicPtr::new(std::ptr::null_mut());
 
@@ -115,7 +117,20 @@ fn fallback(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
         .get_or_try_init(py, || -> PyResult<Py<PyModule>> {
             let m = PyModule::from_code_bound(py, FALLBACK, "hindsight_native/stepjson.py", "hindsight_native._stepjson")?;
             m.setattr("CorruptStep", py.get_type_bound::<CorruptStep>())?;
+            m.setattr("json", exact(py)?)?; // its dumps and loads: floats exact under DAZ, json itself elsewhere
             Ok(m.unbind())
+        })?
+        .bind(py))
+}
+
+/// native/src/exactjson.py: json's dumps and loads, floats as IEEE gives them also where this thread reads
+/// subnormals as 0 (Blender 5.3's Linux binary, #215). The references read and write JSON through its copy.
+pub(crate) fn exact(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
+    Ok(EXACT
+        .get_or_try_init(py, || {
+            let src = include_str!("exactjson.py");
+            PyModule::from_code_bound(py, src, "hindsight_native/exactjson.py", "hindsight_native._exactjson")
+                .map(Bound::unbind)
         })?
         .bind(py))
 }
@@ -260,6 +275,9 @@ unsafe fn enc(o: *mut ffi::PyObject, out: &mut Vec<u8>, depth: u32) -> R<()> {
             out.extend_from_slice(b"NaN");
         } else if x.is_infinite() {
             out.extend_from_slice(if x > 0.0 { b"Infinity" as &[u8] } else { b"-Infinity" });
+        } else if (1..1 << 52).contains(&(x.to_bits() & !(1 << 63))) {
+            // a subnormal from its bits, as float's repr writes it without DAZ (under DAZ it writes 0.0; #215)
+            let _ = write!(out, "{:e}", x);
         } else {
             repr(o, out)?; // float's own repr, as json's encoder calls it (shortest digits, ties to even)
         }

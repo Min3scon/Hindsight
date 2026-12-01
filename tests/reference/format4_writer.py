@@ -4,7 +4,7 @@ the writer's name (the add-on's, as persist.WRITER says, so the files are the sa
 """
 from __future__ import annotations
 
-import json
+from . import exactjson as json  # json itself, floats exact under DAZ too (#215)
 import os
 import struct
 from zlib import crc32      # the value of the facade crc.py (rule 1: a reference never imports a facade)

@@ -12,6 +12,12 @@
 # and the job summary lists them):
 #   test_bl_t1_migrate.py  needs .tmp/old/b1.zip, the beta 1 release zip, which is not in the repository.
 #   test_bl_metadata.py    (module job only) one test starts a Blender binary; the bpy module has none.
+# and, in the 5.3 job's second run (HINDSIGHT_FTZ=1, flush-to-zero), five files that fail until the next wheel rebuild:
+#   the committed wheels still hold the engine from before 41c25f4/5caf9b0 (subnormals exact under FTZ in step JSON,
+#   format 5 header and version 1 steps; framing.fit with IEEE floats). The tests are in this branch and the fixes
+#   are in the engine source, so these five go green once the wheels are rebuilt; then drop them from the FTZ step:
+#   test_core_subnormals_engine.py, test_core_step_json.py, test_core_records.py, test_core_registry_engine.py,
+#   test_core_framing_move.py. Any other FTZ failure is a real failure and stays red.
 name: Blender tests
 
 on:
@@ -96,6 +102,19 @@ jobs:
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
             --known-fail test_bl_t1_migrate.py --log ci-out/suite.log "$FILTER"
+      # The five test_core_* known-fails fail until the next wheel rebuild (engine fixes 41c25f4, 5caf9b0); drop them then.
+      - name: Whole suite again under flush-to-zero (5.3's Linux binary starts Python that way; tests/runner.py)
+        if: ${{ !cancelled() && matrix.version == '5.3' }}     # also after a red first run: its own results
+        env:
+          FILTER: ${{ github.event.inputs.filter }}
+          HINDSIGHT_FTZ: "1"
+        run: |
+          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
+            --known-fail test_bl_t1_migrate.py \
+            --known-fail test_core_subnormals_engine.py --known-fail test_core_step_json.py \
+            --known-fail test_core_records.py --known-fail test_core_registry_engine.py \
+            --known-fail test_core_framing_move.py \
+            --log ci-out/suite-ftz.log "$FILTER"
       - name: Collect per-file results
         if: always()
         run: |

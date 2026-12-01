@@ -232,6 +232,24 @@ def plain(o, _depth=0):
 
 
 
+def flushes():
+    """True where this thread reads subnormals as 0: Blender 5.3's Linux binary, the FTZ tier (run_tests.py --ftz)."""
+    return struct.unpack("<d", struct.pack("<q", 1))[0] == 0.0
+
+
+def floats(st, *bounds, **kw):
+    """hypothesis's st.floats(*bounds, **kw), also where this thread flushes subnormals (Blender 5.3's Linux binary,
+    the FTZ tier): hypothesis refuses to draw them there (FloatingPointError), so unbounded ones come from their bits,
+    which the engine and the add-on still meet (a custom property, a file)."""
+    if not flushes():
+        return st.floats(*bounds, **kw)
+    s = st.floats(*bounds, allow_subnormal=False, **kw)
+    if bounds or {"min_value", "max_value", "width"} & kw.keys():
+        return s    # shortcut: bounded floats draw no subnormals under FTZ; build them from bits if a test needs them
+    return s | st.builds(lambda m, neg: struct.unpack("<d", struct.pack("<Q", neg << 63 | m))[0],
+                         st.integers(1, 2 ** 52 - 1), st.integers(0, 1))
+
+
 def _engine_zstd() -> tuple:
     """The libzstd the engine is built with: native/Cargo.lock's zstd-sys ("2.1.3+zstd.1.5.7"), the engine has no call
     that says it."""

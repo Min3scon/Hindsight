@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import binascii
-import json
+from . import exactjson as json  # json itself, floats exact under DAZ too (#215)
 import os
 import struct
 import time

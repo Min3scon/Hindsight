@@ -335,11 +335,45 @@ fn merge<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> 
     })
 }
 
+/// IEEE floats on this thread while it lives. Blender 5.3's Linux binary runs Python with flush-to-zero and
+/// denormals-are-zero on (MXCSR 0x9fe0): there fit's `tan_x > 0.0` (compiled to a test of the bits) passed a
+/// subnormal that its division then read as 0 (#215). fit gives the answer it gives without them, as the reference.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+struct Ieee(u32);
+
+impl Ieee {
+    #[allow(deprecated)]
+    fn new() -> Self {
+        // SAFETY: this thread's MXCSR, put back by drop
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            let c = std::arch::x86_64::_mm_getcsr();
+            std::arch::x86_64::_mm_setcsr(c & !0x8040);
+            Ieee(c)
+        }
+        // shortcut: only x86-64's FTZ and DAZ seen (Blender's Linux binary); add ARM's FPCR.FZ if a build sets it
+        #[cfg(not(target_arch = "x86_64"))]
+        Ieee(0)
+    }
+}
+
+impl Drop for Ieee {
+    #[allow(deprecated)]
+    fn drop(&mut self) {
+        // SAFETY: puts back the MXCSR new() found
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            std::arch::x86_64::_mm_setcsr(self.0)
+        }
+    }
+}
+
 #[pyfunction]
 #[pyo3(name = "framing_fit", signature = (ext, basis, tan_x, tan_y, min_distance = d_f(1e-3)))]
 fn fit<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>, basis: &Bound<'py, PyAny>, tan_x: &Bound<'py, PyAny>,
             tan_y: &Bound<'py, PyAny>, min_distance: PyObject) -> PyResult<PyObject> {
     guard(|| {
+        let _ieee = Ieee::new();
         if ext.is_none() {
             return Ok(py.None());
         }
