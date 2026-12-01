@@ -119,9 +119,22 @@ Second pass (2026-12-01, every difference listed, not the first three):
 - The free add-ons on the list below and the paid ones: they need downloading, which needs the owner's approval
   (#15 comment). The harness takes a folder of them as they come (`.zip`, folder or `.py`) and unpacks each into its
   own scratch folder; nothing is installed into Blender's settings.
-- "A note says which add-on it needs" when the add-on is missing: Hindsight has no such note yet. The harness checks
-  that the data and history are kept and nothing fails; the note is a feature for the owner to decide on.
-- The by-hand tier (real windows) for the top add-ons.
+- The by-hand tier (real windows) for the free add-ons. The bundled ones are done: see below.
+
+### A note names the add-on a history needs; the bundled add-ons in a real window
+
+- When a history has settings, node types or tree types of an add-on that isn't on, the Warnings panel shows one
+  message naming it (`hindsight/bl/adapters/addons.py`, learnt while the add-on is on and saved with the history;
+  `tests/test_bl_addon_needed.py`: Rigify off when the file is opened, Node Wrangler off in the same session, an
+  add-on's own node and tree types).
+- `tests_ui/scenarios/s_addon_bundled.py` on the three installs (5.0.1, 5.1.2, 5.2.3): Rigify (human metarig, rig
+  name, a bone's Rig Type), Pose Library (Create Pose Asset, which works in a window on 5.0.1 and 5.1.2 with the
+  Current File library), Node Wrangler (Add Reroutes in the Shader Editor, its scene setting), FBX, glTF and BVH
+  imports: each one step, the global slider gives back every step, and switching Rigify and Node Wrangler off
+  shows one note naming both, gone once they're on. Not passing: D224 (a pose asset's mark isn't recorded; on
+  5.0.1 the walk deleted the pose asset; on all three the walk makes a step).
+- Rigify on Blender 5.3 keeps its file-loading handler after it is switched off ("'Armature' object has no
+  attribute 'rigify_action_slots'" when a file is opened): a Rigify bug, not Hindsight's.
 
 ## Free add-ons: top 1,000 on extensions.blender.org
 
