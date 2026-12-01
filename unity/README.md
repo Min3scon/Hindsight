@@ -7,7 +7,7 @@ This folder is the Unity package `com.hindsight` for Unity 6 (6000.0) or newer. 
 - `package.json`: the package manifest.
 - `Editor/`: the baseline code, as imported, in two Editor-only assemblies: `Hindsight.Data` (journal and data layer) and `Hindsight.Editor` in `Editor/UI` (capture, timeline, replay, time-lapse export, settings).
 - `Prefs/`: the default preferences and colour assets.
-- `Tests/Editor/`: Unity Test Framework edit-mode tests (`Hindsight.Editor.Tests`). They pin what the baseline does: objects created, deleted and moved are recorded, Undo of each is recorded too, and the steps reach the journal and replay in the Scene View preview.
+- `Tests/Editor/`: Unity Test Framework edit-mode tests (`Hindsight.Editor.Tests`). They pin what the baseline does: objects created, deleted and moved are recorded, Undo of each is recorded too, and the steps reach the journal and replay in the Scene View preview. `SceneEventsTests` covers the scene steps.
 - `.TestProject/`: a small Unity 6 test host project. It loads this package by local path (`file:../..`) and lists it under `testables`. Unity skips folders whose names start with a dot, so this project is never imported with the package.
 
 The baseline is the teacher's `Hindsight.unitypackage` (Editor-only C#, `.hnd` journal, Scene View timeline, MP4/GIF time-lapse export), used with permission. `tools/unity_import.py` extracts it again, keeping every `.meta` GUID: `python -I tools/unity_import.py path/to/Hindsight.unitypackage`. The only change on top of it so far: `HindsightSettings.PreferencesPath` finds the preferences asset by its GUID, so recording also starts when the package lives in `Packages/com.hindsight`. The "Git URL status" section below describes the baseline before that change.
@@ -65,11 +65,34 @@ Hindsight records locally and does not permanently restore scenes or transmit ov
 
 When Recording Enabled is on, Hindsight opens `Path.Combine(projectRoot, ".hindsight", "history.hnd")`. The project `.gitignore` excludes this local history folder. Capture runs only in Edit Mode. The initial loaded scenes provide an in-memory baseline and do not create history records by themselves.
 
-Capture observes Unity hierarchy and Undo events. It records `object-created`, `object-deleted`, and `transform-changed` records. Position, rotation, scale, and reparenting changes from one Undo operation become separate ordered records. Repeated internal updates within the same Undo group are coalesced, and a new group commits the previous one immediately. This preserves separate editor actions while avoiding one record per drag frame. It does not scan the scene on each journal poll. A hierarchy event scans loaded scene objects to find additions and removals. Scene open/close and save-as changes establish a fresh baseline instead of creating false mass additions or deletions.
+Capture observes Unity hierarchy and Undo events. It records `object-created`, `object-deleted`, and `transform-changed` records. Position, rotation, scale, and reparenting changes from one Undo operation become separate ordered records. Repeated internal updates within the same Undo group are coalesced, and a new group commits the previous one immediately. This preserves separate editor actions while avoiding one record per drag frame. It does not scan the scene on each journal poll. A hierarchy event scans loaded scene objects to find additions and removals. Scene open/close and save-as changes establish a fresh baseline instead of creating false mass additions or deletions; each of them is also a scene step (see "Scene steps" below).
 
 Saved scenes use their asset GUID and saved scene objects use Unity GlobalObjectIds. Unsaved scenes use session IDs; unsaved object IDs last for the current Unity Editor session. A record payload is UTF-8 JSON schema version 1 with the object ID, name, parent ID, sibling order, active state, component type names and before/after Transform values. This first replay format does not serialize component field values or provide a complete restore snapshot. Branching is still a future step.
 
 Each record carries source asset GUIDs found in the object's serialized component references, prefab source and recursive asset dependencies. If the asset scan cannot complete, the manifest is marked unknown so the deletion policy can remove it conservatively. Component value changes such as assigning a different material are not recorded in this milestone. The capture queue is in memory until the journal flushes and acknowledges each record; a crash can lose changes that had not yet been flushed.
+
+## Scene steps
+
+`Editor/UI/HindsightSceneEvents.cs` records what happens to a whole scene as a step in that scene's own timeline, in order with its object steps (the Blender add-on's "New Scene" and "Delete Scene" steps, #110). The payload is UTF-8 JSON schema version 1: the scene's ID, name and path, and the fields each kind adds.
+
+| What you do | Step | It adds |
+| --- | --- | --- |
+| **File > New Scene**, alone or additively | `scene-created` | `mode`: `single` or `additive` |
+| **Open Scene**, alone or additively, or **Load Scene** on an unloaded one | `scene-opened` | `mode`: `single`, `additive` or `additive-without-loading` |
+| **Unload Scene**, **Remove Scene**, or a scene closed by opening or making another alone | `scene-closed` | `removed`: it left the Hierarchy (Remove, or replaced) or stayed there unloaded; `discardedChanges`: it had unsaved changes |
+| The first save of an untitled scene, or **Save As** | `scene-saved` | `previousSceneId`, `previousName`, `previousPath` |
+| Renaming or moving the scene asset in the Project | `scene-renamed` | `previousName`, `previousPath` |
+
+The capture records the closing scene's pending changes before its `scene-closed` step, so a change made just before closing isn't lost. A plain save is not a step: it changes nothing in the scene. Saving under a new path gives the scene a new ID (an untitled scene's `session:` ID, or the old asset's GUID, becomes the new asset's GUID), so the new timeline starts with the `scene-saved` step, which names the timeline it came from. Renaming or moving keeps the GUID, so the scene keeps its history.
+
+What this can't do, and why:
+
+- **A scene deleted in the Project takes its history with it.** The asset-deletion policy above removes every record of a deleted scene asset, its scene steps included, so there is no step to go back over and Hindsight can't bring the scene back. In Blender a scene lives inside the .blend and its deletion is a step; in Unity a scene is its own asset file.
+- **Scene steps change nothing in the preview.** The preview replays objects in one scene's timeline, starting from the live scene, so a scene step is a marker: scrubbing over it moves the playhead without changing an object. Going back over a `scene-created` step doesn't remove the objects the new scene started with (the template's camera and light): they are its baseline, not steps. Steps recorded before a `scene-closed` with `discardedChanges` were thrown away with the scene, so the preview of earlier steps may not match the file.
+- **The scene's first state is not recorded.** As before, a scene's objects when it is made, opened or loaded are its baseline: changes made to the file outside Unity, or while capture was off, are not steps.
+- **Play Mode** scene loads are not recorded; capture runs only in Edit Mode.
+- **Untitled scenes share one ID per Editor session.** Unsaved scenes are keyed by their name, which is empty for every untitled scene, so two untitled scenes (made one after another, or open together) share one timeline. Each `scene-created` step marks where a new one began. Saving gives a scene its own ID.
+- **Never recorded:** the window layout (windows, docked tabs, the Scene View camera), the selection, and the Hierarchy's folding, visibility and picking. These are Editor state, not scene content, and Unity's own Undo leaves most of them out too. `HindsightSceneEvents.NeverRecorded` holds this sentence for the UI to show.
 
 ## Data flow
 

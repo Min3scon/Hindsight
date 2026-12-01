@@ -107,6 +107,13 @@ namespace Hindsight.Editor
                 data.AddSource(source);
 
                 SeedLoadedScenes();
+                HindsightSceneEvents.Attach(ReconcileHierarchy, record =>
+                {
+                    if (source == null) return;
+                    source.Enqueue(record);
+                    RecordCaptured?.Invoke(record);
+                    HistoryChanged?.Invoke();
+                });
                 initialized = true;
                 EditorApplication.hierarchyChanged += OnHierarchyChanged;
                 Undo.postprocessModifications += OnPostprocessModifications;
