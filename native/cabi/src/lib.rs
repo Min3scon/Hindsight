@@ -5,7 +5,7 @@
 //! are in `hs_last_error` (per thread). Handles are opaque and freed by their `_free` (or `hs_journal_close`); a null
 //! handle or pointer is HS_ERR_ARG, never a crash. No panic crosses the boundary: one is caught and is HS_ERR_PANIC.
 //! Bytes the engine hands back are either an `HsBuf` (freed by `hs_buf_free`) or offsets into the caller's own bytes,
-//! or pointers into a handle, valid until that handle changes or is freed.
+//! or pointers into a handle, valid until that handle changes or is freed. A handle is used by one thread at a time.
 
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
