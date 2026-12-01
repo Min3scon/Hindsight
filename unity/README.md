@@ -102,6 +102,12 @@ A jump rebuilds the scene as it was at that step, not today's scene patched back
 
 The C ABI has no codec, packer, checkpoint record or random read yet, so the C# side stands in. To move this into the engine (#203), the ABI should add: `hs_codec_compress` and `hs_codec_decompress` (replacing `ZlibCheckpointCodec`; its blobs already are codec 1's); a checkpoint record type, or snapshot parts with index entries in format 5, instead of META records with a kind; reading one record by offset (`hs_journal_read_at`), so checkpoints can stay on disk instead of in memory; the packer, to compress and strongly recompress checkpoints off the main thread; and the state model itself (apply a step, serialise, compare), shared with Blender.
 
+## Restore
+
+`HindsightRestore.Instance` (`IHistoryJumps`) restores the loaded scene to any step of any branch as one Undo group (#179, #197). Only the objects the steps between name are written, only the values that differ from the recorded ones, with one `Undo.RecordObjects` call; children are put in order only where their order changed. The recorder takes the result in without a step, and drops Unity's reports of the restore's own writes (an object whose dirty count has not moved since). Undo and Redo of a jump move the position back and forth; the recorder's Undo handler lets the restore take them in before it commits. Editing after a jump back starts a new branch and keeps the old one. The position is a META record (`cursor`) in `engine.journal`, so it survives a domain reload and reopening the project. An object a restore makes again keeps its history ID: through SessionState for the editor session, and, once its scene is saved, through a META record (`alias`: its own GlobalObjectId and the recorded ID) for later sessions.
+
+On 5,000 objects and 1,000 steps (`RestoreTests.JumpBudgetsOnFiveThousandObjects`, a loaded PC): one step median 10 to 14 ms (budget 50 ms), far jumps median 0.37 to 0.41 s and worst 0.43 to 0.45 s (budget 1 s), the recorder 7 to 9 ms on a far jump's reports (budget 50 ms). Rounds U001 to U006 in `OPTIMISATION_LOG.md`.
+
 ## Data flow
 
 `IHistorySource.TryPeek -> HistoryDataLayer.Poll -> HistoryJournal.Append -> flush -> source.Acknowledge`
