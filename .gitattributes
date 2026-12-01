@@ -1,0 +1,2 @@
+# The Unity package is stored byte for byte (the baseline mixes LF and CRLF), so unity_import.py reruns show no diff
+/unity/** -text
