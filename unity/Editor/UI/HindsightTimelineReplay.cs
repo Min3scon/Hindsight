@@ -330,6 +330,17 @@ namespace Hindsight.Editor
         {
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            if (payload.objects != null && payload.objects.Length > 0)
+            {
+                // Schema 2: one step can hold several objects; undo them last first.
+                for (int i = payload.objects.Length - 1; i >= 0; i--)
+                {
+                    ObjectEntry entry = payload.objects[i];
+                    if (entry.change == "created") SetInactive(entry.objectId);
+                    else if (entry.before != null) ApplyState(entry.objectId, entry.before);
+                }
+                return;
+            }
             if (record.Kind == "object-created")
             {
                 SetInactive(payload.objectId);
@@ -342,6 +353,15 @@ namespace Hindsight.Editor
         {
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            if (payload.objects != null && payload.objects.Length > 0)
+            {
+                foreach (ObjectEntry entry in payload.objects)
+                {
+                    if (entry.change == "deleted") SetInactive(entry.objectId);
+                    else if (entry.after != null) ApplyState(entry.objectId, entry.after);
+                }
+                return;
+            }
             if (record.Kind == "object-deleted")
             {
                 SetInactive(payload.objectId);
@@ -480,6 +500,16 @@ namespace Hindsight.Editor
         {
             public int schemaVersion;
             public string objectId;
+            public ObjectState before;
+            public ObjectState after;
+            public ObjectEntry[] objects;
+        }
+
+        [Serializable]
+        private sealed class ObjectEntry
+        {
+            public string objectId;
+            public string change;
             public ObjectState before;
             public ObjectState after;
         }
