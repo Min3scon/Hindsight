@@ -235,6 +235,29 @@ def movie_length(scene) -> dict | None:
     return {"steps": n, "frames": frames, "seconds": frames / fps}
 
 
+# #174: the output Create time lapse sets (R097 to R10x in OPTIMISATION_LOG). A time lapse is a still camera on
+# a slowly changing model, so nearly every frame predicts from the one before: the longest key frame interval
+# Blender allows does most of it. H.264 beat H.265 at the same VMAF on these near-still frames and plays in
+# every player (AV1 is smaller still but not everywhere: an owner point on #174). 8-bit 4:2:0 MP4, no audio.
+VIDEO_GOP = 500                     # Blender's largest key frame interval (about 17 s at 30 fps)
+VIDEO_CRF = 26                      # 5.1+ set it; 4.2 and 5.0 only offer presets, and their LOW is CRF 26
+
+
+def compact_video(scene) -> None:
+    """Set the scene's output to the compact time-lapse video."""
+    im, ff = scene.render.image_settings, scene.render.ffmpeg
+    if hasattr(im, "media_type"):       # 5.0+: a video is a media type first
+        im.media_type = 'VIDEO'
+    im.file_format = 'FFMPEG'
+    im.color_depth = '8'
+    ff.format, ff.codec, ff.audio_codec = 'MPEG4', 'H264', 'NONE'
+    ff.gopsize, ff.use_max_b_frames, ff.ffmpeg_preset = VIDEO_GOP, False, 'GOOD'
+    if "CUSTOM" in ff.bl_rna.properties["constant_rate_factor"].enum_items.keys():
+        ff.constant_rate_factor, ff.custom_constant_rate_factor = 'CUSTOM', VIDEO_CRF
+    else:
+        ff.constant_rate_factor = 'LOW'
+
+
 class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
     """Key the global history on the timeline and add a camera that keeps all of it in frame, with lighting
     when the scene has none"""
@@ -291,11 +314,12 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
             sh.movie_step = max(0, int(round(value)))
         finally:
             _BUSY[0] = False
+        compact_video(scene)
         camrig.on_settings_changed(context)     # placed for the whole history, before the jump (whose
                                                 # lamps check then finds them made)
         _apply(context, sh.movie_step)
         runtime.tag_redraw_all()
-        self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}")
+        self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}; output: H.264 MP4")
         return {'FINISHED'}
 
 
