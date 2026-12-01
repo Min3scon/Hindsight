@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 06deeab9a54549b4a8a16d5155adecba, type: 3}
+  m_Name: DefaultPreferences
+  m_EditorClassIdentifier: 
+  recordingEnabled: 1
+  showTimeline: 1
+  showPosition: 0
+  previewOperationsPerUpdate: 256
+  previewRootsPerUpdate: 8
+  timelapseOutputFolder: Assets/Plugins/Hindsight/Exports
+  timelapseFrameCount: 300
+  timelapseResolution: 3
+  captureCamera: 1
+  timelapseCenterPointId: ''
+  colours: {fileID: 11400000, guid: 85d609fad230421386d590f1939c022b, type: 2}
