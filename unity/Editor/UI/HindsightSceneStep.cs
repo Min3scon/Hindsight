@@ -87,8 +87,8 @@ namespace Hindsight.Editor
         public string[] componentTypes;
     }
 
-    /// <summary>Where recorded steps go. The default writes the baseline history format; the engine
-    /// bridge (#189) swaps in its own through <see cref="HindsightSceneCapture.StepWriter"/>.</summary>
+    /// <summary>Where recorded steps go: the engine writer by default (#189, #180); tests swap in their own through
+    /// <see cref="HindsightSceneCapture.StepWriter"/>.</summary>
     public interface ISceneStepWriter
     {
         void Write(SceneStep step);
@@ -180,27 +180,32 @@ namespace Hindsight.Editor
 
     /// <summary>Writes steps into the shared engine (#189): each step is one STEP record in the engine journal, its
     /// metadata JSON the header and the baseline payload the payload, flushed at once. A format 5 step part holds
-    /// the same steps, the metadata as one JSON array of metas. Records then go on to <c>next</c>: the timeline
-    /// still reads the baseline history until #198 moves it into the engine.</summary>
+    /// the same steps, the metadata as one JSON array of metas. It is the one source of history (#180, see
+    /// HindsightJournalStore.cs): <c>next</c> only hears of each step written; <c>oldJournal</c> is moved in once.</summary>
     public sealed partial class EngineStepWriter : ISceneStepWriter, IDisposable
     {
-        private readonly EngineJournal journal;
+        private EngineJournal journal;
         private readonly Action<HistoryRecord> next;
 
-        public EngineStepWriter(string journalPath, Action<HistoryRecord> next = null)
+        public EngineStepWriter(string journalPath, Action<HistoryRecord> next = null, string oldJournal = null)
         {
-            journal = new EngineJournal(journalPath);
             this.next = next;
-            Index(journal.Read());
+            Open(journalPath, oldJournal);
         }
 
         public void Write(SceneStep step)
         {
             HistoryRecord record = JournalStepWriter.ToRecord(step);
             byte[] payload = record.CopyPayload();
-            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(Meta.Of(record))), payload);
+            string meta = JsonUtility.ToJson(Meta.Of(record));
+            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(meta), payload);
             journal.Flush(false);
-            Track(record.SceneId, payload);
+            try { Track(record.SceneId, payload); }
+            finally
+            {
+                // The step is kept even when its checkpoint fails; its meta stays beside it.
+                if (MetasOf(record.SceneId).Count < StepCount(record.SceneId)) MetasOf(record.SceneId).Add(meta);
+            }
             next?.Invoke(record);
         }
 

@@ -200,7 +200,7 @@ namespace Hindsight.Data
         {
             HindsightEngine.EnsureLoaded();
             int code = HindsightNative.hs_journal_open(Encoding.UTF8.GetBytes(path + "\0"), false, out handle, out RecordsHandle records);
-            records.Dispose(); // shortcut: recovery (#180) will want the records found at open; read them then
+            records.Dispose(); // shortcut: Read() gives the same records (torn tail cut); handing these back would save a pass at capture start
             HindsightEngine.Check(code);
         }
 
