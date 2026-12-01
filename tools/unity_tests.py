@@ -16,8 +16,9 @@ the engine bridge (#189) lets the Unity binding load tests/corpus/.
 
 Output: one line per test ("PASS Full.Test.Name 0.4s", "FAIL ..." with its message, "SKIP ..."), then one
 line per part ("ok   [6000.0.56f1] EditMode  pass=4 fail=0 skip=0 rc=0 41.2s"). A part with test
-assemblies that runs no test fails; a part with none (play mode today) says "none". Exit code 0 when no
-part failed. Results, Unity's log and a JSON summary go to .tmp/results/unity/<version>/<part>.*.
+assemblies that runs no test fails; a part with none (play mode today) says "none" without starting Unity
+(Unity in batchmode hangs on it). Exit code 0 when no part failed. Results, Unity's log and a JSON summary
+go to .tmp/results/unity/<version>/<part>.*.
 
 The editor is the test project's own version from the Unity Hub folder, unless --unity or UNITY_EXE says
 otherwise. Another version gets its own copy of the test project under .tmp/unity/projects/<version>/
@@ -289,6 +290,11 @@ def run_part(exe, version, project, part, fast=False, filt=None, graphics=False,
     for stale in (results, log, os.path.join(d, part + ".json")):
         if os.path.exists(stale):
             os.remove(stale)
+    expected = len(test_assemblies(ASMDEF_ROOTS)[part])
+    if expected == 0:   # Unity in batchmode with no play-mode test assembly hangs instead of exiting
+        print(f"none [{version}] {PART_NAMES[part]:9s} no {PART_NAMES[part]} test assemblies in unity/; "
+              f"Unity not started", flush=True)
+        return "none"
     if project_in_use(project):
         print(f"FAIL [{version}] {PART_NAMES[part]:9s} another Unity editor has {project} open; close it first",
               flush=True)
@@ -309,7 +315,6 @@ def run_part(exe, version, project, part, fast=False, filt=None, graphics=False,
                 cases = parse_results(fh.read())
         except (OSError, ET.ParseError):
             cases = None
-    expected = len(test_assemblies(ASMDEF_ROOTS)[part])
     status = outcome(0 if rc == 0 else 1, cases, expected, bool(filt))
     if cases is not None:
         _save(version, part, rc, seconds, cases, os.path.basename(log))

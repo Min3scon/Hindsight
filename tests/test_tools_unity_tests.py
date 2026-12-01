@@ -217,6 +217,33 @@ def test_a_part_never_reports_the_previous_runs_results():
     print("PASS test_a_part_never_reports_the_previous_runs_results")
 
 
+def test_a_part_with_no_test_assemblies_never_starts_unity():
+    # Unity in batchmode with -testPlatform PlayMode and no play-mode test assembly hung for 55 minutes.
+    saved = ut.RESULTS, ut.ASMDEF_ROOTS, ut.subprocess.run
+    d = _tmp()
+    started = []
+    try:
+        ut.RESULTS = os.path.join(d, "results")
+        ut.ASMDEF_ROOTS = [os.path.join(d, "pkg")]
+        _write(os.path.join(d, "pkg", "Tests", "Editor", "A.Tests.asmdef"), json.dumps({
+            "name": "A.Tests", "references": ["UnityEditor.TestRunner"], "includePlatforms": ["Editor"]}))
+        def fake_run(cmd, **kw):
+            started.append(cmd)
+            raise AssertionError("Unity was started")
+        ut.subprocess.run = fake_run
+        for filt in (None, "Baseline"):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                status = ut.run_part("unity.exe", "6000.0.56f1", ut.TEST_PROJECT, "playmode", filt=filt)
+            assert status == "none", (status, out.getvalue())
+            assert out.getvalue().startswith("none [6000.0.56f1] PlayMode  no PlayMode test assemblies"), out.getvalue()
+        assert not started, started
+    finally:
+        ut.RESULTS, ut.ASMDEF_ROOTS, ut.subprocess.run = saved
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS test_a_part_with_no_test_assemblies_never_starts_unity")
+
+
 def test_other_versions_get_their_own_copy_of_the_test_project():
     d = _tmp()
     try:

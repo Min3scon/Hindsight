@@ -47,6 +47,7 @@ jobs:
       licensed: ${{ steps.licence.outputs.licensed }}
       versions: ${{ steps.versions.outputs.versions }}
       tier: ${{ steps.versions.outputs.tier }}
+      mode: ${{ steps.versions.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
       - name: Is there a Unity licence?
@@ -75,7 +76,10 @@ jobs:
           python3 -c 'import json, sys; v = json.loads(sys.argv[1]); assert isinstance(v, list) and v, v' "$v"
           echo "versions=$v" >> "$GITHUB_OUTPUT"
           echo "tier=${INPUT_TIER:-full}" >> "$GITHUB_OUTPUT"
-          echo "Unity versions: $v, tier: ${INPUT_TIER:-full}"
+          # GameCI testMode; play mode only when a play-mode test assembly exists (Unity hangs on none)
+          if [ "${INPUT_TIER:-full}" = fast ]; then m=editmode; else m="$(python3 -c 'from tools import unity_tests as ut; print("all" if ut.test_assemblies(ut.ASMDEF_ROOTS)["playmode"] else "editmode")')"; fi
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+          echo "Unity versions: $v, tier: ${INPUT_TIER:-full}, test mode: $m"
 
   tests:
     name: Unity ${{ matrix.unity }} (${{ needs.setup.outputs.tier }})
@@ -105,7 +109,7 @@ jobs:
         with:
           unityVersion: ${{ matrix.unity }}
           projectPath: unity/.TestProject
-          testMode: ${{ needs.setup.outputs.tier == 'fast' && 'editmode' || 'all' }}
+          testMode: ${{ needs.setup.outputs.mode }}
           customParameters: ${{ needs.setup.outputs.tier == 'fast' && '-testCategory !Slow' || '' }}
           artifactsPath: unity-results
       - name: Per-test results
