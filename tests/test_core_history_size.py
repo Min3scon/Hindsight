@@ -32,9 +32,10 @@ CORPUS = {"corpus_beta1_format1": "beta1_format1.hsr", "corpus_beta2wip_format2"
 # Bytes of a save (the index part and its copy, every step part), as this build writes them (2026-12-01); a save may
 # grow by MARGIN at most. The pre-#175 sizes are in OPTIMISATION_LOG.md (R110).
 BUDGET = {"corpus_beta1_format1": 33761, "corpus_beta2wip_format2": 34982, "corpus_beta2wip_format3": 31644,
-          "corpus_both": 58902, "corpus_beta3_both": 2729, "objects": 467815, "modelling": 3162451,
-          "sculpt_100k": 1789411}
-SLOW = {"timelapse": 11947272}
+          "corpus_both": 58902, "corpus_beta3_both": 2729, "big_format5": 6749826, "objects": 467815,
+          "modelling": 3162451, "sculpt_100k": 1789411}
+SLOW = {"timelapse": 11947272, "sculpt_remesh": 3550394, "sculpt_500k": 6539139, "hair": 50718033,
+        "multires": 81131741}
 MARGIN = 0.005
 # sha-256 of every step each corpus file holds, as the build before #175 decoded them (step_digest); big_format5 is
 # tests/corpus.py's format 5 history
