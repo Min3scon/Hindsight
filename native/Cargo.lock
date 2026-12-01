@@ -100,6 +100,12 @@ name = "hindsight_core"
 version = "0.25.0"
 dependencies = [
  "crc32fast",
+ "flate2",
+ "libz-sys",
+ "lz4-sys",
+ "serde",
+ "serde_json",
+ "zstd-safe",
 ]
 
 [[package]]
@@ -107,15 +113,11 @@ name = "hindsight_native"
 version = "0.25.0"
 dependencies = [
  "crc32fast",
- "flate2",
  "hindsight_core",
- "libz-sys",
- "lz4-sys",
  "pyo3",
  "serde",
  "serde_json",
  "xxhash-rust",
- "zstd-safe",
 ]
 
 [[package]]

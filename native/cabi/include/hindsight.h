@@ -36,6 +36,11 @@
  */
 #define HS_ERR_PANIC 5
 
+/**
+ * An allocation failed.
+ */
+#define HS_ERR_MEM 6
+
 typedef struct HsHistory HsHistory;
 
 typedef struct HsJournal HsJournal;
@@ -59,6 +64,19 @@ typedef struct HsSlice {
   const uint8_t *data;
   size_t len;
 } HsSlice;
+
+/**
+ * One channel array of a state for hs_steps_apply: its key (UTF-8), its bytes (changed in place), its item size
+ * (1, 2, 4 or 8); `changed` is set when a step crossed touches it.
+ */
+typedef struct HsArray {
+  const uint8_t *key;
+  size_t key_len;
+  uint8_t *data;
+  size_t len;
+  size_t isz;
+  bool changed;
+} HsArray;
 
 #ifdef __cplusplus
 extern "C" {
@@ -231,6 +249,105 @@ int32_t hs_history_goto(struct HsHistory *h,
  * The oldest `n` steps go (at most all); how many went.
  */
 size_t hs_history_drop_oldest(struct HsHistory *h, size_t n);
+
+/**
+ * The rows of `w` values of `isz` bytes (1, 2, 4 or 8) that differ between `old` and `new` (both `n` bytes): their
+ * indices (uint32, little-endian) in `out_idx` and new - old (wrapping) in `out_vals`, both empty when none changed.
+ */
+int32_t hs_delta_diff(const uint8_t *old,
+                      const uint8_t *new_,
+                      size_t n,
+                      size_t isz,
+                      size_t w,
+                      struct HsBuf *out_idx,
+                      struct HsBuf *out_vals);
+
+/**
+ * A delta (`idx`: uint32 row indices, `vals`: a row of values each) applied in place to `arr`: forward adds,
+ * backward subtracts (wrapping), `xor` xors either way. Sizes that don't match, or an index past the end, are
+ * HS_ERR_ARG with `arr` untouched. `idx` and `vals` may share memory with `arr` (they are read from a copy).
+ */
+int32_t hs_delta_apply(uint8_t *arr,
+                       size_t arr_len,
+                       const uint8_t *idx,
+                       size_t idx_len,
+                       const uint8_t *vals,
+                       size_t vals_len,
+                       size_t isz,
+                       size_t w,
+                       bool xor,
+                       bool forward);
+
+/**
+ * A delta packed as a format 3 record's body: `*out_code` the index coding, `out_index` the index bytes, `out_vals`
+ * the predictor tags and byte planes. The indices must be sorted and unique, and at least one.
+ */
+int32_t hs_delta_pack(const uint8_t *idx,
+                      size_t idx_len,
+                      const uint8_t *vals,
+                      size_t vals_len,
+                      size_t isz,
+                      size_t w,
+                      bool predict,
+                      uint8_t *out_code,
+                      struct HsBuf *out_index,
+                      struct HsBuf *out_vals);
+
+/**
+ * The reverse of hs_delta_pack: `k` rows decoded into `idx_out` (k uint32) and `vals_out` (k rows), every length
+ * and index from the data checked. Damaged data is HS_ERR_DAMAGED.
+ */
+int32_t hs_delta_unpack(const uint8_t *index,
+                        size_t index_len,
+                        uint8_t code,
+                        size_t k,
+                        const uint8_t *vals,
+                        size_t vals_len,
+                        size_t isz,
+                        size_t w,
+                        bool add,
+                        uint8_t *idx_out,
+                        size_t idx_out_len,
+                        uint8_t *vals_out,
+                        size_t vals_out_len);
+
+/**
+ * `data` compressed by the codec `name` ("auto" or null: zstd; "zstd", "zlib", "lz4", "none"; anything else zlib),
+ * `strong` for the slow small setting, with the codec's header, as the step container stores bodies.
+ */
+int32_t hs_codec_compress(const uint8_t *data,
+                          size_t n,
+                          const char *name,
+                          bool strong,
+                          struct HsBuf *out);
+
+/**
+ * A blob of hs_codec_compress decompressed; `expected` is the length it must have (-1: not known). Damaged data, or
+ * a length other than `expected`, is HS_ERR_DAMAGED; no bytes at all HS_ERR_ARG.
+ */
+int32_t hs_codec_decompress(const uint8_t *blob,
+                            size_t n,
+                            int64_t expected,
+                            struct HsBuf *out);
+
+/**
+ * The encoding number a step blob says it uses (1, or 3 and up); HS_ERR_DAMAGED if it isn't a step.
+ */
+int32_t hs_step_encoding(const uint8_t *blob, size_t n, uint8_t *out);
+
+/**
+ * The packed steps `blobs[0..n]` crossed one after the other on the arrays, in place, as a goto crosses them step by
+ * step (forward: redo, else undo). Only plain format 3 DELTA steps whose records match the arrays are taken; it
+ * stops before the first other step, leaving that one untouched, and `*out_done` is how many it crossed. `threads`
+ * helper threads decode ahead (0: none, at most 3). Arrays that share bytes or have a bad item size are HS_ERR_ARG.
+ */
+int32_t hs_steps_apply(const struct HsSlice *blobs,
+                       size_t n,
+                       struct HsArray *arrays,
+                       size_t narr,
+                       bool forward,
+                       size_t threads,
+                       size_t *out_done);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -221,7 +221,7 @@ namespace Hindsight.Editor.Tests
                 var scalars = new Dictionary<string, Type>
                 {
                     ["void"] = typeof(void), ["bool"] = typeof(bool), ["uint8_t"] = typeof(byte), ["int32_t"] = typeof(int),
-                    ["uint32_t"] = typeof(uint), ["uint64_t"] = typeof(ulong), ["size_t"] = typeof(UIntPtr),
+                    ["uint32_t"] = typeof(uint), ["uint64_t"] = typeof(ulong), ["int64_t"] = typeof(long), ["size_t"] = typeof(UIntPtr),
                 };
                 ok = scalars.TryGetValue(c, out Type expected) && cs == expected;
             }
