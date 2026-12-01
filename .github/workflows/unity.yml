@@ -1,0 +1,122 @@
+# Runs the Unity package's tests (unity/, Unity Test Framework) in Unity's Linux editor through GameCI's
+# test runner, on every Unity version in tools/unity_versions.json. Nothing here deploys anything.
+#
+# Needs a Unity licence in the repository's Actions secrets, which only the owner can add (NEEDS-JACK.md):
+#   UNITY_LICENSE    Personal: the whole contents of Unity_lic.ulf from a machine where Unity Hub is signed in
+#                    (Windows %ProgramData%\Unity\Unity_lic.ulf, macOS /Library/Application Support/Unity/
+#                    Unity_lic.ulf). Pro or Plus: leave it out and set UNITY_SERIAL to the serial key instead.
+#   UNITY_EMAIL, UNITY_PASSWORD   the Unity account that owns the licence.
+# Without them the "Licence and versions" job says so in its summary and the test jobs are skipped, so a
+# push passes instead of failing on the missing licence.
+#
+# Tiers (the same as tools/unity_tests.py, which runs them locally):
+#   fast   edit-mode tests, leaving out [Category("Slow")]
+#   full   every edit-mode and play-mode test, then the corpus replay (a stub until the engine bridge, #189)
+#
+# Manual run (Actions tab, "Unity tests", Run workflow) inputs:
+#   versions   JSON list of exact Unity versions, e.g. ["6000.0.56f1"]; empty = tools/unity_versions.json
+#   tier       full or fast
+name: Unity tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: 'Unity versions (JSON list of exact versions; empty = tools/unity_versions.json)'
+        default: ''
+      tier:
+        description: 'full (edit and play mode, corpus replay) or fast (edit mode without category Slow)'
+        type: choice
+        options: [full, fast]
+        default: full
+  push:
+    paths:
+      - "unity/**"
+      - "tools/unity_tests.py"
+      - "tools/unity_versions.json"
+      - ".github/workflows/unity.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    name: Licence and versions
+    runs-on: ubuntu-latest
+    outputs:
+      licensed: ${{ steps.licence.outputs.licensed }}
+      versions: ${{ steps.versions.outputs.versions }}
+      tier: ${{ steps.versions.outputs.tier }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is there a Unity licence?
+        id: licence
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [ -n "$UNITY_LICENSE$UNITY_SERIAL" ] && [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; then
+            echo "licensed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "licensed=false" >> "$GITHUB_OUTPUT"
+            msg="No Unity licence in the repository secrets (UNITY_LICENSE or UNITY_SERIAL, with UNITY_EMAIL and UNITY_PASSWORD), so the Unity tests were skipped. Only the owner can add them; see NEEDS-JACK.md."
+            echo "::notice title=Unity tests skipped::$msg"
+            printf '### Unity tests skipped\n\n%s\n\nLocally: `python tools/unity_tests.py full`.\n' "$msg" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Versions and tier
+        id: versions
+        env:
+          INPUT_VERSIONS: ${{ github.event.inputs.versions }}
+          INPUT_TIER: ${{ github.event.inputs.tier }}
+        run: |
+          if [ -n "$INPUT_VERSIONS" ]; then v="$INPUT_VERSIONS"; else v="$(python3 tools/unity_tests.py versions --json)"; fi
+          python3 -c 'import json, sys; v = json.loads(sys.argv[1]); assert isinstance(v, list) and v, v' "$v"
+          echo "versions=$v" >> "$GITHUB_OUTPUT"
+          echo "tier=${INPUT_TIER:-full}" >> "$GITHUB_OUTPUT"
+          echo "Unity versions: $v, tier: ${INPUT_TIER:-full}"
+
+  tests:
+    name: Unity ${{ matrix.unity }} (${{ needs.setup.outputs.tier }})
+    needs: setup
+    if: needs.setup.outputs.licensed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        unity: ${{ fromJSON(needs.setup.outputs.versions) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the test project's Library
+        uses: actions/cache@v4
+        with:
+          path: unity/.TestProject/Library
+          key: unity-library-${{ matrix.unity }}-${{ hashFiles('unity/**', '!unity/.TestProject/Library/**') }}
+          restore-keys: unity-library-${{ matrix.unity }}-
+      - name: Edit-mode and play-mode tests
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: ${{ matrix.unity }}
+          projectPath: unity/.TestProject
+          testMode: ${{ needs.setup.outputs.tier == 'fast' && 'editmode' || 'all' }}
+          customParameters: ${{ needs.setup.outputs.tier == 'fast' && '-testCategory !Slow' || '' }}
+          artifactsPath: unity-results
+      - name: Per-test results
+        if: always()
+        run: python3 tools/unity_tests.py report --label "${{ matrix.unity }}" unity-results/*-results.xml
+      - name: Corpus replay
+        if: needs.setup.outputs.tier == 'full'
+        run: python3 tools/unity_tests.py corpus --label "${{ matrix.unity }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unity-${{ matrix.unity }}-results
+          path: unity-results
+          if-no-files-found: warn
