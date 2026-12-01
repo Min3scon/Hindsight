@@ -113,6 +113,107 @@ namespace Hindsight.Editor
             }
         }
 
+        /// <summary>Sets one value, in the recorded form <see cref="ForHistory"/> writes, on <paramref name="serialized"/>.
+        /// Scene references resolve through <paramref name="sceneObject"/> (a history ID to a GameObject). False when
+        /// the path is absent, the value doesn't fit its type or its target can't be found. True with
+        /// <paramref name="structural"/> set when the change moves other paths (an array size, a managed reference's type),
+        /// so the caller applies before writing them.</summary>
+        public static bool TryWrite(SerializedObject serialized, string path, string value, Func<string, GameObject> sceneObject, out bool structural)
+        {
+            structural = false;
+            if (path.EndsWith(".Array.size", StringComparison.Ordinal))
+            {
+                SerializedProperty array = serialized.FindProperty(path.Substring(0, path.Length - ".Array.size".Length));
+                if (array == null || !array.isArray || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int size) || size < 0) return false;
+                array.arraySize = size;
+                return structural = true;
+            }
+            SerializedProperty property = serialized.FindProperty(path);
+            if (property == null || value == null) return false;
+            switch (property.propertyType)
+            {
+                case SerializedPropertyType.String:
+                    property.stringValue = value;
+                    return true;
+                case SerializedPropertyType.Boolean:
+                    if (value != "0" && value != "1") return false;
+                    property.boolValue = value == "1";
+                    return true;
+                case SerializedPropertyType.Float:
+                    if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d)) return false;
+                    if (property.type == "double") property.doubleValue = d;
+                    else property.floatValue = (float)d;
+                    return true;
+                case SerializedPropertyType.Integer:
+                case SerializedPropertyType.Enum:
+                case SerializedPropertyType.ArraySize:
+                case SerializedPropertyType.LayerMask:
+                case SerializedPropertyType.Character:
+                    if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long l)) return false;
+                    property.longValue = l;
+                    return true;
+                case SerializedPropertyType.ObjectReference:
+                    if (!TryResolve(value, sceneObject, out UnityEngine.Object target)) return false;
+                    property.objectReferenceValue = target;
+                    return true;
+                case SerializedPropertyType.ManagedReference:
+                    if (!value.StartsWith("type:", StringComparison.Ordinal)) return false;
+                    if (string.Equals("type:" + property.managedReferenceFullTypename, value, StringComparison.Ordinal)) return true;
+                    if (!TryCreateManaged(value.Substring(5), out object instance)) return false;
+                    property.managedReferenceValue = instance;
+                    return structural = true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool TryResolve(string value, Func<string, GameObject> sceneObject, out UnityEngine.Object target)
+        {
+            target = null;
+            if (value == "null") return true;
+            if (value.StartsWith("asset:", StringComparison.Ordinal))
+            {
+                // asset:<guid>:<file ID>:<name>; the name may hold colons.
+                string[] parts = value.Split(new[] { ':' }, 4);
+                if (parts.Length < 3 || !long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long fileId)) return false;
+                string assetPath = AssetDatabase.GUIDToAssetPath(parts[1]);
+                if (string.IsNullOrEmpty(assetPath)) return false;
+                foreach (UnityEngine.Object candidate in AssetDatabase.LoadAllAssetsAtPath(assetPath))
+                    if (candidate != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(candidate, out string _, out long id) && id == fileId)
+                    {
+                        target = candidate;
+                        return true;
+                    }
+                return false;
+            }
+            if (value.StartsWith("scene:", StringComparison.Ordinal) && sceneObject != null)
+            {
+                // scene:<object ID> or scene:<object ID>/<component type>.
+                int slash = value.IndexOf('/', 6);
+                GameObject owner = sceneObject(slash < 0 ? value.Substring(6) : value.Substring(6, slash - 6));
+                if (owner == null) return false;
+                if (slash < 0) { target = owner; return true; }
+                string typeName = value.Substring(slash + 1);
+                foreach (Component component in owner.GetComponents<Component>())
+                    if (component != null && component.GetType().FullName == typeName) { target = component; return true; }
+            }
+            return false;
+        }
+
+        /// <summary>A new instance of a managed reference type, named as Unity names it ("Assembly Namespace.Type",
+        /// nested types with '/'); null for an empty name.</summary>
+        private static bool TryCreateManaged(string fullTypename, out object instance)
+        {
+            instance = null;
+            if (fullTypename.Length == 0) return true;
+            int space = fullTypename.IndexOf(' ');
+            if (space < 0) return false;
+            Type type = Type.GetType(fullTypename.Substring(space + 1).Replace('/', '+') + ", " + fullTypename.Substring(0, space), false);
+            if (type == null) return false;
+            try { instance = Activator.CreateInstance(type, true); return true; }
+            catch (MissingMethodException) { instance = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(type); return true; }
+        }
+
         private static string Reference(UnityEngine.Object target)
             => "ref:" + (ReferenceEquals(target, null) ? 0 : target.GetInstanceID()).ToString(CultureInfo.InvariantCulture);
 
