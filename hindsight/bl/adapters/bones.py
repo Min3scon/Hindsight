@@ -118,8 +118,9 @@ _POSE_SKIP = frozenset(_UI_PROPS | {"name", "rotation_mode", "matrix", "matrix_b
 
 
 def pose_values(ob) -> dict:
-    """An armature object's pose: each pose bone's transform and rotation mode, its constraint stack
-    and its custom properties. What an animation or driver sets is ANIMATED."""
+    """An armature object's pose: each pose bone's transform and rotation mode, its constraint stack, its
+    custom properties and, on Blender 5, its add-on settings (sys: #15, a rig type set in Rigify's Bone panel
+    is a step). What an animation or driver sets is ANIMATED."""
     pose = ob.pose
     if pose is None:
         return {}
@@ -132,6 +133,7 @@ def pose_values(ob) -> dict:
         flat[f] = buf
     anim = animated_slots(ob) if ob.animation_data is not None else {}
     out = {}
+    five = n and hasattr(bones[0], "bl_system_properties_get")
     for i, pb in enumerate(bones):
         name = pb.name
         row = {}
@@ -148,13 +150,16 @@ def pose_values(ob) -> dict:
         props = _group_json(pb)
         if props:
             row["props"] = props
+        if five:                # Blender 5 keeps add-ons' settings apart (D114): always there, so one taken off is seen
+            g = pb.bl_system_properties_get()
+            row["sys"] = _group_json(g.id_properties_ensure(), pb) if g is not None else {}
         out[name] = row
     return out
 
 
 def body_pose(ob, pose=None) -> dict:
     """The pose an object's body keeps (#15): pose_values (or pose, what the step just read: R095) with each
-    pose bone's other settings and, on Blender 5, its add-on settings (sys: kept with the add-on off)."""
+    pose bone's other settings (pose_values has its add-on settings on Blender 5: kept with the add-on off)."""
     bones = ob.pose.bones if ob.pose is not None else ()
     names = bones.keys() if bones else []          # (one call: not a name a bone)
     if not isinstance(pose, dict) or pose.keys() != set(names):
@@ -162,12 +167,7 @@ def body_pose(ob, pose=None) -> dict:
     if not pose:
         return pose
     values = _pose_settings(bones, animated_slots(ob) if ob.animation_data is not None else {}, names)
-    out = {name: {**pose[name], "values": v} for name, v in zip(names, values)}
-    if hasattr(bones[0], "bl_system_properties_get"):   # Blender 5 keeps add-ons' settings apart (D114, #15)
-        for pb, row in zip(bones, out.values()):
-            g = pb.bl_system_properties_get()
-            row["sys"] = _group_json(g.id_properties_ensure(), pb) if g is not None else {}
-    return out
+    return {name: {**pose[name], "values": v} for name, v in zip(names, values)}
 
 
 _BULK = frozenset(("FLOAT", "INT", "BOOLEAN"))      # foreach_get gives them as getattr does
