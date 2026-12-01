@@ -124,7 +124,7 @@ namespace Hindsight.Data
         }
 
         /// <summary>CRC-32 (zlib's), as format 5 and the journal check it.</summary>
-        internal static uint Crc32(byte[] data)
+        public static uint Crc32(byte[] data)
         {
             EnsureLoaded();
             return HindsightNative.hs_crc32(data, Len(data));

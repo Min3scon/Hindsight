@@ -33,6 +33,8 @@ namespace Hindsight.Editor
         // 4 MiB payload; objects past it keep their state only. Upgrade when a step can span records (#198).
         private const int StepValueBudget = 8192;
         private static int valuesLeft;
+        /// <summary>Scenes whose step left out created values (over the budget): they get a fresh checkpoint (#196).</summary>
+        private static readonly HashSet<string> resync = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>The object ID of a scene's lighting and render settings in a step.</summary>
         public const string SceneSettingsId = "scene-settings";
 
@@ -236,6 +238,9 @@ namespace Hindsight.Editor
                     SetKnown(CaptureSnapshot(gameObject, sceneId, null, true));
                 });
             }
+            // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene.
+            if ((StepWriter ?? defaultWriter) is ISceneCheckpointWriter checkpoints)
+                checkpoints.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory));
         }
 
         private static string ParentKey(ObjectSnapshot snapshot)
@@ -309,7 +314,11 @@ namespace Hindsight.Editor
                 CommitPending();
                 if (!IsCaptureScene(scene)) { ForgetScene(scene.handle); return; }
                 if (keepIfSameId && knownSceneIds.TryGetValue(scene.handle, out string known)
-                    && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal)) return;
+                    && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
+                {
+                    ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known);
+                    return;
+                }
                 ForgetScene(scene.handle);
                 SeedScene(scene);
             });
@@ -676,6 +685,14 @@ namespace Hindsight.Editor
                 try { writer?.Write(step); }
                 catch (Exception exception) { ReportCaptureError(exception); }
             }
+            if (resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints)
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    Scene scene = SceneManager.GetSceneAt(i);
+                    if (IsCaptureScene(scene) && resync.Contains(SceneIdOf(scene)))
+                        checkpoints.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory));
+                }
+            resync.Clear();
         }
 
         private static void AddCreated(GameObject gameObject, Dictionary<string, SceneStep> steps, HashSet<int> created)
@@ -695,15 +712,33 @@ namespace Hindsight.Editor
             ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, true);
             SetKnown(snapshot);
             created.Add(gameObject.GetInstanceID());
-            // Read now, so the next edit is compared with exactly what was created, and a delete has the values.
-            Store(gameObject.GetInstanceID(), HindsightPropertyValues.Read(gameObject));
-            foreach (Component component in gameObject.GetComponents<Component>())
-                if (component != null) Store(component.GetInstanceID(), HindsightPropertyValues.Read(component));
-            Add(steps, sceneId, new ObjectChange
+            var change = new ObjectChange
             {
                 ObjectId = objectId, Type = ObjectChangeType.Created, After = ToState(snapshot),
                 AssetGuids = snapshot.HasAssetManifest ? snapshot.AssetGuids : null
-            });
+            };
+            // Read now, so the next edit is compared with exactly what was created, a delete has the values, and a jump
+            // rebuilds the object with them (#196).
+            AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(gameObject.GetInstanceID(), HindsightPropertyValues.Read(gameObject)), sceneId);
+            Component[] components = gameObject.GetComponents<Component>();
+            for (int i = 0; i < components.Length; i++)
+                if (components[i] != null)
+                    AddValuesAfter(change, snapshot.ComponentKeys[i], Store(components[i].GetInstanceID(), HindsightPropertyValues.Read(components[i])), sceneId);
+            Add(steps, sceneId, change);
+        }
+
+        /// <summary>A created object's or added component's values as changes from nothing. Past the step's value budget
+        /// they are left out and the scene gets a fresh checkpoint instead.</summary>
+        private static void AddValuesAfter(ObjectChange change, string key, Dictionary<string, string> values, string sceneId)
+        {
+            if (values.Count > valuesLeft) { resync.Add(sceneId); return; }
+            valuesLeft -= values.Count;
+            foreach (KeyValuePair<string, string> pair in values)
+                change.Properties.Add(new PropertyChange
+                {
+                    Component = key, Path = pair.Key, Before = string.Empty,
+                    After = HindsightPropertyValues.ForHistory(pair.Value, GetObjectIdForHistory)
+                });
         }
 
         private static ObjectChange Compare(GameObject gameObject, string sceneId, ObjectSnapshot before)
@@ -731,7 +766,7 @@ namespace Hindsight.Editor
                 if (!earlier.Contains(id))
                 {
                     change.ComponentsAdded.Add(after.ComponentKeys[i]);
-                    Store(id, HindsightPropertyValues.Read(components[i]));
+                    AddValuesAfter(change, after.ComponentKeys[i], Store(id, HindsightPropertyValues.Read(components[i])), sceneId);
                 }
                 else if (deep || dirtyTargets.Contains(id)) Diff(id, components[i], after.ComponentKeys[i], change);
             }
