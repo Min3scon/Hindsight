@@ -163,7 +163,7 @@ def header(draw, rtype, rough):
     """A record's header: sane values only, or (rough) now and then a value of the wrong type or size."""
     h = {}
     NUM, UID, MEMBERS = (globals()["NUM"], globals()["UID"], globals()["MEMBERS"]) if rough else         (SMALL, SANE_UID, SANE_MEMBERS)
-    opt = lambda key, s, p=0.5: h.__setitem__(key, draw(s)) if draw(st.floats(0, 1)) < p else None  # noqa: E731
+    opt = lambda key, s, p=0.5: h.__setitem__(key, draw(s)) if draw(equiv.floats(st, 0, 1)) < p else None  # noqa: E731
     if rtype != "META_EVERYTHING" and rtype != "SAVE":
         opt("hist", UID, 0.95)
     opt("s", SESSION, 0.4)
@@ -182,7 +182,7 @@ def header(draw, rtype, rough):
         opt("mesh", st.one_of(st.dictionaries(st.sampled_from(OBS), st.sampled_from(["f1", "f2"]), max_size=2),
                               st.just("f1")), 0.3)
     elif rtype == "META":
-        if draw(st.floats(0, 1)) < 0.25:
+        if draw(equiv.floats(st, 0, 1)) < 0.25:
             h.pop("hist", None)
             opt("resync", st.sampled_from([True, False, 1]), 0.6)
             opt("saved", st.one_of(st.dictionaries(st.sampled_from(OBS), st.just({"mesh": "fs"}), max_size=2),
@@ -197,7 +197,7 @@ def header(draw, rtype, rough):
         opt("unnamed", st.sampled_from([True, False, 0]), 0.3)
         opt("uid", st.sampled_from(["matE", "obA", None, ["L"]]), 0.8)
         opt("on", st.sampled_from([True, False, 0, "y"]), 0.8)
-    if rough and draw(st.floats(0, 1)) < 0.03:
+    if rough and draw(equiv.floats(st, 0, 1)) < 0.03:
         return draw(st.sampled_from([None, {}, [1, 2], "x", 0]))
     return h
 

@@ -12,6 +12,11 @@
 # and the job summary lists them):
 #   test_bl_t1_migrate.py  needs .tmp/old/b1.zip, the beta 1 release zip, which is not in the repository.
 #   test_bl_metadata.py    (module job only) one test starts a Blender binary; the bpy module has none.
+# and three that come from flush-to-zero (the 5.3 job's second run, HINDSIGHT_FTZ=1), open for the owner:
+#   test_core_records.py, test_core_registry_engine.py  CPython's float repr reads a subnormal as 0 there, so a step's
+#                          records and extras keep 0.0 for 5e-324 (the round trip; the format 4 hash).
+#   test_core_framing_move.py  the engine's tan_x > 0.0 is true for a subnormal there (Rust is compiled for IEEE
+#                          subnormals), Python's is false: fit(tan_x=5e-324) is None in the reference, NaN in the engine.
 name: Blender tests
 
 on:
@@ -103,7 +108,9 @@ jobs:
           HINDSIGHT_FTZ: "1"
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --known-fail test_bl_t1_migrate.py --log ci-out/suite-ftz.log "$FILTER"
+            --known-fail test_bl_t1_migrate.py --known-fail test_core_records.py \
+            --known-fail test_core_registry_engine.py --known-fail test_core_framing_move.py \
+            --log ci-out/suite-ftz.log "$FILTER"
       - name: Collect per-file results
         if: always()
         run: |

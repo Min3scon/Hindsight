@@ -124,7 +124,7 @@ def test_hypothesis_values():
         from hypothesis import given, settings, strategies as hs, HealthCheck
     except ImportError:
         raise R.Skip("hypothesis not installed")
-    leaf = hs.none() | hs.booleans() | hs.integers() | hs.floats(allow_nan=True) | hs.text()
+    leaf = hs.none() | hs.booleans() | hs.integers() | equiv.floats(hs, allow_nan=True) | hs.text()
     vals = hs.recursive(leaf, lambda c: hs.lists(c) | hs.dictionaries(hs.text(), c) | hs.tuples(c, c), max_leaves=30)
 
     @settings(max_examples=400, deadline=None, suppress_health_check=list(HealthCheck))

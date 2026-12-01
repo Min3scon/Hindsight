@@ -232,11 +232,16 @@ def plain(o, _depth=0):
 
 
 
+def flushes():
+    """True where this thread reads subnormals as 0: Blender 5.3's Linux binary, the FTZ tier (run_tests.py --ftz)."""
+    return struct.unpack("<d", struct.pack("<q", 1))[0] == 0.0
+
+
 def floats(st, *bounds, **kw):
     """hypothesis's st.floats(*bounds, **kw), also where this thread flushes subnormals (Blender 5.3's Linux binary,
     the FTZ tier): hypothesis refuses to draw them there (FloatingPointError), so unbounded ones come from their bits,
     which the engine and the add-on still meet (a custom property, a file)."""
-    if struct.unpack("<d", struct.pack("<q", 1))[0] != 0.0:
+    if not flushes():
         return st.floats(*bounds, **kw)
     s = st.floats(*bounds, allow_subnormal=False, **kw)
     if bounds or {"min_value", "max_value", "width"} & kw.keys():
