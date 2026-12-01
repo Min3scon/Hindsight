@@ -562,6 +562,7 @@ namespace Hindsight.Editor
         private const string BranchKind = "branch";
         private const string CursorKind = "cursor";
         private const string AliasKind = "alias";
+        private const string SavedKind = "saved";
         private const string MainBranch = JournalStepWriter.BranchId;
         private readonly Dictionary<string, SceneHistory> scenes = new Dictionary<string, SceneHistory>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -596,6 +597,8 @@ namespace Hindsight.Editor
             public int CachedAt = -1;
             public Checkpoint DecodedFrom;       // the last checkpoint decoded, kept for jumps back inside its span
             public SceneState Decoded;
+            public string SavedBranch;           // where the scene's file is: the step it was last saved or opened at
+            public int SavedStep = -1;
         }
 
         [Serializable]
@@ -739,16 +742,43 @@ namespace Hindsight.Editor
         public void Baseline(string sceneId, SceneState state)
         {
             SceneHistory h = History(sceneId);
+            // Closed without saving, then opened again: the scene is at the step its file was saved at again, and the
+            // steps after it stay ahead of it (#225).
+            if (IsSavedState(sceneId, h, state)) { MoveCursor(sceneId, h.SavedBranch, h.SavedStep); return; }
+            // The adopted state replaces the one at the position: a jump's cached state there is out of date.
+            h.Cached = null;
+            h.CachedAt = -1;
             // Behind the branch's last step after a jump (#179): the scene is the state at the cursor.
             if (h.Position < h.Steps.Count) { WriteCheckpoint(sceneId, h, state.Clone(), h.Position); return; }
             h.Current = state.Clone();
             WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
         }
 
+        /// <summary>True when <paramref name="state"/> is the state at the step the scene was last saved or opened at, not
+        /// the one at its position.</summary>
+        private bool IsSavedState(string sceneId, SceneHistory h, SceneState state)
+        {
+            if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || h.Checkpoints.Count == 0
+                || !h.Branches.ContainsKey(h.SavedBranch)) return false;
+            try
+            {
+                return StateAt(sceneId, h.Position, out _).Differences(state, 1).Count > 0
+                    && StateAt(sceneId, h.SavedBranch, h.SavedStep, out _).Differences(state, 1).Count == 0;
+            }
+            catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; } // adopted at the position, as before
+        }
+
         public void Saved(string sceneId)
         {
+            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h)) return;
+            if (h.SavedBranch != h.Active.Id || h.SavedStep != h.Position)
+            {
+                h.SavedBranch = h.Active.Id;
+                h.SavedStep = h.Position;
+                WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep }, new byte[0]);
+            }
             // shortcut: behind the last step after a jump, a save writes no checkpoint (reopening adopts one at the cursor).
-            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) || h.Position < h.Steps.Count || CurrentOf(sceneId, h) == null) return;
+            if (h.Position < h.Steps.Count || CurrentOf(sceneId, h) == null) return;
             if (h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count) WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
         }
 
@@ -877,6 +907,7 @@ namespace Hindsight.Editor
                         Switch(h, b);
                         h.Cursor = -1;
                     }
+                    else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; }
                     else if (header.kind == CursorKind && h.Branches.TryGetValue(header.branch ?? MainBranch, out Branch at))
                     {
                         Switch(h, at);

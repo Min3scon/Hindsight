@@ -52,6 +52,8 @@ namespace Hindsight.Editor
         public void JumpTo(string sceneId, int step, string branch = null)
         {
             EngineStepWriter writer = Writer ?? throw new InvalidOperationException("Hindsight is not recording, so it has no history to restore.");
+            // Play Mode's scene is thrown away when it ends, and the position would stay moved (#225).
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight restores the scene in Edit Mode only.");
             Scene scene = LoadedScene(sceneId);
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             HindsightSceneCapture.CommitNow();

@@ -189,6 +189,7 @@ namespace Hindsight.Editor
                 EditorSceneManager.sceneClosing += OnSceneClosing;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
+                EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
                 polling = new EditorHistoryPolling(data);
                 captureError = null;
                 NotifyStatusChanged();
@@ -322,7 +323,11 @@ namespace Hindsight.Editor
             }
             // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene.
             if ((StepWriter ?? defaultWriter) is ISceneCheckpointWriter checkpoints)
+            {
                 checkpoints.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory));
+                // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
+                if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId);
+            }
         }
 
         private static string ParentKey(ObjectSnapshot snapshot)
@@ -429,6 +434,12 @@ namespace Hindsight.Editor
         // The closing scene's objects still exist: a step still pending is recorded with their values now, not after
         // Unity destroyed them, which recorded nothing or deletes of them (found in #179).
         private static void OnSceneClosing(Scene scene, bool removingScene) => CommitNow();
+        // Play Mode is about to start (with the domain reload off no Shutdown runs): a step still pending is committed with
+        // the edit-mode values now, not with Play Mode's once it settles (#225).
+        private static void OnPlayModeStateChanged(PlayModeStateChange change)
+        {
+            if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
+        }
         private static void OnSceneClosed(Scene scene)
         {
             if (!Active) return;
@@ -868,6 +879,11 @@ namespace Hindsight.Editor
             bool deep = deepObjects.Contains(gameObject.GetInstanceID());
             int goId = gameObject.GetInstanceID();
             if (deep || dirtyTargets.Contains(goId)) Diff(goId, gameObject, HindsightPropertyValues.GameObjectKey, change);
+            // A reparent keeping the world position moves the local values with no report of them (#225): the Transform
+            // is compared too, with the known state's values when it was never read.
+            bool moved = before.LocalPosition != after.LocalPosition || before.LocalRotation != after.LocalRotation || before.LocalScale != after.LocalScale;
+            if (moved && components.Length > 0 && components[0] is Transform transform && !lastValues.ContainsKey(transform.GetInstanceID()))
+                Store(transform.GetInstanceID(), TransformValues(transform, before));
             for (int i = 0; i < after.ComponentIds.Length; i++)
             {
                 int id = after.ComponentIds[i];
@@ -877,7 +893,7 @@ namespace Hindsight.Editor
                     change.ComponentsAdded.Add(after.ComponentKeys[i]);
                     AddValuesAfter(change, after.ComponentKeys[i], Store(id, HindsightPropertyValues.Read(components[i])), sceneId);
                 }
-                else if (deep || dirtyTargets.Contains(id)) Diff(id, components[i], after.ComponentKeys[i], change);
+                else if (deep || dirtyTargets.Contains(id) || (moved && i == 0)) Diff(id, components[i], after.ComponentKeys[i], change);
             }
 
             bool references = change.ComponentsAdded.Count > 0 || change.ComponentsRemoved.Count > 0;
@@ -1066,6 +1082,24 @@ namespace Hindsight.Editor
                 if (g.TryGetValue("m_Name", out string name)) snapshot.Name = name;
                 if (g.TryGetValue("m_IsActive", out string active)) snapshot.Active = active == "1";
             }
+        }
+
+        /// <summary>The Transform's values now, with the local position, rotation and scale of <paramref name="known"/>.</summary>
+        private static Dictionary<string, string> TransformValues(Transform transform, ObjectSnapshot known)
+        {
+            Dictionary<string, string> values = HindsightPropertyValues.Read(transform);
+            void Set(string path, float value)
+            {
+                if (values.ContainsKey(path)) values[path] = value.ToString("R", CultureInfo.InvariantCulture);
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                string axis = "xyz".Substring(i, 1);
+                Set("m_LocalPosition." + axis, known.LocalPosition[i]);
+                Set("m_LocalScale." + axis, known.LocalScale[i]);
+            }
+            for (int i = 0; i < 4; i++) Set("m_LocalRotation." + "xyzw".Substring(i, 1), known.LocalRotation[i]);
+            return values;
         }
 
         private static float F(Dictionary<string, string> values, string path)
@@ -1359,6 +1393,7 @@ namespace Hindsight.Editor
             EditorSceneManager.sceneClosing -= OnSceneClosing;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
+            EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.update -= CommitWhenSettled;
             updateSubscribed = false;
             pending = false;
