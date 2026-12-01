@@ -182,7 +182,7 @@ namespace Hindsight.Editor
     /// metadata JSON the header and the baseline payload the payload, flushed at once. A format 5 step part holds
     /// the same steps, the metadata as one JSON array of metas. Records then go on to <c>next</c>: the timeline
     /// still reads the baseline history until #198 moves it into the engine.</summary>
-    public sealed class EngineStepWriter : ISceneStepWriter, IDisposable
+    public sealed partial class EngineStepWriter : ISceneStepWriter, IDisposable
     {
         private readonly EngineJournal journal;
         private readonly Action<HistoryRecord> next;
@@ -191,13 +191,16 @@ namespace Hindsight.Editor
         {
             journal = new EngineJournal(journalPath);
             this.next = next;
+            Index(journal.Read());
         }
 
         public void Write(SceneStep step)
         {
             HistoryRecord record = JournalStepWriter.ToRecord(step);
-            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(Meta.Of(record))), record.CopyPayload());
+            byte[] payload = record.CopyPayload();
+            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(Meta.Of(record))), payload);
             journal.Flush(false);
+            Track(record.SceneId, payload);
             next?.Invoke(record);
         }
 
