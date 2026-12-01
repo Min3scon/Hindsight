@@ -211,7 +211,107 @@ def test_pose_of_an_animated_armature_that_comes_back():
     _comes_back(animated=True)
 
 
+def _targets(c):
+    return [(t.target.name if t.target else None, t.subtarget, round(t.weight, 4)) for t in c.targets]
+
+
+def test_armature_constraint_targets():
+    """#15 (Rigify's parent switches, found by tests/addon_harness.py): the Armature constraint keeps its bones
+    in a list (targets), which wasn't recorded: adding one or changing its weight was no step."""
+    L.fresh_scene()
+    rig = make_rig()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    ob = bpy.data.objects["A"]
+    ob.constraints.new("ARMATURE")
+    L.track_all()
+    L.tick_like("baseline")
+    c = ob.constraints[0]
+    states = [_targets(c)]
+
+    def add():
+        t = c.targets.new()
+        t.target, t.subtarget, t.weight = rig, "Root", 0.5
+    for label, fn in (("add a target", add), ("weight", lambda: setattr(c.targets[0], "weight", 0.75)),
+                      ("bone", lambda: setattr(c.targets[0], "subtarget", "Tip"))):
+        fn()
+        L.tick_like(label)
+        states.append(_targets(c))
+    h = runtime.history_of(ob)
+    assert h is not None and len(h.entries) == len(states) - 1, (h and len(h.entries), states)
+    for pos in list(range(len(h.entries), -1, -1)) + list(range(len(h.entries) + 1)):
+        runtime._goto_history(h, pos, True)
+        assert _targets(ob.constraints[0]) == states[pos], (pos, _targets(ob.constraints[0]), states[pos])
+
+
+def test_rig_settings_of_an_armature_that_comes_back():
+    """#15 (Rigify, found by tests/addon_harness.py): an armature that comes back from its body lost a pose
+    bone's custom shape transform (another pose bone), the Armature constraint's targets (with a driver on a
+    weight, which then failed) and, on Blender 5, a pose bone's own hide (Rigify hides its helper bones)."""
+    L.fresh_scene()
+    L.track_all()
+    L.tick_like("baseline")
+    start = L.max_seq()
+    ob = make_rig()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    root, tip = ob.pose.bones["Root"], ob.pose.bones["Tip"]
+    root.custom_shape_transform = tip
+    c = tip.constraints.new("ARMATURE")
+    for w in (0.5, 1.0):
+        t = c.targets.new()
+        t.target, t.subtarget, t.weight = ob, "Root", w
+    c.targets[1].driver_add("weight").driver.expression = "0.25"
+    if "hide" in tip.bl_rna.properties:         # Blender 5: a pose bone's own (4.2 has only the bone's, a UI state)
+        tip.hide = True
+
+    def state(ob):
+        tip = ob.pose.bones["Tip"]
+        return (getattr(ob.pose.bones["Root"].custom_shape_transform, "name", None),
+                [x[:2] + (x[2] if i == 0 else None,) for i, x in enumerate(_targets(tip.constraints[0]))]
+                if len(tip.constraints) else None,
+                sorted(d.data_path for d in ob.animation_data.drivers) if ob.animation_data else [],
+                getattr(tip, "hide", None))
+    L.tick_like("add a rig")
+    want = state(ob)
+    assert want[0] == "Tip" and len(want[1]) == 2 and want[2], want
+    C.scene.hindsight.use_global = True
+    try:
+        L.goto_after(start)
+        assert "Rig" not in C.scene.objects
+        L.goto_after(L.max_seq())
+        ob = C.scene.objects["Rig"]
+        C.view_layer.update()
+        assert state(ob) == want, (state(ob), want)
+    finally:
+        C.scene.hindsight.use_global = False
+
+
+def test_body_reads_the_pose_once_a_step():
+    """R095: a step that changes an armature reads its body twice (the scene's kept bodies, then the object's
+    own changes); its pose (on a generated Rigify rig most of the body) is read for the first only, from the
+    pose the step's capture keeps when there is one."""
+    L.fresh_scene()
+    ob = make_rig()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    L.track_all()
+    L.tick_like("baseline")
+    from hindsight.bl.adapters import bones
+    real_pose, real_settings, calls = bones.pose_values, bones._pose_settings, []
+    bones.pose_values = lambda o: calls.append("pose") or real_pose(o)
+    bones._pose_settings = lambda *a: calls.append("settings") or real_settings(*a)
+    try:
+        ob.pose.bones["Root"].location = (0.5, 0, 0)
+        L.tick_like("move")
+    finally:
+        bones.pose_values, bones._pose_settings = real_pose, real_settings
+    h = runtime.history_of(ob)
+    assert h is not None and len(h.entries) == 1, h and len(h.entries)
+    assert calls.count("settings") == 1 and calls.count("pose") <= 1, calls
+
+
 if __name__ == "__main__":
+    H.run(test_body_reads_the_pose_once_a_step)
+    H.run(test_armature_constraint_targets)
+    H.run(test_rig_settings_of_an_armature_that_comes_back)
     H.run(test_pose_comes_back)
     H.run(test_animated_bone_left_out)
     H.run(test_bones_come_back)

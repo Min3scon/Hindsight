@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import bpy
 from .. import idmap, log
-from .core import set_struct_values
+from .core import set_struct_values, struct_values
 
 
 _UC_DIRECT = 4      # objects read with Object.users_collection in a frame before the table is built
@@ -48,6 +48,14 @@ def _coll_from_ref(ref: str):
     return idmap.find(ref)
 
 
+def constraint_row(c, anim=None) -> dict:
+    """A constraint as recorded: type, name, values, and the Armature constraint's targets (a list, #15)."""
+    row = {"type": c.type, "name": c.name, "values": struct_values(c, anim=anim)}
+    if c.type == "ARMATURE":
+        row["targets"] = [struct_values(t, anim=anim) for t in c.targets]
+    return row
+
+
 def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
     """Put a constraint stack back on ob (or on holder, a pose bone of ob, whose path is base)."""
     st = holder if holder is not None else ob
@@ -73,3 +81,12 @@ def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
             pairs.append((c, w))
     for c, w in pairs:
         set_struct_values(c, w.get("values") or {}, ob, f'{base}constraints["{c.name}"].')
+        targets = w.get("targets")
+        if targets is None or c.type != "ARMATURE":
+            continue                    # (recorded before #15: left as it is)
+        while len(c.targets) > len(targets):
+            c.targets.remove(c.targets[-1])
+        while len(c.targets) < len(targets):
+            c.targets.new()
+        for i, (t, tw) in enumerate(zip(c.targets, targets)):
+            set_struct_values(t, tw, ob, f'{base}constraints["{c.name}"].targets[{i}].')

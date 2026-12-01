@@ -144,8 +144,12 @@ def _addon_state(owned, registered):
                 (b.name, b.parent.name if b.parent else None, tuple(round(x, 4) for x in b.head_local),
                  tuple(round(x, 4) for x in b.tail_local)) for b in ob.data.bones)
             # the evaluated matrix (constraints, drivers) to 6 places, as Hindsight compares bones
+            # with what depth 0 leaves out: the custom shape transform (a pose bone) and the constraint stack
             out[f"pose[{ob.name}]"] = {pb.name: {"rna": O.rna_dump(pb, depth=0, skip=POSE_SKIP), "custom": O.id_props(pb),
-                                                 "matrix": tuple(round(x, 6) + 0.0 for r in pb.matrix for x in r)}
+                                                 "matrix": tuple(round(x, 6) + 0.0 for r in pb.matrix for x in r),
+                                                 "shape transform": getattr(pb.custom_shape_transform, "name", None),
+                                                 "constraints": tuple((c.type, c.name, tuple(sorted(O.rna_dump(c, depth=1).items())))
+                                                                      for c in pb.constraints)}
                                      for pb in ob.pose.bones}
     return out
 
