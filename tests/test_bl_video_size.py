@@ -1,9 +1,10 @@
 """#174: Create time lapse sets a compact video output, so the movie is small enough not to worry about.
 
 The owner's budgets for a ~3 minute time lapse: at most 10 MB at 720p, 50 MB at 1080p and 100 MB at 4K
-(bench/bench_video_size.py measures the real 3 minutes; OPTIMISATION_LOG R097 on). Here: the settings
-Create time lapse leaves on the scene, and a 5 second time lapse rendered with them at 720p, which must
-stay within the 720p budget's bytes per second and look close to a lossless render of the same frames.
+(bench/bench_video_size.py measures the real 3 minutes: 9.7 and 1.4 MB at 1080p, 30.7 and 4.2 MB at 4K, Blender default and
+ours, R109). Here: the settings
+Create time lapse leaves on the scene, and short time lapses rendered with them at 720p, 1080p and 4K, which must
+stay within each budget's bytes per second and look close to a lossless render of the same frames.
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import json
@@ -19,6 +20,8 @@ from hindsight.bl import runtime
 
 C = bpy.context
 BUDGET_720P = 10e6 / 180         # bytes per second: 10 MB for 3 minutes
+BUDGET_1080P = 50e6 / 180
+BUDGET_4K = 100e6 / 180
 SSIM_FLOOR = 0.99                # luma SSIM against the lossless render (0.9955 measured with CRF 26)
 # Blender's own FFmpeg Video output (4.2 to 5.3): the "before" of R097
 BLENDER_DEFAULT = {"format": "MKV", "codec": "H264", "constant_rate_factor": "MEDIUM", "ffmpeg_preset": "GOOD",
@@ -89,31 +92,37 @@ def _ssim(dist, ref):
     return float(line.split("Y:")[1].split()[0])
 
 
-def test_a_720p_time_lapse_stays_within_the_budget_and_looks_right():
-    sc = time_lapse(150)
+def _render_clip(steps, width, height, with_before):
+    """Render a time lapse with Create time lapse's output at width x height (Workbench), plus a lossless render of the
+    same frames; return (sc, small, ref, before) with `before` None unless asked for."""
+    sc = time_lapse(steps)
     sc.render.engine = "BLENDER_WORKBENCH"     # Cycles on the CPU took over 20 minutes here; 5.3's module
     sc.display.shading.show_shadows = sc.display.shading.show_cavity = True    # crashes at exit after it (139)
-    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1280, 720, 100
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = width, height, 100
     sc.render.use_file_extension = False
-    small = os.path.join(TMP, "small.mp4")
+    small = os.path.join(TMP, f"small{height}.mp4")
     sc.render.filepath = small
     bpy.ops.render.render(animation=True)
     ff = sc.render.ffmpeg
-    for k, v in BLENDER_DEFAULT.items():         # what the output was before #174
-        setattr(ff, k, v)
-    before = os.path.join(TMP, "before.mkv")
-    sc.render.filepath = before
-    bpy.ops.render.render(animation=True)
+    before = None
+    if with_before:
+        for k, v in BLENDER_DEFAULT.items():     # what the output was before #174
+            setattr(ff, k, v)
+        before = os.path.join(TMP, f"before{height}.mkv")
+        sc.render.filepath = before
+        bpy.ops.render.render(animation=True)
     ff.format, ff.codec, ff.constant_rate_factor, ff.ffmpeg_preset = "MKV", "H264", "LOSSLESS", "REALTIME"
-    ref = os.path.join(TMP, "ref.mkv")
+    ref = os.path.join(TMP, f"ref{height}.mkv")
     sc.render.filepath = ref
     bpy.ops.render.render(animation=True)
+    return sc, small, ref, before
+
+
+def _check_clip(sc, small, ref, budget):
     seconds = (sc.frame_end - sc.frame_start + 1) / 30
     size = os.path.getsize(small)
-    was = os.path.getsize(before)
-    print(json.dumps({"bytes": size, "before": was, "budget": round(BUDGET_720P * seconds), "seconds": round(seconds, 2)}))
-    assert size <= BUDGET_720P * seconds, (size, BUDGET_720P * seconds)
-    assert size <= was * SHARE_OF_BEFORE, (size, was, SHARE_OF_BEFORE)
+    print(json.dumps({"bytes": size, "budget": round(budget * seconds), "seconds": round(seconds, 2)}))
+    assert size <= budget * seconds, (size, budget * seconds)
     if shutil.which("ffmpeg") is None:
         print("SKIP the quality floor: no ffmpeg on PATH")
         return
@@ -122,8 +131,22 @@ def test_a_720p_time_lapse_stays_within_the_budget_and_looks_right():
     assert s >= SSIM_FLOOR, (s, SSIM_FLOOR)
 
 
+def test_a_720p_time_lapse_stays_within_the_budget_and_looks_right():
+    sc, small, ref, before = _render_clip(150, 1280, 720, True)
+    was = os.path.getsize(before)
+    print(json.dumps({"before": was}))
+    assert os.path.getsize(small) <= was * SHARE_OF_BEFORE, (os.path.getsize(small), was, SHARE_OF_BEFORE)
+    _check_clip(sc, small, ref, BUDGET_720P)
+
+
+def test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right():
+    for steps, w, h, budget in ((60, 1920, 1080, BUDGET_1080P), (30, 3840, 2160, BUDGET_4K)):
+        _check_clip(*_render_clip(steps, w, h, False)[:3], budget)
+
+
 if __name__ == "__main__":
     H.run(test_create_time_lapse_sets_the_compact_video)
     H.run(test_a_720p_time_lapse_stays_within_the_budget_and_looks_right)
+    H.run(test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right)
     shutil.rmtree(TMP, ignore_errors=True)
     H.finish()

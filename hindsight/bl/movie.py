@@ -235,7 +235,7 @@ def movie_length(scene) -> dict | None:
     return {"steps": n, "frames": frames, "seconds": frames / fps}
 
 
-# #174: the output Create time lapse sets (R097 to R10x in OPTIMISATION_LOG). A time lapse is a still camera on
+# #174: the output Create time lapse sets (R097 to R109 in OPTIMISATION_LOG). A time lapse is a still camera on
 # a slowly changing model, so nearly every frame predicts from the one before: the longest key frame interval
 # Blender allows does most of it. H.264 beat H.265 at the same VMAF on these near-still frames and plays in
 # every player (AV1 is smaller still but not everywhere: an owner point on #174). 8-bit 4:2:0 MP4, no audio.

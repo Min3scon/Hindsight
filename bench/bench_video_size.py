@@ -87,8 +87,9 @@ def master(out, steps, size, scene="plates"):
     from hindsight.bl import runtime
     C = bpy.context
     H.fresh()
+    dab = stroke
     if scene == "sphere":      # a 100k-vertex sphere dabbed all over (dabs at its poles grow spikes, so the camera frames it wide)
-        from tests.test_bl_video_size import bump as stroke
+        from tests.test_bl_video_size import bump as dab
         objs = [H.make_mesh(100_000, "Model")] * 2
     else:
         objs = [B.grid_mesh(40_000, f"M{k}", 1.2 * k) for k in range(2)]
@@ -98,7 +99,7 @@ def master(out, steps, size, scene="plates"):
         ob = objs[(k // 10) % 2]           # ten strokes on one object, then the other
         H.enter(ob, "SCULPT")
         for _ in range(min(10, steps - k)):
-            stroke(ob, rng)
+            dab(ob, rng)
             assert H.commit(ob) is not None
             k += 1
     H.enter(objs[0], "OBJECT")
