@@ -5,9 +5,12 @@ undo during a slider drag, mode and object switches during a stroke, deleting a 
 saving during a stroke, missing / damaged / newer-format history files, memory-limit eviction,
 and the 2M-vertex warning.
 """
+import importlib
+import importlib.util
 import json
 import os
 import shutil
+import sys
 
 import bpy
 
@@ -51,17 +54,38 @@ def _activate(d, name, frame=True):
     return ob
 
 
+def _format4_bytes(repo, reg):
+    """`reg` as V1 wrote it (format 4), by the tests' reference writer: V2 writes only format 5 (24.6). The writer
+    imports `hindsight.core.persist`, which here is the installed add-on's, for as long as it loads."""
+    names = {"hindsight": C.PKG, "hindsight.core": C.PKG + ".core", "hindsight.core.persist": C.PKG + ".core.persist"}
+    before = {k: sys.modules.get(k) for k in names}
+    sys.modules.update({k: importlib.import_module(v) for k, v in names.items()})
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "hs_format4_writer", os.path.join(repo, "tests", "reference", "format4_writer.py"))
+        f4 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(f4)
+    finally:
+        for k, m in before.items():
+            if m is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = m
+    return f4.registry_to_bytes(reg)
+
+
 def _as_v1_folder(d, blend):
-    """#48: no save writes a history folder. The history this save put in the .blend is moved into one, as
-    V1 saved it (Save history next to the .blend, its default), and the .blend saved again with
-    Hindsight's save handlers off (they would put the history back in)."""
+    """#48: no save writes a history folder. The history of the last save is moved into one, as V1 saved it
+    (Save history next to the .blend, its default: the folder, nothing in the .blend), and the .blend saved again
+    with Hindsight's save handlers off (they would put the history back in). D226: a format 5 save leaves no
+    history on the Text (on_save_post takes its parts back), so the folder is written from the session's."""
     ps = C.mod("persistence")
     t = bpy.data.texts[ps.TEXT_NAME]
     folder = blend[:-len(".blend")] + "_hindsight"
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "history.hsr"), "wb") as fh:
-        fh.write(bytes(t[ps.DATA_BIN_PROP]))
-    del t[ps.DATA_BIN_PROP]
+        fh.write(_format4_bytes(d.spec["repo"], C.mod("runtime").reg()))
+    t.pop(ps.DATA_PROP, None)           # format 5's stub
     t[ps.SIDECAR_PROP] = True
     off = [(bpy.app.handlers.save_pre, ps.on_save_pre), (bpy.app.handlers.save_post, ps.on_save_post)]
     for hl, fn in off:

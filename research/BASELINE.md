@@ -74,6 +74,9 @@ alone (one process at a time), so they are load, not regressions:
   doesn't paint in the Image Editor there, so "an image of no object isn't recorded" can't be shown (the
   history stays at 2 steps, as it should). Passes on 5.2.3.
 
+Since (v2/fix-d225-227): D226 and D227 were the tests' and are fixed; D225 is Blender's (B4, reproduced without
+Hindsight), and Round A now checks at the next start that what Blender couldn't delete is gone.
+
 ## Benchmarks
 
 All on bpy 5.3.0, engine 0.25.0, with the PC shared (CPU 88 to 93% busy in the memory runs), so read them with the
