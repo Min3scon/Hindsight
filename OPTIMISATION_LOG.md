@@ -313,6 +313,56 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | the five functions alone (in one process, `tests/reference/value_walks.py` against the engine's facades alternating, best of 15 rounds; a script outside the repo) | `same` on a float 0.466, a 4x4 matrix 13.57, a dict of 20 values 53.2; `_without_animated` with ANIMATED 2.44, a location 3.27; `_mark_animated` (4 paths) 3.51; `split_keys` (2,000 keys) 311; `_since_save` (3,000 records) 366 us | 0.231, 0.543, 3.08; 1.02, 0.877; 1.80; 311; 362 us | best 0.50, 0.04, 0.06; 0.42, 0.27; 0.51; 1.00; 0.99 (medians 0.53, 0.04, 0.06, 0.41, 0.27, 0.52, 0.93, 1.00) | |
 | | a global jump in `test_bl_t1_perf.py`'s medium scene (60 objects, 20 recorded, 14 steps; 15 jumps per process, 4 alternating processes per side, bpy 5.0; a script outside the repo), after that test failed twice on 5.0 while the suites ran (the second time on the medium scene's one-shot jump, 11.8 ms against its 10 ms budget; A's run then passed at 6.7 ms, and a third of B's passed). A jump calls `split_keys` 3 times and `same` about 200 times | median of the medians 4.65 ms (4.60 to 5.44), best 4.14 ms | 4.42 ms (4.26 to 5.07), best 3.93 ms | 0.95, 0.95; B faster in each of the 4 pairs | |
 
+## #175 phase 1: where a history file's bytes go, and what each idea would save (prototypes, not rounds)
+
+Measured 2026-12-01 on `v2/175-history-size` (engine 0.25.0 as committed, the win_amd64 wheel on PYTHONPATH, the
+5.3 bpy venv's Python 3.13, a shared Windows PC with about 9 other agents running). No product code changed, so
+none of this is a round: the rounds come when an idea is built in the engine (phase 2, R097 on).
+
+`bench/bench_size.py` makes each history with the core alone (the newest 64 steps raw, the rest packed and
+recompressed strong, as the packer leaves them), saves it with `registry_to_format5` and counts every byte of the
+parts once. Compressed bytes per part (the body's compressed bytes are shared out by what each section compresses to
+alone at zstd 19):
+
+| Scenario | Steps | Total | Per step | Index (x2) | Tables | Metas | Heads | Deltas | Snapshots | Records |
+|---|---|---|---|---|---|---|---|---|---|---|
+| corpus `beta1_format1.hsr` | 13 | 35,092 | 2,699 | 1,046 | 204 | 1,300 | 0 | 32,542 | 0 | 0 |
+| corpus `beta2wip_format2.hsr` | 13 | 36,317 | 2,794 | 1,046 | 204 | 1,300 | 0 | 33,767 | 0 | 0 |
+| corpus `beta2wip_format3.hsr` | 13 | 32,977 | 2,537 | 1,044 | 204 | 1,300 | 823 | 11,244 | 18,362 | 0 |
+| corpus `beta2/both` | 8 | 61,376 | 7,672 | 3,292 | 144 | 988 | 589 | 3,099 | 53,113 | 151 |
+| corpus `older_builds/beta3_both` | 3 | 3,540 | 1,180 | 1,566 | 84 | 378 | 216 | 1,296 | 0 | 0 |
+| `tests/corpus.py` big_format5 | 6,000 | 8,161,718 | 1,360 | 1,412 | 72,072 | 1,455,381 | 1,213,493 | 5,388,630 | 30,456 | 274 |
+| sculpt, real strokes, 100k | 99 | 2,163,309 | 21,852 | 808 | 1,212 | 11,678 | 7,128 | 2,142,483 | 0 | 0 |
+| sculpt, real strokes, 100k remeshed | 100 | 3,821,081 | 38,211 | 814 | 1,224 | 11,797 | 7,200 | 3,800,046 | 0 | 0 |
+| sculpt, real strokes, 500k | 99 | 8,511,054 | 85,970 | 1,014 | 1,260 | 11,688 | 7,128 | 8,489,964 | 0 | 0 |
+| time-lapse: 10,000 strokes, 50k mesh | 10,000 | 13,223,705 | 1,322 | 1,056 | 120,072 | 1,198,909 | 720,000 | 11,183,668 | 0 | 0 |
+| modelling: 300 Edit Mode steps, a third topology | 300 | 12,629,571 | 42,099 | 1,128 | 3,696 | 34,612 | 21,500 | 53,158 | 12,515,477 | 0 |
+| many objects: Record everything, 300 objects | 1,866 | 755,369 | 405 | 129,138 | 29,592 | 218,715 | 138,084 | 0 | 0 | 239,840 |
+| hair: 120 combs of 2,000 curves | 120 | 50,731,542 | 422,763 | 2,062 | 1,752 | 14,717 | 9,720 | 0 | 0 | 50,703,291 |
+| multires: 24 visits, level 3 | 24 | 81,134,009 | 3,380,584 | 2,924 | 816 | 3,197 | 2,256 | 0 | 81,124,816 | 0 |
+
+So: sculpt strokes are 99% delta bodies (already the format 3 work's ground); many small steps lose 25 to 70% to
+the metas, the heads and the index (stored as JSON and binary, never compressed); topology steps are their two
+snapshots; hair is its records (the whole shape before and after as JSON, 472 MB raw for 120 steps); multires is
+two zstd-compressed .blend copies per step.
+
+What each idea saves, prototyped in Python against today's parts (`bench/lab/size_ideas.py`, `size_ideas2.py`;
+results in `bench/results/size_ideas.json`). A gain is bytes off the scenario's whole total:
+
+| Idea | Saves | Costs | Verdict |
+|---|---|---|---|
+| A save writes the newest 64 raw steps at normal effort instead of quick (same encoding, no format change) | sculpt 100k 362,440 (16.8%), time-lapse 104,560 (0.8%); modelling and many objects 0 | none: 0.125 s against 0.140 s for the 64 strokes of the 100k scenario, 7 ms against 9 ms for the time-lapse's (normal writes less to compress) | build (phase 2). Strong instead: 420,638 (19.4%) for 1.42 s, ten times quick |
+| Metas and the index part's JSON through zstd level 3 (a part flag; JSON stays the same) | many objects 288,304 (38.2%), time-lapse 1,171,850 (8.9%), modelling 32,784 (0.3%), sculpt 100k 11,441 (0.5%) | about 1 ms per 4 MiB step part (level 19: 0.29 s per part for 27% less than level 3 on the time-lapse's metas) | build (phase 2) |
+| Snapshot arrays delta coded (integers as differences from the previous item, the after snapshot's floats xor the before's, byte planes; a new step encoding) | modelling 7,066,174 (56%; 6,598,773 with zstd 19 on both sides), `beta2/both` 4,126 (6.7%), big_format5 3,964; `beta2wip_format3` 2,942 bigger (small arrays: needs a per-array choice); multires 0 (its blobs are compressed already) | encode 0.05 s per MB of snapshot | build (phase 2), keeping the smaller of plain and delta per array |
+| zstd 19 for bodies up to 1 MB too (today 15, R072); 22 with long distance matching | 19: sculpt 100k 131,006 (6.1%, quick steps included), remeshed 191,586 (5.0%), time-lapse 57,226 (0.4%), modelling 4,693,373 (37%; only 333,712 more once snapshots are delta coded); 22 + LDM: time-lapse 103,677, otherwise no better than 19 | 0.25 to 0.5 s per MB of body at 19 (the packer's, while idle), 0.5 to 1.0 s at 22 | later round on the packer (R072 chose 15 for its time) |
+| Trained zstd dictionaries (16 KB, zstd 19) | step heads (today stored as they are), with a history's own dictionary (its size counted): time-lapse 328,685 (2.5%), many objects 54,772 (7.3%), big_format5 910,118 (11%); shipped (trained on the other scenarios): time-lapse 131,863, many objects 11,570. Whole steps under 4 KB, own dictionary against each through zstd 19 alone: many objects 93,702 (12%), time-lapse 345,092 (2.6%); shipped 0.3 to 3% | the dictionary stored per history, and a new encoding | later, after the three above (the format 3 work found nothing in dictionaries for stroke bodies; heads and small steps are where they help) |
+| Varint (LEB128) delta indices instead of u32 byte planes | sculpt 100k 5,842 (0.27%), remeshed 3,010 (0.08%), time-lapse 61,826 (0.47%) | a new encoding | no |
+| Columnar metas (seq and time columns, a string table) + zstd 19 | a little more than plain zstd 19 of the JSON: many objects 10,450 more (1.4%), time-lapse 17,320 (0.1%), big_format5 13,776 (0.2%) | its own reader and writer | no: zstd 3 of the JSON gets 98% of what it saves |
+| Leave out metas a step's header already says (all steps today) | the metas, about 2% more than zstd 3 of them | open reads every step's header; a step in an encoding this build doesn't know has no meta | no: zstd 3 keeps 98% of it |
+| Data records' long float lists as binary columns (float32 where exact, new xor old, byte planes) | hair 5,071,544 (10%), many objects 0 | 23 s to encode the 120 steps in Python | not now: the 39 MB left is the whole old shape every step holds; the gain is in the hair adapter recording only the points a comb moved, as mesh deltas do (adapter work, noted on #175) |
+| One copy of a snapshot array an earlier step already holds (content hash) | modelling: 40% of the raw snapshot bytes; multires 48% of a generated chain (in Blender a visit's before is read again and its .blend bytes differ by addresses, so likely none) | steps stop being self-contained: a step part-level reference, kept through drop, truncate and the packer | later, if the delta coding above leaves enough |
+
+
 ## Count
 
 93 rounds are logged (R001 to R088, R090 to R094; R089 is draft PR #159's).
