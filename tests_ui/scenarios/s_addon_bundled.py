@@ -4,7 +4,8 @@
 With "Everything in this file" on, each tool is one step on the global timeline, and dragging the global slider
 to each step gives back that step's state:
 - Rigify: Add > Armature > Human (Meta-Rig), the rig's name, a bone's Rig Type (Blender 5 keeps it apart);
-- Pose Library: Create Pose Asset (headless it fails on 5.0.1 and 5.1.2: no asset library there);
+- Pose Library: Create Pose Asset, the pose asset with its mark (D224; headless it fails on 5.0.1 and 5.1.2: no asset
+  library there);
 - Node Wrangler: Add Reroutes in the Shader Editor, and a setting it keeps on the scene;
 - FBX, glTF: the sphere exported and imported again; BVH: the metarig's animation exported and imported.
 Then Rigify and Node Wrangler are switched off: the Warnings panel names both, and the note goes once they are on.
@@ -43,13 +44,18 @@ def _state():
             pose is not None and pose.asset_data is not None, getattr(sc, "NWBusyDrawing", None))
 
 
-def _but_asset(s):
-    """A state without the pose asset (checked on its own: D224, an asset mark isn't recorded)."""
-    return s[:3] + s[4:]
-
-
 def _len(d):
     return C.info(d)["len"]
+
+
+def _newest_steps(k=2):
+    """The file's newest k steps (of any history), as step_detail gives them: what a step the walk made holds."""
+    try:
+        reg = C.mod("runtime").reg()
+        es = sorted(((e.seq, e) for h in reg.histories.values() for e in h.entries), key=lambda x: x[0])[-k:]
+        return [(s, C.step_detail(e.step if e.step is not None else e.blob)) for s, e in es]
+    except Exception as e:
+        return repr(e)
 
 
 def _settle(d, n, wait=12.0):
@@ -156,10 +162,8 @@ def run(d):
     bpy.data.objects["metarig"].pose.bones[BONE].location.y = 0.25
     yield from _settle(d, n)
     marks.append((_len(d), _state()))
-    n = _len(d)
-    yield from step("Pose Library: Create Pose Asset", "P", done=lambda: _state()[3], one=False)
+    yield from step("Pose Library: Create Pose Asset (D224)", "P", done=lambda: _state()[3])
     d.check("the pose asset is there", _state()[3], [(a.name, a.asset_data is not None) for a in bpy.data.actions])
-    d.check("Create Pose Asset is one step (D224)", _len(d) == n + 1, (n, _len(d)))
     d.shot("pose_library")
     C.set_mode(d, "OBJECT")
     yield 1.0
@@ -194,7 +198,7 @@ def run(d):
     yield 3.0
     d.check("nothing more is a step after the imports", _len(d) == k,
             (k, _len(d), bpy.context.object.name, bpy.context.object.mode, (C.steps_detail(d) or [])[-2:]))
-    d.check("every tool made a different state", len({_but_asset(s) for _p, s in marks}) == len(marks), marks)
+    d.check("every tool made a different state", len({s for _p, s in marks}) == len(marks), marks)
     d.shot("imports")
 
     # ---------------------------------------------------------------- the global slider gives back each step
@@ -205,9 +209,9 @@ def run(d):
         yield from C.drag_slider_to(d, pos)
         yield 0.8
         got = _state()
-        d.check(f"slider to {pos}: the state of that step", C.info(d)["pos"] == pos and _but_asset(got) == _but_asset(want),
+        d.check(f"slider to {pos}: the state of that step", C.info(d)["pos"] == pos and got == want,
                 (pos, C.info(d), got, want))
-    d.check("the walk itself makes no step (D224)", _len(d) == n_walk, (n_walk, C.info(d)))
+    d.check("the walk itself makes no step (D224)", _len(d) == n_walk, (n_walk, C.info(d), _newest_steps()))
     d.note("actions after the walk", [(a.name, a.asset_data is not None, a.use_fake_user, a.users) for a in bpy.data.actions])
     d.check("the pose asset keeps its mark through the walk (D224)", _state()[3], _state())
 

@@ -51,7 +51,16 @@ def _set_keys(fc, r) -> None:
     if n:
         for f in _KEY_2 + _KEY_INT + _KEY_1:
             kp.foreach_set(f, r[f])
-    fc.update()
+    fc.update()                 # (sorted, and the animation evaluated again)
+    if n:
+        # D224: the handles as recorded, not as update() works them out: keys an importer added (BVH) keep handles
+        # that were never worked out, and reading them again would be a step of its own. Not when update() sorted
+        # the keys (recorded out of order): then its handles go with them.
+        co = [0.0] * (2 * n)
+        kp.foreach_get("co", co)
+        if co == list(r["co"]):
+            kp.foreach_set("handle_left", r["handle_left"])
+            kp.foreach_set("handle_right", r["handle_right"])
 
 
 def _mods_of(fc) -> list:

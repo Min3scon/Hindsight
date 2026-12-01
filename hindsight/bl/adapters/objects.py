@@ -135,7 +135,7 @@ class ObjectAdapter(Adapter):
             elif path.startswith(MATP_PREFIX) and isinstance(v, dict):
                 m = idmap.find(path[len(MATP_PREFIX):])
                 if m is not None:
-                    write_id_props(m, v)
+                    write_id_props(m, v, whole=True)
         if "slots" in values and values["slots"] is not MISSING and idb.data is not None:
             write_material_slots(idb, values["slots"])
         write_id_props(idb, values)             # D114: custom properties and add-on data
