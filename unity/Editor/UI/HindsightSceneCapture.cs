@@ -202,7 +202,78 @@ namespace Hindsight.Editor
         }
 
         private static bool Active => initialized && LastError == null && !HindsightTimelineReplay.IsPreviewing
-            && !EditorApplication.isPlayingOrWillChangePlaymode;
+            && !Suspended && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        // ---- Jumps (#179): a restore writes the past into the scene; that is not a user step.
+
+        /// <summary>True while a jump writes into the scene: what Unity reports then is not recorded.</summary>
+        public static bool Suspended;
+        private const string RestoredKey = "Hindsight.ObjectRestored.";
+
+        /// <summary>The loaded object with this history ID, or null.</summary>
+        internal static GameObject FindLive(string objectId)
+            => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null ? known.Target : null;
+
+        /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
+        internal static void CommitNow()
+        {
+            if (Active) Timed(CommitPending);
+        }
+
+        /// <summary>A jump made this object for a recorded one: it keeps that history ID (through domain reloads too).</summary>
+        internal static void Bind(GameObject gameObject, string objectId)
+        {
+            int instanceId = gameObject.GetInstanceID();
+            objectIds[instanceId] = objectId;
+            SessionState.SetString(RestoredKey + instanceId, objectId);
+        }
+
+        /// <summary>A jump or its Undo made these objects of <paramref name="scene"/> the recorded state: they become the
+        /// known state without a step, and their values are read again when next needed.</summary>
+        internal static void Adopt(Scene scene, ICollection<string> ids, Func<string, GameObject> find)
+        {
+            if (!initialized) return;
+            Timed(() =>
+            {
+                string sceneId = SceneIdOf(scene);
+                var live = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+                foreach (string id in ids)
+                {
+                    if (id == SceneSettingsId) continue;
+                    GameObject gameObject = find(id);
+                    if (gameObject != null) { Bind(gameObject, id); live[id] = gameObject; }
+                    else if (knownObjects.TryGetValue(id, out ObjectSnapshot old))
+                    {
+                        ForgetValues(old);
+                        RemoveKnown(old);
+                        objectIds.Remove(old.InstanceId);
+                    }
+                }
+                var parents = new HashSet<Transform>();
+                bool roots = false;
+                foreach (KeyValuePair<string, GameObject> pair in live)
+                {
+                    knownObjects.TryGetValue(pair.Key, out ObjectSnapshot old);
+                    if (old != null) ForgetValues(old);
+                    ObjectSnapshot snapshot = CaptureSnapshot(pair.Value, sceneId, old, old == null);
+                    SetKnown(snapshot);
+                    ForgetValues(snapshot);
+                    if (pair.Value.transform.parent != null) parents.Add(pair.Value.transform.parent);
+                    else roots = true;
+                }
+                // Their siblings moved up or down with them: their known indices follow, or they would be a step.
+                var siblings = new List<GameObject>();
+                foreach (Transform parent in parents) foreach (Transform child in parent) siblings.Add(child.gameObject);
+                if (roots || parents.Count < live.Count) siblings.AddRange(scene.GetRootGameObjects());
+                foreach (GameObject sibling in siblings)
+                {
+                    if (!objectIds.TryGetValue(sibling.GetInstanceID(), out string siblingId) || live.ContainsKey(siblingId)
+                        || !knownObjects.TryGetValue(siblingId, out ObjectSnapshot known) || known.Target != sibling) continue;
+                    known.SiblingIndex = sibling.transform.GetSiblingIndex();
+                }
+                knownRootCounts[scene.handle] = scene.rootCount;
+            });
+        }
 
         private static bool IsCaptureScene(Scene scene)
             => scene.IsValid() && scene.isLoaded && !EditorSceneManager.IsPreviewScene(scene);
@@ -1128,6 +1199,8 @@ namespace Hindsight.Editor
 
         private static string ResolveObjectId(GameObject gameObject, string sceneId, int instanceId)
         {
+            string restored = SessionState.GetString(RestoredKey + instanceId, string.Empty);
+            if (restored.Length > 0) return restored;
             if (!string.IsNullOrEmpty(gameObject.scene.path))
             {
                 GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
