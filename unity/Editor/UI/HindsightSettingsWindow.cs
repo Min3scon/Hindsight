@@ -114,7 +114,7 @@ namespace Hindsight.Editor
             using (var serialized = new SerializedObject(prefs))
             {
                 serialized.Update();
-                EditorGUILayout.PropertyField(serialized.FindProperty("recordingEnabled"), new GUIContent("Recording Enabled"));
+                EditorGUILayout.PropertyField(serialized.FindProperty("recordingEnabled"), HindsightSettings.RecordLabel);
                 EditorGUILayout.PropertyField(serialized.FindProperty("showTimeline"), new GUIContent("Show Timeline"));
                 EditorGUILayout.PropertyField(serialized.FindProperty("showPosition"), new GUIContent("Show Position"));
                 if (serialized.ApplyModifiedProperties()) HindsightSettings.Save();

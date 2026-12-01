@@ -94,7 +94,8 @@ namespace Hindsight.Editor
             }
         }
 
-        private static void ClearHistoryCache()
+        /// <summary>Closes the histories kept open for the timeline, so their files can be removed.</summary>
+        internal static void ClearHistoryCache()
         {
             foreach (HindsightSceneHistory history in historyCache.Values)
                 if (activePreview == null || !ReferenceEquals(history, activePreview.records)) history.Dispose();

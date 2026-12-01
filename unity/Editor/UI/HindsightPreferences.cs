@@ -28,7 +28,8 @@ namespace Hindsight.Editor
 
     public sealed class HindsightPreferences : ScriptableObject
     {
-        [Tooltip("Record object creation, deletion and Transform changes in Edit Mode.")]
+        [Tooltip("Record everything Hindsight captures in Edit Mode scenes. On by default. The choice is kept for this "
+                 + "project in UserSettings/Hindsight/Settings.asset, so package updates keep it.")]
         public bool recordingEnabled = true;
         public bool showTimeline = true;
         public bool showPosition;
@@ -53,5 +54,7 @@ namespace Hindsight.Editor
         [Tooltip("History object ID of the scene object the timelapse camera should follow. Empty uses the Scene View pivot.")]
         public string timelapseCenterPointId = string.Empty;
         public HindsightColours colours;
+        /// <summary>The first-run notice was shown in this project (<see cref="HindsightWelcome"/>); not a setting.</summary>
+        [HideInInspector] public bool welcomed;
     }
 }
