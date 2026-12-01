@@ -1,0 +1,617 @@
+{
+ "label": "d56babe",
+ "root": "D:\\hs-wt\\p25",
+ "quick": false,
+ "only": [],
+ "started": "2026-12-01 21:49:02",
+ "scenarios": {
+  "commit_100k": {
+   "min_ms": 1.5864,
+   "median_ms": 2.0442,
+   "n": 25,
+   "vertices": 99904,
+   "tracemalloc_mb": 0.046,
+   "hwm_mb": 0.0
+  },
+  "commit_1m": {
+   "min_ms": 9.4823,
+   "median_ms": 11.9588,
+   "n": 12,
+   "vertices": 999698,
+   "tracemalloc_mb": 0.408,
+   "hwm_mb": 0.0
+  },
+  "goto_bl_1_100k": {
+   "min_ms": 0.4264,
+   "median_ms": 0.4985,
+   "n": 12,
+   "vertices": 100000,
+   "steps": 400,
+   "jump": 1
+  },
+  "goto_bl_300_100k": {
+   "min_ms": 8.3218,
+   "median_ms": 11.2862,
+   "n": 12,
+   "vertices": 100000,
+   "steps": 400,
+   "jump": 200
+  },
+  "jump_1_fwd_100k": {
+   "min_ms": 0.0336,
+   "median_ms": 0.0353,
+   "n": 60,
+   "steps": 1,
+   "vertices": 100000,
+   "end_sha": "bd6132024f3c"
+  },
+  "jump_1_back_100k": {
+   "min_ms": 0.0335,
+   "median_ms": 0.0361,
+   "n": 60,
+   "steps": 1,
+   "vertices": 100000,
+   "end_sha": "f3e9340f11ab"
+  },
+  "jump_30_fwd_100k": {
+   "min_ms": 1.2852,
+   "median_ms": 1.3993,
+   "n": 8,
+   "steps": 30,
+   "vertices": 100000,
+   "end_sha": "b9351b9e6bd3"
+  },
+  "jump_30_back_100k": {
+   "min_ms": 1.0706,
+   "median_ms": 1.2,
+   "n": 8,
+   "steps": 30,
+   "vertices": 100000,
+   "end_sha": "ae746b6b908d"
+  },
+  "jump_300_fwd_100k": {
+   "min_ms": 10.5129,
+   "median_ms": 11.568,
+   "n": 8,
+   "steps": 300,
+   "vertices": 100000,
+   "end_sha": "d99cfb2ec0f4",
+   "tracemalloc_mb": 0.003,
+   "hwm_mb": 0.0
+  },
+  "jump_300_back_100k": {
+   "min_ms": 11.1292,
+   "median_ms": 12.5457,
+   "n": 8,
+   "steps": 300,
+   "vertices": 100000,
+   "end_sha": "b16166567e3c"
+  },
+  "jump_3000_fwd_100k": {
+   "min_ms": 116.1499,
+   "median_ms": 128.5648,
+   "n": 8,
+   "steps": 3000,
+   "vertices": 100000,
+   "end_sha": "3bd718cd00bc"
+  },
+  "jump_3000_back_100k": {
+   "min_ms": 114.0413,
+   "median_ms": 121.2178,
+   "n": 8,
+   "steps": 3000,
+   "vertices": 100000,
+   "end_sha": "6c13683366d0",
+   "tracemalloc_mb": 0.023,
+   "hwm_mb": 0.0
+  },
+  "drag_5000_fwd_100k": {
+   "min_ms": 199.4875,
+   "median_ms": 217.5009,
+   "n": 4,
+   "events": 100,
+   "vertices": 100000
+  },
+  "drag_5000_back_100k": {
+   "min_ms": 205.2006,
+   "median_ms": 207.3816,
+   "n": 4,
+   "events": 100,
+   "vertices": 100000
+  },
+  "jump_1_fwd_1m": {
+   "min_ms": 0.1409,
+   "median_ms": 0.2209,
+   "n": 60,
+   "steps": 1,
+   "vertices": 1000000,
+   "end_sha": "9918ac0ad29b"
+  },
+  "jump_1_back_1m": {
+   "min_ms": 0.1857,
+   "median_ms": 0.2395,
+   "n": 60,
+   "steps": 1,
+   "vertices": 1000000,
+   "end_sha": "c0216309709e"
+  },
+  "jump_30_fwd_1m": {
+   "min_ms": 8.547,
+   "median_ms": 9.0118,
+   "n": 8,
+   "steps": 30,
+   "vertices": 1000000,
+   "end_sha": "c42831ff2ef8"
+  },
+  "jump_30_back_1m": {
+   "min_ms": 8.832,
+   "median_ms": 9.5296,
+   "n": 8,
+   "steps": 30,
+   "vertices": 1000000,
+   "end_sha": "8fc35c975867"
+  },
+  "jump_300_fwd_1m": {
+   "min_ms": 69.5323,
+   "median_ms": 92.63,
+   "n": 8,
+   "steps": 300,
+   "vertices": 1000000,
+   "end_sha": "4a03d72c4140",
+   "tracemalloc_mb": 0.003,
+   "hwm_mb": 0.0
+  },
+  "jump_300_back_1m": {
+   "min_ms": 77.7412,
+   "median_ms": 92.3119,
+   "n": 8,
+   "steps": 300,
+   "vertices": 1000000,
+   "end_sha": "e5c017e4df3a"
+  },
+  "jump_3000_fwd_1m": {
+   "min_ms": 760.8352,
+   "median_ms": 786.1315,
+   "n": 5,
+   "steps": 3000,
+   "vertices": 1000000,
+   "end_sha": "2a9a009eb9fc"
+  },
+  "jump_3000_back_1m": {
+   "min_ms": 829.801,
+   "median_ms": 850.1324,
+   "n": 5,
+   "steps": 3000,
+   "vertices": 1000000,
+   "end_sha": "c29912511079",
+   "tracemalloc_mb": 0.023,
+   "hwm_mb": 0.0
+  },
+  "drag_5000_fwd_1m": {
+   "min_ms": 1557.4147,
+   "median_ms": 1578.8296,
+   "n": 3,
+   "events": 100,
+   "vertices": 1000000
+  },
+  "drag_5000_back_1m": {
+   "min_ms": 1401.5408,
+   "median_ms": 1542.9951,
+   "n": 3,
+   "events": 100,
+   "vertices": 1000000
+  },
+  "save_embed_100k_1000": {
+   "min_ms": 1499.7,
+   "median_ms": 1503.1,
+   "n": 3,
+   "tracemalloc_mb": 9.87,
+   "hwm_mb": 0.0,
+   "steps": 1001,
+   "history_mb": 10.27,
+   "vertices": 100000
+  },
+  "open_embed_100k_1000": {
+   "min_ms": 5137.4,
+   "median_ms": 5183.2,
+   "n": 3,
+   "tracemalloc_mb": 23.83,
+   "hwm_mb": 0.0,
+   "steps": 1001,
+   "history_mb": 10.27,
+   "vertices": 100000
+  },
+  "save_embed_100k_6000": {
+   "min_ms": 1482.8,
+   "median_ms": 1668.1,
+   "n": 3,
+   "tracemalloc_mb": 55.32,
+   "hwm_mb": 0.0,
+   "steps": 6001,
+   "history_mb": 54.43,
+   "vertices": 100000
+  },
+  "open_embed_100k_6000": {
+   "min_ms": 5663.8,
+   "median_ms": 5847.2,
+   "n": 3,
+   "tracemalloc_mb": 72.3,
+   "hwm_mb": 0.0,
+   "steps": 6001,
+   "history_mb": 54.43,
+   "vertices": 100000
+  },
+  "save_folder_100k_1000": {
+   "error": "no result reported"
+  },
+  "open_folder_100k_1000": {
+   "error": "no result reported"
+  },
+  "save_folder_100k_6000": {
+   "error": "no result reported"
+  },
+  "open_folder_100k_6000": {
+   "error": "no result reported"
+  },
+  "edit_step_100k": {
+   "min_ms": 75.0703,
+   "median_ms": 77.767,
+   "n": 7,
+   "vertices": 99542,
+   "commit_ms": 0.573,
+   "edit_step_ms": 77.171,
+   "steps": 10,
+   "tracemalloc_mb": 3.053,
+   "hwm_mb": 0.0
+  },
+  "edit_step_300k": {
+   "min_ms": 228.8217,
+   "median_ms": 255.3784,
+   "n": 7,
+   "vertices": 299210,
+   "commit_ms": 0.596,
+   "edit_step_ms": 257.967,
+   "steps": 10,
+   "tracemalloc_mb": 9.15,
+   "hwm_mb": 0.0
+  },
+  "stepjson_write_corpus": {
+   "min_ms": 24.4618,
+   "median_ms": 27.3494,
+   "n": 30,
+   "steps": 6075
+  },
+  "stepjson_read_corpus": {
+   "min_ms": 15.5376,
+   "median_ms": 17.5343,
+   "n": 30,
+   "steps": 6075
+  },
+  "stepjson_header_corpus": {
+   "min_ms": 39.7267,
+   "median_ms": 42.8995,
+   "n": 30,
+   "steps": 6075
+  },
+  "dr_tick_idle_500": {
+   "min_ms": 0.0097,
+   "median_ms": 0.0107,
+   "n": 9,
+   "objects": 500
+  },
+  "dr_finish_nochange_500": {
+   "min_ms": 109.6637,
+   "median_ms": 119.7788,
+   "n": 9,
+   "objects": 500
+  },
+  "dr_on_update_500": {
+   "min_ms": 0.249,
+   "median_ms": 0.3301,
+   "n": 11,
+   "objects": 500,
+   "calls": 11
+  },
+  "dr_finish_move_500": {
+   "min_ms": 119.0584,
+   "median_ms": 129.3874,
+   "n": 9,
+   "objects": 500,
+   "tracemalloc_mb": 0.469,
+   "hwm_mb": 0.0
+  },
+  "dr_prime_500": {
+   "min_ms": 394.4478,
+   "median_ms": 422.3336,
+   "n": 5,
+   "objects": 500,
+   "held_bytes_per_tracked": 11127,
+   "tracemalloc_mb": 5.55
+  },
+  "redraw_viewport_1obj_object": {
+   "min_ms": 0.0737,
+   "median_ms": 0.0854,
+   "n": 9,
+   "python_calls": 262.1,
+   "gpu": {
+    "batch.draw": 11.0,
+    "blf.color": 1.0,
+    "blf.disable": 1.0,
+    "blf.draw": 1.0,
+    "blf.enable": 1.0,
+    "blf.position": 1.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "redraw_panel_1obj_object": {
+   "min_ms": 0.1818,
+   "median_ms": 0.2093,
+   "n": 9,
+   "python_calls": 503.1
+  },
+  "redraw_viewport_1obj_global": {
+   "min_ms": 0.1153,
+   "median_ms": 0.1232,
+   "n": 9,
+   "python_calls": 283.1,
+   "gpu": {
+    "batch.draw": 11.0,
+    "blf.color": 2.0,
+    "blf.disable": 1.0,
+    "blf.draw": 2.0,
+    "blf.enable": 1.0,
+    "blf.position": 2.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "redraw_panel_1obj_global": {
+   "min_ms": 0.2197,
+   "median_ms": 0.2605,
+   "n": 9,
+   "python_calls": 515.1
+  },
+  "redraw_viewport_50obj_object": {
+   "min_ms": 0.0593,
+   "median_ms": 0.0711,
+   "n": 9,
+   "python_calls": 262.1,
+   "gpu": {
+    "batch.draw": 11.0,
+    "blf.color": 1.0,
+    "blf.disable": 1.0,
+    "blf.draw": 1.0,
+    "blf.enable": 1.0,
+    "blf.position": 1.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "redraw_panel_50obj_object": {
+   "min_ms": 0.121,
+   "median_ms": 0.1634,
+   "n": 9,
+   "python_calls": 503.1
+  },
+  "redraw_viewport_50obj_global": {
+   "min_ms": 0.1294,
+   "median_ms": 0.1587,
+   "n": 9,
+   "python_calls": 283.1,
+   "gpu": {
+    "batch.draw": 11.0,
+    "blf.color": 2.0,
+    "blf.disable": 1.0,
+    "blf.draw": 2.0,
+    "blf.enable": 1.0,
+    "blf.position": 2.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "redraw_panel_50obj_global": {
+   "min_ms": 0.2202,
+   "median_ms": 0.2713,
+   "n": 9,
+   "python_calls": 515.1
+  },
+  "redraw_viewport_50obj_object_filtered": {
+   "min_ms": 0.1092,
+   "median_ms": 0.127,
+   "n": 9,
+   "python_calls": 322.1,
+   "gpu": {
+    "batch.draw": 11.0,
+    "blf.color": 1.0,
+    "blf.disable": 1.0,
+    "blf.draw": 1.0,
+    "blf.enable": 1.0,
+    "blf.position": 1.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "redraw_panel_50obj_object_filtered": {
+   "min_ms": 0.2208,
+   "median_ms": 0.2689,
+   "n": 9,
+   "python_calls": 583.1
+  },
+  "redraw_viewport_50obj_global_filtered": {
+   "min_ms": 0.128,
+   "median_ms": 0.1627,
+   "n": 9,
+   "python_calls": 301.1,
+   "gpu": {
+    "batch.draw": 11.0,
+    "blf.color": 2.0,
+    "blf.disable": 1.0,
+    "blf.draw": 2.0,
+    "blf.enable": 1.0,
+    "blf.position": 2.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "redraw_panel_50obj_global_filtered": {
+   "min_ms": 0.2124,
+   "median_ms": 0.2948,
+   "n": 9,
+   "python_calls": 553.1
+  },
+  "drag_5000": {
+   "min_ms": 0.2241,
+   "median_ms": 0.2463,
+   "n": 9,
+   "python_calls": 344.4,
+   "gpu": {
+    "batch.draw": 11.0,
+    "batch_for_shader": 5.0,
+    "blf.color": 1.0,
+    "blf.disable": 1.0,
+    "blf.draw": 1.0,
+    "blf.enable": 1.0,
+    "blf.position": 1.0,
+    "blf.shadow": 1.0,
+    "blf.shadow_offset": 1.0,
+    "blf.size": 1.0,
+    "shader.bind": 1.0,
+    "shader.uniform_float": 11.0,
+    "state.blend_set": 2.0
+   }
+  },
+  "movie_addon_ms_per_frame_100k": {
+   "min_ms": 0.7675,
+   "median_ms": 0.9075,
+   "n": 5,
+   "frames": 301,
+   "goto_calls": 151,
+   "vertices": 100000,
+   "steps": 150,
+   "tracemalloc_mb": 0.084,
+   "hwm_mb": 0.0
+  },
+  "movie_frame_set_ms_per_frame_100k": {
+   "min_ms": 8.5275,
+   "median_ms": 9.9083,
+   "n": 5,
+   "frames": 301,
+   "goto_calls": 151,
+   "vertices": 100000,
+   "steps": 150
+  },
+  "addon_import": {
+   "min_ms": 154.6006,
+   "median_ms": 169.3896,
+   "n": 7,
+   "module_errors": []
+  },
+  "addon_register_cold": {
+   "min_ms": 60.2511,
+   "median_ms": 66.983,
+   "n": 7,
+   "module_errors": []
+  },
+  "addon_unregister_cold": {
+   "min_ms": 0.968,
+   "median_ms": 1.1251,
+   "n": 7,
+   "module_errors": []
+  },
+  "addon_register_warm": {
+   "min_ms": 3.3268,
+   "median_ms": 3.8525,
+   "n": 7,
+   "module_errors": []
+  },
+  "addon_unregister_warm": {
+   "min_ms": 0.7677,
+   "median_ms": 0.8915,
+   "n": 7,
+   "module_errors": []
+  },
+  "idle_60s_1obj": {
+   "min_ms": 21.8552,
+   "median_ms": 22.9504,
+   "n": 7,
+   "timer_calls": 894,
+   "recorded_objects": 1,
+   "simulated_s": 60
+  },
+  "depsgraph_handler_1obj": {
+   "min_ms": 14.1797,
+   "median_ms": 15.3371,
+   "n": 7,
+   "calls_per_sample": 1000,
+   "recorded_objects": 1
+  },
+  "idle_60s_50obj": {
+   "min_ms": 20.9095,
+   "median_ms": 26.7377,
+   "n": 7,
+   "timer_calls": 894,
+   "recorded_objects": 50,
+   "simulated_s": 60
+  },
+  "depsgraph_handler_50obj": {
+   "min_ms": 13.3034,
+   "median_ms": 14.0084,
+   "n": 7,
+   "calls_per_sample": 1000,
+   "recorded_objects": 50
+  }
+ },
+ "group_seconds": {
+  "commit": 9.7,
+  "jumps": 42.8,
+  "saveload": 64.9,
+  "editmode": 128.6,
+  "stepjson": 4.8,
+  "datarec": 33.9,
+  "draw": 24.5,
+  "movie": 39.1,
+  "addon": 15.2,
+  "idle": 3.8
+ },
+ "machine": {
+  "cores": 12,
+  "load_average_start": null,
+  "load_average_end": null,
+  "host_python": "3.13.4",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.13.4",
+  "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+  "blender": "5.3.0",
+  "engine_version": "1.0.0-beta.2",
+  "rust_engine_loaded": true,
+  "native_api_expected": 24,
+  "native_module": "<tmp>\\hs_bench_native\\hindsight_native-0.25.0-cp311-abi3-win_amd64\\hindsight_native\\__init__.py",
+  "native_api": 24,
+  "native_version": null
+ }
+}

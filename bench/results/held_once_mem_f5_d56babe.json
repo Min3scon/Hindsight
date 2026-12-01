@@ -1,0 +1,487 @@
+{
+ "vertices": 100000,
+ "steps": 6000,
+ "blend_mb": 54.8,
+ "rounds": 5,
+ "roots": {
+  "A": "D:\\hs-wt\\p25",
+  "B": "D:\\hs-wt\\p25"
+ },
+ "unit": "MB",
+ "samples": {
+  "A": [
+   {
+    "before_open_mb": [
+     182.3,
+     515.7
+    ],
+    "after_open_mb": [
+     270.2,
+     602.9
+    ],
+    "after_save_mb": [
+     273.1,
+     605.8
+    ],
+    "cpu_busy_pct": 89.2,
+    "save_peak_mb": [
+     349.8,
+     694.3
+    ],
+    "open_s": 0.65,
+    "save_s": 0.36,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     183.7,
+     517.1
+    ],
+    "after_open_mb": [
+     271.4,
+     604.3
+    ],
+    "after_save_mb": [
+     269.9,
+     602.2
+    ],
+    "cpu_busy_pct": 90.7,
+    "save_peak_mb": [
+     346.0,
+     687.6
+    ],
+    "open_s": 0.74,
+    "save_s": 0.4,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     182.7,
+     516.3
+    ],
+    "after_open_mb": [
+     270.1,
+     602.9
+    ],
+    "after_save_mb": [
+     269.0,
+     603.0
+    ],
+    "cpu_busy_pct": 93.2,
+    "save_peak_mb": [
+     338.8,
+     678.0
+    ],
+    "open_s": 0.65,
+    "save_s": 0.3,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     183.0,
+     516.5
+    ],
+    "after_open_mb": [
+     270.7,
+     603.6
+    ],
+    "after_save_mb": [
+     272.7,
+     605.0
+    ],
+    "cpu_busy_pct": 88.5,
+    "save_peak_mb": [
+     347.8,
+     690.9
+    ],
+    "open_s": 0.62,
+    "save_s": 0.27,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     182.5,
+     516.7
+    ],
+    "after_open_mb": [
+     270.1,
+     602.9
+    ],
+    "after_save_mb": [
+     268.9,
+     601.3
+    ],
+    "cpu_busy_pct": 93.0,
+    "save_peak_mb": [
+     347.7,
+     690.9
+    ],
+    "open_s": 0.77,
+    "save_s": 0.3,
+    "n_entries": 6001,
+    "text_after_open": 80
+   }
+  ],
+  "B": [
+   {
+    "before_open_mb": [
+     181.5,
+     515.5
+    ],
+    "after_open_mb": [
+     270.8,
+     603.7
+    ],
+    "after_save_mb": [
+     269.0,
+     601.3
+    ],
+    "cpu_busy_pct": 89.7,
+    "save_peak_mb": [
+     346.7,
+     687.4
+    ],
+    "open_s": 0.65,
+    "save_s": 0.32,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     182.6,
+     516.2
+    ],
+    "after_open_mb": [
+     270.8,
+     603.7
+    ],
+    "after_save_mb": [
+     269.7,
+     602.7
+    ],
+    "cpu_busy_pct": 92.7,
+    "save_peak_mb": [
+     348.1,
+     691.0
+    ],
+    "open_s": 0.69,
+    "save_s": 0.3,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     183.2,
+     516.7
+    ],
+    "after_open_mb": [
+     270.1,
+     603.1
+    ],
+    "after_save_mb": [
+     272.4,
+     604.4
+    ],
+    "cpu_busy_pct": 92.7,
+    "save_peak_mb": [
+     349.1,
+     690.5
+    ],
+    "open_s": 0.68,
+    "save_s": 0.28,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     181.9,
+     515.9
+    ],
+    "after_open_mb": [
+     270.2,
+     603.1
+    ],
+    "after_save_mb": [
+     272.4,
+     604.4
+    ],
+    "cpu_busy_pct": 89.1,
+    "save_peak_mb": [
+     344.6,
+     686.7
+    ],
+    "open_s": 0.65,
+    "save_s": 0.3,
+    "n_entries": 6001,
+    "text_after_open": 80
+   },
+   {
+    "before_open_mb": [
+     183.4,
+     516.8
+    ],
+    "after_open_mb": [
+     271.3,
+     604.2
+    ],
+    "after_save_mb": [
+     269.9,
+     602.4
+    ],
+    "cpu_busy_pct": 87.8,
+    "save_peak_mb": [
+     351.3,
+     692.2
+    ],
+    "open_s": 0.68,
+    "save_s": 0.28,
+    "n_entries": 6001,
+    "text_after_open": 80
+   }
+  ]
+ },
+ "A": {
+  "before_open_mb": {
+   "working_set": {
+    "median": 182.7,
+    "min": 182.3,
+    "max": 183.7,
+    "all": [
+     182.3,
+     183.7,
+     182.7,
+     183.0,
+     182.5
+    ]
+   },
+   "private": {
+    "median": 516.5,
+    "min": 515.7,
+    "max": 517.1,
+    "all": [
+     515.7,
+     517.1,
+     516.3,
+     516.5,
+     516.7
+    ]
+   }
+  },
+  "after_open_mb": {
+   "working_set": {
+    "median": 270.2,
+    "min": 270.1,
+    "max": 271.4,
+    "all": [
+     270.2,
+     271.4,
+     270.1,
+     270.7,
+     270.1
+    ]
+   },
+   "private": {
+    "median": 602.9,
+    "min": 602.9,
+    "max": 604.3,
+    "all": [
+     602.9,
+     604.3,
+     602.9,
+     603.6,
+     602.9
+    ]
+   }
+  },
+  "save_peak_mb": {
+   "working_set": {
+    "median": 347.7,
+    "min": 338.8,
+    "max": 349.8,
+    "all": [
+     349.8,
+     346.0,
+     338.8,
+     347.8,
+     347.7
+    ]
+   },
+   "private": {
+    "median": 690.9,
+    "min": 678.0,
+    "max": 694.3,
+    "all": [
+     694.3,
+     687.6,
+     678.0,
+     690.9,
+     690.9
+    ]
+   }
+  },
+  "after_save_mb": {
+   "working_set": {
+    "median": 269.9,
+    "min": 268.9,
+    "max": 273.1,
+    "all": [
+     273.1,
+     269.9,
+     269.0,
+     272.7,
+     268.9
+    ]
+   },
+   "private": {
+    "median": 603.0,
+    "min": 601.3,
+    "max": 605.8,
+    "all": [
+     605.8,
+     602.2,
+     603.0,
+     605.0,
+     601.3
+    ]
+   }
+  },
+  "cpu_busy_pct": [
+   89.2,
+   90.7,
+   93.2,
+   88.5,
+   93.0
+  ],
+  "text_bytes_after_open": [
+   80,
+   80,
+   80,
+   80,
+   80
+  ]
+ },
+ "B": {
+  "before_open_mb": {
+   "working_set": {
+    "median": 182.6,
+    "min": 181.5,
+    "max": 183.4,
+    "all": [
+     181.5,
+     182.6,
+     183.2,
+     181.9,
+     183.4
+    ]
+   },
+   "private": {
+    "median": 516.2,
+    "min": 515.5,
+    "max": 516.8,
+    "all": [
+     515.5,
+     516.2,
+     516.7,
+     515.9,
+     516.8
+    ]
+   }
+  },
+  "after_open_mb": {
+   "working_set": {
+    "median": 270.8,
+    "min": 270.1,
+    "max": 271.3,
+    "all": [
+     270.8,
+     270.8,
+     270.1,
+     270.2,
+     271.3
+    ]
+   },
+   "private": {
+    "median": 603.7,
+    "min": 603.1,
+    "max": 604.2,
+    "all": [
+     603.7,
+     603.7,
+     603.1,
+     603.1,
+     604.2
+    ]
+   }
+  },
+  "save_peak_mb": {
+   "working_set": {
+    "median": 348.1,
+    "min": 344.6,
+    "max": 351.3,
+    "all": [
+     346.7,
+     348.1,
+     349.1,
+     344.6,
+     351.3
+    ]
+   },
+   "private": {
+    "median": 690.5,
+    "min": 686.7,
+    "max": 692.2,
+    "all": [
+     687.4,
+     691.0,
+     690.5,
+     686.7,
+     692.2
+    ]
+   }
+  },
+  "after_save_mb": {
+   "working_set": {
+    "median": 269.9,
+    "min": 269.0,
+    "max": 272.4,
+    "all": [
+     269.0,
+     269.7,
+     272.4,
+     272.4,
+     269.9
+    ]
+   },
+   "private": {
+    "median": 602.7,
+    "min": 601.3,
+    "max": 604.4,
+    "all": [
+     601.3,
+     602.7,
+     604.4,
+     604.4,
+     602.4
+    ]
+   }
+  },
+  "cpu_busy_pct": [
+   89.7,
+   92.7,
+   92.7,
+   89.1,
+   87.8
+  ],
+  "text_bytes_after_open": [
+   80,
+   80,
+   80,
+   80,
+   80
+  ]
+ }
+}
