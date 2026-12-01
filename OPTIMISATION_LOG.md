@@ -330,6 +330,17 @@ temporary Stopwatch timers per phase of `HindsightRestore.JumpTo` and `SceneRebu
 | U004 | 2026-12-01 | Far jump, objects between two steps (#179) | `ObjectsBetween` parsed the JSON of up to 1,000 step payloads per jump | Parse each payload's object IDs once (`ConditionalWeakTable` on the payload) | between phase 17 to 103 ms | 0.8 to 1.0 ms (the first jump still parses, 64 to 80 ms) | as U001 | kept | PR #219 |
 | U005 | 2026-12-01 | Recorder after a jump (#179) | Unity reports a jump's writes on the next update; the recorder read all of them again and found nothing (128 to 139 ms after one far jump, outside the jump's own time) | Suspend the recorder's hooks for the restore's writes: `Adopt` keeps each written object's dirty count, and a report of an object untouched since is dropped | 128 to 139 ms | 7.4 to 9.3 ms | new budget in the test, 50 ms: red at 136.6 ms, green at 7.4 ms | kept | PR #219 |
 | U006 | 2026-12-01 | Far jump, checkpoint parse (#179) | Parsing a decoded 11.6 MB checkpoint stepped over every value string with `BinaryReader` and `Seek` | Step over the values on the byte array | parse phase median 117 ms (85 to 190, 14 jumps) | median 85 ms (65 to 173, 14 jumps) | as U001 | kept (weaker evidence: inside this PC's noise) | PR #219 |
+| U020 | 2026-12-01 | Checkpoint write on the main thread (#199) | `PerfTests` (A/A below): a step that makes a checkpoint stalls the editor for the whole pack and deflate, worst step write 92 / 524 / 1,593 ms on 1,000 / 5,000 / 20,000 objects; capture start's checkpoint 79 / 553 / 1,447 ms | Pack and compress on a worker from a copy-on-write snapshot; the journal record goes in when anything reads checkpoints | worst write 92 / 524 / 1,593 ms; start checkpoint 79 / 553 / 1,447 ms | worst write 11.4 / 11.8 / 57.1 ms; start checkpoint 1 / 3 / 12 ms (save absorbs the last pack: 163 / 642 / 2,562 ms) | red then green on a new worst-write budget, but `CheckpointTests` memory per 1,000 steps 26.5 MB (budget 22) and a jump before any checkpoint was packed threw | reverted, not pushed (the patch is kept for the next round) | report only |
+
+#199's benchmark tier, `PerfTests.BudgetsHold` (category `Perf`, in the default suite): 1,000, 5,000 and 20,000
+primitives in a preview scene, 300 one-object steps, a checkpoint every 100. A/A noise, two runs of the same build
+(#219 merged into #228's stack), ms, 1k / 5k / 20k: read 537 and 487 / 2,615 and 2,765 / 9,805 and 11,115; capture
+start's checkpoint 78 and 106 / 419 and 514 / 1,771 and 1,655; record median 0.13 and 0.13 / 0.34 and 0.13 / 0.35
+and 0.12; save 56 and 56 / 77 and 94 / 187 and 93; open 45 and 46 / 87 and 134 / 504 and 373; far jump median 29
+and 27 / 97 and 93 / 407 and 407; one step 0.42 and 0.53 / 1.87 and 1.60 / 6.61 and 5.61; decode 15 and 15 / 58
+and 112 / 383 and 243. Differences under about 50 percent are noise on this PC. The biggest costs at 20,000 objects:
+the start read (10 to 11 s), the checkpoint pack on the main thread (1.6 to 1.8 s every 100 steps), then open, far
+jump and decode (0.25 to 0.5 s each). Budgets are about 3 times these, scaled by size.
 
 After U001 to U006: far jump median 396 ms, worst 448 ms; one step median 10 to 14 ms (budget 50 ms). What is left
 of a far jump is the checkpoint itself (inflate 30 to 80 ms, parse 65 to 170 ms) and the transform writes (110 to
