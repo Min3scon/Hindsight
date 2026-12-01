@@ -317,7 +317,7 @@ namespace Hindsight.Editor
                     }
                     applied++;
                 }
-                HindsightAssetHistory.ShowWalked();
+                HindsightAssetHistory.ShowWalked(currentStep == records.Count);
             }
             catch (Exception exception)
             {
