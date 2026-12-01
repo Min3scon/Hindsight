@@ -7,7 +7,7 @@ from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
 from .animation import write_action, write_anim
-from .bones import write_bones, write_pose
+from .bones import pose_values, write_bones, write_pose
 from .core import (
     Adapter, _note_ref, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
@@ -201,6 +201,7 @@ def object_body(ob) -> dict:
         "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
+        **({"pose": pose_values(ob, settings=True)} if ob.type == "ARMATURE" else {}),     # #15: its pose (D119)
     }
 
 
@@ -343,6 +344,8 @@ def _recreate_object(scene, uid, body, snap):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
+    if isinstance(body.get("pose"), dict) and ob.type == "ARMATURE":
+        write_pose(ob, body["pose"])            # #15: before the animation, whose drivers may drive its constraints
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
     return ob

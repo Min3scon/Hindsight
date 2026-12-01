@@ -164,8 +164,57 @@ def test_bones_come_back():
     assert bone_state(ob) == states[1] and ob.mode == "POSE", (ob.mode, bone_state(ob))
 
 
+def _comes_back(animated):
+    """#15 (found by tests/addon_harness.py with Import BVH, Rigify and Pose Library): an armature object
+    added in a step comes back without a pose when the timeline goes past that step again (Blender makes
+    an object's pose on its first evaluation), so its recorded pose was not written and Blender then made
+    the default one: rotation mode Quaternion, rest transforms. One with an animation (what Import BVH
+    makes) comes back from its body (what the step that deleted it keeps), which had no pose, nor the pose
+    bones' other settings (Rigify's locks and widgets)."""
+    L.fresh_scene()
+    L.track_all()
+    L.tick_like("baseline")
+    start = L.max_seq()
+    bpy.ops.object.armature_add(location=(0, 0, 3))
+    pb = C.object.pose.bones[0]
+    pb.rotation_mode, pb.location = "XYZ", (0, 0.5, 0)
+    pb.lock_location, pb.lock_rotation_w, pb.custom_shape_scale_xyz = (True, False, True), True, (2, 2, 2)
+    if animated:                        # and a driver on a constraint of the pose (Rigify's switches)
+        pb.keyframe_insert("location", frame=1)
+        pb.constraints.new("COPY_ROTATION").name = "Switch"
+        pb.constraints["Switch"].driver_add("influence").driver.expression = "0.25"
+    L.tick_like("add a posed armature")
+    if not animated:                    # (a later pose step wrote the pose over the body's object)
+        pb = C.object.pose.bones[0]
+        pb.rotation_euler = (0.3, 0, 0)
+        L.tick_like("pose it")
+    settings = lambda ob: ([(tuple(p.lock_location), p.lock_rotation_w, _r(p.custom_shape_scale_xyz)) for p in ob.pose.bones],
+                           sorted(d.data_path for d in ob.animation_data.drivers) if ob.animation_data else [])
+    want = pose_state(C.object), settings(C.object)
+    C.scene.hindsight.use_global = True
+    try:
+        L.goto_after(start)
+        assert "Armature" not in C.scene.objects
+        L.goto_after(L.max_seq())
+        ob = C.scene.objects["Armature"]
+        C.view_layer.update()
+        assert (pose_state(ob), settings(ob)) == want, ((pose_state(ob), settings(ob)), want)
+    finally:
+        C.scene.hindsight.use_global = False
+
+
+def test_pose_of_an_armature_that_comes_back():
+    _comes_back(animated=False)
+
+
+def test_pose_of_an_animated_armature_that_comes_back():
+    _comes_back(animated=True)
+
+
 if __name__ == "__main__":
     H.run(test_pose_comes_back)
     H.run(test_animated_bone_left_out)
     H.run(test_bones_come_back)
+    H.run(test_pose_of_an_armature_that_comes_back)
+    H.run(test_pose_of_an_animated_armature_that_comes_back)
     H.finish()

@@ -112,11 +112,13 @@ def _edit_bones(ob, want) -> None:
         vl.objects.active = prev_active
 _POSE_FIELDS = (("location", 3), ("rotation_quaternion", 4), ("rotation_euler", 3),
                 ("rotation_axis_angle", 4), ("scale", 3))
+# a pose bone's other settings (locks, custom shape, IK limits, B-Bone values): kept in an object's body (#15)
+_POSE_SKIP = frozenset(_UI_PROPS | {"name", "rotation_mode", "matrix", "matrix_basis"} | {f for f, _k in _POSE_FIELDS})
 
 
-def pose_values(ob) -> dict:
+def pose_values(ob, settings: bool = False) -> dict:
     """An armature object's pose: each pose bone's transform and rotation mode, its constraint stack
-    and its custom properties. What an animation or driver sets is ANIMATED."""
+    and its custom properties (settings: and its other settings). What an animation or driver sets is ANIMATED."""
     pose = ob.pose
     if pose is None:
         return {}
@@ -146,13 +148,21 @@ def pose_values(ob) -> dict:
         props = _group_json(pb)
         if props:
             row["props"] = props
+        if settings:
+            row["values"] = struct_values(pb, _POSE_SKIP, anim=anim or None)
         out[name] = row
     return out
 
 
 def write_pose(ob, want: dict) -> None:
+    if not isinstance(want, dict):
+        return
     pose = ob.pose
-    if pose is None or not isinstance(want, dict):
+    if pose is None and want:
+        # #15: Blender makes an object's pose on its first evaluation; an armature that just came back has none yet
+        bpy.context.view_layer.update()
+        pose = ob.pose
+    if pose is None:
         return
     for pb in pose.bones:
         row = want.get(pb.name)
@@ -173,5 +183,7 @@ def write_pose(ob, want: dict) -> None:
                 _write_constraints(ob, row.get("constraints") or [], holder=pb,
                                    base=f'pose.bones["{bpy.utils.escape_identifier(pb.name)}"].')
             _write_group(pb, row.get("props") or {})
+            if row.get("values"):
+                set_struct_values(pb, row["values"])
         except Exception as e:
             log.error_once(("pose", str(e)), f"could not restore the pose of {pb.name}: {e}", e)
