@@ -1531,33 +1531,50 @@ STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every st
                 "this one can't be crossed. Update Hindsight to go past it")
 
 
-def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None:
+OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
+                     "written, so '{owner}' keeps its changes of it")
+
+
+def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None | bool:
     """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
     the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
-    None: target's own state is written (nothing to merge, or a topology change)"""
+    D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
+    of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
+    nothing is written. None: target's own state is written (nothing to merge)"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
-    if ost is None or st.removed or not ost.counts == st.counts == was.counts:
+    if ost is None:
         return None
     now, old, theirs = st.light, was.arrays, ost.light
-    if any(k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
-           or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):
-        return None         # also "__TOPO__" and the topology keys
-    for k in keys:
-        i = np.flatnonzero(old[k] != now[k])
-        theirs[k][i] = now[k][i]
+    if not st.removed and ost.counts == st.counts == was.counts and not any(
+            k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
+            or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
+        for k in keys:
+            i = np.flatnonzero(old[k] != now[k])
+            theirs[k][i] = now[k][i]
+        return ost
+    h = _REG.history_for(owner)
+    mine = ost.arrays
+    if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
+            or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
+        return False
+    ost.set_snapshot(st.to_snapshot())
     return ost
 
 
-def _crossings(h, pos: int, states: dict):
+def _crossings(h, pos: int, states: dict, movers=()):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
-    of the mesh it leaves, what is written after it of the mesh it starts"""
+    of the mesh it leaves, what is written after it of the mesh it starts. D233: each part with the mesh state of
+    each of movers before it (for _owner_merge)"""
     es, fwd = h.entries, pos > h.cursor
+
+    def was():
+        return {m: states[m].to_snapshot() for m in movers}
     sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
     for i in (sw if fwd else sw[::-1]):
-        b = h.cursor
-        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook)
+        b, w = h.cursor, was()
+        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook), w
         h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
         target = es[i].target
         if target in states:            # D197: a DATA step with no records, so its state is set here
@@ -1567,8 +1584,8 @@ def _crossings(h, pos: int, states: dict):
             datarec._MESH_OF[target] = ob.data.as_pointer()
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
-    b = h.cursor
-    yield b, h.goto(pos, states, join_hook=_join_hook)
+    b, w = h.cursor, was()
+    yield b, h.goto(pos, states, join_hook=_join_hook), w
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
@@ -1605,14 +1622,13 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = final and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
-    # D204: the mesh state before the jump of an object (using a mesh another object records) whose mesh steps it
-    # crosses: they may land on a mesh another object records (one it left, #156, #164), written by _owner_merge.
-    # shortcut: not across a switch (#157), which sets the state in between
+    # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
+    # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+    swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh") not in (None, "switched")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
-    movers = {m for m in movers if datarec.mesh_owned_elsewhere(find_object(m))}
-    was = {m: states[m].to_snapshot() for m in movers} if not any(datarec.is_switch(e.meta) for e in crossed) else {}
-    for b, part in _crossings(h, pos, states):
+    movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
+    for b, part, was in _crossings(h, pos, states, movers):
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
@@ -1660,7 +1676,11 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            _write_state(ob, _owner_merge(ob, target, st, mesh_keys, was.get(target)) or st, mesh_keys, final)
+            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target))
+            if merged is not False:
+                _write_state(ob, merged or st, mesh_keys, final)
+            elif final:
+                log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob)

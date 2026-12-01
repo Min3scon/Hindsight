@@ -610,6 +610,55 @@ def test_two_changes_of_mesh_in_a_row():
             assert now == want, (name, pos, O.diff(now, want)[:4])
 
 
+def test_an_edit_with_a_change_of_mesh_after_one_onto_a_mesh_nothing_records():
+    """D230 (D203's limit): E.data = a copy of A's cube, a mesh nothing else records (E's state is read again from
+    it), then one operation moves vertex 0 of the copy and sets E.data = B.data. D203 took E's state to be of a mesh
+    an earlier change of mesh left, so the second change of mesh made no mesh step of the copy: back one, the copy
+    kept the move. With and without a mesh step of the grid before (a move of vertex 3, so #157 switches E's state)."""
+    import tempfile
+    for step_before in (False, True):
+        def move3():
+            me = bpy.data.objects["E"].data
+            me.vertices[3].co.z = 0.5
+            me.update()
+            return {"FINISHED"}
+
+        def own_copy():
+            bpy.data.objects["E"].data = bpy.data.objects["A"].data.copy()
+            bpy.data.objects["E"].data.name = "Copy"
+            return {"FINISHED"}
+
+        def move_and_link():
+            me = bpy.data.objects["E"].data
+            me.vertices[0].co.x += 0.25
+            me.update()
+            bpy.data.objects["E"].data = bpy.data.objects["B"].data
+            return {"FINISHED"}
+        ops = [T.Op("move vertex 3 of E's grid", move3, ["E"])] if step_before else []
+        r = L.Run(ops + [T.Op("E.data = a copy of A's mesh", own_copy, ["E"]),
+                         T.Op("move vertex 0 of the copy, E.data = B.data", move_and_link, ["E"])])
+        L.check_undo_matching(r)
+        uid = idmap.uid_of(bpy.data.objects["E"])
+        n = len(r.states) - 1
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_copyleft_"), "copyleft.blend")
+        for when in ("before a reload", "after a reload"):
+            if when == "after a reload":
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                bpy.ops.wm.open_mainfile(filepath=path)
+                prefs.FORCE["record_scope"] = "EVERYTHING"
+                datarec.refresh_mesh_users()
+            h = runtime.reg().history_for(uid)
+            lens = L.lengths()
+            for pos in (n - 1, n, n - 1, 0, n):
+                runtime._goto_history(h, r.lens[pos][uid], True)      # (#157: the switch is a step too)
+                L.tick_like("tick")
+                for name in ("E", "B", "A"):
+                    now = L._own(O.object_state(bpy.data.objects[name], derived=False))
+                    want = L._own(r.states[pos][name], r.renames)
+                    assert now == want, (step_before, when, name, pos, O.diff(now, want)[:4])
+                assert L.lengths() == lens, (step_before, when, pos, "a step was recorded")
+
+
 def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
     """D204 (review of #166): F is a linked duplicate of E's grid. One operation moves vertex 0 and sets E.data =
     B.data (a "left" step of the grid, #164), so F records the grid and moves vertex 5 (a step of F's). E back one
@@ -659,6 +708,96 @@ def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
                 assert abs(v[0].co.x - x0) < 1e-6, (where, v[0].co.x)
                 assert abs(v[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone", v[5].co.z)
                 assert len(runtime.reg().history_for(fu).entries) == n, (where, "a step of F's was recorded")
+
+
+def _with_f():
+    L.fresh_scene()
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("F", bpy.data.objects["E"].data))
+
+
+def _move(name, i, axis, value):
+    def run():
+        me = bpy.data.objects[name].data
+        setattr(me.vertices[i].co, axis, value)
+        me.update()
+        return {"FINISHED"}
+    return run
+
+
+def test_a_topology_change_of_the_mesh_left_and_a_linked_duplicates_edits():
+    """D232 (D204's limit): F is a linked duplicate of E's grid. E deletes a face of the grid and sets E.data = B.data
+    (one operation, a "left" step, or two, #156), so F records the grid. D204 merges only what E's steps change, which
+    it can't across a topology change, so E back one wrote E's whole state onto F's grid: F's move of vertex 5 since
+    was lost and F's next tick made that a step of F's (without F's move, the tick still recorded the face coming
+    back as F's). Now E's steps aren't written onto F's grid while F has edits of its own there (a warning says so);
+    without them they are, and F's state takes them."""
+    import bmesh
+    from hindsight.bl import log
+
+    def delete_a_face():
+        me = bpy.data.objects["E"].data
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bm.faces.ensure_lookup_table()
+        bmesh.ops.delete(bm, geom=[bm.faces[0]], context="FACES_ONLY")
+        bm.to_mesh(me)
+        bm.free()
+        me.update()
+        return {"FINISHED"}
+    for one_op in (True, False):
+        for f_edits in (True, False):
+            def link():
+                if one_op:
+                    delete_a_face()
+                bpy.data.objects["E"].data = bpy.data.objects["B"].data
+                return {"FINISHED"}
+            ops = [] if one_op else [T.Op("delete a face of E's mesh", delete_a_face, ["E"])]
+            ops += [T.Op("E.data = B.data", link, ["E"])]
+            if f_edits:
+                ops += [T.Op("move vertex 5 of F's mesh", _move("F", 5, "z", 1.0), ["F"])]
+            L.Run(ops, setup=_with_f)
+            uid = idmap.uid_of(bpy.data.objects["E"])
+            h, n = runtime.reg().history_for(uid), L.lengths()
+            log._LINES.clear()
+            for pos in (0, len(h.entries), 0):
+                runtime._goto_history(h, pos, True)
+                L.tick_like("tick")
+                me, where = bpy.data.objects["F"].data, (one_op, f_edits, pos)
+                assert L.lengths() == n, (where, "a step was recorded")
+                assert bpy.data.objects["E"].data == (me if pos == 0 else bpy.data.objects["B"].data), where
+                if f_edits:
+                    assert abs(me.vertices[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone")
+                    assert len(me.polygons) == 63, (where, "E's steps were written onto F's grid", len(me.polygons))
+                else:
+                    assert len(me.polygons) == (64 if pos == 0 else 63), (where, len(me.polygons))
+            warned = any(runtime.OWNER_EDITED_TEXT.format(obj="E", owner="F") in x for x in log._LINES)
+            assert warned == f_edits, (one_op, f_edits, "the warning", list(log._LINES)[-3:])
+
+
+def test_a_linked_duplicate_keeps_its_edits_across_a_switch():
+    """D233 (D204's limit): F is a linked duplicate of E's grid. E moves vertex 0, then sets E.data = a copy of A's
+    cube (#157's switch with it, D231), moves vertex 0 of the copy, and F moves vertex 5 of the grid. E back to the
+    start crossed the switch, and E used a mesh of its own, so D204 merged nothing: E's whole state was written onto
+    F's grid, vertex 5 went back and F's next tick made that a step of F's."""
+    def own_copy():
+        bpy.data.objects["E"].data = bpy.data.objects["A"].data.copy()
+        bpy.data.objects["E"].data.name = "Copy"
+        return {"FINISHED"}
+    L.Run([T.Op("move vertex 0 of E's grid", _move("E", 0, "x", -0.75), ["E"]),
+           T.Op("E.data = a copy of A's mesh", own_copy, ["E"]),
+           T.Op("move vertex 0 of the copy", _move("E", 0, "x", 0.5), ["E"]),
+           T.Op("move vertex 5 of F's mesh", _move("F", 5, "z", 1.0), ["F"])], setup=_with_f)
+    uid, fu = idmap.uid_of(bpy.data.objects["E"]), idmap.uid_of(bpy.data.objects["F"])
+    h, n = runtime.reg().history_for(uid), len(runtime.reg().history_for(fu).entries)
+    for pos, x0, copy_x0 in ((0, -1.0, None), (len(h.entries), -0.75, 0.5), (0, -1.0, None)):
+        runtime._goto_history(h, pos, True)
+        L.tick_like("tick")
+        v = bpy.data.objects["F"].data.vertices
+        assert abs(v[0].co.x - x0) < 1e-6, (pos, v[0].co.x)
+        assert abs(v[5].co.z - 1.0) < 1e-6, (pos, "F's move of vertex 5 was undone", v[5].co.z)
+        assert len(runtime.reg().history_for(fu).entries) == n, (pos, "a step of F's was recorded")
+        if copy_x0 is not None:
+            assert abs(bpy.data.objects["E"].data.vertices[0].co.x - copy_x0) < 1e-6, pos
 
 
 def test_blenders_undo_of_that_jump():
@@ -780,6 +919,51 @@ def test_blenders_undo_of_a_change_of_mesh():
         for pos in (0, 1, 2):
             runtime._goto_history(h, pos, True)
             assert [tuple(v.co) for v in bpy.data.objects["B"].data.vertices] == mine, (pos, "B's mesh was written")
+    finally:
+        u.close()
+
+
+def test_blenders_undo_of_a_change_of_mesh_onto_a_mesh_nothing_records():
+    """D231: a vertex of E's grid moved, E.data = a copy of A's cube (E's state read from it: #157's switch, recorded
+    after the change of mesh), then a vertex of the copy moved with E.data = B.data. Ctrl+Z three times and
+    Ctrl+Shift+Z three times: E's cursor follows each (the switch with its change of mesh), nothing is recorded, and
+    E's jumps after it write each mesh as recorded."""
+    from tests import t1_real_undo as RU
+    L.fresh_scene()
+    L.track_all()
+    u = RU.RealUndo()
+    try:
+        def move3():
+            me = bpy.data.objects["E"].data
+            me.vertices[3].co.z = 0.5
+            me.update()
+
+        def own_copy():
+            bpy.data.objects["E"].data = bpy.data.objects["A"].data.copy()
+            bpy.data.objects["E"].data.name = "Copy"
+
+        def move_and_link():
+            me = bpy.data.objects["E"].data
+            me.vertices[0].co.x += 0.25
+            me.update()
+            bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        u.op("move vertex 3 of E's grid", move3)
+        u.op("E.data = a copy of A's mesh", own_copy)
+        u.op("move vertex 0 of the copy, E.data = B.data", move_and_link)
+        h = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
+        n0, seqs = RU.lengths(), [e.meta.get("seq") for e in h.entries]
+        for direction in ("undo",) * 3 + ("redo",) * 3:
+            label, problems = u.move(direction)
+            L.tick_like("tick")
+            assert not problems, (direction, label, problems)
+            assert RU.lengths() == n0, (direction, label, "a step was recorded")
+            assert [e.meta.get("seq") for e in h.entries] == seqs, (direction, label, "E's steps changed")
+        for pos, mesh, z3, x0 in ((0, "Grid", 0.0, -1.0), (len(h.entries), "Cylinder", 0.5, -0.75),
+                                  (1, "Grid", 0.5, -1.0), (len(h.entries), "Cylinder", 0.5, -0.75)):
+            runtime._goto_history(h, pos, True)
+            assert bpy.data.objects["E"].data.name == mesh, (pos, bpy.data.objects["E"].data.name)
+            got = bpy.data.meshes["Grid"].vertices[3].co.z, bpy.data.meshes["Copy"].vertices[0].co.x
+            assert abs(got[0] - z3) < 1e-6 and abs(got[1] - x0) < 1e-6, (pos, got)
     finally:
         u.close()
 
@@ -1344,8 +1528,12 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_a_mesh_made_again_keeps_its_drivers, test_a_change_of_mesh_with_an_update_of_the_mesh_it_leaves,
            test_a_script_edits_the_mesh_it_leaves_and_changes_mesh,
            test_a_mesh_left_by_that_step_is_made_again_as_it_left_it, test_two_changes_of_mesh_in_a_row,
-           test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left, test_blenders_undo_of_that_jump,
+           test_an_edit_with_a_change_of_mesh_after_one_onto_a_mesh_nothing_records,
+           test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left,
+           test_a_topology_change_of_the_mesh_left_and_a_linked_duplicates_edits,
+           test_a_linked_duplicate_keeps_its_edits_across_a_switch, test_blenders_undo_of_that_jump,
            test_blenders_undo_of_that_step, test_blenders_undo_of_a_change_of_mesh,
+           test_blenders_undo_of_a_change_of_mesh_onto_a_mesh_nothing_records,
            test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh,
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
