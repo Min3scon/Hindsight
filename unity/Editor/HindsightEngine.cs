@@ -262,6 +262,22 @@ namespace Hindsight.Data
             }
         }
 
+        /// <summary>The index part around <paramref name="doc"/> (its JSON).</summary>
+        public static byte[] BuildIndex(byte[] doc)
+        {
+            HindsightEngine.EnsureLoaded();
+            HindsightEngine.Check(HindsightNative.hs_f5_index_build(doc, HindsightEngine.Len(doc), out HsBuf part));
+            return HindsightEngine.Take(part);
+        }
+
+        /// <summary>The JSON an index part holds; <see cref="InvalidDataException"/> when it is damaged or not an index part.</summary>
+        public static byte[] ReadIndex(byte[] part)
+        {
+            HindsightEngine.EnsureLoaded();
+            HindsightEngine.Check(HindsightNative.hs_f5_index_read(part, HindsightEngine.Len(part), out nuint off, out nuint len));
+            return HindsightEngine.Slice(part, off, len);
+        }
+
         /// <summary>A step part's steps, each checked against its CRC-32, and its metas (null when they are damaged).
         /// <see cref="InvalidDataException"/> when the part or a step is damaged.</summary>
         public static (ulong First, List<byte[]> Steps, byte[] Metas) ReadPart(byte[] part)

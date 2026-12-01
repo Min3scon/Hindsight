@@ -186,10 +186,14 @@ namespace Hindsight.Editor
     {
         private EngineJournal journal;
         private readonly Action<HistoryRecord> next;
+        private readonly Func<string, string> fileOf;
 
-        public EngineStepWriter(string journalPath, Action<HistoryRecord> next = null, string oldJournal = null)
+        /// <summary><paramref name="fileOf"/> gives a scene's .hindsight file (#198), or null for a scene without one;
+        /// by default the file next to a scene saved under Assets.</summary>
+        public EngineStepWriter(string journalPath, Action<HistoryRecord> next = null, string oldJournal = null, Func<string, string> fileOf = null)
         {
             this.next = next;
+            this.fileOf = fileOf ?? HindsightFile.PathOfScene;
             Open(journalPath, oldJournal);
         }
 
@@ -200,11 +204,12 @@ namespace Hindsight.Editor
             string meta = JsonUtility.ToJson(Meta.Of(record));
             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(meta), payload);
             journal.Flush(false);
+            SceneHistory h = History(record.SceneId);
             try { Track(record.SceneId, payload); }
             finally
             {
                 // The step is kept even when its checkpoint fails; its meta stays beside it.
-                if (MetasOf(record.SceneId).Count < StepCount(record.SceneId)) MetasOf(record.SceneId).Add(meta);
+                if (h.Metas.Count < h.Steps.Count) h.Metas.Add(meta);
             }
             next?.Invoke(record);
         }
@@ -246,6 +251,21 @@ namespace Hindsight.Editor
         }
 
         public void Dispose() => journal.Dispose();
+
+        internal static HistoryRecord RecordOf(string meta, byte[] payload) => Meta.ToRecord(meta, payload);
+
+        /// <summary>A step part's metas JSON array, each meta as the writer wrote it; <see cref="InvalidDataException"/>
+        /// when it is damaged or does not hold <paramref name="count"/> metas.</summary>
+        internal static List<string> SplitMetas(byte[] metas, int count)
+        {
+            Meta[] items = null;
+            try { items = JsonUtility.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
+            catch (ArgumentException) { }
+            if (items == null || items.Length != count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
+            var list = new List<string>(count);
+            foreach (Meta item in items) list.Add(JsonUtility.ToJson(item));
+            return list;
+        }
 
         /// <summary>A step's record fields; field names are the format's.</summary>
         [Serializable]
