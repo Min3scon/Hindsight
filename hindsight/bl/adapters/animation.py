@@ -54,10 +54,6 @@ def _set_keys(fc, r) -> None:
     fc.update()
 
 
-def _points(m) -> list:
-    return [[p.frame, p.min, p.max] for p in m.control_points]
-
-
 def _mods_of(fc) -> list:
     """#15: an F-curve's modifiers, a driver's or an action's (Rigify inverts its switches with a Generator,
     1 - x), with an Envelope's control points."""
@@ -66,7 +62,7 @@ def _mods_of(fc) -> list:
         v = struct_values(m)
         v["type"] = m.type
         if m.type == "ENVELOPE":
-            v["points"] = _points(m)
+            v["points"] = [[p.frame, p.min, p.max] for p in m.control_points]
         out.append(v)
     return out
 
@@ -83,7 +79,7 @@ def _set_mods(fc, mods: list) -> None:
     for m, mw in zip(fc.modifiers, mods):
         set_struct_values(m, {k: x for k, x in mw.items() if k not in ("type", "points")})
         pts = mw.get("points")
-        if pts is not None and m.type == "ENVELOPE" and _points(m) != pts:
+        if pts is not None and m.type == "ENVELOPE" and [[p.frame, p.min, p.max] for p in m.control_points] != pts:
             cp = m.control_points
             while len(cp):
                 cp.remove(cp[0])
