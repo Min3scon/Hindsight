@@ -336,9 +336,15 @@ namespace Hindsight.Editor
                 for (int i = payload.objects.Length - 1; i >= 0; i--)
                 {
                     ObjectEntry entry = payload.objects[i];
+                    if (IsSceneSettings(entry)) continue;
                     if (entry.change == "created") SetInactive(entry.objectId);
-                    else if (entry.before != null) ApplyState(entry.objectId, entry.before);
+                    else if (entry.before != null)
+                    {
+                        ApplyState(entry.objectId, entry.before);
+                        ApplyProperties(entry, false);
+                    }
                 }
+                ApplySiblingOrder(payload, false);
                 return;
             }
             if (record.Kind == "object-created")
@@ -357,9 +363,15 @@ namespace Hindsight.Editor
             {
                 foreach (ObjectEntry entry in payload.objects)
                 {
+                    if (IsSceneSettings(entry)) continue;
                     if (entry.change == "deleted") SetInactive(entry.objectId);
-                    else if (entry.after != null) ApplyState(entry.objectId, entry.after);
+                    else if (entry.after != null)
+                    {
+                        ApplyState(entry.objectId, entry.after);
+                        ApplyProperties(entry, true);
+                    }
                 }
+                ApplySiblingOrder(payload, true);
                 return;
             }
             if (record.Kind == "object-deleted")
@@ -374,6 +386,80 @@ namespace Hindsight.Editor
         {
             try { return JsonUtility.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(record.CopyPayload())); }
             catch { return null; }
+        }
+
+        // Scene lighting and render settings are recorded, never replayed: the user's lighting stays untouched.
+        private static bool IsSceneSettings(ObjectEntry entry)
+            => string.Equals(entry.objectId, HindsightSceneCapture.SceneSettingsId, StringComparison.Ordinal);
+
+        /// <summary>Sets a step's recorded field values on the preview object's components, through SerializedObject
+        /// writes, one component at a time in the recorded order (an array's size before its elements).</summary>
+        private void ApplyProperties(ObjectEntry entry, bool forward)
+        {
+            if (entry.properties == null || entry.properties.Length == 0) return;
+            if (!objects.TryGetValue(entry.objectId, out GameObject gameObject) || gameObject == null) return;
+            SerializedObject serialized = null;
+            string key = null;
+            try
+            {
+                foreach (PropertyEntry property in entry.properties)
+                {
+                    if (property.component != key)
+                    {
+                        if (serialized != null) { serialized.ApplyModifiedPropertiesWithoutUndo(); serialized.Dispose(); }
+                        key = property.component;
+                        UnityEngine.Object target = FindTarget(gameObject, key);
+                        serialized = target != null ? new SerializedObject(target) : null;
+                    }
+                    if (serialized == null || Skipped(serialized.targetObject, property.path)) continue;
+                    if (HindsightPropertyValues.TryWrite(serialized, property.path, forward ? property.after : property.before, PreviewObject, out bool structural)
+                        && structural)
+                    {
+                        serialized.ApplyModifiedPropertiesWithoutUndo();
+                        serialized.Update();
+                    }
+                }
+            }
+            finally
+            {
+                if (serialized != null) { serialized.ApplyModifiedPropertiesWithoutUndo(); serialized.Dispose(); }
+            }
+        }
+
+        private GameObject PreviewObject(string objectId)
+            => objects.TryGetValue(objectId, out GameObject gameObject) ? gameObject : null;
+
+        // Scripts stay disabled in the preview (see MapTree), and a component keeps its script.
+        private static bool Skipped(UnityEngine.Object target, string path)
+            => path == "m_Script" || (path == "m_Enabled" && target is MonoBehaviour);
+
+        /// <summary>The object itself for "UnityEngine.GameObject", otherwise the component named "Type#index".</summary>
+        private static UnityEngine.Object FindTarget(GameObject gameObject, string key)
+        {
+            if (key == HindsightPropertyValues.GameObjectKey) return gameObject;
+            int hash = key.LastIndexOf('#');
+            if (hash < 0 || !int.TryParse(key.Substring(hash + 1), out int index)) return null;
+            string typeName = key.Substring(0, hash);
+            foreach (Component component in gameObject.GetComponents<Component>())
+                if (component != null && component.GetType().FullName == typeName && index-- == 0) return component;
+            return null;
+        }
+
+        /// <summary>A reorder records every sibling it moved; placing them in ascending order gives the recorded order
+        /// whichever order the entries came in.</summary>
+        private void ApplySiblingOrder(SceneChangePayload payload, bool forward)
+        {
+            var placed = new List<KeyValuePair<int, Transform>>();
+            foreach (ObjectEntry entry in payload.objects)
+            {
+                ObjectState state = forward ? entry.after : entry.before;
+                if (IsSceneSettings(entry) || state == null || entry.change == (forward ? "deleted" : "created")) continue;
+                if (objects.TryGetValue(entry.objectId, out GameObject gameObject) && gameObject != null)
+                    placed.Add(new KeyValuePair<int, Transform>(Mathf.Max(0, state.siblingIndex), gameObject.transform));
+            }
+            if (placed.Count < 2) return;
+            placed.Sort((a, b) => a.Key.CompareTo(b.Key));
+            foreach (KeyValuePair<int, Transform> pair in placed) pair.Value.SetSiblingIndex(pair.Key);
         }
 
         private void SetInactive(string objectId)
@@ -512,6 +598,16 @@ namespace Hindsight.Editor
             public string change;
             public ObjectState before;
             public ObjectState after;
+            public PropertyEntry[] properties;
+        }
+
+        [Serializable]
+        private sealed class PropertyEntry
+        {
+            public string component;
+            public string path;
+            public string before;
+            public string after;
         }
 
         [Serializable]
