@@ -61,7 +61,7 @@ namespace Hindsight.Editor
         private static HistoryDataLayer data;
         private static EditorHistoryPolling polling;
         private static SceneChangeSource source;
-        private static JournalStepWriter journalWriter;
+        private static ISceneStepWriter defaultWriter;
         private static bool initialized;
         private static Exception captureError;
         private static readonly Stopwatch recorderClock = new Stopwatch();
@@ -71,8 +71,10 @@ namespace Hindsight.Editor
         public static Exception LastError => captureError ?? (data != null ? data.LastError : null);
         /// <summary>Total time spent in the recorder's editor callbacks, for budgets and benchmarks.</summary>
         public static TimeSpan RecorderTime => recorderClock.Elapsed;
-        /// <summary>Where steps go; null writes the baseline history format. The engine bridge (#189) sets its own.</summary>
+        /// <summary>Where steps go instead of <see cref="DefaultWriter"/> when set.</summary>
         public static ISceneStepWriter StepWriter { get; set; }
+        /// <summary>The engine writer (#189), or the baseline one when HINDSIGHT_BASELINE_WRITER is defined (until #198).</summary>
+        public static ISceneStepWriter DefaultWriter => defaultWriter;
         public static event Action StatusChanged;
         public static event Action HistoryChanged;
         public static event Action CaptureSessionChanged;
@@ -141,7 +143,11 @@ namespace Hindsight.Editor
                 data.RecordCommitted += OnRecordCommitted;
                 source = new SceneChangeSource();
                 data.AddSource(source);
-                journalWriter = new JournalStepWriter(AppendRecord);
+#if HINDSIGHT_BASELINE_WRITER
+                defaultWriter = new JournalStepWriter(AppendRecord);
+#else
+                defaultWriter = new EngineStepWriter(Path.Combine(projectRoot, ".hindsight", "engine.journal"), AppendRecord);
+#endif
 
                 SeedLoadedScenes();
                 initialized = true;
@@ -579,7 +585,7 @@ namespace Hindsight.Editor
                 restructuredRoots.Clear();
             }
 
-            ISceneStepWriter writer = StepWriter ?? journalWriter;
+            ISceneStepWriter writer = StepWriter ?? defaultWriter;
             long now = DateTime.UtcNow.Ticks;
             foreach (SceneStep step in steps.Values)
             {
@@ -1025,7 +1031,8 @@ namespace Hindsight.Editor
             journal = null;
             data = null;
             source = null;
-            journalWriter = null;
+            (defaultWriter as IDisposable)?.Dispose();
+            defaultWriter = null;
             knownObjects.Clear();
             knownSceneIds.Clear();
             knownRootCounts.Clear();

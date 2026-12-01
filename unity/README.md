@@ -6,6 +6,7 @@ This folder is the Unity package `com.hindsight` for Unity 6 (6000.0) or newer. 
 
 - `package.json`: the package manifest.
 - `Editor/`: the baseline code, as imported, in two Editor-only assemblies: `Hindsight.Data` (journal and data layer) and `Hindsight.Editor` in `Editor/UI` (capture, timeline, replay, time-lapse export, settings).
+- `Plugins/`: the shared Rust engine as a native plugin (see "Engine bridge" below).
 - `Prefs/`: the default preferences and colour assets.
 - `Tests/Editor/`: Unity Test Framework edit-mode tests (`Hindsight.Editor.Tests`). They pin what the baseline does: objects created, deleted and moved are recorded, Undo of each is recorded too, and the steps reach the journal and replay in the Scene View preview.
 - `.TestProject/`: a small Unity 6 test host project. It loads this package by local path (`file:../..`) and lists it under `testables`. Unity skips folders whose names start with a dot, so this project is never imported with the package.
@@ -28,7 +29,7 @@ The first command compiles the package; search `compile.log` for `error CS` and 
 
 ## Install and share Hindsight
 
-Hindsight is an Editor-only tool for Unity 6 (6000.0) or newer. It has no third-party package, Python runtime, native plugin or external encoder dependency.
+Hindsight is an Editor-only tool for Unity 6 (6000.0) or newer. It has no third-party package, Python runtime or external encoder dependency; its one native plugin is Hindsight's own engine.
 
 ### Create a clean Unity package
 
@@ -59,7 +60,7 @@ The toolbar draws the orange history track from the supplied reference. It resiz
 
 The Capture Timelapse button replays the selected Scene history into a temporary Preview Scene and writes the selected MP4 or animated GIF plus a JSON manifest. MP4 encoding uses Unity's built-in Editor `MediaEncoder`; GIF encoding uses Hindsight's package-free GIF89a writer with a fixed 3-3-2 color palette. No external encoder or additional package is required. GIF output is limited to 256 colors, loops continuously, and can be much larger and slower to export than MP4. The default destination is `Assets/Plugins/Hindsight/Exports`; choose another folder inside `Assets` in Hindsight Settings. The frame limit defaults to 300 and can be raised to 1,000. Resolution presets are 720p, 1080p, 1440p and 4K; MP4 exports at 30 fps and GIF uses centisecond frame delays that preserve the requested duration. Capture Camera can use the current Scene View, perspective or orthographic projection, or Top Down, Front and Side orthographic views centered on the Scene View pivot. Drag a GameObject from a loaded Scene into Center Point to aim the capture camera at it and follow its recorded position during replay; clear the field to use the Scene View pivot. The selected object is stored by its Hindsight history ID, not as a scene-object reference in the preferences asset. IDs for objects in saved Scenes are stable; unsaved Scene IDs last for the Editor session and should be reassigned after saving. Scrubbing and capture leave the live Scene untouched. Existing objects retain their current components in the preview, while objects recreated from deletion records receive their recorded component types; serialized component fields are not captured yet. All capture, replay and GUI code lives in Editor-only assemblies. Keep the included `.meta` files with the scripts and preference assets to preserve their GUID references.
 
-Hindsight records locally and does not permanently restore scenes or transmit over a network. Timelapse output is encoded locally through Unity's Editor media API for MP4 and the C# standard library for GIF. There are no external packages, processes, runtimes, or native plugins. The core uses the C# standard library; capture, replay, scheduling, MP4 encoding and asset-lifetime adapters use UnityEditor. The assemblies are Editor-only.
+Hindsight records locally and does not permanently restore scenes or transmit over a network. Timelapse output is encoded locally through Unity's Editor media API for MP4 and the C# standard library for GIF. There are no external packages, processes or runtimes; the one native plugin is Hindsight's own engine. The core uses the C# standard library; capture, replay, scheduling, MP4 encoding and asset-lifetime adapters use UnityEditor. The assemblies are Editor-only.
 
 ## Scene change capture
 
@@ -70,6 +71,18 @@ Capture records one step per user operation, holding only what changed (#177). U
 Saved scenes use their asset GUID and saved scene objects use Unity GlobalObjectIds. Unsaved scenes use session IDs; unsaved object IDs last for the current Unity Editor session. A record payload is UTF-8 JSON schema version 2: `objects` lists each object the step created, deleted or changed with its before/after state (name, parent ID, sibling order, active state, Transform values, component type names), the properties that changed (component key such as `UnityEngine.BoxCollider#0`, value path, before, after; references as `asset:<guid>:<fileId>:<name>` or `scene:<object ID>`) and the components added or removed. The first object also fills the schema 1 fields (`objectId`, `before`, `after`). Replay applies the object states; it does not yet set component field values. Branching is still a future step.
 
 Each record carries source asset GUIDs found in the object's serialized component references, prefab source and recursive asset dependencies. If the asset scan cannot complete, the manifest is marked unknown so the deletion policy can remove it conservatively. A step that changes an object reference reads the object's asset manifest again. The capture queue is in memory until the journal flushes and acknowledges each record; a crash can lose changes that had not yet been flushed.
+
+## Engine bridge
+
+Steps go into the shared Rust engine, the one Blender's add-on uses (#189). `Editor/HindsightEngine.cs` is a thin layer over its C ABI (`native/cabi/include/hindsight.h`): one P/Invoke per function (a test checks each against the header), SafeHandles for the journal, records, step part and history handles, and each error code as an exception (`ArgumentException`, `IOException`, `ObjectDisposedException` for a closed journal, `InvalidDataException` for damaged bytes, `InvalidOperationException` for an engine bug). The engine catches its own panics, so nothing crosses the boundary. `EngineStepWriter` writes each step as one STEP record in `.hindsight/engine.journal` (its metadata JSON as the header, the payload above as the payload) and can pack the steps into a format 5 step part. The timeline still reads the baseline journal, so the engine writer passes each record on to it until the `.hindsight` file (#198) takes over. Define `HINDSIGHT_BASELINE_WRITER` (for example in `Assets/csc.rsp`) to write the baseline journal alone.
+
+| Platform | Plugin | Status |
+| --- | --- | --- |
+| Windows x64 | `Plugins/x86_64/hindsight.dll` | built (Editor only, Windows, x86_64) |
+| macOS (Intel and Apple Silicon) | `Plugins/macOS/libhindsight.dylib` | to come from #201's CI |
+| Linux x64 | `Plugins/Linux/x86_64/libhindsight.so` | to come from #201's CI |
+
+Without its plugin, recording stops with an error naming the file and the platform. The Windows plugin is built from `native/` with `cargo zigbuild --release --package hindsight_cabi --target x86_64-pc-windows-gnu` (the wheel builds' toolchain, see `tools/build_native.sh`) and copied from `target/x86_64-pc-windows-gnu/release/hindsight.dll`.
 
 ## Data flow
 
