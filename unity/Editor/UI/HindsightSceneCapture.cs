@@ -104,6 +104,14 @@ namespace Hindsight.Editor
         public static event Action<HistoryRecord> RecordCaptured;
 
         public static string GetSceneIdForHistory(Scene scene) => GetSceneId(scene);
+
+        /// <summary>An asset changed (#195): it joins the current operation's step. False when nothing is being recorded.</summary>
+        internal static bool AssetChanged()
+        {
+            if (!Active) return false;
+            Timed(Touch);
+            return true;
+        }
         public static string GetObjectIdForHistory(GameObject gameObject)
             => GetObjectId(gameObject, GetSceneId(gameObject.scene));
 
@@ -650,6 +658,9 @@ namespace Hindsight.Editor
                 }
 
                 if (settingsDirty) AddSettings(steps);
+                List<AssetChange> assets = HindsightAssetHistory.Collect();
+                Scene active = SceneManager.GetActiveScene();
+                if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
                 Remember(dirtyObjects);
                 Remember(created);
             }
@@ -927,10 +938,12 @@ namespace Hindsight.Editor
         private static float F(Dictionary<string, string> values, string path)
             => values.TryGetValue(path, out string text) && float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 0f;
 
-        private static void Add(Dictionary<string, SceneStep> steps, string sceneId, ObjectChange change)
+        private static void Add(Dictionary<string, SceneStep> steps, string sceneId, ObjectChange change) => Step(steps, sceneId).Objects.Add(change);
+
+        private static SceneStep Step(Dictionary<string, SceneStep> steps, string sceneId)
         {
             if (!steps.TryGetValue(sceneId, out SceneStep step)) steps[sceneId] = step = new SceneStep { SceneId = sceneId };
-            step.Objects.Add(change);
+            return step;
         }
 
         private static void ForgetValues(ObjectSnapshot snapshot)

@@ -14,14 +14,18 @@ namespace Hindsight.Editor
         public string SceneId;
         public long UtcTicks;
         public readonly List<ObjectChange> Objects = new List<ObjectChange>();
+        /// <summary>The project assets the operation changed (#195).</summary>
+        public readonly List<AssetChange> Assets = new List<AssetChange>();
 
         /// <summary>The baseline record kind: created or deleted when the step only adds or only removes
-        /// objects, transform-changed when it only moves objects, object-state-changed otherwise.</summary>
+        /// objects, transform-changed when it only moves objects, asset-changed when it only changes assets,
+        /// object-state-changed otherwise.</summary>
         public string Kind
         {
             get
             {
-                bool created = false, deleted = false, transformOnly = true;
+                if (Objects.Count == 0) return "asset-changed";
+                bool created = false, deleted = false, transformOnly = Assets.Count == 0;
                 foreach (ObjectChange change in Objects)
                 {
                     if (change.Type == ObjectChangeType.Created) created = true;
@@ -111,9 +115,10 @@ namespace Hindsight.Editor
 
         public static HistoryRecord ToRecord(SceneStep step)
         {
-            if (step == null || step.Objects.Count == 0) throw new ArgumentException("A step needs at least one object.", nameof(step));
-            var payload = new StepPayload { schemaVersion = SchemaVersion, objects = new ObjectEntry[step.Objects.Count] };
+            if (step == null || step.Objects.Count + step.Assets.Count == 0) throw new ArgumentException("A step needs at least one object or asset.", nameof(step));
+            var payload = new StepPayload { schemaVersion = SchemaVersion, objects = new ObjectEntry[step.Objects.Count], assets = step.Assets.ToArray() };
             var guids = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (AssetChange asset in step.Assets) guids.Add(asset.guid);
             bool manifestKnown = true;
             for (int i = 0; i < step.Objects.Count; i++)
             {
@@ -137,9 +142,12 @@ namespace Hindsight.Editor
                 if (change.AssetGuids == null) manifestKnown = false;
                 else foreach (string guid in change.AssetGuids) guids.Add(guid);
             }
-            payload.objectId = payload.objects[0].objectId;
-            payload.before = payload.objects[0].before;
-            payload.after = payload.objects[0].after;
+            if (payload.objects.Length > 0)
+            {
+                payload.objectId = payload.objects[0].objectId;
+                payload.before = payload.objects[0].before;
+                payload.after = payload.objects[0].after;
+            }
             string[] manifest = manifestKnown && guids.Count <= 1024 ? new List<string>(guids).ToArray() : null;
             byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(payload));
             return new HistoryRecord(Guid.NewGuid(), step.UtcTicks != 0 ? step.UtcTicks : DateTime.UtcNow.Ticks,
@@ -154,6 +162,7 @@ namespace Hindsight.Editor
             public SceneObjectState before;
             public SceneObjectState after;
             public ObjectEntry[] objects;
+            public AssetChange[] assets;
         }
 
         [Serializable]
