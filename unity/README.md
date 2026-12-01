@@ -108,12 +108,15 @@ The C ABI has no codec, packer, checkpoint record or random read yet, so the C# 
 
 Recovery is the Blender journal's: opening the journal reads its records back and the engine cuts a torn tail (a record the crash cut short) off, so the next step follows the last whole one; a failed write is cut back by the engine. Compaction rewrites the journal crash-safely: the records to keep go into `engine.journal.compact`, which is synced and swapped in with `File.Replace`; a crash before the swap leaves the journal as it was and opening deletes the copy. It keeps every step and every checkpoint a jump can use, and drops a checkpoint hidden by a later, undamaged one of the same scene at the same step (each capture start, so each domain reload, adopts the loaded scenes again at the step they are at). It runs when a scene is saved, and after 5 s without a change, once the hidden checkpoints are at least a quarter of the journal. Clearing a scene's history in Hindsight Settings rewrites the journal the same way; when it keeps the last N steps they start from a new checkpoint of the state they were recorded from.
 
-`JournalTests` checks 10,000 steps on the timeline at once, a torn write, a compaction cut short, compaction keeping every step and the state at every step, clearing and the move of an old journal. Intake, 10,000 one-object moves written through capture's writer until the timeline counts them all, one editor, heavily loaded PC:
+`JournalTests` checks 10,000 steps on the timeline at once, a torn write, a compaction cut short, compaction keeping every step and the state at every step, clearing and the move of an old journal. Intake, 10,000 one-object moves written through capture's writer, then editor ticks until the timeline counts them all (A: a probe on #196's code, B: `TenThousandStepsAreOnTheTimelineAtOnce`), batchmode, heavily loaded PC:
 
 | Round | Write | On the timeline |
 | --- | --- | --- |
-| A: #196's code (double write, timeline on `history.hnd`) | 1,861 ms | 0 of 10,000 at that point; about 288 s for all (#186) |
-| B: the engine journal as the one source | 1,188 ms | 10,000 at 1,189 ms |
+| A1: #196's code (double write, timeline on `history.hnd`) | 1,861 ms | 0 right after |
+| A2: the same, ticking up to 420 s | 1,005 ms | 3,469 after 420 s (1,160 ticks; #186 saw all after about 288 s) |
+| B1 to B5: the engine journal as the one source | 1,188, 1,736 and 1,103 (full suites), 882, 819 ms | 10,000 at 1,189, 1,736, 1,104, 883, 820 ms |
+
+Half of a write or more is `JournalStepWriter.ToRecord` (its JSON: 63 to 135 us a step, three rounds); the engine journal's append and flush are 24 to 36 us. That JSON is the next thing to make faster.
 
 ## Data flow
 
