@@ -197,7 +197,7 @@ def object_body(ob) -> dict:
         "slots": [[s.link, idmap.ref_of(s.material) if s.material is not None else None] for s in ob.material_slots],
         "hidden": _hidden(ob),
         "custom": _group_json(ob),              # D114: nested groups and their pointers too
-        "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
+        "sys": _group_json(_sys_group(ob), ob),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
         **({"pose": _body_pose(ob)} if ob.type == "ARMATURE" else {}),     # #15: its pose (D119)

@@ -191,6 +191,16 @@ TXT_EV_MISSING_REF = ("This step refers to {names}, which is deleted now. This o
 TXT_EV_PARENT_DEFORM = ("Parenting with deform added a modifier ({names}). Modifiers and vertex groups aren't "
                         "recorded yet, so going back past the parenting keeps them")
 _DEFORM_MODIFIERS = {"ARMATURE", "LATTICE", "CURVE"}
+TXT_ADDON_OFF = ("{names} {isnt} on. This file's history has {its} settings: they are kept and put back as they "
+                 "were, and work again once {theyre} on (Preferences > Add-ons)")
+
+
+def addon_off_note(names: list):
+    """#15: the one message for the add-ons whose data the history has that aren't on (names, sorted)."""
+    one = len(names) == 1
+    who = names[0] if one else ", ".join(names[:-1]) + " and " + names[-1]
+    return (WARNING, TXT_ADDON_OFF.format(names=who, isnt="isn't" if one else "aren't", its="its" if one else "their",
+                                          theyre="it's" if one else "they're"))
 
 
 def _recorded_fully(obj) -> bool:

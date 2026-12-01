@@ -7,6 +7,7 @@ from ...core.native import ENGINE as _ENGINE
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core
+from .addons import _SEEN as _ADDON_SEEN, note_prop
 from .animation import action_record, anim_values, write_action, write_anim
 from .core import struct_values, to_rna
 from .keys import (
@@ -143,9 +144,12 @@ def _group_json(g, owner=None) -> dict:
     except Exception:
         return out
     owner = g if owner is None else owner
+    cls = type(owner)
     for k in keys:
         if _skipped(owner, k):
             continue
+        if (cls, k) not in _ADDON_SEEN:
+            note_prop(owner, k)          # #15: an add-on's? Then whose, while it is on
         try:
             v = g[k]
             v = _idp_json(v.to_dict() if hasattr(v, "to_dict") else
