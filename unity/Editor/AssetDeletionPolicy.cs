@@ -17,11 +17,17 @@ namespace Hindsight.Data
         {
             path = journalPath + ".deleted-assets";
             if (!File.Exists(path)) return;
-            string[] lines = File.ReadAllLines(path, HistoryCodec.Utf8);
-            if (lines.Length < 2 || lines[0] != Header || (lines[1] != "0" && lines[1] != "1"))
-                throw new InvalidDataException("Damaged asset-deletion policy; refusing to expose history.");
-            RemoveUntracked = lines[1] == "1";
-            for (int i = 2; i < lines.Length; i++) guids.Add(HistoryRecord.NormalizeAssetGuid(lines[i]));
+            try
+            {
+                string[] lines = File.ReadAllLines(path, HistoryCodec.Utf8);
+                if (lines.Length < 2 || lines[0] != Header || (lines[1] != "0" && lines[1] != "1")) throw new ArgumentException("no header");
+                RemoveUntracked = lines[1] == "1";
+                for (int i = 2; i < lines.Length; i++) guids.Add(HistoryRecord.NormalizeAssetGuid(lines[i]));
+            }
+            catch (ArgumentException e) // not UTF-8, no header, or a line that is not an asset GUID
+            {
+                throw new InvalidDataException("Damaged asset-deletion policy; refusing to expose history.", e);
+            }
         }
 
         internal bool Add(IEnumerable<string> assets, bool removeUntracked)

@@ -58,6 +58,7 @@ namespace Hindsight.Editor
             if (string.IsNullOrEmpty(oldJournal) || !File.Exists(oldJournal)) return records;
             var have = new HashSet<Guid>(IdsOf(records));
             var moved = new List<Guid>();
+            int left = 0;
             try
             {
                 using (var old = new HistoryJournal(oldJournal, true))
@@ -70,8 +71,11 @@ namespace Hindsight.Editor
                         foreach (HistoryEntry entry in page.Entries)
                         {
                             HistoryRecord record = entry.Record;
-                            if (record.IsAssetDeleted || !have.Add(record.Id)) continue;
-                            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(Meta.Of(record))), record.CopyPayload());
+                            if (record.IsAssetDeleted || have.Contains(record.Id)) continue;
+                            string meta = JsonUtility.ToJson(Meta.Of(record));
+                            if (!RoundTrips(meta, record)) { left++; continue; } // damaged: it would never read back
+                            have.Add(record.Id);
+                            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(meta), record.CopyPayload());
                             moved.Add(record.Id);
                         }
                         offset = page.NextOffset;
@@ -89,8 +93,24 @@ namespace Hindsight.Editor
             var now = new HashSet<Guid>(IdsOf(records));
             foreach (Guid id in moved)
                 if (!now.Contains(id)) throw new IOException("Hindsight: a step of the old journal did not reach " + JournalPath + "; the old journal is kept.");
+            if (left > 0)
+            {
+                Debug.LogWarning("Hindsight: " + left + " steps of the old history journal " + oldJournal + " are damaged and were not moved; it is kept.");
+                return records;
+            }
             File.Delete(oldJournal);
             return records;
+        }
+
+        /// <summary>Whether a step's meta JSON reads back as the same step (a damaged old step may not).</summary>
+        private static bool RoundTrips(string meta, HistoryRecord record)
+        {
+            try
+            {
+                HistoryRecord back = Meta.ToRecord(meta, new byte[0]);
+                return back.Id == record.Id && back.SceneId == record.SceneId && back.Kind == record.Kind && back.BranchId == record.BranchId;
+            }
+            catch (InvalidDataException) { return false; }
         }
 
         private static IEnumerable<Guid> IdsOf(List<EngineRecord> records)
@@ -240,7 +260,7 @@ namespace Hindsight.Editor
         private static CheckpointHeader CheckpointOf(EngineRecord record)
         {
             CheckpointHeader header = null;
-            try { header = JsonUtility.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
+            try { header = HindsightJson.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
             catch (ArgumentException) { }
             return header != null && header.kind == CheckpointKind ? header : null;
         }
@@ -265,6 +285,11 @@ namespace Hindsight.Editor
                 return;
             }
             if (contents.SceneId != sceneId) return;
+            if (contents.Damage != null)
+            {
+                h.FileDamaged = true;
+                Debug.LogWarning("Hindsight: the history file " + path + " is damaged: " + contents.Damage + ". It is left as it is; the scene's steps from now on stay in the engine journal.");
+            }
             h.Steps.AddRange(contents.Steps);
             h.Metas.AddRange(contents.Metas);
             foreach (HindsightFileCheckpoint c in contents.Checkpoints)

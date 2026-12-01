@@ -264,8 +264,12 @@ namespace Hindsight.Editor
             if ((!normalized.Equals("Assets", StringComparison.OrdinalIgnoreCase)
                     && !normalized.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
                 || normalized.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+            foreach (char c in normalized) if (c < 32 || ":*?\"<>|".IndexOf(c) >= 0) return false; // no name Unity or Windows takes
             string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-            string full = Path.GetFullPath(Path.Combine(projectRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(projectRoot, normalized.Replace('/', Path.DirectorySeparatorChar))); }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is IOException) { return false; }
+            if (full.Length > 259) return false; // past Windows' MAX_PATH, where Unity's file calls fail
             string assetsRoot = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar);
             if (!full.Equals(assetsRoot, StringComparison.OrdinalIgnoreCase)
                 && !full.StartsWith(assetsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;

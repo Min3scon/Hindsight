@@ -12,6 +12,8 @@ namespace Hindsight.Editor
     internal static class HindsightPropertyValues
     {
         public const string GameObjectKey = "UnityEngine.GameObject";
+        /// <summary>The largest array a jump writes: a crafted size must not make Unity allocate it.</summary>
+        internal const int MostArrayElements = 1 << 20;
 
         // Top-level properties kept elsewhere (hierarchy and component list in the object state) or that are
         // bookkeeping rather than something the user set.
@@ -124,7 +126,7 @@ namespace Hindsight.Editor
             if (path.EndsWith(".Array.size", StringComparison.Ordinal))
             {
                 SerializedProperty array = serialized.FindProperty(path.Substring(0, path.Length - ".Array.size".Length));
-                if (array == null || !array.isArray || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int size) || size < 0) return false;
+                if (array == null || !array.isArray || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int size) || size < 0 || size > MostArrayElements) return false;
                 array.arraySize = size;
                 return structural = true;
             }

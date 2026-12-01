@@ -158,9 +158,13 @@ namespace Hindsight.Editor.Tests
                 try
                 {
                     HindsightFileContents contents = HindsightFile.Read(File5);
-                    // Only a checkpoint's own bytes may be damaged without the file failing: that checkpoint is skipped.
-                    Assert.IsTrue(contents.Checkpoints.Any(c => c.Damaged), name + ": read as whole");
-                    Assert.AreEqual(300, contents.Steps.Count, name);
+                    // A damaged checkpoint is skipped; a damaged step part keeps the steps before it and says so (#182).
+                    if (contents.Damage != null) Assert.Less(contents.Steps.Count, 300, name + ": " + contents.Damage);
+                    else
+                    {
+                        Assert.IsTrue(contents.Checkpoints.Any(c => c.Damaged), name + ": read as whole");
+                        Assert.AreEqual(300, contents.Steps.Count, name);
+                    }
                 }
                 catch (InvalidDataException) { }
                 catch (Exception e) { Assert.Fail(name + ": " + e.GetType().Name + " instead of InvalidDataException: " + e.Message); }
@@ -336,7 +340,7 @@ namespace Hindsight.Editor.Tests
             return output.ToArray();
         }
 
-        private static SceneState Grid(int n)
+        internal static SceneState Grid(int n)
         {
             var state = new SceneState();
             for (int i = 0; i < n; i++)

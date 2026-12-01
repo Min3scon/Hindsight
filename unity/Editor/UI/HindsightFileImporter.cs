@@ -32,6 +32,11 @@ namespace Hindsight.Editor
                     preview.Add("#" + (i + 1) + "  " + new DateTime(record.UtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + "  " + record.Kind);
                 }
                 asset.preview = preview.ToArray();
+                if (contents.Damage != null)
+                {
+                    asset.error = contents.Damage;
+                    ctx.LogImportWarning("Hindsight: the history file " + ctx.assetPath + " is damaged: " + contents.Damage);
+                }
             }
             catch (Exception e) when (e is InvalidDataException || e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
             {
@@ -50,7 +55,7 @@ namespace Hindsight.Editor
         public override void OnInspectorGUI()
         {
             var asset = (HindsightHistoryAsset)target;
-            if (!string.IsNullOrEmpty(asset.error)) EditorGUILayout.HelpBox("This history file can't be read: " + asset.error, MessageType.Error);
+            if (!string.IsNullOrEmpty(asset.error)) EditorGUILayout.HelpBox("This history file is damaged: " + asset.error, MessageType.Error);
             string scene = AssetDatabase.GUIDToAssetPath(asset.sceneId);
             EditorGUILayout.LabelField("Scene", string.IsNullOrEmpty(scene) ? asset.sceneId : scene);
             EditorGUILayout.LabelField("Size", EditorUtility.FormatBytes(asset.bytes));

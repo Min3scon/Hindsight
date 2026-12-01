@@ -384,7 +384,7 @@ namespace Hindsight.Editor
 
         private static SceneChangePayload ReadPayload(HistoryRecord record)
         {
-            try { return JsonUtility.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(record.CopyPayload())); }
+            try { return HindsightJson.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(record.CopyPayload())); }
             catch { return null; }
         }
 
