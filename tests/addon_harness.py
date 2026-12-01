@@ -233,7 +233,9 @@ class _Op:
                 self.ok = False
         except Exception as e:
             self.ok = False
-            self.notes.append(f"op failed: {self.label}: {type(e).__name__}: {str(e).strip().splitlines()[-1][:160] if str(e).strip() else ''}")
+            lines = [x.strip() for x in str(e).splitlines() if x.strip()]
+            why = next((x for x in reversed(lines) if "Error" in x), lines[-1] if lines else "")   # not "Location: ..."
+            self.notes.append(f"op failed: {self.label}: {type(e).__name__}: {why[:160]}")
 
 
 def _walk(r, problems, phase, compare=True):
@@ -307,11 +309,18 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
 
     def snap():
         out = real_snap()
+        registered = {i for v in newp.values() for i in v}
         for ob in C.scene.objects:
-            if C.view_layer.objects.get(ob.name) is None and isinstance(out.get(ob.name), dict):
+            st = out.get(ob.name)
+            if not isinstance(st, dict):
+                continue
+            if C.view_layer.objects.get(ob.name) is None:
                 for k in ("matrix_world", "matrix_local"):   # not evaluated (an excluded collection, like Rigify's
-                    out[ob.name]["rna"].pop(k, None)         # widgets): what was last evaluated, not data
-        out["__addon__"] = _addon_state(_owned(newp), {i for v in newp.values() for i in v})
+                    st["rna"].pop(k, None)                   # widgets): what was last evaluated, not data
+            # Blender 4 keeps the add-on's groups in custom properties too, in an order a step back may change:
+            # they are read by name, through RNA, in __addon__
+            st["custom"] = {k: v for k, v in st.get("custom", {}).items() if k not in registered}
+        out["__addon__"] = _addon_state(_owned(newp), registered)
         return out
     L.snap = snap
     try:

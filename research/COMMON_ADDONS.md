@@ -36,6 +36,81 @@ Read the column as a pointer for #15, not a verdict:
 
 Tally of the 1,000: 842 keep or make some data a scan can see, 130 show none, 28 not scanned.
 
+## Results of the #15 harness
+
+`tests/addon_harness.py` (first part of #15, 2026-12-01). Per add-on and Blender, in its own process: the add-on is
+switched on beside Hindsight with Record everything; its common operators run headless (`tests/addons/scenarios.py`);
+then every setting it keeps on a datablock is changed, one step each (up to 40, evenly spread; `--max-props 0` for all).
+Checked: every change is a step (**record**); every position of the global timeline gives back exactly the state after
+that step (**scrub**); the same after a save and reopen (**reload**); reopened with the add-on switched off, no step,
+no error and every position reachable, and a save then a reopen with it on again keeps its data and history (**add-on
+missing**); the add-on is still on with its preferences unchanged (**add-on state**); no Hindsight feature switched
+itself off; no crash.
+
+**Run so far: only the add-ons that ship inside Blender** (`scripts/addons_core`; the `extensions/system` folders are
+empty in all five). Nothing was downloaded: the add-ons on the lists below need the owner's approval first (#15). Blender
+5.0.1, 5.1.2 and 5.2.3 are real installs on this PC (5.2.3 is Steam's); 4.2.23 and 5.3.0 have no install here, so they
+ran as the test venvs' `bpy` modules (which carry the same bundled add-ons).
+
+| Add-on | 4.2.23 | 5.0.1 | 5.1.2 | 5.2.3 | 5.3.0 |
+|---|---|---|---|---|---|
+| `bl_pkg` (Extensions) | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend |
+| `copy_global_transform` | pass (6 ops, 4 steps) | not bundled | not bundled | not bundled | not bundled |
+| `cycles` | pass (41 ops, 40 steps) | pass (41, 40) | pass (41, 40) | pass (41, 40) | pass (41, 40) |
+| `hydra_storm` | pass (10, 10) | pass (10, 10) | pass (10, 10) | pass (10, 10) | pass (10, 10) |
+| `io_anim_bvh` | pass (3, 2) | pass (3, 2) | pass (3, 2) | pass (3, 2) | pass (3, 2) |
+| `io_curve_svg` | pass (1, 1) | pass (1, 1) | pass (1, 1) | pass (1, 1) | pass (1, 1) |
+| `io_mesh_uv_layout` | pass (1, 0) | pass (1, 0) | pass (1, 0) | pass (1, 0) | pass (1, 0) |
+| `io_scene_fbx` | pass (2, 1) | pass (2, 0; import fails, below) | pass (2, 0; import fails, below) | pass (2, 1) | pass (2, 1) |
+| `io_scene_gltf2` | pass (2, 1) | pass (2, 1) | pass (2, 1) | pass (2, 1) | pass (2, 1) |
+| `node_wrangler` | pass (4, 4) | pass (4, 4) | pass (4, 4) | pass (4, 4) | pass (4, 4) |
+| `pose_library` | pass (4, 3) | pass (4, 3; create fails, below) | pass (4, 3; create fails, below) | pass (4, 4) | pass (4, 3) |
+| `rigify` | **fail** (3, 3) | **fail** | **fail** | **fail** | **fail** |
+| `ui_translate` | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend |
+| `viewport_vr_preview` | pass (9, 9) | pass (9, 9) | pass (9, 9) | pass (10, 10) | pass (10, 10) |
+
+(ops, steps): operations run, and steps they made. Exports and the UV layout export change nothing, so they make no
+step; the sweep of Cycles covers 40 of its 204 to 209 settings.
+
+### Fixed in Hindsight (tests first, in `tests/test_bl_t1_pose.py`)
+
+- **An armature object that comes back had no pose** (Import BVH, Pose Library, Rigify; every Blender). Going back past
+  the step that made it and forward again, its pose bones came back as Blender's default (rotation mode Quaternion,
+  rest transforms). Blender makes an object's pose on its first evaluation, so the pose was skipped as missing, and the
+  object's body (what brings a deleted object back) kept no pose at all. Now the pose is written after an evaluation,
+  the body keeps it with each pose bone's other settings (locks, custom shape scale, IK limits), and it is written
+  before the animation, whose drivers may drive the pose bones' constraints (they failed with "property not found").
+
+### Open (Hindsight): a Rigify rig that comes back is close but not exact
+
+Generate a rig, go back past it and forward: the rig is back with its bones, pose, constraints and drivers, but the
+evaluated deform bones differ by up to about 3e-6 (DEF-chin.001 scale 0.999997 for 1.0). What is still not put back:
+a pose bone's custom shape transform (a pointer to another pose bone, 36 bones), the Armature constraint's targets
+(a collection: drivers on `targets[i].weight` fail), the B-Bone ease in and out on 16 deform bones of the armature, and
+8 pose bones' hide state. These are pieces of #11 (armatures) the harness found; each needs its own test and fix.
+The harness also counts the evaluated pose matrix to 6 places only, as Hindsight's bone checks do.
+
+### Not Hindsight's (add-on or Blender bugs, headless limits)
+
+- **FBX import, Blender 5.0.1 and 5.1.2** (bundled `io_scene_fbx`): importing a file with a light fails with
+  `AttributeError: 'CyclesLightSettings' object has no attribute 'cast_shadow'`; fixed in 5.2. Without Hindsight too.
+- **Pose Library, Blender 5.0.1 and 5.1.2**: Create Pose Asset fails headless with "Unexpected library type. Failed to
+  create pose asset" (it needs an asset library context); it works headless on 4.2, 5.2 and 5.3.
+- **Copy Global Transform, 4.2**: Paste needs the system clipboard, which a headless run doesn't have.
+- **Node Wrangler** and the **VR session**: their tools need a node editor or a VR session (the by-hand tier); the
+  harness covers the settings they keep in the .blend (Node Wrangler's four scene strings, the VR landmarks).
+- **Switching the render engine to Cycles** is a step, as it should be; the harness doesn't read render settings, so
+  it lists it as "a step with no change it reads".
+
+### Not done yet in #15
+
+- The free add-ons on the list below and the paid ones: they need downloading, which needs the owner's approval
+  (#15 comment). The harness takes a folder of them as they come (`.zip`, folder or `.py`) and unpacks each into its
+  own scratch folder; nothing is installed into Blender's settings.
+- "A note says which add-on it needs" when the add-on is missing: Hindsight has no such note yet. The harness checks
+  that the data and history are kept and nothing fails; the note is a feature for the owner to decide on.
+- The by-hand tier (real windows) for the top add-ons.
+
 ## Free add-ons: top 1,000 on extensions.blender.org
 
 | Rank | Name | Id | Source | Downloads | Licence | Blender | Data kept in the .blend (scan) |
