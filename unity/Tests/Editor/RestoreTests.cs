@@ -221,6 +221,49 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(1, Jumps.Branches(sceneId).Count);
         }
 
+        [UnityTest]
+        public IEnumerator PositionAndBranchesSurviveADomainReload()
+        {
+            const string Key = "Hindsight.Tests.Reload179";
+            if (SessionState.GetString(Key, "").Length == 0)
+            {
+                yield return Record(8, 1972);
+                string main = Jumps.Branch(sceneId);
+                int head = writer.StepCount(sceneId), k = Earliest(2);
+                Jumps.JumpTo(sceneId, k);
+                Undo.IncrementCurrentGroup();
+                Undo.RegisterCreatedObjectUndo(new GameObject("HS_reload"), "Create");
+                Undo.FlushUndoRecordObjects();
+                yield return WaitUntil(() => Jumps.Branch(sceneId) != main, "a new branch");
+                yield return Quiet(writer, sceneId);
+                Jumps.JumpTo(sceneId, k + 1, main); // behind the old branch's last step
+                string[] saved = { sceneId, main, Jumps.Branch(sceneId), (k + 1).ToString(), head.ToString(),
+                    string.Join(",", Jumps.Branches(sceneId)), Live(scene).Digest(), expected[head].Digest(), recorded[0] };
+                SessionState.SetString(Key, string.Join("|", saved));
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+            }
+            // A new domain: every static is new, the recorder starts again from the journal and the loaded scene.
+            string[] was = SessionState.GetString(Key, "").Split('|');
+            SessionState.EraseString(Key);
+            recorded.Add(was[8]);
+            savedEvery = EngineStepWriter.DefaultCheckpointEvery;
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording after the reload");
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+            scene = SceneManager.GetActiveScene();
+            sceneId = was[0];
+            Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
+            Assert.AreEqual(was[2], Jumps.Branch(sceneId), "the branch after the reload");
+            Assert.AreEqual(was[1], was[2], "it is the old branch");
+            Assert.AreEqual(int.Parse(was[3]), Jumps.Position(sceneId), "the position after the reload");
+            Assert.AreEqual(was[5], string.Join(",", Jumps.Branches(sceneId)), "both branches after the reload");
+            Assert.AreEqual(was[6], Live(scene).Digest(), "the scene after the reload");
+            Jumps.JumpTo(sceneId, int.Parse(was[4]));
+            Assert.AreEqual(was[7], Live(scene).Digest(), "a jump to the old branch's last step after the reload");
+            yield return Quiet(writer, sceneId);
+            Assert.AreEqual(int.Parse(was[4]), writer.StepCount(sceneId), "no step");
+        }
+
         // ---- The store alone: what a domain reload or reopening the project reads back.
 
         [Test]
