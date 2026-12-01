@@ -51,6 +51,7 @@ namespace Hindsight.Editor
         /// An empty after value is kept as empty (the payload uses it for a value that went too).</summary>
         public void Apply(byte[] payload)
         {
+            if (payload.Length == 0) return; // an asset-deleted step: its data is gone
             StepView view;
             try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
@@ -358,6 +359,10 @@ namespace Hindsight.Editor
     public sealed class ZlibCheckpointCodec : ICheckpointCodec
     {
         public const byte Id = 1;
+        private readonly System.IO.Compression.CompressionLevel level;
+
+        /// <summary>Fastest for checkpoints on the main thread; the .hindsight file packs with Optimal (#198).</summary>
+        public ZlibCheckpointCodec(System.IO.Compression.CompressionLevel level = System.IO.Compression.CompressionLevel.Fastest) => this.level = level;
 
         public byte[] Compress(byte[] raw)
         {
@@ -365,7 +370,7 @@ namespace Hindsight.Editor
             stream.WriteByte(Id);
             stream.WriteByte(0x78);
             stream.WriteByte(0x01);
-            using (var deflate = new DeflateStream(stream, System.IO.Compression.CompressionLevel.Fastest, true)) deflate.Write(raw, 0, raw.Length);
+            using (var deflate = new DeflateStream(stream, level, true)) deflate.Write(raw, 0, raw.Length);
             uint adler = Adler32(raw, raw.Length);
             stream.WriteByte((byte)(adler >> 24));
             stream.WriteByte((byte)(adler >> 16));
@@ -437,7 +442,11 @@ namespace Hindsight.Editor
         private sealed class SceneHistory
         {
             public readonly List<byte[]> Steps = new List<byte[]>();
+            public readonly List<string> Metas = new List<string>();      // each step's meta JSON, as the timeline reads it
             public readonly List<Checkpoint> Checkpoints = new List<Checkpoint>();
+            public HashSet<Guid> FileIds;        // the steps the scene's .hindsight file held when it was read (#198)
+            public int FileCheckpoints;          // the first checkpoints are the file's, not the journal's
+            public bool FileDamaged;             // the file could not be read: never overwritten
             public SceneState Current;           // the state after the last step, when checkpoints are kept
             public SceneState Cached;            // the last jump's state, at CachedAt
             public int CachedAt = -1;
@@ -455,10 +464,9 @@ namespace Hindsight.Editor
             public int raw;
         }
 
-        public int StepCount(string sceneId) => scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) ? h.Steps.Count : 0;
+        public int StepCount(string sceneId) => History(sceneId).Steps.Count;
 
-        public int[] CheckpointSteps(string sceneId)
-            => scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) ? h.Checkpoints.ConvertAll(c => c.Step).ToArray() : new int[0];
+        public int[] CheckpointSteps(string sceneId) => History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
 
         public void Baseline(string sceneId, SceneState state)
         {
@@ -469,8 +477,9 @@ namespace Hindsight.Editor
 
         public void Saved(string sceneId)
         {
-            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) || CurrentOf(sceneId, h) == null) return;
-            if (h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count) WriteCheckpoint(sceneId, h);
+            SceneHistory h = History(sceneId);
+            if (CurrentOf(sceneId, h) != null && h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count) WriteCheckpoint(sceneId, h);
+            SaveFile(sceneId, h);
         }
 
         /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
@@ -485,7 +494,8 @@ namespace Hindsight.Editor
         /// checkpoint is reported once and the one before it used. The state is shared: don't change it.</summary>
         public SceneState StateAt(string sceneId, int step, out JumpInfo info)
         {
-            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) || h.Checkpoints.Count == 0)
+            SceneHistory h = History(sceneId);
+            if (h.Checkpoints.Count == 0)
                 throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             step = Math.Max(0, Math.Min(step, h.Steps.Count));
             SceneState state = null;
@@ -522,7 +532,11 @@ namespace Hindsight.Editor
 
         private SceneHistory History(string sceneId)
         {
-            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h)) scenes[sceneId ?? string.Empty] = h = new SceneHistory();
+            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h))
+            {
+                scenes[sceneId ?? string.Empty] = h = new SceneHistory();
+                LoadFile(sceneId ?? string.Empty, h);
+            }
             return h;
         }
 
@@ -558,9 +572,15 @@ namespace Hindsight.Editor
             {
                 if (record.Type == EngineJournal.StepRecord)
                 {
+                    string json = Encoding.UTF8.GetString(record.Header);
+                    HistoryRecord step;
                     // A step whose metadata is damaged names no scene: it is left out here, and ReadBack reports it.
-                    try { History(Meta.ToRecord(Encoding.UTF8.GetString(record.Header), record.Payload).SceneId).Steps.Add(record.Payload); }
-                    catch (InvalidDataException) { }
+                    try { step = Meta.ToRecord(json, record.Payload); }
+                    catch (InvalidDataException) { continue; }
+                    SceneHistory h = History(step.SceneId);
+                    if (h.FileIds != null && h.FileIds.Contains(step.Id)) continue; // saved into the file before a crash trimmed the journal
+                    h.Steps.Add(record.Payload);
+                    h.Metas.Add(json);
                 }
                 else if (record.Type == MetaRecord)
                 {

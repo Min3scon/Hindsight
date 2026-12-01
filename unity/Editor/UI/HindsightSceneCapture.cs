@@ -114,9 +114,40 @@ namespace Hindsight.Editor
         public static HindsightSceneHistory GetSceneHistory(string sceneId)
         {
             if (defaultWriter != null) return new HindsightSceneHistory(defaultWriter, sceneId);
-            if (snapshot == null && (File.Exists(EngineJournalPath) || File.Exists(OldJournalPath)))
+            if (snapshot == null && (File.Exists(EngineJournalPath) || File.Exists(OldJournalPath) || File.Exists(HindsightFile.PathOfScene(sceneId) ?? string.Empty)))
                 using (snapshot = new EngineStepWriter(EngineJournalPath, null, OldJournalPath)) { } // read, then let the file go
             return new HindsightSceneHistory(snapshot, sceneId);
+        }
+
+        /// <summary>Deleted assets (#198): the engine journal's and every .hindsight file's steps that hold them keep
+        /// only their identity, and a deleted scene's history goes.</summary>
+        public static void PurgeAssets(IEnumerable<string> assetGuids)
+        {
+            string[] files = Directory.GetFiles(Application.dataPath, "*." + HindsightFile.Extension, SearchOption.AllDirectories);
+            if (defaultWriter == null && files.Length == 0 && !File.Exists(EngineJournalPath)) return; // no history: nothing to open or create
+            EngineStepWriter temporary = null;
+            try
+            {
+                EngineStepWriter writer = defaultWriter ?? (temporary = new EngineStepWriter(EngineJournalPath));
+                // shortcut: reads every scene's file on each deletion; an asset list in the index part would skip most.
+                foreach (string file in files)
+                {
+                    string scene = "Assets" + Path.ChangeExtension(file, ".unity").Substring(Application.dataPath.Length).Replace('\\', '/');
+                    string id = AssetDatabase.AssetPathToGUID(scene, AssetPathToGUIDOptions.OnlyExistingAssets);
+                    if (!string.IsNullOrEmpty(id)) writer.StepCount(id); // reads the scene's file
+                }
+                writer.PurgeAssets(assetGuids);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
+            {
+                Debug.LogError("Hindsight could not remove deleted assets from the history (" + e.Message + "). It is removed the next time an asset is deleted.");
+            }
+            finally
+            {
+                temporary?.Dispose();
+                snapshot = null;
+                HistoryChanged?.Invoke();
+            }
         }
 
         public static int ClearSceneHistory(string sceneId, int keepLastSteps = -1)

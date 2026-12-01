@@ -1,0 +1,377 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using Hindsight.Data;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Debug = UnityEngine.Debug;
+
+namespace Hindsight.Editor.Tests
+{
+    /// <summary>Each scene's history in its own .hindsight file next to it (#198): format 5, compact, versioned.</summary>
+    public class HindsightFileTests
+    {
+        // An asset that exists: the baseline policy turns a .hnd step of a missing scene into an asset-deleted marker.
+        private static readonly string Scene = AssetDatabase.AssetPathToGUID("Packages/com.hindsight/package.json");
+        private const string TestFolder = "Assets/HS198Test";
+        private string folder;
+        private int savedEvery;
+
+        private string Journal => Path.Combine(folder, "engine.journal");
+        private string File5 => Path.Combine(folder, "Level.hindsight");
+        private string FileOf(string sceneId) => sceneId == Scene ? File5 : null;
+        private EngineStepWriter Open(string oldJournal = null) => new EngineStepWriter(Journal, null, oldJournal, FileOf);
+        private EngineStepWriter OpenWithoutFiles() => new EngineStepWriter(Journal, null, null, _ => null);
+
+        [SetUp]
+        public void SetUp()
+        {
+            folder = Path.Combine(Path.GetTempPath(), "hs198-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            Assert.IsNotEmpty(Scene);
+            savedEvery = EngineStepWriter.CheckpointEvery;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            EngineStepWriter.CheckpointEvery = savedEvery;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            if (AssetDatabase.IsValidFolder(TestFolder)) AssetDatabase.DeleteAsset(TestFolder);
+        }
+
+        [Test]
+        public void ASavedHistoryReloadsAndWalksFromTheFile()
+        {
+            EngineStepWriter.CheckpointEvery = 100;
+            var states = new List<SceneState>();
+            List<HistoryRecord> written;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(20));
+                for (int i = 1; i <= 250; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 20), i));
+                writer.Saved(Scene);
+                for (int k = 0; k <= 250; k++) states.Add(writer.StateAt(Scene, k, out _).Clone());
+                written = Records(writer, Scene);
+            }
+            Assert.IsTrue(File.Exists(File5), "saving the scene writes its history next to it");
+            using (var journal = new EngineJournal(Journal))
+                Assert.AreEqual(0, journal.Read().Count, "the saved steps and checkpoints left the engine journal");
+            File.Delete(Journal); // the file alone is the scene's history
+
+            using (EngineStepWriter writer = Open())
+            {
+                AssertSame(written, Records(writer, Scene));
+                CollectionAssert.AreEqual(new[] { 0, 100, 200, 250 }, writer.CheckpointSteps(Scene));
+                for (int k = 0; k <= 250; k++) AssertSame(states[k], writer.StateAt(Scene, k, out _), "the state at step " + k);
+                for (int i = 251; i <= 260; i++) writer.Write(JournalTests.Move(Scene, "o1", i)); // not saved: journal only
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(260, writer.StepCount(Scene), "the file's steps, then the journal's since the save");
+                writer.Saved(Scene);
+            }
+            Assert.AreEqual(260, HindsightFile.Read(File5).Steps.Count);
+        }
+
+        [Test]
+        public void OldHistoriesMoveIntoTheSceneFileOnFirstOpenLosslessly()
+        {
+            EngineStepWriter.CheckpointEvery = 50;
+            string old = Path.Combine(folder, "history.hnd");
+            var states = new List<SceneState>();
+            List<HistoryRecord> before, session;
+            using (EngineStepWriter writer = OpenWithoutFiles())
+            {
+                writer.Baseline(Scene, Grid(10));
+                for (int i = 1; i <= 120; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 10), i));
+                for (int i = 1; i <= 3; i++) writer.Write(JournalTests.Move("session:x", "p", i));
+                for (int k = 0; k <= 120; k++) states.Add(writer.StateAt(Scene, k, out _).Clone());
+                before = Records(writer, Scene);
+                session = Records(writer, "session:x");
+            }
+            HistoryRecord onlyOld = JournalStepWriter.ToRecord(JournalTests.Move(Scene, "o1", 121));
+            using (var journal = new HistoryJournal(old)) journal.Append(onlyOld);
+            before.Add(onlyOld);
+            byte[] journalBefore = File.ReadAllBytes(Journal);
+
+            using (EngineStepWriter writer = Open(old))
+            {
+                Assert.IsFalse(File.Exists(old), "the baseline journal went into the engine journal");
+                Assert.IsTrue(File.Exists(File5), "the scene's steps went into its file on first open");
+                AssertSame(before, Records(writer, Scene));
+                AssertSame(session, Records(writer, "session:x"));
+                for (int k = 0; k <= 120; k++) AssertSame(states[k], writer.StateAt(Scene, k, out _), "the state at step " + k);
+            }
+            AssertSame(before, Records(HindsightFile.Read(File5), Scene));
+            using (var journal = new EngineJournal(Journal))
+                Assert.AreEqual(3, journal.Read().Count(r => r.Type == EngineJournal.StepRecord), "only the unsaved scene's steps stay in the journal");
+
+            // The editor died after the file was written, before the journal was trimmed: each step is there once.
+            File.WriteAllBytes(Journal, journalBefore);
+            using (EngineStepWriter writer = Open())
+            {
+                AssertSame(before, Records(writer, Scene));
+                for (int k = 0; k <= 120; k += 7) AssertSame(states[k], writer.StateAt(Scene, k, out _), "the state at step " + k);
+            }
+        }
+
+        [Test]
+        public void ADamagedOrCraftedFileOpensWithAnErrorAndNeverCrashes()
+        {
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                for (int i = 1; i <= 300; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
+                writer.Saved(Scene);
+            }
+            byte[] good = File.ReadAllBytes(File5);
+            Assert.AreEqual(300, HindsightFile.Read(File5).Steps.Count);
+
+            var cases = new List<(string Name, byte[] Bytes)>
+            {
+                ("empty", new byte[0]),
+                ("magic only", Encoding.ASCII.GetBytes("HSU5")),
+                ("a newer file version", With(good, 4, 99)),
+                ("cut short", good.Take(good.Length - 7).ToArray()),
+                ("one byte more", good.Concat(new byte[] { 0 }).ToArray()),
+                ("an index longer than the file", WithInt(good, 5, int.MaxValue - 8)),
+                ("a negative index length", WithInt(good, 5, -5)),
+                ("random bytes", Random(4096, 7)),
+                ("random bytes after the magic", Encoding.ASCII.GetBytes("HSU5").Concat(new byte[] { 1 }).Concat(Random(2048, 8)).ToArray()),
+                ("an index claiming a billion steps", Crafted("{\"format\":5,\"file\":1,\"scene\":\"" + Scene + "\",\"steps\":1000000000,\"parts\":[{\"first\":0,\"count\":1000000000,\"len\":4,\"raw\":2000000000,\"crc\":0}],\"checkpoints\":[]}", new byte[4])),
+                ("an index that is not JSON", Crafted("{\"format\":5,", new byte[0])),
+                ("an index without parts", Crafted("{\"format\":5,\"file\":1,\"scene\":\"" + Scene + "\",\"steps\":3}", new byte[0])),
+            };
+            for (int at = 0; at < good.Length; at += Math.Max(1, good.Length / 48)) cases.Add(("a byte flipped at " + at, With(good, at, (byte)(good[at] ^ 0x5A))));
+
+            foreach ((string name, byte[] bytes) in cases)
+            {
+                File.WriteAllBytes(File5, bytes);
+                try
+                {
+                    HindsightFileContents contents = HindsightFile.Read(File5);
+                    // Only a checkpoint's own bytes may be damaged without the file failing: that checkpoint is skipped.
+                    Assert.IsTrue(contents.Checkpoints.Any(c => c.Damaged), name + ": read as whole");
+                    Assert.AreEqual(300, contents.Steps.Count, name);
+                }
+                catch (InvalidDataException) { }
+                catch (Exception e) { Assert.Fail(name + ": " + e.GetType().Name + " instead of InvalidDataException: " + e.Message); }
+            }
+
+            // The writer reports it, starts the scene afresh in the journal and never overwrites the file it could not read.
+            File.WriteAllBytes(File5, cases[3].Bytes);
+            LogAssert.Expect(LogType.Error, new Regex("Hindsight could not read the history file"));
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(0, writer.StepCount(Scene));
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Saved(Scene);
+                Assert.AreEqual(1, writer.StepCount(Scene));
+            }
+            CollectionAssert.AreEqual(cases[3].Bytes, File.ReadAllBytes(File5), "a file Hindsight could not read is left as it is");
+
+            // The importer shows the error and never throws or rewrites the file.
+            CreateTestFolder();
+            foreach ((string name, byte[] bytes) in cases.Take(12))
+            {
+                string path = TestFolder + "/Crafted.hindsight";
+                File.WriteAllBytes(path, bytes);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                var asset = AssetDatabase.LoadAssetAtPath<HindsightHistoryAsset>(path);
+                Assert.IsNotNull(asset, name + ": imported");
+                Assert.IsNotEmpty(asset.error, name + ": the error is shown");
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path), name + ": the importer never rewrites the file");
+            }
+        }
+
+        [Test]
+        public void MovingRenamingDuplicatingAndDeletingTheSceneTakeItsHistoryAlong()
+        {
+            CreateTestFolder();
+            AssetDatabase.CreateFolder(TestFolder, "Sub");
+            string scenePath = TestFolder + "/Level.unity";
+            Assert.IsTrue(EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), scenePath));
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            string guid = AssetDatabase.AssetPathToGUID(scenePath);
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                writer.Baseline(guid, Grid(3));
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(guid, "o1", i));
+                writer.Saved(guid);
+            }
+            Assert.IsTrue(File.Exists(TestFolder + "/Level.hindsight"), "saving writes the history next to the scene");
+            Assert.AreEqual(Path.GetFullPath(TestFolder + "/Level.hindsight"), HindsightFile.PathOfScene(guid));
+            var asset = AssetDatabase.LoadAssetAtPath<HindsightHistoryAsset>(TestFolder + "/Level.hindsight");
+            Assert.IsNotNull(asset, "the importer shows the file as an asset");
+            Assert.IsEmpty(asset.error);
+            Assert.AreEqual(guid, asset.sceneId);
+            Assert.AreEqual(5, asset.steps);
+            Assert.AreEqual(new FileInfo(TestFolder + "/Level.hindsight").Length, asset.bytes);
+            Assert.AreEqual(5, asset.preview.Length, "the preview lists the newest steps");
+
+            Assert.IsEmpty(AssetDatabase.MoveAsset(scenePath, TestFolder + "/Sub/Level.unity"));
+            Assert.IsTrue(File.Exists(TestFolder + "/Sub/Level.hindsight"), "moving the scene moves its history");
+            Assert.IsFalse(File.Exists(TestFolder + "/Level.hindsight"));
+            Assert.IsEmpty(AssetDatabase.RenameAsset(TestFolder + "/Sub/Level.unity", "Renamed"));
+            Assert.IsTrue(File.Exists(TestFolder + "/Sub/Renamed.hindsight"), "renaming the scene renames its history");
+            using (var writer = new EngineStepWriter(Path.Combine(folder, "other.journal")))
+                Assert.AreEqual(5, writer.StepCount(guid), "the moved file is still the scene's history");
+
+            Assert.IsTrue(AssetDatabase.CopyAsset(TestFolder + "/Sub/Renamed.unity", TestFolder + "/Twin.unity"));
+            string twin = AssetDatabase.AssetPathToGUID(TestFolder + "/Twin.unity");
+            File.Copy(TestFolder + "/Sub/Renamed.hindsight", TestFolder + "/Twin.hindsight"); // even with its twin's file beside it
+            using (var writer = new EngineStepWriter(Path.Combine(folder, "twin.journal")))
+                Assert.AreEqual(0, writer.StepCount(twin), "a copied scene does not share its twin's history");
+
+            Assert.IsTrue(AssetDatabase.DeleteAsset(TestFolder + "/Sub/Renamed.unity"));
+            Assert.IsFalse(File.Exists(TestFolder + "/Sub/Renamed.hindsight"), "deleting the scene deletes its history");
+        }
+
+        [Test]
+        public void DeletingAnAssetRemovesTheStepsThatHoldItFromTheFileAndTheJournal()
+        {
+            string asset = Guid.NewGuid().ToString("N");
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Write(WithAsset(JournalTests.Move(Scene, "o2", 2), asset));
+                writer.Saved(Scene);
+                writer.Write(WithAsset(JournalTests.Move(Scene, "o2", 3), asset)); // since the save: journal only
+                writer.Write(WithAsset(JournalTests.Move("session:y", "p", 1), asset));
+                writer.PurgeAssets(new[] { asset });
+                Assert.AreEqual(3, writer.StepCount(Scene));
+                Assert.AreEqual("asset-deleted", writer.RecordAt(Scene, 1).Kind);
+                Assert.AreEqual(0, writer.RecordAt(Scene, 2).CopyPayload().Length);
+                Assert.AreEqual("asset-deleted", writer.RecordAt("session:y", 0).Kind);
+                Assert.IsNotEmpty(writer.RecordAt(Scene, 0).CopyPayload(), "a step without the asset stays");
+                writer.StateAt(Scene, 3, out _); // replay walks over the emptied steps
+            }
+            Assert.IsFalse(HindsightFile.Read(File5).Steps.Any(s => Encoding.UTF8.GetString(s).Contains("\"after\":\"2\"")), "the file holds no payload of the deleted asset");
+            using (var journal = new EngineJournal(Journal))
+                foreach (EngineRecord record in journal.Read())
+                    if (record.Type == EngineJournal.StepRecord) Assert.AreEqual(0, record.Payload.Length, "the journal holds no payload of the deleted asset");
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual("asset-deleted", writer.RecordAt(Scene, 1).Kind);
+                Assert.AreEqual("asset-deleted", writer.RecordAt(Scene, 2).Kind);
+            }
+        }
+
+        [Test]
+        public void TheFileTakesFarLessThanTheJournalPerThousandSteps()
+        {
+            EngineStepWriter.CheckpointEvery = 100;
+            using (EngineStepWriter writer = OpenWithoutFiles())
+            {
+                writer.Baseline(Scene, Grid(50));
+                for (int i = 1; i <= 1000; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 50), i));
+                writer.Compact();
+            }
+            long journalBytes = new FileInfo(Journal).Length;
+            using (Open()) { } // the first open moves the steps into the file
+            long fileBytes = new FileInfo(File5).Length;
+            Debug.Log($"#198 size per 1,000 steps: engine journal {journalBytes:N0} B, .hindsight {fileBytes:N0} B ({100.0 * fileBytes / journalBytes:F1}%)");
+            Assert.LessOrEqual(fileBytes, journalBytes / 4, "the .hindsight file is at most a quarter of the journal");
+            // Measured 65,202 and 65,521 B (unity/README.md, ".hindsight file"); about 3 times that.
+            Assert.LessOrEqual(fileBytes, 200000, "bytes per 1,000 steps");
+        }
+
+        private static List<HistoryRecord> Records(EngineStepWriter writer, string sceneId)
+            => Enumerable.Range(0, writer.StepCount(sceneId)).Select(i => writer.RecordAt(sceneId, i)).ToList();
+
+        private static List<HistoryRecord> Records(HindsightFileContents contents, string sceneId)
+            => Enumerable.Range(0, contents.Steps.Count).Select(i => contents.RecordAt(i)).ToList();
+
+        private static void CreateTestFolder()
+        {
+            if (!AssetDatabase.IsValidFolder(TestFolder)) AssetDatabase.CreateFolder("Assets", "HS198Test");
+        }
+
+        private static SceneStep WithAsset(SceneStep step, string guid)
+        {
+            step.Objects[0].AssetGuids = new[] { guid };
+            return step;
+        }
+
+        private static byte[] With(byte[] bytes, int at, byte value)
+        {
+            byte[] copy = (byte[])bytes.Clone();
+            copy[at] = value;
+            return copy;
+        }
+
+        private static byte[] WithInt(byte[] bytes, int at, int value)
+        {
+            byte[] copy = (byte[])bytes.Clone();
+            BitConverter.GetBytes(value).CopyTo(copy, at);
+            return copy;
+        }
+
+        private static byte[] Random(int n, int seed)
+        {
+            var bytes = new byte[n];
+            new System.Random(seed).NextBytes(bytes);
+            return bytes;
+        }
+
+        /// <summary>A file with a well-formed header and index part around <paramref name="doc"/>, then <paramref name="body"/>.</summary>
+        private static byte[] Crafted(string doc, byte[] body)
+        {
+            byte[] index = Format5.BuildIndex(Encoding.UTF8.GetBytes(doc));
+            var output = new MemoryStream();
+            output.Write(Encoding.ASCII.GetBytes("HSU5"), 0, 4);
+            output.WriteByte(1);
+            output.Write(BitConverter.GetBytes(index.Length), 0, 4);
+            output.Write(index, 0, index.Length);
+            output.Write(body, 0, body.Length);
+            return output.ToArray();
+        }
+
+        private static SceneState Grid(int n)
+        {
+            var state = new SceneState();
+            for (int i = 0; i < n; i++)
+            {
+                var step = new SceneStep { SceneId = "s" };
+                var change = new ObjectChange
+                {
+                    ObjectId = "o" + i, Type = ObjectChangeType.Created, AssetGuids = new string[0],
+                    After = new SceneObjectState { name = "o" + i, localRotation = Quaternion.identity, localScale = Vector3.one, componentTypes = new[] { "UnityEngine.Transform" } }
+                };
+                change.Properties.Add(new PropertyChange { Component = "UnityEngine.Transform#0", Path = "m_LocalPosition.x", Before = "", After = "0" });
+                step.Objects.Add(change);
+                state.Apply(step);
+            }
+            return state;
+        }
+
+        private static void AssertSame(SceneState expected, SceneState actual, string what)
+        {
+            List<string> differences = expected.Differences(actual, 12);
+            Assert.IsEmpty(differences, what + " differs:\n" + string.Join("\n", differences));
+        }
+
+        private static void AssertSame(IList<HistoryRecord> expected, IList<HistoryRecord> actual)
+        {
+            Assert.AreEqual(expected.Count, actual.Count, "steps");
+            for (int i = 0; i < expected.Count; i++)
+            {
+                Assert.AreEqual(expected[i].Id, actual[i].Id, "id " + i);
+                Assert.AreEqual(expected[i].SceneId, actual[i].SceneId, "scene " + i);
+                Assert.AreEqual(expected[i].Kind, actual[i].Kind, "kind " + i);
+                Assert.AreEqual(expected[i].UtcTicks, actual[i].UtcTicks, "ticks " + i);
+                CollectionAssert.AreEqual(expected[i].AssetGuids, actual[i].AssetGuids, "assets " + i);
+                CollectionAssert.AreEqual(expected[i].CopyPayload(), actual[i].CopyPayload(), "payload " + i);
+            }
+        }
+    }
+}

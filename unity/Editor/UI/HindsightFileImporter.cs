@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Hindsight.Data;
+using UnityEditor;
+using UnityEditor.AssetImporters;
+using UnityEngine;
+
+namespace Hindsight.Editor
+{
+    /// <summary>Shows a scene's .hindsight file in the Project: its size, steps, checkpoints and newest steps (#198). It
+    /// only reads the file, never rewrites it; a damaged file imports with its error shown.</summary>
+    [ScriptedImporter(1, HindsightFile.Extension)]
+    public sealed class HindsightFileImporter : ScriptedImporter
+    {
+        public const int PreviewSteps = 10;
+
+        public override void OnImportAsset(AssetImportContext ctx)
+        {
+            var asset = ScriptableObject.CreateInstance<HindsightHistoryAsset>();
+            try
+            {
+                asset.bytes = new FileInfo(ctx.assetPath).Length;
+                HindsightFileContents contents = HindsightFile.Read(ctx.assetPath);
+                asset.sceneId = contents.SceneId ?? string.Empty;
+                asset.steps = contents.Steps.Count;
+                asset.checkpoints = contents.Checkpoints.Count;
+                var preview = new List<string>();
+                for (int i = contents.Steps.Count - 1; i >= 0 && preview.Count < PreviewSteps; i--)
+                {
+                    HistoryRecord record = contents.RecordAt(i);
+                    preview.Add("#" + (i + 1) + "  " + new DateTime(record.UtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + "  " + record.Kind);
+                }
+                asset.preview = preview.ToArray();
+            }
+            catch (Exception e) when (e is InvalidDataException || e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            {
+                asset.error = e.Message;
+                asset.preview = new string[0];
+                ctx.LogImportWarning("Hindsight could not read the history file " + ctx.assetPath + ": " + e.Message);
+            }
+            ctx.AddObjectToAsset("history", asset);
+            ctx.SetMainObject(asset);
+        }
+    }
+
+    [CustomEditor(typeof(HindsightHistoryAsset))]
+    internal sealed class HindsightHistoryAssetEditor : UnityEditor.Editor
+    {
+        public override void OnInspectorGUI()
+        {
+            var asset = (HindsightHistoryAsset)target;
+            if (!string.IsNullOrEmpty(asset.error)) EditorGUILayout.HelpBox("This history file can't be read: " + asset.error, MessageType.Error);
+            string scene = AssetDatabase.GUIDToAssetPath(asset.sceneId);
+            EditorGUILayout.LabelField("Scene", string.IsNullOrEmpty(scene) ? asset.sceneId : scene);
+            EditorGUILayout.LabelField("Size", EditorUtility.FormatBytes(asset.bytes));
+            EditorGUILayout.LabelField("Steps", asset.steps.ToString("N0"));
+            EditorGUILayout.LabelField("Checkpoints", asset.checkpoints.ToString("N0"));
+            if (asset.preview.Length == 0) return;
+            EditorGUILayout.LabelField("Newest steps", EditorStyles.boldLabel);
+            foreach (string line in asset.preview) EditorGUILayout.LabelField(line);
+        }
+    }
+
+    /// <summary>A scene's history goes where the scene goes: moving or renaming it moves its .hindsight file, deleting
+    /// it deletes the file, and the asset-deletion policy reaches the engine journal and the files.</summary>
+    internal sealed class HindsightFilePostprocessor : AssetPostprocessor
+    {
+        private static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
+            for (int i = 0; i < movedAssets.Length; i++)
+            {
+                if (!IsScene(movedAssets[i])) continue;
+                string from = HindsightFile.SiblingOf(movedFromAssetPaths[i]), to = HindsightFile.SiblingOf(movedAssets[i]);
+                if (!File.Exists(from) || File.Exists(to)) continue; // it moved with the scene, or something else is in the way
+                string error = AssetDatabase.MoveAsset(from, to);
+                if (!string.IsNullOrEmpty(error)) Debug.LogError("Hindsight could not move the history " + from + " with its scene: " + error);
+            }
+            var gone = new List<string>();
+            foreach (string path in deletedAssets)
+            {
+                if (path.EndsWith("." + HindsightFile.Extension, StringComparison.OrdinalIgnoreCase)) continue;
+                gone.Add(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.IncludeRecentlyDeletedAssets));
+                if (IsScene(path) && File.Exists(HindsightFile.SiblingOf(path))) AssetDatabase.DeleteAsset(HindsightFile.SiblingOf(path));
+            }
+            if (gone.Count > 0) HindsightSceneCapture.PurgeAssets(gone);
+        }
+
+        private static bool IsScene(string path) => path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
+    }
+}

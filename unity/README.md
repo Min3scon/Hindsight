@@ -118,6 +118,16 @@ Recovery is the Blender journal's: opening the journal reads its records back an
 
 Half of a write or more is `JournalStepWriter.ToRecord` (its JSON: 63 to 135 us a step, three rounds); the engine journal's append and flush are 24 to 36 us. That JSON is the next thing to make faster.
 
+## History files (.hindsight)
+
+Each saved scene's history lives in its own file next to it, `Level.unity` → `Level.hindsight` (#198), so it moves, copies and is committed with the scene. It is format 5, as Blender keeps its history: the header `HSU5`, the file version (1) and the index part's length (u32, little-endian), then the engine's index part (`hs_f5_index_build`; its JSON lists the scene, the step count and each part's first step, steps, length, unpacked length and CRC-32), then the step parts (`hs_f5_part_build`: about 4 MiB of steps and their metas each, packed whole as a codec 1 blob at zlib's Optimal level), then the checkpoints' codec 1 blobs. The C ABI has no codec yet (#203), so `ZlibCheckpointCodec` packs in C#; its blobs are already codec 1's.
+
+Saving a scene writes its whole history into the file (crash-safely: a `.tmp` copy, read back and checked step by step, synced and swapped in) and then takes the scene's records out of `engine.journal`, which holds only the steps since the last save and the histories of unsaved scenes. Opening reads the file first and the journal's steps after it; a step both hold (a crash between the two writes) is taken once. On first open, a saved scene's steps in `engine.journal` (and in an old `history.hnd`, which moves into the journal first) go into its file, losslessly. A file Hindsight can't read is reported and never overwritten; the scene's new steps stay in the journal. A file holding another scene's id (a copied scene's twin) is not that scene's history.
+
+`HindsightFileImporter` (a ScriptedImporter for `.hindsight`) shows the file in the Project with its scene, size, steps, checkpoints and newest ten steps. It only reads the file; a damaged file imports with its error shown. Moving or renaming a scene moves its file (`HindsightFilePostprocessor`); deleting it deletes the file.
+
+`HindsightFileTests` checks saving, reloading and walking from the file, the move of old journals, a crash between the file and the journal, move, rename, copy and delete of a scene, about 60 damaged or crafted files (each opens with an `InvalidDataException` or a damaged checkpoint, never anything else) and the size: 1,000 one-object moves on 50 objects with checkpoints every 100 steps take 1,434,628 B in `engine.journal` and 65,202 to 65,521 B in the file (4.5%); the budget is a quarter of the journal and 200,000 B.
+
 ## Data flow
 
 The baseline data layer below is no longer what capture writes to (see "Journal"); it is kept to read and move old journals.
@@ -138,7 +148,7 @@ Purge replaces dependent records with empty `asset-deleted` markers, retaining r
 
 A per-journal `.deleted-assets` sidecar durably records deletion intent before an atomic journal replacement, without keeping an old-payload backup. Reopening completes an interrupted purge before history becomes readable. The writer `.lock` file protects replacements; a `.redacting` temporary file only receives sanitized records. Failed cleanup is reported and retried; a journal faulted by an I/O error refuses further reads/writes until closed and reopened. This is logical removal from Hindsight-managed history, not secure disk erasure or deletion of external OS/VCS backups. Deletion rules persist even if the source asset is later restored, so old queued payloads cannot resurrect it.
 
-`HistoryPage.Revision` changes after a rewrite. Readers must discard cached pages and restart at StartOffset after a revision mismatch, passing `expectedRevision` when continuing pagination. Already returned byte arrays cannot be revoked; future preview/export caches must follow this contract. The Editor adapter checks active journals and closed `*.hnd` journals beneath the project `.hindsight` folder. Custom-path journals are checked when opened. No scene assets are modified by cleanup.
+`HistoryPage.Revision` changes after a rewrite. Readers must discard cached pages and restart at StartOffset after a revision mismatch, passing `expectedRevision` when continuing pagination. Already returned byte arrays cannot be revoked; future preview/export caches must follow this contract. The Editor adapter checks active journals and closed `*.hnd` journals beneath the project `.hindsight` folder. For `engine.journal` and the `.hindsight` files, `HindsightSceneCapture.PurgeAssets` runs on each deletion in the Editor: a deleted scene's history goes, and each step holding a deleted asset (or not saying which it holds) keeps only its identity as an empty `asset-deleted` step, in the file and the journal. Checkpoints stay: they hold the scene's values, not the asset. Assets deleted while Unity was closed are not yet found there. Custom-path journals are checked when opened. No scene assets are modified by cleanup.
 
 ## Storage and wire format v2
 
