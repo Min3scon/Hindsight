@@ -36,6 +36,106 @@ Read the column as a pointer for #15, not a verdict:
 
 Tally of the 1,000: 842 keep or make some data a scan can see, 130 show none, 28 not scanned.
 
+## Results of the #15 harness
+
+`tests/addon_harness.py` (first part of #15, 2026-12-01). Per add-on and Blender, in its own process: the add-on is
+switched on beside Hindsight with Record everything; its common operators run headless (`tests/addons/scenarios.py`);
+then every setting it keeps on a datablock is changed, one step each (up to 40, evenly spread; `--max-props 0` for all).
+Checked: every change is a step (**record**); every position of the global timeline gives back exactly the state after
+that step (**scrub**); the same after a save and reopen (**reload**); reopened with the add-on switched off, no step,
+no error and every position reachable, and a save then a reopen with it on again keeps its data and history (**add-on
+missing**); the add-on is still on with its preferences unchanged (**add-on state**); no Hindsight feature switched
+itself off; no crash.
+
+**Run so far: only the add-ons that ship inside Blender** (`scripts/addons_core`; the `extensions/system` folders are
+empty in all five). Nothing was downloaded: the add-ons on the lists below need the owner's approval first (#15). Blender
+5.0.1, 5.1.2 and 5.2.3 are real installs on this PC (5.2.3 is Steam's); 4.2.23 and 5.3.0 have no install here, so they
+ran as the test venvs' `bpy` modules (which carry the same bundled add-ons).
+
+| Add-on | 4.2.23 | 5.0.1 | 5.1.2 | 5.2.3 | 5.3.0 |
+|---|---|---|---|---|---|
+| `bl_pkg` (Extensions) | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend |
+| `copy_global_transform` | pass (6 ops, 4 steps) | not bundled | not bundled | not bundled | not bundled |
+| `cycles` | pass (41 ops, 40 steps) | pass (41, 40) | pass (41, 40) | pass (41, 40) | pass (41, 40) |
+| `hydra_storm` | pass (10, 10) | pass (10, 10) | pass (10, 10) | pass (10, 10) | pass (10, 10) |
+| `io_anim_bvh` | pass (3, 2) | pass (3, 2) | pass (3, 2) | pass (3, 2) | pass (3, 2) |
+| `io_curve_svg` | pass (1, 1) | pass (1, 1) | pass (1, 1) | pass (1, 1) | pass (1, 1) |
+| `io_mesh_uv_layout` | pass (1, 0) | pass (1, 0) | pass (1, 0) | pass (1, 0) | pass (1, 0) |
+| `io_scene_fbx` | pass (2, 1) | pass (2, 0; import fails, below) | pass (2, 0; import fails, below) | pass (2, 1) | pass (2, 1) |
+| `io_scene_gltf2` | pass (2, 1) | pass (2, 1) | pass (2, 1) | pass (2, 1) | pass (2, 1) |
+| `node_wrangler` | pass (4, 4) | pass (4, 4) | pass (4, 4) | pass (4, 4) | pass (4, 4) |
+| `pose_library` | pass (4, 3) | pass (4, 3; create fails, below) | pass (4, 3; create fails, below) | pass (4, 4) | pass (4, 3) |
+| `rigify` | pass (3, 3) | pass (3, 3) | pass (3, 3) | pass (3, 3) | pass (3, 3) |
+| `ui_translate` | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend |
+| `viewport_vr_preview` | pass (9, 9) | pass (9, 9) | pass (9, 9) | pass (10, 10) | pass (10, 10) |
+
+(ops, steps): operations run, and steps they made. Exports and the UV layout export change nothing, so they make no
+step; the sweep of Cycles covers 40 of its 204 to 209 settings.
+
+### Fixed in Hindsight (tests first, in `tests/test_bl_t1_pose.py`)
+
+- **An armature object that comes back had no pose** (Import BVH, Pose Library, Rigify; every Blender). Going back past
+  the step that made it and forward again, its pose bones came back as Blender's default (rotation mode Quaternion,
+  rest transforms). Blender makes an object's pose on its first evaluation, so the pose was skipped as missing, and the
+  object's body (what brings a deleted object back) kept no pose at all. Now the pose is written after an evaluation,
+  the body keeps it with each pose bone's other settings (locks, custom shape scale, IK limits), and it is written
+  before the animation, whose drivers may drive the pose bones' constraints (they failed with "property not found").
+
+### Rigify: a rig that comes back (generate, go back past it, forward)
+
+Second pass (2026-12-01, every difference listed, not the first three):
+
+- **Fixed** (tests first, `tests/test_bl_t1_pose.py`): a pose bone's custom shape transform (a pointer to another
+  pose bone, which `struct_values` leaves out; 36 bones) is kept by name; the Armature constraint's targets (a
+  list, 9 constraints) are recorded on objects and pose bones and written back before the animation, so the drivers
+  on `targets[i].weight` work. Adding a target or changing its weight is now a step.
+- **Fixed, third pass** (tests first, `tests/test_bl_t1_pose.py`): Rigify now passes on all five, with no
+  difference at all after a comeback.
+  - A driver's F-curve modifiers were not recorded. Rigify inverts its IK/FK and pole switches with a Generator
+    modifier (1 - x) on the driver, so a rig that came back drove them the wrong way round: 8 pose bones' own `hide`
+    (Blender 5), and the 24 constraints' `influence` and `mute` and the 225 matrices put down as a harness limit in
+    the second pass (the matrices followed those influences; the harness was right). Now recorded with the driver
+    and written back (`test_driver_modifiers_of_an_armature_that_comes_back`).
+  - On Blender 5 an add-on's pose bone settings live apart from the custom properties, and the body kept them only
+    through the add-on's properties: `rigify_type` (25 bones on the metarig and the rig) was lost when the rig came
+    back with Rigify off, and `rigify_parameters` (a group) even with it on. The body now keeps each pose bone's
+    add-on group (`test_addon_bone_settings_of_an_armature_that_comes_back`); Blender 4 keeps them as custom
+    properties and already passed.
+- **Not seen again**: B-Bone ease in and out on the deform bones (first pass); no difference on 4.2 or 5.3 now.
+### Not Hindsight's (add-on or Blender bugs, headless limits)
+
+- **FBX import, Blender 5.0.1 and 5.1.2** (bundled `io_scene_fbx`): importing a file with a light fails with
+  `AttributeError: 'CyclesLightSettings' object has no attribute 'cast_shadow'`; fixed in 5.2. Without Hindsight too.
+- **Pose Library, Blender 5.0.1 and 5.1.2**: Create Pose Asset fails headless with "Unexpected library type. Failed to
+  create pose asset" (it needs an asset library context); it works headless on 4.2, 5.2 and 5.3.
+- **Copy Global Transform, 4.2**: Paste needs the system clipboard, which a headless run doesn't have.
+- **Node Wrangler** and the **VR session**: their tools need a node editor or a VR session (the by-hand tier); the
+  harness covers the settings they keep in the .blend (Node Wrangler's four scene strings, the VR landmarks).
+- **Switching the render engine to Cycles** is a step, as it should be; the harness doesn't read render settings, so
+  it lists it as "a step with no change it reads".
+
+### Not done yet in #15
+
+- The free add-ons on the list below and the paid ones: they need downloading, which needs the owner's approval
+  (#15 comment). The harness takes a folder of them as they come (`.zip`, folder or `.py`) and unpacks each into its
+  own scratch folder; nothing is installed into Blender's settings.
+- The by-hand tier (real windows) for the free add-ons. The bundled ones are done: see below.
+
+### A note names the add-on a history needs; the bundled add-ons in a real window
+
+- When a history has settings, node types or tree types of an add-on that isn't on, the Warnings panel shows one
+  message naming it (`hindsight/bl/adapters/addons.py`, learnt while the add-on is on and saved with the history;
+  `tests/test_bl_addon_needed.py`: Rigify off when the file is opened, Node Wrangler off in the same session, an
+  add-on's own node and tree types).
+- `tests_ui/scenarios/s_addon_bundled.py` on the three installs (5.0.1, 5.1.2, 5.2.3): Rigify (human metarig, rig
+  name, a bone's Rig Type), Pose Library (Create Pose Asset, which works in a window on 5.0.1 and 5.1.2 with the
+  Current File library), Node Wrangler (Add Reroutes in the Shader Editor, its scene setting), FBX, glTF and BVH
+  imports: each one step, the global slider gives back every step, and switching Rigify and Node Wrangler off
+  shows one note naming both, gone once they're on. Not passing: D224 (a pose asset's mark isn't recorded; on
+  5.0.1 the walk deleted the pose asset; on all three the walk makes a step).
+- Rigify on Blender 5.3 keeps its file-loading handler after it is switched off ("'Armature' object has no
+  attribute 'rigify_action_slots'" when a file is opened): a Rigify bug, not Hindsight's.
+
 ## Free add-ons: top 1,000 on extensions.blender.org
 
 | Rank | Name | Id | Source | Downloads | Licence | Blender | Data kept in the .blend (scan) |

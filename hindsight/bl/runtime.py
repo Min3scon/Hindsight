@@ -2330,6 +2330,10 @@ def warnings_for(context, obj) -> list:
     out = []
     if missing_message[0]:
         out.append(("ERROR", missing_message[0]))
+    with contextlib.suppress(Exception):
+        off = adapters.addons.off()
+        if off:
+            out.append(_warn.addon_off_note(off))
     out.extend(load_notes)
     if MEMORY["evicted"]:
         out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))

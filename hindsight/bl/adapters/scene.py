@@ -56,7 +56,7 @@ class SceneAdapter(Adapter):
             elif path.startswith(WORLDP_PREFIX) and isinstance(v, dict):
                 w = idmap.find(path[len(WORLDP_PREFIX):])
                 if w is not None:
-                    write_id_props(w, v)
+                    write_id_props(w, v, whole=True)
                     if isinstance(v.get("anim"), dict):
                         write_anim_of(w, v["anim"])
                     if isinstance(v.get("tree_anim"), dict) and getattr(w, "node_tree", None) is not None:

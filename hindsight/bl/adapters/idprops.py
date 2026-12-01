@@ -7,11 +7,12 @@ from ...core.native import ENGINE as _ENGINE
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core
+from .addons import _SEEN as _ADDON_SEEN, note_prop
 from .animation import action_record, anim_values, write_action, write_anim
-from .core import struct_values, to_rna
+from .core import set_struct_values, struct_values, to_rna
 from .keys import (
-    ACT_PREFIX, ANIMATED, ANIM_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
-    MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
+    ACT_PREFIX, ANIMATED, ANIM_KEY, ASSET_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
+    LPROPS_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
     WORLDP_PREFIX, WORLD_PREFIX)
 
 
@@ -143,9 +144,12 @@ def _group_json(g, owner=None) -> dict:
     except Exception:
         return out
     owner = g if owner is None else owner
+    cls = type(owner)
     for k in keys:
         if _skipped(owner, k):
             continue
+        if (cls, k) not in _ADDON_SEEN:
+            note_prop(owner, k)          # #15: an add-on's? Then whose, while it is on
         try:
             v = g[k]
             v = _idp_json(v.to_dict() if hasattr(v, "to_dict") else
@@ -169,18 +173,110 @@ _ID_EMPTY4 = {IDPROPS_KEY: _NONE}
 _ID_EMPTY5 = {IDPROPS_KEY: _NONE, SYSPROPS_KEY: _NONE}
 
 
+_ASSET_SKIP = frozenset(core._UI_PROPS | {"active_tag"})
+
+
+def _asset_json(ad) -> dict:
+    """D224: an asset's metadata (AssetMetaData): its catalog, description, author, license, copyright (every
+    editable value), its tags and its custom properties."""
+    out = struct_values(ad, _ASSET_SKIP)
+    out["tags"] = [t.name for t in ad.tags]
+    props = {}
+    with contextlib.suppress(Exception):
+        for k in ad.keys():
+            v = ad[k]
+            props[k] = _idp_json(v.to_dict() if hasattr(v, "to_dict") else v.to_list() if hasattr(v, "to_list") else v)
+    if props:
+        out["props"] = props
+    return out
+
+
+def _write_asset(idb, want) -> None:
+    """Put back what _asset_json read; MISSING (not an asset then): clear the mark. Marking and clearing set and
+    clear the fake user, as Mark as Asset and Clear Asset do."""
+    if not hasattr(idb, "asset_data"):
+        return
+    ad = idb.asset_data
+    if not isinstance(want, dict):
+        if ad is not None:
+            idb.asset_clear()
+        return
+    if ad is None:
+        idb.asset_mark()
+        ad = idb.asset_data
+        if ad is None:
+            return                       # (a kind Blender won't mark)
+    set_struct_values(ad, {k: v for k, v in want.items() if k not in ("tags", "props")})
+    tags = list(want.get("tags") or ())
+    have = [t.name for t in ad.tags]
+    if have != tags:
+        for t in list(ad.tags):
+            ad.tags.remove(t)
+        for name in tags:
+            ad.tags.new(name, skip_if_exists=True)
+    props = want.get("props") or {}
+    for k in [k for k in ad.keys() if k not in props]:
+        del ad[k]
+    for k, v in props.items():
+        cur = ad[k] if k in ad else MISSING
+        curv = cur.to_dict() if hasattr(cur, "to_dict") else cur.to_list() if hasattr(cur, "to_list") else cur
+        if cur is MISSING or _idp_json(curv) != v:
+            if k in ad:
+                del ad[k]
+            val = _idp_py(v)
+            if val is not MISSING and val is not None:
+                ad[k] = val
+
+
+_MARKED: dict = {}         # D224: session_uid -> (users, no datablock points at it) of an asset counted as used
+
+
+def _only_marked(idb) -> bool:
+    """D224: an asset kept by its fake user that Blender counts more users for than point at it (5.0.1's Create
+    Pose Asset leaves the action one; loading a snapshot or the file counts them again): nothing uses it. Asked
+    again only when its count changes (a datablock that comes to point at it changes that)."""
+    if getattr(idb, "asset_data", None) is None:
+        return False
+    hit = _MARKED.get(idb.session_uid)
+    if hit is None or hit[0] != idb.users:
+        try:
+            by = bpy.data.user_map(subset=[idb]).get(idb, ())
+        except Exception:
+            by = (None,)
+        hit = _MARKED[idb.session_uid] = (idb.users, not by)
+    return hit[1]
+
+
+def asset_as_recorded(idb, uid, values, recorded) -> None:
+    """D224: the asset mark of a datablock loaded from its snapshot as its properties' record has it: a snapshot of a
+    datablock there was at the first read is taken again only in turn, so it can be older than the mark."""
+    lp = values.get(LPROPS_PREFIX + uid, MISSING)
+    if lp is MISSING:
+        if recorded is None:
+            return                       # (no record to say)
+        lp = recorded(LPROPS_PREFIX + uid)
+    want = lp.get(ASSET_KEY, MISSING) if isinstance(lp, dict) else MISSING
+    fake = idb.use_fake_user
+    write_id_props(idb, {ASSET_KEY: want})
+    if want is MISSING and idb.use_fake_user != fake:
+        idb.use_fake_user = fake         # (Clear Asset clears it: the snapshot's own is kept)
+
+
 def id_props(idb, anim=None) -> dict:
     """{IDPROPS_KEY: the datablock's own ID properties, SYSPROPS_KEY: Blender 5's add-on group}. Both
     are always there (empty when nothing is set): a value that disappears would read as a kind that
-    isn't recorded, not as properties taken off."""
+    isn't recorded, not as properties taken off. ASSET_KEY: its asset metadata, while it is an asset (D224)."""
     own = _group_json(idb) or _NONE
     five = hasattr(idb, "bl_system_properties_get")
     sysd = (_group_json(_sys_group(idb), idb) or _NONE) if five else None
-    if own is _NONE and not sysd:
+    ad = getattr(idb, "asset_data", None)
+    if own is _NONE and not sysd and ad is None:
         return _ID_EMPTY5 if five else _ID_EMPTY4
     out = {IDPROPS_KEY: own}
     if five:
         out[SYSPROPS_KEY] = sysd
+    if ad is not None:
+        out[ASSET_KEY] = _asset_json(ad)
     if anim:
         if own is not _NONE:
             _mark_animated(own, anim)
@@ -219,7 +315,15 @@ def _write_group(g, want: dict, owner=None) -> None:
             log.error_once(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
 
 
-def write_id_props(idb, values: dict) -> None:
+def write_id_props(idb, values: dict, whole: bool = False) -> None:
+    """values: recorded paths of id_props (those that changed); whole: id_props' whole record, where no ASSET_KEY
+    means not an asset (D224)."""
+    if ASSET_KEY in values or whole:
+        try:
+            _write_asset(idb, values.get(ASSET_KEY, MISSING))
+        except Exception as e:
+            name = getattr(idb, "name", "")
+            log.error_once(("asset", str(e)), f"could not put back the asset mark of {name}: {e}", e)
     if IDPROPS_KEY in values and values[IDPROPS_KEY] is not MISSING:
         _write_group(idb, values[IDPROPS_KEY])
     elif IDPROPS_KEY in values:          # recorded as none: remove what is set now

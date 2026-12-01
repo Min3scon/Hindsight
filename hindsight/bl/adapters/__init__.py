@@ -42,7 +42,7 @@ from .idprops import (  # noqa: F401
     _set_id_props, _sys_group, _write_group, anim_of, assignment_path, id_props, owned_path, write_anim_of,
     write_id_props)
 from .keys import (  # noqa: F401
-    ACT_PREFIX, ANIMATED, ANIM_KEY, BONES, COLL_NAMES, COLL_SETTINGS, COMP_TREE, DATA_PREFIX, DATA_VALUES,
+    ACT_PREFIX, ANIMATED, ANIM_KEY, ASSET_KEY, BONES, COLL_NAMES, COLL_SETTINGS, COMP_TREE, DATA_PREFIX, DATA_VALUES,
     GEOM, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX, LWORLD_PREFIX,
     MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, META_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY,
     REF_KEY, SCENE_NAME, SETTINGS_KEY, SK_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLDP_PREFIX, WORLD_PREFIX, _ACT_CACHE,
@@ -88,7 +88,7 @@ _OBJECT_KINDS = {"collections": "collections", "hide": "visibility", "constraint
 def kind_of(adapter_id: str, path: str):
     """The data kind (KINDS) a recorded path belongs to, or None."""
     if adapter_id == "scene":
-        if path in (IDPROPS_KEY, SYSPROPS_KEY, "settings", COMP_TREE, SCENE_NAME) or path.startswith(
+        if path in (IDPROPS_KEY, SYSPROPS_KEY, ASSET_KEY, "settings", COMP_TREE, SCENE_NAME) or path.startswith(
                 (WORLD_PREFIX, WORLDP_PREFIX, NG_PREFIX, NGA_PREFIX)):
             return None
         return "scene_collections" if path in ("collections", COLL_SETTINGS) else "objects"
