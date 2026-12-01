@@ -207,6 +207,32 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator MovingAnObjectBeforeItsCreationSettlesIsAStepOfItsOwn()
+        {
+            bool reported = false;
+            Action onChanged = () => reported = true;
+            EditorApplication.hierarchyChanged += onChanged;
+            Undo.IncrementCurrentGroup();
+            var go = new GameObject("HS_MadeThenMoved");
+            Undo.RegisterCreatedObjectUndo(go, "Create HS_MadeThenMoved");
+            yield return WaitUntil(() => reported, "the creation to be reported");
+            EditorApplication.hierarchyChanged -= onChanged;
+
+            // A new operation inside the settle time: its Undo report commits the creation, whose values are already moved.
+            Edit(go.transform, () => go.transform.localPosition = new Vector3(2, 0, 0));
+            yield return WaitUntil(() => captured.Count >= 2, "two steps");
+            yield return Quiet();
+
+            Assert.AreEqual(2, captured.Count, string.Join(", ", captured.ConvertAll(r => r.Kind)));
+            Assert.AreEqual("object-created", captured[0].Kind);
+            Assert.AreEqual(Vector3.zero, Read(captured[0]).after.localPosition, "created where it was made");
+            Assert.AreEqual("transform-changed", captured[1].Kind);
+            Property x = Find(OnlyObject(captured[1], go), "UnityEngine.Transform#0", "m_LocalPosition.x");
+            Assert.AreEqual("0", x.before);
+            Assert.AreEqual("2", x.after);
+        }
+
+        [UnityTest]
         public IEnumerator UndoOfAFieldEditRecordsTheReverse()
         {
             GameObject go = null;

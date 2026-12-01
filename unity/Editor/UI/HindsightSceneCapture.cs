@@ -98,18 +98,26 @@ namespace Hindsight.Editor
             if (journal != null && LastError != null)
                 throw new InvalidOperationException("Resolve the capture error before clearing history so queued changes in other Scenes are not discarded.", LastError);
 
-            HindsightPreferences prefs = HindsightSettings.Preferences;
-            bool resumeRecording = prefs != null && prefs.recordingEnabled;
-            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
-            StopCapture();
-
-            try
+            return WhileStopped(() =>
             {
                 string projectRoot = Path.GetDirectoryName(Application.dataPath);
                 string path = Path.Combine(projectRoot, ".hindsight", "history.hnd");
                 using (var historyJournal = new HistoryJournal(path))
                     return historyJournal.RemoveSceneRecords(sceneId, keepLastSteps);
-            }
+            });
+        }
+
+        /// <summary>Runs <paramref name="action"/> with the preview ended, capture stopped (what was pending written
+        /// first) and no journal open, then records again when Record Everything is on.</summary>
+        internal static T WhileStopped<T>(Func<T> action)
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            bool resumeRecording = prefs != null && prefs.recordingEnabled;
+            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            StopCapture();
+            HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
+
+            try { return action(); }
             finally
             {
                 if (resumeRecording && prefs != null && prefs.recordingEnabled) Configure();
@@ -317,16 +325,17 @@ namespace Hindsight.Editor
                 if (byTarget == null) return;
 
                 // The values are already set: rebuild the ones before this change from Unity's record of it,
-                // as the last recorded values when there are none yet, or as the end of the previous operation.
+                // as the last recorded values when there are none yet, and as the end of the previous operation,
+                // which Touch commits next (even an object it created and has not committed yet).
                 bool newOperation = StartsNewOperation();
                 foreach (KeyValuePair<UnityEngine.Object, List<PropertyModification>> pair in byTarget)
                 {
                     int id = pair.Key.GetInstanceID();
                     bool known = lastValues.ContainsKey(id);
-                    if (known && !(newOperation && dirtyTargets.Contains(id))) continue;
+                    if (known && !newOperation) continue;
                     Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value);
-                    if (known) overrides[id] = before;
-                    else lastValues[id] = before;
+                    if (newOperation) overrides[id] = before;
+                    if (!known) lastValues[id] = before;
                 }
                 Touch();
                 foreach (UnityEngine.Object target in byTarget.Keys) MarkTarget(target);
@@ -610,12 +619,13 @@ namespace Hindsight.Editor
                 return;
             }
             ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, true);
+            ApplyOverrides(snapshot, gameObject);
             SetKnown(snapshot);
             created.Add(gameObject.GetInstanceID());
             // Read now, so the next edit is compared with exactly what was created.
-            lastValues[gameObject.GetInstanceID()] = HindsightPropertyValues.Read(gameObject);
+            lastValues[gameObject.GetInstanceID()] = ValuesAtEnd(gameObject);
             foreach (Component component in gameObject.GetComponents<Component>())
-                if (component != null) lastValues[component.GetInstanceID()] = HindsightPropertyValues.Read(component);
+                if (component != null) lastValues[component.GetInstanceID()] = ValuesAtEnd(component);
             Add(steps, sceneId, new ObjectChange
             {
                 ObjectId = objectId, Type = ObjectChangeType.Created, After = ToState(snapshot),
@@ -665,9 +675,13 @@ namespace Hindsight.Editor
             return change;
         }
 
+        /// <summary>The values the operation being committed ended with: the next one's Undo record of them, or the live ones.</summary>
+        private static Dictionary<string, string> ValuesAtEnd(UnityEngine.Object target)
+            => overrides.TryGetValue(target.GetInstanceID(), out Dictionary<string, string> end) ? end : HindsightPropertyValues.Read(target);
+
         private static void Diff(int id, UnityEngine.Object target, string key, ObjectChange change)
         {
-            Dictionary<string, string> current = overrides.TryGetValue(id, out Dictionary<string, string> end) ? end : HindsightPropertyValues.Read(target);
+            Dictionary<string, string> current = ValuesAtEnd(target);
             if (!lastValues.TryGetValue(id, out Dictionary<string, string> last))
             {
                 // Nothing recorded to compare with (first seen through a report without old values).
