@@ -103,7 +103,7 @@ namespace Hindsight.Editor
             Scene activeScene = EditorSceneManager.GetActiveScene();
             HindsightSceneHistory records = HindsightTimelineReplay.GetHistory(activeScene, out _);
             int recordCount = records.Count;
-            int selectedStep = HindsightTimelineReplay.IsPreviewing ? HindsightTimelineReplay.SelectedStep : recordCount;
+            int selectedStep = HindsightTimelineReplay.IsPreviewing ? HindsightTimelineReplay.SelectedStep : records.Cursor;
             float countWidth = Mathf.Min(prefs.showPosition ? 94 : 74, rect.width * 0.3f);
             float trackWidth = Mathf.Max(0, rect.width - padding - label.width - labelGap - countGap - rightInset - countWidth);
             var track = new Rect(label.xMax + labelGap, rect.y + 7, trackWidth, 10);

@@ -52,7 +52,13 @@ namespace Hindsight.Editor
         private static bool pending;
         private static int pendingGroup;
         private static int pendingSerial;
+        private static string pendingName;
         private static int operationSerial;
+        // The operation that is Unity's last undo or redo, its name, and whether it moved the cursor.
+        private static int undoSerial = -1;
+        private static bool undoOpen;
+        private static string undoName;
+        private static bool undoMatched;
         private static double lastEventAt;
         private static double eventGap;
         private static bool updateSubscribed;
@@ -105,6 +111,7 @@ namespace Hindsight.Editor
             {
                 string projectRoot = Path.GetDirectoryName(Application.dataPath);
                 string path = Path.Combine(projectRoot, ".hindsight", "history.hnd");
+                HindsightUndoSteps.instance.Forget(sceneId);
                 using (var historyJournal = new HistoryJournal(path))
                     return historyJournal.RemoveSceneRecords(sceneId, keepLastSteps);
             }
@@ -147,7 +154,7 @@ namespace Hindsight.Editor
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
-                Undo.undoRedoPerformed += OnUndoRedo;
+                Undo.undoRedoEvent += OnUndoRedo;
                 EditorApplication.hierarchyChanged += OnHierarchyChanged;
                 Selection.selectionChanged += OnSelectionChanged;
                 EditorSceneManager.newSceneCreated += OnNewScene;
@@ -340,6 +347,7 @@ namespace Hindsight.Editor
                 if (!touched) return;
                 Touch();
                 for (int i = 0; i < stream.length; i++) Mark(ref stream, i);
+                if (undoOpen) CloseUndo();
             }
             catch (Exception exception) { ReportCaptureError(exception); }
             finally { recorderClock.Stop(); }
@@ -405,11 +413,40 @@ namespace Hindsight.Editor
             }
         }
 
-        private static void OnUndoRedo()
+        /// <summary>Unity's undo or redo of a recorded Undo group moves the cursor of each scene it changed (an
+        /// undo or redo record), and the changes it makes only bring the recorded values up to date. One of a group
+        /// Hindsight has no step for (made before recording started) is recorded as a step of its own.</summary>
+        private static void OnUndoRedo(in UndoRedoInfo info)
         {
-            if (!Active) return;
-            // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
-            Timed(() => { CommitPending(); operationSerial++; });
+            if (!initialized || LastError != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            // Unity's undo changed the live scene the preview was cloned from: back to the scene, at its cursor.
+            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            int group = info.undoGroup;
+            bool redo = info.isRedo;
+            string name = info.undoName;
+            Timed(() =>
+            {
+                // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
+                CommitPending();
+                operationSerial++;
+                undoSerial = operationSerial;
+                // Unity reports what its undo changed in the next frame, sometimes after starting another group.
+                undoOpen = true;
+                EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
+                undoName = (redo ? "Redo " : "Undo ") + name;
+                // shortcut: cursor records go to the journal, not through StepWriter; the engine bridge (#189) routes them.
+                undoMatched = HindsightUndoSteps.instance.Move(group, redo, sceneId => AppendRecord(new HistoryRecord(
+                    Guid.NewGuid(), DateTime.UtcNow.Ticks, sceneId, JournalStepWriter.BranchId,
+                    redo ? HistoryJournal.RedoKind : HistoryJournal.UndoKind, 1,
+                    System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(new CursorPayload { name = name })),
+                    Array.Empty<string>()))) > 0;
+            });
+        }
+
+        [Serializable]
+        private sealed class CursorPayload
+        {
+            public string name;
         }
 
         /// <summary>Objects added or removed without Undo report nothing but a hierarchy change. A root count
@@ -460,7 +497,22 @@ namespace Hindsight.Editor
         }
 
         private static bool StartsNewOperation()
-            => pending && (Undo.GetCurrentGroup() != pendingGroup || operationSerial != pendingSerial);
+            => pending && !undoOpen && (Undo.GetCurrentGroup() != pendingGroup || operationSerial != pendingSerial);
+
+        /// <summary>Everything reported up to the first change report after Unity's undo or redo (or two editor
+        /// updates, when it changed nothing) is that undo or redo; later reports are new operations.</summary>
+        private static void CloseUndo()
+        {
+            if (!undoOpen) return;
+            undoOpen = false;
+            if (!Active) { undoSerial = -1; return; }
+            Timed(() =>
+            {
+                if (pending && pendingSerial == undoSerial) CommitPending();
+                undoSerial = -1;
+                operationSerial++;
+            });
+        }
 
         private static void Touch()
         {
@@ -478,6 +530,8 @@ namespace Hindsight.Editor
                 double gap = now - lastEventAt;
                 if (gap > 0) eventGap = gap < ContinueSeconds ? gap : 0;
             }
+            // Unity names a group when its changes are flushed, so the latest name is the group's.
+            pendingName = Undo.GetCurrentGroupName();
             lastEventAt = now;
             if (!updateSubscribed)
             {
@@ -579,11 +633,17 @@ namespace Hindsight.Editor
                 restructuredRoots.Clear();
             }
 
+            bool replay = pendingSerial == undoSerial;
+            // Unity's undo or redo of a recorded group: the cursor moved, the known values are now up to date.
+            if (replay && undoMatched) return;
+            string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             ISceneStepWriter writer = StepWriter ?? journalWriter;
             long now = DateTime.UtcNow.Ticks;
+            if (!replay && steps.Count > 0) HindsightUndoSteps.instance.Recorded(pendingGroup, steps.Keys);
             foreach (SceneStep step in steps.Values)
             {
                 step.UtcTicks = now;
+                step.Name = name;
                 try { writer?.Write(step); }
                 catch (Exception exception) { ReportCaptureError(exception); }
             }
@@ -868,7 +928,9 @@ namespace Hindsight.Editor
                     return parsed.ToString("N");
             }
 
-            string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : scene.name;
+            // Every untitled scene's name is empty, so an unsaved one is keyed by its handle, which Unity keeps for
+            // the session (domain reloads too) and through its first save, whose scene step names this ID (#183).
+            string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : "handle:" + scene.handle.ToString(CultureInfo.InvariantCulture);
             string key = "Hindsight.SceneSession." + sceneKey;
             string sessionId = SessionState.GetString(key, string.Empty);
             if (string.IsNullOrEmpty(sessionId))
@@ -1002,7 +1064,7 @@ namespace Hindsight.Editor
             }
             ObjectChangeEvents.changesPublished -= OnChangesPublished;
             Undo.postprocessModifications -= OnPostprocessModifications;
-            Undo.undoRedoPerformed -= OnUndoRedo;
+            Undo.undoRedoEvent -= OnUndoRedo;
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             Selection.selectionChanged -= OnSelectionChanged;
             EditorSceneManager.newSceneCreated -= OnNewScene;

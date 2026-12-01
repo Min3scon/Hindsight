@@ -18,6 +18,12 @@ namespace Hindsight.Editor
             get { Refresh(); return sequences.Count; }
         }
 
+        /// <summary>How many steps the scene is at: Count, or fewer after Unity's undo.</summary>
+        public int Cursor
+        {
+            get { Refresh(); return reader != null ? reader.GetSceneCursor(sceneId) : 0; }
+        }
+
         public HindsightSceneHistory(string journalPath, string sceneId)
         {
             JournalPath = Path.GetFullPath(journalPath);
@@ -40,7 +46,9 @@ namespace Hindsight.Editor
         {
             if (reader == null) return;
             int available = reader.GetSceneSequenceCount(sceneId);
-            if (available < sequences.Count)
+            // A step made after Unity's undo replaces the steps after the cursor, so the last one may differ.
+            if (available < sequences.Count
+                || (sequences.Count > 0 && reader.GetSceneSequence(sceneId, sequences.Count - 1) != sequences[sequences.Count - 1]))
             {
                 sequences.Clear();
                 for (int i = 0; i < available; i++) sequences.Add(reader.GetSceneSequence(sceneId, i));
