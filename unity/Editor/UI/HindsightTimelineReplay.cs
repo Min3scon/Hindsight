@@ -42,6 +42,34 @@ namespace Hindsight.Editor
                 && activePreview.objects.TryGetValue(objectId, out previewObject) && previewObject != null;
         }
 
+        /// <summary>#200: the world bounds of what records from..to-1 changed, as the preview shows them now: each active
+        /// changed object's enabled renderers (its children's too), or its position when it has none. Null when none of
+        /// it is visible (deleted, inactive or scene settings only).</summary>
+        internal static Bounds? ChangedBounds(int from, int to)
+        {
+            Bounds? shot = null;
+            if (activePreview == null) return null;
+            for (int i = Mathf.Max(0, from); i < to && i < activePreview.records.Count; i++)
+            {
+                SceneChangePayload payload = ReadPayload(activePreview.records.ReadAt(i));
+                if (payload == null) continue;
+                if (payload.objects == null || payload.objects.Length == 0) activePreview.AddToShot(ref shot, payload.objectId);
+                else foreach (ObjectEntry entry in payload.objects)
+                        if (!IsSceneSettings(entry)) activePreview.AddToShot(ref shot, entry.objectId);
+            }
+            return shot;
+        }
+
+        private void AddToShot(ref Bounds? shot, string objectId)
+        {
+            if (objectId == null || !objects.TryGetValue(objectId, out GameObject gameObject) || gameObject == null
+                || !gameObject.activeInHierarchy) return;
+            bool rendered = false;
+            foreach (Renderer renderer in gameObject.GetComponentsInChildren<Renderer>())
+                if (renderer.enabled) { HindsightCamrig.Encapsulate(ref shot, renderer.bounds); rendered = true; }
+            if (!rendered) HindsightCamrig.Encapsulate(ref shot, new Bounds(gameObject.transform.position, Vector3.zero));
+        }
+
         public override string assetPath => string.Empty;
         protected override GUIContent CreateHeaderContent() => new GUIContent("Hindsight Preview");
 
