@@ -56,8 +56,9 @@ def run(d):
     d.note("image_editor", {"mode": sp.mode, "size": (reg.width, reg.height)})
 
     def stroke(k):
-        cx, cy = reg.width * 0.5, reg.height * (0.4 + 0.1 * k)
-        pts = [(cx - reg.width * 0.3 + i * reg.width * 0.6 / 19, cy) for i in range(20)]
+        # in the image's own 0..1 space: in a tall, narrow area (189 x 666 on Windows) region
+        # fractions put the row below the smaller Loose image, so its stroke missed it
+        pts = [reg.view2d.view_to_region(0.2 + i * 0.6 / 19, 0.4 + 0.1 * k, clip=False) for i in range(20)]
         for j in range(3):                     # hover first: a fresh area can eat the first press
             d.ev("MOUSEMOVE", x=reg.x + pts[0][0] + j, y=reg.y + pts[0][1])
         yield 0.2
