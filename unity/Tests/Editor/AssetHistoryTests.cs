@@ -1,0 +1,324 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Hindsight.Data;
+using Hindsight.Tests.Fixtures;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Hindsight.Editor.Tests
+{
+    /// <summary>#195: changes to project assets are steps, their bytes stored once by content hash, and walking the
+    /// timeline brings each asset's recorded bytes back, then the live ones when the preview closes.</summary>
+    public class AssetHistoryTests
+    {
+        private const double TimeoutSeconds = 20;
+        private const string Folder = "Assets/HS_AssetHistory";
+        private readonly List<HistoryRecord> captured = new List<HistoryRecord>();
+        private Scene scene;
+
+        [Serializable] private class Payload { public AssetChange[] assets; }
+
+        [UnitySetUp]
+        public IEnumerator SetUp()
+        {
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            AssetDatabase.CreateFolder("Assets", "HS_AssetHistory");
+            yield return Quiet();
+            captured.Clear();
+            HindsightSceneCapture.RecordCaptured += OnCaptured;
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            HindsightSceneCapture.RecordCaptured -= OnCaptured;
+            if (HindsightTimelineReplay.IsPreviewing)
+            {
+                HindsightTimelineReplay.EndPreview();
+                yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+            }
+            AssetDatabase.DeleteAsset(Folder);
+            yield return Quiet();
+        }
+
+        // ---- Each kind of asset: recorded, then walked back and forward byte for byte
+
+        [UnityTest]
+        public IEnumerator MaterialColourWalksBackAndForward()
+        {
+            string path = Folder + "/HS_Colour.mat";
+            yield return Made(() => AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { color = Color.white }, path));
+            yield return RecordAndWalk(path, () => Edit(Load<Material>(path), m => m.color = Color.red), () => Load<Material>(path).color);
+        }
+
+        [UnityTest]
+        public IEnumerator TextureImportSettingWalksBackAndForward()
+        {
+            string path = Folder + "/HS_Texture.png";
+            yield return Made(() => MakeTexture(path, 64));
+            yield return RecordAndWalk(path, () =>
+            {
+                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+                importer.filterMode = FilterMode.Point;
+                importer.SaveAndReimport();
+            }, () => ((TextureImporter)AssetImporter.GetAtPath(path)).filterMode);
+        }
+
+        [UnityTest]
+        public IEnumerator ScriptableObjectFieldWalksBackAndForward()
+        {
+            string path = Folder + "/HS_Fields.asset";
+            yield return Made(() => AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<HindsightAssetFixture>(), path));
+            yield return RecordAndWalk(path, () => Edit(Load<HindsightAssetFixture>(path), f => { f.count = 7; f.label = "seven"; }),
+                () => Load<HindsightAssetFixture>(path).count + ":" + Load<HindsightAssetFixture>(path).label);
+        }
+
+        [UnityTest]
+        public IEnumerator TerrainHeightWalksBackAndForward()
+        {
+            string path = Folder + "/HS_Terrain.asset";
+            yield return Made(() => AssetDatabase.CreateAsset(new TerrainData { heightmapResolution = 33, size = new Vector3(10, 10, 10) }, path));
+            yield return RecordAndWalk(path, () =>
+            {
+                // As the terrain tools do: a complete-object Undo record, then the new heights.
+                var data = Load<TerrainData>(path);
+                Undo.IncrementCurrentGroup();
+                Undo.RegisterCompleteObjectUndo(data, "Sculpt");
+                data.SetHeights(4, 4, new[,] { { 0.5f, 0.5f }, { 0.5f, 0.5f } });
+                Undo.FlushUndoRecordObjects();
+            }, () => Load<TerrainData>(path).GetHeight(4, 4));
+        }
+
+        [UnityTest]
+        public IEnumerator LightingSettingsTheUserChangedWalkBackAndForward()
+        {
+            string path = Folder + "/HS_Lighting.lighting";
+            yield return Made(() => AssetDatabase.CreateAsset(new LightingSettings { indirectScale = 1f }, path));
+            yield return RecordAndWalk(path, () => Edit(Load<LightingSettings>(path), l => l.indirectScale = 2.5f), () => Load<LightingSettings>(path).indirectScale);
+        }
+
+        // ---- Stored once by content hash
+
+        [UnityTest]
+        public IEnumerator SameBytesAreStoredOnce()
+        {
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            byte[] bytes = Encoding.UTF8.GetBytes("hindsight " + Guid.NewGuid());
+            string first = store.Put(bytes), second = store.Put(bytes);
+            store.Flush();
+            Assert.AreEqual(first, second, "the same bytes have one hash");
+            Assert.AreEqual(1, Directory.GetFiles(store.Root, first, SearchOption.AllDirectories).Length, "and one copy");
+            CollectionAssert.AreEqual(bytes, store.Get(first));
+
+            // Through recording: a colour already recorded once costs nothing the second time.
+            string path = Folder + "/HS_Dedup.mat";
+            yield return Made(() => AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { color = Color.white }, path));
+            yield return Step(() => Edit(Load<Material>(path), m => m.color = Color.green));
+            AssetChange toGreen = OnlyAsset(path);
+            store.Flush();
+            int files = StoredFiles();
+            yield return Step(() => Edit(Load<Material>(path), m => m.color = Color.white));
+            AssetChange back = OnlyAsset(path);
+            store.Flush();
+            Assert.AreEqual(toGreen.before, back.after, "back to white is the version recorded before");
+            Assert.AreEqual(files, StoredFiles(), "and no new bytes were stored");
+        }
+
+        // ---- Size and cost
+
+        [UnityTest]
+        public IEnumerator ImportSettingOnALargeTextureCostsItsMetaOnly()
+        {
+            string path = Folder + "/HS_Large.png";
+            yield return Made(() => MakeTexture(path, 1024));
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            store.Flush();
+            long stored = StoredBytes();
+            TimeSpan recorder = HindsightSceneCapture.RecorderTime;
+            yield return Step(() =>
+            {
+                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.SaveAndReimport();
+            });
+            double ms = (HindsightSceneCapture.RecorderTime - recorder).TotalMilliseconds;
+            store.Flush();
+            long grown = StoredBytes() - stored;
+            Debug.Log($"[#195] 4 MB texture import-setting step: recorder {ms:F1} ms, store grew {grown} bytes");
+            Assert.Less(grown, 4096, "the unchanged texture bytes are not stored again; only the .meta is");
+            Assert.Less(ms, 150, "the main-thread cost of a step on a 4 MB texture");
+            AssetChange change = OnlyAsset(path);
+            Assert.AreEqual(change.before, change.after, "the texture's own bytes did not change");
+            Assert.AreNotEqual(change.metaBefore, change.metaAfter);
+            Assert.Less(Encoding.UTF8.GetByteCount(Encoding.UTF8.GetString(captured[0].CopyPayload())), 1024, "an asset step's payload is small");
+        }
+
+        [UnityTest]
+        public IEnumerator TextAssetsAreStoredCompressed()
+        {
+            string path = Folder + "/HS_Compressed.mat";
+            yield return Made(() => AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")), path));
+            yield return Step(() => Edit(Load<Material>(path), m => m.color = Color.blue));
+            AssetChange change = OnlyAsset(path);
+            HindsightAssetHistory.Store.Flush();
+            long raw = new FileInfo(path).Length;
+            long blob = new FileInfo(Directory.GetFiles(HindsightAssetHistory.Store.Root, change.after, SearchOption.AllDirectories)[0]).Length;
+            Debug.Log($"[#195] material: {raw} bytes raw, {blob} stored");
+            Assert.Less(blob, raw * 0.6, "a material's YAML is stored compressed");
+        }
+
+        [Test]
+        public void ADamagedBlobIsReportedNotRestored()
+        {
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            string hash = store.Put(Encoding.UTF8.GetBytes("damaged " + Guid.NewGuid()));
+            store.Flush();
+            string file = Directory.GetFiles(store.Root, hash, SearchOption.AllDirectories)[0];
+            byte[] blob = File.ReadAllBytes(file);
+            blob[blob.Length - 1] ^= 0xFF;
+            File.WriteAllBytes(file, blob);
+            Assert.Throws<InvalidDataException>(() => store.Get(hash));
+        }
+
+        // ---- Helpers
+
+        private IEnumerator RecordAndWalk(string path, Action edit, Func<object> read)
+        {
+            object valueBefore = read();
+            byte[] fileBefore = File.ReadAllBytes(path), metaBefore = File.ReadAllBytes(path + ".meta");
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            yield return Step(edit);
+            AssetChange change = OnlyAsset(path);
+            object valueAfter = read();
+            byte[] fileAfter = File.ReadAllBytes(path), metaAfter = File.ReadAllBytes(path + ".meta");
+            Assert.AreNotEqual(valueBefore, valueAfter, "the edit changed the value");
+            CollectionAssert.AreEqual(fileBefore, HindsightAssetHistory.Store.Get(change.before), "the version before is stored");
+            CollectionAssert.AreEqual(fileAfter, HindsightAssetHistory.Store.Get(change.after), "the version after is stored");
+
+            int index = -1;
+            yield return StepIndex(captured[0].Id, i => index = i);
+            Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, index), "the preview should open");
+            yield return Settled();
+            Expect(path, fileBefore, metaBefore, valueBefore, read, "walked back");
+            HindsightTimelineReplay.SetSelectedStep(index + 1);
+            yield return Settled();
+            Expect(path, fileAfter, metaAfter, valueAfter, read, "walked forward");
+            HindsightTimelineReplay.SetSelectedStep(index);
+            yield return Settled();
+            Expect(path, fileBefore, metaBefore, valueBefore, read, "walked back again");
+            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(path), "the asset keeps its GUID");
+
+            captured.Clear();
+            HindsightTimelineReplay.EndPreview();
+            yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+            yield return Quiet();
+            Expect(path, fileAfter, metaAfter, valueAfter, read, "the live version is back after the preview");
+            Assert.AreEqual(0, captured.Count, "walking and closing the preview record nothing");
+        }
+
+        private static void Expect(string path, byte[] file, byte[] meta, object value, Func<object> read, string when)
+        {
+            CollectionAssert.AreEqual(file, File.ReadAllBytes(path), when + ": the asset's bytes");
+            CollectionAssert.AreEqual(meta, File.ReadAllBytes(path + ".meta"), when + ": its .meta bytes");
+            Assert.AreEqual(value, read(), when + ": its value");
+        }
+
+        private static T Load<T>(string path) where T : UnityEngine.Object => AssetDatabase.LoadAssetAtPath<T>(path);
+
+        private static void Edit<T>(T target, Action<T> change) where T : UnityEngine.Object
+        {
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(target, "Edit");
+            change(target);
+            Undo.FlushUndoRecordObjects();
+        }
+
+        private static void MakeTexture(string path, int size)
+        {
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var random = new System.Random(195);
+            var pixels = new Color32[size * size];
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = new Color32((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256), 255);
+            texture.SetPixels32(pixels);
+            File.WriteAllBytes(path, texture.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(texture);
+            AssetDatabase.ImportAsset(path);
+        }
+
+        private IEnumerator Made(Action make)
+        {
+            make();
+            yield return Quiet();
+            captured.Clear();
+        }
+
+        private IEnumerator Step(Action change)
+        {
+            captured.Clear();
+            change();
+            yield return WaitUntil(() => captured.Count > 0, "a step");
+            yield return Quiet();
+            Assert.AreEqual(1, captured.Count, "exactly one step per change: " + string.Join(", ", captured.ConvertAll(r => r.Kind)));
+        }
+
+        private AssetChange OnlyAsset(string path)
+        {
+            Payload payload = JsonUtility.FromJson<Payload>(Encoding.UTF8.GetString(captured[0].CopyPayload()));
+            Assert.IsNotNull(payload.assets, "the step records assets");
+            Assert.AreEqual(1, payload.assets.Length, "one asset in the step");
+            Assert.AreEqual(AssetDatabase.AssetPathToGUID(path), payload.assets[0].guid);
+            return payload.assets[0];
+        }
+
+        private IEnumerator StepIndex(Guid id, Action<int> found)
+        {
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int index = -1;
+            yield return WaitUntil(() =>
+            {
+                using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(sceneId))
+                    for (int i = history.Count - 1; i >= 0 && index < 0; i--)
+                        if (history.ReadAt(i).Id == id) index = i;
+                return index >= 0;
+            }, "the step in the journal");
+            found(index);
+        }
+
+        private static int StoredFiles() => Directory.GetFiles(HindsightAssetHistory.Store.Root, "*", SearchOption.AllDirectories).Length;
+
+        private static long StoredBytes()
+        {
+            long total = 0;
+            foreach (string file in Directory.GetFiles(HindsightAssetHistory.Store.Root, "*", SearchOption.AllDirectories)) total += new FileInfo(file).Length;
+            return total;
+        }
+
+        private void OnCaptured(HistoryRecord record) => captured.Add(record);
+
+        private static IEnumerator Settled() => WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");
+
+        private static IEnumerator Quiet()
+        {
+            double end = EditorApplication.timeSinceStartup + 1.0;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+        }
+
+        private static IEnumerator WaitUntil(Func<bool> condition, string what)
+        {
+            double end = EditorApplication.timeSinceStartup + TimeoutSeconds;
+            while (!condition())
+            {
+                if (EditorApplication.timeSinceStartup > end) Assert.Fail("Timed out waiting for " + what);
+                yield return null;
+            }
+        }
+    }
+}

@@ -288,6 +288,9 @@ namespace Hindsight.Editor
         protected override void OnCloseStage()
         {
             if (activePreview == this) activePreview = null;
+            // The assets walked to go back to their live versions (#195).
+            try { HindsightAssetHistory.ShowLive(); }
+            catch (Exception exception) { Debug.LogError("Hindsight could not put back the live versions of the assets the preview showed: " + exception.Message); }
             EditorApplication.update -= ProcessStepChunk;
             EditorApplication.update -= CloneSceneChunk;
             sourceRoots = null;
@@ -342,6 +345,7 @@ namespace Hindsight.Editor
                     }
                     applied++;
                 }
+                HindsightAssetHistory.ShowWalked();
             }
             catch (Exception exception)
             {
@@ -358,6 +362,7 @@ namespace Hindsight.Editor
         {
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            HindsightAssetHistory.Walk(payload.assets, false);
             if (payload.objects != null && payload.objects.Length > 0)
             {
                 // Schema 2: one step can hold several objects; undo them last first.
@@ -387,6 +392,7 @@ namespace Hindsight.Editor
         {
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            HindsightAssetHistory.Walk(payload.assets, true);
             if (payload.objects != null && payload.objects.Length > 0)
             {
                 foreach (ObjectEntry entry in payload.objects)
@@ -617,6 +623,7 @@ namespace Hindsight.Editor
             public ObjectState before;
             public ObjectState after;
             public ObjectEntry[] objects;
+            public AssetChange[] assets;
         }
 
         [Serializable]
