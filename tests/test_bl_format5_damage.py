@@ -15,6 +15,7 @@ import tests.harness as H
 from tests import t1_ops as T
 from hindsight.bl import log, persistence, prefs, runtime
 from hindsight.core import persist
+from hindsight.core import step as S
 from hindsight.core.native import ENGINE
 
 TMP = tempfile.mkdtemp(prefix="hs_format5_damage_")
@@ -80,6 +81,14 @@ def _steps(name):
     return [e.blob for e in runtime.history_of(bpy.data.objects[name]).entries]
 
 
+def _same(name, want):
+    """`name`'s steps hold exactly the data of `want` (step bytes as saved). Not their bytes: once the user is idle for
+    5 s the packer recompresses a loaded step (#25: on a loaded PC F5A's first step went from 608 to 562 bytes)."""
+    got = _steps(name)
+    return len(got) == len(want) and all(S.same_step(S.step_from_bytes(g), S.step_from_bytes(w))
+                                         for g, w in zip(got, want))
+
+
 def _sha(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
@@ -104,18 +113,18 @@ def test_damaged_step_loses_only_it_and_says_so():
     notes = _open(path)
     want = persistence.DAMAGED_TEXT.format(lost=1, s="", obj="F5A", kept=2)
     assert notes == [want], notes
-    assert _steps("F5A") == saved["F5A"][:2] and _steps("F5B") == saved["F5B"], "a step isn't bit-exact"
+    assert _same("F5A", saved["F5A"][:2]) and _same("F5B", saved["F5B"]), "a step isn't bit-exact"
     assert runtime.history_of(bpy.data.objects["F5A"]).cursor == 2
     _scrubs_to("F5A", shapes["F5A"], (0, 2))
     _scrubs_to("F5B", shapes["F5B"], (0, 3))
     bpy.ops.wm.read_homefile(app_template="")
     assert _sha(path) == before, "opening the damaged file changed it"
     # #127 review 6: Blender never writes a file at open, so what shows the file kept is opening it again
-    assert _open(path) == [want] and _steps("F5A") == saved["F5A"][:2], "the damaged file, opened again"
+    assert _open(path) == [want] and _same("F5A", saved["F5A"][:2]), "the damaged file, opened again"
     T.select()
     bpy.ops.wm.save_as_mainfile(filepath=path)
     assert _open(path) == [], runtime.load_notes
-    assert _steps("F5A") == saved["F5A"][:2] and _steps("F5B") == saved["F5B"], "the save after lost steps"
+    assert _same("F5A", saved["F5A"][:2]) and _same("F5B", saved["F5B"]), "the save after lost steps"
     _scrubs_to("F5A", shapes["F5A"], (0, 2))
 
 
@@ -127,12 +136,12 @@ def test_damaged_step_table_loses_nothing():
     saved = _save_damaged(path, lambda p, offs: _flip(p, 21))
     assert _open(path) == [], runtime.load_notes
     assert any("no step lost" in line for line in log._LINES), list(log._LINES)[-5:]
-    assert _steps("F5A") == saved["F5A"] and _steps("F5B") == saved["F5B"], "a step isn't bit-exact"
+    assert _same("F5A", saved["F5A"]) and _same("F5B", saved["F5B"]), "a step isn't bit-exact"
     _scrubs_to("F5A", shapes["F5A"], (0, 3))
     T.select()
     bpy.ops.wm.save_as_mainfile(filepath=path)
     assert _open(path) == [] and not any("no step lost" in line for line in log._LINES), list(log._LINES)[-5:]
-    assert _steps("F5A") == saved["F5A"] and _steps("F5B") == saved["F5B"]
+    assert _same("F5A", saved["F5A"]) and _same("F5B", saved["F5B"])
 
 
 def test_damaged_stub_loses_nothing():
@@ -147,12 +156,12 @@ def test_damaged_stub_loses_nothing():
     finally:
         persist.STUB = real
     assert _open(path) == [], runtime.load_notes
-    assert _steps("F5A") == saved["F5A"] and _steps("F5B") == saved["F5B"], "a step isn't bit-exact"
+    assert _same("F5A", saved["F5A"]) and _same("F5B", saved["F5B"]), "a step isn't bit-exact"
     T.select()
     bpy.ops.wm.save_as_mainfile(filepath=path)
     _open(path)
     assert bpy.data.texts[persistence.TEXT_NAME][persistence.DATA_PROP] == real
-    assert _steps("F5A") == saved["F5A"] and _steps("F5B") == saved["F5B"]
+    assert _same("F5A", saved["F5A"]) and _same("F5B", saved["F5B"])
 
 
 for fn in (test_damaged_step_loses_only_it_and_says_so, test_damaged_step_table_loses_nothing,
