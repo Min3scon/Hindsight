@@ -38,8 +38,10 @@ namespace Hindsight.Editor
         public int previewRootsPerUpdate = 8;
         [Tooltip("Project-relative folder where Hindsight timelapses are saved.")]
         public string timelapseOutputFolder = "Assets/Plugins/Hindsight/Exports";
-        [Range(2, 1000), Tooltip("Maximum number of frames sampled across the selected scene history for the export.")]
-        public int timelapseFrameCount = 300;
+        /// <summary>#185: 10 minutes at 30 fps; every step of a shorter history is a frame.</summary>
+        internal const int MaxTimelapseFrames = 18000;
+        [Range(2, MaxTimelapseFrames), Tooltip("Every step is a frame up to this limit; past it, steps are sampled evenly across the history.")]
+        public int timelapseFrameCount = MaxTimelapseFrames;
         [Tooltip("File format used for the captured timelapse.")]
         public HindsightTimelapseFormat timelapseFormat = HindsightTimelapseFormat.MP4;
         [Tooltip("Number of newest timeline steps to retain when clearing history. -1 clears all steps.")]

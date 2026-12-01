@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Text;
 using Hindsight.Data;
@@ -198,9 +199,66 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(undoBefore, UndoDigest(), "nothing lands on Undo");
         }
 
+        /// <summary>#185: an MP4 export walks every step, drops unchanged frames and says which encoder wrote it.</summary>
+        [UnityTest]
+        public IEnumerator AnMp4ExportWalksEveryStepIntoACompactVideo([Values(false, true)] bool ffmpeg)
+        {
+            if (ffmpeg) TimelapseVideoTests.RequireFfmpeg();
+            HindsightTimelapseVideo.UseFfmpeg = ffmpeg;
+            yield return OpenScene();
+            HindsightSettings.Preferences.timelapseFormat = HindsightTimelapseFormat.MP4;
+            HindsightSettings.Preferences.timelapseFrameCount = HindsightPreferences.MaxTimelapseFrames;
+            GameObject a = null;
+            yield return Change(() => a = Cube("HS_A", Vector3.zero, 1f));
+            yield return Change(() => { Undo.RecordObject(a.transform, "Move"); a.transform.position = new Vector3(4, 0, 0); });
+            yield return Change(() => { Undo.RecordObject(a, "Rename"); a.name = "HS_Renamed"; });
+            int steps = ChangedPerStep().Count;
+            string sceneBefore = SceneDigest(), undoBefore = UndoDigest();
+            yield return Export();
+
+            StringAssert.StartsWith("Timelapse saved", HindsightTimelapseExport.Status);
+            string folder = Path.GetDirectoryName(Path.GetFullPath(HindsightTimelapseExport.LastOutputPath));
+            Assert.Greater(new FileInfo(Path.Combine(folder, "timelapse.mp4")).Length, 0);
+            Manifest manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(Path.Combine(folder, "timelapse.json")));
+            Assert.AreEqual(steps + 1, manifest.frameCount, "a frame for every step and the start");
+            Assert.That(manifest.encodedFrames, Is.InRange(2, manifest.frameCount));
+            StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", manifest.encoder);
+            AssertNothingLeft();
+            Assert.AreEqual(sceneBefore, SceneDigest(), "the user's scene is untouched");
+            Assert.AreEqual(undoBefore, UndoDigest(), "nothing lands on Undo");
+        }
+
+        /// <summary>#185: a failed MP4 export removes its camera, lights, encoder process, partial video and folder.</summary>
+        [UnityTest]
+        public IEnumerator AFailedMp4ExportLeavesNothingBehind([Values(false, true)] bool ffmpeg)
+        {
+            if (ffmpeg) TimelapseVideoTests.RequireFfmpeg();
+            HindsightTimelapseVideo.UseFfmpeg = ffmpeg;
+            yield return OpenScene();
+            HindsightSettings.Preferences.timelapseFormat = HindsightTimelapseFormat.MP4;
+            GameObject a = null;
+            yield return Change(() => a = Cube("HS_A", Vector3.zero, 1f));
+            yield return Change(() => { Undo.RecordObject(a.transform, "Move"); a.transform.position = new Vector3(8, 0, 0); });
+            string sceneBefore = SceneDigest(), lightingBefore = LightingDigest(), undoBefore = UndoDigest();
+            hook = (camera, frame) => { if (frame == 2) throw new InvalidOperationException("forced failure"); };
+            yield return Export();
+
+            StringAssert.Contains("forced failure", HindsightTimelapseExport.Status);
+            AssertNothingLeft();
+            string output = Path.GetFullPath(OutputFolder);
+            Assert.AreEqual(0, Directory.Exists(output) ? Directory.GetFileSystemEntries(output).Length : 0,
+                "no partial video, manifest or empty export folder is left");
+            Assert.AreEqual(sceneBefore, SceneDigest(), "the user's scene is untouched");
+            Assert.AreEqual(lightingBefore, LightingDigest(), "the user's lighting and render settings are untouched");
+            Assert.AreEqual(undoBefore, UndoDigest(), "nothing lands on Undo");
+        }
+
+        [Serializable] private class Manifest { public int frameCount; public int encodedFrames; public string encoder; }
+
         [TearDown]
         public void TearDown()
         {
+            HindsightTimelapseVideo.UseFfmpeg = true;
             if (hook != null) HindsightTimelapseExport.FrameRendering -= hook;
             hook = null;
             HindsightTimelapseExport.Cancel();
