@@ -141,6 +141,12 @@ set HINDSIGHT_FUZZ_SECONDS=100
 
 `HINDSIGHT_FUZZ_SEED` picks the seed (182). A failing input is saved under the temp folder's `hs-fuzz`.
 
+## Restore
+
+`HindsightRestore.Instance` (`IHistoryJumps`) restores the loaded scene to any step of any branch as one Undo group (#179, #197). Only the objects the steps between name are written, only the values that differ from the recorded ones, with one `Undo.RecordObjects` call; children are put in order only where their order changed. The recorder takes the result in without a step, and drops Unity's reports of the restore's own writes (an object whose dirty count has not moved since). Undo and Redo of a jump move the position back and forth; the recorder's Undo handler lets the restore take them in before it commits. Editing after a jump back starts a new branch and keeps the old one. The position is a META record (`cursor`) in `engine.journal`, so it survives a domain reload and reopening the project. An object a restore makes again keeps its history ID: through SessionState for the editor session, and, once its scene is saved, through a META record (`alias`: its own GlobalObjectId and the recorded ID) for later sessions.
+
+On 5,000 objects and 1,000 steps (`RestoreTests.JumpBudgetsOnFiveThousandObjects`, a loaded PC): one step median 10 to 14 ms (budget 50 ms), far jumps median 0.37 to 0.41 s and worst 0.43 to 0.45 s (budget 1 s), the recorder 7 to 9 ms on a far jump's reports (budget 50 ms). Rounds U001 to U006 in `OPTIMISATION_LOG.md`.
+
 ## Data flow
 
 The baseline data layer below is no longer what capture writes to (see "Journal"); it is kept to read and move old journals.

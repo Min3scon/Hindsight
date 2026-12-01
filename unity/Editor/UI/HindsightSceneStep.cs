@@ -201,15 +201,17 @@ namespace Hindsight.Editor
         {
             HistoryRecord record = JournalStepWriter.ToRecord(step);
             byte[] payload = record.CopyPayload();
-            string meta = JsonUtility.ToJson(Meta.Of(record));
-            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(meta), payload);
+            Meta meta = Meta.Of(record);
+            meta.branch = Advance(record.SceneId);
+            string json = JsonUtility.ToJson(meta);
+            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(json), payload);
             journal.Flush(false);
             SceneHistory h = History(record.SceneId);
             try { Track(record.SceneId, payload); }
             finally
             {
                 // The step is kept even when its checkpoint fails; its meta stays beside it.
-                if (h.Metas.Count < h.Steps.Count) h.Metas.Add(meta);
+                if (h.Metas.Count < h.Steps.Count) h.Metas.Add(json);
             }
             next?.Invoke(record);
         }

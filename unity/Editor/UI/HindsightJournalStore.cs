@@ -17,7 +17,6 @@ namespace Hindsight.Editor
         /// <summary>Compaction runs when what it drops is at least this share of the journal.</summary>
         public const double CompactShare = 0.25;
         private int checkpointsSeen = -1;
-        private static readonly Dictionary<(string, int), Checkpoint> None = new Dictionary<(string, int), Checkpoint>();
 
         public string JournalPath { get; private set; }
 
@@ -130,11 +129,11 @@ namespace Hindsight.Editor
         public bool CompactIfWorthwhile()
         {
             int seen = 0;
-            foreach (SceneHistory h in scenes.Values) seen += h.Checkpoints.Count;
+            foreach (SceneHistory h in scenes.Values) foreach (Branch b in h.Branches.Values) seen += b.Checkpoints.Count;
             if (seen == checkpointsSeen) return false;
             checkpointsSeen = seen;
             long shadowed = 0;
-            foreach (KeyValuePair<(string, int), Checkpoint> drop in Shadowed()) shadowed += drop.Value.Blob.Length;
+            foreach (Checkpoint drop in Shadowed()) shadowed += drop.Blob.Length;
             long size = new FileInfo(JournalPath).Length;
             if (shadowed == 0 || shadowed < CompactShare * size) return false;
             Compact();
@@ -142,19 +141,19 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Rewrites the journal crash-safely with every step and every checkpoint a jump can use: a checkpoint
-        /// with a later, undamaged one of the same scene at the same step is dropped.</summary>
+        /// with a later, undamaged one of the same branch at the same step is dropped.</summary>
         public void Compact()
         {
-            Dictionary<(string, int), Checkpoint> shadowed = Shadowed();
-            Rewrite(shadowed, null, null);
-            foreach (KeyValuePair<string, SceneHistory> pair in scenes)
-                for (int i = pair.Value.Checkpoints.Count - 1; i >= pair.Value.FileCheckpoints; i--)
-                    if (shadowed.ContainsKey((pair.Key, i - pair.Value.FileCheckpoints))) pair.Value.Checkpoints.RemoveAt(i);
+            HashSet<Checkpoint> shadowed = Shadowed();
+            foreach (SceneHistory h in scenes.Values)
+                foreach (Branch b in h.Branches.Values) b.Checkpoints.RemoveAll(shadowed.Contains);
+            Rewrite(new List<string>(scenes.Keys));
             checkpointsSeen = -1;
         }
 
-        /// <summary>Removes a scene's steps, all of them or all but the last <paramref name="keepLast"/>; a kept
-        /// tail starts from a checkpoint of the state it was recorded from. How many steps went.</summary>
+        /// <summary>Removes a scene's steps, all of them or all but the last <paramref name="keepLast"/> of the branch it
+        /// is on; a kept tail starts from a checkpoint of the state it was recorded from. How many steps went.</summary>
+        // shortcut: keeping a tail keeps only the active branch, as the main branch; keep the others if anyone asks.
         public int ClearScene(string sceneId, int keepLast = -1)
         {
             if (keepLast < -1) throw new ArgumentOutOfRangeException(nameof(keepLast));
@@ -176,80 +175,81 @@ namespace Hindsight.Editor
                     Debug.LogWarning("Hindsight: no checkpoint for the steps kept of " + sceneId + " (" + e.Message + "); jumps in them are not available.");
                 }
             }
+            Branch line = h.Active;
+            var main = new Branch { Id = MainBranch };
+            main.Steps.AddRange(line.Steps.GetRange(drop, count - drop));
+            foreach (string meta in line.Metas.GetRange(drop, count - drop))
+                main.Metas.Add(line.Id == MainBranch ? meta : Relabel(meta, MainBranch));
+            if (rebase != null) main.Checkpoints.Add(rebase);
             // A checkpoint at the first step kept becomes step 0, unless the rebase is there.
-            List<Checkpoint> kept = keepLast < 0 ? new List<Checkpoint>() : h.Checkpoints.FindAll(c => c.Step > drop || (c.Step == drop && rebase == null));
-            foreach (Checkpoint c in kept) c.Step -= drop;
-            h.Steps.RemoveRange(0, drop);
-            h.Metas.RemoveRange(0, drop);
-            h.Checkpoints.Clear();
-            if (rebase != null) h.Checkpoints.Add(rebase);
-            h.Checkpoints.AddRange(kept);
+            if (keepLast >= 0)
+                foreach (Checkpoint c in line.Checkpoints)
+                    if (c.Step > drop || (c.Step == drop && rebase == null))
+                        main.Checkpoints.Add(new Checkpoint { Step = c.Step - drop, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw, Damaged = c.Damaged });
+            h.Cursor = h.Cursor < drop ? -1 : h.Cursor - drop; // shortcut: a cursor in the dropped part goes to the end
+            h.Branches.Clear();
+            h.Branches[MainBranch] = main;
+            h.Active = main;
+            h.FileSteps = 0;
+            h.FileIds = null;
             h.Current = h.Cached = h.Decoded = null;
             h.CachedAt = -1;
             h.DecodedFrom = null;
             string file = fileOf(sceneId);
-            if (h.Steps.Count == 0 && file != null && File.Exists(file)) DeleteFile(file);
-            if (h.Steps.Count == 0 || !SaveFile(sceneId, h)) Rewrite(None, sceneId, h);
-            if (keepLast < 0) scenes.Remove(sceneId);
+            if (main.Steps.Count == 0 && file != null && File.Exists(file)) DeleteFile(file);
+            if (keepLast < 0) scenes.Remove(sceneId ?? string.Empty);
+            if (main.Steps.Count == 0 || !SaveFile(sceneId, h)) Rewrite(new[] { sceneId ?? string.Empty });
             checkpointsSeen = -1;
             return drop;
         }
 
-        /// <summary>Checkpoints (by scene and their place among its checkpoints) that a later undamaged one at the same step hides.</summary>
-        private Dictionary<(string, int), Checkpoint> Shadowed()
+        /// <summary>A step's meta JSON with its branch changed.</summary>
+        private static string Relabel(string meta, string branch)
         {
-            var shadowed = new Dictionary<(string, int), Checkpoint>();
-            foreach (KeyValuePair<string, SceneHistory> pair in scenes)
-            {
-                List<Checkpoint> list = pair.Value.Checkpoints;
-                var whole = new HashSet<int>();
-                for (int i = list.Count - 1; i >= 0; i--)
+            Meta m = HindsightJson.FromJson<Meta>(meta);
+            m.branch = branch;
+            return JsonUtility.ToJson(m);
+        }
+
+        /// <summary>The journal's checkpoints that a later undamaged one at the same step hides, on every branch that holds them.</summary>
+        private HashSet<Checkpoint> Shadowed()
+        {
+            var shadowed = new HashSet<Checkpoint>();
+            var needed = new HashSet<Checkpoint>();
+            foreach (SceneHistory h in scenes.Values)
+                foreach (Branch b in h.Branches.Values)
                 {
-                    Checkpoint c = list[i];
-                    // Keyed by the journal's own checkpoints: the file's come first and are not in it.
-                    if (whole.Contains(c.Step)) { if (i >= pair.Value.FileCheckpoints) shadowed[(pair.Key, i - pair.Value.FileCheckpoints)] = c; }
-                    else if (!c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc) whole.Add(c.Step);
+                    var whole = new HashSet<int>();
+                    for (int i = b.Checkpoints.Count - 1; i >= 0; i--)
+                    {
+                        Checkpoint c = b.Checkpoints[i];
+                        if (whole.Contains(c.Step)) { if (!c.InFile) shadowed.Add(c); continue; }
+                        needed.Add(c);
+                        if (!c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc) whole.Add(c.Step);
+                    }
                 }
-            }
+            shadowed.ExceptWith(needed); // a branch that shares it still needs it
             return shadowed;
         }
 
-        /// <summary>Writes the records to keep into a copy, syncs it and swaps it in. A crash before the swap leaves the
-        /// journal as it was (opening deletes the copy); after it, the copy is the journal. <paramref name="scene"/>'s
-        /// records are left out and <paramref name="append"/>'s steps and checkpoints, when given, go in instead.</summary>
-        private void Rewrite(Dictionary<(string, int), Checkpoint> shadowed, string scene, SceneHistory append)
+        /// <summary>Writes the journal again into a copy, syncs it and swaps it in: the records of <paramref name="replace"/>'s
+        /// scenes are dropped and what is held of them now (outside their .hindsight files) goes in instead. A crash
+        /// before the swap leaves the journal as it was (opening deletes the copy); after it, the copy is the journal.</summary>
+        private void Rewrite(ICollection<string> replace)
         {
             journal.Flush(true);
             List<EngineRecord> records = journal.Read();
             string copy = CompactPath(JournalPath);
             if (File.Exists(copy)) File.Delete(copy);
-            var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
             using (var output = new EngineJournal(copy))
             {
                 foreach (EngineRecord record in records)
                 {
-                    if (record.Type == EngineJournal.StepRecord)
-                    {
-                        string of;
-                        try { of = Meta.ToRecord(Encoding.UTF8.GetString(record.Header), record.Payload).SceneId ?? string.Empty; }
-                        catch (InvalidDataException) { output.Append(record.Type, record.Header, record.Payload); continue; }
-                        if (of == scene) continue;
-                    }
-                    else if (record.Type == MetaRecord && CheckpointOf(record) is CheckpointHeader header)
-                    {
-                        string of = header.scene ?? string.Empty;
-                        ordinals.TryGetValue(of, out int ordinal);
-                        ordinals[of] = ordinal + 1;
-                        if (of == scene || shadowed.ContainsKey((of, ordinal))) continue;
-                    }
-                    output.Append(record.Type, record.Header, record.Payload);
+                    string of = SceneOf(record);
+                    if (of == null || !replace.Contains(of)) output.Append(record.Type, record.Header, record.Payload);
                 }
-                if (append != null)
-                {
-                    for (int i = 0; i < append.Steps.Count; i++) output.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(append.Metas[i]), append.Steps[i]);
-                    foreach (Checkpoint c in append.Checkpoints) output.Append(MetaRecord, HeaderOf(scene, c.Step, c), c.Blob);
-                    append.FileCheckpoints = 0;
-                }
+                foreach (string scene in replace)
+                    if (scenes.TryGetValue(scene, out SceneHistory h)) Append(output, scene, h);
                 output.Flush(true);
             }
             journal.Dispose();
@@ -257,16 +257,40 @@ namespace Hindsight.Editor
             finally { journal = new EngineJournal(JournalPath); }
         }
 
-        private static CheckpointHeader CheckpointOf(EngineRecord record)
+        /// <summary>The scene a step, checkpoint, branch or cursor record belongs to; null for any other record or one that can't be read.</summary>
+        private static string SceneOf(EngineRecord record)
         {
+            if (record.Type == EngineJournal.StepRecord)
+            {
+                try { return Meta.ToRecord(Encoding.UTF8.GetString(record.Header), record.Payload).SceneId ?? string.Empty; }
+                catch (InvalidDataException) { return null; }
+            }
+            if (record.Type != MetaRecord) return null;
             CheckpointHeader header = null;
             try { header = HindsightJson.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
             catch (ArgumentException) { }
-            return header != null && header.kind == CheckpointKind ? header : null;
+            return header != null && (header.kind == CheckpointKind || header.kind == BranchKind || header.kind == CursorKind) ? header.scene ?? string.Empty : null;
         }
 
-        private static byte[] HeaderOf(string scene, int step, Checkpoint c)
-            => Encoding.UTF8.GetBytes(JsonUtility.ToJson(new CheckpointHeader { kind = CheckpointKind, scene = scene, step = step, crc = c.Crc, raw = c.Raw }));
+        /// <summary>A scene's history outside its file, as records <see cref="Index"/> reads back the same: each branch
+        /// (parents first) from where it left its parent, then where the scene is.</summary>
+        private static void Append(EngineJournal output, string scene, SceneHistory h)
+        {
+            foreach (Branch b in h.Branches.Values)
+            {
+                int first = b.From != null ? b.At : b.Id == MainBranch ? h.FileSteps : 0;
+                var inherited = b.From != null && h.Branches.TryGetValue(b.From, out Branch parent) ? new HashSet<Checkpoint>(parent.Checkpoints) : null;
+                if (b.From != null) output.Append(MetaRecord, Header(new CheckpointHeader { kind = BranchKind, scene = scene, branch = b.Id, from = b.From, step = b.At }), new byte[0]);
+                for (int i = first; i < b.Steps.Count; i++) output.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(b.Metas[i]), b.Steps[i]);
+                foreach (Checkpoint c in b.Checkpoints)
+                    if (!c.InFile && (inherited == null || !inherited.Contains(c)))
+                        output.Append(MetaRecord, Header(new CheckpointHeader { kind = CheckpointKind, scene = scene, branch = b.Id, step = c.Step, crc = c.Crc, raw = c.Raw }), c.Blob);
+            }
+            if (h.Cursor >= 0 || h.Branches.Count > 1)
+                output.Append(MetaRecord, Header(new CheckpointHeader { kind = CursorKind, scene = scene, branch = h.Active.Id, step = h.Position }), new byte[0]);
+        }
+
+        private static byte[] Header(CheckpointHeader header) => Encoding.UTF8.GetBytes(JsonUtility.ToJson(header));
 
         // ---- The scene's .hindsight file (#198): what was saved; the journal holds the steps since.
 
@@ -293,37 +317,40 @@ namespace Hindsight.Editor
             h.Steps.AddRange(contents.Steps);
             h.Metas.AddRange(contents.Metas);
             foreach (HindsightFileCheckpoint c in contents.Checkpoints)
-                h.Checkpoints.Add(new Checkpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw, Damaged = c.Damaged });
-            h.FileCheckpoints = h.Checkpoints.Count;
+                h.Checkpoints.Add(new Checkpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw, Damaged = c.Damaged, InFile = true });
+            h.FileSteps = h.Steps.Count;
             h.FileIds = new HashSet<Guid>();
             for (int i = 0; i < h.Steps.Count; i++) h.FileIds.Add(RecordOf(h.Metas[i], h.Steps[i]).Id);
         }
 
-        /// <summary>Writes the scene's whole history into its file (every step, and every checkpoint a jump can use, in
+        /// <summary>Writes the scene's main branch into its file (every step, and every checkpoint a jump can use, in
         /// step order), then takes its records out of the journal. A crash between the two leaves both; opening keeps
         /// each step once. False when the scene has no file to write.</summary>
+        // shortcut: other branches (#197) stay in the engine journal; the file holds the main branch only until format 5 has branches.
         private bool SaveFile(string sceneId, SceneHistory h)
         {
             string path = fileOf(sceneId);
-            if (path == null || h.FileDamaged || h.Steps.Count == 0) return false;
+            Branch main = BranchNamed(h, MainBranch);
+            if (path == null || h.FileDamaged || main.Steps.Count == 0) return false;
             var keep = new List<Checkpoint>();
             var at = new HashSet<int>();
-            for (int i = h.Checkpoints.Count - 1; i >= 0; i--)
+            for (int i = main.Checkpoints.Count - 1; i >= 0; i--)
             {
-                Checkpoint c = h.Checkpoints[i];
+                Checkpoint c = main.Checkpoints[i];
                 if (!c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc && at.Add(c.Step)) keep.Add(c);
             }
             keep.Sort((a, b) => a.Step.CompareTo(b.Step));
             var contents = new HindsightFileContents { SceneId = sceneId };
-            contents.Steps.AddRange(h.Steps);
-            contents.Metas.AddRange(h.Metas);
+            contents.Steps.AddRange(main.Steps);
+            contents.Metas.AddRange(main.Metas);
             foreach (Checkpoint c in keep) contents.Checkpoints.Add(new HindsightFileCheckpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw });
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             HindsightFile.Write(path, contents);
-            Rewrite(None, sceneId, null);
-            h.Checkpoints.Clear();
-            h.Checkpoints.AddRange(keep);
-            h.FileCheckpoints = keep.Count;
+            main.Checkpoints.Clear();
+            main.Checkpoints.AddRange(keep);
+            foreach (Checkpoint c in keep) c.InFile = true;
+            h.FileSteps = main.Steps.Count;
+            Rewrite(new[] { sceneId ?? string.Empty });
             checkpointsSeen = -1;
             string asset = AssetPath(path);
             if (asset != null) AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceUpdate);
@@ -361,30 +388,35 @@ namespace Hindsight.Editor
                 SceneHistory h = pair.Value;
                 if (gone.Contains(sceneId))
                 {
-                    Rewrite(None, sceneId, null);
                     scenes.Remove(sceneId);
+                    Rewrite(new[] { sceneId });
                     continue;
                 }
                 bool changed = false;
-                for (int i = 0; i < h.Steps.Count; i++)
-                {
-                    string meta = h.Metas[i];
-                    if (!meta.Contains("\"hasAssets\":false") && !ContainsAny(meta, gone)) continue;
-                    HistoryRecord r = RecordOf(meta, h.Steps[i]);
-                    if (r.IsAssetDeleted) continue;
-                    bool holds = !r.HasAssetManifest;
-                    foreach (string guid in r.AssetGuids) holds |= gone.Contains(guid);
-                    if (!holds) continue;
-                    var marker = new HistoryRecord(r.Id, r.UtcTicks, r.SceneId, r.BranchId, "asset-deleted", 1, new byte[0], r.HasAssetManifest ? r.AssetGuids : null);
-                    h.Steps[i] = new byte[0];
-                    h.Metas[i] = JsonUtility.ToJson(Meta.Of(marker));
-                    changed = true;
-                }
+                // A branch shares its parent's payloads; each one's marker is shared the same way.
+                var markers = new Dictionary<byte[], KeyValuePair<byte[], string>>();
+                foreach (Branch b in h.Branches.Values)
+                    for (int i = 0; i < b.Steps.Count; i++)
+                    {
+                        if (markers.TryGetValue(b.Steps[i], out KeyValuePair<byte[], string> made)) { b.Steps[i] = made.Key; b.Metas[i] = made.Value; continue; }
+                        string meta = b.Metas[i];
+                        if (!meta.Contains("\"hasAssets\":false") && !ContainsAny(meta, gone)) continue;
+                        HistoryRecord r = RecordOf(meta, b.Steps[i]);
+                        if (r.IsAssetDeleted) continue;
+                        bool holds = !r.HasAssetManifest;
+                        foreach (string guid in r.AssetGuids) holds |= gone.Contains(guid);
+                        if (!holds) continue;
+                        var marker = new HistoryRecord(r.Id, r.UtcTicks, r.SceneId, r.BranchId, "asset-deleted", 1, new byte[0], r.HasAssetManifest ? r.AssetGuids : null);
+                        markers[b.Steps[i]] = made = new KeyValuePair<byte[], string>(new byte[0], JsonUtility.ToJson(Meta.Of(marker)));
+                        b.Steps[i] = made.Key;
+                        b.Metas[i] = made.Value;
+                        changed = true;
+                    }
                 if (!changed) continue;
                 h.Cached = h.Decoded = null;
                 h.CachedAt = -1;
                 h.DecodedFrom = null;
-                if (!SaveFile(sceneId, h)) Rewrite(None, sceneId, h);
+                if (!SaveFile(sceneId, h)) Rewrite(new[] { sceneId });
             }
         }
 

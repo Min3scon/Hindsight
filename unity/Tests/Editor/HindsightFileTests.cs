@@ -82,6 +82,45 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void BranchesKeepEveryLineThroughTheFileCompactionAndReopening()
+        {
+            // #197's branches with #198's file: the file holds the main branch, the journal the rest.
+            EngineStepWriter.CheckpointEvery = 10;
+            string branch;
+            SceneState mainEnd, branchEnd;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                for (int i = 1; i <= 30; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
+                writer.Saved(Scene);
+                writer.MoveCursor(Scene, writer.BranchOf(Scene), 12);
+                for (int i = 31; i <= 35; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                branch = writer.BranchOf(Scene);
+                writer.Saved(Scene);
+                writer.Compact();
+                mainEnd = writer.StateAt(Scene, JournalStepWriter.BranchId, 30, out _).Clone();
+                branchEnd = writer.StateAt(Scene, branch, 17, out _).Clone();
+            }
+            Assert.AreEqual(30, HindsightFile.Read(File5).Steps.Count, "the file holds the main branch");
+            using (EngineStepWriter writer = Open())
+            {
+                CollectionAssert.AreEqual(new[] { JournalStepWriter.BranchId, branch }, writer.BranchesOf(Scene));
+                Assert.AreEqual(branch, writer.BranchOf(Scene), "the scene is still on the branch");
+                Assert.AreEqual(30, writer.StepCount(Scene, JournalStepWriter.BranchId));
+                Assert.AreEqual(17, writer.StepCount(Scene, branch));
+                AssertSame(mainEnd, writer.StateAt(Scene, JournalStepWriter.BranchId, 30, out _), "the main branch's end");
+                AssertSame(branchEnd, writer.StateAt(Scene, branch, 17, out _), "the branch's end");
+                Assert.AreEqual(12, writer.ClearScene(Scene, 5), "the branch's line, all but its last 5");
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(1, writer.BranchesOf(Scene).Count);
+                Assert.AreEqual(5, writer.StepCount(Scene));
+                AssertSame(branchEnd, writer.StateAt(Scene, 5, out _), "the kept tail ends where the branch did");
+            }
+        }
+
+        [Test]
         public void OldHistoriesMoveIntoTheSceneFileOnFirstOpenLosslessly()
         {
             EngineStepWriter.CheckpointEvery = 50;
