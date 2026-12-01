@@ -5,6 +5,7 @@
     R.finish()
 """
 import os
+import platform
 import struct
 import sys
 import traceback
@@ -35,7 +36,29 @@ def ieee_floats():
     return True
 
 
-ieee_floats()
+def flush_subnormals():
+    """Turns flush-to-zero and denormals-are-zero on in this thread, as Blender 5.3.0's Linux binary starts Python.
+    False where this machine has no way to do it."""
+    import ctypes
+    if sys.platform == "win32":
+        ctypes.cdll.ucrtbase._controlfp(0x01000000, 0x03000000)                 # _DN_FLUSH, _MCW_DN
+    elif sys.platform.startswith("linux") and platform.machine() in ("x86_64", "AMD64"):
+        libm, env = ctypes.CDLL("libm.so.6"), ctypes.create_string_buffer(64)
+        libm.fegetenv(env)
+        struct.pack_into("<I", env, 28, struct.unpack_from("<I", env.raw, 28)[0] | 0x8040)   # MXCSR's FTZ and DAZ
+        libm.fesetenv(env)
+    else:
+        return False
+    return True
+
+
+# The FTZ tier (HINDSIGHT_FTZ=1, run_tests.py --ftz) runs every test as users of Blender 5.3's Linux binary run the
+# add-on; every other run gets IEEE floats.
+if os.environ.get("HINDSIGHT_FTZ") == "1":
+    if not flush_subnormals():
+        raise RuntimeError("HINDSIGHT_FTZ=1, but there is no way to flush subnormals on this machine")
+else:
+    ieee_floats()
 
 
 def run(fn):
