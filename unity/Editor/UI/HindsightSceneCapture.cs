@@ -65,6 +65,8 @@ namespace Hindsight.Editor
         // The selected and recently changed objects and the scene settings are watched; a root whose transform count
         // moved is walked for objects added, removed or moved below it.
         private static readonly Dictionary<int, int> dirtyCounts = new Dictionary<int, int>();
+        // Objects a jump wrote, with their dirty counts then: Unity reports those writes next update (#179).
+        private static readonly Dictionary<int, int> adoptedCounts = new Dictionary<int, int>();
         private static readonly Dictionary<int, int> hierarchyCounts = new Dictionary<int, int>();
         private static readonly List<int> recent = new List<int>();
         private static readonly HashSet<int> walkedRoots = new HashSet<int>();
@@ -258,6 +260,9 @@ namespace Hindsight.Editor
                     ObjectSnapshot snapshot = CaptureSnapshot(pair.Value, sceneId, old, old == null);
                     SetKnown(snapshot);
                     ForgetValues(snapshot);
+                    adoptedCounts[pair.Value.GetInstanceID()] = EditorUtility.GetDirtyCount(pair.Value);
+                    foreach (int component in snapshot.ComponentIds)
+                        if (component != 0) adoptedCounts[component] = EditorUtility.GetDirtyCount(component);
                     if (pair.Value.transform.parent != null) parents.Add(pair.Value.transform.parent);
                     else roots = true;
                 }
@@ -457,7 +462,7 @@ namespace Hindsight.Editor
                 for (int i = 0; i < stream.length; i++) Mark(ref stream, i);
             }
             catch (Exception exception) { ReportCaptureError(exception); }
-            finally { recorderClock.Stop(); }
+            finally { recorderClock.Stop(); adoptedCounts.Clear(); }
         }
 
         private static bool Relevant(ref ObjectChangeEventStream stream, int i)
@@ -631,6 +636,9 @@ namespace Hindsight.Editor
 
         private static void MarkTarget(UnityEngine.Object target)
         {
+            // A jump's own write, untouched since: the recorder took it in already, so it is not read again.
+            if (target != null && adoptedCounts.TryGetValue(target.GetInstanceID(), out int adopted)
+                && adoptedCounts.Remove(target.GetInstanceID()) && adopted == EditorUtility.GetDirtyCount(target)) return;
             if (IsSceneSettings(target)) { settingsDirty = true; dirtyTargets.Add(target.GetInstanceID()); return; }
             GameObject owner = OwnerOf(target);
             if (owner == null) return;

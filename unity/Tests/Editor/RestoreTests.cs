@@ -20,6 +20,7 @@ namespace Hindsight.Editor.Tests
     {
         private const double OneStepMs = 50;   // owner's budget for a one-step jump on 5,000 objects
         private const double AnyJumpMs = 1000; // owner's budget for any jump on 5,000 objects
+        private const double RecorderAfterJumpMs = 50; // the recorder on a far jump's own writes (#179: 128-139 ms before it skipped them)
         private const string ReopenPath = "Assets/HS179_Reopen.unity";
         private const string BudgetPath = "Assets/HS179_Budget.unity";
         // Saved, so each test's scene has its own history ID (every untitled scene of a session shares one).
@@ -269,13 +270,20 @@ namespace Hindsight.Editor.Tests
                 if (Math.Abs(k - Jumps.Position(sceneId)) != 1) Jump(k);
                 else one.Add(Jump(k));
             }
+            // Unity reports a jump's writes next update; the recorder took them in already, so they cost it next to nothing.
+            yield return Quiet(writer, sceneId);
+            Jump(0);
+            TimeSpan recorderBefore = HindsightSceneCapture.RecorderTime;
+            yield return Quiet(writer, sceneId);
+            double recorder = (HindsightSceneCapture.RecorderTime - recorderBefore).TotalMilliseconds;
             string report = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "#179 jump budgets, 5,000 objects, 1,000 steps, N={0}: one step median {1:F1} ms, worst {2:F1} ms; far jump median {3:F0} ms, worst {4:F0} ms",
-                EngineStepWriter.CheckpointEvery, Median(new List<double>(one)), Max(one), Median(new List<double>(far)), Max(far));
+                "#179 jump budgets, 5,000 objects, 1,000 steps, N={0}: one step median {1:F1} ms, worst {2:F1} ms; far jump median {3:F0} ms, worst {4:F0} ms; recorder after a far jump {5:F1} ms",
+                EngineStepWriter.CheckpointEvery, Median(new List<double>(one)), Max(one), Median(new List<double>(far)), Max(far), recorder);
             Debug.Log(report);
             AssertDigest(writer.StateAt(sceneId, Jumps.Position(sceneId), out _), "the big scene after the jumps");
             Assert.Less(Median(new List<double>(one)), OneStepMs, report);
             Assert.Less(Max(far), AnyJumpMs, report);
+            Assert.Less(recorder, RecorderAfterJumpMs, report);
             Assert.AreEqual(1000, writer.StepCount(sceneId), "jumps are not steps");
         }
 

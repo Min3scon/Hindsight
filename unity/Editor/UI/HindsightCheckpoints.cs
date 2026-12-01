@@ -310,14 +310,9 @@ namespace Hindsight.Editor
                         s.localScale = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         s.componentTypes = new string[Count(reader)];
                         for (int i = 0; i < s.componentTypes.Length; i++) s.componentTypes[i] = Name(reader.ReadString());
-                        int start = (int)reader.BaseStream.Position;
-                        int components = Count(reader);
-                        for (int c = 0; c < components; c++)
-                        {
-                            Skip(reader);
-                            for (int v = Count(reader) * 2; v > 0; v--) Skip(reader);
-                        }
-                        state.Objects[id] = RecordedObject.Packed(s, bytes, start, (int)reader.BaseStream.Position - start, names);
+                        int start = (int)reader.BaseStream.Position, end = SkipValues(bytes, start);
+                        reader.BaseStream.Position = end;
+                        state.Objects[id] = RecordedObject.Packed(s, bytes, start, end - start, names);
                     }
                     int parents = Count(reader);
                     for (int p = 0; p < parents; p++)
@@ -333,19 +328,38 @@ namespace Hindsight.Editor
             return state;
         }
 
-        /// <summary>Steps over one string <see cref="BinaryWriter.Write(string)"/> wrote, without reading it.</summary>
-        private static void Skip(BinaryReader reader)
+        /// <summary>The end of the values <see cref="WriteValues"/> wrote at <paramref name="at"/>, found on the bytes
+        /// themselves without reading a string (#179: a checkpoint's parse is mostly this).</summary>
+        private static int SkipValues(byte[] bytes, int at)
         {
-            int length = 0;
-            for (int shift = 0; ; shift += 7)
+            int Int(ref int i)
             {
-                if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
-                byte b = reader.ReadByte();
-                length |= (b & 0x7F) << shift;
-                if ((b & 0x80) == 0) break;
+                if (i + 4 > bytes.Length) throw new EndOfStreamException();
+                int value = BitConverter.ToInt32(bytes, i);
+                i += 4;
+                if (value < 0 || value > bytes.Length) throw new InvalidDataException("a count in the scene checkpoint is out of range");
+                return value;
             }
-            if (length < 0 || reader.BaseStream.Position + length > reader.BaseStream.Length) throw new EndOfStreamException();
-            reader.BaseStream.Seek(length, SeekOrigin.Current);
+            void Skip(ref int i)
+            {
+                int length = 0;
+                for (int shift = 0; ; shift += 7)
+                {
+                    if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
+                    if (i >= bytes.Length) throw new EndOfStreamException();
+                    byte b = bytes[i++];
+                    length |= (b & 0x7F) << shift;
+                    if ((b & 0x80) == 0) break;
+                }
+                if (length < 0 || i + length > bytes.Length) throw new EndOfStreamException();
+                i += length;
+            }
+            for (int c = Int(ref at); c > 0; c--)
+            {
+                Skip(ref at);
+                for (int v = Int(ref at) * 2; v > 0; v--) Skip(ref at);
+            }
+            return at;
         }
 
         internal static void WriteValues(BinaryWriter writer, Dictionary<string, Dictionary<string, string>> values)
@@ -379,8 +393,14 @@ namespace Hindsight.Editor
             return values;
         }
 
+        // A payload never changes once written, so its object IDs are parsed once (#179: a far jump names 1,000 steps).
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], List<string>> idsOf
+            = new System.Runtime.CompilerServices.ConditionalWeakTable<byte[], List<string>>();
+
         /// <summary>The objects a step's payload names.</summary>
-        public static List<string> ObjectIds(byte[] payload)
+        public static List<string> ObjectIds(byte[] payload) => idsOf.GetValue(payload, ParseObjectIds);
+
+        private static List<string> ParseObjectIds(byte[] payload)
         {
             StepView view;
             try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
@@ -961,34 +981,53 @@ namespace Hindsight.Editor
                 }
                 objects.Remove(id);
             }
-            foreach (KeyValuePair<string, RecordedObject> pair in changed)
+            // Only what differs is recorded for Undo, in one call, and written (#179): Unity's own bookkeeping is the cost.
+            var renames = new bool[changed.Count];
+            var activates = new bool[changed.Count];
+            var moves = new bool[changed.Count];
+            var record = new List<UnityEngine.Object>();
+            for (int i = 0; i < changed.Count; i++)
             {
+                GameObject gameObject = Find(changed[i].Key);
+                SceneObjectState state = changed[i].Value.State;
+                Transform transform = gameObject.transform;
+                renames[i] = gameObject.name != state.name;
+                activates[i] = gameObject.activeSelf != state.active;
+                moves[i] = !transform.localPosition.Equals(state.localPosition) || !transform.localRotation.Equals(state.localRotation)
+                    || !transform.localScale.Equals(state.localScale);
+                if (renames[i] || activates[i]) record.Add(gameObject);
+                if (moves[i]) record.Add(transform);
+            }
+            if (live && record.Count > 0) Undo.RecordObjects(record.ToArray(), UndoName);
+            for (int i = 0; i < changed.Count; i++)
+            {
+                KeyValuePair<string, RecordedObject> pair = changed[i];
                 RecordedObject old = Old(pair.Key);
                 GameObject gameObject = Find(pair.Key);
                 SceneObjectState state = pair.Value.State;
-                if (live)
+                Transform transform = gameObject.transform;
+                if (renames[i]) gameObject.name = state.name;
+                if (moves[i])
                 {
-                    Undo.RecordObject(gameObject, UndoName);
-                    Undo.RecordObject(gameObject.transform, UndoName);
+                    transform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
+                    transform.localScale = state.localScale;
                 }
-                gameObject.name = state.name;
-                gameObject.transform.localPosition = state.localPosition;
-                gameObject.transform.localRotation = state.localRotation;
-                gameObject.transform.localScale = state.localScale;
                 bool all = remade.Contains(pair.Key);
                 foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value.Values)
                 {
-                    if (!all && old != null && old.Values.TryGetValue(component.Key, out Dictionary<string, string> before) && ReferenceEquals(before, component.Value)) continue;
+                    Dictionary<string, string> before = null;
+                    if (!all && old != null && old.Values.TryGetValue(component.Key, out before)
+                        && (ReferenceEquals(before, component.Value) || SameValues(before, component.Value))) continue;
                     UnityEngine.Object target2 = FindTarget(gameObject, component.Key);
-                    if (target2 != null) Write(target2, component.Value);
+                    if (target2 != null) Write(target2, component.Value, before);
                 }
-                if (gameObject.activeSelf != state.active) gameObject.SetActive(state.active);
+                if (activates[i]) gameObject.SetActive(state.active);
             }
             foreach (string parentId in touched == null ? (ICollection<string>)target.Children.Keys : moved)
             {
                 if (!target.Children.TryGetValue(parentId, out List<string> wanted)) continue;
-                if (touched == null && !moved.Contains(parentId) && built.Children.TryGetValue(parentId, out List<string> had) && had.Count == wanted.Count
-                    && string.Join(",", had) == string.Join(",", wanted)) continue;
+                // Children already in the recorded order are not set again: each set rebuilds Unity's hierarchy.
+                if (built.Children.TryGetValue(parentId, out List<string> had) && InOrder(had, wanted, fresh)) continue;
                 int index = 0;
                 foreach (string id in wanted)
                 {
@@ -1005,15 +1044,20 @@ namespace Hindsight.Editor
             built = target.Clone();
         }
 
-        /// <summary>Writes the values that differ from the component's own, array sizes and shorter paths first.</summary>
-        private void Write(UnityEngine.Object target, Dictionary<string, string> values)
+        /// <summary>Writes the values that differ, array sizes and shorter paths first: differ from <paramref name="before"/>,
+        /// the recorded values the component holds, when known (no read), else from the component's own.</summary>
+        private void Write(UnityEngine.Object target, Dictionary<string, string> values, Dictionary<string, string> before)
         {
-            Dictionary<string, string> current = HindsightPropertyValues.Read(target);
+            Dictionary<string, string> current = before == null ? HindsightPropertyValues.Read(target) : null;
             var paths = new List<string>();
             foreach (KeyValuePair<string, string> pair in values)
             {
                 if (pair.Key == "m_Script") continue;
-                string now = current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : string.Empty;
+                // A Transform's position, rotation and scale were set from the object's state.
+                if (target is Transform && (pair.Key.StartsWith("m_LocalPosition.", StringComparison.Ordinal)
+                    || pair.Key.StartsWith("m_LocalRotation.", StringComparison.Ordinal) || pair.Key.StartsWith("m_LocalScale.", StringComparison.Ordinal))) continue;
+                string now = before != null ? (before.TryGetValue(pair.Key, out string had) ? had : null)
+                    : current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : string.Empty;
                 if (!string.Equals(now, pair.Value, StringComparison.Ordinal)) paths.Add(pair.Key);
             }
             if (paths.Count == 0) return;
@@ -1092,13 +1136,24 @@ namespace Hindsight.Editor
                 || string.Join(",", s.componentTypes ?? new string[0]) != string.Join(",", t.componentTypes ?? new string[0])
                 || a.Values.Count != b.Values.Count) return false;
             foreach (KeyValuePair<string, Dictionary<string, string>> component in a.Values)
-            {
-                if (!b.Values.TryGetValue(component.Key, out Dictionary<string, string> other)) return false;
-                if (ReferenceEquals(other, component.Value)) continue;
-                if (other.Count != component.Value.Count) return false;
-                foreach (KeyValuePair<string, string> value in component.Value)
-                    if (!other.TryGetValue(value.Key, out string v) || !string.Equals(v, value.Value, StringComparison.Ordinal)) return false;
-            }
+                if (!b.Values.TryGetValue(component.Key, out Dictionary<string, string> other) || !ReferenceEquals(other, component.Value) && !SameValues(other, component.Value)) return false;
+            return true;
+        }
+
+        /// <summary>True when <paramref name="had"/> is <paramref name="wanted"/> and none of them was just made (it went last).</summary>
+        private static bool InOrder(List<string> had, List<string> wanted, HashSet<string> fresh)
+        {
+            if (had.Count != wanted.Count) return false;
+            for (int i = 0; i < had.Count; i++)
+                if (!string.Equals(had[i], wanted[i], StringComparison.Ordinal) || fresh.Contains(wanted[i])) return false;
+            return true;
+        }
+
+        private static bool SameValues(Dictionary<string, string> a, Dictionary<string, string> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (KeyValuePair<string, string> value in a)
+                if (!b.TryGetValue(value.Key, out string v) || !string.Equals(v, value.Value, StringComparison.Ordinal)) return false;
             return true;
         }
 
