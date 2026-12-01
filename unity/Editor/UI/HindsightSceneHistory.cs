@@ -1,55 +1,30 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
 using Hindsight.Data;
 
 namespace Hindsight.Editor
 {
-    /// <summary>Compact scene timeline index with journal-backed, on-demand record reads.</summary>
+    /// <summary>A scene's timeline, read from the engine journal's steps (#180): the live writer while recording, so a
+    /// step is on it as soon as it is written, or the journal as read while not. None when there is no journal.</summary>
     public sealed class HindsightSceneHistory : IDisposable
     {
         private readonly string sceneId;
-        private readonly HistoryJournal reader;
-        private readonly List<long> sequences = new List<long>();
-        public string JournalPath { get; }
+        private readonly EngineStepWriter store;
+        public string JournalPath => store?.JournalPath ?? string.Empty;
 
-        public int Count
-        {
-            get { Refresh(); return sequences.Count; }
-        }
+        public int Count => store != null ? store.StepCount(sceneId) : 0;
 
-        public HindsightSceneHistory(string journalPath, string sceneId)
+        public HindsightSceneHistory(EngineStepWriter store, string sceneId)
         {
-            JournalPath = Path.GetFullPath(journalPath);
+            this.store = store;
             this.sceneId = sceneId ?? string.Empty;
-            if (File.Exists(journalPath))
-            {
-                reader = new HistoryJournal(journalPath, true);
-                Refresh();
-            }
         }
 
         public HistoryRecord ReadAt(int index)
         {
-            Refresh();
-            if (reader == null) throw new ArgumentOutOfRangeException(nameof(index));
-            return reader.ReadRecord(sequences[index]).Record;
+            if (store == null) throw new ArgumentOutOfRangeException(nameof(index));
+            return store.RecordAt(sceneId, index);
         }
 
-        public void Refresh()
-        {
-            if (reader == null) return;
-            int available = reader.GetSceneSequenceCount(sceneId);
-            if (available < sequences.Count)
-            {
-                sequences.Clear();
-                for (int i = 0; i < available; i++) sequences.Add(reader.GetSceneSequence(sceneId, i));
-                return;
-            }
-            for (int i = sequences.Count; i < available; i++)
-                sequences.Add(reader.GetSceneSequence(sceneId, i));
-        }
-
-        public void Dispose() => reader?.Dispose();
+        public void Dispose() { }
     }
 }

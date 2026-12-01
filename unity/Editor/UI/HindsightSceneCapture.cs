@@ -82,24 +82,26 @@ namespace Hindsight.Editor
         private static double eventGap;
         private static bool updateSubscribed;
 
-        private static HistoryJournal journal;
-        private static HistoryDataLayer data;
-        private static EditorHistoryPolling polling;
-        private static SceneChangeSource source;
-        private static ISceneStepWriter defaultWriter;
+        /// <summary>Compaction waits for this long without a change (#180).</summary>
+        public const double CompactIdleSeconds = 5;
+        private static EngineStepWriter defaultWriter;
+        private static EngineStepWriter snapshot;   // the journal as read while not recording
         private static bool initialized;
         private static Exception captureError;
         private static readonly Stopwatch recorderClock = new Stopwatch();
 
-        public static bool IsRecording => journal != null && LastError == null;
-        public static long RecordCount => (journal != null ? journal.Count : 0) + (source != null ? source.PendingCount : 0);
-        public static Exception LastError => captureError ?? (data != null ? data.LastError : null);
+        public static bool IsRecording => defaultWriter != null && LastError == null;
+        public static long RecordCount => defaultWriter != null ? defaultWriter.TotalSteps : 0;
+        public static Exception LastError => captureError;
         /// <summary>Total time spent in the recorder's editor callbacks, for budgets and benchmarks.</summary>
         public static TimeSpan RecorderTime => recorderClock.Elapsed;
         /// <summary>Where steps go instead of <see cref="DefaultWriter"/> when set.</summary>
         public static ISceneStepWriter StepWriter { get; set; }
-        /// <summary>The engine writer (#189), or the baseline one when HINDSIGHT_BASELINE_WRITER is defined (until #198).</summary>
+        /// <summary>The engine writer (#189): the one source of history the timeline reads (#180).</summary>
         public static ISceneStepWriter DefaultWriter => defaultWriter;
+        public static string EngineJournalPath => Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight", "engine.journal");
+        /// <summary>The baseline journal, moved into the engine journal when capture or the timeline opens it.</summary>
+        public static string OldJournalPath => Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight", "history.hnd");
         public static event Action StatusChanged;
         public static event Action HistoryChanged;
         public static event Action CaptureSessionChanged;
@@ -111,17 +113,18 @@ namespace Hindsight.Editor
 
         public static HindsightSceneHistory GetSceneHistory(string sceneId)
         {
-            string projectRoot = Path.GetDirectoryName(Application.dataPath);
-            string path = Path.Combine(projectRoot, ".hindsight", "history.hnd");
-            return new HindsightSceneHistory(path, sceneId);
+            if (defaultWriter != null) return new HindsightSceneHistory(defaultWriter, sceneId);
+            if (snapshot == null && (File.Exists(EngineJournalPath) || File.Exists(OldJournalPath)))
+                using (snapshot = new EngineStepWriter(EngineJournalPath, null, OldJournalPath)) { } // read, then let the file go
+            return new HindsightSceneHistory(snapshot, sceneId);
         }
 
         public static int ClearSceneHistory(string sceneId, int keepLastSteps = -1)
         {
             if (string.IsNullOrWhiteSpace(sceneId)) throw new ArgumentException("Scene ID is required.", nameof(sceneId));
             if (keepLastSteps < -1) throw new ArgumentOutOfRangeException(nameof(keepLastSteps));
-            if (journal != null && LastError != null)
-                throw new InvalidOperationException("Resolve the capture error before clearing history so queued changes in other Scenes are not discarded.", LastError);
+            if (defaultWriter != null && LastError != null)
+                throw new InvalidOperationException("Resolve the capture error before clearing history so pending changes in other Scenes are not discarded.", LastError);
 
             HindsightPreferences prefs = HindsightSettings.Preferences;
             bool resumeRecording = prefs != null && prefs.recordingEnabled;
@@ -130,13 +133,17 @@ namespace Hindsight.Editor
 
             try
             {
-                string projectRoot = Path.GetDirectoryName(Application.dataPath);
-                string path = Path.Combine(projectRoot, ".hindsight", "history.hnd");
-                using (var historyJournal = new HistoryJournal(path))
-                    return historyJournal.RemoveSceneRecords(sceneId, keepLastSteps);
+                snapshot = null;
+                if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)) return 0;
+                using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
+                    return writer.ClearScene(sceneId, keepLastSteps);
             }
             finally
             {
+                // The timeline's histories may have read the journal while capture stopped: drop them.
+                snapshot = null;
+                CaptureSessionChanged?.Invoke();
+                HistoryChanged?.Invoke();
                 if (resumeRecording && prefs != null && prefs.recordingEnabled) Configure();
             }
         }
@@ -152,7 +159,7 @@ namespace Hindsight.Editor
         private static void Configure()
         {
             bool shouldRecord = HindsightSettings.Preferences != null && HindsightSettings.Preferences.recordingEnabled;
-            if (shouldRecord == (journal != null)) return;
+            if (shouldRecord == (defaultWriter != null)) return;
             if (!shouldRecord) { StopCapture(); return; }
 
             try
@@ -160,19 +167,8 @@ namespace Hindsight.Editor
                 // Run the persisted deletion policy before taking a fresh baseline. Otherwise
                 // objects that already reference a deleted asset could be recorded as clean.
                 AssetHistoryCleanup.ValidatePendingDeletions();
-                string projectRoot = Path.GetDirectoryName(Application.dataPath);
-                string path = Path.Combine(projectRoot, ".hindsight", "history.hnd");
-                journal = new HistoryJournal(path);
-                data = new HistoryDataLayer(journal);
-                data.PollFailed += ReportCaptureError;
-                data.RecordCommitted += OnRecordCommitted;
-                source = new SceneChangeSource();
-                data.AddSource(source);
-#if HINDSIGHT_BASELINE_WRITER
-                defaultWriter = new JournalStepWriter(AppendRecord);
-#else
-                defaultWriter = new EngineStepWriter(Path.Combine(projectRoot, ".hindsight", "engine.journal"), AppendRecord);
-#endif
+                snapshot = null;
+                defaultWriter = new EngineStepWriter(EngineJournalPath, OnStepWritten, OldJournalPath);
 
                 SeedLoadedScenes();
                 initialized = true;
@@ -186,7 +182,7 @@ namespace Hindsight.Editor
                 EditorSceneManager.sceneOpened += OnSceneOpened;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
-                polling = new EditorHistoryPolling(data);
+                EditorApplication.update += CompactWhenIdle;
                 captureError = null;
                 NotifyStatusChanged();
                 CaptureSessionChanged?.Invoke();
@@ -326,7 +322,25 @@ namespace Hindsight.Editor
 
         private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode) => Rebaseline(scene, false);
         private static void OnSceneOpened(Scene scene, OpenSceneMode mode) => Rebaseline(scene, false);
-        private static void OnSceneSaved(Scene scene) => Rebaseline(scene, true);
+        private static void OnSceneSaved(Scene scene)
+        {
+            Rebaseline(scene, true);
+            if (Active) CompactNow();
+        }
+
+        private static void CompactWhenIdle()
+        {
+            if (Active && EditorApplication.timeSinceStartup - lastEventAt >= CompactIdleSeconds) CompactNow();
+        }
+
+        private static void CompactNow()
+        {
+            try { defaultWriter?.CompactIfWorthwhile(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Hindsight could not compact " + EngineJournalPath + " (" + e.Message + "); the journal is as it was.");
+            }
+        }
         private static void OnSceneClosed(Scene scene)
         {
             if (!Active) return;
@@ -1197,11 +1211,11 @@ namespace Hindsight.Editor
 
         // ---- Journal plumbing.
 
-        private static void AppendRecord(HistoryRecord record)
+        /// <summary>A step is in the engine journal and on the timeline: tell the overlay and windows.</summary>
+        private static void OnStepWritten(HistoryRecord record)
         {
-            if (source == null) return;
-            source.Enqueue(record);
             RecordCaptured?.Invoke(record);
+            NotifyStatusChanged();
             HistoryChanged?.Invoke();
         }
 
@@ -1210,12 +1224,6 @@ namespace Hindsight.Editor
             captureError = exception;
             Debug.LogError("Hindsight scene capture failed: " + exception.Message);
             NotifyStatusChanged();
-        }
-
-        private static void OnRecordCommitted(HistoryRecord record)
-        {
-            NotifyStatusChanged();
-            HistoryChanged?.Invoke();
         }
 
         private static void NotifyStatusChanged() => StatusChanged?.Invoke();
@@ -1231,11 +1239,7 @@ namespace Hindsight.Editor
 
         private static void StopCapture()
         {
-            if (initialized && LastError == null)
-            {
-                CommitPending();
-                DrainQueuedRecords();
-            }
+            if (initialized && LastError == null) CommitPending();
             ObjectChangeEvents.changesPublished -= OnChangesPublished;
             Undo.postprocessModifications -= OnPostprocessModifications;
             Undo.undoRedoPerformed -= OnUndoRedo;
@@ -1246,24 +1250,15 @@ namespace Hindsight.Editor
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
+            EditorApplication.update -= CompactWhenIdle;
             EditorApplication.update -= CommitWhenSettled;
             updateSubscribed = false;
             pending = false;
             initialized = false;
 
-            if (polling != null) polling.Dispose();
-            if (data != null)
-            {
-                data.PollFailed -= ReportCaptureError;
-                data.RecordCommitted -= OnRecordCommitted;
-            }
-            if (journal != null) journal.Dispose();
-            polling = null;
-            journal = null;
-            data = null;
-            source = null;
-            (defaultWriter as IDisposable)?.Dispose();
+            defaultWriter?.Dispose();
             defaultWriter = null;
+            snapshot = null;
             knownObjects.Clear();
             knownSceneIds.Clear();
             knownRootCounts.Clear();
@@ -1287,39 +1282,6 @@ namespace Hindsight.Editor
             NotifyStatusChanged();
             CaptureSessionChanged?.Invoke();
             HistoryChanged?.Invoke();
-        }
-
-        private static void DrainQueuedRecords()
-        {
-            if (data == null || source == null) return;
-            while (source.PendingCount > 0 && data.LastError == null)
-            {
-                int written = data.Poll(32, 4);
-                if (written == 0) break;
-            }
-        }
-
-        private sealed class SceneChangeSource : IHistorySource
-        {
-            private readonly Queue<HistoryRecord> records = new Queue<HistoryRecord>();
-            public int PendingCount => records.Count;
-            public IEnumerable<HistoryRecord> PendingRecords => records;
-
-            public void Enqueue(HistoryRecord record) => records.Enqueue(record);
-
-            public bool TryPeek(out HistoryRecord record)
-            {
-                if (records.Count == 0) { record = null; return false; }
-                record = records.Peek();
-                return true;
-            }
-
-            public void Acknowledge(Guid recordId)
-            {
-                if (records.Count == 0 || records.Peek().Id != recordId)
-                    throw new InvalidOperationException("Hindsight capture acknowledged a record that was not at the queue head.");
-                records.Dequeue();
-            }
         }
 
         private sealed class ObjectSnapshot
