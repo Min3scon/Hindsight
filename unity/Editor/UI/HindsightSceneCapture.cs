@@ -213,6 +213,7 @@ namespace Hindsight.Editor
                 EditorApplication.update += PollDirty;
                 EditorSceneManager.newSceneCreated += OnNewScene;
                 EditorSceneManager.sceneOpened += OnSceneOpened;
+                EditorSceneManager.sceneClosing += OnSceneClosing;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
                 EditorApplication.update += CompactWhenIdle;
@@ -470,6 +471,9 @@ namespace Hindsight.Editor
                 Debug.LogWarning("Hindsight could not compact " + EngineJournalPath + " (" + e.Message + "); the journal is as it was.");
             }
         }
+        // The closing scene's objects still exist: a step still pending is recorded with their values now, not after
+        // Unity destroyed them, which recorded nothing or deletes of them (found in #179).
+        private static void OnSceneClosing(Scene scene, bool removingScene) => CommitNow();
         private static void OnSceneClosed(Scene scene)
         {
             if (!Active) return;
@@ -1387,6 +1391,7 @@ namespace Hindsight.Editor
             EditorApplication.update -= PollDirty;
             EditorSceneManager.newSceneCreated -= OnNewScene;
             EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.sceneClosing -= OnSceneClosing;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
             EditorApplication.update -= CompactWhenIdle;
