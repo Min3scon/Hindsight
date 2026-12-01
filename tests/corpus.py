@@ -48,6 +48,10 @@ MADE = (  # (name, where its history is, format): made by make(name), not kept i
 )
 
 
+# the smallest subnormal from its bits: a 5e-324 literal compiles to 0.0 where Python flushes subnormals (#215)
+TINY = struct.unpack("<d", struct.pack("<q", 1))[0]
+
+
 def payload(path, kind):
     """What the core reads: the bytes of a registry, text or journal; for parts, the `hindsight_parts` group as a
     dict ({"index": bytes, "index_copy": bytes, uid: {"0": bytes, ...}}). text and parts need bpy."""
@@ -142,7 +146,8 @@ def _steps(rng, n, target, seq=1, nv=20000, k=60):
 
     def snap(nv, nf):
         pos = rng.normal(size=nv * 3).astype(np.float32)
-        pos[:3] = [-0.0, np.inf, 1e-40]
+        pos[:2] = [-0.0, np.inf]
+        pos.view(np.uint32)[2] = 0x116C2      # 1e-40 from its bits: the cast to float32 flushes it where Python does
         return Snapshot({"POINT": nv, "EDGE": nf * 2, "FACE": nf, "CORNER": nf * 4}, {
             POSITION_KEY: pos, EDGE_VERTS_KEY: rng.integers(0, nv, size=nf * 4).astype(np.int32),
             CORNER_VERT_KEY: rng.integers(0, nv, size=nf * 4).astype(np.int32),
@@ -165,7 +170,7 @@ def _steps(rng, n, target, seq=1, nv=20000, k=60):
             out.append(Step(seq=s, label=f"Stroke {s}", mode="SCULPT", target=target, time=t, kind=DELTA,
                             deltas=[ChannelDelta(POSITION_KEY, idx, vals, (True, True))],
                             extra={"brush": "Draw \u00e9", "r": 0.1 * i, "n": i, "ok": i % 2 == 0, "none": None,
-                                   "list": [1, 2.5, "x", [None]], "tiny": 5e-324, "big": 2 ** 70}))
+                                   "list": [1, 2.5, "x", [None]], "tiny": TINY, "big": 2 ** 70}))
     return out
 
 

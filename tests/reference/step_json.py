@@ -6,7 +6,7 @@ and `read_header` are step.py's at 2606c17, unchanged but for their imports.
 """
 from __future__ import annotations
 
-import json
+from . import exactjson as json  # json itself, floats exact under DAZ too (#215)
 
 from hindsight.core import native as _native
 from .step import _dec_value, _dumps, _enc_value, _json_default, records_from_bytes, records_to_bytes
