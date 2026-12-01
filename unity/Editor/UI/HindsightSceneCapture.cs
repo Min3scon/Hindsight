@@ -178,7 +178,7 @@ namespace Hindsight.Editor
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
-                Undo.undoRedoPerformed += OnUndoRedo;
+                Undo.undoRedoEvent += OnUndoRedo;
                 EditorApplication.hierarchyChanged += OnHierarchyChanged;
                 Selection.selectionChanged += OnSelectionChanged;
                 EditorApplication.update += PollDirty;
@@ -536,8 +536,10 @@ namespace Hindsight.Editor
             }
         }
 
-        private static void OnUndoRedo()
+        private static void OnUndoRedo(in UndoRedoInfo info)
         {
+            // Undo or Redo of a jump: the restore takes the scene in first, or the commit below would log it as a step.
+            HindsightRestore.OnUndoRedo(info);
             if (!Active) return;
             // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
             Timed(() => { CommitPending(); operationSerial++; });
@@ -1311,7 +1313,7 @@ namespace Hindsight.Editor
             }
             ObjectChangeEvents.changesPublished -= OnChangesPublished;
             Undo.postprocessModifications -= OnPostprocessModifications;
-            Undo.undoRedoPerformed -= OnUndoRedo;
+            Undo.undoRedoEvent -= OnUndoRedo;
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             Selection.selectionChanged -= OnSelectionChanged;
             EditorApplication.update -= PollDirty;

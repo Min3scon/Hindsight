@@ -71,7 +71,6 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        [Ignore("#179 open: Undo of a jump restores the scene and the position, but the recorder then logs one stray step (13 of 12); see the PR")]
         public IEnumerator UndoOfAJumpGoesBackAndRedoGoesThereAgain()
         {
             yield return Record(12, 1791);
@@ -221,7 +220,6 @@ namespace Hindsight.Editor.Tests
         // ---- Budgets: 5,000 objects, 1,000 steps, through the real jump (restore, Undo, the recorder taking it in).
 
         [UnityTest]
-        [Ignore("#179 open: one step meets 50 ms (median 12-20 ms) but far jumps take 0.66-1.27 s against 1 s (scene writes ~1 ms per object); see the PR")]
         public IEnumerator JumpBudgetsOnFiveThousandObjects()
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");

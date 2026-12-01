@@ -34,14 +34,11 @@ namespace Hindsight.Editor
     /// <summary>Jumps that restore the scene (#179, #197): the state at the step comes from the nearest checkpoint and
     /// its diffs (#196), and only the objects the steps between name are written, so a one-step jump applies one diff.
     /// The recorder takes the result in without a step; Undo of the jump moves the position back.</summary>
-    [InitializeOnLoad]
     public sealed class HindsightRestore : IHistoryJumps
     {
         public static readonly HindsightRestore Instance = new HindsightRestore();
         private const string JumpsKey = "Hindsight.Jumps";
         private const int JumpsKept = 64;
-
-        static HindsightRestore() => Undo.undoRedoEvent += OnUndoRedo;
 
         public event Action Changed;
 
@@ -102,8 +99,8 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Undo of a jump puts the scene back where it was, Redo where it went: the position follows, and the
-        /// recorder takes the objects in without a step.</summary>
-        private static void OnUndoRedo(in UndoRedoInfo info)
+        /// recorder takes the objects in without a step. Called by the recorder's own Undo handler, before it commits.</summary>
+        internal static void OnUndoRedo(in UndoRedoInfo info)
         {
             int group = info.undoGroup;
             Jump jump = Load().items.Find(j => j.group == group);
