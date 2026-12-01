@@ -198,7 +198,9 @@ namespace Hindsight.Editor
         {
             HistoryRecord record = JournalStepWriter.ToRecord(step);
             byte[] payload = record.CopyPayload();
-            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(Meta.Of(record))), payload);
+            Meta meta = Meta.Of(record);
+            meta.branch = Advance(record.SceneId);
+            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(meta)), payload);
             journal.Flush(false);
             Track(record.SceneId, payload);
             next?.Invoke(record);

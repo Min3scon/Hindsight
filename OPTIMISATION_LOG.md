@@ -313,6 +313,28 @@ its own win_amd64 wheel, Blender 5.3.0 module, this Windows PC (12 cores, noisy)
 | | the five functions alone (in one process, `tests/reference/value_walks.py` against the engine's facades alternating, best of 15 rounds; a script outside the repo) | `same` on a float 0.466, a 4x4 matrix 13.57, a dict of 20 values 53.2; `_without_animated` with ANIMATED 2.44, a location 3.27; `_mark_animated` (4 paths) 3.51; `split_keys` (2,000 keys) 311; `_since_save` (3,000 records) 366 us | 0.231, 0.543, 3.08; 1.02, 0.877; 1.80; 311; 362 us | best 0.50, 0.04, 0.06; 0.42, 0.27; 0.51; 1.00; 0.99 (medians 0.53, 0.04, 0.06, 0.41, 0.27, 0.52, 0.93, 1.00) | |
 | | a global jump in `test_bl_t1_perf.py`'s medium scene (60 objects, 20 recorded, 14 steps; 15 jumps per process, 4 alternating processes per side, bpy 5.0; a script outside the repo), after that test failed twice on 5.0 while the suites ran (the second time on the medium scene's one-shot jump, 11.8 ms against its 10 ms budget; A's run then passed at 6.7 ms, and a third of B's passed). A jump calls `split_keys` 3 times and `same` about 200 times | median of the medians 4.65 ms (4.60 to 5.44), best 4.14 ms | 4.42 ms (4.26 to 5.07), best 3.93 ms | 0.95, 0.95; B faster in each of the 4 pairs | |
 
+## Unity
+
+Rounds on the Unity package (`unity/`), numbered apart from the Blender rounds and not in the count below.
+Conditions for all of them: Windows 10 PC shared with up to 9 other agents (heavily loaded), Unity
+6000.0.56f1 in batchmode, `RestoreTests.JumpBudgetsOnFiveThousandObjects` (5,000 objects, 1,000 steps,
+checkpoint every 100 steps, the real jump path with Undo and the recorder), single runs; phase times come from
+temporary Stopwatch timers per phase of `HindsightRestore.JumpTo` and `SceneRebuild.SyncTo`, removed after.
+"Far" is the six far jumps (n = 466 to 928 touched objects); the owner's budget is 1 s for any jump.
+
+| Round | Date | Area | What was slow, and the evidence | Change | Before | After | Tests | Kept or reverted | Commit or report |
+|---|---|---|---|---|---|---|---|---|---|
+| U001 | 2026-12-01 | Far jump, scene writes (#179) | Writing values was 1,103 ms of a 1,215 ms jump (928 objects): a decoded checkpoint's values are never the same objects as the scene's, so every component was read back through a SerializedObject and compared | Compare a component's values with the recorded ones by content; write only the paths that differ, without reading the component; a Transform's position, rotation and scale come from the object state; record for Undo only what differs | values phase 1,103 / 928 ms; far median 1,037 to 1,214 ms, worst 1,491 to 1,670 ms | values phase 278 / 382 ms; far median 580 ms, worst 737 ms | `RestoreTests`, `CheckpointTests` pass (digest of the scene after every jump) | kept | PR #219 |
+| U002 | 2026-12-01 | Far jump, Undo recording (#179) | Two `Undo.RecordObject` calls per touched object | Batch the scene writes: one `Undo.RecordObjects` for every object and Transform that differs, before any write | values phase 278 to 382 ms; far median 580 ms, worst 737 ms | values phase 150 to 188 ms (compare 2 to 4 ms, record 2 to 3 ms); far median 390 ms, worst 441 ms | as U001 | kept | PR #219 |
+| U003 | 2026-12-01 | Far jump, sibling order (#179) | Every changed object's parent had its children's sibling indices checked and set | Defer hierarchy rebuilds: set the order only of parents whose children are not already in the recorded order | order phase 6.6 to 10.4 ms | 1.8 to 2.3 ms | as U001 | kept | PR #219 |
+| U004 | 2026-12-01 | Far jump, objects between two steps (#179) | `ObjectsBetween` parsed the JSON of up to 1,000 step payloads per jump | Parse each payload's object IDs once (`ConditionalWeakTable` on the payload) | between phase 17 to 103 ms | 0.8 to 1.0 ms (the first jump still parses, 64 to 80 ms) | as U001 | kept | PR #219 |
+| U005 | 2026-12-01 | Recorder after a jump (#179) | Unity reports a jump's writes on the next update; the recorder read all of them again and found nothing (128 to 139 ms after one far jump, outside the jump's own time) | Suspend the recorder's hooks for the restore's writes: `Adopt` keeps each written object's dirty count, and a report of an object untouched since is dropped | 128 to 139 ms | 7.4 to 9.3 ms | new budget in the test, 50 ms: red at 136.6 ms, green at 7.4 ms | kept | PR #219 |
+| U006 | 2026-12-01 | Far jump, checkpoint parse (#179) | Parsing a decoded 11.6 MB checkpoint stepped over every value string with `BinaryReader` and `Seek` | Step over the values on the byte array | parse phase median 117 ms (85 to 190, 14 jumps) | median 85 ms (65 to 173, 14 jumps) | as U001 | kept (weaker evidence: inside this PC's noise) | PR #219 |
+
+After U001 to U006: far jump median 396 ms, worst 448 ms; one step median 10 to 14 ms (budget 50 ms). What is left
+of a far jump is the checkpoint itself (inflate 30 to 80 ms, parse 65 to 170 ms) and the transform writes (110 to
+250 ms for 928 objects).
+
 ## Count
 
 93 rounds are logged (R001 to R088, R090 to R094; R089 is draft PR #159's).
