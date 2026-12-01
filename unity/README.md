@@ -92,13 +92,14 @@ A change to a shared asset (a material, mesh or prefab used by many objects) is 
 
 Steps go into the shared Rust engine, the one Blender's add-on uses (#189). `Editor/HindsightEngine.cs` is a thin layer over its C ABI (`native/cabi/include/hindsight.h`): one P/Invoke per function (a test checks each against the header), SafeHandles for the journal, records, step part and history handles, and each error code as an exception (`ArgumentException`, `IOException`, `ObjectDisposedException` for a closed journal, `InvalidDataException` for damaged bytes, `InvalidOperationException` for an engine bug). The engine catches its own panics, so nothing crosses the boundary. `EngineStepWriter` writes each step as one STEP record in `.hindsight/engine.journal` (its metadata JSON as the header, the payload above as the payload) and can pack the steps into a format 5 step part. The engine journal is the one source of history: the timeline, replay and time-lapse export read it (see "Journal").
 
-| Platform | Plugin | Status |
+| Platform | Plugin | Import settings (Editor only) |
 | --- | --- | --- |
-| Windows x64 | `Plugins/x86_64/hindsight.dll` | built (Editor only, Windows, x86_64) |
-| macOS (Intel and Apple Silicon) | `Plugins/macOS/libhindsight.dylib` | to come from #201's CI |
-| Linux x64 | `Plugins/Linux/x86_64/libhindsight.so` | to come from #201's CI |
+| Windows x64 | `Plugins/x86_64/hindsight.dll` | Windows, x86_64 |
+| macOS, Intel | `Plugins/macOS/x86_64/libhindsight.dylib` | OSX, x86_64 |
+| macOS, Apple Silicon | `Plugins/macOS/arm64/libhindsight.dylib` | OSX, ARM64 (signed ad hoc) |
+| Linux x64 | `Plugins/Linux/x86_64/libhindsight.so` | Linux, x86_64 (glibc 2.17 and up) |
 
-Without its plugin, recording stops with an error naming the file and the platform. The Windows plugin is built from `native/` with `cargo zigbuild --release --package hindsight_cabi --target x86_64-pc-windows-gnu` (the wheel builds' toolchain, see `tools/build_native.sh`) and copied from `target/x86_64-pc-windows-gnu/release/hindsight.dll`.
+Without its plugin, recording stops with an error naming the file and the platform. macOS has two thin plugins rather than one universal one, which would be over the repository's 5 MB file limit. `bash tools/build_unity_plugins.sh` builds all four from `native/` with `cargo zigbuild` (the wheel builds' toolchain, see `tools/build_native.sh`) and checks that each exports exactly the functions of `native/cabi/include/hindsight.h` (`--check unity/Plugins` checks without building). The Unity plugins workflow does the same on Linux and loads each committed plugin on its own OS; the EditMode tests check the import settings and read each plugin's export table.
 
 ## Checkpoints
 
