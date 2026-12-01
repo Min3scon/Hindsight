@@ -144,7 +144,8 @@ namespace Hindsight.Editor
     public static class HindsightAssetHistory
     {
         // Scenes have their own history; code would recompile on every walk, so it is left out.
-        private static readonly string[] Unrecorded = { ".unity", ".cs", ".asmdef", ".asmref", ".dll", ".rsp" };
+        // A scene's .hindsight file is its history, not an asset change: walking it back would overwrite the history (#224).
+        private static readonly string[] Unrecorded = { ".unity", "." + HindsightFile.Extension, ".cs", ".asmdef", ".asmref", ".dll", ".rsp" };
         private static AssetBlobStore store;
         // guid -> the hashes of the asset's file and .meta on disk, as last recorded or shown
         private static readonly Dictionary<string, (string File, string Meta)> known = new Dictionary<string, (string, string)>(StringComparer.Ordinal);

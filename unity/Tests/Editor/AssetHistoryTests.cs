@@ -292,6 +292,10 @@ namespace Hindsight.Editor.Tests
             found(index);
         }
 
+        // #218 x #224: saving a scene writes its .hindsight file under Assets, which is history, not an asset change.
+        [Test]
+        public void TheHistoryFileIsNeverAnAssetChange() => Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/Level.hindsight"));
+
         // The review on #173, problem 8: a step's asset path and hashes come from a file that can be crafted or shared.
         [Test]
         public void AWalkNeverWritesOutsideTheProject()
