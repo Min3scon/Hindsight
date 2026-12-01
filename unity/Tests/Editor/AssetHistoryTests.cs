@@ -292,6 +292,37 @@ namespace Hindsight.Editor.Tests
             found(index);
         }
 
+        // The review on #173, problem 8: a step's asset path and hashes come from a file that can be crafted or shared.
+        [Test]
+        public void AWalkNeverWritesOutsideTheProject()
+        {
+            string name = "hs-escape-" + Guid.NewGuid().ToString("N") + ".txt";
+            string outside = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", name)); // where Unity's working folder takes it
+            string hash = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("crafted"));
+            HindsightAssetHistory.Store.Flush();
+            var crafted = new AssetChange
+            {
+                guid = Guid.NewGuid().ToString("N"), path = "Assets/../../" + name,
+                before = hash, after = HindsightAssetHistory.Absent, metaBefore = "", metaAfter = HindsightAssetHistory.Absent
+            };
+            try
+            {
+                HindsightAssetHistory.Walk(new[] { crafted }, false, 0); // walked back past its "delete": made again where it says
+                HindsightAssetHistory.ShowWalked(false);
+                Assert.IsFalse(File.Exists(outside), "a crafted path never reaches the disk outside the project");
+                foreach (string path in new[] { "Assets/../../x.txt", "Assets/..\\..\\x.txt", "Assets/./x.txt", "Assets//x.txt", "Assets/x.txt:stream", "Assets/x.txt/..", "Assets/x\0.txt" })
+                    Assert.IsFalse(HindsightAssetHistory.Recordable(path), path);
+                Assert.IsTrue(HindsightAssetHistory.Recordable(Folder + "/Fine.txt"));
+                Assert.Throws<InvalidDataException>(() => HindsightAssetHistory.Store.Get("a"), "a hash too short to be one");
+                Assert.Throws<InvalidDataException>(() => HindsightAssetHistory.Store.Get("../../" + name), "a hash that is a path");
+            }
+            finally
+            {
+                HindsightAssetHistory.ShowLive();
+                if (File.Exists(outside)) File.Delete(outside);
+            }
+        }
+
         private static int StoredFiles() => Directory.GetFiles(HindsightAssetHistory.Store.Root, "*", SearchOption.AllDirectories).Length;
 
         private static long StoredBytes()

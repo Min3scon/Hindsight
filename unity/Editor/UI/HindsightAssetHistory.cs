@@ -60,6 +60,9 @@ namespace Hindsight.Editor
         /// damaged and <see cref="FileNotFoundException"/> when they are missing.</summary>
         public byte[] Get(string hash)
         {
+            // A hash comes from a step, so from a file that can be crafted: 32 hex digits, never a path (#173 review, problem 8).
+            if (hash == null || hash.Length != 32 || !System.Text.RegularExpressions.Regex.IsMatch(hash, "^[0-9a-f]{32}$"))
+                throw new InvalidDataException("Hindsight's stored asset version " + hash + " is not named by a hash.");
             lock (writing)
                 if (writing.TryGetValue(hash, out byte[] pending)) return pending;
             byte[] bytes = Decode(File.ReadAllBytes(PathOf(hash)));
@@ -179,10 +182,22 @@ namespace Hindsight.Editor
 
         internal static bool Recordable(string path)
         {
-            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) || AssetDatabase.IsValidFolder(path)) return false;
+            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) || !UnderAssets(path) || AssetDatabase.IsValidFolder(path)) return false;
             foreach (string extension in Unrecorded)
                 if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return false;
             return true;
+        }
+
+        /// <summary>A step's asset path names a file under the project's Assets folder: a walk writes it, and a step can
+        /// come from a crafted or shared .hindsight file (the review on #173, problem 8). No "..", "." or empty part, no
+        /// backslash, drive or control character, and its full path under Assets.</summary>
+        private static bool UnderAssets(string path)
+        {
+            foreach (char c in path) if (c < 32 || c == '\\' || c == ':') return false;
+            foreach (string part in path.Split('/')) if (part.Length == 0 || part == "." || part == "..") return false;
+            string assets = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            try { return Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Application.dataPath), path)).StartsWith(assets, StringComparison.OrdinalIgnoreCase); }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException) { return false; }
         }
 
         // ---- Recording
