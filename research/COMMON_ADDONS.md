@@ -65,7 +65,7 @@ ran as the test venvs' `bpy` modules (which carry the same bundled add-ons).
 | `io_scene_gltf2` | pass (2, 1) | pass (2, 1) | pass (2, 1) | pass (2, 1) | pass (2, 1) |
 | `node_wrangler` | pass (4, 4) | pass (4, 4) | pass (4, 4) | pass (4, 4) | pass (4, 4) |
 | `pose_library` | pass (4, 3) | pass (4, 3; create fails, below) | pass (4, 3; create fails, below) | pass (4, 4) | pass (4, 3) |
-| `rigify` | **fail** (3, 3) | **fail** | **fail** | **fail** | **fail** |
+| `rigify` | pass (3, 3) | pass (3, 3) | pass (3, 3) | pass (3, 3) | pass (3, 3) |
 | `ui_translate` | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend | pass, nothing in the .blend |
 | `viewport_vr_preview` | pass (9, 9) | pass (9, 9) | pass (9, 9) | pass (10, 10) | pass (10, 10) |
 
@@ -89,17 +89,18 @@ Second pass (2026-12-01, every difference listed, not the first three):
   pose bone, which `struct_values` leaves out; 36 bones) is kept by name; the Armature constraint's targets (a
   list, 9 constraints) are recorded on objects and pose bones and written back before the animation, so the drivers
   on `targets[i].weight` work. Adding a target or changing its weight is now a step.
-- **Open, Hindsight** (each needs its own test and fix, #11): on Blender 5, 8 pose bones' own `hide` (Rigify's IK
-  targets and pole lines) come back shown; a plain armature's pose bone hide does come back (covered by
-  `test_rig_settings_of_an_armature_that_comes_back`), so it is something Rigify's rig does, not yet found. Also on
-  Blender 5, reopened without Rigify, stepping past the metarig and the rig and saving loses the pose bones'
-  `rigify_type` (25 bones each): Blender 5 keeps an add-on's pose bone settings apart, and Hindsight keeps an
-  object's add-on group (D114) but not a pose bone's. 4.2 keeps them as custom properties and passes.
-- **Harness limit**: 60 constraints' `influence` and 12 constraints' `mute` read 1.0 / on before and 0.0 / off
-  after (or the other way): drivers set them (Rigify's switches), so the stored value is whatever was last
-  evaluated, which Hindsight rightly doesn't record (ANIMATED). The evaluated pose agrees: 225 bones' matrices
-  differ by at most 1e-5, from bones rebuilt through Edit Mode (head, tail and roll are not bit-exact there); the
-  harness rounds to 6 places, as Hindsight's bone checks do, so these show. Neither is weakened here.
+- **Fixed, third pass** (tests first, `tests/test_bl_t1_pose.py`): Rigify now passes on all five, with no
+  difference at all after a comeback.
+  - A driver's F-curve modifiers were not recorded. Rigify inverts its IK/FK and pole switches with a Generator
+    modifier (1 - x) on the driver, so a rig that came back drove them the wrong way round: 8 pose bones' own `hide`
+    (Blender 5), and the 24 constraints' `influence` and `mute` and the 225 matrices put down as a harness limit in
+    the second pass (the matrices followed those influences; the harness was right). Now recorded with the driver
+    and written back (`test_driver_modifiers_of_an_armature_that_comes_back`).
+  - On Blender 5 an add-on's pose bone settings live apart from the custom properties, and the body kept them only
+    through the add-on's properties: `rigify_type` (25 bones on the metarig and the rig) was lost when the rig came
+    back with Rigify off, and `rigify_parameters` (a group) even with it on. The body now keeps each pose bone's
+    add-on group (`test_addon_bone_settings_of_an_armature_that_comes_back`); Blender 4 keeps them as custom
+    properties and already passed.
 - **Not seen again**: B-Bone ease in and out on the deform bones (first pass); no difference on 4.2 or 5.3 now.
 ### Not Hindsight's (add-on or Blender bugs, headless limits)
 
