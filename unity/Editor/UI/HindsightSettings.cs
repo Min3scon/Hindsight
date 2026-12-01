@@ -6,7 +6,8 @@ namespace Hindsight.Editor
     [InitializeOnLoad]
     public static class HindsightSettings
     {
-        public const string PreferencesPath = "Assets/Plugins/Hindsight/Prefs/DefaultPreferences.asset";
+        // Found by the asset's .meta GUID so it loads from Packages/com.hindsight as well as Assets/Plugins/Hindsight.
+        public static string PreferencesPath => AssetDatabase.GUIDToAssetPath("3501c3359d82474cb54ca6347086ba0f");
         private static HindsightPreferences preferences;
         public static event Action Changed;
         public static HindsightPreferences Preferences
