@@ -153,6 +153,13 @@ namespace Hindsight.Editor
         private static readonly HashSet<string> warned = new HashSet<string>(StringComparer.Ordinal);
         // guid of a prefab -> the loaded instances built on it, found once per preview.
         private static readonly Dictionary<string, List<string>> instancesOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        // The hash a step names for "no file": the asset was deleted, or not yet made again (#184).
+        internal const string Absent = "absent";
+        // path -> the asset Unity is about to delete and its last version, until its step is committed.
+        private static readonly Dictionary<string, (string Guid, (string File, string Meta) Last)> deleting = new Dictionary<string, (string, (string, string))>(StringComparer.Ordinal);
+        // Walking: guid -> the version each step walked back over started from, by step; guid -> the path a step named.
+        private static readonly Dictionary<string, SortedList<int, (string File, string Meta)>> befores = new Dictionary<string, SortedList<int, (string, string)>>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
         // Set while Hindsight saves, writes or imports: those are not the user's changes.
         private static bool busy;
 
@@ -251,6 +258,16 @@ namespace Hindsight.Editor
             {
                 foreach (string path in changed)
                 {
+                    if (deleting.TryGetValue(path, out (string Guid, (string File, string Meta) Last) gone) && !File.Exists(path))
+                    {
+                        // Deleted: the step keeps its last version, so walking back makes it again (#184).
+                        known[gone.Guid] = (Absent, Absent);
+                        result.Add(new AssetChange
+                        {
+                            guid = gone.Guid, path = path, before = gone.Last.File, after = Absent, metaBefore = gone.Last.Meta, metaAfter = Absent
+                        });
+                        continue;
+                    }
                     string guid = AssetDatabase.AssetPathToGUID(path);
                     if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
                     AssetDatabase.SaveAssetIfDirty(new GUID(guid));
@@ -268,6 +285,7 @@ namespace Hindsight.Editor
             {
                 busy = false;
                 changed.Clear();
+                deleting.Clear();
             }
             return result;
         }
@@ -311,22 +329,62 @@ namespace Hindsight.Editor
                 }
                 return paths;
             }
+
+            // Unity is about to delete an asset, or a folder of them: the delete is a step (#184). Its history is kept,
+            // not purged as a deleted asset's, so walking back past the delete makes the asset again.
+            private static AssetDeleteResult OnWillDeleteAsset(string path, RemoveAssetOptions options)
+            {
+                if (busy || !HindsightSceneCapture.IsRecording) return AssetDeleteResult.DidNotDelete;
+                string[] files = AssetDatabase.IsValidFolder(path) ? Array.ConvertAll(AssetDatabase.FindAssets("", new[] { path }), AssetDatabase.GUIDToAssetPath) : new[] { path };
+                foreach (string file in files)
+                {
+                    string guid = AssetDatabase.AssetPathToGUID(file);
+                    if (!Recordable(file) || string.IsNullOrEmpty(guid) || !File.Exists(file) || !HindsightSceneCapture.AssetChanged()) continue;
+                    if (!TryRead(file, out (string File, string Meta) last)) continue;
+                    deleting[file] = (guid, last);
+                    changed.Add(file);
+                    Hindsight.Data.AssetHistoryCleanup.KeepHistoryOf(guid);
+                }
+                return AssetDeleteResult.DidNotDelete;
+            }
         }
 
         // ---- Walking
 
         /// <summary>Notes the versions a step's assets show once walked forward or back; <see cref="ShowWalked"/> writes
         /// them once per batch of steps, so scrubbing past many versions imports each asset once.</summary>
-        internal static void Walk(AssetChange[] assets, bool forward)
+        internal static void Walk(AssetChange[] assets, bool forward, int step)
         {
             if (assets == null) return;
             for (int i = 0; i < assets.Length; i++)
             {
                 AssetChange asset = assets[forward ? i : assets.Length - 1 - i];
-                string file = forward ? asset.after : asset.before;
+                if (!string.IsNullOrEmpty(asset.path)) paths[asset.guid] = asset.path;
+                (string File, string Meta) version = (asset.before ?? "", asset.metaBefore);
+                if (!forward)
+                {
+                    if (!befores.TryGetValue(asset.guid, out SortedList<int, (string, string)> steps)) befores[asset.guid] = steps = new SortedList<int, (string, string)>();
+                    steps[step] = version;
+                }
+                else
+                {
+                    version = Next(asset.guid, step);
+                    if (version.File == "") version = (asset.after ?? "", asset.metaAfter);
+                }
                 // Not known before its first recorded version: the asset stays as it is.
-                if (!string.IsNullOrEmpty(file)) wanted[asset.guid] = (file, forward ? asset.metaAfter : asset.metaBefore);
+                if (version.File != "") wanted[asset.guid] = version;
             }
+        }
+
+        // A position shows each asset as this history's next change to it found it, so another history's edit made in
+        // between is kept, never undone (#184); after this history's last change to it, the live version (null), as at
+        // the live end. Every step after a position was walked back over first: a preview opens at the live end.
+        private static (string File, string Meta) Next(string guid, int step)
+        {
+            if (befores.TryGetValue(guid, out SortedList<int, (string File, string Meta)> steps))
+                foreach (KeyValuePair<int, (string File, string Meta)> later in steps)
+                    if (later.Key > step) return string.IsNullOrEmpty(later.Value.File) ? ("", "") : later.Value;
+            return default;
         }
 
         /// <summary>Shows the versions walked to. At the history's live end (now) every asset shown so far is back at its
@@ -350,6 +408,8 @@ namespace Hindsight.Editor
             live.Clear();
             warned.Clear();
             instancesOf.Clear();
+            befores.Clear();
+            paths.Clear();
             try { File.Delete(LivePath); }
             catch (IOException) { }
         }
@@ -364,31 +424,52 @@ namespace Hindsight.Editor
                 foreach (KeyValuePair<string, (string File, string Meta)> pair in wanted)
                 {
                     string guid = pair.Key, path = AssetDatabase.GUIDToAssetPath(guid);
+                    // A deleted asset is made again where a step last named it (#184).
+                    bool exists = !string.IsNullOrEmpty(path) && AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) == guid;
+                    if (exists) paths[guid] = path;
+                    else if (!paths.TryGetValue(guid, out path)) continue;
                     // A prefab is walked like any asset: its instances, variants and nested parents follow it (#184).
                     if (!Recordable(path)) continue;
-                    AssetDatabase.SaveAssetIfDirty(new GUID(guid));
-                    if (!TryRead(path, out (string File, string Meta) now)) continue;
+                    (string File, string Meta) now = (Absent, Absent);
+                    if (exists)
+                    {
+                        AssetDatabase.SaveAssetIfDirty(new GUID(guid));
+                        if (!TryRead(path, out now)) continue;
+                    }
                     // Shown for the first time in this preview, or changed by the user since: that is the live version.
                     if (!live.ContainsKey(guid) || (known.TryGetValue(guid, out (string, string) shown) && shown != now))
                     {
                         live[guid] = now;
                         SaveLive();
                     }
-                    (string File, string Meta) version = toLive ? live[guid] : pair.Value;
+                    (string File, string Meta) version = toLive || pair.Value.File == null ? live[guid] : pair.Value;
                     if (!toLive && version != now && Held(guid, path, now.File, version.File)) version = now;
+                    if (!exists && version.File != Absent && File.Exists(path))
+                    {
+                        // Another asset was made at the deleted one's path since: never written over (#183).
+                        if (warned.Add("taken:" + guid))
+                            Tell("Hindsight can't make " + path + " again in this preview: another asset is at its path now, and it is left as it is.");
+                        version = now;
+                    }
                     known[guid] = version;
                     if (version == now) continue;
                     writes.Add((path, version.File, version.Meta));
                     if (!toLive) NameUsersOutside(guid, path);
                 }
                 if (writes.Count == 0) return;
+                // The walk's own deletes: not recorded (busy), and not a deletion of the asset's history (its history is kept).
+                foreach ((string path, string file, string meta) in writes)
+                    if (file == Absent) AssetDatabase.DeleteAsset(path);
                 AssetDatabase.StartAssetEditing();
                 try
                 {
                     foreach ((string path, string file, string meta) in writes)
                     {
+                        if (file == Absent) continue;
+                        Directory.CreateDirectory(Path.GetDirectoryName(path));
+                        // The .meta first: an asset made again keeps its GUID, so every reference to it reconnects.
+                        if (meta != "" && meta != Absent) File.WriteAllBytes(path + ".meta", Store.Get(meta));
                         File.WriteAllBytes(path, Store.Get(file));
-                        if (meta != "") File.WriteAllBytes(path + ".meta", Store.Get(meta));
                         AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
                     }
                 }
@@ -447,6 +528,7 @@ namespace Hindsight.Editor
         {
             try
             {
+                if (to == Absent) return true;
                 string now = Encoding.UTF8.GetString(Store.Get(from)), then = Encoding.UTF8.GetString(Store.Get(to));
                 if (!now.StartsWith("%YAML", StringComparison.Ordinal)) return true;
                 var kept = new HashSet<string>(StringComparer.Ordinal);
@@ -509,7 +591,7 @@ namespace Hindsight.Editor
         {
             var versions = new List<AssetChange>();
             foreach (KeyValuePair<string, (string File, string Meta)> pair in live)
-                versions.Add(new AssetChange { guid = pair.Key, after = pair.Value.File, metaAfter = pair.Value.Meta });
+                versions.Add(new AssetChange { guid = pair.Key, path = paths.TryGetValue(pair.Key, out string path) ? path : "", after = pair.Value.File, metaAfter = pair.Value.Meta });
             File.WriteAllText(LivePath, JsonUtility.ToJson(new LiveVersions { assets = versions.ToArray() }));
         }
 
@@ -519,7 +601,10 @@ namespace Hindsight.Editor
             try
             {
                 foreach (AssetChange asset in JsonUtility.FromJson<LiveVersions>(File.ReadAllText(LivePath)).assets)
+                {
                     live[asset.guid] = (asset.after, asset.metaAfter);
+                    if (!string.IsNullOrEmpty(asset.path)) paths[asset.guid] = asset.path;
+                }
                 ShowLive();
             }
             catch (Exception exception) { Debug.LogWarning("Hindsight could not put back the assets a closed preview showed: " + exception.Message); }

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Hindsight.Data;
 using UnityEditor;
@@ -269,7 +270,138 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(Color.blue, Load<Material>(path).color, "the live material is back again");
         }
 
+        // ---- Between two steps of one history
+
+        [UnityTest]
+        public IEnumerator APositionKeepsAnotherHistorysEditMadeBeforeThisHistorysNextEdit()
+        {
+            string path = Folder + "/HS_Between.mat";
+            Material material = MakeMaterial(path);
+            Scene other = default;
+            yield return Made(() =>
+            {
+                Renderer("HS_X", material);
+                EditorSceneManager.SaveScene(scene, Folder + "/HS_BetweenA.unity");
+                other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                SceneManager.MoveGameObjectToScene(Renderer("HS_Y", material).gameObject, other);
+                EditorSceneManager.SaveScene(other, Folder + "/HS_BetweenB.unity");
+                SceneManager.SetActiveScene(scene);
+            });
+            yield return Steps(() => Recolour(path, Color.red));
+            Guid redStep = captured[0].Id;
+            SceneManager.SetActiveScene(other);
+            yield return Steps(() => Recolour(path, Color.blue));
+            SceneManager.SetActiveScene(scene);
+            yield return Steps(() => Recolour(path, Color.green));
+            Guid greenStep = captured[0].Id;
+
+            yield return Walk(scene, redStep, 0);
+            Assert.AreEqual(Color.white, Load<Material>(path).color, "walked back past this history's first edit");
+            yield return WalkTo(scene, greenStep, 0);
+            Assert.AreEqual(Color.blue, Load<Material>(path).color,
+                "walked forward to the position before this history's next edit: the other history's edit made before it is kept, not undone");
+            yield return WalkTo(scene, greenStep, 1);
+            Assert.AreEqual(Color.green, Load<Material>(path).color, "the live end");
+            yield return WalkTo(scene, greenStep, 0);
+            Assert.AreEqual(Color.blue, Load<Material>(path).color, "the same position shows the same version from either side");
+            yield return CloseExpectingNoStep();
+            Assert.AreEqual(Color.green, Load<Material>(path).color, "the live material is back");
+        }
+
+        // ---- Deleted assets
+
+        [UnityTest]
+        public IEnumerator ADeletedAssetIsMadeAgainWalkingBackAndDeletedAgainWalkingForward()
+        {
+            string path = Folder + "/HS_Gone.mat";
+            Material material = MakeMaterial(path);
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            MeshRenderer user = null;
+            yield return Made(() => user = Renderer("HS_User", material));
+            yield return Steps(() => Recolour(path, Color.red));
+            byte[] meta = File.ReadAllBytes(path + ".meta");
+            yield return Steps(() => AssetDatabase.DeleteAsset(path));
+            HistoryRecord delete = Naming(guid);
+            Assert.IsFalse(File.Exists(path), "deleted");
+
+            yield return Walk(scene, delete.Id, 0);
+            Assert.IsTrue(File.Exists(path), "walked back past the delete: the asset is made again at its path");
+            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(path), "with its GUID");
+            CollectionAssert.AreEqual(meta, File.ReadAllBytes(path + ".meta"), "and its .meta");
+            Assert.AreEqual(Color.red, Load<Material>(path).color, "as it was when deleted");
+            Assert.AreEqual(Load<Material>(path), user.sharedMaterial, "the live object's reference to it reconnects");
+            yield return WalkTo(scene, delete.Id, 1);
+            Assert.IsFalse(File.Exists(path) || File.Exists(path + ".meta"), "walked forward past the delete: deleted again");
+            yield return WalkTo(scene, delete.Id, 0);
+            Assert.IsTrue(File.Exists(path), "and made again");
+            yield return CloseExpectingNoStep();
+            Assert.IsFalse(File.Exists(path) || File.Exists(path + ".meta"), "closing the preview leaves it deleted, as it is live");
+
+            // The delete is a step, not a deletion of the history: the asset's steps keep their payloads when the journal opens again.
+            using (HindsightSceneHistory journal = HindsightSceneCapture.GetSceneHistory(HindsightSceneCapture.GetSceneIdForHistory(scene)))
+                for (int i = 0; i < journal.Count; i++)
+                {
+                    HistoryRecord record = journal.ReadAt(i);
+                    if (record.AssetGuids.Contains(guid)) Assert.IsFalse(record.IsAssetDeleted, record.Kind + " step " + i + " was purged");
+                }
+        }
+
+        [UnityTest]
+        public IEnumerator AnAssetMadeAgainAtADeletedPathWalksBackToTheDeletedOne()
+        {
+            string path = Folder + "/HS_Again.mat";
+            MakeMaterial(path);
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            yield return Steps(() => Recolour(path, Color.red));
+            yield return Steps(() => AssetDatabase.DeleteAsset(path));
+            HistoryRecord delete = Naming(guid);
+            yield return Steps(() => AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { color = Color.green }, path));
+            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(path), "Unity gives an asset made again at a recently deleted path the same GUID (#183)");
+            HistoryRecord made = Naming(guid);
+
+            yield return Walk(scene, made.Id, 0);
+            Assert.IsFalse(File.Exists(path), "walked back past the making: the path is empty, as after the delete");
+            yield return WalkTo(scene, delete.Id, 0);
+            Assert.AreEqual(Color.red, Load<Material>(path).color, "walked back past the delete: the deleted asset");
+            yield return CloseExpectingNoStep();
+            Assert.AreEqual(Color.green, Load<Material>(path).color, "the live asset is back");
+        }
+
+        [UnityTest]
+        public IEnumerator AnotherAssetAtADeletedAssetsPathIsNeverOverwritten()
+        {
+            string path = Folder + "/HS_Taken.mat", elsewhere = Folder + "/HS_Elsewhere.mat";
+            MakeMaterial(path);
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            yield return Steps(() => Recolour(path, Color.red));
+            yield return Steps(() => AssetDatabase.DeleteAsset(path));
+            HistoryRecord delete = Naming(guid);
+            yield return Made(() =>
+            {
+                MakeMaterial(elsewhere);
+                Assert.AreEqual("", AssetDatabase.MoveAsset(elsewhere, path));
+            });
+            string taken = AssetDatabase.AssetPathToGUID(path);
+            Assert.AreNotEqual(guid, taken, "another asset, with its own GUID, is at the deleted asset's path");
+            byte[] file = File.ReadAllBytes(path), meta = File.ReadAllBytes(path + ".meta");
+
+            yield return Walk(scene, delete.Id, 0);
+            CollectionAssert.AreEqual(file, File.ReadAllBytes(path), "the other asset is left as it is");
+            CollectionAssert.AreEqual(meta, File.ReadAllBytes(path + ".meta"), "with its own .meta");
+            Assert.AreEqual(taken, AssetDatabase.AssetPathToGUID(path), "and its GUID");
+            Assert.IsTrue(warnings.Exists(w => w.Contains(path) && w.Contains("again")), "a message says why the deleted asset is not made again: " + string.Join(" | ", warnings));
+            yield return CloseExpectingNoStep();
+            CollectionAssert.AreEqual(file, File.ReadAllBytes(path), "the other asset is still as it was");
+        }
+
         // ---- Helpers
+
+        private HistoryRecord Naming(string guid)
+        {
+            HistoryRecord record = captured.Find(r => r.AssetGuids.Contains(guid));
+            Assert.IsNotNull(record, "a step names the asset " + guid + ": " + string.Join(", ", captured.ConvertAll(r => r.Kind)));
+            return record;
+        }
 
         private static GameObject MakePrefab(string path, string name, float size)
         {
