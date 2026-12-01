@@ -205,9 +205,179 @@ def test_data_shape_key_and_material_animation():
     assert read() == states[-1], read()
 
 
+_MOD_SKIP = frozenset({"rna_type", "show_expanded", "active"})
+_FRAMES = (0.0, 0.5, 1.0, 3.5, 7.0, 12.0, 25.0)
+
+
+def _r(v):
+    if isinstance(v, float):
+        return round(v, 4)
+    if isinstance(v, (set, frozenset)):
+        return tuple(sorted(v))
+    if hasattr(v, "__len__") and not isinstance(v, str):
+        return tuple(_r(x) for x in v)
+    return v
+
+
+def mod_state(fc):
+    """Every value of an F-curve's modifiers, an Envelope's control points too, and the curve evaluated at
+    several frames (its modifiers included)."""
+    mods = []
+    for m in fc.modifiers:
+        vals = tuple((p.identifier, _r(getattr(m, p.identifier))) for p in m.bl_rna.properties
+                     if not p.is_readonly and p.type not in ("COLLECTION", "POINTER")
+                     and p.identifier not in _MOD_SKIP)
+        pts = tuple((_r(p.frame), _r(p.min), _r(p.max)) for p in getattr(m, "control_points", ()))
+        mods.append((m.type, vals, pts))
+    return (fc.data_path, fc.array_index, tuple(mods), tuple(round(fc.evaluate(f), 4) for f in _FRAMES))
+
+
+def set_points(m, *frames, tag=None, **values):
+    """Add control points to an Envelope at frames and set every point's min and max. Through foreach_set: a
+    point's own min and max setters crash Blender in these tests (4.2). foreach_set sends no update, so tag:
+    the datablock a change in the Graph Editor would tag (what makes it a step)."""
+    for f in frames:
+        m.control_points.add(f)
+    for k, v in values.items():
+        m.control_points.foreach_set(k, v)
+    if tag is not None:
+        tag.update_tag()
+
+
+def _modifier_steps(ob, read, ops):
+    """Run each op as its own step (each must be one) and return {history length: read()}."""
+    steps = lambda: len(getattr(runtime.history_of(ob), "entries", ()))
+    states = {steps(): read(ob)}
+    for label, fn in ops:
+        n = steps()
+        fn()
+        L.tick_like(label)
+        assert steps() == n + 1, (label, "no step", n, steps())
+        states[n + 1] = read(ob)
+        assert states[n + 1] != states[n], (label, "nothing changed", states[n])
+    return states
+
+
+def _walk(ob, read, states):
+    h = runtime.history_of(ob)
+    for pos in list(range(len(h.entries), -1, -1)) + list(range(len(h.entries) + 1)):
+        runtime._goto_history(h, pos, True)
+        if pos in states:
+            assert read(ob) == states[pos], (pos, read(ob), states[pos])
+
+
+def _save_reload_walk(name, read, states):
+    import shutil, tempfile
+    from hindsight.bl import prefs
+    tmp = tempfile.mkdtemp(prefix="hs_ffmod_")
+    try:
+        path = os.path.join(tmp, "f.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        ob = bpy.data.objects[name]
+        h = runtime.history_of(ob)
+        assert h is not None and read(ob) == states[len(h.entries)], ("reload", read(ob))
+        _walk(ob, read, states)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_action_fcurve_modifiers_come_back():
+    """#15 (PR #192's note): an action's F-curve modifiers (Noise, Cycles, Generator, Envelope, Limits, Stepped,
+    Built-in function) were not recorded, a driver's were: adding, editing or removing one was no step, and
+    walking history lost it. A legacy action on 4.2, a slot's channelbag on 4.4+."""
+    L.fresh_scene()
+    a = bpy.data.objects["A"]
+    L.track_all()
+    L.tick_like("baseline")
+    C.scene.frame_set(1)
+    for f, x in ((1, 0.0), (10, 2.0)):
+        a.location, a.scale = (x, x, x), (1.0 + x, 1.0, 1.0)
+        a.keyframe_insert("location", frame=f)
+        a.keyframe_insert("scale", index=0, frame=f)
+    L.tick_like("keys")
+
+    def read(ob):
+        return tuple(mod_state(fc) for fc in sorted(fcurves(ob), key=lambda f: (f.data_path, f.array_index)))
+
+    def fc(i, path="location"):
+        return fc_of(a, path, i)
+
+    def mod(i, k=0, path="location"):
+        return fc(i, path).modifiers[k]
+
+    def add(i, kind, path="location", **values):
+        m = fc(i, path).modifiers.new(kind)
+        for k, v in values.items():
+            setattr(m, k, v)
+        return m
+
+    def envelope():
+        set_points(add(1, "ENVELOPE", reference_value=0.5), 1.0, 10.0, min=(-1.0, 0.0), max=(1.0, 3.0))
+
+    def edit_values():
+        set_points(mod(1), min=(-2.0, 0.2, 0.0), max=(1.0, 0.8, 5.0), tag=a.animation_data.action)
+
+    def generator():
+        m = add(2, "GENERATOR", poly_order=2)
+        m.coefficients = (0.5, 1.0, -0.25)
+
+    ops = [("noise", lambda: add(0, "NOISE", strength=2.0, scale=3.0)),
+           ("envelope", envelope),
+           ("generator", generator),
+           ("edit noise", lambda: [setattr(mod(0), "strength", 0.5), setattr(mod(0), "phase", 2.0)]),
+           ("add an envelope point", lambda: set_points(mod(1), 5.0)),
+           ("edit envelope points", edit_values),
+           ("edit generator coefficients", lambda: setattr(mod(2), "coefficients", (1.0, -0.5, 0.125))),
+           ("cycles", lambda: add(0, "CYCLES", "scale", mode_before="REPEAT_OFFSET", mode_after="MIRROR")),
+           ("limits", lambda: add(1, "LIMITS", use_max_y=True, max_y=1.5)),
+           ("stepped", lambda: add(2, "STEPPED", frame_step=3.0)),
+           ("function", lambda: add(0, "FNGENERATOR", "scale", function_type="SIN", amplitude=0.5,
+                                    use_additive=True)),
+           ("edit function", lambda: setattr(mod(0, 1, "scale"), "amplitude", 2.0)),
+           ("remove noise", lambda: fc(0).modifiers.remove(mod(0))),
+           ("remove an envelope point", lambda: mod(1).control_points.remove(mod(1).control_points[1]))]
+    states = _modifier_steps(a, read, ops)
+    _walk(a, read, states)
+    _save_reload_walk("A", read, states)
+
+
+def test_driver_envelope_points_come_back():
+    """#15: a driver's F-curve modifiers were recorded but an Envelope's control points weren't: editing them
+    was no step, and walking history left them as they were."""
+    L.fresh_scene()
+    a = bpy.data.objects["A"]
+    L.track_all()
+    L.tick_like("baseline")
+
+    def read(ob):
+        ad = ob.animation_data
+        return tuple(mod_state(fc) for fc in (ad.drivers if ad is not None else ()))
+
+    def env():
+        return next(m for m in a.animation_data.drivers[0].modifiers if m.type == "ENVELOPE")
+
+    def driver():
+        fc = a.driver_add("location", 2)
+        fc.driver.type, fc.driver.expression = "SCRIPTED", "0.5"
+        set_points(fc.modifiers.new("ENVELOPE"), 0.0, 1.0, min=(-1.0, 0.0), max=(1.0, 3.0))
+
+    ops = [("driver with an envelope", driver),
+           ("add an envelope point", lambda: set_points(env(), 0.5)),
+           ("edit envelope points", lambda: set_points(env(), min=(-3.0, 0.25, 0.0), tag=a)),
+           ("move an envelope point", lambda: set_points(env(), frame=(0.0, 0.5, 2.0), tag=a)),
+           ("remove an envelope point", lambda: env().control_points.remove(env().control_points[0]))]
+    states = _modifier_steps(a, read, ops)
+    _walk(a, read, states)
+    _save_reload_walk("A", read, states)
+
+
 if __name__ == "__main__":
     H.run(test_keyframes_come_back)
     H.run(test_frame_change_is_not_a_step_and_gone_action_is_made_again)
     H.run(test_drivers_and_nla)
     H.run(test_data_shape_key_and_material_animation)
+    H.run(test_action_fcurve_modifiers_come_back)
+    H.run(test_driver_envelope_points_come_back)
     H.finish()

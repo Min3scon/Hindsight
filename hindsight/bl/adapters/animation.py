@@ -54,6 +54,46 @@ def _set_keys(fc, r) -> None:
     fc.update()
 
 
+def _points(m) -> list:
+    return [[p.frame, p.min, p.max] for p in m.control_points]
+
+
+def _mods_of(fc) -> list:
+    """#15: an F-curve's modifiers, a driver's or an action's (Rigify inverts its switches with a Generator,
+    1 - x), with an Envelope's control points."""
+    out = []
+    for m in fc.modifiers:
+        v = struct_values(m)
+        v["type"] = m.type
+        if m.type == "ENVELOPE":
+            v["points"] = _points(m)
+        out.append(v)
+    return out
+
+
+def _set_mods(fc, mods: list) -> None:
+    if [m["type"] for m in mods] != [m.type for m in fc.modifiers]:
+        while len(fc.modifiers):
+            fc.modifiers.remove(fc.modifiers[0])
+        for m in mods:
+            try:
+                fc.modifiers.new(m["type"])
+            except Exception as e:
+                log.error_once(("fmodifier", str(e)), f"could not restore an F-curve modifier: {e}", e)
+    for m, mw in zip(fc.modifiers, mods):
+        set_struct_values(m, {k: x for k, x in mw.items() if k not in ("type", "points")})
+        pts = mw.get("points")
+        if pts is not None and m.type == "ENVELOPE" and _points(m) != pts:
+            cp = m.control_points
+            while len(cp):
+                cp.remove(cp[0])
+            for f, _lo, _hi in pts:
+                cp.add(f)
+            # foreach_set: a control point's own min and max setters crash Blender (4.2, in the tests)
+            cp.foreach_set("min", [x[1] for x in pts])
+            cp.foreach_set("max", [x[2] for x in pts])
+
+
 def _driver_values(fc) -> dict:
     d = fc.driver
     out = {"path": fc.data_path, "index": int(fc.array_index), "mute": bool(fc.mute),
@@ -61,9 +101,7 @@ def _driver_values(fc) -> dict:
     out["vars"] = [{"name": v.name, "type": v.type,
                     "targets": [dict(struct_values(t, _TARGET_SKIP), id_type=t.id_type) for t in v.targets]}
                    for v in d.variables]
-    # #15: its F-curve modifiers (Rigify inverts its switches with a Generator, 1 - x)
-    # shortcut: an Envelope's control points (a list) are not kept; record them if an add-on needs them
-    out["mods"] = [dict(struct_values(m), type=m.type) for m in fc.modifiers]
+    out["mods"] = _mods_of(fc)
     return out
 
 
@@ -143,16 +181,7 @@ def _write_drivers(ob, ad, want: list) -> None:
                 set_struct_values(t, {k: x for k, x in tw.items() if k != "id_type"})
         _set_keys(fc, w.get("keys") or {})
         if mods is not None:
-            if [m["type"] for m in mods] != [m.type for m in fc.modifiers]:
-                while len(fc.modifiers):
-                    fc.modifiers.remove(fc.modifiers[0])
-                for m in mods:
-                    try:
-                        fc.modifiers.new(m["type"])
-                    except Exception as e:
-                        log.error_once(("fmodifier", str(e)), f"could not restore a driver's modifier: {e}", e)
-            for m, mw in zip(fc.modifiers, mods):
-                set_struct_values(m, {k: x for k, x in mw.items() if k != "type"})
+            _set_mods(fc, mods)
 
 
 def _write_nla(ad, want: list) -> None:
@@ -203,6 +232,7 @@ def action_record(action, ident) -> dict:
              "group": fc.group.name if fc.group is not None else "", "mute": bool(fc.mute),
              "extrapolation": fc.extrapolation, "lock": bool(fc.lock), "color_mode": fc.color_mode}   # D157
         r.update(_keys_of(fc))
+        r["mods"] = _mods_of(fc)
         rows.append(r)
     rec = {"name": action.name, "fcurves": rows}
     _ACT_CACHE.setdefault(action.session_uid, {})[ident] = rec
@@ -299,6 +329,8 @@ def write_action(key: str, rec) -> None:
             if fc.color_mode != r.get("color_mode", fc.color_mode):
                 fc.color_mode = r["color_mode"]
             _set_keys(fc, r)
+            if "mods" in r:             # (recorded before #15: its modifiers are left as they are)
+                _set_mods(fc, r["mods"])
         _ACT_CACHE.pop(a.session_uid, None)
     except Exception as e:
         log.error_once(("action", str(e)), f"could not restore the animation {rec.get('name')}: {e}", e)
