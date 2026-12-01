@@ -1,3 +1,29 @@
+# Hindsight for Unity: repository notes
+
+This folder is the Unity package `com.hindsight` for Unity 6 (6000.0) or newer. To install it, choose **Window > Package Manager > + > Install package from git URL** and enter `https://github.com/Min3scon/Hindsight.git?path=/unity`.
+
+## Layout
+
+- `package.json`: the package manifest.
+- `Editor/`: the baseline code, as imported, in two Editor-only assemblies: `Hindsight.Data` (journal and data layer) and `Hindsight.Editor` in `Editor/UI` (capture, timeline, replay, time-lapse export, settings).
+- `Prefs/`: the default preferences and colour assets.
+- `Tests/Editor/`: Unity Test Framework edit-mode tests (`Hindsight.Editor.Tests`). They pin what the baseline does: objects created, deleted and moved are recorded, Undo of each is recorded too, and the steps reach the journal and replay in the Scene View preview.
+- `.TestProject/`: a small Unity 6 test host project. It loads this package by local path (`file:../..`) and lists it under `testables`. Unity skips folders whose names start with a dot, so this project is never imported with the package.
+
+The baseline is the teacher's `Hindsight.unitypackage` (Editor-only C#, `.hnd` journal, Scene View timeline, MP4/GIF time-lapse export), used with permission. `tools/unity_import.py` extracts it again, keeping every `.meta` GUID: `python -I tools/unity_import.py path/to/Hindsight.unitypackage`. The only change on top of it so far: `HindsightSettings.PreferencesPath` finds the preferences asset by its GUID, so recording also starts when the package lives in `Packages/com.hindsight`. The "Git URL status" section below describes the baseline before that change.
+
+## Tests
+
+Run from the repository root, where `<Unity>` is the Unity 6 editor executable (on Windows, `Editor\Unity.exe` in the Unity Hub folder for 6000.0.56f1). The first run imports the project, which takes a minute or two. The test framework (1.5.1) is built into the editor, so nothing is downloaded.
+
+```
+<Unity> -batchmode -nographics -quit -projectPath unity/.TestProject -logFile compile.log
+<Unity> -batchmode -nographics -projectPath unity/.TestProject -runTests -testPlatform EditMode -testResults results.xml -logFile tests.log
+```
+
+The first command compiles the package; search `compile.log` for `error CS` and `warning CS`. The second runs the tests and exits with 0 when all pass and 2 when any fail; the results are NUnit XML in `results.xml`. The tests write a history journal to `unity/.TestProject/.hindsight/`, which git ignores, as it does Unity's `Library`, `Temp`, `Logs` and `UserSettings` folders.
+
+
 # Hindsight: lightweight scene history
 
 ## Install and share Hindsight
