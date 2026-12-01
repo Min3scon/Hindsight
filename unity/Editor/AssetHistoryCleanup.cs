@@ -39,6 +39,35 @@ namespace Hindsight.Data
             Run();
         }
 
+        /// <summary>An asset made again at a recently deleted path gets the deleted asset's GUID back. The deleted
+        /// asset's records are already gone; the new asset's records, from now on, are kept.</summary>
+        internal static void AssetsImported(string[] paths)
+        {
+            var guids = new List<string>();
+            foreach (string path in paths)
+            {
+                string guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+                if (Guid.TryParseExact(guid, "N", out var parsed) && parsed != Guid.Empty) guids.Add(parsed.ToString("N"));
+            }
+            if (guids.Count == 0) return;
+            try
+            {
+                var openPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var journal in HistoryJournal.ActiveJournals)
+                {
+                    openPaths.Add(journal.FilePath);
+                    journal.RestoreAssets(guids);
+                }
+                string root = Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight");
+                if (!Directory.Exists(root)) return;
+                long now = DateTime.UtcNow.Ticks;
+                foreach (string file in Directory.GetFiles(root, "*.hnd", SearchOption.AllDirectories))
+                    if (!openPaths.Contains(Path.GetFullPath(file)) && File.Exists(file + ".deleted-assets"))
+                        new AssetDeletionPolicy(file).Restore(guids, now);
+            }
+            catch (Exception exception) { Report(exception); }
+        }
+
         /// <summary>Complete the persisted deletion check before capture seeds new records.</summary>
         public static void ValidatePendingDeletions()
         {
@@ -151,6 +180,7 @@ namespace Hindsight.Data
             string[] movedAssets, string[] movedFromAssetPaths)
         {
             AssetHistoryCleanup.AssetsDeleted(deletedAssets);
+            AssetHistoryCleanup.AssetsImported(importedAssets);
         }
     }
 }

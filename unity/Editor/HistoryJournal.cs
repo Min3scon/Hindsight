@@ -8,6 +8,8 @@ namespace Hindsight.Data
     public sealed class HistoryJournal : IDisposable
     {
         public const long StartOffset = 8;
+        /// <summary>Record kinds that move a scene's cursor instead of adding a step.</summary>
+        public const string UndoKind = "undo", RedoKind = "redo";
         private FileStream stream;
         private readonly FileStream writerLock;
         private readonly string fullPath;
@@ -22,6 +24,8 @@ namespace Hindsight.Data
         public long Revision { get; private set; }
         private readonly Dictionary<Guid, long> offsets = new Dictionary<Guid, long>();
         private readonly Dictionary<string, List<long>> sceneSequences = new Dictionary<string, List<long>>(StringComparer.Ordinal);
+        // Scenes whose cursor is behind their last step (Unity's undo moved it back); absent means at the end.
+        private readonly Dictionary<string, int> sceneCursors = new Dictionary<string, int>(StringComparer.Ordinal);
         // Sequence numbers are dense and stable, so this compact index supports constant-time
         // replay reads without retaining every decoded payload in the editor heap.
         private readonly List<long> sequenceOffsets = new List<long>();
@@ -67,6 +71,7 @@ namespace Hindsight.Data
                 IncompleteTailBytes = 0;
                 offsets.Clear();
                 sceneSequences.Clear();
+                sceneCursors.Clear();
                 sequenceOffsets.Clear();
                 var seenIds = readOnly ? new HashSet<Guid>() : null;
                 using (var reader = new BinaryReader(stream, HistoryCodec.Utf8, true))
@@ -87,7 +92,7 @@ namespace Hindsight.Data
                         if (!readOnly) offsets.Add(entry.Record.Id, offset);
                         sequenceOffsets.Add(offset);
                         HistoryRecord indexedRecord = readOnly ? deletionPolicy.Apply(entry.Record) : entry.Record;
-                        AddSceneSequence(indexedRecord.SceneId, indexedRecord.Kind, entry.Sequence);
+                        IndexRecord(indexedRecord.SceneId, indexedRecord.Kind, entry.Sequence);
                         Count++;
                     }
                     indexedLength = IncompleteTailBytes > 0
@@ -140,7 +145,7 @@ namespace Hindsight.Data
                 IncompleteTailBytes = 0;
                 offsets.Add(record.Id, start);
                 sequenceOffsets.Add(start);
-                AddSceneSequence(record.SceneId, record.Kind, Count + 1);
+                IndexRecord(record.SceneId, record.Kind, Count + 1);
                 Count++;
             }
             catch
@@ -232,7 +237,44 @@ namespace Hindsight.Data
                 sequences = new List<long>();
                 sceneSequences.Add(sceneId, sequences);
             }
+            // A step made after undo drops the steps after the cursor (Blender's History.push).
+            if (sceneCursors.TryGetValue(sceneId, out int cursor)) sequences.RemoveRange(cursor, sequences.Count - cursor);
+            sceneCursors.Remove(sceneId);
             sequences.Add(sequence);
+        }
+
+        /// <summary>Unity's undo and redo of a step move the scene's cursor instead of adding a step.</summary>
+        private void IndexRecord(string sceneId, string kind, long sequence)
+        {
+            bool undo = kind == UndoKind;
+            if (!undo && kind != RedoKind) { AddSceneSequence(sceneId, kind, sequence); return; }
+            int count = sceneSequences.TryGetValue(sceneId, out List<long> sequences) ? sequences.Count : 0;
+            int cursor = sceneCursors.TryGetValue(sceneId, out int known) ? known : count;
+            cursor = undo ? Math.Max(0, cursor - 1) : Math.Min(count, cursor + 1);
+            if (cursor == count) sceneCursors.Remove(sceneId);
+            else sceneCursors[sceneId] = cursor;
+        }
+
+        /// <summary>How many of the scene's steps are applied: its step count unless Unity's undo went back.</summary>
+        public int GetSceneCursor(string sceneId)
+        {
+            EnsureUsable();
+            if (readOnly) RefreshReadIndex();
+            if (string.IsNullOrEmpty(sceneId)) return 0;
+            if (sceneCursors.TryGetValue(sceneId, out int cursor)) return cursor;
+            return sceneSequences.TryGetValue(sceneId, out List<long> sequences) ? sequences.Count : 0;
+        }
+
+        /// <summary>Deleted assets that exist again under the same GUID keep the history recorded from now on.</summary>
+        public void RestoreAssets(IEnumerable<string> guids)
+        {
+            EnsureUsable();
+            if (readOnly) throw new InvalidOperationException("This Hindsight journal is open for reading only.");
+            if (guids == null) throw new ArgumentNullException(nameof(guids));
+            if (!deletionPolicy.Restore(guids, DateTime.UtcNow.Ticks)) return;
+            // Readers built their own copy of the policy; they open the journal again.
+            try { Rewritten?.Invoke(fullPath); }
+            catch { /* Cache invalidation must not undo a completed policy change. */ }
         }
 
         private long indexedLength;
@@ -254,7 +296,7 @@ namespace Hindsight.Data
                         throw new InvalidDataException("Nonsequential journal record while refreshing the reader index.");
                     sequenceOffsets.Add(offset);
                     HistoryRecord indexedRecord = deletionPolicy.Apply(entry.Record);
-                    AddSceneSequence(indexedRecord.SceneId, indexedRecord.Kind, entry.Sequence);
+                    IndexRecord(indexedRecord.SceneId, indexedRecord.Kind, entry.Sequence);
                 }
                 if (IncompleteTailBytes == 0) indexedLength = stream.Position;
             }

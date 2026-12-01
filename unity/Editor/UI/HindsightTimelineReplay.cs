@@ -91,8 +91,9 @@ namespace Hindsight.Editor
             preview.sourceScene = scene;
             preview.sourceSceneId = sceneId;
             preview.records = history;
-            preview.currentStep = history.Count;
-            preview.targetStep = history.Count;
+            // The clone is the live scene, which is at the cursor (behind the last step after Unity's undo).
+            preview.currentStep = history.Cursor;
+            preview.targetStep = preview.currentStep;
             preview.sceneViewCameraStates = CaptureSceneViewCameraStates();
             activePreview = preview;
             StageUtility.GoToStage(preview, true);

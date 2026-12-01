@@ -56,7 +56,7 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator CreateIsRecordedAndUndoingItRecordsADelete()
+        public IEnumerator CreateIsRecordedAndUndoingItMovesTheCursorBack()
         {
             Undo.IncrementCurrentGroup();
             var go = new GameObject("HS_Create");
@@ -65,11 +65,12 @@ namespace Hindsight.Editor.Tests
 
             Undo.PerformUndo();
             Assert.IsTrue(go == null, "Undo should remove the created object");
-            yield return WaitForRecords("object-deleted", "HS_Create", 1);
+            yield return WaitForUndo();
+            Assert.AreEqual(0, Count("object-deleted", "HS_Create"), "#178: undo is a cursor move, not a step");
         }
 
         [UnityTest]
-        public IEnumerator DeleteIsRecordedAndUndoingItRecordsACreate()
+        public IEnumerator DeleteIsRecordedAndUndoingItMovesTheCursorBack()
         {
             var go = new GameObject("HS_Delete");
             yield return WaitForRecords("object-created", "HS_Delete", 1);
@@ -79,11 +80,13 @@ namespace Hindsight.Editor.Tests
             yield return WaitForRecords("object-deleted", "HS_Delete", 1);
 
             Undo.PerformUndo();
-            yield return WaitForRecords("object-created", "HS_Delete", 2);
+            Assert.IsNotNull(GameObject.Find("HS_Delete"), "Undo should bring the object back");
+            yield return WaitForUndo();
+            Assert.AreEqual(1, Count("object-created", "HS_Delete"), "#178: undo is a cursor move, not a step");
         }
 
         [UnityTest]
-        public IEnumerator MoveIsRecordedAndUndoingItRecordsTheMoveBack()
+        public IEnumerator MoveIsRecordedAndUndoingItMovesTheCursorBack()
         {
             var go = new GameObject("HS_Move");
             yield return WaitForRecords("object-created", "HS_Move", 1);
@@ -95,10 +98,8 @@ namespace Hindsight.Editor.Tests
 
             Undo.PerformUndo();
             Assert.AreEqual(Vector3.zero, go.transform.localPosition, "Undo should move the object back");
-            yield return WaitForRecords("transform-changed", "HS_Move", 2);
-            Payload undone = Last("transform-changed", "HS_Move");
-            Assert.AreEqual(new Vector3(1, 2, 3), undone.before.localPosition);
-            Assert.AreEqual(Vector3.zero, undone.after.localPosition);
+            yield return WaitForUndo();
+            Assert.AreEqual(1, Count("transform-changed", "HS_Move"), "#178: undo is a cursor move, not a step");
         }
 
         [UnityTest]
@@ -186,6 +187,14 @@ namespace Hindsight.Editor.Tests
             => captured.FindLast(r => r.Kind == kind && Names(Read(r), name));
 
         private Payload Last(string kind, string name) => Read(LastRecord(kind, name));
+
+        private IEnumerator WaitForUndo()
+        {
+            yield return WaitUntil(() => captured.Exists(r => r.Kind == HistoryJournal.UndoKind), "an undo record (Unity's undo moves the cursor)");
+            // Longer than the settle time, so a step recorded for the undo would have come by then.
+            double end = EditorApplication.timeSinceStartup + 1.0;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+        }
 
         private IEnumerator WaitForRecords(string kind, string name, int count)
             => WaitUntil(() => Count(kind, name) >= count, count + " " + kind + " record(s) for " + name);

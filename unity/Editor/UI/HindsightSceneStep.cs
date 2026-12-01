@@ -11,6 +11,8 @@ namespace Hindsight.Editor
     public sealed class SceneStep
     {
         public string SceneId;
+        /// <summary>The Unity Undo group's name ("Move", "Add Component"), the step's name on the timeline.</summary>
+        public string Name;
         public long UtcTicks;
         public readonly List<ObjectChange> Objects = new List<ObjectChange>();
 
@@ -111,7 +113,7 @@ namespace Hindsight.Editor
         public static HistoryRecord ToRecord(SceneStep step)
         {
             if (step == null || step.Objects.Count == 0) throw new ArgumentException("A step needs at least one object.", nameof(step));
-            var payload = new StepPayload { schemaVersion = SchemaVersion, objects = new ObjectEntry[step.Objects.Count] };
+            var payload = new StepPayload { schemaVersion = SchemaVersion, name = step.Name ?? string.Empty, objects = new ObjectEntry[step.Objects.Count] };
             var guids = new SortedSet<string>(StringComparer.Ordinal);
             bool manifestKnown = true;
             for (int i = 0; i < step.Objects.Count; i++)
@@ -149,6 +151,7 @@ namespace Hindsight.Editor
         private sealed class StepPayload
         {
             public int schemaVersion;
+            public string name;
             public string objectId;
             public SceneObjectState before;
             public SceneObjectState after;
