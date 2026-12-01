@@ -102,7 +102,7 @@ jobs:
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
             --known-fail test_bl_t1_migrate.py --log ci-out/suite.log "$FILTER"
       - name: Whole suite again under flush-to-zero (5.3's Linux binary starts Python that way; tests/runner.py)
-        if: matrix.version == '5.3'
+        if: ${{ !cancelled() && matrix.version == '5.3' }}     # also after a red first run: its own results
         env:
           FILTER: ${{ github.event.inputs.filter }}
           HINDSIGHT_FTZ: "1"
