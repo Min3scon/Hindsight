@@ -208,7 +208,7 @@ def test_steps_after_turning_on_again_come_back_after_a_crash():
 
 def test_turning_off_never_waits_for_the_packer():
     """#11 review 8: quitting Blender turns Hindsight off, which puts the parts back on the Text; that never waits
-    for the packer (a save waits up to 30 s): steps it hasn't packed go in their quick form. The parts still hold
+    for the packer (a save waits up to 30 s): steps it hasn't packed go raw (normal effort, #175). The parts still hold
     every step."""
     H.fresh()
     ob = H.make_mesh(1200, name="OFF")

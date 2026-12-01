@@ -22,6 +22,7 @@ from .format4_reader import (REG_MAGIC, NewerFormatError, _U32, _entry, _put_his
                              _settings_from_doc)
 from .history import History
 from .registry import Registry
+from .delta import NORMAL     # a save writes raw steps at normal effort (#175)
 from .types import Slice
 
 WRITER = "Hindsight"            # replaced with "Hindsight <version>" by the add-on at register time
@@ -82,7 +83,7 @@ def _encode_raw(raw, codec: str) -> dict:
     from concurrent.futures import ThreadPoolExecutor
 
     def enc(e):
-        b = e.to_bytes(codec, 0)
+        b = e.to_bytes(codec, NORMAL)
         return b, crc32(b) & 0xFFFFFFFF
     with ThreadPoolExecutor(max_workers=min(_ENCODE_THREADS, len(raw))) as pool:
         done = list(pool.map(enc, raw))
@@ -246,7 +247,7 @@ def registry_to_format5(reg, codec: str = "auto"):
             return memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]], p.crcs[k]
         hit = done.get(id(e))
         if hit is None:
-            b = e.to_bytes(codec, 0)    # raw steps: the quick form (main thread)
+            b = e.to_bytes(codec, NORMAL)    # raw steps: normal effort (#175; main thread)
             hit = done[id(e)] = (b, crc32(b) & 0xFFFFFFFF)
         return hit
 

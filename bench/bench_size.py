@@ -9,7 +9,7 @@ the .blend. The parts are taken apart and every byte is counted once:
 
   index        the index part and its copy (#43)
   tables       each step part's step table and CRCs
-  metas        each step part's metas (JSON, stored as they are)
+  metas        each step part's metas (JSON, through zstd level 3 since #175)
   heads        each step's prefix (magic, CRC, header length) and binary header (label, mode, target, extra)
   deltas       the step bodies' delta records       } compressed: the body's compressed bytes shared out by
   snaps        before, after and extra snapshots    } the size each section compresses to on its own (zstd 19);
@@ -371,7 +371,7 @@ def main(argv):
         r = measure(reg)
         results[name] = r
         print(row(name, r), flush=True)
-    print("compressed bytes per part (index and its copy; tables, metas and heads are stored as they are).")
+    print("compressed bytes per part (index and its copy; tables and heads are stored as they are).")
     print("raw: " + "; ".join(f"{n} " + ", ".join(f"{k} {r[k][1]:,}" for k in ("deltas", "snaps", "records")
                                                       if r[k][1]) for n, r in results.items()))
     if out:

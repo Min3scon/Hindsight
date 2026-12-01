@@ -443,11 +443,14 @@ fn history_parts<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<'py
     })
 }
 
-/// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, quick (on a thread of encode_raw's).
+/// The effort a save writes raw steps at: normal (#175: smaller than quick, and no slower to write).
+const RAW_EFFORT: u8 = 1;
+
+/// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, at normal effort (on a thread of encode_raw's).
 #[pyfunction]
 fn encode_one<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, codec: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
-        let b = e.call_method1(intern!(py, "to_bytes"), (codec, 0))?;
+        let b = e.call_method1(intern!(py, "to_bytes"), (codec, RAW_EFFORT))?;
         let c = crc(py, &b)?;
         Ok(PyTuple::new_bound(py, [b, c]))
     })
@@ -573,7 +576,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 if let Some((b, c)) = done.get(&id(e)) {
                     return Ok((b.clone(), c.clone()));
                 }
-                let b = e.call_method1(intern!(py, "to_bytes"), (&codec, 0))?;   // raw steps: the quick form
+                let b = e.call_method1(intern!(py, "to_bytes"), (&codec, RAW_EFFORT))?;
                 let c = crc(py, &b)?;
                 done.insert(id(e), (b.clone(), c.clone()));
                 Ok((b, c))

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 import zlib
 
@@ -177,35 +178,46 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
     if step.kind not in _KINDS:
         raise ValueError(f"unknown step kind {step.kind!r}")
     extra, parts, before, after, snap_parts = _parts(step, effort)
-    body_parts = list(parts)
-    flags = 0
-    tail = b""
-    if before is not None:
-        flags |= 1
-        body_parts += before
-        tail += _U32.pack(_nbytes(before))
-    if after is not None:
-        flags |= 2
-        body_parts += after
-        tail += _U32.pack(_nbytes(after))
-    if snap_parts is not None:
-        flags |= 4
-        tail += struct.pack("<H", len(snap_parts))
-        for uid, sparts in snap_parts:
-            body_parts += sparts
-            tail += _str8(uid) + _U32.pack(_nbytes(sparts))
-    if step.records:
-        flags |= RECORDS_FLAG
-        rec_b = records_to_bytes(step.records)
-        body_parts.append(rec_b)
-        tail += _U32.pack(len(rec_b))
-    if effort == QUICK and step.deltas:
-        flags |= QUICK_FLAG
-    raw = b"".join(body_parts)
-    del body_parts, before, after, snap_parts
+
+    def layout(before, after, snap_parts):
+        body_parts = list(parts)
+        flags = 0
+        tail = b""
+        if before is not None:
+            flags |= 1
+            body_parts += before
+            tail += _U32.pack(_nbytes(before))
+        if after is not None:
+            flags |= 2
+            body_parts += after
+            tail += _U32.pack(_nbytes(after))
+        if snap_parts is not None:
+            flags |= 4
+            tail += struct.pack("<H", len(snap_parts))
+            for uid, sparts in snap_parts:
+                body_parts += sparts
+                tail += _str8(uid) + _U32.pack(_nbytes(sparts))
+        if step.records:
+            flags |= RECORDS_FLAG
+            rec_b = records_to_bytes(step.records)
+            body_parts.append(rec_b)
+            tail += _U32.pack(len(rec_b))
+        if effort == QUICK and step.deltas:
+            flags |= QUICK_FLAG
+        return b"".join(body_parts), tail, flags
+
+    raw, tail, flags = layout(before, after, snap_parts)
+    ver = 4 if step.records else 3
+    if effort != QUICK and codec != "none" and flags & 7:
+        five = _enc5(before, after, snap_parts)
+        if five is not None:        # #175: encoding 5, its snapshot sections coded
+            raw5, tail5, _flags = layout(*five)
+            if len(raw) > BOTH_WAYS or _smaller(raw5, raw, codec, strong):
+                ver, raw, tail = 5, raw5, tail5
+    del before, after, snap_parts
     extra_b = _dumps(extra) if extra else b""
     head = b"".join((
-        _FIXED.pack(4 if step.records else 3, _KINDS[step.kind], flags, 0, int(step.seq),
+        _FIXED.pack(ver, _KINDS[step.kind], flags, 0, int(step.seq),
                     float(step.time or 0.0), len(raw)),
         _str16(step.label or ""), _str8(step.mode or ""), _str8(step.target or ""),
         _U32.pack(len(extra_b)), extra_b, struct.pack("<H", len(parts)), tail))
@@ -233,7 +245,8 @@ def _parse_v3(b):
         if len(h) != hl:
             raise CorruptStep("step blob: header cut short")
         ver, kind, flags, _r, seq, t, raw_len = _FIXED.unpack_from(h, 0)
-        if ver not in (3, 4) or kind not in _KIND_NAMES or flags & ~31 or (ver == 4) != bool(flags & RECORDS_FLAG):
+        if (ver not in (3, 4, 5) or kind not in _KIND_NAMES or flags & ~31
+                or (ver != 5 and (ver == 4) != bool(flags & RECORDS_FLAG)) or (ver == 5 and not flags & 7)):
             raise CorruptStep("step blob: bad header")
         off = _FIXED.size
 
@@ -299,8 +312,133 @@ def read_header(b) -> dict:
     raise CorruptStep("step blob: not a Hindsight step (wrong header)")
 
 
+_DTYPE5 = re.compile(r"[<>|=](b1|[iu][1248]|f[248])")
+TRY_ITEMS = 16384       # the first items of an array the writer compresses both ways to choose its tag
+
+
+def _code5(tag: int, x: bytes, w: int, ref: bytes) -> bytes:
+    v = np.frombuffer(x, f"<u{w}").copy()
+    if tag == 1:
+        v = np.diff(v, prepend=v.dtype.type(0))       # wrapping: unsigned
+    else:
+        r = np.frombuffer(ref[:len(ref) // w * w], f"<u{w}")
+        m = min(len(r), len(v))
+        v[:m] ^= r[:m]
+    return v.view(np.uint8).reshape(-1, w).T.tobytes()
+
+
+def _snap5(s: bytes, refs):
+    """A plain snapshot as an encoding 5 section and whether any array is coded; None when it isn't a snapshot.
+    An array is coded when its first TRY_ITEMS items compress smaller so (zstd level 3, the engine's libzstd)."""
+    try:
+        head, arrays = _snap_arrays(s, False)
+        json.loads(s[8:head])["counts"].items()
+    except (ValueError, KeyError, TypeError, AttributeError, struct.error):
+        return None
+    from hindsight.core.native import ENGINE
+    out, end, coded = [s[:head]], head, False
+    for key, dstr, o, n in arrays:
+        x, t, w = s[o:o + n], _tag5(dstr), np.dtype(dstr).itemsize
+        r = refs.get(key)
+        ref = r[1] if t == 2 and r and r[0] == dstr else b""
+        tag = 0
+        if t and n:
+            m = min(n, TRY_ITEMS * w)
+            if len(ENGINE.codec_compress(_code5(t, x[:m], w, ref), "zstd")) < len(ENGINE.codec_compress(x[:m], "zstd")):
+                tag = t
+        out += [bytes([tag]), _code5(tag, x, w, ref) if tag else x]
+        coded |= tag != 0
+        end = o + n
+    out.append(s[end:])
+    return b"".join(out), coded
+
+
+BOTH_WAYS = 1 << 18     # a step with a body up to this size is written in encodings 5 and 3 (or 4), the smaller kept
+
+
+def _smaller(a: bytes, b: bytes, codec: str, strong: bool) -> bool:
+    """`a` compresses smaller than `b` with the engine's codec (its libzstd, so the choice is the engine's)."""
+    from hindsight.core.native import ENGINE
+    return len(ENGINE.codec_compress(a, codec, strong)) < len(ENGINE.codec_compress(b, codec, strong))
+
+
+def _enc5(before, after, snap_parts):
+    """The snapshot sections of a step in encoding 5, or None (it stays encoding 3 or 4)."""
+    b = b"".join(before) if before is not None else None
+    secs = [b] + [b"".join(after) if after is not None else None] + [b"".join(p) for _u, p in snap_parts or []]
+    refs = _refs5(b) if b is not None else {}
+    got = [None if x is None else _snap5(x, refs if i == 1 else {}) for i, x in enumerate(secs)]
+    if any(x is not None and g is None for x, g in zip(secs, got)) or not any(g and g[1] for g in got):
+        return None
+    c = [[g[0]] if g else None for g in got]
+    return c[0], c[1], None if snap_parts is None else [(u, x) for (u, _p), x in zip(snap_parts, c[2:])]
+
+
+def _tag5(dstr: str) -> int:
+    """Encoding 5 (#175): the tag a snapshot array of this dtype may be coded with (native/core/src/step.rs)."""
+    if len(dstr) == 3 and dstr[0] in "<>|=" and dstr[2] in "48":
+        return {"i": 1, "u": 1, "f": 2}.get(dstr[1], 0)
+    return 0
+
+
+def _snap_arrays(b, tagged: bool):
+    """(header end, [(key, dtype string, offset, length in bytes)]) of a snapshot (or encoding 5 section)."""
+    mv = memoryview(b)
+    if bytes(mv[:4]) != SNAP_MAGIC:
+        raise ValueError("snapshot_from_bytes: not a Hindsight snapshot (wrong header)")
+    (hl,) = _U32.unpack_from(mv, 4)
+    head = json.loads(bytes(mv[8:8 + hl]).decode("utf-8"))
+    off, out = 8 + hl, []
+    for key, dstr, length in head["arrays"]:
+        if not _DTYPE5.fullmatch(dstr):         # the engine's dtype_size
+            raise ValueError("snapshot_from_bytes: bad header (dtype)")
+        n = int(length) * np.dtype(dstr).itemsize
+        off += tagged
+        if n < 0 or off + n > len(mv):
+            raise ValueError("snapshot_from_bytes: cut short")
+        out.append((key, dstr, off, n))
+        off += n
+    return 8 + hl, out
+
+
+def _refs5(plain):
+    refs = {}
+    if plain is not None:
+        for key, dstr, o, n in _snap_arrays(plain, False)[1]:
+            refs.setdefault(key, (dstr, bytes(plain[o:o + n])))
+    return refs
+
+
+def _unsnap5(c, refs) -> bytes:
+    """An encoding 5 snapshot section back to the plain snapshot: per array a tag byte, then its bytes as they are
+    (0), as byte planes of the wrapping difference from the item before (1), or as byte planes xor the before
+    snapshot's array of the same key and dtype (2)."""
+    head, arrays = _snap_arrays(c, True)
+    out, end = [bytes(c[:head])], head
+    for key, dstr, o, n in arrays:
+        tag, w = c[o - 1], np.dtype(dstr).itemsize
+        if tag not in (0, _tag5(dstr)):
+            raise ValueError(f"snapshot section: tag {tag} for a {dstr} array")
+        x = bytes(c[o:o + n])
+        if tag:
+            v = np.frombuffer(x, np.uint8).reshape(w, n // w).T.copy().view(f"<u{w}").ravel()
+            if tag == 1:
+                v = np.cumsum(v, dtype=f"<u{w}")
+            else:
+                r = refs.get(key)
+                r = np.frombuffer(r[1][:len(r[1]) // w * w], f"<u{w}") if r and r[0] == dstr else v[:0]
+                m = min(len(r), len(v))
+                v[:m] ^= r[:m]
+            x = v.tobytes()
+        out.append(x)
+        end = o + n
+    out.append(bytes(c[end:]))
+    return b"".join(out)
+
+
 def _from_v3(mv) -> Step:
     meta, info, payload = _parse_v3(mv)
+    five = mv[10] == 5      # encoding 5 (#175): the snapshot sections are coded (_unsnap5)
     try:
         body = memoryview(_codec.decompress(payload, info["raw"]))
     except _codec.CorruptBlob as e:
@@ -312,18 +450,25 @@ def _from_v3(mv) -> Step:
             d, off = unpack_at(body, off)
             deltas.append(d)
 
-        def _snap(n):
-            nonlocal off
+        plain_before = None
+
+        def _snap(n, refs=None):
+            nonlocal off, plain_before
             if n is None:
                 return None
             if off + n > len(body):
                 raise CorruptStep("step blob: snapshot cut short")
-            s = snapshot_from_bytes(body[off:off + n])
+            b = body[off:off + n]
+            if five:
+                b = _unsnap5(b, refs or {})
+            s = snapshot_from_bytes(b)
             off += n
+            if plain_before is None and info["before"] is not None:
+                plain_before = b
             return s
 
         before = _snap(info["before"])
-        after = _snap(info["after"])
+        after = _snap(info["after"], _refs5(plain_before))
         extra = dict(meta["extra"])
         if info["snaps"] is not None:
             extra[SNAPSHOTS_KEY] = {uid: _snap(n) for uid, n in info["snaps"]}

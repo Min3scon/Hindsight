@@ -158,7 +158,8 @@ void hs_records_free(struct HsRecords *r);
 int32_t hs_f5_index_build(const uint8_t *doc, size_t len, struct HsBuf *out);
 
 /**
- * Where the index part's JSON lies in `part`; HS_ERR_DAMAGED when it is damaged, cut short or not an index part.
+ * Where the index part's JSON lies in `part` (since #175 maybe a codec blob of it: a first byte under 6, for hs_codec_decompress);
+ * HS_ERR_DAMAGED when it is damaged, cut short or not an index part.
  */
 int32_t hs_f5_index_read(const uint8_t *part,
                          size_t len,
@@ -209,7 +210,8 @@ size_t hs_part_count(const struct HsPart *p);
 int32_t hs_part_step(const struct HsPart *p, size_t i, size_t *off, uint64_t *len, uint32_t *crc);
 
 /**
- * Where the metas JSON lies in the part; HS_ERR_DAMAGED when the metas are damaged.
+ * Where the metas JSON lies in the part (since #175 maybe a codec blob of it, as hs_f5_index_read's); HS_ERR_DAMAGED when
+ * the metas are damaged.
  */
 int32_t hs_part_metas(const struct HsPart *p, size_t *off, size_t *len);
 

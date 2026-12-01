@@ -7,6 +7,9 @@
 //!   step table = b"HSP5" | u64 first step's number | u32 number of steps n | u32 metas length
 //!                | n x (u64 step length, u32 step CRC-32)
 //!
+//! The JSON in either may be stored compressed (#175): a codec blob of it (`json_pack`), told from JSON by its
+//! first byte, a codec id (0 to 5), which no JSON text starts with. `json_unpack` gives the JSON back either way.
+//!
 //! Little-endian. The steps lie back to back from `begin` (24 + 12 n + metas length + 4, also kept in the index
 //! part) to the part's end. A step table whose CRC-32 or lengths don't match the part is damaged as a whole;
 //! damaged metas leave the steps readable. A step part that fails its CRC-32 is checked finer by `part_salvage`
@@ -234,6 +237,20 @@ pub fn part_build(first: u64, steps: &[&[u8]], crcs: &[u32], metas: &[u8]) -> Re
     Ok((out, lay.begin, whole))
 }
 
+/// The JSON of an index part or a step part's metas as stored: through zstd level 3 when that is smaller (#175).
+pub fn json_pack(json: &[u8]) -> Result<Vec<u8>, String> {
+    let z = crate::codec::compress(json, crate::codec::ZSTD, false).map_err(|_| "format 5: JSON too large to compress".to_string())?;
+    Ok(if z.len() < json.len() { z } else { json.to_vec() })
+}
+
+/// `json_pack` undone: the JSON, or None when the stored bytes start as a codec blob that doesn't decode.
+pub fn json_unpack(b: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    match b.first() {
+        Some(&id) if id <= crate::codec::ZLIB_MAX => crate::codec::decompress(b, None).ok().map(std::borrow::Cow::Owned),
+        _ => Some(std::borrow::Cow::Borrowed(b)),
+    }
+}
+
 /// A whole index part as one vector.
 pub fn index_build(doc: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = vec![0u8; index_len(doc.len())?];
@@ -248,6 +265,23 @@ mod tests {
     /// A step with the prefix part_salvage finds: "HSS3" | CRC-32 of the bytes after the prefix | the bytes.
     fn step(body: &[u8]) -> Vec<u8> {
         [&b"HSS3"[..], &crc(body).to_le_bytes(), body].concat()
+    }
+
+    #[test]
+    fn json_packs_smaller_and_unpacks_either_form() {
+        let doc = br#"{"format":5,"histories":[{"uid":"a","parts":[]},{"uid":"b","parts":[]},{"uid":"c","parts":[]}]}"#;
+        let z = json_pack(doc).unwrap();
+        assert!(z.len() < doc.len() && z[0] == crate::codec::ZSTD);
+        assert_eq!(json_unpack(&z).as_deref(), Some(&doc[..]));
+        for plain in [&b"[]"[..], b"{}", b"", b"[{\"seq\":1}]"] {
+            assert_eq!(json_pack(plain).unwrap(), plain); // no smaller: stored as it is
+            assert_eq!(json_unpack(plain).as_deref(), Some(plain));
+        }
+        let mut bad = z.clone();
+        bad.truncate(z.len() - 3);
+        assert_eq!(json_unpack(&bad), None);
+        assert_eq!(json_unpack(&[1, 2, 3]), None);
+        assert_eq!(json_unpack(&[0]).as_deref(), Some(&b""[..])); // codec id 0: stored as it is
     }
 
     #[test]

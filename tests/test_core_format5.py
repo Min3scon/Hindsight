@@ -213,7 +213,7 @@ def _group(parts):
 
 def test_registry_format5_round_trip_bit_exact():
     reg = _registry()
-    want = {h.uid: [e.blob_crc()[0] or e.to_bytes("auto", 0) for e in h.entries] for h in reg.histories.values()}
+    want = {h.uid: [e.blob_crc()[0] or e.to_bytes("auto", 1) for e in h.entries] for h in reg.histories.values()}
     index, parts = P.registry_to_format5(reg)
     doc = json.loads(N.index_read(index))
     assert doc["format"] == 5 and doc["save_id"] == "a1b2c3d4e5f6", doc        # it says it is format 5
@@ -241,7 +241,7 @@ def test_registry_format5_step_parts_split():
     """Steps fill a step part up to the limit; a step bigger than it gets a step part of its own."""
     reg = _registry()
     h = reg.histories["0123456789abcdef"]
-    sizes = [len(e.blob_crc()[0] or e.to_bytes("auto", 0)) for e in h.entries]
+    sizes = [len(e.blob_crc()[0] or e.to_bytes("auto", 1)) for e in h.entries]
     old = P.PART_LIMIT
     P.PART_LIMIT = max(sizes) - 1
     try:
@@ -256,7 +256,7 @@ def test_registry_format5_step_parts_split():
     assert [p["crc"] for p in listed] == [crc32(p) & 0xFFFFFFFF for p in ps]
     take, _ = _taker(_group(parts))
     back = P.registry_from_format5(index, None, take)
-    assert [e.blob for e in back.histories[h.uid].entries] == [e.blob_crc()[0] or e.to_bytes("auto", 0)
+    assert [e.blob for e in back.histories[h.uid].entries] == [e.blob_crc()[0] or e.to_bytes("auto", 1)
                                                                for e in h.entries]
 
 

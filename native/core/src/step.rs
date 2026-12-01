@@ -7,6 +7,8 @@
 //!   + utf-8), mode and target (u8 length + utf-8), extra (u32 length + JSON), deltas (u16 count),
 //!   then the sizes the flags announce (before, after, snaps, records).
 //!   body = codec blob of: packed deltas, before, after and extra snapshot blobs, data records JSON.
+//! Encoding 5 (#175): encoding 3 (4's data records by their flag) with its snapshot sections coded array by array
+//! (`snap5`); written for every step with snapshots that is not written quickly.
 //! Format 1 and 2 (read only): b"HSS1" | u32 JSON length | header JSON | codec blob of the body.
 //!
 //! JSON that holds Python objects (extras and data records) stays bytes here: the facade reads and
@@ -254,6 +256,11 @@ pub struct SnapDesc {
 
 /// snapshot_from_bytes up to the arrays' bytes: b"HSN1" | u32 json_len | JSON | raw arrays.
 pub fn parse_snapshot(b: &[u8]) -> Result<SnapDesc, String> {
+    parse_snap(b, false)
+}
+
+/// parse_snapshot; `tagged`: an encoding 5 snapshot section, each array's bytes after its tag byte.
+pub fn parse_snap(b: &[u8], tagged: bool) -> Result<SnapDesc, String> {
     let cut = || "snapshot_from_bytes: cut short".to_string();
     if b.get(..4) != Some(SNAP_MAGIC) {
         return Err("snapshot_from_bytes: not a Hindsight snapshot (wrong header)".into());
@@ -274,6 +281,7 @@ pub fn parse_snapshot(b: &[u8]) -> Result<SnapDesc, String> {
         let isz = dtype_size(dt).ok_or_else(|| bad("dtype"))?;
         let len = t[2].as_i64().ok_or_else(|| bad("length"))?;
         let n = len as i128 * isz as i128;
+        off += tagged as usize;
         if n < 0 || off as i128 + n > b.len() as i128 {
             return Err(cut());
         }
@@ -307,6 +315,7 @@ pub struct Dec {
 
 /// What the header of a format 3 or 4 step says (everything but the body).
 pub struct Head<'a> {
+    pub ver: u8,
     pub kind: u8,
     pub seq: u64,
     pub time: f64,
@@ -332,7 +341,7 @@ pub fn parse_head(b: &[u8]) -> Result<Head<'_>, StepErr> {
         return corrupt("step blob: checksum mismatch");
     }
     if let Some(&n) = b.get(10) {
-        if n > 4 {
+        if n > ENC5 {
             return Err(StepErr::Unknown(n)); // the prefix CRC covers byte 10: a later encoding, not damage
         }
     }
@@ -343,7 +352,10 @@ pub fn parse_head(b: &[u8]) -> Result<Head<'_>, StepErr> {
         return Err(bad("too short"));
     }
     let (ver, kind, flags) = (h[0], h[1], h[2]);
-    if !matches!(ver, 3 | 4) || kind as usize >= KINDS.len() || flags & !31 != 0 || (ver == 4) != (flags & FLAG_RECORDS != 0) {
+    // encoding 5 has its records flag free, and is written only for steps with snapshots
+    let enc5_bad = ver == ENC5 && flags & (FLAG_BEFORE | FLAG_AFTER | FLAG_SNAPS) == 0;
+    if !matches!(ver, 3..=ENC5) || kind as usize >= KINDS.len() || flags & !31 != 0
+        || (ver != ENC5 && (ver == 4) != (flags & FLAG_RECORDS != 0)) || enc5_bad {
         return corrupt("step blob: bad header");
     }
     let seq = u64::from_le_bytes(h[4..12].try_into().unwrap());
@@ -371,7 +383,7 @@ pub fn parse_head(b: &[u8]) -> Result<Head<'_>, StepErr> {
     let n_deltas = u16le(h, off).ok_or_else(|| bad("cut"))?;
     off += 2;
     let mut hd = Head {
-        kind, seq, time, raw, label, mode, target, extra, n_deltas,
+        ver, kind, seq, time, raw, label, mode, target, extra, n_deltas,
         before: None, after: None, snaps: None, records: None, quick: flags & FLAG_QUICK != 0,
         payload: &b[10 + hl..],
     };
@@ -429,6 +441,7 @@ pub fn decode_v3(b: &[u8]) -> Result<Dec, StepErr> {
         deltas.push(d);
         off = next;
     }
+    let dl = off;
     let before = h.before.map(|n| sections(&body, &mut off, n, "snapshot")).transpose()?;
     let after = h.after.map(|n| sections(&body, &mut off, n, "snapshot")).transpose()?;
     let snaps = match &h.snaps {
@@ -445,6 +458,11 @@ pub fn decode_v3(b: &[u8]) -> Result<Dec, StepErr> {
     if off != body.len() {
         return corrupt("step blob: unexpected data after the last record");
     }
+    let (body, before, after, snaps, records) = if h.ver == ENC5 {
+        unsnap_body(&body, dl, before, after, snaps, records)?
+    } else {
+        (body, before, after, snaps, records)
+    };
     // the snapshots are parsed (and so checked) here, as the step is read, not when first used
     for r in before.iter().chain(after.iter()).chain(snaps.iter().flatten().map(|(_, r)| r)) {
         parse_snapshot(&body[r.clone()]).map_err(|e| StepErr::Corrupt(format!("step blob: damaged ({e})")))?;
@@ -563,7 +581,7 @@ pub fn decode_v1(b: &[u8]) -> Result<Dec, StepErr> {
 }
 
 /// The encodings this build decodes (dev/FORMAT5_ENCODINGS.md).
-pub const ENCODINGS: [u8; 3] = [1, 3, 4];
+pub const ENCODINGS: [u8; 4] = [1, 3, 4, 5];
 
 /// The encoding a step's bytes say they use: 1 for `HSS1`, byte 10 of the step prefix for `HSS3` (5 to 255: a later
 /// build's). The prefix CRC is not checked: where this is asked (at open) the step part's CRC-32 vouches for the
@@ -582,6 +600,239 @@ pub fn decode(b: &[u8]) -> Result<Dec, StepErr> {
         Some(m) if m == MAGIC_V1 => decode_v1(b),
         _ => corrupt("step blob: not a Hindsight step (wrong header)"),
     }
+}
+
+// ---------------------------------------------------------------------------------- encoding 5 (#175)
+/// Encoding 5: encoding 3 (or 4's data records, by their flag) with every snapshot section coded array by array.
+/// A section is the snapshot's `HSN1 | u32 JSON length | JSON` as it is, then for each array one tag byte and the
+/// array's bytes coded by the tag (the same length), then any bytes after the last array as they are. Tags: 0 as
+/// they are; 1 (integers of 4 or 8 bytes) the wrapping difference from the item before, as byte planes; 2 (floats
+/// of 4 or 8 bytes) xor the step's before snapshot's array of the same key and dtype over the items both have (the
+/// after snapshot only; none otherwise), as byte planes. The writer keeps 0 where the coding wouldn't compress
+/// smaller (`TRY_ITEMS`), so no array costs more than its tag byte.
+pub const ENC5: u8 = 5;
+/// The first items of an array the writer compresses both ways (zstd level 3) to choose its tag.
+pub const TRY_ITEMS: usize = 16384;
+
+/// The tag an array of dtype `dt` may be coded with (0: none).
+fn tag_for(dt: &str) -> u8 {
+    match (dt.as_bytes().get(1), dtype_size(dt)) {
+        (Some(b'i' | b'u'), Some(4 | 8)) => 1,
+        (Some(b'f'), Some(4 | 8)) => 2,
+        _ => 0,
+    }
+}
+
+/// `x` (items of `w` bytes) coded by `tag` (1 or 2) into `out` (as long), `r` the reference of tag 2.
+fn code(tag: u8, x: &[u8], w: usize, r: &[u8], out: &mut [u8]) {
+    let n = x.len() / w;
+    let mut prev = 0u64;
+    for i in 0..n {
+        let mut v = [0u8; 8];
+        v[..w].copy_from_slice(&x[i * w..i * w + w]);
+        if tag == 1 {
+            let cur = u64::from_le_bytes(v);
+            v = cur.wrapping_sub(prev).to_le_bytes(); // the low w bytes wrap as a w-byte integer would
+            prev = cur;
+        } else if let Some(ri) = r.get(i * w..i * w + w) {
+            v.iter_mut().zip(ri).for_each(|(a, b)| *a ^= b);
+        }
+        for k in 0..w {
+            out[k * n + i] = v[k];
+        }
+    }
+}
+
+/// `code` undone.
+fn uncode(tag: u8, x: &[u8], w: usize, r: &[u8], out: &mut [u8]) {
+    let n = x.len() / w;
+    let mut prev = 0u64;
+    for i in 0..n {
+        let mut v = [0u8; 8];
+        for k in 0..w {
+            v[k] = x[k * n + i];
+        }
+        if tag == 1 {
+            v = prev.wrapping_add(u64::from_le_bytes(v)).to_le_bytes();
+            v[w..].fill(0);
+            prev = u64::from_le_bytes(v);
+        } else if let Some(ri) = r.get(i * w..i * w + w) {
+            v.iter_mut().zip(ri).for_each(|(a, b)| *a ^= b);
+        }
+        out[i * w..i * w + w].copy_from_slice(&v[..w]);
+    }
+}
+
+/// The arrays of a step's before snapshot (plain) by key, the first of a key: what tag 2 xors the after's with.
+pub type Refs<'a> = std::collections::HashMap<String, (String, &'a [u8])>;
+
+pub fn refs_of(before: Option<&[u8]>) -> Refs<'_> {
+    let mut m = Refs::new();
+    if let Some(b) = before {
+        if let Ok(d) = parse_snapshot(b) {
+            for (k, dt, r) in d.arrays {
+                m.entry(k).or_insert((dt, &b[r]));
+            }
+        }
+    }
+    m
+}
+
+fn ref_for<'a>(refs: &Refs<'a>, key: &str, dt: &str) -> &'a [u8] {
+    refs.get(key).filter(|r| r.0 == dt).map_or(&[], |r| r.1)
+}
+
+/// A plain snapshot as an encoding 5 section and whether any array is coded, or None when it isn't a snapshot (the
+/// step then stays encoding 3).
+pub fn snap5(s: &[u8], refs: &Refs) -> Result<Option<(Vec<u8>, bool)>, StepErr> {
+    let Ok(d) = parse_snapshot(s) else { return Ok(None) };
+    let head = 8 + u32le(s, 4).unwrap();
+    let mut out = try_vec(s.len() + d.arrays.len())?;
+    out.extend_from_slice(&s[..head]);
+    let mut end = head;
+    let (mut buf, mut coded) = (Vec::new(), false);
+    for (key, dt, r) in &d.arrays {
+        let (x, w, t) = (&s[r.clone()], dtype_size(dt).unwrap(), tag_for(dt));
+        let rf = if t == 2 { ref_for(refs, key, dt) } else { &[][..] };
+        let mut tag = 0;
+        if t != 0 && !x.is_empty() {
+            let m = x.len().min(TRY_ITEMS * w);
+            buf.clear();
+            buf.resize(m, 0);
+            code(t, &x[..m], w, rf, &mut buf);
+            if codec::compress(&buf, codec::ZSTD, false)?.len() < codec::compress(&x[..m], codec::ZSTD, false)?.len() {
+                tag = t;
+            }
+        }
+        out.push(tag);
+        coded |= tag != 0;
+        let at = out.len();
+        if tag == 0 {
+            out.extend_from_slice(x);
+        } else {
+            out.resize(at + x.len(), 0);
+            code(tag, x, w, rf, &mut out[at..]);
+        }
+        end = r.end;
+    }
+    out.extend_from_slice(&s[end..]);
+    Ok(Some((out, coded)))
+}
+
+/// An encoding 5 section back to the plain snapshot, appended to `out`.
+pub fn unsnap5(c: &[u8], refs: &Refs, out: &mut Vec<u8>) -> Result<(), StepErr> {
+    let bad = |e: String| StepErr::Corrupt(format!("step blob: damaged ({e})"));
+    let d = parse_snap(c, true).map_err(bad)?;
+    let head = 8 + u32le(c, 4).unwrap();
+    out.try_reserve(c.len()).map_err(|_| StepErr::Mem)?;
+    out.extend_from_slice(&c[..head]);
+    let mut end = head;
+    for (key, dt, r) in &d.arrays {
+        let (x, w, tag) = (&c[r.clone()], dtype_size(dt).unwrap(), c[r.start - 1]);
+        if tag != 0 && tag != tag_for(dt) {
+            return Err(bad(format!("snapshot section: tag {tag} for a {dt} array")));
+        }
+        let at = out.len();
+        if tag == 0 {
+            out.extend_from_slice(x);
+        } else {
+            out.resize(at + x.len(), 0);
+            let rf = if tag == 2 { ref_for(refs, key, dt) } else { &[][..] };
+            uncode(tag, x, w, rf, &mut out[at..]);
+        }
+        end = r.end;
+    }
+    out.extend_from_slice(&c[end..]);
+    Ok(())
+}
+
+/// The layout and body of a step in encoding 5, or None when a section isn't a snapshot or no array is coded (then
+/// encoding 5 would only add its tags).
+fn to_enc5<'a>(l: &Layout<'a>, raw: &[u8]) -> Result<Option<(Layout<'a>, Vec<u8>)>, StepErr> {
+    let sizes: Vec<usize> = l.before.iter().chain(l.after.iter()).chain(l.snaps.iter().flatten().map(|s| &s.1)).copied().collect();
+    let total = sizes.iter().chain(l.records.iter()).try_fold(0usize, |t, n| t.checked_add(*n));
+    let Some(dl) = total.and_then(|t| raw.len().checked_sub(t)) else { return Ok(None) };
+    let mut out = try_vec(raw.len() + 64)?;
+    out.extend_from_slice(&raw[..dl]);
+    let (none, mut refs) = (Refs::new(), Refs::new());
+    let mut new = Vec::with_capacity(sizes.len());
+    let (mut off, mut coded) = (dl, false);
+    for (i, n) in sizes.iter().enumerate() {
+        let s = &raw[off..off + n];
+        let after = l.before.is_some() as usize; // the after snapshot's place in `sizes`
+        let Some((c, any)) = snap5(s, if l.after.is_some() && i == after { &refs } else { &none })? else { return Ok(None) };
+        coded |= any;
+        if l.before.is_some() && i == 0 {
+            refs = refs_of(Some(s));
+        }
+        out.extend_from_slice(&c);
+        new.push(c.len());
+        off += n;
+    }
+    if !coded {
+        return Ok(None);
+    }
+    out.extend_from_slice(&raw[off..]);
+    let mut it = new.into_iter();
+    let before = l.before.map(|_| it.next().unwrap());
+    let after = l.after.map(|_| it.next().unwrap());
+    let snaps = l.snaps.as_ref().map(|v| v.iter().map(|(u, _)| (*u, it.next().unwrap())).collect());
+    let l5 = Layout {
+        kind: l.kind, seq: l.seq, time: l.time, label: l.label, mode: l.mode, target: l.target, extra: l.extra,
+        n_deltas: l.n_deltas, before, after, snaps, records: l.records, quick: l.quick,
+    };
+    Ok(Some((l5, out)))
+}
+
+type Sects = (Vec<u8>, Option<Range>, Option<Range>, Option<Vec<(String, Range)>>, Option<Range>);
+
+/// An encoding 5 body (its deltas end at `dl`) with its snapshot sections decoded: the plain body and its sections.
+fn unsnap_body(body: &[u8], dl: usize, before: Option<Range>, after: Option<Range>, snaps: Option<Vec<(String, Range)>>,
+               records: Option<Range>) -> Result<Sects, StepErr> {
+    let mut p = try_vec(body.len())?;
+    p.extend_from_slice(&body[..dl]);
+    let none = Refs::new();
+    let b = match &before {
+        Some(r) => {
+            let at = p.len();
+            unsnap5(&body[r.clone()], &none, &mut p)?;
+            Some(at..p.len())
+        }
+        None => None,
+    };
+    let a = match &after {
+        Some(r) => {
+            let mut v = Vec::new();
+            unsnap5(&body[r.clone()], &refs_of(b.clone().map(|r| &p[r])), &mut v)?;
+            let at = p.len();
+            p.try_reserve(v.len()).map_err(|_| StepErr::Mem)?;
+            p.extend_from_slice(&v);
+            Some(at..p.len())
+        }
+        None => None,
+    };
+    let s = match snaps {
+        Some(v) => {
+            let mut o = Vec::with_capacity(v.len());
+            for (uid, r) in v {
+                let at = p.len();
+                unsnap5(&body[r], &none, &mut p)?;
+                o.push((uid, at..p.len()));
+            }
+            Some(o)
+        }
+        None => None,
+    };
+    let rec = match records {
+        Some(r) => {
+            let at = p.len();
+            p.try_reserve(r.len()).map_err(|_| StepErr::Mem)?;
+            p.extend_from_slice(&body[r]);
+            Some(at..p.len())
+        }
+        None => None,
+    };
+    Ok((p, b, a, s, rec))
 }
 
 // ---------------------------------------------------------------------------------- encoding
@@ -620,8 +871,30 @@ pub fn size32(n: usize) -> Result<[u8; 4], StepErr> {
     u32::try_from(n).map(u32::to_le_bytes).map_err(|_| val("step part larger than 4 GB".into()))
 }
 
-/// The whole blob for a body (`raw`, uncompressed): header, codec, checksum.
+/// A step with a body up to this size is written in encodings 5 and 3 (or 4), and the smaller kept: on small arrays
+/// the tags and coding can cost more than they save.
+pub const BOTH_WAYS: usize = 1 << 18;
+
+/// The whole blob for a body (`raw`, uncompressed): header, codec, checksum. A step with snapshots that is not
+/// written quickly, nor stored as it is, goes out in encoding 5 (its snapshot sections coded by `snap5`; the
+/// smaller of the two up to BOTH_WAYS), any other in 3 or 4.
 pub fn assemble(l: &Layout, raw: &[u8], codec_id: u8, strong: bool) -> Result<Vec<u8>, StepErr> {
+    let ver = if l.records.is_some() { 4 } else { 3 };
+    if !l.quick && codec_id != codec::NONE && (l.before.is_some() || l.after.is_some() || l.snaps.is_some()) {
+        if let Some((l5, raw5)) = to_enc5(l, raw)? {
+            let b5 = assemble_as(&l5, &raw5, codec_id, strong, ENC5)?;
+            if raw.len() > BOTH_WAYS {
+                return Ok(b5);
+            }
+            let b = assemble_as(l, raw, codec_id, strong, ver)?;
+            return Ok(if b5.len() < b.len() { b5 } else { b });
+        }
+    }
+    assemble_as(l, raw, codec_id, strong, ver)
+}
+
+/// assemble in encoding `ver` (3, 4, or 5 when `raw`'s snapshot sections are coded already).
+pub fn assemble_as(l: &Layout, raw: &[u8], codec_id: u8, strong: bool, ver: u8) -> Result<Vec<u8>, StepErr> {
     let kind = KINDS.iter().position(|k| *k == l.kind).ok_or_else(|| val(format!("unknown step kind {:?}", l.kind)))?;
     let mut flags = 0u8;
     let mut tail = Vec::new();
@@ -650,7 +923,7 @@ pub fn assemble(l: &Layout, raw: &[u8], codec_id: u8, strong: bool) -> Result<Ve
         flags |= FLAG_QUICK;
     }
     let mut head = Vec::new();
-    head.push(if l.records.is_some() { 4 } else { 3 });
+    head.push(ver);
     head.extend_from_slice(&[kind as u8, flags, 0]);
     head.extend_from_slice(&l.seq.to_le_bytes());
     // the reference writes float(time or 0.0): a zero time of either sign goes out as +0.0 (subnormals
@@ -792,4 +1065,168 @@ pub fn recompress_core(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
         return Ok(None);
     }
     Ok(Some(new))
+}
+
+#[cfg(test)]
+mod enc5_tests {
+    use super::*;
+
+    fn snap(arrays: &[(&str, &str, Vec<u8>)]) -> Vec<u8> {
+        let js: Vec<serde_json::Value> =
+            arrays.iter().map(|(k, d, b)| serde_json::json!([k, d, b.len() / dtype_size(d).unwrap()])).collect();
+        let head = serde_json::to_vec(&serde_json::json!({"counts": {"verts": 3}, "arrays": js})).unwrap();
+        let mut out = SNAP_MAGIC.to_vec();
+        out.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        out.extend_from_slice(&head);
+        arrays.iter().for_each(|a| out.extend_from_slice(&a.2));
+        out
+    }
+    fn f32s(v: impl Iterator<Item = f32>) -> Vec<u8> {
+        v.flat_map(|x| x.to_le_bytes()).collect()
+    }
+    fn i32s(v: impl Iterator<Item = i32>) -> Vec<u8> {
+        v.flat_map(|x| x.to_le_bytes()).collect()
+    }
+    fn noise(n: usize, seed: u64) -> Vec<u8> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) as u8
+            })
+            .collect()
+    }
+    fn grid(n: usize, lift: f32) -> Vec<u8> {
+        snap(&[
+            ("P", "<f4", f32s((0..n * 3).map(|i| (i / 3) as f32 * 0.01 + if i % 97 == 0 { lift } else { 0.0 }))),
+            ("E", "<i4", i32s((0..n * 2).map(|i| (i / 2 + i % 2) as i32))),
+            ("S", "|b1", vec![1u8; n]),
+            ("D", "<f8", (0..n).flat_map(|i| (i as f64 * 0.5).to_le_bytes()).collect()),
+            ("U", "<u8", (0..n as u64).flat_map(|i| (i * 3 + (1 << 40)).to_le_bytes()).collect()),
+        ])
+    }
+    /// A TOPO step of these sections (and data records); `quick` writes encoding 3 or 4.
+    fn step(b: Option<&[u8]>, a: Option<&[u8]>, s: Option<&[u8]>, rec: Option<&[u8]>, quick: bool) -> Vec<u8> {
+        let mut raw = Vec::new();
+        [b, a, s, rec].iter().flatten().for_each(|x| raw.extend_from_slice(x));
+        let l = Layout {
+            kind: "TOPO", seq: 7, time: 1.5, label: "Extrude", mode: "EDIT", target: "o", extra: b"", n_deltas: 0,
+            before: b.map(|x| x.len()), after: a.map(|x| x.len()), snaps: s.map(|x| vec![("u1", x.len())]),
+            records: rec.map(|x| x.len()), quick,
+        };
+        assemble(&l, &raw, codec::ZSTD, false).ok().unwrap()
+    }
+    fn sections(d: &Dec) -> Vec<Option<Vec<u8>>> {
+        let mut v = vec![sect(d, &d.before).map(|x| x.to_vec()), sect(d, &d.after).map(|x| x.to_vec())];
+        v.extend(d.snaps.iter().flatten().map(|(_, r)| Some(d.body[r.clone()].to_vec())));
+        v.push(sect(d, &d.records).map(|x| x.to_vec()));
+        v
+    }
+    fn reseal(b: &mut [u8]) {
+        let c = crc32fast::hash(&b[8..]);
+        b[4..8].copy_from_slice(&c.to_le_bytes());
+    }
+
+    #[test]
+    fn round_trip_and_smaller() {
+        let (b, a, s) = (grid(5000, 0.0), grid(5100, 0.25), grid(300, 1.0));
+        let rec = br#"[["DATA","o",[["x",1,2]]]]"#;
+        let all = (Some(&b[..]), Some(&a[..]), Some(&s[..]), Some(&rec[..]));
+        for (bb, aa, ss, rr) in [all, (None, Some(&a[..]), None, None), (Some(&b[..]), None, None, None), (None, None, Some(&s[..]), None)] {
+            let (e5, e3) = (step(bb, aa, ss, rr, false), step(bb, aa, ss, rr, true));
+            assert_eq!((e5[10], e3[10]), (5, if rr.is_some() { 4 } else { 3 }));
+            assert_eq!(encoding(&e5).ok(), Some(5));
+            let (d5, d3) = (decode(&e5).ok().unwrap(), decode(&e3).ok().unwrap());
+            let mut want = vec![bb.map(|x| x.to_vec()), aa.map(|x| x.to_vec())];
+            want.extend(ss.map(|x| Some(x.to_vec())));
+            want.push(rr.map(|x| x.to_vec()));
+            assert_eq!(sections(&d5), want);
+            assert!(same_dec(&d5, &d3));
+            assert!(e5.len() < e3.len(), "{} {}", e5.len(), e3.len());
+        }
+    }
+
+    #[test]
+    fn noise_keeps_its_arrays_plain() {
+        let b = snap(&[("P", "<f4", noise(40000, 1)), ("E", "<i4", noise(40000, 2)), ("Q", "<i8", noise(800, 3))]);
+        let a = snap(&[("P", "<f4", noise(40000, 4)), ("E", "<i4", noise(4000, 5))]);
+        let (e5, e3) = (step(Some(&b), Some(&a), None, None, false), step(Some(&b), Some(&a), None, None, true));
+        assert_eq!(sections(&decode(&e5).ok().unwrap()), sections(&decode(&e3).ok().unwrap()));
+        assert_eq!(e5, e3, "nothing coded: encoding 3 as it was");
+        let a = snap(&[("P", "<f4", noise(40000, 4)), ("E", "<i4", i32s(0..10000))]); // one array coded
+        let (e5, e3) = (step(Some(&b), Some(&a), None, None, false), step(Some(&b), Some(&a), None, None, true));
+        assert_eq!((e5[10], sections(&decode(&e5).ok().unwrap())), (5, sections(&decode(&e3).ok().unwrap())));
+    }
+
+    #[test]
+    fn coding_wraps_and_undoes_exactly() {
+        let x: Vec<u8> = [i32::MIN, i32::MAX, -1, 0, 7, i32::MIN].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let y: Vec<u8> = [u64::MAX, 0, 1 << 63, 5].iter().flat_map(|v| v.to_le_bytes()).collect();
+        for (v, w) in [(&x, 4), (&y, 8)] {
+            for (tag, r) in [(1u8, vec![]), (2, noise(w, 9)), (2, noise(v.len() + 16, 9)), (2, vec![])] {
+                let (mut c, mut back) = (vec![0u8; v.len()], vec![0u8; v.len()]);
+                code(tag, v, w, &r, &mut c);
+                uncode(tag, &c, w, &r, &mut back);
+                assert_eq!(&back, v, "tag {tag} w {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn recompress_writes_encoding_5() {
+        let (b, a) = (grid(3000, 0.0), grid(3000, 0.5));
+        let q = step(Some(&b), Some(&a), None, None, true);
+        let n = recompress_core(&q).ok().unwrap().unwrap();
+        assert_eq!(n[10], 5);
+        assert!(recompress_core(&n).ok().unwrap().is_none());
+        assert_eq!(sections(&decode(&n).ok().unwrap()), sections(&decode(&q).ok().unwrap()));
+    }
+
+    /// An encoding 5 blob around a coded section made by hand, as the before snapshot or the one extra snapshot.
+    fn crafted(c: &[u8], snaps: bool) -> Vec<u8> {
+        let l = Layout {
+            kind: "TOPO", seq: 1, time: 0.0, label: "", mode: "", target: "", extra: b"", n_deltas: 0,
+            before: (!snaps).then_some(c.len()), after: None, snaps: snaps.then(|| vec![("u", c.len())]), records: None,
+            quick: false,
+        };
+        assemble_as(&l, c, codec::ZSTD, false, ENC5).ok().unwrap()
+    }
+
+    #[test]
+    fn hostile_sections() {
+        let b = grid(2000, 0.0);
+        let c = snap5(&b, &Refs::new()).ok().unwrap().unwrap().0;
+        assert!(decode(&crafted(&c, false)).is_ok() && decode(&crafted(&c, true)).is_ok());
+        let tags: Vec<usize> = parse_snap(&c, true).ok().unwrap().arrays.iter().map(|a| a.2.start - 1).collect();
+        assert_eq!(tags.iter().map(|&t| c[t]).collect::<Vec<_>>(), [2, 1, 0, 2, 1]); // P, E coded; S bool; D, U coded
+        for (at, v) in [(tags[0], 7u8), (tags[0], 1), (tags[1], 2), (tags[2], 1), (tags[4], 2)] {
+            let mut x = c.clone();
+            x[at] = v;
+            assert!(matches!(decode(&crafted(&x, false)), Err(StepErr::Corrupt(_))), "tag {v} at {at}");
+        }
+        for cut in [1, 2, 8, c.len() - 1] {
+            assert!(matches!(decode(&crafted(&c[..cut], false)), Err(StepErr::Corrupt(_))), "cut {cut}");
+        }
+        // encoding 5 without a snapshot is damage; a coded body flipped anywhere decodes or is refused, never panics
+        let l = Layout { kind: "DELTA", seq: 1, time: 0.0, label: "", mode: "", target: "", extra: b"", n_deltas: 0,
+                         before: None, after: None, snaps: None, records: None, quick: false };
+        assert!(matches!(decode(&assemble_as(&l, b"", codec::ZSTD, false, ENC5).ok().unwrap()), Err(StepErr::Corrupt(_))));
+        let blob = step(Some(&b), Some(&grid(2100, 0.5)), Some(&grid(50, 0.0)), Some(b"[]"), false);
+        for i in 0..3000u64 {
+            let mut x = if i % 2 == 0 { c.clone() } else { blob.clone() };
+            let r = noise(4, i + 11);
+            let at = u32::from_le_bytes([r[0], r[1], r[2], 0]) as usize % x.len();
+            x[at] ^= 1 << (r[3] % 8);
+            if i % 2 == 0 {
+                let _ = decode(&crafted(&x, i % 4 == 0));
+            } else {
+                reseal(&mut x);
+                let _ = decode(&x);
+            }
+        }
+        let mut x = blob.clone();
+        x[10] = 6;
+        reseal(&mut x);
+        assert!(matches!(decode(&x), Err(StepErr::Unknown(6))));
+    }
 }

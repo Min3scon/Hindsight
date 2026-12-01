@@ -73,7 +73,7 @@ def test_every_saved_step_says_its_encoding():
     assert len(blobs) == 6
     assert [N.step_encoding(b) for b in blobs] == [3] * 6, [N.step_encoding(b) for b in blobs]
     assert all(b[:4] == b"HSS3" and b[10] == 3 for b in blobs)
-    assert set(N.ENCODINGS) == {1, 3, 4}, N.ENCODINGS
+    assert set(N.ENCODINGS) == {1, 3, 4, 5}, N.ENCODINGS     # 5 since #175
     assert N.step_encoding(b"HSS1" + bytes(20)) == 1
     for bad in (b"HSS9" + bytes(20), b"HSS3" + bytes(3), as_encoding(blobs[0], 2)):
         try:
