@@ -50,6 +50,8 @@ def _render(sc, samples=1):
     if gp is not None:                  # Grease Pencil's own anti-aliasing would blur its edges by a pixel
         gp.antialias_threshold = 0.0
     sc.view_settings.view_transform = "Standard"
+    if hasattr(r.image_settings, "media_type"):     # 5.0+: Create time lapse leaves a video output (#174)
+        r.image_settings.media_type = "IMAGE"
     r.image_settings.file_format = "PNG"
     r.image_settings.color_mode = "RGBA"
     r.filepath = os.path.join(TMP, "frame.png")
