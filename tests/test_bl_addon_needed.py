@@ -2,7 +2,7 @@
 add-on that isn't on (its properties or types are missing), the Warnings panel shows one message naming the
 add-on, instead of the steps putting back data nobody can see without a word. The data is still kept and put
 back, and the message goes once the add-on is on again. Bundled add-ons (Rigify, Node Wrangler) are switched
-off after recording with them."""
+off after recording with them; the stand-in add-on (tests/addons/hs_fake_addon.py) has its own node types."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 
@@ -11,8 +11,10 @@ import addon_utils  # (after bpy: a bpy module has it only then)
 
 import tests.harness as H
 from tests import t1_gate_lib as L
+from tests.addons import hs_fake_addon as FAKE
 from tests.test_bl_t1_pose import make_rig
 from hindsight.bl import prefs, runtime
+from hindsight.bl.adapters import addons
 
 C = bpy.context
 DIR = tempfile.mkdtemp(prefix="hs_addon_needed_")
@@ -104,8 +106,37 @@ def test_node_wrangler_off_in_the_same_session():
     assert len(needs("Node Wrangler")) == 1, runtime.warnings_for(C, None)
 
 
+def test_custom_node_types_off():
+    """An add-on's own node tree, node and socket types: the add-on is named when they are missing."""
+    FAKE.register()
+    FAKE.HSFAKE_NT_tree.hs_settings = bpy.props.PointerProperty(type=FAKE.HSFAKE_PG_item)    # no false note
+    try:
+        L.fresh_scene()
+        tree = bpy.data.node_groups.new("FakeTree", "HSFakeTree")
+        tree.use_fake_user = True
+        tree.hs_settings.level = 3
+        L.track_all()
+        L.tick_like("baseline")
+        seqs = [L.max_seq()]
+        tree.nodes.new("HSFakeGain").name = "A"
+        L.tick_like("add node")
+        seqs.append(L.max_seq())
+        assert seqs[1] != seqs[0], seqs
+        assert not needs("hs_fake_addon"), runtime.warnings_for(C, None)
+        assert {"Node:HSFakeGain", "NodeTree:HSFakeTree"} <= set(addons.ADDON_OF), addons.ADDON_OF
+        path = os.path.join(DIR, "nodes.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    finally:
+        del FAKE.HSFAKE_NT_tree.hs_settings
+        FAKE.unregister()
+    reopen(path)
+    assert len(needs("hs_fake_addon")) == 1, runtime.warnings_for(C, None)
+    walk(seqs)
+    assert [n.name for n in bpy.data.node_groups["FakeTree"].nodes] == ["A"], "kept with the add-on off"
+
 
 if __name__ == "__main__":
     H.run(test_rigify_off_when_the_file_is_opened)
     H.run(test_node_wrangler_off_in_the_same_session)
+    H.run(test_custom_node_types_off)
     H.finish()

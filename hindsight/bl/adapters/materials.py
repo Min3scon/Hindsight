@@ -5,6 +5,7 @@ import bpy
 from .. import idmap, log
 from . import core
 from .core import _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
+from .addons import _SEEN as _ADDON_SEEN, note_type
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -326,8 +327,12 @@ def capture_tree(nt) -> dict:
     nodes = []
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
+    if nt.bl_idname not in _ADDON_SEEN:
+        note_type(nt)               # #15: an add-on's tree or node type? Then whose, while it is on
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
+        if nodes[-1][1] not in _ADDON_SEEN:
+            note_type(n)
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
         rec = {"props": struct_values(n, _NODE_SKIP, anim=anim)}
         ins = []
