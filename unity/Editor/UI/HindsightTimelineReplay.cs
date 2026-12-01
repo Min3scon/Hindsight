@@ -334,7 +334,7 @@ namespace Hindsight.Editor
         {
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
-            HindsightAssetHistory.Walk(payload.assets, false);
+            HindsightAssetHistory.Walk(payload.assets, false, currentStep - 1);
             if (payload.objects != null && payload.objects.Length > 0)
             {
                 // Schema 2: one step can hold several objects; undo them last first.
@@ -364,7 +364,7 @@ namespace Hindsight.Editor
         {
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
-            HindsightAssetHistory.Walk(payload.assets, true);
+            HindsightAssetHistory.Walk(payload.assets, true, currentStep);
             if (payload.objects != null && payload.objects.Length > 0)
             {
                 foreach (ObjectEntry entry in payload.objects)
