@@ -85,7 +85,9 @@ namespace Hindsight.Editor
             foreach (string path in deletedAssets)
             {
                 if (path.EndsWith("." + HindsightFile.Extension, StringComparison.OrdinalIgnoreCase)) continue;
-                gone.Add(AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.IncludeRecentlyDeletedAssets));
+                string guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.IncludeRecentlyDeletedAssets);
+                // A delete #226 keeps walkable is a step, not the end of the asset's history (the review on #173, problem 2).
+                if (!AssetHistoryCleanup.Walkable(guid)) gone.Add(guid);
                 if (IsScene(path) && File.Exists(HindsightFile.SiblingOf(path))) AssetDatabase.DeleteAsset(HindsightFile.SiblingOf(path));
             }
             if (gone.Count > 0) HindsightSceneCapture.PurgeAssets(gone);
