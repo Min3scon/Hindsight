@@ -338,6 +338,7 @@ fn merge<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> 
 /// IEEE floats on this thread while it lives. Blender 5.3's Linux binary runs Python with flush-to-zero and
 /// denormals-are-zero on (MXCSR 0x9fe0): there fit's `tan_x > 0.0` (compiled to a test of the bits) passed a
 /// subnormal that its division then read as 0 (#215). fit gives the answer it gives without them, as the reference.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 struct Ieee(u32);
 
 impl Ieee {
