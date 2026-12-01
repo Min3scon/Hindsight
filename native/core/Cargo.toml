@@ -1,0 +1,10 @@
+[package]
+name = "hindsight_core"
+version = "0.25.0"
+edition = "2021"
+description = "Hindsight's engine core: pure Rust, shared by the Python binding (Blender) and the C ABI (Unity)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+crc32fast = "1"

@@ -6,7 +6,9 @@ import bpy
 import numpy as np
 
 import tests.harness as H
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.bl import datarec, idmap, log, runtime
+from hindsight.bl import prefs
 from hindsight.core.types import POSITION_KEY, TOPO, Snapshot, Step
 
 C = bpy.context
@@ -78,7 +80,7 @@ def test_exclusion_check_is_free_without_collection_filtering():
     """The timer asked Collection Filtering about every recorded object 10 times a second, with the
     filter off."""
     H.fresh()
-    datarec.FORCE_SCOPE[0] = "EVERYTHING"
+    prefs.FORCE["record_scope"] = "EVERYTHING"
     obs = [H.make_mesh(60, name=f"O{i}", location=(i * 3, 0, 0)) for i in range(4)]
     for ob in obs:
         datarec.set_tracked(ob, True)
@@ -109,7 +111,7 @@ def test_exclusion_check_is_free_without_collection_filtering():
         assert not calls
     finally:
         idmap.find = real
-        datarec.FORCE_SCOPE[0] = None
+        prefs.FORCE["record_scope"] = None
 
 
 def _topo(before, after):
@@ -171,10 +173,10 @@ def _journal_and_live(strokes, verts=2000, n=50, saved_after=0):
     try:
         ob = H.make_mesh(verts)
         H.enter(ob, "SCULPT")
-        blob = persist.registry_to_bytes(runtime.reg())
+        blob = format4_writer.registry_to_bytes(runtime.reg())
         for i in range(strokes):
             if i == saved_after:
-                blob = persist.registry_to_bytes(runtime.reg())
+                blob = format4_writer.registry_to_bytes(runtime.reg())
                 del recs[:]
             H.fake_stroke(ob, i, n=n)
             assert runtime.commit(ob) is not None
@@ -237,7 +239,6 @@ def test_global_timeline_is_built_once_until_it_changes():
         H.fake_stroke(ob, i)
         assert H.commit(ob) is not None
     runtime.set_global(C, True)
-    built = []
     real = globaltl.global_groups
 
     def fresh():                                     # the truth, built from scratch
@@ -249,14 +250,13 @@ def test_global_timeline_is_built_once_until_it_changes():
         info = runtime.scrub_info(C)
         return info["pos"], info["len"]
 
-    globaltl.global_groups = lambda reg, visible=None: built.append(1) or real(reg, visible)
     try:
         assert shown() == fresh() == (5, 5)
-        n = len(built)
-        for _ in range(5):
+        n = runtime._GROUPS_VER[0]                  # counts every build and extension of the kept groups (24.9: built
+        for _ in range(5):                          # in the engine, out of reach of a patched global_groups)
             assert shown() == (5, 5)
             runtime.step_list(C)
-        assert len(built) == n, f"built {len(built) - n} more times for the same history"
+        assert runtime._GROUPS_VER[0] == n, f"built {runtime._GROUPS_VER[0] - n} more times for the same history"
         runtime.goto(C, 2)                           # a jump moves the position, not the timeline
         assert shown() == fresh() and shown()[0] == 2
         runtime.goto(C, 5)
@@ -284,20 +284,34 @@ def test_global_timeline_is_built_once_until_it_changes():
         runtime.reset_history(C, a)
         assert shown() == fresh()
     finally:
-        globaltl.global_groups = real
         runtime.set_global(C, False)
 
 
 def test_diagnostics_say_which_engine_runs():
     """Copy diagnostics names the engine in use, so a bug report shows whether the Rust engine loaded."""
     from hindsight.bl import selfcheck
-    from hindsight.core import native
     H.fresh()
     line = next(x for x in selfcheck.diagnostics_text().splitlines() if x.startswith("Engine: "))
-    assert line == "Engine: Rust" if native.AVAILABLE else line.startswith("Engine: Python ("), line
+    assert line == "Engine: Rust", line
 
 
-for fn in (test_diagnostics_say_which_engine_runs, test_global_timeline_is_built_once_until_it_changes, test_crash_journal_knows_what_the_step_cap_dropped, test_crash_journal_knows_what_the_memory_limit_dropped,
+def test_diagnostics_say_when_the_engine_is_missing():
+    """Without the engine the line reads "Engine: missing (...)", never "Engine: Python"."""
+    import sys
+    import hindsight.core as core
+    from hindsight.bl import selfcheck
+    saved, had = sys.modules["hindsight.core.native"], core.native
+    sys.modules["hindsight.core.native"] = None      # makes `from ..core import native` raise ImportError
+    del core.native
+    try:
+        line = selfcheck._engine_line()
+    finally:
+        sys.modules["hindsight.core.native"] = saved
+        core.native = had
+    assert line.startswith("Engine: missing ("), line
+
+
+for fn in (test_diagnostics_say_which_engine_runs, test_diagnostics_say_when_the_engine_is_missing, test_global_timeline_is_built_once_until_it_changes, test_crash_journal_knows_what_the_step_cap_dropped, test_crash_journal_knows_what_the_memory_limit_dropped,
            test_error_once_stays_once_after_many_errors, test_error_once_is_bounded_when_the_text_varies, test_jumps_kept_only_as_far_as_blender_can_undo,
            test_exclusion_check_is_free_without_collection_filtering, test_topology_undo_match_is_bit_exact,
            test_clamped_weights_note_goes_away):
