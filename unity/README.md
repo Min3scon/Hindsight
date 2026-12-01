@@ -126,7 +126,20 @@ Saving a scene writes its whole history into the file (crash-safely: a `.tmp` co
 
 `HindsightFileImporter` (a ScriptedImporter for `.hindsight`) shows the file in the Project with its scene, size, steps, checkpoints and newest ten steps. It only reads the file; a damaged file imports with its error shown. Moving or renaming a scene moves its file (`HindsightFilePostprocessor`); deleting it deletes the file.
 
-`HindsightFileTests` checks saving, reloading and walking from the file, the move of old journals, a crash between the file and the journal, move, rename, copy and delete of a scene, about 60 damaged or crafted files (each opens with an `InvalidDataException` or a damaged checkpoint, never anything else) and the size: 1,000 one-object moves on 50 objects with checkpoints every 100 steps take 1,434,628 B in `engine.journal` and 65,202 to 65,521 B in the file (4.5%); the budget is a quarter of the journal and 200,000 B.
+`HindsightFileTests` checks saving, reloading and walking from the file, the move of old journals, a crash between the file and the journal, move, rename, copy and delete of a scene, about 60 damaged or crafted files (each opens with an `InvalidDataException`, a damaged checkpoint or the steps before a damaged part, never anything else) and the size: 1,000 one-object moves on 50 objects with checkpoints every 100 steps take 1,434,628 B in `engine.journal` and 65,202 to 65,521 B in the file (4.5%); the budget is a quarter of the journal and 200,000 B.
+
+## Hostile and damaged files
+
+Every reader turns a crafted, cut short, oversized or damaged input into a clear error (`InvalidDataException`, or a logged warning where opening goes on) and a safe state (#182). None sizes memory by what the input claims: the engine journal's records are bounded by the file and a header by 64 MiB (`MAX_HEADER`), a blob unpacks to at most 256 MiB and 1032 times its packed size, a checkpoint's counts and strings by the bytes left, JSON by 64 levels of nesting (`HindsightJson`; JsonUtility overflows the stack on a few thousand), and a jump writes no array longer than 1,048,576 elements. A damaged step part of a `.hindsight` file keeps the steps before it, as Blender's format 5 keeps what survives (#69): the timeline shows them, the importer says what is damaged, and the file is never overwritten. A damaged old journal or its deletion policy is kept and recording starts. No path read from a file reaches the disk: a scene's file is found by its GUID through the AssetDatabase, and the time-lapse folder must be under `Assets` with names Windows takes.
+
+`HostileInputTests` holds hand-crafted cases for each reader. `FuzzTests` (category `Fuzz`) feeds each reader seeded mutations of real files: bits flipped, cut short, huge lengths, spans repeated or dropped, paths in names, deep JSON, half of them repacked with valid lengths and CRC-32s so they reach past the checksums. Each input runs on its own thread with a 10 s limit and a memory limit (64 MiB plus 512 times its size). It runs 3 s a reader with the other tests; for a long run:
+
+```
+set HINDSIGHT_FUZZ_SECONDS=100
+<Unity> -batchmode -nographics -projectPath unity/.TestProject -runTests -testPlatform EditMode -testCategory Fuzz -testResults fuzz.xml -logFile fuzz.log
+```
+
+`HINDSIGHT_FUZZ_SEED` picks the seed (182). A failing input is saved under the temp folder's `hs-fuzz`.
 
 ## Data flow
 

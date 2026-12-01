@@ -53,7 +53,7 @@ namespace Hindsight.Editor
         {
             if (payload.Length == 0) return; // an asset-deleted step: its data is gone
             StepView view;
-            try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
             if (view == null || view.objects == null) return;
             var placed = new List<RecordedObject>();
@@ -283,21 +283,21 @@ namespace Hindsight.Editor
                     int objects = Count(reader);
                     for (int o = 0; o < objects; o++)
                     {
-                        string id = reader.ReadString();
-                        var s = new SceneObjectState { name = reader.ReadString(), parentId = reader.ReadString(), siblingIndex = reader.ReadInt32(), active = reader.ReadBoolean() };
+                        string id = Text(reader);
+                        var s = new SceneObjectState { name = Text(reader), parentId = Text(reader), siblingIndex = reader.ReadInt32(), active = reader.ReadBoolean() };
                         s.localPosition = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         s.localRotation = new Quaternion(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         s.localScale = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                         s.componentTypes = new string[Count(reader)];
-                        for (int i = 0; i < s.componentTypes.Length; i++) s.componentTypes[i] = Name(reader.ReadString());
+                        for (int i = 0; i < s.componentTypes.Length; i++) s.componentTypes[i] = Name(Text(reader));
                         int components = Count(reader);
                         var values = new Dictionary<string, Dictionary<string, string>>(components, StringComparer.Ordinal);
                         for (int c = 0; c < components; c++)
                         {
-                            string key = Name(reader.ReadString());
+                            string key = Name(Text(reader));
                             int count = Count(reader);
                             var paths = new Dictionary<string, string>(count, StringComparer.Ordinal);
-                            for (int v = 0; v < count; v++) paths[Name(reader.ReadString())] = reader.ReadString();
+                            for (int v = 0; v < count; v++) paths[Name(Text(reader))] = Text(reader);
                             values[key] = paths;
                         }
                         state.Objects[id] = new RecordedObject { State = s, Values = values };
@@ -305,9 +305,9 @@ namespace Hindsight.Editor
                     int parents = Count(reader);
                     for (int p = 0; p < parents; p++)
                     {
-                        List<string> children = state.ChildrenOf(reader.ReadString());
+                        List<string> children = state.ChildrenOf(Text(reader));
                         int count = Count(reader);
-                        for (int c = 0; c < count; c++) children.Add(reader.ReadString());
+                        for (int c = 0; c < count; c++) children.Add(Text(reader));
                     }
                     if (reader.BaseStream.Position != bytes.Length) throw new InvalidDataException("bytes left after the scene checkpoint");
                 }
@@ -316,10 +316,26 @@ namespace Hindsight.Editor
             return state;
         }
 
+        /// <summary>A string as BinaryWriter wrote it, its length checked against the bytes left first: BinaryReader's
+        /// own ReadString sizes a buffer by the length it reads.</summary>
+        private static string Text(BinaryReader reader)
+        {
+            int length = 0;
+            for (int shift = 0; ; shift += 7)
+            {
+                if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
+                byte b = reader.ReadByte();
+                length |= (b & 0x7F) << shift;
+                if ((b & 0x80) == 0) break;
+            }
+            if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position) throw new EndOfStreamException();
+            return Encoding.UTF8.GetString(reader.ReadBytes(length));
+        }
+
         private static int Count(BinaryReader reader)
         {
             int count = reader.ReadInt32();
-            if (count < 0 || count > reader.BaseStream.Length) throw new InvalidDataException("a count in the scene checkpoint is out of range");
+            if (count < 0 || count > reader.BaseStream.Length - reader.BaseStream.Position) throw new InvalidDataException("a count in the scene checkpoint is out of range");
             return count;
         }
 
@@ -379,10 +395,15 @@ namespace Hindsight.Editor
             return stream.ToArray();
         }
 
+        /// <summary>The most a blob unpacks to; deflate packs at most about 1032:1, checked too.</summary>
+        public const int MostRaw = 256 << 20;
+
         public byte[] Decompress(byte[] blob, int rawLength)
         {
             if (blob == null || blob.Length < 7 || blob[0] != Id || (blob[1] & 0x0F) != 8 || ((blob[1] << 8) | blob[2]) % 31 != 0)
                 throw new InvalidDataException("not a codec 1 (zlib) blob");
+            if (rawLength < 0 || rawLength > MostRaw || rawLength > (long)blob.Length * 1032 + 64)
+                throw new InvalidDataException("the blob claims an impossible size (" + rawLength + " bytes from " + blob.Length + ")");
             var raw = new byte[rawLength + 1]; // one more, to see a stream longer than told
             int read = 0;
             try
@@ -585,9 +606,9 @@ namespace Hindsight.Editor
                 else if (record.Type == MetaRecord)
                 {
                     CheckpointHeader header = null;
-                    try { header = JsonUtility.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
+                    try { header = HindsightJson.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
                     catch (ArgumentException) { }
-                    if (header == null || header.kind != CheckpointKind) continue;
+                    if (header == null || header.kind != CheckpointKind || header.step < 0) continue;
                     SceneHistory h = History(header.scene);
                     h.Checkpoints.Add(new Checkpoint { Step = Math.Min(header.step, h.Steps.Count), Blob = record.Payload, Crc = header.crc, Raw = header.raw });
                 }

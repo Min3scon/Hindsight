@@ -22,6 +22,8 @@ namespace Hindsight.Editor
     public sealed class HindsightFileContents
     {
         public string SceneId;
+        /// <summary>Why the steps stop short of what the file lists (a step part is damaged), or null.</summary>
+        public string Damage;
         public readonly List<string> Metas = new List<string>();
         public readonly List<byte[]> Steps = new List<byte[]>();
         public readonly List<HindsightFileCheckpoint> Checkpoints = new List<HindsightFileCheckpoint>();
@@ -40,7 +42,6 @@ namespace Hindsight.Editor
         private const int HeaderSize = 9;
         /// <summary>Steps go into a part until it holds this much before packing (Blender's parts are about 4 MiB).</summary>
         private const int PartRaw = 4 << 20;
-        private const int MaxRaw = 256 << 20;
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("HSU5");
         private static readonly ICheckpointCodec Pack = new ZlibCheckpointCodec(System.IO.Compression.CompressionLevel.Optimal);
 
@@ -118,7 +119,8 @@ namespace Hindsight.Editor
         public static HindsightFileContents Read(string path) => Read(File.ReadAllBytes(path));
 
         /// <summary>The file's history; <see cref="InvalidDataException"/> for anything damaged, cut short or crafted,
-        /// before any memory is sized by what the file claims. A checkpoint failing its CRC-32 is kept, marked damaged.</summary>
+        /// before any memory is sized by what the file claims. A checkpoint failing its CRC-32 is kept, marked damaged;
+        /// a damaged step part keeps the steps before it, with <see cref="HindsightFileContents.Damage"/> saying so.</summary>
         public static HindsightFileContents Read(byte[] bytes)
         {
             try { return Parse(bytes); }
@@ -137,32 +139,43 @@ namespace Hindsight.Editor
             long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
             if (indexLength == 0 || indexLength > bytes.Length - HeaderSize) throw new InvalidDataException("its index part is cut short");
             Doc doc;
-            try { doc = JsonUtility.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength)))); }
+            try { doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength)))); }
             catch (ArgumentException e) { throw new InvalidDataException("its index part is damaged", e); }
             if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.steps < 0 || doc.parts == null || doc.checkpoints == null)
                 throw new InvalidDataException("its index part is not a Unity history's");
 
             var contents = new HindsightFileContents { SceneId = doc.scene };
-            long at = HeaderSize + indexLength;
+            long at = HeaderSize + indexLength, listed = 0;
             for (int p = 0; p < doc.parts.Length; p++)
             {
                 Part part = doc.parts[p];
-                if (part == null || part.first != contents.Steps.Count || part.count <= 0 || part.count > doc.steps - contents.Steps.Count)
+                if (part == null || part.first != listed || part.count <= 0 || part.count > doc.steps - listed)
                     throw new InvalidDataException("step part " + p + " does not follow the one before it");
                 byte[] blob = Take(bytes, ref at, part.len, part.raw, "step part " + p);
-                if (HindsightEngine.Crc32(blob) != (uint)part.crc) throw new InvalidDataException("step part " + p + " is damaged (CRC-32)");
-                var (first, steps, metas) = Format5.ReadPart(Pack.Decompress(blob, part.raw));
-                if ((long)first != part.first || steps.Count != part.count || metas == null)
-                    throw new InvalidDataException("step part " + p + " does not hold what the index part says");
-                contents.Metas.AddRange(EngineStepWriter.SplitMetas(metas, steps.Count));
-                contents.Steps.AddRange(steps);
+                listed += part.count;
+                if (contents.Damage != null) continue; // the steps after a damaged part change a state no longer known
+                try
+                {
+                    if (HindsightEngine.Crc32(blob) != (uint)part.crc) throw new InvalidDataException("its CRC-32 does not match");
+                    var (first, steps, metas) = Format5.ReadPart(Pack.Decompress(blob, part.raw));
+                    if ((long)first != part.first || steps.Count != part.count || metas == null)
+                        throw new InvalidDataException("it does not hold what the index part says");
+                    contents.Metas.AddRange(EngineStepWriter.SplitMetas(metas, steps.Count));
+                    contents.Steps.AddRange(steps);
+                }
+                catch (InvalidDataException e)
+                {
+                    // As Blender's format 5 keeps what survives a damaged part (#69): the steps before it.
+                    contents.Damage = "step part " + p + " is damaged (" + e.Message + "); the first " + contents.Steps.Count + " of " + doc.steps + " steps were read";
+                }
             }
-            if (contents.Steps.Count != doc.steps) throw new InvalidDataException("it holds " + contents.Steps.Count + " steps, not " + doc.steps);
+            if (listed != doc.steps) throw new InvalidDataException("it lists " + listed + " steps, not " + doc.steps);
             for (int c = 0; c < doc.checkpoints.Length; c++)
             {
                 Blob checkpoint = doc.checkpoints[c];
                 if (checkpoint == null || checkpoint.step < 0 || checkpoint.step > doc.steps) throw new InvalidDataException("checkpoint " + c + " is not at a step");
                 byte[] blob = Take(bytes, ref at, checkpoint.len, checkpoint.raw, "checkpoint " + c);
+                if (checkpoint.step > contents.Steps.Count) continue; // past the steps read
                 contents.Checkpoints.Add(new HindsightFileCheckpoint
                 {
                     Step = checkpoint.step, Blob = blob, Crc = checkpoint.crc, Raw = checkpoint.raw, Damaged = HindsightEngine.Crc32(blob) != (uint)checkpoint.crc
@@ -176,7 +189,7 @@ namespace Hindsight.Editor
         private static byte[] Take(byte[] bytes, ref long at, int length, int raw, string what)
         {
             if (length <= 0 || length > bytes.Length - at) throw new InvalidDataException(what + " is cut short");
-            if (raw < 0 || raw > MaxRaw || raw > (long)length * 1032 + 64) throw new InvalidDataException(what + " claims an impossible size");
+            if (raw < 0 || raw > ZlibCheckpointCodec.MostRaw || raw > (long)length * 1032 + 64) throw new InvalidDataException(what + " claims an impossible size");
             byte[] blob = Slice(bytes, (int)at, length);
             at += length;
             return blob;

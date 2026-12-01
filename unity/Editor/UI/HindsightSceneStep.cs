@@ -242,7 +242,7 @@ namespace Hindsight.Editor
         {
             var (_, steps, metas) = Format5.ReadPart(part);
             Meta[] items = null;
-            try { if (metas != null) items = JsonUtility.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
+            try { if (metas != null) items = HindsightJson.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
             catch (ArgumentException) { }
             if (items == null || items.Length != steps.Count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
             var records = new List<HistoryRecord>(steps.Count);
@@ -259,7 +259,7 @@ namespace Hindsight.Editor
         internal static List<string> SplitMetas(byte[] metas, int count)
         {
             Meta[] items = null;
-            try { items = JsonUtility.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
+            try { items = HindsightJson.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
             catch (ArgumentException) { }
             if (items == null || items.Length != count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
             var list = new List<string>(count);
@@ -289,7 +289,7 @@ namespace Hindsight.Editor
             public static HistoryRecord ToRecord(string json, byte[] payload)
             {
                 Meta meta;
-                try { meta = JsonUtility.FromJson<Meta>(json); }
+                try { meta = HindsightJson.FromJson<Meta>(json); }
                 catch (ArgumentException e) { throw new InvalidDataException("a journal step's metadata is not JSON", e); }
                 return meta.ToRecord(payload);
             }
