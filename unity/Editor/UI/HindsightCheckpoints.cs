@@ -561,8 +561,10 @@ namespace Hindsight.Editor
         private const string CheckpointKind = "checkpoint";
         private const string BranchKind = "branch";
         private const string CursorKind = "cursor";
+        private const string AliasKind = "alias";
         private const string MainBranch = JournalStepWriter.BranchId;
         private readonly Dictionary<string, SceneHistory> scenes = new Dictionary<string, SceneHistory>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.Ordinal);
 
         private sealed class Checkpoint
         {
@@ -603,6 +605,7 @@ namespace Hindsight.Editor
             public string scene;
             public string branch;
             public string from;
+            public string id;
             public int step;
             public long crc;
             public int raw;
@@ -639,6 +642,18 @@ namespace Hindsight.Editor
             h.Cursor = step == h.Steps.Count ? -1 : step;
             WriteMeta(new CheckpointHeader { kind = CursorKind, scene = sceneId, branch = b.Id, step = step }, new byte[0]);
         }
+
+        /// <summary>An object a jump made again got its own ID when its scene was saved: from now on, and after reopening
+        /// the journal in a new editor session, that ID names <paramref name="historyId"/> (#179).</summary>
+        public void Alias(string sceneId, string objectId, string historyId)
+        {
+            if (string.IsNullOrEmpty(objectId) || objectId == historyId || AliasOf(objectId) == historyId) return;
+            aliases[objectId] = historyId;
+            WriteMeta(new CheckpointHeader { kind = AliasKind, scene = sceneId, from = objectId, id = historyId }, new byte[0]);
+        }
+
+        /// <summary>The history ID an object's own ID stands for, or null.</summary>
+        public string AliasOf(string objectId) => objectId != null && aliases.TryGetValue(objectId, out string id) ? id : null;
 
         /// <summary><see cref="StateAt(string, int, out JumpInfo)"/> on any branch, leaving the active one as it is.</summary>
         public SceneState StateAt(string sceneId, string branch, int step, out JumpInfo info)
@@ -844,6 +859,7 @@ namespace Hindsight.Editor
                     try { header = JsonUtility.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
                     catch (ArgumentException) { }
                     if (header == null) continue;
+                    if (header.kind == AliasKind) { if (!string.IsNullOrEmpty(header.from) && !string.IsNullOrEmpty(header.id)) aliases[header.from] = header.id; continue; }
                     SceneHistory h = History(header.scene);
                     if (header.kind == CheckpointKind)
                     {

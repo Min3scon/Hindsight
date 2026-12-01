@@ -211,6 +211,8 @@ namespace Hindsight.Editor
         /// <summary>True while a jump writes into the scene: what Unity reports then is not recorded.</summary>
         public static bool Suspended;
         private const string RestoredKey = "Hindsight.ObjectRestored.";
+        // Objects a jump made, by instance: saving turns their own IDs into aliases of the recorded ones.
+        private static readonly Dictionary<int, string> restoredObjects = new Dictionary<int, string>();
 
         /// <summary>The loaded object with this history ID, or null.</summary>
         internal static GameObject FindLive(string objectId)
@@ -227,6 +229,7 @@ namespace Hindsight.Editor
         {
             int instanceId = gameObject.GetInstanceID();
             objectIds[instanceId] = objectId;
+            restoredObjects[instanceId] = objectId;
             SessionState.SetString(RestoredKey + instanceId, objectId);
         }
 
@@ -261,6 +264,8 @@ namespace Hindsight.Editor
                     SetKnown(snapshot);
                     ForgetValues(snapshot);
                     adoptedCounts[pair.Value.GetInstanceID()] = EditorUtility.GetDirtyCount(pair.Value);
+                    Transform root = pair.Value.transform.root;
+                    hierarchyCounts[root.gameObject.GetInstanceID()] = root.hierarchyCount;
                     foreach (int component in snapshot.ComponentIds)
                         if (component != 0) adoptedCounts[component] = EditorUtility.GetDirtyCount(component);
                     if (pair.Value.transform.parent != null) parents.Add(pair.Value.transform.parent);
@@ -393,11 +398,28 @@ namespace Hindsight.Editor
                     && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
                 {
                     ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known);
+                    WriteAliases(scene, known);
                     return;
                 }
                 ForgetScene(scene.handle);
                 SeedScene(scene);
             });
+        }
+
+        /// <summary>Saving gave the objects a jump made their own IDs: the journal keeps each as an alias of the recorded
+        /// one, so a new editor session, without SessionState, still knows them (#179).</summary>
+        private static void WriteAliases(Scene scene, string sceneId)
+        {
+            if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
+            var gone = new List<int>();
+            foreach (KeyValuePair<int, string> pair in restoredObjects)
+            {
+                if (!(EditorUtility.InstanceIDToObject(pair.Key) is GameObject gameObject)) { gone.Add(pair.Key); continue; }
+                if (gameObject.scene != scene) continue;
+                GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
+                if (globalId.identifierType == 2 && globalId.targetObjectId != 0) writer.Alias(sceneId, globalId.ToString(), pair.Value);
+            }
+            foreach (int instanceId in gone) restoredObjects.Remove(instanceId);
         }
 
         private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode) => Rebaseline(scene, false);
@@ -502,7 +524,7 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.CreateGameObjectHierarchy:
                     stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                    if (IsCaptureScene(created.scene)) createdRoots.Add(created.instanceId);
+                    if (IsCaptureScene(created.scene) && !Adopted(created.instanceId)) createdRoots.Add(created.instanceId);
                     break;
                 case ObjectChangeKind.DestroyGameObjectHierarchy:
                     stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
@@ -510,7 +532,7 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.ChangeGameObjectStructure:
                     stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                    if (IsCaptureScene(structure.scene)) dirtyObjects.Add(structure.instanceId);
+                    if (IsCaptureScene(structure.scene) && !Adopted(structure.instanceId)) dirtyObjects.Add(structure.instanceId);
                     break;
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     // Children may have been added, removed or changed (a prefab applied or reverted).
@@ -519,7 +541,7 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
-                    if (IsCaptureScene(parent.newScene)) dirtyObjects.Add(parent.instanceId);
+                    if (IsCaptureScene(parent.newScene) && !Adopted(parent.instanceId)) dirtyObjects.Add(parent.instanceId);
                     break;
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
@@ -530,13 +552,13 @@ namespace Hindsight.Editor
                     // Every sibling may have moved; Compare keeps the ones whose index changed.
                     stream.GetChangeChildrenOrderEvent(i, out var children);
                     if (!IsCaptureScene(children.scene) || !(EditorUtility.InstanceIDToObject(children.instanceId) is GameObject parentObject)) break;
-                    foreach (Transform child in parentObject.transform) dirtyObjects.Add(child.gameObject.GetInstanceID());
+                    foreach (Transform child in parentObject.transform) if (!Adopted(child.gameObject.GetInstanceID())) dirtyObjects.Add(child.gameObject.GetInstanceID());
                     break;
                 case ObjectChangeKind.ChangeRootOrder:
                     stream.GetChangeRootOrderEvent(i, out var roots);
                     if (!IsCaptureScene(roots.scene)) break;
                     roots.scene.GetRootGameObjects(rootBuffer);
-                    foreach (GameObject root in rootBuffer) dirtyObjects.Add(root.GetInstanceID());
+                    foreach (GameObject root in rootBuffer) if (!Adopted(root.GetInstanceID())) dirtyObjects.Add(root.GetInstanceID());
                     break;
             }
         }
@@ -634,11 +656,13 @@ namespace Hindsight.Editor
             }
         }
 
+        /// <summary>A jump's own write, untouched since: the recorder took it in already, so it is not read again (#179).</summary>
+        private static bool Adopted(int instanceId)
+            => adoptedCounts.TryGetValue(instanceId, out int count) && count == EditorUtility.GetDirtyCount(instanceId);
+
         private static void MarkTarget(UnityEngine.Object target)
         {
-            // A jump's own write, untouched since: the recorder took it in already, so it is not read again.
-            if (target != null && adoptedCounts.TryGetValue(target.GetInstanceID(), out int adopted)
-                && adoptedCounts.Remove(target.GetInstanceID()) && adopted == EditorUtility.GetDirtyCount(target)) return;
+            if (target != null && Adopted(target.GetInstanceID())) return;
             if (IsSceneSettings(target)) { settingsDirty = true; dirtyTargets.Add(target.GetInstanceID()); return; }
             GameObject owner = OwnerOf(target);
             if (owner == null) return;
@@ -1210,7 +1234,7 @@ namespace Hindsight.Editor
         private static string ResolveObjectId(GameObject gameObject, string sceneId, int instanceId)
         {
             string restored = SessionState.GetString(RestoredKey + instanceId, string.Empty);
-            if (restored.Length > 0) return restored;
+            if (restored.Length > 0) { restoredObjects[instanceId] = restored; return restored; }
             if (!string.IsNullOrEmpty(gameObject.scene.path))
             {
                 GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
@@ -1220,7 +1244,8 @@ namespace Hindsight.Editor
                     && assetGuid != "00000000000000000000000000000000")
                 {
                     ephemeralIdentities.Remove(instanceId);
-                    return globalId.ToString();
+                    string own = globalId.ToString();
+                    return ((StepWriter ?? defaultWriter) as EngineStepWriter)?.AliasOf(own) ?? own;
                 }
             }
 

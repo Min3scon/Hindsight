@@ -176,6 +176,51 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(1, Jumps.Branches(sceneId).Count);
         }
 
+        [UnityTest]
+        public IEnumerator AnObjectARestoreMadeAgainKeepsItsHistoryIdInANewEditorSession()
+        {
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_kept";
+            GameObject gone = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            gone.name = "HS_gone";
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ReopenPath));
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            string goneId = HindsightSceneCapture.GetObjectIdForHistory(gone);
+            int before = writer.StepCount(sceneId);
+            expected = new Dictionary<int, SceneState> { [before] = Live(scene) };
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(gone);
+            Undo.FlushUndoRecordObjects();
+            yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the delete as a step");
+            yield return Quiet(writer, sceneId);
+            int head = writer.StepCount(sceneId);
+            expected[head] = Live(scene);
+            Jumps.JumpTo(sceneId, before);
+            GameObject made = GameObject.Find("HS_gone");
+            Assert.NotNull(made, "the restore made the deleted object again");
+            Assert.AreEqual(goneId, HindsightSceneCapture.GetObjectIdForHistory(made));
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            yield return null;
+
+            // A new editor session keeps no SessionState (the key is the recorder's), and the scene is read again.
+            SessionState.EraseString("Hindsight.ObjectRestored." + made.GetInstanceID());
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return null;
+            scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
+            yield return null;
+            Assert.AreEqual(goneId, HindsightSceneCapture.GetObjectIdForHistory(GameObject.Find("HS_gone")), "the made object's history ID");
+            Assert.AreEqual(before, Jumps.Position(sceneId));
+            AssertDigest(expected[before], "the reopened scene");
+            Jumps.JumpTo(sceneId, head);
+            AssertDigest(expected[head], "a jump forward deletes it again");
+            Assert.IsNull(GameObject.Find("HS_gone"));
+            yield return Quiet(writer, sceneId);
+            Assert.AreEqual(head, writer.StepCount(sceneId), "no step");
+            Assert.AreEqual(1, Jumps.Branches(sceneId).Count);
+        }
+
         // ---- The store alone: what a domain reload or reopening the project reads back.
 
         [Test]
