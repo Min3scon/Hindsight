@@ -226,7 +226,7 @@ namespace Hindsight.Data
         private void AddSceneSequence(string sceneId, string kind, long sequence)
         {
             if (kind != "object-created" && kind != "object-deleted"
-                && kind != "transform-changed" && kind != "object-state-changed") return;
+                && kind != "transform-changed" && kind != "object-state-changed" && kind != "asset-changed") return;
             if (!sceneSequences.TryGetValue(sceneId, out List<long> sequences))
             {
                 sequences = new List<long>();
