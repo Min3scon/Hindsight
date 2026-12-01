@@ -186,7 +186,7 @@ def cli_install(tag: str, exe: Path, zip_path: Path) -> None:
 
 
 # ----------------------------------------------------------------------------- run
-def run_one(tag, exe, scenario, args, zip_path, timeout, background, geometry, out_tag=None):
+def run_one(tag, exe, scenario, args, zip_path, timeout, background, geometry, out_tag=None, blender_args=()):
     out = TMP / "ui" / scenario / (out_tag or tag)
     if out.exists():
         shutil.rmtree(out)
@@ -196,7 +196,7 @@ def run_one(tag, exe, scenario, args, zip_path, timeout, background, geometry, o
             "zip": str(zip_path), "repo": str(ROOT), "tag": tag}
     spec_path = out / "spec.json"
     spec_path.write_text(json.dumps(spec, indent=1))
-    cmd = [str(exe)]
+    cmd = [str(exe), *blender_args]
     if background:
         cmd += ["--background"]
     else:
