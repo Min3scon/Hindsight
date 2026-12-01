@@ -328,6 +328,7 @@ namespace Hindsight.Editor
 
         private void ApplyReverse(HistoryRecord record)
         {
+            if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;   // a scene step changes no object
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
             if (record.Kind == "object-created")
@@ -340,6 +341,7 @@ namespace Hindsight.Editor
 
         private void ApplyForward(HistoryRecord record)
         {
+            if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
             if (record.Kind == "object-deleted")
