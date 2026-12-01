@@ -182,6 +182,20 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void AStateAdoptedAtThePositionReplacesAJumpsCachedOne()
+        {
+            using (var writer = new EngineStepWriter(TempJournal()))
+            {
+                writer.Baseline("scene-a", Grid(3));
+                for (int i = 1; i <= 3; i++) writer.Write(Move("scene-a", "o0", i));
+                writer.StateAt("scene-a", 3, out _); // a jump there keeps its state
+                SceneState file = Grid(2);            // a file that holds another state (#225: a reused scene GUID)
+                writer.Baseline("scene-a", file);
+                AssertSame(file, writer.StateAt("scene-a", 3, out _), "the state adopted at the position");
+            }
+        }
+
+        [Test]
         public void DamagedCheckpointFallsBackToThePreviousOne()
         {
             EngineStepWriter.CheckpointEvery = 10;

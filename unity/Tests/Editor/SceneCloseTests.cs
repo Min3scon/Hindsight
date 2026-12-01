@@ -51,6 +51,25 @@ namespace Hindsight.Editor.Tests
         public IEnumerator UnloadingAnAdditiveSceneRecordsThePendingEdit()
             => EditThenClose(scene => Assert.IsTrue(EditorSceneManager.CloseScene(scene, false)), true);
 
+        // A child reparented, keeping its world position, under a parent that moved earlier in the same operation: its
+        // local position changes too, with no report of its old values (found in #225).
+        [UnityTest]
+        public IEnumerator ReparentingUnderAParentThatMovedRecordsTheChildsLocalPosition() => EditThenClose(null, false, parentMovedFirst: true);
+
+        [UnityTest]
+        public IEnumerator ReparentingUnderAParentThatMovedThenClosingRecordsTheChildsLocalPosition()
+            => EditThenClose(scene => EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), false, parentMovedFirst: true);
+
+        // Closed without saving and opened again: the scene is the file, the state at the step it was saved at, and the
+        // discarded edit is still the step after it (found in #225).
+        [UnityTest]
+        public IEnumerator ReopeningASceneClosedWithoutSavingIsAtTheStepItWasSavedAt()
+            => EditThenClose(scene => EditorSceneManager.OpenScene(OtherPath, OpenSceneMode.Single), false, reopen: true);
+
+        [UnityTest]
+        public IEnumerator ANewEditorSessionAfterClosingWithoutSavingIsAtTheStepItWasSavedAt()
+            => EditThenClose(scene => EditorSceneManager.OpenScene(OtherPath, OpenSceneMode.Single), false, reopen: true, newSession: true);
+
         [UnityTest]
         public IEnumerator QuittingRecordsThePendingEdit()
         {
@@ -67,8 +86,11 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>Edits a saved scene (a move, an added component and a new parent, one operation), closes it within the
-        /// settle time, then walks the journal read again: the scene before the edit, then the edit, and no step more.</summary>
-        private IEnumerator EditThenClose(Action<Scene> close, bool additive)
+        /// settle time, then walks the journal read again: the scene before the edit, then the edit, and no step more.
+        /// <paramref name="reopen"/> opens the scene again from its file (<paramref name="newSession"/>: with the journal
+        /// read again first, as the next editor session does): it is at the step before the edit, and the next edit starts
+        /// a branch, keeping the discarded one.</summary>
+        private IEnumerator EditThenClose(Action<Scene> close, bool additive, bool parentMovedFirst = false, bool reopen = false, bool newSession = false)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
             journalPath = Path.Combine(Path.GetTempPath(), "hsclose-" + Guid.NewGuid().ToString("N") + ".journal");
@@ -90,11 +112,11 @@ namespace Hindsight.Editor.Tests
             SceneState seeded = Live(scene);
 
             Undo.IncrementCurrentGroup();
-            // The new parent first, while it is at the origin: a parent that already moved changes the child's local
-            // position too, which the recorder misses with or without a close (a separate bug).
-            Undo.SetTransformParent(child.transform, a.transform, "Edit");
+            // The child keeps its world position: under the parent after it moved, its local position changes too.
+            if (!parentMovedFirst) Undo.SetTransformParent(child.transform, a.transform, "Edit");
             Undo.RecordObject(a.transform, "Edit");
             a.transform.localPosition = new Vector3(1, 2, 3);
+            if (parentMovedFirst) Undo.SetTransformParent(child.transform, a.transform, "Edit");
             Undo.AddComponent<Rigidbody>(b).mass = 3f;
             Undo.FlushUndoRecordObjects();
             SceneState edited = Live(scene);
@@ -105,13 +127,36 @@ namespace Hindsight.Editor.Tests
             yield return null;
             yield return Quiet(own, sceneId);
             Assert.AreEqual(before + 1, own.StepCount(sceneId), "one step: the edit");
+            if (reopen)
+            {
+                if (newSession)
+                {
+                    HindsightSceneCapture.StepWriter = null;
+                    own.Dispose();
+                    HindsightSceneCapture.StepWriter = own = new EngineStepWriter(journalPath);
+                }
+                Scene again = EditorSceneManager.OpenScene(EditedPath, OpenSceneMode.Single);
+                yield return null;
+                AssertSame(seeded, Live(again), "the scene opened again");
+                Assert.AreEqual(before, own.Position(sceneId), "the scene is at the step it was saved at");
+                AssertSame(seeded, own.StateAt(sceneId, before, out _), "walking to the step it was saved at");
+                AssertSame(edited, own.StateAt(sceneId, before + 1, out _), "walking to the discarded edit");
+                Transform moved = GameObject.Find("HS_b").transform;
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(moved, "Move");
+                moved.localPosition = new Vector3(0, 5, 0);
+                Undo.FlushUndoRecordObjects();
+                yield return WaitUntil(() => own.BranchesOf(sceneId).Count == 2, "the next edit on a branch of its own");
+                yield return Quiet(own, sceneId);
+                Assert.AreEqual(before + 1, own.StepCount(sceneId, JournalStepWriter.BranchId), "the discarded edit is kept");
+            }
 
             HindsightSceneCapture.StepWriter = null;
             own.Dispose();
             using (var reopened = new EngineStepWriter(journalPath))
             {
-                AssertSame(seeded, reopened.StateAt(sceneId, before, out _), "the scene before the edit");
-                AssertSame(edited, reopened.StateAt(sceneId, before + 1, out _), "the edit, with no object deleted,");
+                AssertSame(seeded, reopened.StateAt(sceneId, JournalStepWriter.BranchId, before, out _), "the scene before the edit");
+                AssertSame(edited, reopened.StateAt(sceneId, JournalStepWriter.BranchId, before + 1, out _), "the edit, with no object deleted,");
             }
             File.Delete(journalPath);
         }
