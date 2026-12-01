@@ -98,6 +98,11 @@ namespace Hindsight.Editor.Preferences
             store.style.marginTop = 8;
             store.style.unityFontStyleAndWeight = FontStyle.Italic;
             root.Add(store);
+            var remove = new Button(() => HindsightData.Remove()) { text = HindsightData.ButtonText,
+                tooltip = "Deletes the recorded history of every Scene in this project, after asking." };
+            remove.style.alignSelf = Align.FlexStart;
+            remove.style.marginTop = 8;
+            root.Add(remove);
             return root;
         }
 

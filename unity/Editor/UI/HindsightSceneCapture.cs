@@ -98,18 +98,26 @@ namespace Hindsight.Editor
             if (journal != null && LastError != null)
                 throw new InvalidOperationException("Resolve the capture error before clearing history so queued changes in other Scenes are not discarded.", LastError);
 
-            HindsightPreferences prefs = HindsightSettings.Preferences;
-            bool resumeRecording = prefs != null && prefs.recordingEnabled;
-            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
-            StopCapture();
-
-            try
+            return WhileStopped(() =>
             {
                 string projectRoot = Path.GetDirectoryName(Application.dataPath);
                 string path = Path.Combine(projectRoot, ".hindsight", "history.hnd");
                 using (var historyJournal = new HistoryJournal(path))
                     return historyJournal.RemoveSceneRecords(sceneId, keepLastSteps);
-            }
+            });
+        }
+
+        /// <summary>Runs <paramref name="action"/> with the preview ended, capture stopped (what was pending written
+        /// first) and no journal open, then records again when Record Everything is on.</summary>
+        internal static T WhileStopped<T>(Func<T> action)
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            bool resumeRecording = prefs != null && prefs.recordingEnabled;
+            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            StopCapture();
+            HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
+
+            try { return action(); }
             finally
             {
                 if (resumeRecording && prefs != null && prefs.recordingEnabled) Configure();

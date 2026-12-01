@@ -52,5 +52,7 @@ namespace Hindsight.Editor
         [Tooltip("History object ID of the scene object the timelapse camera should follow. Empty uses the Scene View pivot.")]
         public string timelapseCenterPointId = string.Empty;
         public HindsightColours colours;
+        /// <summary>The first-run notice was shown in this project (<see cref="HindsightWelcome"/>); not a setting.</summary>
+        [HideInInspector] public bool welcomed;
     }
 }
