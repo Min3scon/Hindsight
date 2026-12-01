@@ -309,6 +309,78 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // The review on #173, problem 1 (#219 x #224): the first save after a branch dropped the other branch.
+        [Test]
+        public void AKeptBranchSurvivesSavingTheScene()
+        {
+            EngineStepWriter.CheckpointEvery = 2;
+            string main, branch;
+            var digests = new Dictionary<string, string>();
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 3; i++) writer.Write(JournalTests.Move(Scene, "o" + i % 3, i));
+                main = writer.BranchOf(Scene);
+                writer.MoveCursor(Scene, main, 1);
+                writer.Write(JournalTests.Move(Scene, "o0", 100)); // editing after a jump back starts a branch
+                branch = writer.BranchOf(Scene);
+                Assert.AreNotEqual(main, branch);
+                writer.MoveCursor(Scene, main, 2);
+                writer.Saved(Scene);
+                foreach (string b in new[] { main, branch })
+                    for (int k = 0; k <= writer.StepCount(Scene, b); k++) digests[b + k] = writer.StateAt(Scene, b, k, out _).Digest();
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                CollectionAssert.AreEqual(new[] { main, branch }, writer.BranchesOf(Scene));
+                Assert.AreEqual(3, writer.StepCount(Scene, main), "the old future is kept");
+                Assert.AreEqual(2, writer.StepCount(Scene, branch));
+                Assert.AreEqual(main, writer.BranchOf(Scene), "the position is kept");
+                Assert.AreEqual(2, writer.Position(Scene));
+                foreach (string b in new[] { main, branch })
+                    for (int k = 0; k <= writer.StepCount(Scene, b); k++)
+                        Assert.AreEqual(digests[b + k], writer.StateAt(Scene, b, k, out _).Digest(), b + " step " + k);
+                writer.MoveCursor(Scene, branch, 2);
+                Assert.AreEqual(branch, writer.RecordAt(Scene, 1).BranchId, "a branch's own step keeps its branch");
+                writer.Write(JournalTests.Move(Scene, "o1", 200));
+                writer.Saved(Scene);
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(3, writer.StepCount(Scene, main), "a second save keeps the other branch too");
+                Assert.AreEqual(3, writer.StepCount(Scene, branch));
+            }
+        }
+
+        [Test]
+        public void AKeptBranchSurvivesRewritingTheJournal()
+        {
+            EngineStepWriter.CheckpointEvery = 2;
+            string asset = Guid.NewGuid().ToString("N"), main, branch;
+            using (EngineStepWriter writer = OpenWithoutFiles())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 3; i++) writer.Write(WithAsset(JournalTests.Move(Scene, "o" + i % 3, i), asset));
+                main = writer.BranchOf(Scene);
+                writer.MoveCursor(Scene, main, 1);
+                writer.Write(JournalTests.Move(Scene, "o0", 100));
+                branch = writer.BranchOf(Scene);
+                writer.PurgeAssets(new[] { asset }); // no file: the scene's records are rewritten in the journal
+                Assert.AreEqual("asset-deleted", writer.RecordAt(Scene, 0).Kind);
+                writer.Compact();
+            }
+            using (EngineStepWriter writer = OpenWithoutFiles())
+            {
+                CollectionAssert.AreEqual(new[] { main, branch }, writer.BranchesOf(Scene));
+                Assert.AreEqual(3, writer.StepCount(Scene, main));
+                Assert.AreEqual(2, writer.StepCount(Scene, branch));
+                Assert.AreEqual(branch, writer.BranchOf(Scene));
+                Assert.AreEqual("asset-deleted", writer.RecordAt(Scene, 0).Kind, "the purge reaches a step the branches share");
+                Assert.AreEqual(branch, writer.RecordAt(Scene, 1).BranchId);
+                writer.StateAt(Scene, main, 3, out _);
+            }
+        }
+
         [Test]
         public void TheFileTakesFarLessThanTheJournalPerThousandSteps()
         {

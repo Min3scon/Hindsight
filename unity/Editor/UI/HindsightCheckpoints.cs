@@ -817,19 +817,24 @@ namespace Hindsight.Editor
         public void Saved(string sceneId, bool opened = false)
         {
             SceneHistory h = History(sceneId);
-            if (h.SavedBranch != h.Active.Id || h.SavedStep != h.Position)
+            bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position;
+            h.SavedBranch = h.Active.Id;
+            h.SavedStep = h.Position;
+            if (opened) // the file already holds what was saved: opening writes nothing to it
             {
-                h.SavedBranch = h.Active.Id;
-                h.SavedStep = h.Position;
-                WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep }, new byte[0]);
+                if (moved) WriteSaved(sceneId, h);
+                return;
             }
-            if (opened) return; // the file already holds what was saved: opening writes nothing to it
             // shortcut: behind the last step after a jump, a save writes no checkpoint (reopening adopts one at the cursor).
             // The file is written either way (the review on #173: an early return here kept the history out of it).
             if (h.Position == h.Steps.Count && CurrentOf(sceneId, h) != null && h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count)
                 WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
-            SaveFile(sceneId, h);
+            // Saving the file rewrites the scene's journal records, the saved position among them (when it isn't the file's end).
+            if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
         }
+
+        private void WriteSaved(string sceneId, SceneHistory h)
+            => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep }, new byte[0]);
 
         /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
         public void DamageCheckpoint(string sceneId, int step)
