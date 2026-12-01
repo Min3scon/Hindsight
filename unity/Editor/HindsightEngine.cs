@@ -45,6 +45,15 @@ namespace Hindsight.Data
         [DllImport(Lib)] internal static extern int hs_history_step(HistoryHandle h, nuint i, out IntPtr data, out nuint len);
         [DllImport(Lib)] internal static extern int hs_history_goto(HistoryHandle h, nuint pos, out nuint from, out nuint to);
         [DllImport(Lib)] internal static extern nuint hs_history_drop_oldest(HistoryHandle h, nuint n);
+        // The delta codec, the codec and the step container (#203); a buffer the engine writes into is passed as ref to its first byte.
+        [DllImport(Lib)] internal static extern int hs_delta_diff(byte[] old, byte[] new_, nuint n, nuint isz, nuint w, out HsBuf out_idx, out HsBuf out_vals);
+        [DllImport(Lib)] internal static extern int hs_delta_apply(ref byte arr, nuint arr_len, byte[] idx, nuint idx_len, byte[] vals, nuint vals_len, nuint isz, nuint w, [MarshalAs(UnmanagedType.U1)] bool xor, [MarshalAs(UnmanagedType.U1)] bool forward);
+        [DllImport(Lib)] internal static extern int hs_delta_pack(byte[] idx, nuint idx_len, byte[] vals, nuint vals_len, nuint isz, nuint w, [MarshalAs(UnmanagedType.U1)] bool predict, out byte out_code, out HsBuf out_index, out HsBuf out_vals);
+        [DllImport(Lib)] internal static extern int hs_delta_unpack(byte[] index, nuint index_len, byte code, nuint k, byte[] vals, nuint vals_len, nuint isz, nuint w, [MarshalAs(UnmanagedType.U1)] bool add, ref byte idx_out, nuint idx_out_len, ref byte vals_out, nuint vals_out_len);
+        [DllImport(Lib)] internal static extern int hs_codec_compress(byte[] data, nuint n, byte[] name, [MarshalAs(UnmanagedType.U1)] bool strong, out HsBuf out_);
+        [DllImport(Lib)] internal static extern int hs_codec_decompress(byte[] blob, nuint n, long expected, out HsBuf out_);
+        [DllImport(Lib)] internal static extern int hs_step_encoding(byte[] blob, nuint n, out byte out_);
+        [DllImport(Lib)] internal static extern int hs_steps_apply(HsSlice[] blobs, nuint n, ref HsArray arrays, nuint narr, [MarshalAs(UnmanagedType.U1)] bool forward, nuint threads, out nuint out_done);
     }
 
     /// <summary>Bytes the engine allocated (hs_buf_free gives them back).</summary>
@@ -54,6 +63,10 @@ namespace Hindsight.Data
     /// <summary>Bytes the caller owns.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct HsSlice { public IntPtr data; public nuint len; }
+
+    /// <summary>One channel array for hs_steps_apply; `changed` is a byte so the struct stays blittable and `ref arrays[0]` passes the whole array.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct HsArray { public IntPtr key; public nuint key_len; public IntPtr data; public nuint len; public nuint isz; public byte changed; }
 
     internal abstract class EngineHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
@@ -89,11 +102,11 @@ namespace Hindsight.Data
 
         internal static void Released() => Interlocked.Increment(ref released);
 
-        /// <summary>This platform's engine plugin in the package. Only Windows x64 is built yet; the macOS and Linux
-        /// files are where #201's CI will put them.</summary>
+        /// <summary>This platform's engine plugin in the package (tools/build_unity_plugins.sh builds all three, #201).</summary>
         public static string PluginFile =>
             RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "Plugins/x86_64/hindsight.dll (Windows x64)"
-            : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? "Plugins/macOS/libhindsight.dylib (macOS, Intel and Apple Silicon)"
+            : RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? (RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+                ? "Plugins/macOS/arm64/libhindsight.dylib (macOS, Apple Silicon)" : "Plugins/macOS/x86_64/libhindsight.dylib (macOS, Intel)")
             : "Plugins/Linux/x86_64/libhindsight.so (Linux x64)";
 
         /// <summary>The exception for an engine error code, with the engine's words.</summary>
