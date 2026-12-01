@@ -1,0 +1,55 @@
+using UnityEngine;
+
+namespace Hindsight.Editor
+{
+    public enum HindsightTimelapseResolution
+    {
+        HD720,
+        FullHD1080,
+        QHD1440,
+        UHD4K
+    }
+
+    public enum HindsightCaptureCamera
+    {
+        SceneView,
+        Perspective,
+        Orthographic,
+        TopDown,
+        Front,
+        Side
+    }
+
+    public enum HindsightTimelapseFormat
+    {
+        MP4,
+        GIF
+    }
+
+    public sealed class HindsightPreferences : ScriptableObject
+    {
+        [Tooltip("Record object creation, deletion and Transform changes in Edit Mode.")]
+        public bool recordingEnabled = true;
+        public bool showTimeline = true;
+        public bool showPosition;
+        [Min(16), Tooltip("Maximum scene-history operations applied during each Editor update while scrubbing. Lower values keep the Editor more responsive on large histories.")]
+        public int previewOperationsPerUpdate = 256;
+        [Range(1, 128), Tooltip("Maximum scene root objects cloned during each Editor update when opening a preview.")]
+        public int previewRootsPerUpdate = 8;
+        [Tooltip("Project-relative folder where Hindsight timelapses are saved.")]
+        public string timelapseOutputFolder = "Assets/Plugins/Hindsight/Exports";
+        [Range(2, 1000), Tooltip("Maximum number of frames sampled across the selected scene history for the export.")]
+        public int timelapseFrameCount = 300;
+        [Tooltip("File format used for the captured timelapse.")]
+        public HindsightTimelapseFormat timelapseFormat = HindsightTimelapseFormat.MP4;
+        [Tooltip("Number of newest timeline steps to retain when clearing history. -1 clears all steps.")]
+        public int keepLastTimelineSteps = -1;
+        [Tooltip("Output dimensions for the Hindsight capture.")]
+        public HindsightTimelapseResolution timelapseResolution = HindsightTimelapseResolution.HD720;
+        [Tooltip("Camera view used when rendering the Hindsight timelapse.")]
+        public HindsightCaptureCamera captureCamera = HindsightCaptureCamera.SceneView;
+        [Tooltip("History object ID of the scene object the timelapse camera should follow. Empty uses the Scene View pivot.")]
+        public string timelapseCenterPointId = string.Empty;
+        public HindsightColours colours;
+    }
+}

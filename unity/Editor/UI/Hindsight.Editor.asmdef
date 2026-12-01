@@ -1,0 +1,7 @@
+{
+  "name": "Hindsight.Editor",
+  "rootNamespace": "Hindsight.Editor",
+  "includePlatforms": ["Editor"],
+  "references": ["Hindsight.Data"],
+  "autoReferenced": true
+}

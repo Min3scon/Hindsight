@@ -1,0 +1,11 @@
+{
+  "name": "com.hindsight",
+  "version": "0.1.0",
+  "displayName": "Hindsight",
+  "description": "Editor-only scene history for Unity 6: records objects created, deleted and moved, shows them on a Scene View timeline and exports MP4/GIF time-lapses.",
+  "unity": "6000.0",
+  "dependencies": {
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.jsonserialize": "1.0.0"
+  }
+}

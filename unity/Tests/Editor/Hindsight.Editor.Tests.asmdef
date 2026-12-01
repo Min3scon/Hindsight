@@ -1,0 +1,21 @@
+{
+  "name": "Hindsight.Editor.Tests",
+  "rootNamespace": "Hindsight.Editor.Tests",
+  "references": [
+    "Hindsight.Data",
+    "Hindsight.Editor",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ]
+}
