@@ -65,6 +65,8 @@ namespace Hindsight.Editor
         // The selected and recently changed objects and the scene settings are watched; a root whose transform count
         // moved is walked for objects added, removed or moved below it.
         private static readonly Dictionary<int, int> dirtyCounts = new Dictionary<int, int>();
+        // Objects a jump wrote, with their dirty counts then: Unity reports those writes next update (#179).
+        private static readonly Dictionary<int, int> adoptedCounts = new Dictionary<int, int>();
         private static readonly Dictionary<int, int> hierarchyCounts = new Dictionary<int, int>();
         private static readonly List<int> recent = new List<int>();
         private static readonly HashSet<int> walkedRoots = new HashSet<int>();
@@ -205,7 +207,7 @@ namespace Hindsight.Editor
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
-                Undo.undoRedoPerformed += OnUndoRedo;
+                Undo.undoRedoEvent += OnUndoRedo;
                 EditorApplication.hierarchyChanged += OnHierarchyChanged;
                 Selection.selectionChanged += OnSelectionChanged;
                 EditorApplication.update += PollDirty;
@@ -229,7 +231,86 @@ namespace Hindsight.Editor
         }
 
         private static bool Active => initialized && LastError == null && !HindsightTimelineReplay.IsPreviewing
-            && !EditorApplication.isPlayingOrWillChangePlaymode;
+            && !Suspended && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        // ---- Jumps (#179): a restore writes the past into the scene; that is not a user step.
+
+        /// <summary>True while a jump writes into the scene: what Unity reports then is not recorded.</summary>
+        public static bool Suspended;
+        private const string RestoredKey = "Hindsight.ObjectRestored.";
+        // Objects a jump made, by instance: saving turns their own IDs into aliases of the recorded ones.
+        private static readonly Dictionary<int, string> restoredObjects = new Dictionary<int, string>();
+
+        /// <summary>The loaded object with this history ID, or null.</summary>
+        internal static GameObject FindLive(string objectId)
+            => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null ? known.Target : null;
+
+        /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
+        internal static void CommitNow()
+        {
+            if (Active) Timed(CommitPending);
+        }
+
+        /// <summary>A jump made this object for a recorded one: it keeps that history ID (through domain reloads too).</summary>
+        internal static void Bind(GameObject gameObject, string objectId)
+        {
+            int instanceId = gameObject.GetInstanceID();
+            objectIds[instanceId] = objectId;
+            restoredObjects[instanceId] = objectId;
+            SessionState.SetString(RestoredKey + instanceId, objectId);
+        }
+
+        /// <summary>A jump or its Undo made these objects of <paramref name="scene"/> the recorded state: they become the
+        /// known state without a step, and their values are read again when next needed.</summary>
+        internal static void Adopt(Scene scene, ICollection<string> ids, Func<string, GameObject> find)
+        {
+            if (!initialized) return;
+            Timed(() =>
+            {
+                string sceneId = SceneIdOf(scene);
+                var live = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+                foreach (string id in ids)
+                {
+                    if (id == SceneSettingsId) continue;
+                    GameObject gameObject = find(id);
+                    if (gameObject != null) { Bind(gameObject, id); live[id] = gameObject; }
+                    else if (knownObjects.TryGetValue(id, out ObjectSnapshot old))
+                    {
+                        ForgetValues(old);
+                        RemoveKnown(old);
+                        objectIds.Remove(old.InstanceId);
+                    }
+                }
+                var parents = new HashSet<Transform>();
+                bool roots = false;
+                foreach (KeyValuePair<string, GameObject> pair in live)
+                {
+                    knownObjects.TryGetValue(pair.Key, out ObjectSnapshot old);
+                    if (old != null) ForgetValues(old);
+                    ObjectSnapshot snapshot = CaptureSnapshot(pair.Value, sceneId, old, old == null);
+                    SetKnown(snapshot);
+                    ForgetValues(snapshot);
+                    adoptedCounts[pair.Value.GetInstanceID()] = EditorUtility.GetDirtyCount(pair.Value);
+                    Transform root = pair.Value.transform.root;
+                    hierarchyCounts[root.gameObject.GetInstanceID()] = root.hierarchyCount;
+                    foreach (int component in snapshot.ComponentIds)
+                        if (component != 0) adoptedCounts[component] = EditorUtility.GetDirtyCount(component);
+                    if (pair.Value.transform.parent != null) parents.Add(pair.Value.transform.parent);
+                    else roots = true;
+                }
+                // Their siblings moved up or down with them: their known indices follow, or they would be a step.
+                var siblings = new List<GameObject>();
+                foreach (Transform parent in parents) foreach (Transform child in parent) siblings.Add(child.gameObject);
+                if (roots || parents.Count < live.Count) siblings.AddRange(scene.GetRootGameObjects());
+                foreach (GameObject sibling in siblings)
+                {
+                    if (!objectIds.TryGetValue(sibling.GetInstanceID(), out string siblingId) || live.ContainsKey(siblingId)
+                        || !knownObjects.TryGetValue(siblingId, out ObjectSnapshot known) || known.Target != sibling) continue;
+                    known.SiblingIndex = sibling.transform.GetSiblingIndex();
+                }
+                knownRootCounts[scene.handle] = scene.rootCount;
+            });
+        }
 
         private static bool IsCaptureScene(Scene scene)
             => scene.IsValid() && scene.isLoaded && !EditorSceneManager.IsPreviewScene(scene);
@@ -344,11 +425,28 @@ namespace Hindsight.Editor
                     && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
                 {
                     ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known);
+                    WriteAliases(scene, known);
                     return;
                 }
                 ForgetScene(scene.handle);
                 SeedScene(scene);
             });
+        }
+
+        /// <summary>Saving gave the objects a jump made their own IDs: the journal keeps each as an alias of the recorded
+        /// one, so a new editor session, without SessionState, still knows them (#179).</summary>
+        private static void WriteAliases(Scene scene, string sceneId)
+        {
+            if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
+            var gone = new List<int>();
+            foreach (KeyValuePair<int, string> pair in restoredObjects)
+            {
+                if (!(EditorUtility.InstanceIDToObject(pair.Key) is GameObject gameObject)) { gone.Add(pair.Key); continue; }
+                if (gameObject.scene != scene) continue;
+                GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
+                if (globalId.identifierType == 2 && globalId.targetObjectId != 0) writer.Alias(sceneId, globalId.ToString(), pair.Value);
+            }
+            foreach (int instanceId in gone) restoredObjects.Remove(instanceId);
         }
 
         private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode) => Rebaseline(scene, false);
@@ -431,7 +529,7 @@ namespace Hindsight.Editor
                 for (int i = 0; i < stream.length; i++) Mark(ref stream, i);
             }
             catch (Exception exception) { ReportCaptureError(exception); }
-            finally { recorderClock.Stop(); }
+            finally { recorderClock.Stop(); adoptedCounts.Clear(); }
         }
 
         private static bool Relevant(ref ObjectChangeEventStream stream, int i)
@@ -471,7 +569,7 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.CreateGameObjectHierarchy:
                     stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                    if (IsCaptureScene(created.scene)) createdRoots.Add(created.instanceId);
+                    if (IsCaptureScene(created.scene) && !Adopted(created.instanceId)) createdRoots.Add(created.instanceId);
                     break;
                 case ObjectChangeKind.DestroyGameObjectHierarchy:
                     stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
@@ -479,7 +577,7 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.ChangeGameObjectStructure:
                     stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                    if (IsCaptureScene(structure.scene)) dirtyObjects.Add(structure.instanceId);
+                    if (IsCaptureScene(structure.scene) && !Adopted(structure.instanceId)) dirtyObjects.Add(structure.instanceId);
                     break;
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     // Children may have been added, removed or changed (a prefab applied or reverted).
@@ -488,7 +586,7 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
-                    if (IsCaptureScene(parent.newScene)) dirtyObjects.Add(parent.instanceId);
+                    if (IsCaptureScene(parent.newScene) && !Adopted(parent.instanceId)) dirtyObjects.Add(parent.instanceId);
                     break;
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
@@ -499,19 +597,21 @@ namespace Hindsight.Editor
                     // Every sibling may have moved; Compare keeps the ones whose index changed.
                     stream.GetChangeChildrenOrderEvent(i, out var children);
                     if (!IsCaptureScene(children.scene) || !(EditorUtility.InstanceIDToObject(children.instanceId) is GameObject parentObject)) break;
-                    foreach (Transform child in parentObject.transform) dirtyObjects.Add(child.gameObject.GetInstanceID());
+                    foreach (Transform child in parentObject.transform) if (!Adopted(child.gameObject.GetInstanceID())) dirtyObjects.Add(child.gameObject.GetInstanceID());
                     break;
                 case ObjectChangeKind.ChangeRootOrder:
                     stream.GetChangeRootOrderEvent(i, out var roots);
                     if (!IsCaptureScene(roots.scene)) break;
                     roots.scene.GetRootGameObjects(rootBuffer);
-                    foreach (GameObject root in rootBuffer) dirtyObjects.Add(root.GetInstanceID());
+                    foreach (GameObject root in rootBuffer) if (!Adopted(root.GetInstanceID())) dirtyObjects.Add(root.GetInstanceID());
                     break;
             }
         }
 
-        private static void OnUndoRedo()
+        private static void OnUndoRedo(in UndoRedoInfo info)
         {
+            // Undo or Redo of a jump: the restore takes the scene in first, or the commit below would log it as a step.
+            HindsightRestore.OnUndoRedo(info);
             if (!Active) return;
             // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
             Timed(() => { CommitPending(); operationSerial++; });
@@ -601,8 +701,13 @@ namespace Hindsight.Editor
             }
         }
 
+        /// <summary>A jump's own write, untouched since: the recorder took it in already, so it is not read again (#179).</summary>
+        private static bool Adopted(int instanceId)
+            => adoptedCounts.TryGetValue(instanceId, out int count) && count == EditorUtility.GetDirtyCount(instanceId);
+
         private static void MarkTarget(UnityEngine.Object target)
         {
+            if (target != null && Adopted(target.GetInstanceID())) return;
             if (IsSceneSettings(target)) { settingsDirty = true; dirtyTargets.Add(target.GetInstanceID()); return; }
             GameObject owner = OwnerOf(target);
             if (owner == null) return;
@@ -1173,6 +1278,8 @@ namespace Hindsight.Editor
 
         private static string ResolveObjectId(GameObject gameObject, string sceneId, int instanceId)
         {
+            string restored = SessionState.GetString(RestoredKey + instanceId, string.Empty);
+            if (restored.Length > 0) { restoredObjects[instanceId] = restored; return restored; }
             if (!string.IsNullOrEmpty(gameObject.scene.path))
             {
                 GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
@@ -1182,7 +1289,8 @@ namespace Hindsight.Editor
                     && assetGuid != "00000000000000000000000000000000")
                 {
                     ephemeralIdentities.Remove(instanceId);
-                    return globalId.ToString();
+                    string own = globalId.ToString();
+                    return ((StepWriter ?? defaultWriter) as EngineStepWriter)?.AliasOf(own) ?? own;
                 }
             }
 
@@ -1273,7 +1381,7 @@ namespace Hindsight.Editor
             if (initialized && LastError == null) CommitPending();
             ObjectChangeEvents.changesPublished -= OnChangesPublished;
             Undo.postprocessModifications -= OnPostprocessModifications;
-            Undo.undoRedoPerformed -= OnUndoRedo;
+            Undo.undoRedoEvent -= OnUndoRedo;
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             Selection.selectionChanged -= OnSelectionChanged;
             EditorApplication.update -= PollDirty;

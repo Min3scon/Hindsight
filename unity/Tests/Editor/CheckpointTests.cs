@@ -90,7 +90,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>One random editor operation, made with Undo the way a user makes it.</summary>
-        private static void Operate(System.Random random, List<GameObject> objects, int op)
+        internal static void Operate(System.Random random, List<GameObject> objects, int op)
         {
             objects.RemoveAll(o => o == null);
             int kind = objects.Count < 3 ? 0 : random.Next(9);
@@ -298,9 +298,9 @@ namespace Hindsight.Editor.Tests
 
         // ---- Helpers
 
-        private static SceneState Live(Scene scene) => SceneState.Read(scene, HindsightSceneCapture.GetObjectIdForHistory);
+        internal static SceneState Live(Scene scene) => SceneState.Read(scene, HindsightSceneCapture.GetObjectIdForHistory);
 
-        private static void AssertSame(SceneState expected, SceneState actual, string what)
+        internal static void AssertSame(SceneState expected, SceneState actual, string what)
         {
             List<string> differences = expected.Differences(actual, 12);
             Assert.IsEmpty(differences, what + " differs:\n" + string.Join("\n", differences));
@@ -314,7 +314,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>A state of <paramref name="n"/> root objects o0..o(n-1), each with a Transform.</summary>
-        private static SceneState Grid(int n)
+        internal static SceneState Grid(int n)
         {
             var state = new SceneState();
             for (int i = 0; i < n; i++)
@@ -323,7 +323,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>A step that moves <paramref name="id"/> to x = <paramref name="x"/>, its other state as <paramref name="like"/>.</summary>
-        private static SceneStep Move(string sceneId, string id, int x, SceneObjectState like = null)
+        internal static SceneStep Move(string sceneId, string id, int x, SceneObjectState like = null)
         {
             var step = new SceneStep { SceneId = sceneId };
             SceneObjectState after = like != null
@@ -357,13 +357,13 @@ namespace Hindsight.Editor.Tests
             return step;
         }
 
-        private static double Median(List<double> values)
+        internal static double Median(List<double> values)
         {
             values.Sort();
             return values[values.Count / 2];
         }
 
-        private static IEnumerator Quiet(EngineStepWriter writer, string sceneId)
+        internal static IEnumerator Quiet(EngineStepWriter writer, string sceneId)
         {
             int count = writer.StepCount(sceneId);
             double until = EditorApplication.timeSinceStartup + QuietSeconds;
@@ -374,7 +374,7 @@ namespace Hindsight.Editor.Tests
             }
         }
 
-        private static IEnumerator WaitUntil(Func<bool> condition, string what)
+        internal static IEnumerator WaitUntil(Func<bool> condition, string what)
         {
             double end = EditorApplication.timeSinceStartup + TimeoutSeconds;
             while (!condition())
