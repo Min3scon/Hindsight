@@ -285,6 +285,101 @@ def test_rig_settings_of_an_armature_that_comes_back():
         C.scene.hindsight.use_global = False
 
 
+def _back_and_forward(start, name):
+    """Go back past the step that made the object `name`, then forward again; the object that came back."""
+    C.scene.hindsight.use_global = True
+    try:
+        L.goto_after(start)
+        assert name not in C.scene.objects
+        L.goto_after(L.max_seq())
+    finally:
+        C.scene.hindsight.use_global = False
+    ob = C.scene.objects[name]
+    C.view_layer.update()
+    return ob
+
+
+def test_driver_modifiers_of_an_armature_that_comes_back():
+    """#15 (Rigify's IK and FK switches, found by tests/addon_harness.py): a driver's F-curve modifiers (Rigify
+    inverts a switch with a Generator, 1 - x) were not recorded, so an armature that came back drove its
+    constraints' influence, and on Blender 5 its helper bones' hide, the wrong way round."""
+    L.fresh_scene()
+    L.track_all()
+    L.tick_like("baseline")
+    start = L.max_seq()
+    ob = make_rig()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    tip = ob.pose.bones["Tip"]
+    paths = [(tip.constraints.new("COPY_ROTATION"), "influence")]
+    if "hide" in tip.bl_rna.properties:         # Blender 5: a pose bone's own hide (Rigify drives it)
+        paths.append((tip, "hide"))
+    for owner, prop in paths:
+        fc = owner.driver_add(prop)
+        fc.driver.type, fc.driver.expression = "SCRIPTED", "0.0"
+        while len(fc.modifiers):                # (Blender 4 adds a Generator 0 + x)
+            fc.modifiers.remove(fc.modifiers[0])
+        m = fc.modifiers.new("GENERATOR")
+        m.coefficients = (1.0, -1.0)
+
+    def state(ob):
+        tip = ob.pose.bones["Tip"]
+        return ([(fc.data_path, [(m.type, m.mode, _r(m.coefficients)) for m in fc.modifiers])
+                 for fc in ob.animation_data.drivers],
+                round(tip.constraints[0].influence, 4), getattr(tip, "hide", None))
+    L.tick_like("add a rig with switches")
+    C.view_layer.update()
+    want = state(ob)
+    assert want[1] == 1.0 and want[2] in (None, True), want
+    ob = _back_and_forward(start, "Rig")
+    assert state(ob) == want, (state(ob), want)
+
+
+def test_addon_bone_settings_of_an_armature_that_comes_back():
+    """#15 (Rigify's rigify_type and rigify_parameters, found by tests/addon_harness.py): Blender 5 keeps an
+    add-on's pose bone settings apart from the custom properties, and the body kept them only through the
+    add-on's properties: an armature that came back while the add-on was off lost them, and a group of
+    settings (rigify_parameters) was lost even with the add-on on. Blender 4 keeps them as custom properties."""
+
+    class HSBoneParams(bpy.types.PropertyGroup):
+        size: bpy.props.FloatProperty(default=1.0)
+
+    def register():
+        bpy.utils.register_class(HSBoneParams)
+        bpy.types.PoseBone.hs_type = bpy.props.StringProperty()
+        bpy.types.PoseBone.hs_params = bpy.props.PointerProperty(type=HSBoneParams)
+
+    def unregister():
+        del bpy.types.PoseBone.hs_type, bpy.types.PoseBone.hs_params
+        bpy.utils.unregister_class(HSBoneParams)
+
+    def state(ob):
+        tip = ob.pose.bones["Tip"]
+        return tip.hs_type, round(tip.hs_params.size, 4)
+
+    register()
+    try:
+        L.fresh_scene()
+        L.track_all()
+        L.tick_like("baseline")
+        start = L.max_seq()
+        ob = make_rig()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        ob.pose.bones["Tip"].hs_type, ob.pose.bones["Tip"].hs_params.size = "limbs.arm", 2.5
+        L.tick_like("add a rig")
+        want = state(ob)
+        assert want == ("limbs.arm", 2.5), want
+        ob = _back_and_forward(start, "Rig")               # the add-on on
+        assert state(ob) == want, ("on", state(ob), want)
+        unregister()                                       # and off
+        try:
+            _back_and_forward(start, "Rig")
+        finally:
+            register()
+        assert state(C.scene.objects["Rig"]) == want, ("off", state(C.scene.objects["Rig"]), want)
+    finally:
+        unregister()
+
+
 def test_body_reads_the_pose_once_a_step():
     """R095: a step that changes an armature reads its body twice (the scene's kept bodies, then the object's
     own changes); its pose (on a generated Rigify rig most of the body) is read for the first only, from the
@@ -312,6 +407,8 @@ if __name__ == "__main__":
     H.run(test_body_reads_the_pose_once_a_step)
     H.run(test_armature_constraint_targets)
     H.run(test_rig_settings_of_an_armature_that_comes_back)
+    H.run(test_driver_modifiers_of_an_armature_that_comes_back)
+    H.run(test_addon_bone_settings_of_an_armature_that_comes_back)
     H.run(test_pose_comes_back)
     H.run(test_animated_bone_left_out)
     H.run(test_bones_come_back)

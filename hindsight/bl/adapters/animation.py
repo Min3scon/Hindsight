@@ -61,6 +61,9 @@ def _driver_values(fc) -> dict:
     out["vars"] = [{"name": v.name, "type": v.type,
                     "targets": [dict(struct_values(t, _TARGET_SKIP), id_type=t.id_type) for t in v.targets]}
                    for v in d.variables]
+    # #15: its F-curve modifiers (Rigify inverts its switches with a Generator, 1 - x)
+    # shortcut: an Envelope's control points (a list) are not kept; record them if an add-on needs them
+    out["mods"] = [dict(struct_values(m), type=m.type) for m in fc.modifiers]
     return out
 
 
@@ -115,6 +118,9 @@ def _write_drivers(ob, ad, want: list) -> None:
         if fc is None:
             continue
         cur = _driver_values(fc)
+        mods = w.get("mods")
+        if mods is None:                # (recorded before #15: its modifiers are left as they are)
+            del cur["mods"]
         if cur == w:
             continue
         d = fc.driver
@@ -136,6 +142,17 @@ def _write_drivers(ob, ad, want: list) -> None:
                     pass
                 set_struct_values(t, {k: x for k, x in tw.items() if k != "id_type"})
         _set_keys(fc, w.get("keys") or {})
+        if mods is not None:
+            if [m["type"] for m in mods] != [m.type for m in fc.modifiers]:
+                while len(fc.modifiers):
+                    fc.modifiers.remove(fc.modifiers[0])
+                for m in mods:
+                    try:
+                        fc.modifiers.new(m["type"])
+                    except Exception as e:
+                        log.error_once(("fmodifier", str(e)), f"could not restore a driver's modifier: {e}", e)
+            for m, mw in zip(fc.modifiers, mods):
+                set_struct_values(m, {k: x for k, x in mw.items() if k != "type"})
 
 
 def _write_nla(ad, want: list) -> None:

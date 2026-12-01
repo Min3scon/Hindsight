@@ -4,9 +4,10 @@ from __future__ import annotations
 import bpy
 from .. import idmap, log
 from .core import _UI_PROPS, _props, animated_slots, normalise, set_struct_values, struct_values
-from .idprops import _group_json, _write_group
+from .idprops import _group_json, _sys_group, _write_group
 from .keys import ANIMATED, _BONES_CACHE
 from .membership import _write_constraints, constraint_row
+from .settings import _skip_with_runtime
 
 
 _BONE_SKIP = frozenset(_UI_PROPS | {"name", "hide", "hide_select", "select", "select_head", "select_tail"})
@@ -153,21 +154,27 @@ def pose_values(ob) -> dict:
 
 def body_pose(ob, pose=None) -> dict:
     """The pose an object's body keeps (#15): pose_values (or pose, what the step just read: R095) with each
-    pose bone's other settings."""
+    pose bone's other settings and, on Blender 5, its add-on settings (sys: kept with the add-on off)."""
     bones = ob.pose.bones if ob.pose is not None else ()
-    if not isinstance(pose, dict) or pose.keys() != {pb.name for pb in bones}:
+    names = bones.keys() if bones else []          # (one call: not a name a bone)
+    if not isinstance(pose, dict) or pose.keys() != set(names):
         pose = pose_values(ob)
     if not pose:
         return pose
-    values = _pose_settings(bones, animated_slots(ob) if ob.animation_data is not None else {})
-    return {pb.name: {**pose[pb.name], "values": v} for pb, v in zip(bones, values)}
+    values = _pose_settings(bones, animated_slots(ob) if ob.animation_data is not None else {}, names)
+    out = {name: {**pose[name], "values": v} for name, v in zip(names, values)}
+    if hasattr(bones[0], "bl_system_properties_get"):   # Blender 5 keeps add-ons' settings apart (D114, #15)
+        for pb, row in zip(bones, out.values()):
+            g = pb.bl_system_properties_get()
+            row["sys"] = _group_json(g.id_properties_ensure(), pb) if g is not None else {}
+    return out
 
 
 _BULK = frozenset(("FLOAT", "INT", "BOOLEAN"))      # foreach_get gives them as getattr does
 _NONE = object()
 
 
-def _pose_settings(bones, anim) -> list:
+def _pose_settings(bones, anim, names) -> list:
     """Each pose bone's other settings as struct_values reads them, plus the custom shape transform (a pose
     bone, kept by name: #15). Numbers are read a property at a time for all the bones (R095)."""
     n = len(bones)
@@ -176,13 +183,14 @@ def _pose_settings(bones, anim) -> list:
     rna = bones[0].bl_rna.properties
     animated = {}                       # property -> the bones where an animation or driver sets it
     if anim:
-        at = {f'pose.bones["{bpy.utils.escape_identifier(pb.name)}"]': i for i, pb in enumerate(bones)}
+        at = {f'pose.bones["{bpy.utils.escape_identifier(name)}"]': i for i, name in enumerate(names)}
         for path in anim:
             head, _dot, ident = path.rpartition(".")
             if head in at:
                 animated.setdefault(ident, []).append(at[head])
     idents, cols, holes = [], [], []
-    for ident, ptype, is_flag in _props(bones[0], _POSE_SKIP, ()):
+    # add-ons' settings are kept with the custom properties (Blender 4) or in sys (Blender 5): not read twice
+    for ident, ptype, is_flag in _props(bones[0], _skip_with_runtime(bones[0], _POSE_SKIP), ()):
         col = None
         if ptype in _BULK and not rna[ident].array_dimensions[1]:
             k = rna[ident].array_length
@@ -252,6 +260,8 @@ def write_pose(ob, want: dict) -> None:
                 _write_constraints(ob, row.get("constraints") or [], holder=pb,
                                    base=f'pose.bones["{bpy.utils.escape_identifier(pb.name)}"].')
             _write_group(pb, row.get("props") or {})
+            if "sys" in row:                            # (older bodies have none: left as they are)
+                _write_group(_sys_group(pb, bool(row["sys"])), row["sys"], pb)
             vals = row.get("values") or {}
             bone_refs = {k: v["bone"] for k, v in vals.items() if isinstance(v, dict) and "bone" in v}
             if vals:
