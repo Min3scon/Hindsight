@@ -1,16 +1,21 @@
 [package]
 name = "hindsight_native"
-version = "0.9.0"
+version = "0.25.0"
 edition = "2021"
 description = "Hindsight's delta engine (bit-exact twin of hindsight/core/delta.py)"
 license = "GPL-3.0-or-later"
 publish = false
+
+# The workspace (#203): this package is the Python binding; core/ is the engine with no Python in it, cabi/ its C ABI.
+[workspace]
+members = ["core", "cabi"]
 
 [lib]
 name = "hindsight_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+hindsight_core = { path = "core" }
 # abi3-py311: one binary for Python 3.11 (Blender 4.2 to 5.0) and 3.13 (Blender 5.1+).
 # generate-import-lib: the Windows import library, so Windows builds need no Python install.
 pyo3 = { version = "=0.22.6", features = ["extension-module", "abi3-py311", "generate-import-lib"] }

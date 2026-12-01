@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using Hindsight.Data;
 using UnityEngine;
@@ -174,6 +175,111 @@ namespace Hindsight.Editor
             public string path;
             public string before;
             public string after;
+        }
+    }
+
+    /// <summary>Writes steps into the shared engine (#189): each step is one STEP record in the engine journal, its
+    /// metadata JSON the header and the baseline payload the payload, flushed at once. A format 5 step part holds
+    /// the same steps, the metadata as one JSON array of metas. Records then go on to <c>next</c>: the timeline
+    /// still reads the baseline history until #198 moves it into the engine.</summary>
+    public sealed class EngineStepWriter : ISceneStepWriter, IDisposable
+    {
+        private readonly EngineJournal journal;
+        private readonly Action<HistoryRecord> next;
+
+        public EngineStepWriter(string journalPath, Action<HistoryRecord> next = null)
+        {
+            journal = new EngineJournal(journalPath);
+            this.next = next;
+        }
+
+        public void Write(SceneStep step)
+        {
+            HistoryRecord record = JournalStepWriter.ToRecord(step);
+            journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(Meta.Of(record))), record.CopyPayload());
+            journal.Flush(false);
+            next?.Invoke(record);
+        }
+
+        /// <summary>Every step in the journal, as written.</summary>
+        public List<HistoryRecord> ReadBack()
+        {
+            var records = new List<HistoryRecord>();
+            foreach (EngineRecord r in journal.Read())
+                if (r.Type == EngineJournal.StepRecord) records.Add(Meta.ToRecord(Encoding.UTF8.GetString(r.Header), r.Payload));
+            return records;
+        }
+
+        /// <summary>A format 5 step part of every step in the journal, numbered from <paramref name="first"/> on.</summary>
+        public byte[] BuildPart(ulong first = 0)
+        {
+            var payloads = new List<byte[]>();
+            var metas = new List<string>();
+            foreach (EngineRecord r in journal.Read())
+            {
+                if (r.Type != EngineJournal.StepRecord) continue;
+                payloads.Add(r.Payload);
+                metas.Add(Encoding.UTF8.GetString(r.Header));
+            }
+            return Format5.BuildPart(first, payloads, Encoding.UTF8.GetBytes("[" + string.Join(",", metas) + "]")).Part;
+        }
+
+        /// <summary>The steps of a format 5 step part; <see cref="InvalidDataException"/> when it is damaged.</summary>
+        public static List<HistoryRecord> ReadPart(byte[] part)
+        {
+            var (_, steps, metas) = Format5.ReadPart(part);
+            Meta[] items = null;
+            try { if (metas != null) items = JsonUtility.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
+            catch (ArgumentException) { }
+            if (items == null || items.Length != steps.Count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
+            var records = new List<HistoryRecord>(steps.Count);
+            for (int i = 0; i < steps.Count; i++) records.Add(items[i].ToRecord(steps[i]));
+            return records;
+        }
+
+        public void Dispose() => journal.Dispose();
+
+        /// <summary>A step's record fields; field names are the format's.</summary>
+        [Serializable]
+        private sealed class Meta
+        {
+            public string id;
+            public long ticks;
+            public string scene;
+            public string branch;
+            public string kind;
+            public int schema;
+            public bool hasAssets;
+            public string[] assets;
+
+            public static Meta Of(HistoryRecord r) => new Meta
+            {
+                id = r.Id.ToString("N"), ticks = r.UtcTicks, scene = r.SceneId, branch = r.BranchId, kind = r.Kind,
+                schema = r.PayloadVersion, hasAssets = r.HasAssetManifest, assets = new List<string>(r.AssetGuids).ToArray()
+            };
+
+            public static HistoryRecord ToRecord(string json, byte[] payload)
+            {
+                Meta meta;
+                try { meta = JsonUtility.FromJson<Meta>(json); }
+                catch (ArgumentException e) { throw new InvalidDataException("a journal step's metadata is not JSON", e); }
+                return meta.ToRecord(payload);
+            }
+
+            public HistoryRecord ToRecord(byte[] payload)
+            {
+                try { return new HistoryRecord(Guid.ParseExact(id ?? "", "N"), ticks, scene, branch, kind, schema, payload, hasAssets ? assets : null); }
+                catch (Exception e) when (e is ArgumentException || e is FormatException)
+                {
+                    throw new InvalidDataException("a step's metadata is not a Unity step's: " + e.Message, e);
+                }
+            }
+        }
+
+        [Serializable]
+        private sealed class Metas
+        {
+            public Meta[] items;
         }
     }
 }
