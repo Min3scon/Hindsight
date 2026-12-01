@@ -20,7 +20,8 @@ namespace Hindsight.Editor.Tests
         private readonly List<HistoryRecord> captured = new List<HistoryRecord>();
         private Scene scene;
 
-        [Serializable] private class Payload { public string objectId; public State before; public State after; }
+        [Serializable] private class Payload { public string objectId; public State before; public State after; public Entry[] objects; }
+        [Serializable] private class Entry { public State before; public State after; }
         [Serializable] private class State { public string name; public bool active; public Vector3 localPosition; }
 
         [UnitySetUp]
@@ -170,14 +171,19 @@ namespace Hindsight.Editor.Tests
             => JsonUtility.FromJson<Payload>(Encoding.UTF8.GetString(record.CopyPayload()));
 
         // JsonUtility writes a null state as an empty one, so the name comes from whichever side has it.
-        private static string NameOf(Payload payload)
-            => !string.IsNullOrEmpty(payload.after?.name) ? payload.after.name : payload.before?.name;
+        private static string NameOf(State before, State after)
+            => !string.IsNullOrEmpty(after?.name) ? after.name : before?.name;
+
+        // Schema 2 (#177): one step can hold several objects; the first also fills the schema 1 fields.
+        private static bool Names(Payload payload, string name)
+            => NameOf(payload.before, payload.after) == name
+                || (payload.objects != null && Array.Exists(payload.objects, e => NameOf(e.before, e.after) == name));
 
         private int Count(string kind, string name)
-            => captured.FindAll(r => r.Kind == kind && NameOf(Read(r)) == name).Count;
+            => captured.FindAll(r => r.Kind == kind && Names(Read(r), name)).Count;
 
         private HistoryRecord LastRecord(string kind, string name)
-            => captured.FindLast(r => r.Kind == kind && NameOf(Read(r)) == name);
+            => captured.FindLast(r => r.Kind == kind && Names(Read(r), name));
 
         private Payload Last(string kind, string name) => Read(LastRecord(kind, name));
 
