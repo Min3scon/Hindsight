@@ -28,7 +28,8 @@ namespace Hindsight.Editor
 
     public sealed class HindsightPreferences : ScriptableObject
     {
-        [Tooltip("Record object creation, deletion and Transform changes in Edit Mode.")]
+        [Tooltip("Record everything Hindsight captures in Edit Mode scenes. On by default. The choice is kept for this "
+                 + "project in UserSettings/Hindsight/Settings.asset, so package updates keep it.")]
         public bool recordingEnabled = true;
         public bool showTimeline = true;
         public bool showPosition;
