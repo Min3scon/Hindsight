@@ -183,8 +183,8 @@ namespace Hindsight.Editor
 
             EditorGUI.BeginChangeCheck();
             int frameCount = EditorGUILayout.IntSlider(new GUIContent("Timelapse Frames",
-                "Maximum frames sampled evenly across the scene history for the export."),
-                Mathf.Clamp(prefs.timelapseFrameCount, 2, 1000), 2, 1000);
+                "Every step is a frame up to this limit; past it, steps are sampled evenly across the scene history."),
+                Mathf.Clamp(prefs.timelapseFrameCount, 2, HindsightPreferences.MaxTimelapseFrames), 2, HindsightPreferences.MaxTimelapseFrames);
             if (EditorGUI.EndChangeCheck())
             {
                 Undo.RecordObject(prefs, "Change Hindsight Timelapse Frame Limit");
