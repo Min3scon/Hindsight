@@ -21,3 +21,14 @@ node_modules/
 /.cache/
 /tests/site/out/
 /native/target/
+
+# Unity test host project: Unity's generated folders and the history journal the tests write
+/unity/.TestProject/Library/
+/unity/.TestProject/Temp/
+/unity/.TestProject/Logs/
+/unity/.TestProject/UserSettings/
+/unity/.TestProject/.hindsight/
+/unity/.TestProject/*.csproj
+/unity/.TestProject/*.sln
+/unity/.TestProject/ProjectSettings/*
+!/unity/.TestProject/ProjectSettings/ProjectVersion.txt
