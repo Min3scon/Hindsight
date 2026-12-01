@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Hindsight.Editor
 {
@@ -146,6 +149,10 @@ namespace Hindsight.Editor
         // Walking: the version each asset should show, and the versions that were live before the preview.
         private static readonly Dictionary<string, (string File, string Meta)> wanted = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
         private static readonly Dictionary<string, (string File, string Meta)> live = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+        // Shared assets whose users outside the walked scene were named in this preview.
+        private static readonly HashSet<string> warned = new HashSet<string>(StringComparer.Ordinal);
+        // guid of a prefab -> the loaded instances built on it, found once per preview.
+        private static readonly Dictionary<string, List<string>> instancesOf = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         // Set while Hindsight saves, writes or imports: those are not the user's changes.
         private static bool busy;
 
@@ -322,20 +329,32 @@ namespace Hindsight.Editor
             }
         }
 
-        internal static void ShowWalked() => Show(false);
+        /// <summary>Shows the versions walked to. At the history's live end (now) every asset shown so far is back at its
+        /// live version: the version this history's own last step left can be older than an edit another history, or
+        /// anything outside Hindsight, made later (#184).</summary>
+        internal static void ShowWalked(bool atLiveEnd)
+        {
+            if (atLiveEnd)
+            {
+                wanted.Clear();
+                foreach (string guid in live.Keys) wanted[guid] = default;
+            }
+            Show(atLiveEnd);
+        }
 
         /// <summary>When the preview closes: the versions that were live before it, or the user's own where they changed
         /// an asset while previewing.</summary>
         internal static void ShowLive()
         {
-            foreach (KeyValuePair<string, (string, string)> pair in live) wanted[pair.Key] = pair.Value;
-            Show(true);
+            ShowWalked(true);
             live.Clear();
+            warned.Clear();
+            instancesOf.Clear();
             try { File.Delete(LivePath); }
             catch (IOException) { }
         }
 
-        private static void Show(bool closing)
+        private static void Show(bool toLive)
         {
             if (wanted.Count == 0) return;
             var writes = new List<(string Path, string File, string Meta)>();
@@ -345,8 +364,8 @@ namespace Hindsight.Editor
                 foreach (KeyValuePair<string, (string File, string Meta)> pair in wanted)
                 {
                     string guid = pair.Key, path = AssetDatabase.GUIDToAssetPath(guid);
-                    // Prefabs are recorded but not walked: their instances are the live scene's (#184).
-                    if (!Recordable(path) || path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
+                    // A prefab is walked like any asset: its instances, variants and nested parents follow it (#184).
+                    if (!Recordable(path)) continue;
                     AssetDatabase.SaveAssetIfDirty(new GUID(guid));
                     if (!TryRead(path, out (string File, string Meta) now)) continue;
                     // Shown for the first time in this preview, or changed by the user since: that is the live version.
@@ -355,9 +374,12 @@ namespace Hindsight.Editor
                         live[guid] = now;
                         SaveLive();
                     }
-                    (string File, string Meta) version = closing ? live[guid] : pair.Value;
+                    (string File, string Meta) version = toLive ? live[guid] : pair.Value;
+                    if (!toLive && version != now && Held(guid, path, now.File, version.File)) version = now;
                     known[guid] = version;
-                    if (version != now) writes.Add((path, version.File, version.Meta));
+                    if (version == now) continue;
+                    writes.Add((path, version.File, version.Meta));
+                    if (!toLive) NameUsersOutside(guid, path);
                 }
                 if (writes.Count == 0) return;
                 AssetDatabase.StartAssetEditing();
@@ -377,6 +399,103 @@ namespace Hindsight.Editor
                 wanted.Clear();
                 busy = false;
             }
+        }
+
+        // A change to a shared asset belongs to the history that recorded it; walking that history shows the asset's
+        // version to everything that uses it, so the users outside the walked scene are named, once per preview.
+        private static void NameUsersOutside(string guid, string path)
+        {
+            if (!warned.Add(guid)) return;
+            var users = new List<string>();
+            Scene walked = HindsightTimelineReplay.SourceScene;
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded || scene == walked) continue;
+                foreach (GameObject root in scene.GetRootGameObjects())
+                    if (Uses(new UnityEngine.Object[] { root }, path)) users.Add(root.name + " (scene " + scene.name + ")");
+            }
+            // shortcut: reads every prefab's dependencies (cached by Unity) once per asset per preview; index them if a big project feels it.
+            foreach (string prefabGuid in AssetDatabase.FindAssets("t:Prefab", new[] { "Assets" }))
+            {
+                string prefab = AssetDatabase.GUIDToAssetPath(prefabGuid);
+                if (prefab != path && Array.IndexOf(AssetDatabase.GetDependencies(prefab, true), path) >= 0) users.Add(prefab);
+            }
+            if (users.Count == 0) return;
+            Tell("Hindsight is showing " + path + " as it was at this step. Outside this scene's history, " + Names(users)
+                + " also use it and show this version until the preview closes; their own changes are kept.");
+        }
+
+        // Unity rebuilds every loaded instance of a prefab or model written back: an object the version walked to lacks is
+        // destroyed in each instance, with what the instance added to it, its overrides and every reference to it (#184).
+        // So a version that would remove objects is not written while a loaded scene has an instance; the instances are named.
+        private static bool Held(string guid, string path, string from, string to)
+        {
+            if (AssetDatabase.GetMainAssetTypeAtPath(path) != typeof(GameObject) || !Removes(from, to)) return false;
+            if (!instancesOf.TryGetValue(guid, out List<string> instances)) instancesOf[guid] = instances = LoadedInstances(path);
+            if (instances.Count > 0 && warned.Add("held:" + guid))
+                Tell("Hindsight leaves " + path + " as it is in this preview: the version walked to lacks objects that " + Names(instances)
+                    + " use, and writing it back would destroy them there. The preview still shows the scene's instances as recorded.");
+            return instances.Count > 0;
+        }
+
+        private static readonly Regex FileId = new Regex(@"^--- !u!\d+ &(-?\d+)", RegexOptions.Multiline);
+
+        // True when the version walked to lacks an object (GameObject, component, nested prefab part) the version on disk
+        // has, by file ID; a binary model can't be read, so it counts as one.
+        private static bool Removes(string from, string to)
+        {
+            try
+            {
+                string now = Encoding.UTF8.GetString(Store.Get(from)), then = Encoding.UTF8.GetString(Store.Get(to));
+                if (!now.StartsWith("%YAML", StringComparison.Ordinal)) return true;
+                var kept = new HashSet<string>(StringComparer.Ordinal);
+                foreach (Match match in FileId.Matches(then)) kept.Add(match.Groups[1].Value);
+                foreach (Match match in FileId.Matches(now))
+                    if (!kept.Contains(match.Groups[1].Value)) return true;
+                return false;
+            }
+            catch (Exception exception) when (exception is IOException || exception is InvalidDataException) { return true; }
+        }
+
+        // shortcut: reads every transform of the loaded scenes once per prefab per preview; index instances if a big scene feels it.
+        private static List<string> LoadedInstances(string path)
+        {
+            var instances = new List<string>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded) continue;
+                foreach (GameObject root in scene.GetRootGameObjects())
+                    foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (!PrefabUtility.IsOutermostPrefabInstanceRoot(transform.gameObject)) continue;
+                        string source = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(transform.gameObject);
+                        if (source == path || Array.IndexOf(AssetDatabase.GetDependencies(source, true), path) >= 0)
+                            instances.Add(transform.name + " (scene " + scene.name + ")");
+                    }
+            }
+            return instances;
+        }
+
+        private static string Names(List<string> names)
+            => string.Join(", ", names.Count > 8 ? names.GetRange(0, 8) : names) + (names.Count > 8 ? " and " + (names.Count - 8) + " more" : "");
+
+        private static void Tell(string message)
+        {
+            Debug.LogWarning(message);
+            SceneView.lastActiveSceneView?.ShowNotification(new GUIContent("Hindsight: see the Console"), 3);
+        }
+
+        private static bool Uses(UnityEngine.Object[] roots, string path)
+        {
+            foreach (UnityEngine.Object used in EditorUtility.CollectDependencies(roots))
+            {
+                string usedPath = AssetDatabase.GetAssetPath(used);
+                if (usedPath == path || (usedPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) && Array.IndexOf(AssetDatabase.GetDependencies(usedPath, true), path) >= 0))
+                    return true;
+            }
+            return false;
         }
 
         [Serializable]
