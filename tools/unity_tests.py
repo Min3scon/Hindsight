@@ -6,7 +6,7 @@
     python tools/unity_tests.py full --unity all      # every installed editor of a supported series
     python tools/unity_tests.py --unity PATH          # this editor (or set UNITY_EXE)
     python tools/unity_tests.py --filter Baseline     # Unity's -testFilter: names or a regex of full test names
-    python tools/unity_tests.py --graphics            # without -nographics, for tests that need the GPU
+    python tools/unity_tests.py --graphics            # without -nographics, for tests that need the GPU (full does this)
     python tools/unity_tests.py versions [--json]     # the supported versions (tools/unity_versions.json)
     python tools/unity_tests.py report a.xml b.xml    # PASS/FAIL lines for NUnit result files (CI uses this)
 
@@ -251,9 +251,10 @@ def project_in_use(project):
 
 # ----- running ------------------------------------------------------------------------------------------
 
-def build_command(exe, project, part, results, log, fast=False, filt=None, graphics=False):
+def build_command(exe, project, part, results, log, fast=False, filt=None, graphics=None):
+    """graphics None: the full tier renders, so the time-lapse clips run (the review on #173, problem 9); fast doesn't."""
     cmd = [exe, "-batchmode"]
-    if not graphics:
+    if not (not fast if graphics is None else graphics):
         cmd.append("-nographics")
     cmd += ["-projectPath", project, "-runTests", "-testPlatform", PART_NAMES[part],
             "-testResults", results, "-logFile", log]
@@ -283,7 +284,7 @@ def _save(version, part, rc, seconds, cases, log_name):
         json.dump(res, fh, indent=1)
 
 
-def run_part(exe, version, project, part, fast=False, filt=None, graphics=False, timeout=3600):
+def run_part(exe, version, project, part, fast=False, filt=None, graphics=None, timeout=3600):
     d = os.path.join(RESULTS, version)
     os.makedirs(d, exist_ok=True)
     results, log = os.path.join(d, part + ".xml"), os.path.join(d, part + ".log")
@@ -420,7 +421,7 @@ def main(argv=None):
                 run_corpus(version)
                 continue
             status = run_part(exe, version, project, part, fast=a.what == "fast", filt=a.filt,
-                              graphics=a.graphics, timeout=a.timeout)
+                              graphics=a.graphics or None, timeout=a.timeout)
             if status == "FAIL":
                 failed.append(f"{version} {PART_NAMES[part]}")
     print(f"{a.what}: {'failed: ' + ', '.join(failed) if failed else 'no failures'} "

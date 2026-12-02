@@ -97,7 +97,7 @@ namespace Hindsight.Editor.Tests
                 string path = Temp("dedup.mp4");
                 using (var video = new HindsightTimelapseVideo(path, 1280, 720))
                 {
-                    StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", video.Encoder);
+                    StringAssert.Contains(ffmpeg ? "libx265" : "MediaEncoder", video.Encoder, "H.265 by default (#173)");
                     kept.Add(video.AddFrame(a, true));
                     kept.Add(video.AddFrame(a, false));
                     kept.Add(video.AddFrame(almostA, false));
@@ -141,7 +141,7 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void FfmpegGetsConstantQualityH264WithALongKeyFrameInterval()
         {
-            string args = HindsightTimelapseVideo.FfmpegArguments(1280, 720, "out.mp4", HindsightTimelapseVideo.CodecArguments(1280, 720));
+            string args = HindsightTimelapseVideo.FfmpegArguments(1280, 720, "out.mp4", HindsightTimelapseVideo.CodecArguments(1280, 720, HindsightVideoCodec.H264));
             StringAssert.Contains("-f rawvideo -pix_fmt rgba -s 1280x720 -r 30 -i -", args);
             StringAssert.Contains("vflip", args, "Unity's rows run bottom-up");
             StringAssert.Contains("-c:v libx264", args);
@@ -155,10 +155,74 @@ namespace Hindsight.Editor.Tests
             StringAssert.EndsWith("\"out.mp4\"", args);
             for (int i = 0; i < Budgets.GetLength(0); i++)
             {
-                Match cap = Regex.Match(HindsightTimelapseVideo.CodecArguments(Budgets[i, 0], Budgets[i, 1]), @"-maxrate (\d+)k -bufsize (\d+)k");
+                Match cap = Regex.Match(HindsightTimelapseVideo.CodecArguments(Budgets[i, 0], Budgets[i, 1], HindsightVideoCodec.H264), @"-maxrate (\d+)k -bufsize (\d+)k");
                 Assert.IsTrue(cap.Success, "the rate is capped, so hard footage stays inside the budget");
                 Assert.LessOrEqual(int.Parse(cap.Groups[1].Value) * 1000 / 8.0 * SecondsPerBudget, Budgets[i, 2] * 1e6, Budgets[i, 1] + "p");
             }
+        }
+
+        // The review on #173, problem 9: #173 and #174 ask for H.265 by default and AV1 as an option.
+        [Test]
+        public void FfmpegGetsH265ByDefaultAndAV1AsAnOption()
+        {
+            HindsightPreferences prefs = ScriptableObject.CreateInstance<HindsightPreferences>();
+            try { Assert.AreEqual(HindsightVideoCodec.H265, prefs.timelapseCodec, "H.265 by default"); }
+            finally { UnityEngine.Object.DestroyImmediate(prefs); }
+            string h265 = HindsightTimelapseVideo.CodecArguments(1280, 720);
+            StringAssert.Contains("-c:v libx265", h265);
+            StringAssert.Contains("-tag:v hvc1", h265, "the HEVC tag Apple's players need");
+            StringAssert.Contains("-c:v libaom-av1", HindsightTimelapseVideo.CodecArguments(1280, 720, HindsightVideoCodec.AV1));
+            foreach (HindsightVideoCodec codec in Enum.GetValues(typeof(HindsightVideoCodec)))
+                for (int i = 0; i < Budgets.GetLength(0); i++)
+                {
+                    string args = HindsightTimelapseVideo.CodecArguments(Budgets[i, 0], Budgets[i, 1], codec);
+                    StringAssert.Contains("-pix_fmt yuv420p", args, codec + ": 4:2:0 plays everywhere");
+                    Match g = Regex.Match(args, @"-g (\d+)");
+                    Assert.IsTrue(g.Success && int.Parse(g.Groups[1].Value) >= 500, codec + ": a long key frame interval");
+                    Match cap = Regex.Match(args, @"-(?:maxrate|b:v) (\d+)k");
+                    Assert.IsTrue(cap.Success, codec + ": the rate is capped");
+                    Assert.LessOrEqual(int.Parse(cap.Groups[1].Value) * 1000 / 8.0 * SecondsPerBudget, Budgets[i, 2] * 1e6, codec + " " + Budgets[i, 1] + "p");
+                }
+        }
+
+        // Two-pass to the size budget (#173): a first pass over the budget for the clip's length is encoded again.
+        [Test]
+        public void AFirstPassOverTheBudgetIsEncodedAgainInTwoPassesInsideIt()
+        {
+            string ffmpeg = RequireFfmpeg();
+            const int frames = 150, width = 320, height = 180;
+            string path = Temp("twopass.mp4");
+            Texture2D frame = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            try
+            {
+                using (var video = new HindsightTimelapseVideo(path, width, height, ffmpeg, "-c:v libx264 -qp 0 -g 500 -pix_fmt yuv420p", fitToBudget: true)) // lossless: far over
+                {
+                    for (int i = 0; i < frames; i++) video.AddFrame(Blocks(frame, i), true);
+                    video.Complete();
+                    StringAssert.Contains("two-pass", video.Encoder);
+                }
+                double budget = HindsightTimelapseVideo.BudgetBytes(width, height) * frames / HindsightTimelapseVideo.FramesPerSecond / SecondsPerBudget;
+                TestContext.WriteLine("two-pass: " + new FileInfo(path).Length + " bytes, budget " + budget.ToString("F0", CultureInfo.InvariantCulture));
+                Assert.LessOrEqual(new FileInfo(path).Length, budget);
+                CollectionAssert.AreEqual(new[] { Path.GetFileName(path) }, Array.ConvertAll(Directory.GetFiles(Path.GetDirectoryName(path), Path.GetFileName(path) + "*"), Path.GetFileName), "no pass files left behind");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(frame); }
+        }
+
+        /// <summary>Flat 16-pixel blocks of random colours, new every frame: hard for a rate, cheap to code.</summary>
+        private static Texture2D Blocks(Texture2D frame, int seed)
+        {
+            var random = new System.Random(seed);
+            var pixels = new uint[frame.width * frame.height];
+            for (int by = 0; by < frame.height; by += 16)
+                for (int bx = 0; bx < frame.width; bx += 16)
+                {
+                    uint colour = 0xFF000000u | (uint)random.Next(0x1000000);
+                    for (int y = by; y < Math.Min(by + 16, frame.height); y++)
+                        for (int x = bx; x < Math.Min(bx + 16, frame.width); x++) pixels[y * frame.width + x] = colour;
+                }
+            frame.SetPixelData(pixels, 0);
+            return frame;
         }
 
         [Test]
@@ -193,7 +257,7 @@ namespace Hindsight.Editor.Tests
             using (var clip = new TimelapseClip(1280, 720, frames))
             using (var video = new HindsightTimelapseVideo(path, 1280, 720))
             {
-                StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", video.Encoder);
+                StringAssert.Contains(ffmpeg ? "libx265" : "MediaEncoder", video.Encoder, "H.265 by default (#173)");
                 for (int i = 0; i < frames; i++) video.AddFrame(clip.Next(), i == 0 || i == frames - 1);
                 video.Complete();
                 encoded = video.EncodedFrames;
@@ -201,9 +265,6 @@ namespace Hindsight.Editor.Tests
             double bytesPerSecond = new FileInfo(path).Length / (encoded / (double)HindsightTimelapseVideo.FramesPerSecond);
             TestContext.WriteLine("720p clip: " + new FileInfo(path).Length + " bytes, " + encoded + " frames, "
                 + (bytesPerSecond * SecondsPerBudget / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " MB per 3 minutes");
-            if (!ffmpeg && bytesPerSecond * SecondsPerBudget > 10e6)   // stays visible as Ignored, with the number
-                Assert.Ignore("MediaEncoder overshoots its 400 kbit/s target when the camera never stops (U007): "
-                    + (bytesPerSecond * SecondsPerBudget / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " MB per 3 minutes; owner point in the #185 PR.");
             Assert.LessOrEqual(bytesPerSecond * SecondsPerBudget, 10e6, "under 10 MB per 3 minutes at 720p");
         }
 

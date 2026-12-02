@@ -35,6 +35,24 @@ namespace Hindsight.Editor.Tests
         internal static bool Clear(Exception e) =>
             e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no checkpoint", StringComparison.Ordinal));
 
+        // The review on #173, problem 8: a stored asset version is read back with a cap, as the engine's codec reads.
+        [Test]
+        public void AStoredAssetVersionUnpacksToNoMoreThanTheCap()
+        {
+            long saved = AssetBlobStore.MaxUnpacked;
+            try
+            {
+                byte[] packed = AssetBlobStore.Encode(new byte[4 << 20]);
+                AssetBlobStore.MaxUnpacked = 1 << 20;
+                Assert.Less(packed.Length, 64 << 10, "4 MiB of zeros pack into a few KiB");
+                Assert.Throws<InvalidDataException>(() => AssetBlobStore.Decode(packed), "unpacking past the cap is damage");
+                byte[] stored = AssetBlobStore.Encode(new byte[2 << 20]);
+                Assert.AreEqual(0, stored[0], "a version past the cap is stored unpacked");
+                Assert.AreEqual(2 << 20, AssetBlobStore.Decode(stored).Length, "so every version kept reads back");
+            }
+            finally { AssetBlobStore.MaxUnpacked = saved; }
+        }
+
         [Test]
         public void ACheckpointClaimingAnImpossibleSizeIsDamagedWithoutAllocatingIt()
         {

@@ -41,6 +41,10 @@ namespace Hindsight.Editor
         private const int JumpsKept = 64;
 
         public event Action Changed;
+        /// <summary>Owner point (the review on #173, problem 10): before a jump, changes made without Undo on objects the
+        /// recorder doesn't watch are recorded as a step, so the jump restores the recorded past and they stay
+        /// restorable. False: such a change is left in place, as before (a mix of past and present).</summary>
+        internal static bool RecordUnwatchedEdits = true;
 
         private static EngineStepWriter Writer => (HindsightSceneCapture.StepWriter ?? HindsightSceneCapture.DefaultWriter) as EngineStepWriter;
 
@@ -56,6 +60,7 @@ namespace Hindsight.Editor
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight restores the scene in Edit Mode only.");
             Scene scene = LoadedScene(sceneId);
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            if (RecordUnwatchedEdits) HindsightSceneCapture.CheckEveryObject();
             HindsightSceneCapture.CommitNow();
             string fromBranch = writer.BranchOf(sceneId);
             int from = writer.Position(sceneId);

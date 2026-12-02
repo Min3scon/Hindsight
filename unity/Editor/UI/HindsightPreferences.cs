@@ -26,6 +26,15 @@ namespace Hindsight.Editor
         GIF
     }
 
+    /// <summary>The MP4's codec (#173, #174): H.265 by default, AV1 the smallest (not every player has it), H.264 plays
+    /// everywhere. Through an ffmpeg on PATH; without one, Unity's MediaEncoder writes H.264.</summary>
+    public enum HindsightVideoCodec
+    {
+        H265,
+        AV1,
+        H264
+    }
+
     public sealed class HindsightPreferences : ScriptableObject
     {
         [Tooltip("Record everything Hindsight captures in Edit Mode scenes. On by default. The choice is kept for this "
@@ -45,6 +54,8 @@ namespace Hindsight.Editor
         public int timelapseFrameCount = MaxTimelapseFrames;
         [Tooltip("File format used for the captured timelapse.")]
         public HindsightTimelapseFormat timelapseFormat = HindsightTimelapseFormat.MP4;
+        [Tooltip("The MP4's codec: H.265 by default, AV1 the smallest (not every player has it), H.264 plays everywhere. It needs an ffmpeg on PATH; without one Unity writes H.264.")]
+        public HindsightVideoCodec timelapseCodec = HindsightVideoCodec.H265;
         [Tooltip("Number of newest timeline steps to retain when clearing history. -1 clears all steps.")]
         public int keepLastTimelineSteps = -1;
         [Tooltip("Output dimensions for the Hindsight capture.")]

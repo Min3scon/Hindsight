@@ -380,6 +380,55 @@ namespace Hindsight.Editor.Tests
 
         /// <summary>A random history of <paramref name="ops"/> Undo operations, made by the real recorder in a new scene;
         /// <see cref="expected"/> holds the live scene after each step.</summary>
+        // The review on #173, problem 10: an edit made without Undo on an object nothing watches (not selected, not among
+        // the 32 most recently changed) is recorded before a jump, so the jump restores the recorded past, not a mix of
+        // past and present, and the edit stays restorable at the newest step.
+        [UnityTest]
+        public IEnumerator AJumpFirstRecordsAnEditNothingWatchedSoItRestoresThePastAndKeepsTheEdit()
+        {
+            yield return Record(3, 1810);
+            Undo.IncrementCurrentGroup();
+            var other = new GameObject("HS_quiet2", typeof(BoxCollider));
+            Undo.RegisterCreatedObjectUndo(other, "Create another quiet");
+            int first = writer.StepCount(sceneId);
+            yield return WaitUntil(() => writer.StepCount(sceneId) > first, "the other quiet object's step");
+            yield return Quiet(writer, sceneId);
+            Undo.IncrementCurrentGroup();
+            var quiet = new GameObject("HS_quiet", typeof(BoxCollider));
+            Undo.RegisterCreatedObjectUndo(quiet, "Create quiet");
+            int before = writer.StepCount(sceneId);
+            yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the quiet object's step");
+            yield return Quiet(writer, sceneId);
+            int past = writer.StepCount(sceneId);
+            SceneState pastState = Live(scene);
+            Undo.IncrementCurrentGroup();
+            for (int i = 0; i < 33; i++) Undo.RegisterCreatedObjectUndo(new GameObject("HS_many" + i), "Create many");
+            yield return WaitUntil(() => writer.StepCount(sceneId) > past, "the step of 33 objects");
+            yield return Quiet(writer, sceneId);
+            Selection.activeObject = null;
+            int head = writer.StepCount(sceneId);
+
+            quiet.GetComponent<BoxCollider>().size = new Vector3(3, 1, 1); // as a script would, without Undo
+            for (double until = EditorApplication.timeSinceStartup + 1; EditorApplication.timeSinceStartup < until;) yield return null;
+            Assert.AreEqual(head, writer.StepCount(sceneId), "nothing watches the quiet object, so the recorder made no step");
+            SceneState edited = Live(scene);
+
+            Jumps.JumpTo(sceneId, past);
+            AssertDigest(pastState, "the scene after the jump: the recorded past");
+            Jumps.JumpTo(sceneId, Jumps.Length(sceneId));
+            AssertDigest(edited, "the newest step: the edit is kept");
+            HindsightRestore.RecordUnwatchedEdits = false; // the switch: the jump leaves such an edit in place
+            try
+            {
+                other.GetComponent<BoxCollider>().size = new Vector3(5, 1, 1); // no step between names it
+                int length = Jumps.Length(sceneId);
+                Jumps.JumpTo(sceneId, past);
+                Assert.AreEqual(length, Jumps.Length(sceneId), "switched off, no step is recorded first");
+                Assert.AreEqual(new Vector3(5, 1, 1), other.GetComponent<BoxCollider>().size);
+            }
+            finally { HindsightRestore.RecordUnwatchedEdits = true; }
+        }
+
         private IEnumerator Record(int ops, int seed)
         {
             EngineStepWriter.CheckpointEvery = 4;

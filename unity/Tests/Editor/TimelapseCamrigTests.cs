@@ -222,7 +222,7 @@ namespace Hindsight.Editor.Tests
             Manifest manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(Path.Combine(folder, "timelapse.json")));
             Assert.AreEqual(steps + 1, manifest.frameCount, "a frame for every step and the start");
             Assert.That(manifest.encodedFrames, Is.InRange(2, manifest.frameCount));
-            StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", manifest.encoder);
+            StringAssert.Contains(ffmpeg ? "libx265" : "MediaEncoder", manifest.encoder, "H.265 by default (#173)");
             AssertNothingLeft();
             Assert.AreEqual(sceneBefore, SceneDigest(), "the user's scene is untouched");
             Assert.AreEqual(undoBefore, UndoDigest(), "nothing lands on Undo");

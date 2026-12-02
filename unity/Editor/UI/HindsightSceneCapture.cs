@@ -1218,6 +1218,25 @@ namespace Hindsight.Editor
             });
         }
 
+        /// <summary>The dirty check on every object whose values were read, not only the watched ones: before a jump, so a
+        /// change made without Undo on an object nothing watches any more is a step first (the review on #173, problem
+        /// 10). shortcut: an object never read since its scene was adopted has no count to compare, so it is skipped
+        /// (reading every one costs 2 s on 5,000 objects); read them at adoption if that case matters.</summary>
+        internal static void CheckEveryObject()
+        {
+            if (!Active) return;
+            Timed(() =>
+            {
+                foreach (int id in new List<int>(objectIds.Keys))
+                {
+                    if (dirtyCounts.ContainsKey(id)) CheckDirty(id);
+                    if (objectIds.TryGetValue(id, out string objectId) && knownObjects.TryGetValue(objectId, out ObjectSnapshot snapshot))
+                        foreach (int component in snapshot.ComponentIds)
+                            if (component != 0 && dirtyCounts.ContainsKey(component)) CheckDirty(component);
+                }
+            });
+        }
+
         private static void CheckObject(int id)
         {
             CheckDirty(id);

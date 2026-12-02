@@ -25,7 +25,8 @@ namespace Hindsight.Editor
             "Front (Orthographic)",
             "Side (Orthographic)"
         };
-        private static readonly string[] TimelapseFormatLabels = { "MP4 (H.264)", "GIF" };
+        private static readonly string[] TimelapseFormatLabels = { "MP4", "GIF" };
+        private static readonly string[] TimelapseCodecLabels = { "H.265", "AV1 (smallest; not every player)", "H.264 (plays everywhere)" };
 
         private Vector2 scroll;
         private bool showPreferencesSetup = true;
@@ -177,6 +178,18 @@ namespace Hindsight.Editor
                 Undo.RecordObject(prefs, "Change Hindsight Timelapse Format");
                 prefs.timelapseFormat = (HindsightTimelapseFormat)formatIndex;
                 HindsightSettings.Save();
+            }
+            if (prefs.timelapseFormat == HindsightTimelapseFormat.MP4)
+            {
+                EditorGUI.BeginChangeCheck();
+                int codec = EditorGUILayout.Popup(new GUIContent("Codec", "Through an ffmpeg on PATH; without one Unity writes H.264."),
+                    (int)prefs.timelapseCodec, TimelapseCodecLabels);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(prefs, "Change Hindsight Timelapse Codec");
+                    prefs.timelapseCodec = (HindsightVideoCodec)codec;
+                    HindsightSettings.Save();
+                }
             }
             if (prefs.timelapseFormat == HindsightTimelapseFormat.GIF)
                 EditorGUILayout.HelpBox("GIF exports use 256 colours, loop continuously, and can be much larger and slower to export than MP4.", MessageType.Info);

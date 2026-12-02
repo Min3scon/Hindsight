@@ -38,6 +38,7 @@ namespace Hindsight.Editor
         private static int frameWidth;
         private static int frameHeight;
         private static HindsightTimelapseFormat captureFormat;
+        private static HindsightVideoCodec captureCodec;
         private static HindsightCaptureCamera captureCameraPreset;
         private static bool startedPreview;
         private static bool restorePreview;
@@ -211,6 +212,7 @@ namespace Hindsight.Editor
             GetResolution(prefs.timelapseResolution, out frameWidth, out frameHeight);
             captureFormat = prefs.timelapseFormat == HindsightTimelapseFormat.GIF
                 ? HindsightTimelapseFormat.GIF : HindsightTimelapseFormat.MP4;
+            captureCodec = prefs.timelapseCodec;
             captureCameraPreset = prefs.captureCamera;
             restorePreview = wasPreviewing;
             previousStep = savedPreviewStep;
@@ -236,7 +238,7 @@ namespace Hindsight.Editor
                 if (captureFormat == HindsightTimelapseFormat.GIF)
                     gifEncoder = new GifAnimationEncoder(partialVideoPath, frameWidth, frameHeight, FramesPerSecond);
                 else
-                    video = new HindsightTimelapseVideo(partialVideoPath, frameWidth, frameHeight);
+                    video = new HindsightTimelapseVideo(partialVideoPath, frameWidth, frameHeight, captureCodec);
 
                 // #200: the shots are measured from the last frame back to the first, on the preview's way to step 0.
                 shots = new Bounds?[frameCount];
@@ -535,7 +537,7 @@ namespace Hindsight.Editor
                 videoFile = GetOutputFileName(),
                 encoder = video != null ? video.Encoder : "GIF89a",
                 encodedFrames = video != null ? video.EncodedFrames : frameCount,
-                format = captureFormat == HindsightTimelapseFormat.GIF ? "GIF (256-color, looping)" : "H.264 MP4"
+                format = captureFormat == HindsightTimelapseFormat.GIF ? "GIF (256-color, looping)" : "MP4"
             };
             File.WriteAllText(Path.Combine(outputPath, "timelapse.json"), JsonUtility.ToJson(manifest, true), new UTF8Encoding(false));
         }
