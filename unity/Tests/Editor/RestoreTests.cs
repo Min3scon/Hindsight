@@ -334,7 +334,8 @@ namespace Hindsight.Editor.Tests
             finally { HindsightSceneCapture.Suspended = false; }
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, BudgetPath));
             sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-            Assert.AreEqual(0, writer.StepCount(sceneId), "saving adopted the scene");
+            Assert.AreEqual(1, writer.StepCount(sceneId), "saving adopted the scene: its only step is the save under a new path (#183)");
+            Assert.AreEqual(HindsightSceneEvents.Saved, writer.RecordAt(sceneId, 0).Kind);
             SceneState baseline = writer.StateAt(sceneId, 0, out _);
             var random = new System.Random(5000);
             for (int i = 1; i <= 1000; i++)

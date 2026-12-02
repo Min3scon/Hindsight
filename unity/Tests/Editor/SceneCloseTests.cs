@@ -108,7 +108,7 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, EditedPath)); // the scene's own IDs from here on
             string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
             yield return Quiet(own, sceneId);
-            int before = own.StepCount(sceneId);
+            int before = own.StepCount(sceneId), edits = Edits(own, sceneId);
             SceneState seeded = Live(scene);
 
             Undo.IncrementCurrentGroup();
@@ -126,7 +126,8 @@ namespace Hindsight.Editor.Tests
             else yield return WaitUntil(() => own.StepCount(sceneId) > before, "the edit as a step");
             yield return null;
             yield return Quiet(own, sceneId);
-            Assert.AreEqual(before + 1, own.StepCount(sceneId), "one step: the edit");
+            Assert.AreEqual(edits + 1, Edits(own, sceneId), "one step: the edit");
+            int marks = own.StepCount(sceneId) - before - 1;    // the scene-closed step after it (#183), when it closed
             if (reopen)
             {
                 if (newSession)
@@ -148,7 +149,7 @@ namespace Hindsight.Editor.Tests
                 Undo.FlushUndoRecordObjects();
                 yield return WaitUntil(() => own.BranchesOf(sceneId).Count == 2, "the next edit on a branch of its own");
                 yield return Quiet(own, sceneId);
-                Assert.AreEqual(before + 1, own.StepCount(sceneId, JournalStepWriter.BranchId), "the discarded edit is kept");
+                Assert.AreEqual(before + 1 + marks, own.StepCount(sceneId, JournalStepWriter.BranchId), "the discarded edit is kept");
             }
 
             HindsightSceneCapture.StepWriter = null;
@@ -160,6 +161,16 @@ namespace Hindsight.Editor.Tests
             }
             File.Delete(journalPath);
         }
+        /// <summary>Steps on the scene's branch that change it: scene steps (#183) mark its closing and opening.</summary>
+        private static int Edits(EngineStepWriter writer, string sceneId)
+        {
+            int n = 0;
+            using (var history = new HindsightSceneHistory(writer, sceneId))
+                for (int i = 0; i < history.Count; i++)
+                    if (!HindsightSceneEvents.IsSceneEvent(history.ReadAt(i).Kind)) n++;
+            return n;
+        }
+
         /// <summary>What quitting does for the recorder, with the scene still loaded: the handler it gives
         /// EditorApplication.quitting (Unity 6 keeps those handlers out of reach of a test, behind a tracker).</summary>
         private static void Quit()

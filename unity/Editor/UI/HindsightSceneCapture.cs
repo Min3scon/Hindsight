@@ -206,6 +206,9 @@ namespace Hindsight.Editor
 
         static HindsightSceneCapture()
         {
+            // Unity's own scene loads going into and out of Play Mode are no scene steps (#183). Kept in SessionState and
+            // watched from here, as a domain reload can come in between and Configure runs only after it.
+            EditorApplication.playModeStateChanged += change => SessionState.SetBool(PlayModeChangeKey, change != PlayModeStateChange.EnteredEditMode);
             HindsightSettings.Changed += Configure;
             EditorApplication.delayCall += Configure;
             AssemblyReloadEvents.beforeAssemblyReload += Shutdown;
@@ -500,14 +503,15 @@ namespace Hindsight.Editor
 
         private static void OnSceneSaved(Scene scene)
         {
-            Rebaseline(scene, true);
             if (savingScenes.TryGetValue(scene.handle, out SceneEvent before))
             {
                 savingScenes.Remove(scene.handle);
-                // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here.
+                // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here,
+                // before the new ID's baseline, so the saved position (#229) is after it.
                 string sceneId = GetSceneId(scene);
                 if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
                 {
+                    CommitNow();
                     SceneStep step = HindsightSceneEvents.Step(HindsightSceneEvents.Saved, sceneId, scene);
                     step.Scene.previousSceneId = before.sceneId;
                     step.Scene.previousName = before.name;
@@ -515,6 +519,7 @@ namespace Hindsight.Editor
                     WriteSceneStep(step);
                 }
             }
+            Rebaseline(scene, true);
             if (Active) CompactNow();
         }
 
@@ -522,7 +527,7 @@ namespace Hindsight.Editor
         /// (after a jump or Unity's undo): it changes nothing, so it must not start a branch.</summary>
         internal static void WriteSceneStep(SceneStep step)
         {
-            if (!Active) return;
+            if (!Active || PlayModeChanging) return;
             Timed(() =>
             {
                 ISceneStepWriter writer = StepWriter ?? defaultWriter;
@@ -551,7 +556,8 @@ namespace Hindsight.Editor
         private static void OnSceneClosing(Scene scene, bool removingScene)
         {
             // An object made without Undo just before the close has had no hierarchy report yet (#183): look first.
-            if (Active && IsCaptureScene(scene)) Timed(() => CheckHierarchy(scene));
+            // Not Play Mode's own scene closing as it ends: what was made in Play Mode is no step.
+            if (Active && !PlayModeChanging && IsCaptureScene(scene)) Timed(() => CheckHierarchy(scene));
             CommitNow();
             if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene))
                 WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Closed, GetSceneId(scene), scene, null, removingScene, scene.isDirty));
@@ -562,6 +568,8 @@ namespace Hindsight.Editor
         {
             if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
         }
+        private const string PlayModeChangeKey = "Hindsight.PlayModeChange";
+        private static bool PlayModeChanging => SessionState.GetBool(PlayModeChangeKey, false);
         private static void OnSceneClosed(Scene scene)
         {
             if (!Active) return;

@@ -225,11 +225,12 @@ namespace Hindsight.Editor.Tests
                     yield return null;      // an editor frame: the preview replays its batch, as during a real drag
                 }
                 double dragMs = drag.Elapsed.TotalMilliseconds;
-                view.Scrubber.HandlePointerUp(width);
-                Assert.IsTrue(HindsightTimelineReplay.IsPreviewing);
+                Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a drag moves the preview");
                 var settle = Stopwatch.StartNew();
                 yield return WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to catch up");
                 double settleMs = settle.Elapsed.TotalMilliseconds;
+                view.Scrubber.HandlePointerUp(width);
+                Assert.IsFalse(HindsightTimelineReplay.IsPreviewing, "released at the newest step: the scene is there, so the preview closes");
                 Assert.AreEqual(source.Read(TimelineScope.Global).Length, source.Read(TimelineScope.Global).Position);
 
                 var sorted = times.OrderBy(t => t).ToArray();

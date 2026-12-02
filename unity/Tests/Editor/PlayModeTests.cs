@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using UnityEditor;
@@ -48,6 +49,14 @@ namespace Hindsight.Editor.Tests
         public IEnumerator WithoutTheSceneReloaded()
             => PlayWithoutADomainReload(EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload);
 
+        private static string Kinds(EngineStepWriter writer, string sceneId)
+        {
+            var kinds = new List<string>();
+            using (var history = new HindsightSceneHistory(writer, sceneId))
+                for (int i = 0; i < history.Count; i++) kinds.Add(history.ReadAt(i).Kind);
+            return string.Join(", ", kinds);
+        }
+
         private IEnumerator PlayWithoutADomainReload(EnterPlayModeOptions options)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
@@ -88,7 +97,7 @@ namespace Hindsight.Editor.Tests
             yield return Quiet(own, sceneId);
 
             scene = SceneManager.GetSceneByPath(ScenePath);
-            Assert.AreEqual(before + 1, own.StepCount(sceneId), "one step: the edit made before Play Mode");
+            Assert.AreEqual(before + 1, own.StepCount(sceneId), "one step: the edit made before Play Mode; steps: " + Kinds(own, sceneId));
             AssertSame(edited, Live(scene), "the scene after Play Mode");
             AssertSame(edited, own.StateAt(sceneId, before + 1, out _), "the edit made before Play Mode");
 
