@@ -1,0 +1,17 @@
+[package]
+name = "hindsight_cabi"
+version = "0.25.0"
+edition = "2021"
+description = "Hindsight's engine as a C ABI for the Unity package (header: include/hindsight.h)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "hindsight"
+# cdylib: the native plugin Unity loads; rlib: the ABI tests call it from Rust
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hindsight_core = { path = "../core" }
+serde_json = "1"
+crc32fast = "1"

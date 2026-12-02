@@ -6,6 +6,7 @@ using UnityEditor;
 using UnityEditor.Media;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace Hindsight.Editor
@@ -15,8 +16,7 @@ namespace Hindsight.Editor
     {
         private const int BaseWidth = 1280;
         private const int BaseHeight = 720;
-        private const int FramesPerSecond = 30;
-        private const int BaseTargetBitRate = 5000000;
+        private const int FramesPerSecond = HindsightTimelapseVideo.FramesPerSecond;
         private const string Mp4FileName = "timelapse.mp4";
         private const string PartialMp4FileName = "timelapse.partial.mp4";
         private const string GifFileName = "timelapse.gif";
@@ -25,7 +25,7 @@ namespace Hindsight.Editor
         private static Camera exportCamera;
         private static RenderTexture renderTarget;
         private static Texture2D readback;
-        private static MediaEncoder videoEncoder;
+        private static HindsightTimelapseVideo video;
         private static GifAnimationEncoder gifEncoder;
         private static string outputPath;
         private static string outputAssetPath;
@@ -37,8 +37,8 @@ namespace Hindsight.Editor
         private static int currentStep;
         private static int frameWidth;
         private static int frameHeight;
-        private static int targetBitRate;
         private static HindsightTimelapseFormat captureFormat;
+        private static HindsightVideoCodec captureCodec;
         private static HindsightCaptureCamera captureCameraPreset;
         private static bool startedPreview;
         private static bool restorePreview;
@@ -52,9 +52,14 @@ namespace Hindsight.Editor
         private static string cachedCenterPointId;
         private static GameObject cachedCenterPoint;
         private static bool centerPointResolutionAttempted;
+        private static Bounds?[] shots;
+        private static HindsightCamrig.Pose[] path;
+        private static Light[] rigLights;
+        private static int measureIndex;
 
         static HindsightTimelapseExport()
         {
+            AssemblyReloadEvents.beforeAssemblyReload += Cancel;
             EditorApplication.hierarchyChanged += InvalidateCenterPointCache;
             EditorSceneManager.sceneOpened += OnSceneOpened;
             SceneManager.sceneUnloaded += OnSceneUnloaded;
@@ -140,6 +145,8 @@ namespace Hindsight.Editor
         public static string Status { get; private set; }
         public static string LastOutputPath { get; private set; }
         public static event Action StatusChanged;
+        /// <summary>Called before each frame renders, with the frame's index; tests check the framing here and can fail an export.</summary>
+        internal static event Action<Camera, int> FrameRendering;
 
         public static bool TrySetOutputFolder(string absolutePath, out string projectRelativePath)
         {
@@ -201,25 +208,22 @@ namespace Hindsight.Editor
             }
             if (totalSteps < 1) { Fail("There are no recorded scene changes to capture yet."); return; }
 
-            frameCount = Mathf.Clamp(prefs.timelapseFrameCount, 2, 1000);
-            frameCount = Mathf.Min(frameCount, totalSteps + 1);
+            frameCount = FrameCount(prefs.timelapseFrameCount, totalSteps);
             GetResolution(prefs.timelapseResolution, out frameWidth, out frameHeight);
             captureFormat = prefs.timelapseFormat == HindsightTimelapseFormat.GIF
                 ? HindsightTimelapseFormat.GIF : HindsightTimelapseFormat.MP4;
-            targetBitRate = captureFormat == HindsightTimelapseFormat.MP4
-                ? Mathf.RoundToInt(BaseTargetBitRate * (frameWidth / (float)BaseWidth) * (frameHeight / (float)BaseHeight))
-                : 0;
+            captureCodec = prefs.timelapseCodec;
             captureCameraPreset = prefs.captureCamera;
             restorePreview = wasPreviewing;
             previousStep = savedPreviewStep;
             startedPreview = false;
             if (!wasPreviewing)
             {
-                if (!HindsightTimelineReplay.BeginPreview(sourceScene, 0))
+                if (!HindsightTimelineReplay.BeginPreview(sourceScene, totalSteps))
                 { Fail("Hindsight could not open the recorded Scene preview."); return; }
                 startedPreview = true;
             }
-            else HindsightTimelineReplay.SetSelectedStep(0);
+            else HindsightTimelineReplay.SetSelectedStep(totalSteps);
 
             try
             {
@@ -234,8 +238,12 @@ namespace Hindsight.Editor
                 if (captureFormat == HindsightTimelapseFormat.GIF)
                     gifEncoder = new GifAnimationEncoder(partialVideoPath, frameWidth, frameHeight, FramesPerSecond);
                 else
-                    CreateVideoEncoder(partialVideoPath);
+                    video = new HindsightTimelapseVideo(partialVideoPath, frameWidth, frameHeight, captureCodec);
 
+                // #200: the shots are measured from the last frame back to the first, on the preview's way to step 0.
+                shots = new Bounds?[frameCount];
+                path = null;
+                measureIndex = frameCount - 1;
                 frameIndex = 0;
                 currentStep = -1;
                 IsRunning = true;
@@ -264,8 +272,12 @@ namespace Hindsight.Editor
             if ((!normalized.Equals("Assets", StringComparison.OrdinalIgnoreCase)
                     && !normalized.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
                 || normalized.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+            foreach (char c in normalized) if (c < 32 || ":*?\"<>|".IndexOf(c) >= 0) return false; // no name Unity or Windows takes
             string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-            string full = Path.GetFullPath(Path.Combine(projectRoot, normalized.Replace('/', Path.DirectorySeparatorChar)));
+            string full;
+            try { full = Path.GetFullPath(Path.Combine(projectRoot, normalized.Replace('/', Path.DirectorySeparatorChar))); }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is IOException) { return false; }
+            if (full.Length > 259) return false; // past Windows' MAX_PATH, where Unity's file calls fail
             string assetsRoot = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar);
             if (!full.Equals(assetsRoot, StringComparison.OrdinalIgnoreCase)
                 && !full.StartsWith(assetsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
@@ -277,29 +289,33 @@ namespace Hindsight.Editor
 
         private static void CreateRenderResources(string sourceSceneName, HindsightCaptureCamera cameraPreset)
         {
+            // #200: the camera frames the changes itself, so a Scene View only lends its view direction and settings.
             SceneView view = SceneView.lastActiveSceneView;
-            if (view == null || view.camera == null) throw new InvalidOperationException("Open a Scene View before capturing a timelapse.");
+            if (view != null && view.camera == null) view = null;
 
             Scene previewScene = HindsightTimelineReplay.PreviewScene;
             if (!previewScene.IsValid()) throw new InvalidOperationException("The replay Preview Scene is not ready.");
 
-            var cameraObject = new GameObject("Hindsight Timelapse Camera");
-            cameraObject.hideFlags = HideFlags.HideAndDontSave;
-            EditorSceneManager.MoveGameObjectToScene(cameraObject, previewScene);
-            exportCamera = cameraObject.AddComponent<Camera>();
-            exportCamera.CopyFrom(view.camera);
-            exportCamera.transform.SetPositionAndRotation(view.camera.transform.position, view.camera.transform.rotation);
+            exportCamera = HindsightCamrig.Create("Camera", previewScene, typeof(Camera)).GetComponent<Camera>();
+            if (view != null)
+            {
+                exportCamera.CopyFrom(view.camera);
+                exportCamera.transform.SetPositionAndRotation(view.camera.transform.position, view.camera.transform.rotation);
+            }
+            else exportCamera.transform.rotation = Quaternion.Euler(30f, -40f, 0f);
             exportCamera.cullingMask = ~0;
             exportCamera.overrideSceneCullingMask = EditorSceneManager.GetSceneCullingMask(previewScene);
             exportCamera.enabled = false;
             exportCamera.aspect = (float)frameWidth / frameHeight;
-            captureViewSize = GetSafeSceneViewSize(view);
-            cameraOffsetFromViewPivot = view.camera.transform.position - view.pivot;
+            captureViewSize = view != null ? GetSafeSceneViewSize(view) : 10f;
+            Vector3 pivot = view != null ? view.pivot : Vector3.zero;
+            cameraOffsetFromViewPivot = exportCamera.transform.position - pivot;
             if (cameraOffsetFromViewPivot.sqrMagnitude < 0.000001f)
-                cameraOffsetFromViewPivot = -view.camera.transform.forward
+                cameraOffsetFromViewPivot = -exportCamera.transform.forward
                     * Mathf.Max(captureViewSize * 2f, exportCamera.nearClipPlane * 2f + 0.01f);
-            Vector3 initialCenter = string.IsNullOrEmpty(centerPointId) ? view.pivot : centerPointFallbackPosition;
-            ApplyCameraPreset(view, cameraPreset, initialCenter);
+            Vector3 initialCenter = string.IsNullOrEmpty(centerPointId) ? pivot : centerPointFallbackPosition;
+            ApplyCameraPreset(pivot, cameraPreset, initialCenter);
+            rigLights = HindsightCamrig.CreateLights(previewScene, exportCamera.transform.rotation);
 
             renderTarget = new RenderTexture(frameWidth, frameHeight, 24, RenderTextureFormat.ARGB32)
             { hideFlags = HideFlags.HideAndDontSave, antiAliasing = 1 };
@@ -310,7 +326,7 @@ namespace Hindsight.Editor
             sceneName = sourceSceneName;
         }
 
-        private static void ApplyCameraPreset(SceneView view, HindsightCaptureCamera cameraPreset, Vector3 center)
+        private static void ApplyCameraPreset(Vector3 pivot, HindsightCaptureCamera cameraPreset, Vector3 center)
         {
             switch (cameraPreset)
             {
@@ -324,13 +340,13 @@ namespace Hindsight.Editor
                     if (!string.IsNullOrEmpty(centerPointId)) CenterCameraAt(center);
                     break;
                 case HindsightCaptureCamera.TopDown:
-                    SetOrthographicView(string.IsNullOrEmpty(centerPointId) ? view.pivot : center, Vector3.down, Vector3.forward);
+                    SetOrthographicView(string.IsNullOrEmpty(centerPointId) ? pivot : center, Vector3.down, Vector3.forward);
                     break;
                 case HindsightCaptureCamera.Front:
-                    SetOrthographicView(string.IsNullOrEmpty(centerPointId) ? view.pivot : center, Vector3.forward, Vector3.up);
+                    SetOrthographicView(string.IsNullOrEmpty(centerPointId) ? pivot : center, Vector3.forward, Vector3.up);
                     break;
                 case HindsightCaptureCamera.Side:
-                    SetOrthographicView(string.IsNullOrEmpty(centerPointId) ? view.pivot : center, Vector3.right, Vector3.up);
+                    SetOrthographicView(string.IsNullOrEmpty(centerPointId) ? pivot : center, Vector3.right, Vector3.up);
                     break;
                 default:
                     if (!string.IsNullOrEmpty(centerPointId)) CenterCameraAt(center);
@@ -393,25 +409,6 @@ namespace Hindsight.Editor
             return float.IsNaN(viewSize) || float.IsInfinity(viewSize) ? 10f : Mathf.Max(0.01f, viewSize);
         }
 
-        private static void CreateVideoEncoder(string path)
-        {
-            var h264 = new H264EncoderAttributes
-            {
-                gopSize = FramesPerSecond,
-                numConsecutiveBFrames = 0,
-                profile = VideoEncodingProfile.H264Baseline
-            };
-            var video = new VideoTrackEncoderAttributes(h264)
-            {
-                frameRate = new MediaRational(FramesPerSecond),
-                width = (uint)frameWidth,
-                height = (uint)frameHeight,
-                includeAlpha = false,
-                targetBitRate = (uint)targetBitRate
-            };
-            videoEncoder = new MediaEncoder(path, video);
-        }
-
         private static string GetOutputFileName()
             => captureFormat == HindsightTimelapseFormat.GIF ? GifFileName : Mp4FileName;
 
@@ -434,12 +431,17 @@ namespace Hindsight.Editor
 
             try
             {
+                if (measureIndex >= 0)
+                {
+                    MeasureShot();
+                    return;
+                }
                 if (frameIndex >= frameCount)
                 {
                     if (captureFormat == HindsightTimelapseFormat.GIF)
                         gifEncoder.Complete();
                     else
-                        CloseVideoEncoder();
+                        video.Complete();
                     if (!File.Exists(partialVideoPath) || new FileInfo(partialVideoPath).Length == 0)
                         throw new IOException(captureFormat == HindsightTimelapseFormat.GIF
                             ? "The GIF encoder did not produce an output file."
@@ -452,8 +454,7 @@ namespace Hindsight.Editor
                     return;
                 }
 
-                int targetStep = frameCount == 1 ? totalSteps
-                    : Mathf.RoundToInt(frameIndex * (totalSteps / (float)(frameCount - 1)));
+                int targetStep = FrameStep(frameIndex);
                 if (currentStep != targetStep)
                 {
                     currentStep = targetStep;
@@ -461,7 +462,10 @@ namespace Hindsight.Editor
                     return;
                 }
 
-                UpdateCameraCenterPoint();
+                if (path != null) HindsightCamrig.Apply(exportCamera, path[frameIndex]);
+                else UpdateCameraCenterPoint();
+                HindsightCamrig.UseLights(rigLights, HindsightTimelineReplay.PreviewScene);
+                FrameRendering?.Invoke(exportCamera, frameIndex);
                 RenderFrame(frameIndex);
                 frameIndex++;
                 Status = "Captured " + frameIndex + " / " + frameCount + " frames at "
@@ -474,19 +478,43 @@ namespace Hindsight.Editor
             }
         }
 
+        private static int FrameStep(int frame) => FrameStep(frame, frameCount, totalSteps);
+
+        /// <summary>#185: a frame for the start and for every step, up to the frame limit; past it, steps are sampled evenly.</summary>
+        internal static int FrameCount(int limit, int steps)
+            => Mathf.Min(Mathf.Clamp(limit, 2, HindsightPreferences.MaxTimelapseFrames), steps + 1);
+
+        internal static int FrameStep(int frame, int frames, int steps) => frames == 1 ? steps
+            : Mathf.RoundToInt(frame * (steps / (float)(frames - 1)));
+
+        /// <summary>#200: one frame's shot, the bounds of what the steps since the frame before changed. After the first
+        /// frame's, the camera path; none when a Center Point is chosen, which the camera follows instead.</summary>
+        private static void MeasureShot()
+        {
+            int step = FrameStep(measureIndex);
+            if (HindsightTimelineReplay.SelectedStep != step) { HindsightTimelineReplay.SetSelectedStep(step); return; }
+            shots[measureIndex] = HindsightTimelineReplay.ChangedBounds(measureIndex > 0 ? FrameStep(measureIndex - 1) : 0, step);
+            if (--measureIndex >= 0 || !string.IsNullOrEmpty(centerPointId)) return;
+            path = HindsightCamrig.Plan(shots, exportCamera.transform.rotation, exportCamera.fieldOfView, exportCamera.aspect,
+                exportCamera.orthographic, FramesPerSecond / 2);
+        }
+
         private static void RenderFrame(int index)
         {
             RenderTexture previousTarget = RenderTexture.active;
             try
             {
-                exportCamera.Render();
-                RenderTexture.active = renderTarget;
-                readback.ReadPixels(new Rect(0, 0, frameWidth, frameHeight), 0, 0, false);
-                readback.Apply(false, false);
+                // Without a graphics device (batchmode -nographics) Camera.Render crashes the editor: the frame stays blank.
+                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
+                {
+                    exportCamera.Render();
+                    RenderTexture.active = renderTarget;
+                    readback.ReadPixels(new Rect(0, 0, frameWidth, frameHeight), 0, 0, false);
+                    readback.Apply(false, false);
+                }
                 if (captureFormat == HindsightTimelapseFormat.GIF)
                     gifEncoder.AddFrame(readback);
-                else if (videoEncoder == null || !videoEncoder.AddFrame(readback))
-                    throw new IOException("Unity's MP4 encoder rejected frame " + (index + 1) + ".");
+                else video.AddFrame(readback, index == 0 || index == frameCount - 1);
             }
             finally { RenderTexture.active = previousTarget; }
         }
@@ -503,11 +531,13 @@ namespace Hindsight.Editor
                 firstStep = 0,
                 lastStep = totalSteps,
                 frameRate = FramesPerSecond,
-                targetBitRate = targetBitRate,
+                targetBitRate = captureFormat == HindsightTimelapseFormat.MP4 ? (int)HindsightTimelapseVideo.TargetBitRate(frameWidth, frameHeight) : 0,
                 cameraView = captureCameraPreset.ToString(),
                 cameraCenterPoint = centerPointName,
                 videoFile = GetOutputFileName(),
-                format = captureFormat == HindsightTimelapseFormat.GIF ? "GIF (256-color, looping)" : "H.264 MP4"
+                encoder = video != null ? video.Encoder : "GIF89a",
+                encodedFrames = video != null ? video.EncodedFrames : frameCount,
+                format = captureFormat == HindsightTimelapseFormat.GIF ? "GIF (256-color, looping)" : "MP4"
             };
             File.WriteAllText(Path.Combine(outputPath, "timelapse.json"), JsonUtility.ToJson(manifest, true), new UTF8Encoding(false));
         }
@@ -516,7 +546,7 @@ namespace Hindsight.Editor
         {
             EditorApplication.update -= Update;
             EditorUtility.ClearProgressBar();
-            try { CloseVideoEncoder(); }
+            try { video?.Dispose(); }
             catch (Exception exception)
             {
                 if (success)
@@ -538,15 +568,28 @@ namespace Hindsight.Editor
                 else Debug.LogWarning("Hindsight could not close the cancelled GIF cleanly: " + exception.Message);
             }
             gifEncoder = null;
-            if (exportCamera != null) UnityEngine.Object.DestroyImmediate(exportCamera.gameObject);
+            video = null;
+            HindsightCamrig.RemoveAll();
             exportCamera = null;
+            rigLights = null;
+            path = null;
+            shots = null;
             if (renderTarget != null) { renderTarget.Release(); UnityEngine.Object.DestroyImmediate(renderTarget); }
             renderTarget = null;
             if (readback != null) UnityEngine.Object.DestroyImmediate(readback);
             readback = null;
             if (!success && !string.IsNullOrEmpty(partialVideoPath))
             {
-                try { if (File.Exists(partialVideoPath)) File.Delete(partialVideoPath); }
+                try
+                {
+                    if (File.Exists(partialVideoPath)) File.Delete(partialVideoPath);
+                    // #185: the export's own folder goes too, once nothing else is in it.
+                    if (Directory.Exists(outputPath) && Directory.GetFileSystemEntries(outputPath).Length == 0)
+                    {
+                        Directory.Delete(outputPath);
+                        if (File.Exists(outputPath + ".meta")) File.Delete(outputPath + ".meta");
+                    }
+                }
                 catch (Exception exception) { Debug.LogWarning("Hindsight could not remove the incomplete timelapse: " + exception.Message); }
             }
 
@@ -559,17 +602,10 @@ namespace Hindsight.Editor
             centerPointName = null;
             startedPreview = false;
             restorePreview = false;
-            if (success) EditorUtility.RevealInFinder(outputPath);
+            if (success && !Application.isBatchMode) EditorUtility.RevealInFinder(outputPath);
             videoPath = null;
             partialVideoPath = null;
             NotifyStatusChanged();
-        }
-
-        private static void CloseVideoEncoder()
-        {
-            MediaEncoder encoder = videoEncoder;
-            videoEncoder = null;
-            encoder?.Dispose();
         }
 
         private static void GetResolution(HindsightTimelapseResolution resolution, out int width, out int height)
@@ -846,6 +882,8 @@ namespace Hindsight.Editor
             public int frameWidth;
             public int frameHeight;
             public int frameCount;
+            public int encodedFrames;
+            public string encoder;
             public int frameRate;
             public int targetBitRate;
             public string cameraView;

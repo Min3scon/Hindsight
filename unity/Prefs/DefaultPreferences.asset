@@ -18,7 +18,7 @@ MonoBehaviour:
   previewOperationsPerUpdate: 256
   previewRootsPerUpdate: 8
   timelapseOutputFolder: Assets/Plugins/Hindsight/Exports
-  timelapseFrameCount: 300
+  timelapseFrameCount: 18000
   timelapseResolution: 3
   captureCamera: 1
   timelapseCenterPointId: ''

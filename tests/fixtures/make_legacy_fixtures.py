@@ -10,6 +10,7 @@ data is the same for every build, so one copy is kept as legacy_expected.npz).
 The fixtures in this folder were made with:
     --core <git archive 22bd252> --out beta1_format1 --codec zstd     (1.0.0-beta.1, format 1)
     --core <git archive d200842> --out beta2wip_format2 --codec zlib  (beta 2 before format 3)
+    --core <git archive fc2b6d3> --out beta2wip_format3 --codec zstd  (the compression build, format 3)
 The data is deterministic and includes awkward floats (NaN payloads, -0, denormals, infinities),
 an attribute that appears, a boolean channel, a face-domain channel and a topology change.
 Run it with Blender's own Python (numpy and zstandard).
@@ -28,6 +29,10 @@ sys.path.insert(0, os.path.abspath(A.core))
 import numpy as np  # noqa: E402
 
 from hindsight.core import delta, persist  # noqa: E402
+try:
+    from tests.reference import format4_writer as F4   # 24.6: the format 4 writer left hindsight/
+except ImportError:
+    F4 = persist                                        # a root from before 24.6
 from hindsight.core.history import History  # noqa: E402
 from hindsight.core.registry import Registry  # noqa: E402
 from hindsight.core.types import DELTA, TOPO, Snapshot, Step  # noqa: E402
@@ -137,7 +142,7 @@ for uid, (nv, nf) in (("objA", (300, 150)), ("objB", (120, 60))):
         for k, v in s.items():
             expected[f"{h.uid}|{pos}|{k}"] = v
 reg.next_seq = seq + 1
-blob = persist.registry_to_bytes(reg, A.codec)
+blob = F4.registry_to_bytes(reg, A.codec)
 here = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(here, A.out + ".hsr"), "wb") as f:
     f.write(blob)

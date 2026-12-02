@@ -1,0 +1,173 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using NUnit.Framework;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Debug = UnityEngine.Debug;
+
+namespace Hindsight.Editor.Tests
+{
+    /// <summary>#199's benchmark tier: record, checkpoint, save, open, jump and decode on scenes of 1,000, 5,000 and
+    /// 20,000 real objects, each against a pinned budget, so a slowdown fails the build. Rounds are in
+    /// OPTIMISATION_LOG.md (U020 on); budgets are about 3 times the medians of the A/A runs logged there.</summary>
+    [Category("Perf")]
+    public class PerfTests
+    {
+        private const int Steps = 300;
+
+        private struct Budget
+        {
+            public double Read, Checkpoint, Record, Save, Open, FarJump, OneStep, Decode;
+        }
+
+        // Milliseconds; 20,000 objects scale the 5,000-object budgets by 4 (all of these are linear in the scene).
+        private static Budget BudgetFor(int objects)
+        {
+            double k = objects / 5000.0;
+            return new Budget
+            {
+                Read = 12000 * k, Checkpoint = 2000 * k, Record = 1.5, Save = 3000 * k,
+                Open = 4000 * k, FarJump = 1500 * k, OneStep = 50, Decode = 1200 * k
+            };
+        }
+
+        private string folder;
+        private int savedEvery;
+
+        [SetUp]
+        public void SetUp()
+        {
+            folder = Path.Combine(Path.GetTempPath(), "hs199-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            savedEvery = EngineStepWriter.CheckpointEvery;
+            EngineStepWriter.CheckpointEvery = EngineStepWriter.DefaultCheckpointEvery;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            EngineStepWriter.CheckpointEvery = savedEvery;
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+
+        [TestCase(1000)]
+        [TestCase(5000)]
+        [TestCase(20000)]
+        public void BudgetsHold(int objects)
+        {
+            Budget budget = BudgetFor(objects);
+            string journal = Path.Combine(folder, "engine.journal"), file = Path.Combine(folder, "Big.hindsight");
+            Func<string, string> fileOf = id => id == "big" ? file : null;
+            Scene scene = EditorSceneManager.NewPreviewScene();
+            var clock = new Stopwatch();
+            try
+            {
+                var ids = new Dictionary<int, string>();
+                var all = new List<GameObject>();
+                for (int i = 0; i < objects; i++)
+                {
+                    GameObject go = GameObject.CreatePrimitive(i % 2 == 0 ? PrimitiveType.Cube : PrimitiveType.Sphere);
+                    go.name = "HS_" + i;
+                    SceneManager.MoveGameObjectToScene(go, scene);
+                    if (i % 10 != 0) go.transform.SetParent(all[i - i % 10].transform, false);
+                    go.transform.localPosition = new Vector3(i % 71, i % 13, i % 29);
+                    ids[go.GetInstanceID()] = "o" + i;
+                    all.Add(go);
+                }
+
+                clock.Restart();
+                SceneState baseline = SceneState.Read(scene, go => ids[go.GetInstanceID()]);
+                double read = clock.Elapsed.TotalMilliseconds;
+
+                double baselineMs, worst = 0, save, open, decode, pack;
+                var record = new List<double>();
+                using (var writer = new EngineStepWriter(journal, null, null, fileOf))
+                {
+                    clock.Restart();
+                    writer.Baseline("big", baseline);
+                    baselineMs = clock.Elapsed.TotalMilliseconds;
+                    var random = new System.Random(objects);
+                    for (int i = 1; i <= Steps; i++)
+                    {
+                        string id = "o" + random.Next(objects);
+                        SceneStep step = CheckpointTests.Move("big", id, i, baseline.Objects[id].State);
+                        clock.Restart();
+                        writer.Write(step);
+                        double ms = clock.Elapsed.TotalMilliseconds;
+                        worst = Math.Max(worst, ms); // a step that makes a checkpoint is the editor's longest stall
+                        if (i % EngineStepWriter.CheckpointEvery != 0) record.Add(ms);
+                    }
+                    clock.Restart();
+                    writer.Saved("big");
+                    save = clock.Elapsed.TotalMilliseconds;
+                }
+
+                SceneState end;
+                clock.Restart();
+                using (var writer = new EngineStepWriter(journal, null, null, fileOf))
+                {
+                    end = writer.StateAt("big", writer.StepCount("big"), out _);
+                    open = clock.Elapsed.TotalMilliseconds;
+                    Assert.AreEqual(Steps, writer.StepCount("big"));
+
+                    var far = new List<double>();
+                    foreach (int k in new[] { 290, 5, 150, 299, 60, 220 })
+                    {
+                        clock.Restart();
+                        writer.StateAt("big", k, out _);
+                        far.Add(clock.Elapsed.TotalMilliseconds);
+                    }
+                    var one = new List<double>();
+                    for (int k = 120; k < 130; k++)
+                    {
+                        writer.StateAt("big", k, out _);
+                        clock.Restart();
+                        writer.StateAt("big", k + 1, out _);
+                        one.Add(clock.Elapsed.TotalMilliseconds);
+                    }
+
+                    clock.Restart();
+                    byte[] raw = end.ToBytes();
+                    byte[] blob = EngineStepWriter.Codec.Compress(raw);
+                    pack = clock.Elapsed.TotalMilliseconds;
+                    var decodes = new List<double>();
+                    for (int r = 0; r < 3; r++)
+                    {
+                        clock.Restart();
+                        SceneState.FromBytes(EngineStepWriter.Codec.Decompress(blob, raw.Length));
+                        decodes.Add(clock.Elapsed.TotalMilliseconds);
+                    }
+                    decode = Median(decodes);
+
+                    string report = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "HSPERF199 {0} objects, {1} steps: read {2:F0} ms; baseline {3:F0} ms; checkpoint pack {4:F0} ms; record median {5:F3} ms, p95 {6:F3} ms, worst {7:F1} ms; save {8:F0} ms; open {9:F0} ms; far jump median {10:F0} ms; one step median {11:F2} ms; decode median {12:F0} ms; checkpoint {13:F2} MB raw, {14:F2} MB packed",
+                        objects, Steps, read, baselineMs, pack, Median(record), Percentile(record, 0.95), worst, save, open, Median(far), Median(one), decode, raw.Length / 1048576.0, blob.Length / 1048576.0);
+                    Debug.Log(report);
+                    Assert.Less(read, budget.Read, "read: " + report);
+                    Assert.Less(pack, budget.Checkpoint, "checkpoint pack: " + report);
+                    Assert.Less(baselineMs, budget.Checkpoint, "baseline: " + report);
+                    Assert.Less(Median(record), budget.Record, "record: " + report);
+                    Assert.Less(save, budget.Save, "save: " + report);
+                    Assert.Less(open, budget.Open, "open: " + report);
+                    Assert.Less(Median(far), budget.FarJump, "far jump: " + report);
+                    Assert.Less(Median(one), budget.OneStep, "one step: " + report);
+                    Assert.Less(decode, budget.Decode, "decode: " + report);
+                }
+                Assert.AreEqual(baseline.Objects.Count, end.Objects.Count);
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        private static double Median(List<double> values) => Percentile(values, 0.5);
+
+        private static double Percentile(List<double> values, double p)
+        {
+            var sorted = new List<double>(values);
+            sorted.Sort();
+            return sorted[Math.Min(sorted.Count - 1, (int)(p * sorted.Count))];
+        }
+    }
+}

@@ -1,0 +1,1276 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Hindsight.Data;
+
+namespace Hindsight.Editor
+{
+    /// <summary>One object of a <see cref="SceneState"/>: its state and every value, by component key
+    /// ("UnityEngine.BoxCollider#0") and value path, in the recorded form. Never changed once in a state: applying a
+    /// step replaces it (copy on write), so states share the objects a step didn't touch.</summary>
+    public sealed class RecordedObject
+    {
+        public SceneObjectState State;
+        private Dictionary<string, Dictionary<string, string>> values;
+        // A decoded checkpoint keeps each object's values packed until something reads them (#179): a far jump then
+        // decodes the objects it touches, not all 5,000.
+        private byte[] packed;
+        private int offset, length;
+        private Dictionary<string, string> names;
+
+        public Dictionary<string, Dictionary<string, string>> Values
+        {
+            get
+            {
+                if (values == null && packed != null)
+                {
+                    using (var reader = new BinaryReader(new MemoryStream(packed, offset, length, false), Encoding.UTF8))
+                        values = SceneState.ReadValues(reader, names);
+                    packed = null;
+                    names = null;
+                }
+                return values;
+            }
+            set { values = value; packed = null; names = null; }
+        }
+
+        internal static RecordedObject Packed(SceneObjectState state, byte[] bytes, int offset, int length, Dictionary<string, string> names)
+            => new RecordedObject { State = state, packed = bytes, offset = offset, length = length, names = names };
+
+        /// <summary>Writes the values as <see cref="SceneState.ToBytes"/> does, copying them when still packed.</summary>
+        internal void WriteValues(BinaryWriter writer)
+        {
+            if (values == null && packed != null) { writer.Write(packed, offset, length); return; }
+            SceneState.WriteValues(writer, Values);
+        }
+    }
+
+    /// <summary>A whole scene as recorded at one step (#196): every object, component and value. A checkpoint is one
+    /// of these, compressed; the steps between checkpoints are applied to it as diffs.</summary>
+    public sealed class SceneState
+    {
+        private const int Magic = 0x31435348; // "HSC1"
+        public readonly Dictionary<string, RecordedObject> Objects = new Dictionary<string, RecordedObject>(StringComparer.Ordinal);
+        /// <summary>Each parent's children in order ("" for the roots). A step records the sibling index of the objects it
+        /// touched only, so the order lives here and the others shift as Unity shifts them.</summary>
+        public readonly Dictionary<string, List<string>> Children = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+        public SceneState Clone()
+        {
+            var copy = new SceneState();
+            foreach (KeyValuePair<string, RecordedObject> pair in Objects) copy.Objects.Add(pair.Key, pair.Value);
+            foreach (KeyValuePair<string, List<string>> pair in Children) copy.Children.Add(pair.Key, new List<string>(pair.Value));
+            return copy;
+        }
+
+        private List<string> ChildrenOf(string parentId)
+        {
+            if (!Children.TryGetValue(parentId ?? string.Empty, out List<string> list)) Children[parentId ?? string.Empty] = list = new List<string>();
+            return list;
+        }
+
+        public void Apply(SceneStep step) => Apply(JournalStepWriter.ToRecord(step).CopyPayload());
+
+        /// <summary>Applies one recorded step (its payload, JSON schema 2) forward: created and changed objects take
+        /// their after state and values, deleted ones go, removed components shift the later ones of their type down.
+        /// An empty after value is kept as empty (the payload uses it for a value that went too).</summary>
+        public void Apply(byte[] payload)
+        {
+            if (payload.Length == 0) return; // an asset-deleted step: its data is gone
+            StepView view;
+            try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
+            catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
+            if (view == null || view.objects == null) return;
+            var placed = new List<RecordedObject>();
+            var placedIds = new List<string>();
+            foreach (EntryView entry in view.objects)
+            {
+                if (string.IsNullOrEmpty(entry.objectId)) continue;
+                Objects.TryGetValue(entry.objectId, out RecordedObject old);
+                if (old != null && old.State != null) ChildrenOf(old.State.parentId).Remove(entry.objectId);
+                if (entry.change == "deleted") { Objects.Remove(entry.objectId); continue; }
+                var values = old == null || entry.change == "created"
+                    ? new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
+                    : new Dictionary<string, Dictionary<string, string>>(old.Values, StringComparer.Ordinal);
+                if (entry.componentsRemoved != null && entry.componentsRemoved.Length > 0) RemoveComponents(values, entry.componentsRemoved);
+                var copied = new HashSet<string>(StringComparer.Ordinal);
+                if (entry.properties != null)
+                    foreach (PropertyView property in entry.properties)
+                    {
+                        if (property.component == null || property.path == null) continue;
+                        if (!values.TryGetValue(property.component, out Dictionary<string, string> paths))
+                        {
+                            values[property.component] = paths = new Dictionary<string, string>(StringComparer.Ordinal);
+                            copied.Add(property.component);
+                        }
+                        else if (copied.Add(property.component))
+                            values[property.component] = paths = new Dictionary<string, string>(paths, StringComparer.Ordinal);
+                        paths[property.path] = property.after ?? string.Empty;
+                    }
+                var record = new RecordedObject { State = entry.after ?? (old != null ? old.State : null), Values = values };
+                Objects[entry.objectId] = record;
+                if (entry.objectId == HindsightSceneCapture.SceneSettingsId || record.State == null) continue;
+                placed.Add(record);
+                placedIds.Add(entry.objectId);
+            }
+            // As the preview's sibling order does: the touched objects go to their recorded indices in ascending order.
+            var order = new List<int>(placed.Count);
+            for (int i = 0; i < placed.Count; i++) order.Add(i);
+            order.Sort((a, b) => placed[a].State.siblingIndex != placed[b].State.siblingIndex ? placed[a].State.siblingIndex.CompareTo(placed[b].State.siblingIndex) : a.CompareTo(b));
+            foreach (int i in order)
+            {
+                List<string> siblings = ChildrenOf(placed[i].State.parentId);
+                siblings.Insert(Math.Max(0, Math.Min(placed[i].State.siblingIndex, siblings.Count)), placedIds[i]);
+            }
+        }
+
+        /// <summary>Removed keys go highest index first; each later component of the type moves down one.</summary>
+        private static void RemoveComponents(Dictionary<string, Dictionary<string, string>> values, string[] removed)
+        {
+            var keys = new List<KeyValuePair<string, int>>();
+            foreach (string key in removed)
+            {
+                int hash = key != null ? key.LastIndexOf('#') : -1;
+                if (hash > 0 && int.TryParse(key.Substring(hash + 1), out int index)) keys.Add(new KeyValuePair<string, int>(key.Substring(0, hash), index));
+            }
+            keys.Sort((a, b) => b.Value.CompareTo(a.Value));
+            foreach (KeyValuePair<string, int> key in keys)
+            {
+                values.Remove(key.Key + "#" + key.Value);
+                for (int j = key.Value + 1; values.TryGetValue(key.Key + "#" + j, out Dictionary<string, string> later); j++)
+                {
+                    values[key.Key + "#" + (j - 1)] = later;
+                    values.Remove(key.Key + "#" + j);
+                }
+            }
+        }
+
+        /// <summary>Reads every object, component and value of a loaded scene, references in the recorded form with
+        /// scene objects named by <paramref name="idOf"/>. Used once when capture adopts a scene, and to compare.</summary>
+        public static SceneState Read(Scene scene, Func<GameObject, string> idOf)
+        {
+            var state = new SceneState();
+            foreach (GameObject root in scene.GetRootGameObjects()) state.ReadTree(root.transform, idOf);
+            return state;
+        }
+
+        private void ReadTree(Transform transform, Func<GameObject, string> idOf)
+        {
+            GameObject gameObject = transform.gameObject;
+            Component[] components = gameObject.GetComponents<Component>();
+            var types = new string[components.Length];
+            var values = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
+            {
+                [HindsightPropertyValues.GameObjectKey] = Recorded(HindsightPropertyValues.Read(gameObject), idOf)
+            };
+            var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < components.Length; i++)
+            {
+                types[i] = components[i] == null ? "<missing>" : components[i].GetType().FullName;
+                seen.TryGetValue(types[i], out int index);
+                seen[types[i]] = index + 1;
+                if (components[i] != null) values[types[i] + "#" + index] = Recorded(HindsightPropertyValues.Read(components[i]), idOf);
+            }
+            string id = idOf(gameObject), parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
+            ChildrenOf(parentId).Add(id);
+            Objects[id] = new RecordedObject
+            {
+                State = new SceneObjectState
+                {
+                    name = gameObject.name,
+                    parentId = parentId,
+                    siblingIndex = transform.GetSiblingIndex(),
+                    active = gameObject.activeSelf,
+                    localPosition = transform.localPosition,
+                    localRotation = transform.localRotation,
+                    localScale = transform.localScale,
+                    componentTypes = types
+                },
+                Values = values
+            };
+            foreach (Transform child in transform) ReadTree(child, idOf);
+        }
+
+        private static Dictionary<string, string> Recorded(Dictionary<string, string> values, Func<GameObject, string> idOf)
+        {
+            List<string> references = null;
+            foreach (KeyValuePair<string, string> pair in values)
+                if (HindsightPropertyValues.IsReference(pair.Value)) (references ??= new List<string>()).Add(pair.Key);
+            if (references != null) foreach (string key in references) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
+            return values;
+        }
+
+        /// <summary>What differs from <paramref name="other"/>, property by property (at most <paramref name="max"/>
+        /// lines); an absent value and an empty one are the same. The scene settings are never rebuilt, so not compared.
+        /// Sibling order is compared as each parent's list of children, not as recorded indices.</summary>
+        public List<string> Differences(SceneState other, int max)
+        {
+            var found = new List<string>();
+            void Add(string line) { if (found.Count < max) found.Add(line); }
+            var parents = new HashSet<string>(Children.Keys, StringComparer.Ordinal);
+            parents.UnionWith(other.Children.Keys);
+            foreach (string parent in parents)
+            {
+                string mine = Children.TryGetValue(parent, out List<string> a) ? string.Join(",", a) : string.Empty;
+                string theirs = other.Children.TryGetValue(parent, out List<string> b) ? string.Join(",", b) : string.Empty;
+                if (mine != theirs) Add("children of '" + parent + "': " + mine + " != " + theirs);
+            }
+            foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+            {
+                if (pair.Key == HindsightSceneCapture.SceneSettingsId) continue;
+                if (!other.Objects.TryGetValue(pair.Key, out RecordedObject theirs)) { Add(pair.Key + ": missing"); continue; }
+                if (ReferenceEquals(theirs, pair.Value)) continue;
+                SceneObjectState a = pair.Value.State ?? new SceneObjectState(), b = theirs.State ?? new SceneObjectState();
+                if (a.name != b.name || (a.parentId ?? "") != (b.parentId ?? "") || a.active != b.active
+                    || a.localPosition != b.localPosition || a.localRotation != b.localRotation || a.localScale != b.localScale
+                    || string.Join(",", a.componentTypes ?? new string[0]) != string.Join(",", b.componentTypes ?? new string[0]))
+                    Add(pair.Key + ": state " + JsonUtility.ToJson(a) + " != " + JsonUtility.ToJson(b));
+                CompareValues(pair.Key, pair.Value.Values, theirs.Values, Add);
+                CompareValues(pair.Key, theirs.Values, pair.Value.Values, Add, true);
+            }
+            foreach (string key in other.Objects.Keys)
+                if (key != HindsightSceneCapture.SceneSettingsId && !Objects.ContainsKey(key)) Add(key + ": extra");
+            return found;
+        }
+
+        private static void CompareValues(string id, Dictionary<string, Dictionary<string, string>> mine, Dictionary<string, Dictionary<string, string>> theirs,
+            Action<string> add, bool onlyAbsent = false)
+        {
+            foreach (KeyValuePair<string, Dictionary<string, string>> component in mine)
+            {
+                theirs.TryGetValue(component.Key, out Dictionary<string, string> other);
+                if (ReferenceEquals(other, component.Value)) continue;
+                foreach (KeyValuePair<string, string> value in component.Value)
+                {
+                    bool present = other != null && other.TryGetValue(value.Key, out string otherValue);
+                    if (onlyAbsent) { if (!present && value.Value.Length > 0) add(id + "/" + component.Key + "/" + value.Key + ": (absent) != " + value.Value); continue; }
+                    string compared = present ? other[value.Key] : string.Empty;
+                    if (!string.Equals(compared, value.Value, StringComparison.Ordinal)) add(id + "/" + component.Key + "/" + value.Key + ": " + value.Value + " != " + compared);
+                }
+            }
+        }
+
+        public byte[] ToBytes()
+        {
+            var stream = new MemoryStream();
+            using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))
+            {
+                writer.Write(Magic);
+                writer.Write(Objects.Count);
+                foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+                {
+                    SceneObjectState s = pair.Value.State ?? new SceneObjectState();
+                    writer.Write(pair.Key);
+                    writer.Write(s.name ?? string.Empty);
+                    writer.Write(s.parentId ?? string.Empty);
+                    writer.Write(s.siblingIndex);
+                    writer.Write(s.active);
+                    for (int i = 0; i < 3; i++) writer.Write(s.localPosition[i]);
+                    for (int i = 0; i < 4; i++) writer.Write(s.localRotation[i]);
+                    for (int i = 0; i < 3; i++) writer.Write(s.localScale[i]);
+                    string[] types = s.componentTypes ?? new string[0];
+                    writer.Write(types.Length);
+                    foreach (string type in types) writer.Write(type ?? string.Empty);
+                    pair.Value.WriteValues(writer);
+                }
+                writer.Write(Children.Count);
+                foreach (KeyValuePair<string, List<string>> pair in Children)
+                {
+                    writer.Write(pair.Key);
+                    writer.Write(pair.Value.Count);
+                    foreach (string id in pair.Value) writer.Write(id);
+                }
+            }
+            return stream.ToArray();
+        }
+
+        /// <summary>The state <see cref="ToBytes"/> wrote; <see cref="InvalidDataException"/> when the bytes are not one.</summary>
+        public static SceneState FromBytes(byte[] bytes)
+        {
+            var state = new SceneState();
+            var names = new Dictionary<string, string>(StringComparer.Ordinal); // one string per repeated key and path
+            string Name(string s) { if (names.TryGetValue(s, out string kept)) return kept; names[s] = s; return s; }
+            try
+            {
+                using (var reader = new BinaryReader(new MemoryStream(bytes, false), Encoding.UTF8))
+                {
+                    if (reader.ReadInt32() != Magic) throw new InvalidDataException("not a scene checkpoint");
+                    int objects = Count(reader);
+                    for (int o = 0; o < objects; o++)
+                    {
+                        string id = Text(reader);
+                        var s = new SceneObjectState { name = Text(reader), parentId = Text(reader), siblingIndex = reader.ReadInt32(), active = reader.ReadBoolean() };
+                        s.localPosition = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                        s.localRotation = new Quaternion(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                        s.localScale = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                        s.componentTypes = new string[Count(reader)];
+                        for (int i = 0; i < s.componentTypes.Length; i++) s.componentTypes[i] = Name(Text(reader));
+                        int start = (int)reader.BaseStream.Position, end = SkipValues(bytes, start);
+                        reader.BaseStream.Position = end;
+                        state.Objects[id] = RecordedObject.Packed(s, bytes, start, end - start, names);
+                    }
+                    int parents = Count(reader);
+                    for (int p = 0; p < parents; p++)
+                    {
+                        List<string> children = state.ChildrenOf(Text(reader));
+                        int count = Count(reader);
+                        for (int c = 0; c < count; c++) children.Add(Text(reader));
+                    }
+                    if (reader.BaseStream.Position != bytes.Length) throw new InvalidDataException("bytes left after the scene checkpoint");
+                }
+            }
+            catch (EndOfStreamException e) { throw new InvalidDataException("the scene checkpoint is cut short", e); }
+            return state;
+        }
+
+        /// <summary>A string as BinaryWriter wrote it, its length checked against the bytes left first: BinaryReader's
+        /// own ReadString sizes a buffer by the length it reads.</summary>
+        private static string Text(BinaryReader reader)
+        {
+            int length = 0;
+            for (int shift = 0; ; shift += 7)
+            {
+                if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
+                byte b = reader.ReadByte();
+                length |= (b & 0x7F) << shift;
+                if ((b & 0x80) == 0) break;
+            }
+            if (length < 0 || length > reader.BaseStream.Length - reader.BaseStream.Position) throw new EndOfStreamException();
+            return Encoding.UTF8.GetString(reader.ReadBytes(length));
+        }
+
+        /// <summary>The end of the values <see cref="WriteValues"/> wrote at <paramref name="at"/>, found on the bytes
+        /// themselves without reading a string (#179: a checkpoint's parse is mostly this).</summary>
+        private static int SkipValues(byte[] bytes, int at)
+        {
+            int Int(ref int i)
+            {
+                if (i + 4 > bytes.Length) throw new EndOfStreamException();
+                int value = BitConverter.ToInt32(bytes, i);
+                i += 4;
+                if (value < 0 || value > bytes.Length) throw new InvalidDataException("a count in the scene checkpoint is out of range");
+                return value;
+            }
+            void Skip(ref int i)
+            {
+                int length = 0;
+                for (int shift = 0; ; shift += 7)
+                {
+                    if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
+                    if (i >= bytes.Length) throw new EndOfStreamException();
+                    byte b = bytes[i++];
+                    length |= (b & 0x7F) << shift;
+                    if ((b & 0x80) == 0) break;
+                }
+                if (length < 0 || i + length > bytes.Length) throw new EndOfStreamException();
+                i += length;
+            }
+            for (int c = Int(ref at); c > 0; c--)
+            {
+                Skip(ref at);
+                for (int v = Int(ref at) * 2; v > 0; v--) Skip(ref at);
+            }
+            return at;
+        }
+
+        internal static void WriteValues(BinaryWriter writer, Dictionary<string, Dictionary<string, string>> values)
+        {
+            writer.Write(values.Count);
+            foreach (KeyValuePair<string, Dictionary<string, string>> component in values)
+            {
+                writer.Write(component.Key);
+                writer.Write(component.Value.Count);
+                foreach (KeyValuePair<string, string> value in component.Value)
+                {
+                    writer.Write(value.Key);
+                    writer.Write(value.Value ?? string.Empty);
+                }
+            }
+        }
+
+        internal static Dictionary<string, Dictionary<string, string>> ReadValues(BinaryReader reader, Dictionary<string, string> names)
+        {
+            string Name(string s) { if (names.TryGetValue(s, out string kept)) return kept; names[s] = s; return s; }
+            int components = Count(reader);
+            var values = new Dictionary<string, Dictionary<string, string>>(components, StringComparer.Ordinal);
+            for (int c = 0; c < components; c++)
+            {
+                string key = Name(reader.ReadString());
+                int count = Count(reader);
+                var paths = new Dictionary<string, string>(count, StringComparer.Ordinal);
+                for (int v = 0; v < count; v++) paths[Name(reader.ReadString())] = reader.ReadString();
+                values[key] = paths;
+            }
+            return values;
+        }
+
+        // A payload never changes once written, so its object IDs are parsed once (#179: a far jump names 1,000 steps).
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], List<string>> idsOf
+            = new System.Runtime.CompilerServices.ConditionalWeakTable<byte[], List<string>>();
+
+        /// <summary>The objects a step's payload names.</summary>
+        public static List<string> ObjectIds(byte[] payload) => idsOf.GetValue(payload, ParseObjectIds);
+
+        private static List<string> ParseObjectIds(byte[] payload)
+        {
+            StepView view;
+            try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
+            catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
+            var ids = new List<string>();
+            if (view != null && view.objects != null)
+                foreach (EntryView entry in view.objects)
+                    if (!string.IsNullOrEmpty(entry.objectId)) ids.Add(entry.objectId);
+            return ids;
+        }
+
+        /// <summary>SHA-256 of the state in a canonical order (#179): objects, components and paths sorted, each parent's
+        /// children in order, an empty value as absent, the scene settings left out (never restored). Equal digests mean
+        /// no <see cref="Differences"/>.</summary>
+        public string Digest()
+        {
+            var stream = new MemoryStream();
+            using (var w = new BinaryWriter(stream, Encoding.UTF8, true))
+            {
+                var ids = new List<string>(Objects.Keys);
+                ids.Remove(HindsightSceneCapture.SceneSettingsId);
+                ids.Sort(StringComparer.Ordinal);
+                foreach (string id in ids)
+                {
+                    RecordedObject o = Objects[id];
+                    SceneObjectState s = o.State ?? new SceneObjectState();
+                    w.Write(id); w.Write(s.name ?? ""); w.Write(s.parentId ?? ""); w.Write(s.active);
+                    // To Unity's own equality (1e-5), and -0 as 0, as Differences compares them.
+                    for (int i = 0; i < 3; i++) { w.Write(Math.Round(s.localPosition[i], 5) + 0.0); w.Write(Math.Round(s.localScale[i], 5) + 0.0); }
+                    for (int i = 0; i < 4; i++) w.Write(Math.Round(s.localRotation[i], 5) + 0.0);
+                    w.Write(string.Join(",", s.componentTypes ?? new string[0]));
+                    var keys = new List<string>(o.Values.Keys);
+                    keys.Sort(StringComparer.Ordinal);
+                    foreach (string key in keys)
+                    {
+                        var paths = new List<KeyValuePair<string, string>>(o.Values[key]);
+                        paths.RemoveAll(p => string.IsNullOrEmpty(p.Value));
+                        paths.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+                        foreach (KeyValuePair<string, string> p in paths) { w.Write(key); w.Write(p.Key); w.Write(p.Value); }
+                    }
+                }
+                var parents = new List<string>(Children.Keys);
+                parents.Sort(StringComparer.Ordinal);
+                foreach (string parent in parents)
+                    if (Children[parent].Count > 0) { w.Write(parent); w.Write(string.Join(",", Children[parent])); }
+            }
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream.ToArray())).Replace("-", "");
+        }
+
+        private static int Count(BinaryReader reader)
+        {
+            int count = reader.ReadInt32();
+            if (count < 0 || count > reader.BaseStream.Length - reader.BaseStream.Position) throw new InvalidDataException("a count in the scene checkpoint is out of range");
+            return count;
+        }
+
+        // A step payload's fields that a state needs; names are the history format's.
+        [Serializable] private sealed class StepView { public EntryView[] objects; }
+        [Serializable] private sealed class EntryView
+        {
+            public string objectId;
+            public string change;
+            public SceneObjectState after;
+            public PropertyView[] properties;
+            public string[] componentsRemoved;
+        }
+        [Serializable] private sealed class PropertyView { public string component; public string path; public string after; }
+    }
+
+    /// <summary>Where a jump's state came from: the checkpoint (or the state cached from the last jump) at
+    /// <see cref="CheckpointStep"/>, plus <see cref="DiffsApplied"/> steps.</summary>
+    public readonly struct JumpInfo
+    {
+        public readonly int CheckpointStep;
+        public readonly int DiffsApplied;
+        public JumpInfo(int checkpointStep, int diffsApplied) { CheckpointStep = checkpointStep; DiffsApplied = diffsApplied; }
+    }
+
+    /// <summary>Compresses checkpoints. The engine has the codecs (native/src/codec.rs) but the C ABI doesn't expose
+    /// them yet (#203), so <see cref="ZlibCheckpointCodec"/> writes the engine's codec 1 blob in C# meanwhile.</summary>
+    public interface ICheckpointCodec
+    {
+        byte[] Compress(byte[] raw);
+        /// <summary><see cref="InvalidDataException"/> when the blob is damaged or doesn't hold <paramref name="rawLength"/> bytes.</summary>
+        byte[] Decompress(byte[] blob, int rawLength);
+    }
+
+    /// <summary>The engine's blob for codec 1 (zlib, fast level): the id byte 1, then a zlib stream (RFC 1950), so
+    /// the engine's decompress reads it once the ABI has one.</summary>
+    public sealed class ZlibCheckpointCodec : ICheckpointCodec
+    {
+        public const byte Id = 1;
+        private readonly System.IO.Compression.CompressionLevel level;
+
+        /// <summary>Fastest for checkpoints on the main thread; the .hindsight file packs with Optimal (#198).</summary>
+        public ZlibCheckpointCodec(System.IO.Compression.CompressionLevel level = System.IO.Compression.CompressionLevel.Fastest) => this.level = level;
+
+        public byte[] Compress(byte[] raw)
+        {
+            var stream = new MemoryStream(raw.Length / 4 + 16);
+            stream.WriteByte(Id);
+            stream.WriteByte(0x78);
+            stream.WriteByte(0x01);
+            using (var deflate = new DeflateStream(stream, level, true)) deflate.Write(raw, 0, raw.Length);
+            uint adler = Adler32(raw, raw.Length);
+            stream.WriteByte((byte)(adler >> 24));
+            stream.WriteByte((byte)(adler >> 16));
+            stream.WriteByte((byte)(adler >> 8));
+            stream.WriteByte((byte)adler);
+            return stream.ToArray();
+        }
+
+        /// <summary>The most a blob unpacks to; deflate packs at most about 1032:1, checked too.</summary>
+        public const int MostRaw = 256 << 20;
+
+        public byte[] Decompress(byte[] blob, int rawLength)
+        {
+            if (blob == null || blob.Length < 7 || blob[0] != Id || (blob[1] & 0x0F) != 8 || ((blob[1] << 8) | blob[2]) % 31 != 0)
+                throw new InvalidDataException("not a codec 1 (zlib) blob");
+            if (rawLength < 0 || rawLength > MostRaw || rawLength > (long)blob.Length * 1032 + 64)
+                throw new InvalidDataException("the blob claims an impossible size (" + rawLength + " bytes from " + blob.Length + ")");
+            var raw = new byte[rawLength + 1]; // one more, to see a stream longer than told
+            int read = 0;
+            try
+            {
+                using (var deflate = new DeflateStream(new MemoryStream(blob, 3, blob.Length - 7, false), CompressionMode.Decompress))
+                    for (int n; read < raw.Length && (n = deflate.Read(raw, read, raw.Length - read)) > 0;) read += n;
+            }
+            catch (Exception e) when (!(e is InvalidDataException)) { throw new InvalidDataException("the zlib stream is damaged: " + e.Message, e); }
+            int t = blob.Length - 4;
+            uint stored = (uint)(blob[t] << 24 | blob[t + 1] << 16 | blob[t + 2] << 8 | blob[t + 3]);
+            if (read != rawLength || Adler32(raw, rawLength) != stored) throw new InvalidDataException("the zlib stream is damaged (length or Adler-32)");
+            Array.Resize(ref raw, rawLength);
+            return raw;
+        }
+
+        private static uint Adler32(byte[] data, int length)
+        {
+            uint a = 1, b = 0;
+            for (int i = 0; i < length;)
+            {
+                for (int end = Math.Min(length, i + 5552); i < end; i++) { a += data[i]; b += a; }
+                a %= 65521; b %= 65521;
+            }
+            return b << 16 | a;
+        }
+    }
+
+    /// <summary>A step writer that also keeps checkpoints: told the whole scene when capture adopts it, and when it is saved.</summary>
+    public interface ISceneCheckpointWriter
+    {
+        void Baseline(string sceneId, SceneState state);
+        /// <summary>The scene was saved, or (<paramref name="opened"/>) opened as its file holds it: only the position is noted then.</summary>
+        void Saved(string sceneId, bool opened = false);
+    }
+
+    /// <summary>Full checkpoints every <see cref="CheckpointEvery"/> steps and on save, kept in the engine journal as
+    /// META records beside the STEP records (the diffs). <see cref="StateAt"/> is a jump: the nearest undamaged checkpoint
+    /// at or before the step, then its diffs.</summary>
+    public sealed partial class EngineStepWriter : ISceneCheckpointWriter
+    {
+        /// <summary>Tuned by CheckpointTests.BudgetsOnFiveThousandObjects (unity/README.md, "Checkpoints").</summary>
+        public const int DefaultCheckpointEvery = 100;
+        public static int CheckpointEvery = DefaultCheckpointEvery;
+        public static ICheckpointCodec Codec = new ZlibCheckpointCodec();
+        private const byte MetaRecord = 6;
+        private const string CheckpointKind = "checkpoint";
+        private const string BranchKind = "branch";
+        private const string CursorKind = "cursor";
+        private const string AliasKind = "alias";
+        private const string SavedKind = "saved";
+        private const string MainBranch = JournalStepWriter.BranchId;
+        private readonly Dictionary<string, SceneHistory> scenes = new Dictionary<string, SceneHistory>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        private sealed class Checkpoint
+        {
+            public int Step;
+            public byte[] Blob;
+            public long Crc;
+            public int Raw;
+            public bool Damaged;
+            public bool InFile;                  // held by the scene's .hindsight file, not the journal (#198)
+        }
+
+        /// <summary>One line of history (#197): its steps from the first, sharing the payloads of the branch it left.</summary>
+        private sealed class Branch
+        {
+            public string Id;
+            public string From;                  // the branch it left, at step At (null for the main branch)
+            public int At;
+            public readonly List<byte[]> Steps = new List<byte[]>();
+            public readonly List<string> Metas = new List<string>();      // each step's meta JSON, as the timeline reads it
+            public readonly List<Checkpoint> Checkpoints = new List<Checkpoint>(); // by step
+        }
+
+        private sealed class SceneHistory
+        {
+            public readonly Dictionary<string, Branch> Branches = new Dictionary<string, Branch>(StringComparer.Ordinal);
+            public Branch Active;
+            public int Cursor = -1;              // the step the scene is at after a jump; -1: the active branch's last
+            public List<byte[]> Steps => Active.Steps;
+            public List<string> Metas => Active.Metas;
+            public List<Checkpoint> Checkpoints => Active.Checkpoints;
+            public int Position => Cursor < 0 ? Steps.Count : Cursor;
+            public HashSet<Guid> FileIds;        // the steps the scene's .hindsight file held when it was read (#198)
+            public int FileSteps;                // the main branch's first steps are the file's, not the journal's
+            public bool FileDamaged;             // the file could not be read: never overwritten
+            public SceneState Current;           // the state after the last step, when checkpoints are kept
+            public SceneState Cached;            // the last jump's state, at CachedAt
+            public int CachedAt = -1;
+            public Checkpoint DecodedFrom;       // the last checkpoint decoded, kept for jumps back inside its span
+            public SceneState Decoded;
+            public string SavedBranch;           // where the scene's file is: the step it was last saved or opened at
+            public int SavedStep = -1;
+        }
+
+        [Serializable]
+        private sealed class CheckpointHeader
+        {
+            public string kind;
+            public string scene;
+            public string branch;
+            public string from;
+            public string id;
+            public int step;
+            public long crc;
+            public int raw;
+        }
+
+        /// <summary>The state the scene is at now: at the branch's last step the recorder's own (no decode), else a jump's.</summary>
+        public SceneState StateNow(string sceneId)
+        {
+            SceneHistory h = History(sceneId);
+            if (h.Position == h.Steps.Count && h.Current != null) return h.Current.Clone();
+            return StateAt(sceneId, h.Position, out _);
+        }
+
+        /// <summary>The step the scene is at: the active branch's last, or where the last jump went.</summary>
+        public int Position(string sceneId) => History(sceneId).Position;
+
+        public string BranchOf(string sceneId) => History(sceneId).Active.Id;
+
+        /// <summary>Every branch of the scene, oldest first. A branch is never deleted.</summary>
+        public List<string> BranchesOf(string sceneId)
+            => new List<string>(History(sceneId).Branches.Keys);
+
+        public int StepCount(string sceneId, string branch)
+            => History(sceneId).Branches.TryGetValue(branch ?? MainBranch, out Branch b) ? b.Steps.Count : 0;
+
+        /// <summary>A jump (#179): the scene is now at <paramref name="step"/> of <paramref name="branch"/>. Kept in the
+        /// journal, so the position survives a domain reload and reopening the project.</summary>
+        public void MoveCursor(string sceneId, string branch, int step)
+        {
+            SceneHistory h = History(sceneId);
+            if (!h.Branches.TryGetValue(branch ?? MainBranch, out Branch b)) throw new ArgumentException("Hindsight has no branch " + branch + " of " + sceneId + ".");
+            Switch(h, b);
+            step = Math.Max(0, Math.Min(step, h.Steps.Count));
+            h.Cursor = step == h.Steps.Count ? -1 : step;
+            WriteMeta(new CheckpointHeader { kind = CursorKind, scene = sceneId, branch = b.Id, step = step }, new byte[0]);
+        }
+
+        /// <summary>An object a jump made again got its own ID when its scene was saved: from now on, and after reopening
+        /// the journal in a new editor session, that ID names <paramref name="historyId"/> (#179).</summary>
+        public void Alias(string sceneId, string objectId, string historyId)
+        {
+            if (string.IsNullOrEmpty(objectId) || objectId == historyId || AliasOf(objectId) == historyId) return;
+            aliases[objectId] = historyId;
+            WriteMeta(new CheckpointHeader { kind = AliasKind, scene = sceneId, from = objectId, id = historyId }, new byte[0]);
+        }
+
+        /// <summary>The history ID an object's own ID stands for, or null.</summary>
+        public string AliasOf(string objectId) => objectId != null && aliases.TryGetValue(objectId, out string id) ? id : null;
+
+        /// <summary><see cref="StateAt(string, int, out JumpInfo)"/> on any branch, leaving the active one as it is.</summary>
+        public SceneState StateAt(string sceneId, string branch, int step, out JumpInfo info)
+        {
+            SceneHistory h = History(sceneId);
+            if (branch == null || branch == h.Active.Id) return StateAt(sceneId, step, out info);
+            if (!h.Branches.TryGetValue(branch, out Branch b)) throw new ArgumentException("Hindsight has no branch " + branch + " of " + sceneId + ".");
+            Branch was = h.Active;
+            SceneState current = h.Current, cached = h.Cached;
+            int cachedAt = h.CachedAt;
+            Switch(h, b);
+            try { return StateAt(sceneId, step, out info); }
+            finally { Switch(h, was); h.Current = current; h.Cached = cached; h.CachedAt = cachedAt; }
+        }
+
+        /// <summary>The objects whose state can differ between two positions: those named by the steps after the
+        /// branches part. A jump touches only these (#179), so a one-step jump applies one diff.</summary>
+        public HashSet<string> ObjectsBetween(string sceneId, string branchA, int a, string branchB, int b)
+        {
+            SceneHistory h = History(sceneId);
+            List<byte[]> sa = h.Branches[branchA ?? MainBranch].Steps, sb = h.Branches[branchB ?? MainBranch].Steps;
+            a = Math.Max(0, Math.Min(a, sa.Count));
+            b = Math.Max(0, Math.Min(b, sb.Count));
+            int common = 0;
+            for (int max = Math.Min(a, b); common < max && ReferenceEquals(sa[common], sb[common]); common++) { }
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            for (int s = common; s < a; s++) ids.UnionWith(SceneState.ObjectIds(sa[s]));
+            for (int s = common; s < b; s++) ids.UnionWith(SceneState.ObjectIds(sb[s]));
+            return ids;
+        }
+
+        /// <summary>The branch the next step goes on. Editing after a jump back starts a new branch at the cursor; the
+        /// later steps stay on the branch they were on and can be restored (#197).</summary>
+        private string Advance(string sceneId)
+        {
+            SceneHistory h = History(sceneId);
+            if (h.Cursor >= 0 && h.Cursor < h.Steps.Count)
+            {
+                int at = h.Cursor;
+                SceneState state = h.Checkpoints.Count > 0 ? StateAt(sceneId, at, out _).Clone() : null;
+                var b = new Branch { Id = Guid.NewGuid().ToString("N").Substring(0, 12) };
+                Fork(h.Active, b, at);
+                WriteMeta(new CheckpointHeader { kind = BranchKind, scene = sceneId, branch = b.Id, from = h.Active.Id, step = at }, new byte[0]);
+                h.Branches[b.Id] = b;
+                Switch(h, b);
+                h.Current = state;
+            }
+            h.Cursor = -1;
+            return h.Active.Id;
+        }
+
+        /// <summary><paramref name="b"/> becomes the first <paramref name="at"/> steps of <paramref name="from"/>, sharing its payloads.</summary>
+        private static void Fork(Branch from, Branch b, int at)
+        {
+            b.From = from.Id;
+            b.At = at;
+            b.Steps.Clear();
+            b.Steps.AddRange(from.Steps.GetRange(0, at));
+            b.Metas.Clear();
+            b.Metas.AddRange(from.Metas.GetRange(0, Math.Min(at, from.Metas.Count)));
+            b.Checkpoints.Clear();
+            b.Checkpoints.AddRange(from.Checkpoints.FindAll(c => c.Step <= at));
+        }
+
+        private static void Switch(SceneHistory h, Branch b)
+        {
+            if (ReferenceEquals(h.Active, b)) return;
+            h.Active = b;
+            h.Current = null;
+            h.Cached = null;
+            h.CachedAt = -1;
+        }
+
+        private static Branch BranchNamed(SceneHistory h, string id)
+        {
+            id = string.IsNullOrEmpty(id) ? MainBranch : id;
+            if (!h.Branches.TryGetValue(id, out Branch b)) h.Branches[id] = b = new Branch { Id = id };
+            return b;
+        }
+
+        private static void AddCheckpoint(List<Checkpoint> list, Checkpoint checkpoint)
+            => list.Insert(list.FindLastIndex(c => c.Step <= checkpoint.Step) + 1, checkpoint);
+
+        private void WriteMeta(CheckpointHeader header, byte[] payload)
+        {
+            journal.Append(MetaRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(header)), payload);
+            journal.Flush(false);
+        }
+
+        public int StepCount(string sceneId) => History(sceneId).Steps.Count;
+
+        public int[] CheckpointSteps(string sceneId) => History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
+
+        public void Baseline(string sceneId, SceneState state)
+        {
+            SceneHistory h = History(sceneId);
+            // Closed without saving, then opened again: the scene is at the step its file was saved at again, and the
+            // steps after it stay ahead of it (#225).
+            if (IsSavedState(sceneId, h, state)) { MoveCursor(sceneId, h.SavedBranch, h.SavedStep); return; }
+            // The adopted state replaces the one at the position: a jump's cached state there is out of date.
+            h.Cached = null;
+            h.CachedAt = -1;
+            // Behind the branch's last step after a jump (#179): the scene is the state at the cursor.
+            if (h.Position < h.Steps.Count) { WriteCheckpoint(sceneId, h, state.Clone(), h.Position); return; }
+            h.Current = state.Clone();
+            WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
+        }
+
+        /// <summary>True when <paramref name="state"/> is the state at the step the scene was last saved or opened at, not
+        /// the one at its position.</summary>
+        private bool IsSavedState(string sceneId, SceneHistory h, SceneState state)
+        {
+            if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || h.Checkpoints.Count == 0
+                || !h.Branches.ContainsKey(h.SavedBranch)) return false;
+            try
+            {
+                return StateAt(sceneId, h.Position, out _).Differences(state, 1).Count > 0
+                    && StateAt(sceneId, h.SavedBranch, h.SavedStep, out _).Differences(state, 1).Count == 0;
+            }
+            catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; } // adopted at the position, as before
+        }
+
+        public void Saved(string sceneId, bool opened = false)
+        {
+            SceneHistory h = History(sceneId);
+            bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position;
+            h.SavedBranch = h.Active.Id;
+            h.SavedStep = h.Position;
+            if (opened) // the file already holds what was saved: opening writes nothing to it
+            {
+                if (moved) WriteSaved(sceneId, h);
+                return;
+            }
+            // shortcut: behind the last step after a jump, a save writes no checkpoint (reopening adopts one at the cursor).
+            // The file is written either way (the review on #173: an early return here kept the history out of it).
+            if (h.Position == h.Steps.Count && CurrentOf(sceneId, h) != null && h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count)
+                WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
+            // Saving the file rewrites the scene's journal records, the saved position among them (when it isn't the file's end).
+            if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
+        }
+
+        private void WriteSaved(string sceneId, SceneHistory h)
+            => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep }, new byte[0]);
+
+        /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
+        public void DamageCheckpoint(string sceneId, int step)
+        {
+            Checkpoint checkpoint = History(sceneId).Checkpoints.FindLast(c => c.Step == step);
+            checkpoint.Blob[checkpoint.Blob.Length / 2] ^= 0x5A;
+        }
+
+        /// <summary>The scene as recorded after <paramref name="step"/> steps (0: as adopted): the nearest undamaged
+        /// checkpoint at or before it (or the last jump's state, when nearer), then the steps after it. A damaged
+        /// checkpoint is reported once and the one before it used. The state is shared: don't change it.</summary>
+        public SceneState StateAt(string sceneId, int step, out JumpInfo info)
+        {
+            SceneHistory h = History(sceneId);
+            if (h.Checkpoints.Count == 0)
+                throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
+            step = Math.Max(0, Math.Min(step, h.Steps.Count));
+            SceneState state = null;
+            int from = 0;
+            // A short step forward from the last jump beats decoding the checkpoint between (#179).
+            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)) { state = h.Cached.Clone(); from = h.CachedAt; }
+            for (int i = h.Checkpoints.Count - 1; i >= 0 && state == null; i--)
+            {
+                Checkpoint checkpoint = h.Checkpoints[i];
+                if (checkpoint.Step > step || checkpoint.Damaged) continue;
+                if (h.Cached != null && h.CachedAt <= step && h.CachedAt >= checkpoint.Step) { state = h.Cached.Clone(); from = h.CachedAt; break; }
+                if (ReferenceEquals(h.DecodedFrom, checkpoint)) { state = h.Decoded.Clone(); from = checkpoint.Step; break; }
+                try
+                {
+                    if (HindsightEngine.Crc32(checkpoint.Blob) != (uint)checkpoint.Crc) throw new InvalidDataException("its CRC-32 does not match");
+                    h.Decoded = SceneState.FromBytes(Codec.Decompress(checkpoint.Blob, checkpoint.Raw));
+                    h.DecodedFrom = checkpoint;
+                    state = h.Decoded.Clone();
+                    from = checkpoint.Step;
+                }
+                catch (InvalidDataException e)
+                {
+                    checkpoint.Damaged = true;
+                    Checkpoint previous = h.Checkpoints.FindLast(c => c.Step <= checkpoint.Step && !c.Damaged && !ReferenceEquals(c, checkpoint));
+                    Debug.LogWarning("Hindsight: the checkpoint at step " + checkpoint.Step + " of " + sceneId + " is damaged (" + e.Message + "); "
+                        + (previous != null ? "rebuilding from the checkpoint at step " + previous.Step + " instead." : "no earlier checkpoint is left."));
+                }
+            }
+            if (state == null) throw new InvalidDataException("Hindsight has no undamaged checkpoint of " + sceneId + " at or before step " + step + ".");
+            for (int s = from; s < step; s++) state.Apply(h.Steps[s]);
+            h.Cached = state;
+            h.CachedAt = step;
+            info = new JumpInfo(from, step - from);
+            return state;
+        }
+
+        private SceneHistory History(string sceneId)
+        {
+            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h))
+            {
+                scenes[sceneId ?? string.Empty] = h = new SceneHistory();
+                h.Active = BranchNamed(h, MainBranch);
+                LoadFile(sceneId ?? string.Empty, h);
+            }
+            return h;
+        }
+
+        private SceneState CurrentOf(string sceneId, SceneHistory h)
+            => h.Current ?? (h.Checkpoints.Count > 0 ? h.Current = StateAt(sceneId, h.Steps.Count, out _).Clone() : null);
+
+        /// <summary>A step written: kept for jumps, applied to the current state, and every N steps a checkpoint.</summary>
+        private void Track(string sceneId, byte[] payload)
+        {
+            SceneHistory h = History(sceneId);
+            SceneState current = CurrentOf(sceneId, h);
+            h.Steps.Add(payload);
+            if (current == null) return;
+            current.Apply(payload);
+            if (h.Steps.Count % Math.Max(1, CheckpointEvery) == 0) WriteCheckpoint(sceneId, h, current, h.Steps.Count);
+        }
+
+        private void WriteCheckpoint(string sceneId, SceneHistory h, SceneState state, int step)
+        {
+            byte[] raw = state.ToBytes();
+            byte[] blob = Codec.Compress(raw);
+            var checkpoint = new Checkpoint { Step = step, Blob = blob, Crc = HindsightEngine.Crc32(blob), Raw = raw.Length };
+            WriteMeta(new CheckpointHeader { kind = CheckpointKind, scene = sceneId, branch = h.Active.Id, step = step, crc = checkpoint.Crc, raw = checkpoint.Raw }, blob);
+            AddCheckpoint(h.Checkpoints, checkpoint);
+        }
+
+        /// <summary>Rebuilds the step and checkpoint index from the journal's records (opening a journal written before).</summary>
+        private void Index(List<EngineRecord> records)
+        {
+            foreach (EngineRecord record in records)
+            {
+                if (record.Type == EngineJournal.StepRecord)
+                {
+                    string json = Encoding.UTF8.GetString(record.Header);
+                    HistoryRecord step;
+                    // A step whose metadata is damaged names no scene: it is left out here, and ReadBack reports it.
+                    try { step = Meta.ToRecord(json, record.Payload); }
+                    catch (InvalidDataException) { continue; }
+                    SceneHistory h = History(step.SceneId);
+                    if (h.FileIds != null && h.FileIds.Contains(step.Id)) continue; // saved into the file before a crash trimmed the journal
+                    Branch b = BranchNamed(h, step.BranchId);
+                    b.Steps.Add(record.Payload);
+                    b.Metas.Add(json);
+                    Switch(h, b);
+                    h.Cursor = -1;
+                }
+                else if (record.Type == MetaRecord)
+                {
+                    CheckpointHeader header = null;
+                    try { header = HindsightJson.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
+                    catch (ArgumentException) { }
+                    if (header == null || header.step < 0) continue;
+                    if (header.kind == AliasKind) { if (!string.IsNullOrEmpty(header.from) && !string.IsNullOrEmpty(header.id)) aliases[header.from] = header.id; continue; }
+                    SceneHistory h = History(header.scene);
+                    if (header.kind == CheckpointKind)
+                    {
+                        Branch b = BranchNamed(h, header.branch);
+                        AddCheckpoint(b.Checkpoints, new Checkpoint { Step = Math.Min(header.step, b.Steps.Count), Blob = record.Payload, Crc = header.crc, Raw = header.raw });
+                    }
+                    else if (header.kind == BranchKind && !string.IsNullOrEmpty(header.branch))
+                    {
+                        Branch from = BranchNamed(h, header.from), b = BranchNamed(h, header.branch);
+                        Fork(from, b, Math.Max(0, Math.Min(header.step, from.Steps.Count)));
+                        Switch(h, b);
+                        h.Cursor = -1;
+                    }
+                    else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; }
+                    else if (header.kind == CursorKind && h.Branches.TryGetValue(header.branch ?? MainBranch, out Branch at))
+                    {
+                        Switch(h, at);
+                        int step = Math.Max(0, Math.Min(header.step, at.Steps.Count));
+                        h.Cursor = step == at.Steps.Count ? -1 : step;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>A scene rebuilt from a <see cref="SceneState"/>: real objects, components and values. In a preview scene
+    /// (#196) the first sync builds everything and later ones touch only the objects whose state differs. Restoring into
+    /// a loaded scene (#179, #197) starts from the state it holds, touches only the objects it is told to, and puts every
+    /// change on the current Undo group.</summary>
+    public sealed class SceneRebuild : IDisposable
+    {
+        private readonly Dictionary<string, GameObject> objects = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+        private readonly Dictionary<int, string> ids = new Dictionary<int, string>();
+        private SceneState built = new SceneState();
+        private readonly bool live;
+        private readonly Func<string, GameObject> findLive;
+        private readonly Func<GameObject, string> idOfLive;
+        private readonly Action<string, GameObject> made;
+
+        public Scene Scene { get; }
+        /// <summary>The name of the Undo steps a restore makes.</summary>
+        public string UndoName = "Hindsight jump";
+
+        public SceneRebuild() => Scene = EditorSceneManager.NewPreviewScene();
+
+        /// <summary>Restores into <paramref name="scene"/>, which holds <paramref name="current"/>: objects are found and named
+        /// by history ID through <paramref name="find"/> and <paramref name="idOf"/>, and each one made is told to <paramref name="made"/>.</summary>
+        public SceneRebuild(Scene scene, SceneState current, Func<string, GameObject> find, Func<GameObject, string> idOf, Action<string, GameObject> made)
+        {
+            Scene = scene;
+            built = current;
+            live = true;
+            findLive = find;
+            idOfLive = idOf;
+            this.made = made;
+        }
+
+        /// <summary>The history ID of a rebuilt object (empty for any other).</summary>
+        public string IdOf(GameObject gameObject)
+        {
+            if (gameObject == null) return string.Empty;
+            if (live) return idOfLive(gameObject);
+            return ids.TryGetValue(gameObject.GetInstanceID(), out string id) ? id : string.Empty;
+        }
+
+        public GameObject Find(string objectId)
+        {
+            if (objectId == null) return null;
+            if (live) return findLive(objectId);
+            return objects.TryGetValue(objectId, out GameObject gameObject) ? gameObject : null;
+        }
+
+        /// <summary>Makes the scene <paramref name="target"/>. With <paramref name="touched"/>, only those objects (and their
+        /// parents' child order) are looked at: the others are the same in both states.</summary>
+        public void SyncTo(SceneState target, ICollection<string> touched = null)
+        {
+            var changed = new List<KeyValuePair<string, RecordedObject>>();
+            var fresh = new HashSet<string>(StringComparer.Ordinal);
+            RecordedObject Old(string id) => !fresh.Contains(id) && built.Objects.TryGetValue(id, out RecordedObject o) ? o : null;
+            foreach (string id in touched ?? (ICollection<string>)target.Objects.Keys)
+            {
+                if (id == HindsightSceneCapture.SceneSettingsId || !target.Objects.TryGetValue(id, out RecordedObject wanted) || wanted.State == null) continue;
+                RecordedObject old = Old(id);
+                // A decoded checkpoint has new objects throughout: compare their contents before touching the scene.
+                if (old != null && Find(id) != null && (ReferenceEquals(old, wanted) || Same(old, wanted))) continue;
+                if (Find(id) == null)
+                {
+                    var gameObject = new GameObject(wanted.State.name);
+                    SceneManager.MoveGameObjectToScene(gameObject, Scene);
+                    if (live)
+                    {
+                        Undo.RegisterCreatedObjectUndo(gameObject, UndoName);
+                        made(id, gameObject);
+                    }
+                    else
+                    {
+                        objects[id] = gameObject;
+                        ids[gameObject.GetInstanceID()] = id;
+                    }
+                    fresh.Add(id);
+                }
+                changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
+            }
+            var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
+            var remade = new HashSet<string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, RecordedObject> pair in changed)
+            {
+                RecordedObject old = Old(pair.Key);
+                GameObject gameObject = Find(pair.Key);
+                if (SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes)) remade.Add(pair.Key);
+                GameObject parent = Find(pair.Value.State.parentId);
+                Transform parentTransform = parent != null ? parent.transform : null;
+                if (gameObject.transform.parent != parentTransform)
+                {
+                    if (live) Undo.SetTransformParent(gameObject.transform, parentTransform, UndoName);
+                    else gameObject.transform.SetParent(parentTransform, false);
+                }
+                moved.Add(pair.Value.State.parentId ?? string.Empty);
+                if (old != null) moved.Add(old.State.parentId ?? string.Empty);
+            }
+            var gone = new List<string>();
+            foreach (string id in touched ?? (ICollection<string>)built.Objects.Keys)
+                if (id != HindsightSceneCapture.SceneSettingsId && !target.Objects.ContainsKey(id)) gone.Add(id);
+            foreach (string id in gone)
+            {
+                GameObject gameObject = Find(id);
+                if (built.Objects.TryGetValue(id, out RecordedObject old) && old.State != null) moved.Add(old.State.parentId ?? string.Empty);
+                if (gameObject != null)
+                {
+                    if (live) Undo.DestroyObjectImmediate(gameObject);
+                    else { ids.Remove(gameObject.GetInstanceID()); UnityEngine.Object.DestroyImmediate(gameObject); }
+                }
+                objects.Remove(id);
+            }
+            // Only what differs is recorded for Undo, in one call, and written (#179): Unity's own bookkeeping is the cost.
+            var renames = new bool[changed.Count];
+            var activates = new bool[changed.Count];
+            var moves = new bool[changed.Count];
+            var record = new List<UnityEngine.Object>();
+            for (int i = 0; i < changed.Count; i++)
+            {
+                GameObject gameObject = Find(changed[i].Key);
+                SceneObjectState state = changed[i].Value.State;
+                Transform transform = gameObject.transform;
+                renames[i] = gameObject.name != state.name;
+                activates[i] = gameObject.activeSelf != state.active;
+                moves[i] = !transform.localPosition.Equals(state.localPosition) || !transform.localRotation.Equals(state.localRotation)
+                    || !transform.localScale.Equals(state.localScale);
+                if (renames[i] || activates[i]) record.Add(gameObject);
+                if (moves[i]) record.Add(transform);
+            }
+            if (live && record.Count > 0) Undo.RecordObjects(record.ToArray(), UndoName);
+            for (int i = 0; i < changed.Count; i++)
+            {
+                KeyValuePair<string, RecordedObject> pair = changed[i];
+                RecordedObject old = Old(pair.Key);
+                GameObject gameObject = Find(pair.Key);
+                SceneObjectState state = pair.Value.State;
+                Transform transform = gameObject.transform;
+                if (renames[i]) gameObject.name = state.name;
+                if (moves[i])
+                {
+                    transform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
+                    transform.localScale = state.localScale;
+                }
+                bool all = remade.Contains(pair.Key);
+                foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value.Values)
+                {
+                    Dictionary<string, string> before = null;
+                    if (!all && old != null && old.Values.TryGetValue(component.Key, out before)
+                        && (ReferenceEquals(before, component.Value) || SameValues(before, component.Value))) continue;
+                    UnityEngine.Object target2 = FindTarget(gameObject, component.Key);
+                    if (target2 != null) Write(target2, component.Value, before);
+                }
+                if (activates[i]) gameObject.SetActive(state.active);
+            }
+            foreach (string parentId in touched == null ? (ICollection<string>)target.Children.Keys : moved)
+            {
+                if (!target.Children.TryGetValue(parentId, out List<string> wanted)) continue;
+                // Children already in the recorded order are not set again: each set rebuilds Unity's hierarchy.
+                if (built.Children.TryGetValue(parentId, out List<string> had) && InOrder(had, wanted, fresh)) continue;
+                int index = 0;
+                foreach (string id in wanted)
+                {
+                    GameObject child = Find(id);
+                    if (child == null) continue;
+                    if (child.transform.GetSiblingIndex() != index)
+                    {
+                        if (live) Undo.SetSiblingIndex(child.transform, index, UndoName);
+                        else child.transform.SetSiblingIndex(index);
+                    }
+                    index++;
+                }
+            }
+            built = target.Clone();
+        }
+
+        /// <summary>Writes the values that differ, array sizes and shorter paths first: differ from <paramref name="before"/>,
+        /// the recorded values the component holds, when known (no read), else from the component's own.</summary>
+        private void Write(UnityEngine.Object target, Dictionary<string, string> values, Dictionary<string, string> before)
+        {
+            Dictionary<string, string> current = before == null ? HindsightPropertyValues.Read(target) : null;
+            var paths = new List<string>();
+            foreach (KeyValuePair<string, string> pair in values)
+            {
+                if (pair.Key == "m_Script") continue;
+                // A Transform's position, rotation and scale were set from the object's state.
+                if (target is Transform && (pair.Key.StartsWith("m_LocalPosition.", StringComparison.Ordinal)
+                    || pair.Key.StartsWith("m_LocalRotation.", StringComparison.Ordinal) || pair.Key.StartsWith("m_LocalScale.", StringComparison.Ordinal))) continue;
+                string now = before != null ? (before.TryGetValue(pair.Key, out string had) ? had : null)
+                    : current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : string.Empty;
+                if (!string.Equals(now, pair.Value, StringComparison.Ordinal)) paths.Add(pair.Key);
+            }
+            if (paths.Count == 0) return;
+            paths.Sort((a, b) =>
+            {
+                bool sa = a.EndsWith(".Array.size", StringComparison.Ordinal), sb = b.EndsWith(".Array.size", StringComparison.Ordinal);
+                return sa != sb ? (sa ? -1 : 1) : a.Length.CompareTo(b.Length);
+            });
+            using (var serialized = new SerializedObject(target))
+            {
+                foreach (string path in paths)
+                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural)
+                    {
+                        Apply(serialized);
+                        serialized.Update();
+                    }
+                Apply(serialized);
+            }
+        }
+
+        private void Apply(SerializedObject serialized)
+        {
+            if (live) serialized.ApplyModifiedProperties();
+            else serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        /// <summary>Keeps the components up to the first one that differs from the recorded types, in order, and makes the
+        /// rest again. True when any were made again (their values must all be written).</summary>
+        private bool SyncComponents(GameObject gameObject, string[] had, string[] wanted)
+        {
+            wanted = wanted ?? new string[0];
+            if (had != null && string.Join(",", had) == string.Join(",", wanted)) return false;
+            Component[] components = gameObject.GetComponents<Component>();
+            int keep = 0;
+            while (keep < components.Length && keep < wanted.Length && components[keep] != null && components[keep].GetType().FullName == wanted[keep]) keep++;
+            if (keep == components.Length && keep == wanted.Length) return false;
+            for (int i = components.Length - 1; i >= keep; i--)
+                if (components[i] != null && !(components[i] is Transform))
+                {
+                    if (live) Undo.DestroyObjectImmediate(components[i]);
+                    else UnityEngine.Object.DestroyImmediate(components[i]);
+                }
+            for (int i = keep; i < wanted.Length; i++)
+            {
+                Type type = ComponentType(wanted[i]);
+                if (type == null || type.IsAbstract || type == typeof(Transform)) continue;
+                try
+                {
+                    if (live) Undo.AddComponent(gameObject, type);
+                    else gameObject.AddComponent(type);
+                }
+                catch (Exception e) { Debug.LogWarning("Hindsight could not rebuild a " + wanted[i] + " on " + gameObject.name + ": " + e.Message); }
+            }
+            return true;
+        }
+
+        private static readonly Dictionary<string, Type> types = new Dictionary<string, Type>(StringComparer.Ordinal);
+
+        private static Type ComponentType(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName)) return null;
+            if (types.TryGetValue(typeName, out Type found)) return found;
+            foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type type = assembly.GetType(typeName, false);
+                if (type != null && typeof(Component).IsAssignableFrom(type)) { found = type; break; }
+            }
+            return types[typeName] = found;
+        }
+
+        private static bool Same(RecordedObject a, RecordedObject b)
+        {
+            SceneObjectState s = a.State, t = b.State;
+            if (s.name != t.name || (s.parentId ?? "") != (t.parentId ?? "") || s.active != t.active || !s.localPosition.Equals(t.localPosition)
+                || !s.localRotation.Equals(t.localRotation) || !s.localScale.Equals(t.localScale)
+                || string.Join(",", s.componentTypes ?? new string[0]) != string.Join(",", t.componentTypes ?? new string[0])
+                || a.Values.Count != b.Values.Count) return false;
+            foreach (KeyValuePair<string, Dictionary<string, string>> component in a.Values)
+                if (!b.Values.TryGetValue(component.Key, out Dictionary<string, string> other) || !ReferenceEquals(other, component.Value) && !SameValues(other, component.Value)) return false;
+            return true;
+        }
+
+        /// <summary>True when <paramref name="had"/> is <paramref name="wanted"/> and none of them was just made (it went last).</summary>
+        private static bool InOrder(List<string> had, List<string> wanted, HashSet<string> fresh)
+        {
+            if (had.Count != wanted.Count) return false;
+            for (int i = 0; i < had.Count; i++)
+                if (!string.Equals(had[i], wanted[i], StringComparison.Ordinal) || fresh.Contains(wanted[i])) return false;
+            return true;
+        }
+
+        private static bool SameValues(Dictionary<string, string> a, Dictionary<string, string> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (KeyValuePair<string, string> value in a)
+                if (!b.TryGetValue(value.Key, out string v) || !string.Equals(v, value.Value, StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        private static UnityEngine.Object FindTarget(GameObject gameObject, string key)
+        {
+            if (key == HindsightPropertyValues.GameObjectKey) return gameObject;
+            int hash = key.LastIndexOf('#');
+            if (hash < 0 || !int.TryParse(key.Substring(hash + 1), out int index)) return null;
+            string typeName = key.Substring(0, hash);
+            foreach (Component component in gameObject.GetComponents<Component>())
+                if (component != null && component.GetType().FullName == typeName && index-- == 0) return component;
+            return null;
+        }
+
+        public void Dispose()
+        {
+            if (!live) EditorSceneManager.ClosePreviewScene(Scene);
+        }
+    }
+}

@@ -41,17 +41,12 @@ _U32 = np.uint32
 _EMPTY_IDX = np.zeros(0, dtype=_U32)
 _BITS_BY_SIZE = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}
 
-# format 1 and 2: magic, flags, xor itemsize, width, idx-diff itemsize, key length, k, first index
-_HDR_V1 = struct.Struct("<2sBBBBHII")
-_MAGIC_V1 = b"HD"
 # format 3
 _HDR = struct.Struct("<2sBBBBHII")
 _MAGIC = b"HE"
 
 IDX_GAPS, IDX_RUNS, IDX_BITMAP = 0, 1, 2
 TAG_RAW = 255
-MAX_ORDER = 3
-MAX_WIDTH = 16
 
 # encoder effort
 QUICK = 0     # crash-recovery journal, on the main thread: values stored as they are
@@ -115,28 +110,12 @@ def apply(arr: np.ndarray, d: ChannelDelta, forward: bool = True) -> None:
         raise ValueError(f"apply {d.key}: {e}") from None
 
 
-def as_xor(d: ChannelDelta, before: np.ndarray) -> np.ndarray:
-    """old ^ new of the changed elements, given the array the delta starts from (forward)."""
-    if d.op == XOR or d.idx.size == 0:
-        return d.vals
-    w = d.vals.shape[1]
-    ob = view_bits(before).reshape(-1, w)[d.idx]
-    return ob ^ (ob + d.vals)
-
-
-def same_change(seen: ChannelDelta, rec: ChannelDelta, before: np.ndarray, inverse: bool) -> bool:
-    """True if `seen` (diffed from `before`) is exactly `rec` undone (inverse) or redone."""
-    if not np.array_equal(seen.idx, rec.idx):
-        return False
-    if seen.op == ADD and rec.op == ADD:
-        want = (np.zeros_like(rec.vals) - rec.vals) if inverse else rec.vals
-        return seen.vals.shape == want.shape and np.array_equal(seen.vals, want)
-    # a format 2 step (XOR) is the same change in both directions
-    a = as_xor(seen, before)
-    b = rec.vals if rec.op == XOR else None
-    if b is None:
-        return False
-    return a.shape == b.shape and np.array_equal(a, b)
+# Undo matching is the engine's (24.12, #140; native/src/undo.rs); the Python is tests/reference/undo_match.py.
+#   as_xor(d, before) -> old ^ new of the changed elements, given the array the delta starts from (forward).
+#   same_change(seen, rec, before, inverse) -> True if `seen` (diffed from `before`) is exactly `rec` undone
+#       (inverse) or redone; a format 2 step (XOR) is the same change in both directions.
+as_xor = _N.undo_as_xor
+same_change = _N.undo_same_change
 
 
 def pack_delta(d: ChannelDelta, effort: int = NORMAL) -> bytes:
@@ -163,13 +142,3 @@ def unpack_at(mv, off: int):
         return ChannelDelta(key, _EMPTY_IDX.copy(), np.zeros((0, w), dtype=bdt), (e0, e1), ADD if add else XOR), end
     return ChannelDelta(key, np.frombuffer(ib, _U32), np.frombuffer(vb, bdt).reshape(k, w), (e0, e1),
                         ADD if add else XOR), end
-
-
-def packed_size(b, offset: int = 0) -> int:
-    """Byte length of the packed delta starting at `offset` (for streaming parsers)."""
-    magic = bytes(b[offset:offset + 2])
-    if magic == _MAGIC_V1:
-        _m, _f, isz, w, dsz, klen, k, _first = _HDR_V1.unpack_from(b, offset)
-        return _HDR_V1.size + klen + max(k - 1, 0) * dsz + k * isz * w
-    _m, _f, isz, w, _c, klen, k, ilen = _HDR.unpack_from(b, offset)
-    return _HDR.size + klen + (ilen + w + k * isz * w if k else 0)

@@ -1,16 +1,17 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tests.runner as R
 """Saved-history format: version 2 checksums, migration from version 1, damage and future formats.
 
 Plain Python plus numpy (no bpy needed); also runs inside Blender with `blender -b --python`.
 """
 import json
 import struct
-import traceback
 import zlib
 
 import numpy as np
 
 from hindsight.core import persist
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.history import History
 from hindsight.core.registry import Registry
 from hindsight.core.types import DELTA, Entry, Step
@@ -63,7 +64,7 @@ def _blob_offsets(rest, n):
 
 
 def test_writes_current_format_with_checksums():
-    blob = persist.registry_to_bytes(_reg())
+    blob = format4_writer.registry_to_bytes(_reg())
     doc, rest = _split(blob)
     assert doc["format"] == persist.FORMAT_VERSION == 4 and doc["version"] == 4
     crcs = doc["histories"][0]["crcs"]
@@ -76,7 +77,7 @@ def test_writes_current_format_with_checksums():
 def test_reads_format_1():
     """Beta 1 files: no 'format', version 1, no checksums. They load as they are. (Real files written
     by beta 1's own code are checked step by step in test_core_migration.py.)"""
-    blob = persist.registry_to_bytes(_reg())
+    blob = format4_writer.registry_to_bytes(_reg())
     doc, rest = _split(blob)
     doc.pop("format"), doc.pop("writer")
     doc["version"] = 1
@@ -88,7 +89,7 @@ def test_reads_format_1():
     assert reg.load_report["migrated"] and reg.load_report["format"] == 1
     assert not reg.load_report["damaged"]
     # saving again writes the current format with checksums
-    doc2, _ = _split(persist.registry_to_bytes(reg))
+    doc2, _ = _split(format4_writer.registry_to_bytes(reg))
     assert doc2["format"] == persist.FORMAT_VERSION and len(doc2["histories"][0]["crcs"]) == 5
 
 
@@ -97,7 +98,7 @@ def test_damaged_step_is_never_applied():
     from there to steps 1-2, so they can't be reached exactly and go (keeping them would rebuild states
     that never existed). D98: steps 4-5 undo themselves back to the state after step 3, so they stay,
     as if the oldest steps had been dropped. The report says so."""
-    blob = bytearray(persist.registry_to_bytes(_reg()))
+    blob = bytearray(format4_writer.registry_to_bytes(_reg()))
     doc, rest = _split(bytes(blob))
     o, n = _blob_offsets(rest, 5)[2]
     start = len(blob) - len(rest) + o
@@ -116,7 +117,7 @@ def test_damage_after_the_saved_step_keeps_what_comes_before():
     steps 1-2 are reachable from the saved state and decode fine; the cursor stays at 1."""
     reg0 = _reg()
     reg0.histories["H1"].cursor = 1
-    blob = bytearray(persist.registry_to_bytes(reg0))
+    blob = bytearray(format4_writer.registry_to_bytes(reg0))
     doc, rest = _split(bytes(blob))
     o, n = _blob_offsets(rest, 5)[2]
     blob[len(blob) - len(rest) + o + n // 2] ^= 0xFF
@@ -134,19 +135,19 @@ def test_cut_off_file_keeps_complete_steps():
     trailer = len(persist.TRAILER) + 4
     reg0 = _reg()
     reg0.histories["H1"].cursor = 1
-    blob = persist.registry_to_bytes(reg0)
+    blob = format4_writer.registry_to_bytes(reg0)
     for cut in (1, 30, 200):
         reg = persist.registry_from_bytes(blob[:-(cut + trailer)])
         h = reg.histories["H1"]
         assert 0 < len(h.entries) < 5 and reg.load_report["damaged"][0]["lost"] == 5 - len(h.entries)
         assert h.cursor == 1
-    blob = persist.registry_to_bytes(_reg())                    # saved at the end
+    blob = format4_writer.registry_to_bytes(_reg())                    # saved at the end
     reg = persist.registry_from_bytes(blob[:-(30 + trailer)])
     assert len(reg.histories["H1"].entries) == 0 and reg.load_report["damaged"][0]["before_saved"]
 
 
 def test_header_checksum_trailer():
-    blob = persist.registry_to_bytes(_reg())
+    blob = format4_writer.registry_to_bytes(_reg())
     assert blob[-8:-4] == persist.TRAILER
     # losing only the trailer keeps every step
     reg = persist.registry_from_bytes(blob[:-8])
@@ -173,7 +174,7 @@ def test_two_histories_stay_aligned_after_damage():
     h2.cursor = 3
     reg.histories["H2"] = h2
     reg.by_object["objB"] = "H2"
-    blob = bytearray(persist.registry_to_bytes(reg))
+    blob = bytearray(format4_writer.registry_to_bytes(reg))
     doc, rest = _split(bytes(blob))
     o, n = _blob_offsets(rest, 6)[0]                  # damage H1 step 1
     blob[len(blob) - len(rest) + o + 5] ^= 0x55
@@ -183,7 +184,7 @@ def test_two_histories_stay_aligned_after_damage():
 
 
 def test_newer_format_is_refused():
-    blob = persist.registry_to_bytes(_reg())
+    blob = format4_writer.registry_to_bytes(_reg())
     doc, rest = _split(blob)
     doc["format"] = doc["version"] = 99
     try:
@@ -210,12 +211,5 @@ for fn in (test_writes_current_format_with_checksums, test_reads_format_1, test_
            test_damage_after_the_saved_step_keeps_what_comes_before,
            test_cut_off_file_keeps_complete_steps, test_header_checksum_trailer,
            test_two_histories_stay_aligned_after_damage, test_newer_format_is_refused, test_not_a_history):
-    try:
-        fn()
-        print("PASS", fn.__name__)
-    except Exception:
-        ok = False
-        print("FAIL", fn.__name__)
-        traceback.print_exc()
-sys.stdout.flush()
-os._exit(0 if ok else 1)
+    R.run(fn)
+R.finish()

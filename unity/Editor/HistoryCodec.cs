@@ -36,6 +36,12 @@ namespace Hindsight.Data
 
         internal static HistoryEntry Decode(byte[] bytes)
         {
+            try { return DecodeBody(bytes); }
+            catch (DecoderFallbackException e) { throw new InvalidDataException("A record's text is not UTF-8.", e); }
+        }
+
+        private static HistoryEntry DecodeBody(byte[] bytes)
+        {
             using (var stream = new MemoryStream(bytes, false))
             using (var reader = new BinaryReader(stream, Utf8))
             {
