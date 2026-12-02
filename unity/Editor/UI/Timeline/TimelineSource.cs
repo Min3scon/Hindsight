@@ -77,6 +77,12 @@ namespace Hindsight.Editor.Timeline
         /// settles (release, click, step buttons), so a source may do the cheap part first.</summary>
         void Jump(TimelineScope scope, int position, bool final);
 
+        /// <summary>The scene's branches, oldest first, and the one it is on (#197). Editing after a jump back starts one.</summary>
+        IReadOnlyList<string> Branches(out string current);
+
+        /// <summary>Restores the scene to the newest step of another branch.</summary>
+        void JumpToBranch(string branch);
+
         /// <summary>Raised when the history, its position or State changes.</summary>
         event Action Changed;
     }

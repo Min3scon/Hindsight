@@ -95,6 +95,17 @@ namespace Hindsight.Editor.Timeline
         public IReadOnlyList<string> MissingItems(TimelineScope scope) =>
             missing.TryGetValue(Key(scope), out var names) ? names : (IReadOnlyList<string>)Array.Empty<string>();
 
+        public readonly List<string> BranchList = new List<string>();
+        public string CurrentBranch;
+
+        public IReadOnlyList<string> Branches(out string current)
+        {
+            current = CurrentBranch ?? (BranchList.Count > 0 ? BranchList[0] : null);
+            return BranchList;
+        }
+
+        public void JumpToBranch(string branch) => CurrentBranch = branch;
+
         public void Jump(TimelineScope scope, int position, bool final)
         {
             Jumps.Add((scope, position, final));

@@ -94,6 +94,14 @@ namespace Hindsight.Editor.Timeline
             RaiseChanged();
         }
 
+        public IReadOnlyList<string> Branches(out string current)
+        {
+            current = JournalStepWriter.BranchId;
+            return new[] { current };
+        }
+
+        public void JumpToBranch(string branch) { }
+
         public void Dispose()
         {
             HindsightSceneCapture.HistoryChanged -= RaiseChanged;

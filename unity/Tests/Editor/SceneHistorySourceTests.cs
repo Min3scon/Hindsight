@@ -12,6 +12,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Debug = UnityEngine.Debug;
+using Object = UnityEngine.Object;
 
 namespace Hindsight.Editor.Tests
 {
@@ -23,6 +24,7 @@ namespace Hindsight.Editor.Tests
         private Scene scene;
         private string sceneId;
         private SceneHistorySource source;
+        private static IHistoryJumps Jumps => HindsightRestore.Instance;
 
         [UnitySetUp]
         public IEnumerator SetUp()
@@ -77,15 +79,79 @@ namespace Hindsight.Editor.Tests
 
             int changed = 0;
             source.Changed += () => changed++;
-            source.Jump(TimelineScope.Global, start + 1, true);
-            Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a jump back opens the preview");
+            source.Jump(TimelineScope.Global, start + 1, false);
+            Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a drag back opens the preview");
             Assert.Greater(changed, 0);
             yield return WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");
             Assert.AreEqual(start + 1, source.Read(TimelineScope.Global).Position);
 
-            source.Jump(TimelineScope.Global, start + 3, true);
+            source.Jump(TimelineScope.Global, start + 3, false);
             yield return WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle at the newest step");
             Assert.AreEqual(start + 3, source.Read(TimelineScope.Global).Position);
+        }
+
+        [UnityTest]
+        public IEnumerator AFinalJumpRestoresTheSceneThroughIHistoryJumps()
+        {
+            // Review of #173, problem 6: the timeline restores the scene (#219), it does not only preview it.
+            int start = Jumps.Length(sceneId);
+            GameObject go = null;
+            yield return MadeAndMoved(g => go = g, start);
+
+            source.Jump(TimelineScope.Global, start + 1, true);
+            Assert.IsFalse(HindsightTimelineReplay.IsPreviewing, "a final jump restores the scene; it is no preview");
+            Assert.AreEqual(Vector3.zero, go.transform.localPosition, "the scene is at the step");
+            Assert.AreEqual(start + 1, Jumps.Position(sceneId));
+            Assert.AreEqual(start + 1, source.Read(TimelineScope.Global).Position);
+            Assert.AreEqual(start + 2, source.Read(TimelineScope.Global).Length, "the later step stays ahead");
+
+            source.Jump(TimelineScope.Global, start + 2, false);
+            Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a drag's live jumps move the preview first");
+            source.Jump(TimelineScope.Global, start + 2, true);
+            Assert.IsFalse(HindsightTimelineReplay.IsPreviewing);
+            Assert.AreEqual(3, go.transform.localPosition.x, "released: the scene is restored to the newest step");
+            Assert.AreEqual(start + 2, Jumps.Position(sceneId));
+        }
+
+        [UnityTest]
+        public IEnumerator BranchesAreListedAndAnotherOneCanBeRestored()
+        {
+            int start = Jumps.Length(sceneId);
+            GameObject go = null;
+            yield return MadeAndMoved(g => go = g, start);
+            source.Jump(TimelineScope.Global, start + 1, true);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(go.transform, "Lift HS_TlRestore");
+            go.transform.localPosition = new Vector3(0, 5, 0);
+            yield return WaitUntil(() => source.Branches(out _).Count == 2, "editing after a jump back to start a branch");
+
+            string old = source.Branches(out string current).First(b => b != current);
+            source.JumpToBranch(old);
+            Assert.AreEqual(new Vector3(3, 0, 0), go.transform.localPosition, "the old branch's newest step");
+            source.Branches(out current);
+            Assert.AreEqual(old, current);
+            Assert.AreEqual(start + 2, source.Read(TimelineScope.Global).Position);
+        }
+
+        [Test]
+        public void TheTimelineWindowMenuListsTheBranches()
+        {
+            var stub = StubTimelineSource.Demo(3);
+            stub.BranchList.AddRange(new[] { "main", "0123456789ab" });
+            ITimelineSource was = TimelineSources.Current;
+            TimelineSources.Use(stub);
+            var window = ScriptableObject.CreateInstance<HindsightTimelineWindow>();
+            try
+            {
+                var menu = new GenericMenu();
+                window.AddItemsToMenu(menu);
+                Assert.AreEqual(3, menu.GetItemCount(), "the preferences and one item per branch");
+            }
+            finally
+            {
+                Object.DestroyImmediate(window);
+                TimelineSources.Use(was is SceneHistorySource ? null : was);
+            }
         }
 
         [UnityTest]
@@ -104,12 +170,12 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(0, source.Read(TimelineScope.Object("hs-tl-none", "None")).Length);
             Assert.AreEqual("Moved HS_A", source.StepLabel(a, 2));
 
-            source.Jump(a, 2, true);     // a's second step is global step start + 3
+            source.Jump(a, 2, false);     // a's second step is global step start + 3
             yield return WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");
             Assert.AreEqual(start + 3, source.Read(TimelineScope.Global).Position);
             Assert.AreEqual(2, source.Read(a).Position);
 
-            source.Jump(a, 0, true);     // before a's first step
+            source.Jump(a, 0, false);     // before a's first step
             yield return WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle before a");
             Assert.AreEqual(start, source.Read(TimelineScope.Global).Position);
             Assert.AreEqual(0, source.Read(a).Position);
@@ -176,6 +242,20 @@ namespace Hindsight.Editor.Tests
                 Assert.Less(median, 2.0, "median per move");
                 Assert.Less(p95, 16.7, "95th percentile per move: inside one 60 fps frame");
             }
+        }
+
+        /// <summary>A new object (a step), then a move of it to x 3 (a second step).</summary>
+        private IEnumerator MadeAndMoved(Action<GameObject> made, int start)
+        {
+            Undo.IncrementCurrentGroup();
+            var go = new GameObject("HS_TlRestore");
+            Undo.RegisterCreatedObjectUndo(go, "Create HS_TlRestore");
+            made(go);
+            yield return WaitUntil(() => Jumps.Length(sceneId) == start + 1, "the creation step");
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(go.transform, "Move HS_TlRestore");
+            go.transform.localPosition = new Vector3(3, 0, 0);
+            yield return WaitUntil(() => Jumps.Length(sceneId) == start + 2, "the move step");
         }
 
         private static SceneStep Step(params (string id, string name, ObjectChangeType type)[] objects)
