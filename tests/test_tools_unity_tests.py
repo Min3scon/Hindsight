@@ -107,6 +107,14 @@ def test_command_for_the_full_play_mode_part_with_a_filter_and_graphics():
     print("PASS test_command_for_the_full_play_mode_part_with_a_filter_and_graphics")
 
 
+def test_the_full_tier_renders_so_the_time_lapse_clips_run():
+    # The review on #173, problem 9: -nographics on every run left each rendered time-lapse clip Ignored.
+    assert "-nographics" not in ut.build_command("Unity", "p", "editmode", "x.xml", "x.log", fast=False)
+    assert "-nographics" in ut.build_command("Unity", "p", "editmode", "x.xml", "x.log", fast=False, graphics=False)
+    assert "-nographics" in ut.build_command("Unity", "p", "editmode", "x.xml", "x.log", fast=True)
+    print("PASS test_the_full_tier_renders_so_the_time_lapse_clips_run")
+
+
 def test_project_version():
     text = "m_EditorVersion: 6000.0.56f1\nm_EditorVersionWithRevision: 6000.0.56f1 (abc)\n"
     assert ut.project_version_from_text(text) == "6000.0.56f1"

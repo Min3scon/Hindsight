@@ -32,8 +32,12 @@ namespace Hindsight.Editor.Tests
 
         private string folder, scene, fileDoc;
         private int seconds, seed, savedEvery;
-        private byte[] fileBytes, journalBytes, oldBytes, policyBytes, stateBytes, payloadBytes;
+        private byte[] fileBytes, journalBytes, oldBytes, policyBytes, stateBytes, payloadBytes, assetBytes, blobBytes;
         private List<EngineRecord> journalRecords;
+        private AssetBlobStore blobs;
+        private string blobHash;
+
+        [Serializable] private sealed class AssetPayload { public int schemaVersion; public string objectId; public AssetChange[] assets; }
 
         [Serializable] private sealed class FileDoc { public int format; public int file; public string writer; public string scene; public int steps; public int codec; public FileBlob[] parts; public FileBlob[] checkpoints; }
         [Serializable] private sealed class FileBlob { public long first; public int count; public int step; public int len; public int raw; public long crc; }
@@ -70,6 +74,24 @@ namespace Hindsight.Editor.Tests
             policyBytes = Encoding.UTF8.GetBytes("HINDSIGHT-DELETED-ASSETS-1\n0\n" + Guid.NewGuid().ToString("N") + "\n" + Guid.NewGuid().ToString("N") + "\n");
             stateBytes = HindsightFileTests.Grid(6).ToBytes();
             payloadBytes = JournalStepWriter.ToRecord(JournalTests.Move(scene, "o1", 3)).CopyPayload();
+
+            // A step's asset changes and the versions they name (#195; the review on #173, problem 8).
+            blobs = new AssetBlobStore(Path.Combine(folder, "assets"));
+            string grass = blobs.Put(Utf8(string.Concat(Enumerable.Repeat("m_Color: {r: 0.2, g: 0.8, b: 0.1, a: 1}\n", 80))));
+            string texture = blobs.Put(Utf8("old texture bytes"));
+            string meta = blobs.Put(Utf8("fileFormatVersion: 2\nguid: " + Guid.NewGuid().ToString("N") + "\n"));
+            blobs.Flush();
+            blobHash = grass;
+            blobBytes = File.ReadAllBytes(Path.Combine(blobs.Root, grass.Substring(0, 2), grass));
+            assetBytes = Utf8(JsonUtility.ToJson(new AssetPayload
+            {
+                schemaVersion = 2, objectId = "o1",
+                assets = new[]
+                {
+                    new AssetChange { guid = Guid.NewGuid().ToString("N"), path = "Assets/Fuzz/Grass.mat", before = texture, after = grass, metaBefore = meta, metaAfter = meta },
+                    new AssetChange { guid = Guid.NewGuid().ToString("N"), path = "Assets/Fuzz/Old.png", before = texture, after = HindsightAssetHistory.Absent, metaBefore = meta, metaAfter = HindsightAssetHistory.Absent }
+                }
+            }));
         }
 
         [OneTimeTearDown]
@@ -132,6 +154,41 @@ namespace Hindsight.Editor.Tests
             SceneState state = HindsightFileTests.Grid(3);
             state.Apply(bytes);
             SceneState.FromBytes(state.ToBytes());
+        });
+
+        // A step's asset changes as a walk reads them (the replay reads JSON it cannot parse as no payload), and the
+        // stored versions they name; a missing version is FileNotFoundException, as AssetBlobStore.Get says.
+        [Test]
+        public void AStepsAssetChanges()
+        {
+            try
+            {
+                Fuzz("asset-change", r => r.Next(2) == 0 ? Mutate(assetBytes, r) : Utf8(MutateText(Encoding.UTF8.GetString(assetBytes), r)), bytes =>
+                {
+                    AssetPayload payload;
+                    try { payload = HindsightJson.FromJson<AssetPayload>(Encoding.UTF8.GetString(bytes)); }
+                    catch (ArgumentException) { return; }
+                    if (payload?.assets == null) return;
+                    HindsightAssetHistory.Walk(payload.assets, false, 1);
+                    HindsightAssetHistory.Walk(payload.assets, true, 1);
+                    foreach (AssetChange asset in payload.assets)
+                        foreach (string hash in new[] { asset.before, asset.after, asset.metaBefore, asset.metaAfter })
+                            if (!string.IsNullOrEmpty(hash) && hash != HindsightAssetHistory.Absent)
+                                try { blobs.Get(hash); }
+                                catch (FileNotFoundException) { }
+                });
+            }
+            finally { HindsightAssetHistory.ShowLive(); } // forgets what the walks noted, writing nothing
+        }
+
+        [Test]
+        public void AStoredAssetVersion() => Fuzz("asset-blob", r => Mutate(blobBytes, r), bytes =>
+        {
+            var store = new AssetBlobStore(Case("assets"));
+            string path = Path.Combine(store.Root, blobHash.Substring(0, 2), blobHash);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, bytes);
+            store.Get(blobHash);
         });
 
         // ---- The harness

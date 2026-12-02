@@ -30,6 +30,9 @@ namespace Hindsight.Editor
     public sealed class AssetBlobStore
     {
         private const byte Stored = 0, Zlib = 5;
+        /// <summary>The most a packed version unpacks to: the engine codec's MAX_RAW (1 GiB). A larger version is
+        /// stored unpacked, so every version kept reads back (the review on #173, problem 8).</summary>
+        internal static long MaxUnpacked = 1L << 30;
         public readonly string Root;
         private readonly Dictionary<string, byte[]> writing = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         private readonly List<Task> tasks = new List<Task>();
@@ -65,7 +68,10 @@ namespace Hindsight.Editor
                 throw new InvalidDataException("Hindsight's stored asset version " + hash + " is not named by a hash.");
             lock (writing)
                 if (writing.TryGetValue(hash, out byte[] pending)) return pending;
-            byte[] bytes = Decode(File.ReadAllBytes(PathOf(hash)));
+            string file = PathOf(hash);
+            // Also when its folder is missing (DirectoryNotFoundException otherwise), as this summary says.
+            if (!File.Exists(file)) throw new FileNotFoundException("Hindsight has no stored asset version " + hash + ".", file);
+            byte[] bytes = Decode(File.ReadAllBytes(file));
             if (Hash(bytes) != hash) throw new InvalidDataException("Hindsight's stored asset version " + hash + " is damaged.");
             return bytes;
         }
@@ -106,7 +112,7 @@ namespace Hindsight.Editor
             foreach (byte x in raw) { a = (a + x) % 65521; b = (b + a) % 65521; }
             uint adler = (b << 16) | a;
             for (int shift = 24; shift >= 0; shift -= 8) output.WriteByte((byte)(adler >> shift));
-            if (output.Length <= raw.Length) return output.ToArray();
+            if (output.Length <= raw.Length && raw.Length <= MaxUnpacked) return output.ToArray();
             var stored = new byte[raw.Length + 1];
             Buffer.BlockCopy(raw, 0, stored, 1, raw.Length);
             return stored;
@@ -126,7 +132,12 @@ namespace Hindsight.Editor
                 using (var deflate = new DeflateStream(new MemoryStream(blob, 3, blob.Length - 7), CompressionMode.Decompress))
                 using (var output = new MemoryStream())
                 {
-                    deflate.CopyTo(output);
+                    var buffer = new byte[81920];
+                    for (int n; (n = deflate.Read(buffer, 0, buffer.Length)) > 0;)
+                    {
+                        if (output.Length + n > MaxUnpacked) throw new InvalidDataException("Hindsight's stored asset version unpacks to more than " + MaxUnpacked + " bytes.");
+                        output.Write(buffer, 0, n);
+                    }
                     return output.ToArray();
                 }
             }
@@ -375,6 +386,7 @@ namespace Hindsight.Editor
             for (int i = 0; i < assets.Length; i++)
             {
                 AssetChange asset = assets[forward ? i : assets.Length - 1 - i];
+                if (string.IsNullOrEmpty(asset?.guid)) continue; // a damaged or crafted step names no asset
                 if (!string.IsNullOrEmpty(asset.path)) paths[asset.guid] = asset.path;
                 (string File, string Meta) version = (asset.before ?? "", asset.metaBefore);
                 if (!forward)
