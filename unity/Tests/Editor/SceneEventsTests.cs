@@ -32,7 +32,8 @@ namespace Hindsight.Editor.Tests
         }
 
         [Serializable] private class StepPayload { public ScenePayload scene; }
-        [Serializable] private class ObjectPayload { public string objectId; public State before; public State after; }
+        [Serializable] private class ObjectPayload { public Entry[] objects; }
+        [Serializable] private class Entry { public State before; public State after; }
         [Serializable] private class State { public string name; }
 
         [UnitySetUp]
@@ -216,7 +217,7 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(EditorSceneManager.CloseScene(extra, true));
             yield return WaitForStep("scene-closed", extraId);
 
-            int made = captured.FindIndex(r => r.Kind == "object-created" && NameOf(r) == "HS_Pending");
+            int made = captured.FindIndex(r => r.Kind == "object-created" && Names(r, "HS_Pending"));
             Assert.GreaterOrEqual(made, 0, "the change made just before the close is recorded");
             Assert.Less(made, captured.IndexOf(Step("scene-closed", extraId)));
             Assert.AreEqual(extraId, captured[made].SceneId);
@@ -233,9 +234,9 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(extra, Folder + "/HS_Other.unity"));
             Assert.IsTrue(EditorSceneManager.CloseScene(extra, true));
             new GameObject("HS_Replay");
-            yield return WaitUntil(() => captured.Exists(r => r.Kind == "object-created" && NameOf(r) == "HS_Replay"),
+            yield return WaitUntil(() => captured.Exists(r => r.Kind == "object-created" && Names(r, "HS_Replay")),
                 "the object step");
-            Guid made = captured.FindLast(r => r.Kind == "object-created" && NameOf(r) == "HS_Replay").Id;
+            Guid made = captured.FindLast(r => r.Kind == "object-created" && Names(r, "HS_Replay")).Id;
             yield return WaitInTimeline(id, made);
 
             int savedStep = -1, madeStep = -1, count;
@@ -308,10 +309,13 @@ namespace Hindsight.Editor.Tests
         private static ScenePayload Read(HistoryRecord record)
             => JsonUtility.FromJson<StepPayload>(Encoding.UTF8.GetString(record.CopyPayload())).scene;
 
-        private static string NameOf(HistoryRecord record)
+        /// <summary>Whether the step (schema 2: every object of one operation) names <paramref name="name"/>.</summary>
+        private static bool Names(HistoryRecord record, string name)
         {
             var payload = JsonUtility.FromJson<ObjectPayload>(Encoding.UTF8.GetString(record.CopyPayload()));
-            return !string.IsNullOrEmpty(payload.after?.name) ? payload.after.name : payload.before?.name;
+            foreach (Entry entry in payload.objects ?? new Entry[0])
+                if ((!string.IsNullOrEmpty(entry.after?.name) ? entry.after.name : entry.before?.name) == name) return true;
+            return false;
         }
 
         private static GameObject PreviewObject(string name)

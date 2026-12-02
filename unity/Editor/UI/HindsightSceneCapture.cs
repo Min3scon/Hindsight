@@ -550,6 +550,8 @@ namespace Hindsight.Editor
         // Unity destroyed them, which recorded nothing or deletes of them (found in #179).
         private static void OnSceneClosing(Scene scene, bool removingScene)
         {
+            // An object made without Undo just before the close has had no hierarchy report yet (#183): look first.
+            if (Active && IsCaptureScene(scene)) Timed(() => CheckHierarchy(scene));
             CommitNow();
             if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene))
                 WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Closed, GetSceneId(scene), scene, null, removingScene, scene.isDirty));
@@ -758,32 +760,36 @@ namespace Hindsight.Editor
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
-                    if (!IsCaptureScene(scene)) continue;
-                    if (!knownRootCounts.TryGetValue(scene.handle, out int count)) { SeedScene(scene); continue; }
-                    scene.GetRootGameObjects(rootBuffer);
-                    // Objects added, removed or moved below a root without Undo: its transform count moved.
-                    foreach (GameObject root in rootBuffer)
-                    {
-                        int id = root.GetInstanceID(), transforms = root.transform.hierarchyCount;
-                        if (hierarchyCounts.TryGetValue(id, out int known) && known == transforms) continue;
-                        hierarchyCounts[id] = transforms;
-                        Touch();
-                        walkedRoots.Add(id);
-                    }
-                    if (count == scene.rootCount) continue;
-                    Touch();
-                    knownRootCounts[scene.handle] = scene.rootCount;
-                    rootScenes.Add(scene.handle);
-                    // Look now, so an object made by the next operation isn't put in this one.
-                    foreach (GameObject root in rootBuffer)
-                    {
-                        int id = root.GetInstanceID();
-                        if (createdRoots.Contains(id)) continue;
-                        if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId))
-                            createdRoots.Add(id);
-                    }
+                    if (IsCaptureScene(scene)) CheckHierarchy(scene);
                 }
             });
+        }
+
+        private static void CheckHierarchy(Scene scene)
+        {
+            if (!knownRootCounts.TryGetValue(scene.handle, out int count)) { SeedScene(scene); return; }
+            scene.GetRootGameObjects(rootBuffer);
+            // Objects added, removed or moved below a root without Undo: its transform count moved.
+            foreach (GameObject root in rootBuffer)
+            {
+                int id = root.GetInstanceID(), transforms = root.transform.hierarchyCount;
+                if (hierarchyCounts.TryGetValue(id, out int known) && known == transforms) continue;
+                hierarchyCounts[id] = transforms;
+                Touch();
+                walkedRoots.Add(id);
+            }
+            if (count == scene.rootCount) return;
+            Touch();
+            knownRootCounts[scene.handle] = scene.rootCount;
+            rootScenes.Add(scene.handle);
+            // Look now, so an object made by the next operation isn't put in this one.
+            foreach (GameObject root in rootBuffer)
+            {
+                int id = root.GetInstanceID();
+                if (createdRoots.Contains(id)) continue;
+                if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId))
+                    createdRoots.Add(id);
+            }
         }
 
         /// <summary>Reads the selected objects' values ahead of an edit, so a change that comes without Unity's
@@ -1016,11 +1022,12 @@ namespace Hindsight.Editor
             };
             // Read now, so the next edit is compared with exactly what was created, a delete has the values, and a jump
             // rebuilds the object with them (#196).
-            AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(gameObject.GetInstanceID(), HindsightPropertyValues.Read(gameObject)), sceneId);
+            // The end of the operation being committed: a move reported in the next one already changed the live values (#214, #216).
+            AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(gameObject.GetInstanceID(), ValuesAtEnd(gameObject)), sceneId);
             Component[] components = gameObject.GetComponents<Component>();
             for (int i = 0; i < components.Length; i++)
                 if (components[i] != null)
-                    AddValuesAfter(change, snapshot.ComponentKeys[i], Store(components[i].GetInstanceID(), HindsightPropertyValues.Read(components[i])), sceneId);
+                    AddValuesAfter(change, snapshot.ComponentKeys[i], Store(components[i].GetInstanceID(), ValuesAtEnd(components[i])), sceneId);
             Add(steps, sceneId, change);
         }
 
