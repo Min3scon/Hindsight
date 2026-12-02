@@ -75,6 +75,9 @@ namespace Hindsight.Data
         private static string WalkablePath => Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight", "walkable-deletes.txt");
 
         /// <summary>True when the asset's delete is a step a walk can pass (#184), not the end of its history.</summary>
+        /// <summary>Forgets the walkable deletes read, after Remove Hindsight data deleted their file.</summary>
+        public static void Reset() => walkable = null;
+
         public static bool Walkable(string guid)
         {
             if (walkable == null)
