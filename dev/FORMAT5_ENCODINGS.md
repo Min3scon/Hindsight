@@ -9,7 +9,7 @@ the format again, and what a build does with a step whose encoding it doesn't kn
 ## New words
 
 - **Encoding**: how one step's bytes are laid out and compressed, named by its **encoding number**. Today there are
-  three: 1, 3 and 4.
+  four: 1, 3, 4 and 5 (#175).
 - **Step prefix**: the first 11 bytes of every step written since format 3. It is the same for every encoding from 3
   on, and it says which encoding the rest of the bytes use.
 - **Unknown step**: a step whose bytes are intact but whose encoding this build has no decoder for.
@@ -55,7 +55,7 @@ and predictor tag it may use. A build that knows encoding 3 can decode every enc
 coding or tag comes with a new encoding number, never inside an old one; so an unknown codec id inside a known encoding
 (today the engine's `unknown codec id`) can only mean damage, and is read as damage.
 
-Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
+Numbers 6 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
 
 ## Today's steps are encodings 1, 3 and 4
 
@@ -64,7 +64,8 @@ Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests
 | `HSS1` | (JSON header) | 1 | every step of a format 1 or 2 history (beta 1, beta 2 work in progress); no longer written | `decode_v1`: JSON header, XOR delta records `HD`, compressed body |
 | `HSS3` | 3 | 3 | format 3 and 4 histories: steps without data records | `decode_v3`: binary header, `HE` delta records (wrapping difference, predictors, byte planes), compressed body |
 | `HSS3` | 4 | 4 | format 4 histories: steps with data records (adapters other than the mesh recorder) | `decode_v3`, with the data records section |
-| `HSS3` | 5 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
+| `HSS3` | 5 | 5 | since #175: steps with snapshots not written quickly (saved raw steps at normal effort, packed steps); data records by flag 16 | `decode_v3`, each snapshot section decoded by `unsnap5`: per array a tag byte, then its bytes as they are (0), the wrapping difference from the item before (1, integers of 4 or 8 bytes) or xor the before snapshot's array of the same key and dtype (2, floats of 4 or 8 bytes), both as byte planes |
+| `HSS3` | 6 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
 
 (Decoders in `native/core/src/step.rs`.) Packed steps and steps written quickly (the crash journal and saving, header flag
 8: values stored as they are) are the same encodings; the flag marks a step written with its recipe's quick settings,

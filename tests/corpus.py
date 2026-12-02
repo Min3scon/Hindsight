@@ -44,7 +44,8 @@ FILES = (  # (path under tests/fixtures, where its history is, format)
 
 MADE = (  # (name, where its history is, format): made by make(name), not kept in tests/fixtures
     ("every_record.hsj", "journal", 1),     # today's Journal, every record type, steps of every kind
-    ("big_format5", "parts", 5),            # 6,000 steps, several MB, two histories, more than one step part
+    ("big_format5", "parts", 6),            # 6,000 steps, several MB, two histories, more than one step part; format
+                                            # 5's layout, number 6 since #175 (saved by today's code)
 )
 
 

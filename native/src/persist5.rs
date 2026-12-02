@@ -21,7 +21,9 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use crate::guard;
 
-const FORMAT5: i64 = 5;
+/// The index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd),
+/// so a build before it says "saved by a newer Hindsight" and keeps the history untouched (owner point, #233).
+const INDEX_FORMAT: i64 = 6;
 /// #144: steps an index part may list for one history, 42 times the most any keeps (prefs max_steps, at most
 /// 100,000); more is MemoryError, needing no part data. tests/reference/format5.py's MOST_STEPS.
 const MOST_STEPS: usize = 1 << 22;
@@ -443,11 +445,14 @@ fn history_parts<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<'py
     })
 }
 
-/// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, quick (on a thread of encode_raw's).
+/// The effort a save writes raw steps at: normal (#175: smaller than quick, and no slower to write).
+const RAW_EFFORT: u8 = 1;
+
+/// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, at normal effort (on a thread of encode_raw's).
 #[pyfunction]
 fn encode_one<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, codec: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
-        let b = e.call_method1(intern!(py, "to_bytes"), (codec, 0))?;
+        let b = e.call_method1(intern!(py, "to_bytes"), (codec, RAW_EFFORT))?;
         let c = crc(py, &b)?;
         Ok(PyTuple::new_bound(py, [b, c]))
     })
@@ -573,7 +578,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 if let Some((b, c)) = done.get(&id(e)) {
                     return Ok((b.clone(), c.clone()));
                 }
-                let b = e.call_method1(intern!(py, "to_bytes"), (&codec, 0))?;   // raw steps: the quick form
+                let b = e.call_method1(intern!(py, "to_bytes"), (&codec, RAW_EFFORT))?;
                 let c = crc(py, &b)?;
                 done.insert(id(e), (b.clone(), c.clone()));
                 Ok((b, c))
@@ -592,7 +597,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
             d.set_item(intern!(py, "parts"), listed)?;
             hjson.append(d)?;
         }
-        let doc = registry_doc(py, reg, &FORMAT5.into_py(py).into_bound(py), hjson.as_any())?;
+        let doc = registry_doc(py, reg, &INDEX_FORMAT.into_py(py).into_bound(py), hjson.as_any())?;
         let index = engine(py)?.getattr(intern!(py, "index_build"))?.call1((doc,))?;
         drop(locs);
         drop(done);
@@ -864,7 +869,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         };
         let f = doc.call_method1(intern!(py, "get"), (intern!(py, "format"), 0))?;
         let found = int(py, &if f.is_truthy()? { f } else { 0i64.into_py(py).into_bound(py) })?;
-        if found.gt(FORMAT5)? {
+        if found.gt(INDEX_FORMAT)? {
             return Err(PyErr::from_value_bound(m.getattr(intern!(py, "NewerFormatError"))?.call1((&found,))?));
         }
         let reg = eng.getattr(intern!(py, "Registry"))?.call0()?;

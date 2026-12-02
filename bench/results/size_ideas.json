@@ -1,0 +1,296 @@
+{
+ "big_format5": {
+  "total": 8161718,
+  "level": {
+   "19": 3304,
+   "22+ldm": 3307,
+   "MB": 5.374664,
+   "s19/MB": 0.1980570689641201,
+   "s22/MB": 0.21468365228857195,
+   "dec22/MB": 0.0031759943729093203
+  },
+  "snapdelta": {
+   "gain": 3964,
+   "snaps_now": 30009,
+   "snaps_new": 26045,
+   "enc s/MB": 0.5316869658285417
+  },
+  "dedup": {
+   "dup_raw": 1288,
+   "all_raw": 50576,
+   "share": 0.025466624485922178
+  },
+  "metas": {
+   "now": 1455369,
+   "zstd": 1413590,
+   "columnar": 1427366,
+   "zstd s/part": 0.8307424666515241,
+   "steps whose header holds the meta": 6000,
+   "drop": 1455357
+  },
+  "dicts": {
+   "heads": {
+    "plain": 1136161,
+    "own": 303375,
+    "shipped": 1108586
+   },
+   "small": {
+    "plain": 6584823,
+    "own": 5309475,
+    "shipped": 6389832
+   }
+  }
+ },
+ "corpus_beta2wip_format3": {
+  "total": 32977,
+  "snapdelta": {
+   "gain": -2942,
+   "snaps_now": 16706,
+   "snaps_new": 19648,
+   "enc s/MB": 0.1915187473584144
+  }
+ },
+ "corpus_both": {
+  "total": 61376,
+  "snapdelta": {
+   "gain": 4126,
+   "snaps_now": 44420,
+   "snaps_new": 40294,
+   "enc s/MB": 0.39708323215134467
+  },
+  "dedup": {
+   "dup_raw": 0,
+   "all_raw": 135801,
+   "share": 0.0
+  }
+ },
+ "hair": {
+  "total": 50731542,
+  "records": {
+   "now": 44015750,
+   "new": 38944206,
+   "gain": 5071544,
+   "enc s": 23.455392099916935,
+   "join s": 1.0724487006664276
+  },
+  "dicts": {
+   "metas": {
+    "plain": 2158,
+    "own": 7598,
+    "shipped": 1294
+   },
+   "heads": {
+    "plain": 8985,
+    "own": 8487,
+    "shipped": 7649
+   }
+  }
+ },
+ "modelling": {
+  "total": 12629571,
+  "level": {
+   "19": 4693373,
+   "22+ldm": 4693431,
+   "MB": 83.117082,
+   "s19/MB": 0.22929540766075784,
+   "s22/MB": 0.24380490161321045,
+   "dec22/MB": 0.0032657065763036196
+  },
+  "snapdelta": {
+   "gain": 7066174,
+   "snaps_now": 12022591,
+   "snaps_new": 4956417,
+   "enc s/MB": 0.05304906135724819
+  },
+  "dedup": {
+   "dup_raw": 33240240,
+   "all_raw": 82992000,
+   "share": 0.4005234239444766
+  },
+  "strong_raw": {
+   "quick": 3783114,
+   "strong": 2393736,
+   "gain": 1389378,
+   "quick s": 1.3023421998368576,
+   "strong s": 11.251740500098094
+  },
+  "dicts": {
+   "heads": {
+    "plain": 20508,
+    "own": 21779,
+    "shipped": 16706
+   },
+   "small": {
+    "plain": 65796,
+    "own": 58352,
+    "shipped": 58934
+   }
+  }
+ },
+ "multires": {
+  "total": 81134009,
+  "snapdelta": {
+   "gain": 0,
+   "snaps_now": 81037644,
+   "snaps_new": 81037644,
+   "enc s/MB": 0.26549381615461193
+  },
+  "dedup": {
+   "dup_raw": 66695905,
+   "all_raw": 138033334,
+   "share": 0.48318694526352596
+  }
+ },
+ "objects": {
+  "total": 755369,
+  "level": {
+   "19": 3615,
+   "22+ldm": 3615,
+   "MB": 0.312622,
+   "s19/MB": 0.36595153660657936,
+   "s22/MB": 0.3424813241343416,
+   "dec22/MB": 0.0433386084999504
+  },
+  "metas": {
+   "now": 217515,
+   "zstd": 174701,
+   "columnar": 185151,
+   "zstd s/part": 0.00046876033341201645,
+   "steps whose header holds the meta": 1866,
+   "drop": 216315
+  },
+  "records": {
+   "now": 234340,
+   "new": 234340,
+   "gain": 0,
+   "enc s": 0.14252539922017604,
+   "join s": 0.011711101396940649
+  },
+  "dicts": {
+   "metas": {
+    "plain": 42814,
+    "own": 32981,
+    "shipped": 22118
+   },
+   "heads": {
+    "plain": 128265,
+    "own": 83312,
+    "shipped": 126514
+   },
+   "small": {
+    "plain": 368094,
+    "own": 274392,
+    "shipped": 365172
+   }
+  }
+ },
+ "sculpt_100k": {
+  "total": 2163309,
+  "level": {
+   "19": 131006,
+   "22+ldm": 134173,
+   "MB": 9.192784,
+   "s19/MB": 0.3559900460838218,
+   "s22/MB": 0.8000730246325992,
+   "dec22/MB": 0.001323668662779129
+  },
+  "varint": {
+   "planes": 29001,
+   "varint": 23159,
+   "gain": 5842
+  },
+  "metas": {
+   "now": 11674,
+   "zstd": 11219,
+   "columnar": 11461,
+   "zstd s/part": 0.018971399986185133,
+   "steps whose header holds the meta": 99,
+   "drop": 11670
+  },
+  "strong_raw": {
+   "quick": 1484226,
+   "strong": 1063588,
+   "gain": 420638,
+   "quick s": 0.14729920076206326,
+   "strong s": 1.7465110004413873
+  },
+  "dicts": {
+   "heads": {
+    "plain": 6917,
+    "own": 6596,
+    "shipped": 4041
+   },
+   "small": {
+    "plain": 55385,
+    "own": 54400,
+    "shipped": 54316
+   }
+  }
+ },
+ "sculpt_remesh": {
+  "total": 3821081,
+  "level": {
+   "19": 191586,
+   "22+ldm": 195762,
+   "MB": 14.060074,
+   "s19/MB": 0.24964480993201182,
+   "s22/MB": 0.5144796322231612,
+   "dec22/MB": 0.0014435343947261045
+  },
+  "varint": {
+   "planes": 43706,
+   "varint": 40696,
+   "gain": 3010
+  },
+  "strong_raw": {
+   "quick": 2386025,
+   "strong": 2054230,
+   "gain": 331795,
+   "quick s": 0.1897860998287797,
+   "strong s": 1.5318914002273232
+  }
+ },
+ "timelapse": {
+  "total": 13223705,
+  "level": {
+   "19": 57226,
+   "22+ldm": 103677,
+   "MB": 60.147895,
+   "s19/MB": 0.49689972685829786,
+   "s22/MB": 1.0176470896094414,
+   "dec22/MB": 0.006071993175056715
+  },
+  "varint": {
+   "planes": 268627,
+   "varint": 206801,
+   "gain": 61826
+  },
+  "metas": {
+   "now": 1198897,
+   "zstd": 1178988,
+   "columnar": 1196308,
+   "zstd s/part": 0.27675823331810534,
+   "steps whose header holds the meta": 10000,
+   "drop": 1198885
+  },
+  "strong_raw": {
+   "quick": 180057,
+   "strong": 70828,
+   "gain": 109229,
+   "quick s": 0.01579049986321479,
+   "strong s": 0.11447689950000495
+  },
+  "dicts": {
+   "heads": {
+    "plain": 708489,
+    "own": 391315,
+    "shipped": 588137
+   },
+   "small": {
+    "plain": 11856406,
+    "own": 11511314,
+    "shipped": 11592689
+   }
+  }
+ }
+}

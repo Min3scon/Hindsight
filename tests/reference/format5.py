@@ -22,6 +22,7 @@ from .format4_reader import (REG_MAGIC, NewerFormatError, _U32, _entry, _put_his
                              _settings_from_doc)
 from .history import History
 from .registry import Registry
+from .delta import NORMAL     # a save writes raw steps at normal effort (#175)
 from .types import Slice
 
 WRITER = "Hindsight"            # replaced with "Hindsight <version>" by the add-on at register time
@@ -82,7 +83,7 @@ def _encode_raw(raw, codec: str) -> dict:
     from concurrent.futures import ThreadPoolExecutor
 
     def enc(e):
-        b = e.to_bytes(codec, 0)
+        b = e.to_bytes(codec, NORMAL)
         return b, crc32(b) & 0xFFFFFFFF
     with ThreadPoolExecutor(max_workers=min(_ENCODE_THREADS, len(raw))) as pool:
         done = list(pool.map(enc, raw))
@@ -121,7 +122,9 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
 # ---------------------------------------------------------------------------
 # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md; their bytes are the engine's, format5.rs)
 # ---------------------------------------------------------------------------
-FORMAT5 = 5
+# the index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd), so
+# a build before it says "saved by a newer Hindsight" and keeps the history untouched (owner point, #233)
+INDEX_FORMAT = 6
 PART_LIMIT = 4 << 20            # a step part is full at this many bytes of steps (a starting value, #41)
 MOST_STEPS = 1 << 22            # #144: steps an index part may list for one history, 42 times the most any keeps
                                 # (prefs max_steps, at most 100,000); more is MemoryError, needing no part data
@@ -246,7 +249,7 @@ def registry_to_format5(reg, codec: str = "auto"):
             return memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]], p.crcs[k]
         hit = done.get(id(e))
         if hit is None:
-            b = e.to_bytes(codec, 0)    # raw steps: the quick form (main thread)
+            b = e.to_bytes(codec, NORMAL)    # raw steps: normal effort (#175; main thread)
             hit = done[id(e)] = (b, crc32(b) & 0xFFFFFFFF)
         return hit
 
@@ -256,7 +259,7 @@ def registry_to_format5(reg, codec: str = "auto"):
         ps = new[h.uid] = _history_parts(h, old.get(h.uid, ()), loc, lambda e: step_bytes(e, loc), built)
         out[h.uid] = [p.bytes for p in ps]
         hjson.append(dict(_hist_doc(h), parts=[p.listed for p in ps]))
-    index = ENGINE.index_build(_registry_doc(reg, FORMAT5, hjson))
+    index = ENGINE.index_build(_registry_doc(reg, INDEX_FORMAT, hjson))
     del locs, done
     for p in built:                     # only once every step part is built: a save that fails changes no step
         p.own()
@@ -330,7 +333,7 @@ def registry_from_format5(index, index_copy, take):
     if doc is None:
         raise ValueError("damaged Hindsight history index (both copies)")
     found = int(doc.get("format", 0) or 0)
-    if found > FORMAT5:
+    if found > INDEX_FORMAT:
         raise NewerFormatError(found)
     reg = Registry()
     report = _settings_from_doc(reg, doc, found)

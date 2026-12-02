@@ -209,7 +209,8 @@ size_t hs_part_count(const struct HsPart *p);
 int32_t hs_part_step(const struct HsPart *p, size_t i, size_t *off, uint64_t *len, uint32_t *crc);
 
 /**
- * Where the metas JSON lies in the part; HS_ERR_DAMAGED when the metas are damaged.
+ * Where the metas JSON lies in the part (since #175 maybe a codec blob of it: a first byte under 6, for
+ * hs_codec_decompress); HS_ERR_DAMAGED when the metas are damaged.
  */
 int32_t hs_part_metas(const struct HsPart *p, size_t *off, size_t *len);
 

@@ -930,7 +930,7 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
         if runtime.packer is not None:
-            # steps from older files and steps saved in the quick form get re-packed when idle
+            # steps from older files and steps saved raw (not at the strong setting) get re-packed when idle
             runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
     try:
         from . import datarec

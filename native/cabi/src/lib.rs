@@ -382,7 +382,8 @@ pub unsafe extern "C" fn hs_part_step(p: *const HsPart, i: usize, off: *mut usiz
     })
 }
 
-/// Where the metas JSON lies in the part; HS_ERR_DAMAGED when the metas are damaged.
+/// Where the metas JSON lies in the part (since #175 maybe a codec blob of it: a first byte under 6, for
+/// hs_codec_decompress); HS_ERR_DAMAGED when the metas are damaged.
 #[no_mangle]
 pub unsafe extern "C" fn hs_part_metas(p: *const HsPart, off: *mut usize, len: *mut usize) -> i32 {
     call(|| {

@@ -1,5 +1,7 @@
 //! Format 5's parts for Python: index_build, index_read, part_build, part_read and part_salvage (#64, #69, #135).
-//! The bytes are the core's (core/src/format5.rs, #203); these are the Python functions over them.
+//! The bytes are the core's (core/src/format5.rs, #203); these are the Python functions over them. The metas go in
+//! and come out as JSON: they are stored through zstd when that is smaller (#175, the core's json_pack); the index
+//! part's JSON stays plain, so older builds read its format number (persist5.rs's INDEX_FORMAT).
 
 use super::*;
 use hindsight_core::format5 as f5;
@@ -41,13 +43,13 @@ fn part_build<'py>(
             return Err(bad("format 5: one CRC-32 per step"));
         }
         let bufs = steps.iter().map(|s| Buf::new(&s, false)).collect::<PyResult<Vec<_>>>()?;
-        let m = Buf::new(metas, false)?;
+        let m = f5::json_pack(Buf::new(metas, false)?.bytes()).map_err(|e| bad(&e))?;
         let lens: Vec<usize> = bufs.iter().map(|b| b.len()).collect();
         let lay = f5::part_layout(&lens, m.len()).map_err(|e| bad(&e))?;
         let slices: Vec<&[u8]> = bufs.iter().map(|b| b.bytes()).collect();
         let mut whole = 0u32;
         let part = PyBytes::new_bound_with(py, lay.total, |out| {
-            whole = f5::part_write(first, &slices, &crcs, m.bytes(), &lay, out);
+            whole = f5::part_write(first, &slices, &crcs, &m, &lay, out);
             Ok(())
         })?;
         Ok((part, lay.begin, whole))
@@ -61,7 +63,7 @@ fn part_read<'py>(py: Python<'py>, part: &Bound<'py, PyAny>) -> PyResult<PyObjec
     guard(|| {
         let p = Buf::new(part, false)?;
         let r = f5::part_read(p.bytes()).ok_or_else(|| CorruptBlob::new_err("format 5: the step part's step table is damaged"))?;
-        let metas = r.metas.map(|m| PyBytes::new_bound(py, m));
+        let metas = r.metas.and_then(f5::json_unpack).map(|m| PyBytes::new_bound(py, &m));
         Ok((r.first, r.offs, r.lens, r.crcs, metas).into_py(py))
     })
 }
@@ -82,7 +84,7 @@ fn part_salvage<'py>(
     guard(|| {
         let p = Buf::new(part, false)?;
         let (metas, rows) = f5::part_salvage(p.bytes(), n, begin);
-        let metas = metas.map(|m| PyBytes::new_bound(py, m));
+        let metas = metas.and_then(f5::json_unpack).map(|m| PyBytes::new_bound(py, &m));
         let s = PyList::new_bound(py, [py.None()]).as_any().mul(n)?;
         for (i, r) in rows {
             s.set_item(i, r)?;
