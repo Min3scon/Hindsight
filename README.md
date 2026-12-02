@@ -14,6 +14,10 @@ Object recording passed most of its release test gate on Blender 5.0.1, 5.1.1 an
 2. In Blender (4.2 or newer), open Edit > Preferences > Get Extensions, click the arrow at the top right and choose Install from Disk.
 3. Pick the zip. Press N in the 3D Viewport and open the Undo History tab.
 
+### From an extension repository
+
+Blender can also keep the add-on updated from a repository: Edit > Preferences > Get Extensions > Repositories (the arrow at the top right) > Add Remote Repository, and paste the URL of the repository's `index.json` (the owner publishes it; not live yet). Each platform gets its own zip with only that platform's engine wheel, and none of it contains the Unity package. Maintainers: `python tools/build_blender_repo.py --blender <blender.exe>` builds the zips and `index.json` into `dist/blender-repo/` with Blender's `extension build --split-platforms` and `extension server-generate`, and checks the index (`--check DIR` re-checks one). Serve that folder from GitHub Pages or attach it to a release; where it is hosted is still undecided.
+
 ## What it does
 
 - Each stroke in Sculpt or Vertex Paint Mode is one step. A step stores only the vertices that stroke moved, so a stroke on a 100k mesh is about 12 KB.
