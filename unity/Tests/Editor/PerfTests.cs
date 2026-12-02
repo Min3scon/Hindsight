@@ -23,14 +23,15 @@ namespace Hindsight.Editor.Tests
             public double Read, Checkpoint, Record, Save, Open, FarJump, OneStep, Decode;
         }
 
-        // Milliseconds; 20,000 objects scale the 5,000-object budgets by 4 (all of these are linear in the scene).
+        // Milliseconds; 20,000 objects scale the 5,000-object budgets by 4 (all of these are linear in the scene). Open, far
+        // jump and decode were tightened after U030 (about 3 to 4 times its medians).
         private static Budget BudgetFor(int objects)
         {
             double k = objects / 5000.0;
             return new Budget
             {
                 Read = 12000 * k, Checkpoint = 2000 * k, Record = 1.5, Save = 3000 * k,
-                Open = 4000 * k, FarJump = 1500 * k, OneStep = 50, Decode = 1200 * k
+                Open = 200 * k, FarJump = 200 * k, OneStep = 50, Decode = 200 * k
             };
         }
 

@@ -35,10 +35,11 @@ namespace Hindsight.Editor.Tests
         internal static bool Clear(Exception e) =>
             e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no checkpoint", StringComparison.Ordinal));
 
-        [Test]
-        public void ACheckpointClaimingAnImpossibleSizeIsDamagedWithoutAllocatingIt()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ACheckpointClaimingAnImpossibleSizeIsDamagedWithoutAllocatingIt(bool engine)
         {
-            var codec = new ZlibCheckpointCodec();
+            ICheckpointCodec codec = engine ? (ICheckpointCodec)new EngineCheckpointCodec() : new ZlibCheckpointCodec();
             byte[] raw = HindsightFileTests.Grid(3).ToBytes();
             byte[] blob = codec.Compress(raw);
             Assert.AreEqual(raw, codec.Decompress(blob, raw.Length));
@@ -48,6 +49,14 @@ namespace Hindsight.Editor.Tests
                 Assert.Throws<InvalidDataException>(() => codec.Decompress(blob, claimed), "raw " + claimed);
                 Assert.Less(GC.GetTotalMemory(false) - before, 64 << 20, "raw " + claimed + ": nothing sized by the claim");
             }
+        }
+
+        [Test]
+        public void CheckpointsArePackedWithTheEnginesZstdAndTheZlibOnesWrittenBeforeStillRead()
+        {
+            byte[] raw = HindsightFileTests.Grid(3).ToBytes();
+            Assert.AreEqual(3, EngineStepWriter.Codec.Compress(raw)[0], "the engine's codec 3, zstd (#199)");
+            Assert.AreEqual(raw, EngineStepWriter.Codec.Decompress(new ZlibCheckpointCodec().Compress(raw), raw.Length));
         }
 
         [Test]

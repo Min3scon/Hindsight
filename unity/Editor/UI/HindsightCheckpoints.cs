@@ -497,8 +497,8 @@ namespace Hindsight.Editor
         public JumpInfo(int checkpointStep, int diffsApplied) { CheckpointStep = checkpointStep; DiffsApplied = diffsApplied; }
     }
 
-    /// <summary>Compresses checkpoints. The engine has the codecs (native/src/codec.rs) but the C ABI doesn't expose
-    /// them yet (#203), so <see cref="ZlibCheckpointCodec"/> writes the engine's codec 1 blob in C# meanwhile.</summary>
+    /// <summary>Compresses checkpoints: <see cref="EngineCheckpointCodec"/> (the engine's zstd) by default; the .hindsight
+    /// file and old journals use <see cref="ZlibCheckpointCodec"/>, the engine's codec 1 blob written in C#.</summary>
     public interface ICheckpointCodec
     {
         byte[] Compress(byte[] raw);
@@ -567,6 +567,25 @@ namespace Hindsight.Editor
         }
     }
 
+    /// <summary>Checkpoints through the engine's own codecs (#199, U030), zstd by default. It reads every engine blob,
+    /// so the codec 1 (zlib) checkpoints written before stay readable.</summary>
+    public sealed class EngineCheckpointCodec : ICheckpointCodec
+    {
+        private readonly string name;
+
+        public EngineCheckpointCodec(string name = "zstd") => this.name = name;
+
+        public byte[] Compress(byte[] raw) => HindsightEngine.Compress(raw, name);
+
+        public byte[] Decompress(byte[] blob, int rawLength)
+        {
+            if (rawLength < 0 || rawLength > ZlibCheckpointCodec.MostRaw)
+                throw new InvalidDataException("the blob claims an impossible size (" + rawLength + " bytes)");
+            try { return HindsightEngine.Decompress(blob, rawLength); }
+            catch (ArgumentException e) { throw new InvalidDataException("the checkpoint blob is empty", e); }
+        }
+    }
+
     /// <summary>A step writer that also keeps checkpoints: told the whole scene when capture adopts it, and when it is saved.</summary>
     public interface ISceneCheckpointWriter
     {
@@ -583,7 +602,7 @@ namespace Hindsight.Editor
         /// <summary>Tuned by CheckpointTests.BudgetsOnFiveThousandObjects (unity/README.md, "Checkpoints").</summary>
         public const int DefaultCheckpointEvery = 100;
         public static int CheckpointEvery = DefaultCheckpointEvery;
-        public static ICheckpointCodec Codec = new ZlibCheckpointCodec();
+        public static ICheckpointCodec Codec = new EngineCheckpointCodec();
         private const byte MetaRecord = 6;
         private const string CheckpointKind = "checkpoint";
         private const string BranchKind = "branch";
