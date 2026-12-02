@@ -595,7 +595,12 @@ namespace Hindsight.Editor
     {
         void Baseline(string sceneId, SceneState state);
         /// <summary>The scene was saved, or (<paramref name="opened"/>) opened as its file holds it: only the position is noted then.</summary>
-        void Saved(string sceneId, bool opened = false);
+        /// <paramref name="file"/> is the scene file's fingerprint (#199, U032), kept with the saved step for <see cref="Reopened"/>.
+        void Saved(string sceneId, bool opened = false, string file = null);
+        /// <summary>The scene opened as its file was when last saved or opened (#199, U032): true when <paramref name="file"/>, its
+        /// fingerprint, is the one kept with the saved step, and the scene is then the state there (the position moves to it), so
+        /// capture adopts it without reading the whole scene. False when the file changed, none was kept or the state can't be built.</summary>
+        bool Reopened(string sceneId, string file);
     }
 
     /// <summary>Full checkpoints every <see cref="CheckpointEvery"/> steps and on save, kept in the engine journal as
@@ -657,6 +662,7 @@ namespace Hindsight.Editor
             public SceneState Decoded;
             public string SavedBranch;           // where the scene's file is: the step it was last saved or opened at
             public int SavedStep = -1;
+            public string SavedFile;             // the fingerprint of the scene file that holds the state at the saved step
         }
 
         [Serializable]
@@ -670,6 +676,7 @@ namespace Hindsight.Editor
             public int step;
             public long crc;
             public int raw;
+            public string file;
         }
 
         /// <summary>The state the scene is at now: at the branch's last step the recorder's own (no decode), else a jump's.</summary>
@@ -843,11 +850,12 @@ namespace Hindsight.Editor
             catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; } // adopted at the position, as before
         }
 
-        public void Saved(string sceneId, bool opened = false)
+        public void Saved(string sceneId, bool opened = false, string file = null)
         {
             Settle();
             SceneHistory h = History(sceneId);
-            bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position;
+            bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position || h.SavedFile != file;
+            h.SavedFile = file;
             h.SavedBranch = h.Active.Id;
             h.SavedStep = h.Position;
             if (opened) // the file already holds what was saved: opening writes nothing to it
@@ -863,8 +871,24 @@ namespace Hindsight.Editor
             if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
         }
 
+        public bool Reopened(string sceneId, string file)
+        {
+            SceneHistory h = History(sceneId);
+            if (file == null || h.SavedFile != file || h.SavedStep < 0 || h.SavedBranch == null || !h.Branches.TryGetValue(h.SavedBranch, out Branch b)
+                || h.SavedStep > b.Steps.Count) return false;
+            try
+            {
+                SceneState saved = StateAt(sceneId, h.SavedBranch, h.SavedStep, out _);
+                // Steps since that change nothing in it (scene events) leave the scene at the position, as Baseline does.
+                if ((h.SavedBranch != h.Active.Id || h.SavedStep != h.Position) && StateAt(sceneId, h.Position, out _).Differences(saved, 1).Count > 0)
+                    MoveCursor(sceneId, h.SavedBranch, h.SavedStep);
+            }
+            catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; }
+            return true;
+        }
+
         private void WriteSaved(string sceneId, SceneHistory h)
-            => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep }, new byte[0]);
+            => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep, file = h.SavedFile }, new byte[0]);
 
         /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
         public void DamageCheckpoint(string sceneId, int step)
@@ -1048,7 +1072,7 @@ namespace Hindsight.Editor
                         Switch(h, b);
                         h.Cursor = -1;
                     }
-                    else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; }
+                    else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; h.SavedFile = header.file; }
                     else if (header.kind == CursorKind && h.Branches.TryGetValue(header.branch ?? MainBranch, out Branch at))
                     {
                         Switch(h, at);

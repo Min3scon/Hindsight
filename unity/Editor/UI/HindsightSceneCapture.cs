@@ -375,13 +375,50 @@ namespace Hindsight.Editor
                     SetKnown(CaptureSnapshot(gameObject, sceneId, null, true));
                 });
             }
-            // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene.
+            // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene. A scene
+            // opened as its file was when last saved or opened is the state kept there, so it isn't read (#199, U032).
             if ((StepWriter ?? defaultWriter) is ISceneCheckpointWriter checkpoints)
             {
+                string file = !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
+                if (checkpoints.Reopened(sceneId, file)) return;
+                sceneReads.TryGetValue(sceneId, out int reads);
+                sceneReads[sceneId] = reads + 1;
                 checkpoints.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory));
                 // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
-                if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true);
+                if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
             }
+        }
+
+        private static readonly Dictionary<string, int> sceneReads = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        /// <summary>For tests: how often capture read the whole of a scene in this domain (#199).</summary>
+        internal static int WholeSceneReads(string sceneId) => sceneReads.TryGetValue(sceneId, out int n) ? n : 0;
+
+        /// <summary>What a whole-scene read of the scene file at <paramref name="path"/> would find, as one string (#199, U032):
+        /// the file's size and CRC-32, Unity's hash of every asset it depends on (prefabs, models, materials, scripts), the
+        /// editor version and the compiled script assemblies. A change to any of them reads the scene again. Null when the
+        /// file can't be read.</summary>
+        internal static string SceneFileFingerprint(string path)
+        {
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(path);
+                var text = new System.Text.StringBuilder("hs1|").Append(Application.unityVersion).Append('|').Append(bytes.Length).Append('|').Append(HindsightEngine.Crc32(bytes));
+                string[] dependencies = AssetDatabase.GetDependencies(path, true);
+                Array.Sort(dependencies, StringComparer.Ordinal);
+                foreach (string dependency in dependencies)
+                    if (dependency != path) text.Append('|').Append(dependency).Append('=').Append(AssetDatabase.GetAssetDependencyHash(dependency));
+                // Scripts change what a component serializes, also through a base class in another file.
+                var assemblies = new List<string>();
+                foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+                    if (!assembly.IsDynamic && assembly.Location.Replace('\\', '/').Contains("/Library/ScriptAssemblies/"))
+                        assemblies.Add(assembly.GetName().Name + "=" + assembly.ManifestModule.ModuleVersionId);
+                assemblies.Sort(StringComparer.Ordinal);
+                foreach (string assembly in assemblies) text.Append('|').Append(assembly);
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text.ToString()))).Replace("-", string.Empty);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException) { return null; }
         }
 
         private static string ParentKey(ObjectSnapshot snapshot)
@@ -457,7 +494,7 @@ namespace Hindsight.Editor
                 if (keepIfSameId && knownSceneIds.TryGetValue(scene.handle, out string known)
                     && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
                 {
-                    ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known);
+                    ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SceneFileFingerprint(scene.path));
                     WriteAliases(scene, known);
                     return;
                 }
@@ -517,7 +554,7 @@ namespace Hindsight.Editor
                     step.Scene.previousPath = before.path;
                     WriteSceneStep(step);
                     // The file holds the scene as at this step: reopened after closing without saving, it is here (#229).
-                    if (Active && !scene.isDirty) ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, opened: true);
+                    if (Active && !scene.isDirty) ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, opened: true, file: SceneFileFingerprint(scene.path));
                 }
             }
             if (Active) CompactNow();

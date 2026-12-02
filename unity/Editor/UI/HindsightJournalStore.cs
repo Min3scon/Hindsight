@@ -292,8 +292,9 @@ namespace Hindsight.Editor
             if (h.Cursor >= 0 || h.Branches.Count > 1)
                 output.Append(MetaRecord, Header(new CheckpointHeader { kind = CursorKind, scene = scene, branch = h.Active.Id, step = h.Position }), new byte[0]);
             // Where the scene was saved (#225), unless it is the end of the main branch its file holds (opening assumes that).
-            if (h.SavedStep >= 0 && !(h.FileSteps > 0 && h.SavedBranch == MainBranch && h.SavedStep == h.FileSteps))
-                output.Append(MetaRecord, Header(new CheckpointHeader { kind = SavedKind, scene = scene, branch = h.SavedBranch, step = h.SavedStep }), new byte[0]);
+            // A kept fingerprint of the scene file (U032) is written either way.
+            if (h.SavedStep >= 0 && (h.SavedFile != null || !(h.FileSteps > 0 && h.SavedBranch == MainBranch && h.SavedStep == h.FileSteps)))
+                output.Append(MetaRecord, Header(new CheckpointHeader { kind = SavedKind, scene = scene, branch = h.SavedBranch, step = h.SavedStep, file = h.SavedFile }), new byte[0]);
         }
 
         private static byte[] Header(CheckpointHeader header) => Encoding.UTF8.GetBytes(JsonUtility.ToJson(header));

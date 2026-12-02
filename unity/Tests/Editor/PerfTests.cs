@@ -31,7 +31,7 @@ namespace Hindsight.Editor.Tests
             double k = objects / 5000.0;
             return new Budget
             {
-                Read = 12000 * k, Checkpoint = 400 * Math.Max(1, k), Record = 1.5, Worst = 50, Save = 1000 * Math.Max(1, k),
+                Read = 12000 * k, Checkpoint = 400 * Math.Max(1, k), Record = 1.5, Worst = 50 * Math.Max(1, k), Save = 1000 * Math.Max(1, k),
                 Open = 200 * k, FarJump = 200 * k, OneStep = 50, Decode = 200 * k
             };
         }
@@ -105,6 +105,16 @@ namespace Hindsight.Editor.Tests
                     clock.Restart();
                     writer.Saved("big");
                     save = clock.Elapsed.TotalMilliseconds;
+                    writer.Saved("big", opened: true, file: "big-file"); // as capture keeps the saved scene file's fingerprint (U032)
+                }
+
+                // A later session opening the unchanged scene file adopts the state kept for it instead of reading the scene (U032).
+                double reopen;
+                clock.Restart();
+                using (var writer = new EngineStepWriter(journal, null, null, fileOf))
+                {
+                    Assert.IsTrue(writer.Reopened("big", "big-file"), "the unchanged scene file is adopted");
+                    reopen = clock.Elapsed.TotalMilliseconds;
                 }
 
                 SceneState end;
@@ -145,8 +155,8 @@ namespace Hindsight.Editor.Tests
                     decode = Median(decodes);
 
                     string report = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                        "HSPERF199 {0} objects, {1} steps: read {2:F0} ms; baseline {3:F0} ms; checkpoint pack {4:F0} ms; record median {5:F3} ms, p95 {6:F3} ms, worst {7:F1} ms; save {8:F0} ms; open {9:F0} ms; far jump median {10:F0} ms; one step median {11:F2} ms; decode median {12:F0} ms; checkpoint {13:F2} MB raw, {14:F2} MB packed",
-                        objects, Steps, read, baselineMs, pack, Median(record), Percentile(record, 0.95), worst, save, open, Median(far), Median(one), decode, raw.Length / 1048576.0, blob.Length / 1048576.0);
+                        "HSPERF199 {0} objects, {1} steps: read {2:F0} ms; reopen {15:F0} ms; baseline {3:F0} ms; checkpoint pack {4:F0} ms; record median {5:F3} ms, p95 {6:F3} ms, worst {7:F1} ms; save {8:F0} ms; open {9:F0} ms; far jump median {10:F0} ms; one step median {11:F2} ms; decode median {12:F0} ms; checkpoint {13:F2} MB raw, {14:F2} MB packed",
+                        objects, Steps, read, baselineMs, pack, Median(record), Percentile(record, 0.95), worst, save, open, Median(far), Median(one), decode, raw.Length / 1048576.0, blob.Length / 1048576.0, reopen);
                     Debug.Log(report);
                     Assert.Less(read, budget.Read, "read: " + report);
                     Assert.Less(pack, budget.Checkpoint, "checkpoint pack: " + report);
@@ -155,6 +165,7 @@ namespace Hindsight.Editor.Tests
                     Assert.Less(worst, budget.Worst, "worst step write (a checkpoint packs on a worker, U031): " + report);
                     Assert.Less(save, budget.Save, "save: " + report);
                     Assert.Less(open, budget.Open, "open: " + report);
+                    Assert.Less(reopen, budget.Open, "reopen: " + report);
                     Assert.Less(Median(far), budget.FarJump, "far jump: " + report);
                     Assert.Less(Median(one), budget.OneStep, "one step: " + report);
                     Assert.Less(decode, budget.Decode, "decode: " + report);

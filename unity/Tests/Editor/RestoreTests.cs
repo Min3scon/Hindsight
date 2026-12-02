@@ -177,6 +177,49 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator AnUnchangedSceneOpenedAgainIsNotReadAndAChangedOneIs()
+        {
+            // #199 (U032): a scene its file holds as last saved is the state kept for it, adopted without a whole-scene read.
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            for (int i = 0; i < 3; i++) GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_" + i;
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ReopenPath));
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            GameObject moved = GameObject.Find("HS_0");
+            int before = writer.StepCount(sceneId);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(moved.transform, "Move");
+            moved.transform.localPosition = new Vector3(4, 5, 6);
+            Undo.FlushUndoRecordObjects();
+            yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the move as a step");
+            yield return Quiet(writer, sceneId);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            SceneState saved = Live(scene);
+            int reads = HindsightSceneCapture.WholeSceneReads(sceneId);
+
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return null;
+            scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
+            yield return null;
+            Assert.AreEqual(reads, HindsightSceneCapture.WholeSceneReads(sceneId), "the unchanged scene is not read again");
+            Assert.AreEqual(writer.StepCount(sceneId), Jumps.Position(sceneId), "still at the last step: the scene steps since change nothing in it");
+            AssertDigest(saved, "the reopened scene");
+            AssertDigest(writer.StateAt(sceneId, Jumps.Position(sceneId), out _), "the reopened scene against the state kept for it");
+
+            // Changed outside the editor: read again, and the state adopted is the file's.
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return null;
+            File.WriteAllText(ReopenPath, File.ReadAllText(ReopenPath).Replace("m_Name: HS_1", "m_Name: HS_Renamed"));
+            AssetDatabase.ImportAsset(ReopenPath);
+            scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
+            yield return null;
+            Assert.AreEqual(reads + 1, HindsightSceneCapture.WholeSceneReads(sceneId), "the changed scene is read");
+            Assert.IsNotNull(GameObject.Find("HS_Renamed"));
+            AssertDigest(writer.StateNow(sceneId), "the changed scene against the state adopted for it");
+        }
+
+        [UnityTest]
         public IEnumerator AnObjectARestoreMadeAgainKeepsItsHistoryIdInANewEditorSession()
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
