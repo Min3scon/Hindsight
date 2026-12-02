@@ -237,7 +237,8 @@ pub fn part_build(first: u64, steps: &[&[u8]], crcs: &[u32], metas: &[u8]) -> Re
     Ok((out, lay.begin, whole))
 }
 
-/// The JSON of an index part or a step part's metas as stored: through zstd level 3 when that is smaller (#175).
+/// A step part's metas as stored: through zstd level 3 when that is smaller (#175). The index part's JSON stays plain:
+/// older builds must read its format number.
 pub fn json_pack(json: &[u8]) -> Result<Vec<u8>, String> {
     let z = crate::codec::compress(json, crate::codec::ZSTD, false).map_err(|_| "format 5: JSON too large to compress".to_string())?;
     Ok(if z.len() < json.len() { z } else { json.to_vec() })

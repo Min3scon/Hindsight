@@ -122,7 +122,9 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
 # ---------------------------------------------------------------------------
 # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md; their bytes are the engine's, format5.rs)
 # ---------------------------------------------------------------------------
-FORMAT5 = 5
+# the index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd), so
+# a build before it says "saved by a newer Hindsight" and keeps the history untouched (owner point, #233)
+INDEX_FORMAT = 6
 PART_LIMIT = 4 << 20            # a step part is full at this many bytes of steps (a starting value, #41)
 MOST_STEPS = 1 << 22            # #144: steps an index part may list for one history, 42 times the most any keeps
                                 # (prefs max_steps, at most 100,000); more is MemoryError, needing no part data
@@ -257,7 +259,7 @@ def registry_to_format5(reg, codec: str = "auto"):
         ps = new[h.uid] = _history_parts(h, old.get(h.uid, ()), loc, lambda e: step_bytes(e, loc), built)
         out[h.uid] = [p.bytes for p in ps]
         hjson.append(dict(_hist_doc(h), parts=[p.listed for p in ps]))
-    index = ENGINE.index_build(_registry_doc(reg, FORMAT5, hjson))
+    index = ENGINE.index_build(_registry_doc(reg, INDEX_FORMAT, hjson))
     del locs, done
     for p in built:                     # only once every step part is built: a save that fails changes no step
         p.own()
@@ -331,7 +333,7 @@ def registry_from_format5(index, index_copy, take):
     if doc is None:
         raise ValueError("damaged Hindsight history index (both copies)")
     found = int(doc.get("format", 0) or 0)
-    if found > FORMAT5:
+    if found > INDEX_FORMAT:
         raise NewerFormatError(found)
     reg = Registry()
     report = _settings_from_doc(reg, doc, found)

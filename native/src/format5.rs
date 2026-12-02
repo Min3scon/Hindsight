@@ -1,6 +1,7 @@
 //! Format 5's parts for Python: index_build, index_read, part_build, part_read and part_salvage (#64, #69, #135).
-//! The bytes are the core's (core/src/format5.rs, #203); these are the Python functions over them. The JSON goes in
-//! and comes out as JSON: it is stored through zstd when that is smaller (#175, the core's json_pack).
+//! The bytes are the core's (core/src/format5.rs, #203); these are the Python functions over them. The metas go in
+//! and come out as JSON: they are stored through zstd when that is smaller (#175, the core's json_pack); the index
+//! part's JSON stays plain, so older builds read its format number (persist5.rs's INDEX_FORMAT).
 
 use super::*;
 use hindsight_core::format5 as f5;
@@ -9,10 +10,10 @@ use hindsight_core::format5 as f5;
 #[pyfunction]
 fn index_build<'py>(py: Python<'py>, doc: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
     guard(|| {
-        let d = f5::json_pack(Buf::new(doc, false)?.bytes()).map_err(|e| bad(&e))?;
+        let d = Buf::new(doc, false)?;
         let n = f5::index_len(d.len()).map_err(|e| bad(&e))?;
         PyBytes::new_bound_with(py, n, |out| {
-            f5::index_write(&d, out);
+            f5::index_write(d.bytes(), out);
             Ok(())
         })
     })
@@ -23,7 +24,7 @@ fn index_build<'py>(py: Python<'py>, doc: &Bound<'py, PyAny>) -> PyResult<Bound<
 fn index_read<'py>(py: Python<'py>, part: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyBytes>>> {
     guard(|| {
         let p = Buf::new(part, false)?;
-        Ok(f5::index_read(p.bytes()).and_then(f5::json_unpack).map(|d| PyBytes::new_bound(py, &d)))
+        Ok(f5::index_read(p.bytes()).map(|d| PyBytes::new_bound(py, d)))
     })
 }
 

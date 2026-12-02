@@ -359,7 +359,8 @@ def test_hostile_index_parts():
              ("members_empty", lambda d: d["histories"][0].update(members=[])),
              ("no_uid", lambda d: d["histories"][0].pop("uid")),
              ("cursor_str", lambda d: d["histories"][0].update(cursor="1")),
-             ("format_6", lambda d: d.update(format=6)), ("format_str", lambda d: d.update(format="5")),
+             ("format_6", lambda d: d.update(format=6)), ("format_7", lambda d: d.update(format=7)),
+             ("format_str", lambda d: d.update(format="5")),
              ("histories_dict", lambda d: d.update(histories={})), ("doc_list", None)]
     for name, edit in edits:
         d = json.loads(json.dumps(doc))

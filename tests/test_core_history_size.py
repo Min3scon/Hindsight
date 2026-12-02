@@ -1,14 +1,16 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tests.runner as R
 """#175 phase 2: history files as small as possible, and still exact. A save writes raw steps at normal effort,
-stores the index part's JSON and each step part's metas through zstd, and writes every step with snapshots that is
-not written quickly in encoding 5 (its snapshot arrays delta coded, native/core/src/step.rs). Older files (formats 1
-to 5) read back exactly as before; each corpus file and bench input stays within its pinned size.
+stores each step part's metas through zstd (the index part's JSON stays plain and says format 6), and writes every
+step with snapshots that is not written quickly in encoding 5 (its snapshot arrays delta coded,
+native/core/src/step.rs). Older files (formats 1 to 5) read back exactly as before; each corpus file and bench input
+stays within its pinned size.
 
 Plain Python plus numpy (no bpy needed); also runs inside Blender with `blender -b --python`.
 HS_SIZE_ALL=1 also checks the bench inputs that take minutes to make (time-lapse, hair, multires, big sculpts).
 """
 import hashlib
+import json
 import struct
 import zlib
 
@@ -29,13 +31,14 @@ N = native.ENGINE
 CORPUS = {"corpus_beta1_format1": "beta1_format1.hsr", "corpus_beta2wip_format2": "beta2wip_format2.hsr",
           "corpus_beta2wip_format3": "beta2wip_format3.hsr", "corpus_both": "beta2/both/scene_hindsight/history.hsr",
           "corpus_beta3_both": "older_builds/beta3_both/scene_hindsight/history.hsr"}
-# Bytes of a save (the index part and its copy, every step part), as this build writes them (2026-12-01); a save may
-# grow by MARGIN at most. The pre-#175 sizes are in OPTIMISATION_LOG.md (R110).
-BUDGET = {"corpus_beta1_format1": 33761, "corpus_beta2wip_format2": 34982, "corpus_beta2wip_format3": 31644,
-          "corpus_both": 58902, "corpus_beta3_both": 2729, "big_format5": 6749826, "objects": 467815,
-          "modelling": 3162451, "sculpt_100k": 1789411}
-SLOW = {"timelapse": 11947272, "sculpt_remesh": 3550394, "sculpt_500k": 6539139, "hair": 50718033,
-        "multires": 81131741}
+# Bytes of a save (the index part and its copy, every step part), as this build writes them (2026-12-02: R113, the
+# index part's JSON plain again); a save may grow by MARGIN at most. The pre-#175 sizes are in OPTIMISATION_LOG.md
+# (R110).
+BUDGET = {"corpus_beta1_format1": 34181, "corpus_beta2wip_format2": 35398, "corpus_beta2wip_format3": 32068,
+          "corpus_both": 60728, "corpus_beta3_both": 3431, "big_format5": 6750424, "objects": 582925,
+          "modelling": 3162709, "sculpt_100k": 1789661}
+SLOW = {"timelapse": 11947656, "sculpt_remesh": 3550650, "sculpt_500k": 6539441, "hair": 50719147,
+        "multires": 81133527}
 MARGIN = 0.005
 # sha-256 of every step each corpus file holds, as the build before #175 decoded them (step_digest); big_format5 is
 # tests/corpus.py's format 5 history
@@ -161,20 +164,21 @@ def test_topology_steps_save_in_encoding_5():
     assert step_digest(_reload(reg)) == step_digest(reg)
 
 
-def test_metas_and_index_are_compressed_and_plain_ones_still_read():
-    """The index part's JSON and the metas go out through zstd (a codec blob: first byte 3); parts written plain
-    (before #175) read the same."""
+def test_metas_compressed_index_plain_and_format_6():
+    """The metas go out through zstd (a codec blob: first byte 3); the index part's JSON stays plain and says format 6,
+    so a build before #175 says "saved by a newer Hindsight" and keeps the history untouched
+    (test_bl_history_size_older) instead of setting it aside as unreadable. Parts written before #175 (format 5,
+    plain metas) read the same."""
     reg = B.registry_of(B.sc_objects())
     index, parts = _parts_of(reg)
-    assert index[8] == 3 and N.index_read(index)[:1] == b"{"
+    doc = N.index_read(index)
+    assert index[8:8 + len(doc)] == doc and json.loads(doc)["format"] == json.loads(doc)["version"] == 6
     for p in parts:
         n, ml = struct.unpack_from("<II", p, 12)
         assert p[20 + 12 * n + 4] == 3, "metas stored as they are"
         assert N.part_read(p)[4][:1] == b"["
-    doc = N.index_read(index)
-    plain = b"HSI5" + struct.pack("<I", len(doc)) + doc
-    plain += struct.pack("<I", zlib.crc32(plain))
-    assert N.index_read(plain) == doc
+    old_index = N.index_build(json.dumps(dict(json.loads(doc), format=5, version=5)).encode())
+    assert P.registry_from_format5(old_index, None, lambda uid, i: None).load_report["format"] == 5
     p = parts[0]
     first, offs, lens, crcs, metas = N.part_read(p)
     blobs = [p[o:o + k] for o, k in zip(offs, lens)]
@@ -182,13 +186,13 @@ def test_metas_and_index_are_compressed_and_plain_ones_still_read():
         struct.pack("<QI", len(b), c) for b, c in zip(blobs, crcs))
     old = table + struct.pack("<I", zlib.crc32(table)) + metas + struct.pack("<I", zlib.crc32(metas)) + b"".join(blobs)
     assert N.part_read(old)[1:] == (N.part_read(old)[1], lens, crcs, metas)
-    back = P.registry_from_format5(index, index, lambda uid, i: old if i == 0 else None)
+    back = P.registry_from_format5(old_index, index, lambda uid, i: old if i == 0 else None)
     assert sum(len(h.entries) for h in back.histories.values()) >= len(blobs)
 
 
 def test_damaged_compressed_json_is_damage():
-    """A codec blob that doesn't decode, behind a good CRC-32: the metas count as damaged (the steps still read),
-    an index part as damaged (its copy is read)."""
+    """A codec blob of metas that doesn't decode, behind a good CRC-32: the metas count as damaged (the steps still
+    read). (The index part's JSON is never compressed: see test_metas_compressed_index_plain_and_format_6.)"""
     reg = B.registry_of(B.sc_objects())
     index, parts = _parts_of(reg)
     p = bytearray(parts[0])
@@ -198,11 +202,6 @@ def test_damaged_compressed_json_is_damage():
     struct.pack_into("<I", p, at + ml, zlib.crc32(p[at:at + ml]))
     r = N.part_read(bytes(p))
     assert r[4] is None and r[2] == N.part_read(parts[0])[2]
-    bad = bytearray(index)
-    bad[12:-4] = bytes(len(bad) - 16)
-    struct.pack_into("<I", bad, len(bad) - 4, zlib.crc32(bad[:-4]))
-    assert N.index_read(bytes(bad)) is None
-    assert P.index_doc(bytes(bad), index) == P.index_doc(index, None)
 
 
 def test_encoding_5_hostile_bytes():
@@ -245,7 +244,7 @@ def test_sizes_within_budget():
 
 for fn in R.chosen([test_corpus_round_trip_is_exact, test_old_files_read_the_same,
                     test_save_writes_raw_steps_at_normal_effort, test_topology_steps_save_in_encoding_5,
-                    test_metas_and_index_are_compressed_and_plain_ones_still_read,
+                    test_metas_compressed_index_plain_and_format_6,
                     test_damaged_compressed_json_is_damage, test_encoding_5_hostile_bytes, test_sizes_within_budget]):
     R.run(fn)
 R.finish()

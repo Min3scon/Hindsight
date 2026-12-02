@@ -292,8 +292,7 @@ pub unsafe extern "C" fn hs_f5_index_build(doc: *const u8, len: usize, out: *mut
     })
 }
 
-/// Where the index part's JSON lies in `part` (since #175 maybe a codec blob of it: a first byte under 6, for hs_codec_decompress);
-/// HS_ERR_DAMAGED when it is damaged, cut short or not an index part.
+/// Where the index part's JSON lies in `part`; HS_ERR_DAMAGED when it is damaged, cut short or not an index part.
 #[no_mangle]
 pub unsafe extern "C" fn hs_f5_index_read(part: *const u8, len: usize, doc_off: *mut usize, doc_len: *mut usize) -> i32 {
     call(|| {
@@ -383,8 +382,8 @@ pub unsafe extern "C" fn hs_part_step(p: *const HsPart, i: usize, off: *mut usiz
     })
 }
 
-/// Where the metas JSON lies in the part (since #175 maybe a codec blob of it, as hs_f5_index_read's); HS_ERR_DAMAGED when
-/// the metas are damaged.
+/// Where the metas JSON lies in the part (since #175 maybe a codec blob of it: a first byte under 6, for
+/// hs_codec_decompress); HS_ERR_DAMAGED when the metas are damaged.
 #[no_mangle]
 pub unsafe extern "C" fn hs_part_metas(p: *const HsPart, off: *mut usize, len: *mut usize) -> i32 {
     call(|| {
