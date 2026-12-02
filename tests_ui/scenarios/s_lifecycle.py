@@ -60,12 +60,20 @@ def draw_handles():
     return out
 
 
+def blenders_wheel_lines(log):
+    """B4 (D225): on Windows Blender's own uninstall can't delete the engine it has loaded, prints these two lines
+    for any extension's compiled wheel, moves it aside and deletes it at the next start (lifecycle_next checks)."""
+    return [ln for ln in log.splitlines() if ln.startswith("Failed to remove: (<built-in function ")
+            and "site-packages\\\\hindsight_native" in ln]
+
+
 def noisy(log):
     bad = []
+    blenders = set(blenders_wheel_lines(log))
     for line in log.splitlines():
         low = line.lower()
         if ("traceback" in low or "error" in low or "warning" in low) and "[driver" not in line \
-                and "draw window and swap" not in low:
+                and "draw window and swap" not in low and line not in blenders:
             bad.append(line)
     return bad
 
@@ -115,6 +123,10 @@ def run(d):
     d.check("files removed on uninstall", not os.path.isdir(ext_dir), os.listdir(os.path.dirname(ext_dir)))
     d.check("nothing left after uninstall", not leftovers(), leftovers())
     d.check("no timers left after uninstall", not timers_alive(), timers_alive())
+    stale = os.path.join(os.environ["BLENDER_USER_EXTENSIONS"], ".local", ".~stale~")
+    locked = blenders_wheel_lines(d.console_since(mark))
+    d.check("the engine Blender couldn't delete is listed for the next start (B4)",
+            not locked or os.path.isfile(stale), locked)
     left_mods = [m for m in sys.modules if m.startswith(PKG)]
     d.note("modules_after_uninstall", left_mods)
     user_data = os.path.join(os.environ["BLENDER_USER_EXTENSIONS"], ".user", "user_default", "hindsight")

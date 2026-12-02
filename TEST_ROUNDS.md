@@ -6,7 +6,7 @@ is installed, so those versions are not covered here.
 
 | Round | What it covers | Scenarios |
 |-------|----------------|-----------|
-| A | Registration and lifecycle | install_gui, audit_register, lifecycle |
+| A | Registration and lifecycle | install_gui, audit_register, lifecycle, lifecycle_next |
 | B | The UI in every mode on small, large and multi-object models | ui_tour, round_b, regress_slider_visible |
 | C | Real recording, bit-exact jumps, long sessions | round_c (10k, 10k with 1,000 steps, 100k, 500k; 100k with 10,000 steps in the final pass), regress_stroke_split, regress_file_load, regress_native_undo |
 | D | Awkward models and abuse | round_d, fail_inject |
