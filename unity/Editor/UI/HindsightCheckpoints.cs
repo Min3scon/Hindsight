@@ -17,10 +17,11 @@ namespace Hindsight.Editor
     public sealed class RecordedObject
     {
         public SceneObjectState State;
-        private Dictionary<string, Dictionary<string, string>> values;
+        // volatile: a checkpoint is packed on a worker (#199) while the main thread may unpack the same object.
+        private volatile Dictionary<string, Dictionary<string, string>> values;
         // A decoded checkpoint keeps each object's values packed until something reads them (#179): a far jump then
         // decodes the objects it touches, not all 5,000.
-        private byte[] packed;
+        private volatile byte[] packed;
         private int offset, length;
         private Dictionary<string, string> names;
 
@@ -46,8 +47,11 @@ namespace Hindsight.Editor
         /// <summary>Writes the values as <see cref="SceneState.ToBytes"/> does, copying them when still packed.</summary>
         internal void WriteValues(BinaryWriter writer)
         {
-            if (values == null && packed != null) { writer.Write(packed, offset, length); return; }
-            SceneState.WriteValues(writer, Values);
+            // Read once each: the main thread sets values before it clears packed.
+            Dictionary<string, Dictionary<string, string>> v = values;
+            byte[] p = packed;
+            if (v == null && p != null) { writer.Write(p, offset, length); return; }
+            SceneState.WriteValues(writer, v ?? Values);
         }
     }
 
@@ -749,6 +753,7 @@ namespace Hindsight.Editor
             SceneHistory h = History(sceneId);
             if (h.Cursor >= 0 && h.Cursor < h.Steps.Count)
             {
+                Settle(); // the fork copies the checkpoints made so far
                 int at = h.Cursor;
                 SceneState state = h.Checkpoints.Count > 0 ? StateAt(sceneId, at, out _).Clone() : null;
                 var b = new Branch { Id = Guid.NewGuid().ToString("N").Substring(0, 12) };
@@ -802,7 +807,11 @@ namespace Hindsight.Editor
 
         public int StepCount(string sceneId) => History(sceneId).Steps.Count;
 
-        public int[] CheckpointSteps(string sceneId) => History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
+        public int[] CheckpointSteps(string sceneId)
+        {
+            Settle();
+            return History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
+        }
 
         public void Baseline(string sceneId, SceneState state)
         {
@@ -823,8 +832,9 @@ namespace Hindsight.Editor
         /// the one at its position.</summary>
         private bool IsSavedState(string sceneId, SceneHistory h, SceneState state)
         {
-            if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || h.Checkpoints.Count == 0
-                || !h.Branches.ContainsKey(h.SavedBranch)) return false;
+            if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || !h.Branches.ContainsKey(h.SavedBranch)) return false;
+            Settle();
+            if (h.Checkpoints.Count == 0) return false;
             try
             {
                 return StateAt(sceneId, h.Position, out _).Differences(state, 1).Count > 0
@@ -835,6 +845,7 @@ namespace Hindsight.Editor
 
         public void Saved(string sceneId, bool opened = false)
         {
+            Settle();
             SceneHistory h = History(sceneId);
             bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position;
             h.SavedBranch = h.Active.Id;
@@ -858,6 +869,7 @@ namespace Hindsight.Editor
         /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
         public void DamageCheckpoint(string sceneId, int step)
         {
+            Settle();
             Checkpoint checkpoint = History(sceneId).Checkpoints.FindLast(c => c.Step == step);
             checkpoint.Blob[checkpoint.Blob.Length / 2] ^= 0x5A;
         }
@@ -867,14 +879,25 @@ namespace Hindsight.Editor
         /// checkpoint is reported once and the one before it used. The state is shared: don't change it.</summary>
         public SceneState StateAt(string sceneId, int step, out JumpInfo info)
         {
+            Settle(false); // a jump never waits for a checkpoint still packing: it starts from that one's snapshot (U031)
             SceneHistory h = History(sceneId);
-            if (h.Checkpoints.Count == 0)
-                throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             step = Math.Max(0, Math.Min(step, h.Steps.Count));
+            PendingCheckpoint packing = null;
+            foreach (PendingCheckpoint p in pending)
+                if (p.Branch == h.Active && p.Checkpoint.Step <= step && (packing == null || p.Checkpoint.Step >= packing.Checkpoint.Step)) packing = p;
+            if (h.Checkpoints.Count == 0 && packing == null)
+                throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             SceneState state = null;
             int from = 0;
             // A short step forward from the last jump beats decoding the checkpoint between (#179).
             if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)) { state = h.Cached.Clone(); from = h.CachedAt; }
+            // A checkpoint still packing is the state at its step (a baseline's can differ from the steps before it), newer
+            // than a settled one at the same step.
+            if (state == null && packing != null && !h.Checkpoints.Exists(c => c.Step > packing.Checkpoint.Step && c.Step <= step && !c.Damaged))
+            {
+                if (h.Cached != null && h.CachedAt <= step && h.CachedAt >= packing.Checkpoint.Step) { state = h.Cached.Clone(); from = h.CachedAt; }
+                else { state = packing.State.Clone(); from = packing.Checkpoint.Step; }
+            }
             for (int i = h.Checkpoints.Count - 1; i >= 0 && state == null; i--)
             {
                 Checkpoint checkpoint = h.Checkpoints[i];
@@ -917,7 +940,10 @@ namespace Hindsight.Editor
         }
 
         private SceneState CurrentOf(string sceneId, SceneHistory h)
-            => h.Current ?? (h.Checkpoints.Count > 0 ? h.Current = StateAt(sceneId, h.Steps.Count, out _).Clone() : null);
+        {
+            if (h.Current == null && h.Checkpoints.Count == 0) Settle(); // the only checkpoint may still be packing
+            return h.Current ?? (h.Checkpoints.Count > 0 ? h.Current = StateAt(sceneId, h.Steps.Count, out _).Clone() : null);
+        }
 
         /// <summary>A step written: kept for jumps, applied to the current state, and every N steps a checkpoint.</summary>
         private void Track(string sceneId, byte[] payload)
@@ -930,13 +956,56 @@ namespace Hindsight.Editor
             if (h.Steps.Count % Math.Max(1, CheckpointEvery) == 0) WriteCheckpoint(sceneId, h, current, h.Steps.Count);
         }
 
+        /// <summary>A checkpoint of <paramref name="state"/>, packed and compressed on a worker (#199, U020): the main
+        /// thread only takes a snapshot (states are copy-on-write). <see cref="Settle"/> puts it into the journal.</summary>
         private void WriteCheckpoint(string sceneId, SceneHistory h, SceneState state, int step)
         {
-            byte[] raw = state.ToBytes();
-            byte[] blob = Codec.Compress(raw);
-            var checkpoint = new Checkpoint { Step = step, Blob = blob, Crc = HindsightEngine.Crc32(blob), Raw = raw.Length };
-            WriteMeta(new CheckpointHeader { kind = CheckpointKind, scene = sceneId, branch = h.Active.Id, step = step, crc = checkpoint.Crc, raw = checkpoint.Raw }, blob);
-            AddCheckpoint(h.Checkpoints, checkpoint);
+            SceneState snapshot = state.Clone();
+            ICheckpointCodec codec = Codec;
+            var checkpoint = new Checkpoint { Step = step };
+            pending.Add(new PendingCheckpoint
+            {
+                Scene = sceneId, Branch = h.Active, Checkpoint = checkpoint, State = snapshot,
+                Work = System.Threading.Tasks.Task.Run(() =>
+                {
+                    byte[] raw = snapshot.ToBytes();
+                    checkpoint.Blob = codec.Compress(raw);
+                    checkpoint.Raw = raw.Length;
+                    checkpoint.Crc = HindsightEngine.Crc32(checkpoint.Blob);
+                })
+            });
+        }
+
+        private sealed class PendingCheckpoint
+        {
+            public string Scene;
+            public Branch Branch;
+            public Checkpoint Checkpoint;
+            public SceneState State;             // the snapshot being packed: jumps start from it meanwhile
+            public System.Threading.Tasks.Task Work;
+        }
+
+        private readonly List<PendingCheckpoint> pending = new List<PendingCheckpoint>();
+
+        /// <summary>Writes the checkpoints packed so far to the journal and their branches, in the order they were made;
+        /// waits for the rest unless <paramref name="wait"/> is false. Everything that reads checkpoints settles first.</summary>
+        private void Settle(bool wait = true)
+        {
+            while (pending.Count > 0)
+            {
+                PendingCheckpoint p = pending[0];
+                if (!wait && !p.Work.IsCompleted) return;
+                pending.RemoveAt(0);
+                try { p.Work.Wait(); }
+                catch (AggregateException e)
+                {
+                    Debug.LogWarning("Hindsight could not write the checkpoint at step " + p.Checkpoint.Step + " of " + p.Scene + " (" + e.InnerException?.Message + "); jumps there start from the one before it.");
+                    continue;
+                }
+                Checkpoint c = p.Checkpoint;
+                WriteMeta(new CheckpointHeader { kind = CheckpointKind, scene = p.Scene, branch = p.Branch.Id, step = c.Step, crc = c.Crc, raw = c.Raw }, c.Blob);
+                AddCheckpoint(p.Branch.Checkpoints, c);
+            }
         }
 
         /// <summary>Rebuilds the step and checkpoint index from the journal's records (opening a journal written before).</summary>

@@ -128,6 +128,7 @@ namespace Hindsight.Editor
         /// (each capture start adds a checkpoint at the step the last one was at). Cheap when nothing changed.</summary>
         public bool CompactIfWorthwhile()
         {
+            Settle();
             int seen = 0;
             foreach (SceneHistory h in scenes.Values) foreach (Branch b in h.Branches.Values) seen += b.Checkpoints.Count;
             if (seen == checkpointsSeen) return false;
@@ -157,6 +158,7 @@ namespace Hindsight.Editor
         public int ClearScene(string sceneId, int keepLast = -1)
         {
             if (keepLast < -1) throw new ArgumentOutOfRangeException(nameof(keepLast));
+            Settle();
             SceneHistory h = History(sceneId);
             int count = h.Steps.Count;
             int drop = keepLast < 0 ? count : count - keepLast;
@@ -237,6 +239,7 @@ namespace Hindsight.Editor
         /// before the swap leaves the journal as it was (opening deletes the copy); after it, the copy is the journal.</summary>
         private void Rewrite(ICollection<string> replace)
         {
+            Settle();
             journal.Flush(true);
             List<EngineRecord> records = journal.Read();
             string copy = CompactPath(JournalPath);
@@ -333,6 +336,7 @@ namespace Hindsight.Editor
         // shortcut: other branches (#197) stay in the engine journal; the file holds the main branch only until format 5 has branches.
         private bool SaveFile(string sceneId, SceneHistory h)
         {
+            Settle();
             string path = fileOf(sceneId);
             Branch main = BranchNamed(h, MainBranch);
             if (path == null || h.FileDamaged || main.Steps.Count == 0) return false;
@@ -386,6 +390,7 @@ namespace Hindsight.Editor
             foreach (string asset in assets)
                 if (Guid.TryParseExact(asset ?? string.Empty, "N", out Guid guid) && guid != Guid.Empty) gone.Add(guid.ToString("N"));
             if (gone.Count == 0) return;
+            Settle();
             foreach (KeyValuePair<string, SceneHistory> pair in new List<KeyValuePair<string, SceneHistory>>(scenes))
             {
                 string sceneId = pair.Key;

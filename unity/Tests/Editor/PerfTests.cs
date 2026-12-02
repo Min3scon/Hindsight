@@ -20,17 +20,18 @@ namespace Hindsight.Editor.Tests
 
         private struct Budget
         {
-            public double Read, Checkpoint, Record, Save, Open, FarJump, OneStep, Decode;
+            public double Read, Checkpoint, Record, Worst, Save, Open, FarJump, OneStep, Decode;
         }
 
         // Milliseconds; 20,000 objects scale the 5,000-object budgets by 4 (all of these are linear in the scene). Open, far
-        // jump and decode were tightened after U030 (about 3 to 4 times its medians).
+        // jump and decode were tightened after U030 (about 3 to 4 times its medians). U031 added the worst step write (a
+        // checkpoint packs on a worker) and tightened checkpoint and save; save now waits for a pack still running.
         private static Budget BudgetFor(int objects)
         {
             double k = objects / 5000.0;
             return new Budget
             {
-                Read = 12000 * k, Checkpoint = 2000 * k, Record = 1.5, Save = 3000 * k,
+                Read = 12000 * k, Checkpoint = 400 * Math.Max(1, k), Record = 1.5, Worst = 50, Save = 1000 * Math.Max(1, k),
                 Open = 200 * k, FarJump = 200 * k, OneStep = 50, Decode = 200 * k
             };
         }
@@ -151,6 +152,7 @@ namespace Hindsight.Editor.Tests
                     Assert.Less(pack, budget.Checkpoint, "checkpoint pack: " + report);
                     Assert.Less(baselineMs, budget.Checkpoint, "baseline: " + report);
                     Assert.Less(Median(record), budget.Record, "record: " + report);
+                    Assert.Less(worst, budget.Worst, "worst step write (a checkpoint packs on a worker, U031): " + report);
                     Assert.Less(save, budget.Save, "save: " + report);
                     Assert.Less(open, budget.Open, "open: " + report);
                     Assert.Less(Median(far), budget.FarJump, "far jump: " + report);
