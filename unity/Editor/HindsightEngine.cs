@@ -143,6 +143,23 @@ namespace Hindsight.Data
             return HindsightNative.hs_crc32(data, Len(data));
         }
 
+        /// <summary>A blob of the engine's codec <paramref name="codec"/> ("zstd", "lz4" or "zlib"): its id byte, then the data.</summary>
+        public static byte[] Compress(byte[] raw, string codec)
+        {
+            EnsureLoaded();
+            Check(HindsightNative.hs_codec_compress(raw, Len(raw), Encoding.UTF8.GetBytes(codec + "\0"), false, out HsBuf blob));
+            return Take(blob);
+        }
+
+        /// <summary>A blob of any engine codec, which must unpack to <paramref name="expected"/> bytes;
+        /// <see cref="InvalidDataException"/> when it is damaged or doesn't.</summary>
+        public static byte[] Decompress(byte[] blob, long expected)
+        {
+            EnsureLoaded();
+            Check(HindsightNative.hs_codec_decompress(blob, Len(blob), expected, out HsBuf raw));
+            return Take(raw);
+        }
+
         internal static void Check(int code)
         {
             if (code != Ok) throw ToException(code, LastError());

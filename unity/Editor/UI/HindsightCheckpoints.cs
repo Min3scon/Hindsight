@@ -17,10 +17,11 @@ namespace Hindsight.Editor
     public sealed class RecordedObject
     {
         public SceneObjectState State;
-        private Dictionary<string, Dictionary<string, string>> values;
+        // volatile: a checkpoint is packed on a worker (#199) while the main thread may unpack the same object.
+        private volatile Dictionary<string, Dictionary<string, string>> values;
         // A decoded checkpoint keeps each object's values packed until something reads them (#179): a far jump then
         // decodes the objects it touches, not all 5,000.
-        private byte[] packed;
+        private volatile byte[] packed;
         private int offset, length;
         private Dictionary<string, string> names;
 
@@ -46,8 +47,11 @@ namespace Hindsight.Editor
         /// <summary>Writes the values as <see cref="SceneState.ToBytes"/> does, copying them when still packed.</summary>
         internal void WriteValues(BinaryWriter writer)
         {
-            if (values == null && packed != null) { writer.Write(packed, offset, length); return; }
-            SceneState.WriteValues(writer, Values);
+            // Read once each: the main thread sets values before it clears packed.
+            Dictionary<string, Dictionary<string, string>> v = values;
+            byte[] p = packed;
+            if (v == null && p != null) { writer.Write(p, offset, length); return; }
+            SceneState.WriteValues(writer, v ?? Values);
         }
     }
 
@@ -497,8 +501,8 @@ namespace Hindsight.Editor
         public JumpInfo(int checkpointStep, int diffsApplied) { CheckpointStep = checkpointStep; DiffsApplied = diffsApplied; }
     }
 
-    /// <summary>Compresses checkpoints. The engine has the codecs (native/src/codec.rs) but the C ABI doesn't expose
-    /// them yet (#203), so <see cref="ZlibCheckpointCodec"/> writes the engine's codec 1 blob in C# meanwhile.</summary>
+    /// <summary>Compresses checkpoints: <see cref="EngineCheckpointCodec"/> (the engine's zstd) by default; the .hindsight
+    /// file and old journals use <see cref="ZlibCheckpointCodec"/>, the engine's codec 1 blob written in C#.</summary>
     public interface ICheckpointCodec
     {
         byte[] Compress(byte[] raw);
@@ -567,12 +571,36 @@ namespace Hindsight.Editor
         }
     }
 
+    /// <summary>Checkpoints through the engine's own codecs (#199, U030), zstd by default. It reads every engine blob,
+    /// so the codec 1 (zlib) checkpoints written before stay readable.</summary>
+    public sealed class EngineCheckpointCodec : ICheckpointCodec
+    {
+        private readonly string name;
+
+        public EngineCheckpointCodec(string name = "zstd") => this.name = name;
+
+        public byte[] Compress(byte[] raw) => HindsightEngine.Compress(raw, name);
+
+        public byte[] Decompress(byte[] blob, int rawLength)
+        {
+            if (rawLength < 0 || rawLength > ZlibCheckpointCodec.MostRaw)
+                throw new InvalidDataException("the blob claims an impossible size (" + rawLength + " bytes)");
+            try { return HindsightEngine.Decompress(blob, rawLength); }
+            catch (ArgumentException e) { throw new InvalidDataException("the checkpoint blob is empty", e); }
+        }
+    }
+
     /// <summary>A step writer that also keeps checkpoints: told the whole scene when capture adopts it, and when it is saved.</summary>
     public interface ISceneCheckpointWriter
     {
         void Baseline(string sceneId, SceneState state);
         /// <summary>The scene was saved, or (<paramref name="opened"/>) opened as its file holds it: only the position is noted then.</summary>
-        void Saved(string sceneId, bool opened = false);
+        /// <paramref name="file"/> is the scene file's fingerprint (#199, U032), kept with the saved step for <see cref="Reopened"/>.
+        void Saved(string sceneId, bool opened = false, string file = null);
+        /// <summary>The scene opened as its file was when last saved or opened (#199, U032): true when <paramref name="file"/>, its
+        /// fingerprint, is the one kept with the saved step, and the scene is then the state there (the position moves to it), so
+        /// capture adopts it without reading the whole scene. False when the file changed, none was kept or the state can't be built.</summary>
+        bool Reopened(string sceneId, string file);
     }
 
     /// <summary>Full checkpoints every <see cref="CheckpointEvery"/> steps and on save, kept in the engine journal as
@@ -583,7 +611,7 @@ namespace Hindsight.Editor
         /// <summary>Tuned by CheckpointTests.BudgetsOnFiveThousandObjects (unity/README.md, "Checkpoints").</summary>
         public const int DefaultCheckpointEvery = 100;
         public static int CheckpointEvery = DefaultCheckpointEvery;
-        public static ICheckpointCodec Codec = new ZlibCheckpointCodec();
+        public static ICheckpointCodec Codec = new EngineCheckpointCodec();
         private const byte MetaRecord = 6;
         private const string CheckpointKind = "checkpoint";
         private const string BranchKind = "branch";
@@ -634,6 +662,7 @@ namespace Hindsight.Editor
             public SceneState Decoded;
             public string SavedBranch;           // where the scene's file is: the step it was last saved or opened at
             public int SavedStep = -1;
+            public string SavedFile;             // the fingerprint of the scene file that holds the state at the saved step
         }
 
         [Serializable]
@@ -647,6 +676,7 @@ namespace Hindsight.Editor
             public int step;
             public long crc;
             public int raw;
+            public string file;
         }
 
         /// <summary>The state the scene is at now: at the branch's last step the recorder's own (no decode), else a jump's.</summary>
@@ -730,6 +760,7 @@ namespace Hindsight.Editor
             SceneHistory h = History(sceneId);
             if (h.Cursor >= 0 && h.Cursor < h.Steps.Count)
             {
+                Settle(); // the fork copies the checkpoints made so far
                 int at = h.Cursor;
                 SceneState state = h.Checkpoints.Count > 0 ? StateAt(sceneId, at, out _).Clone() : null;
                 var b = new Branch { Id = Guid.NewGuid().ToString("N").Substring(0, 12) };
@@ -783,7 +814,11 @@ namespace Hindsight.Editor
 
         public int StepCount(string sceneId) => History(sceneId).Steps.Count;
 
-        public int[] CheckpointSteps(string sceneId) => History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
+        public int[] CheckpointSteps(string sceneId)
+        {
+            Settle();
+            return History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
+        }
 
         public void Baseline(string sceneId, SceneState state)
         {
@@ -804,8 +839,9 @@ namespace Hindsight.Editor
         /// the one at its position.</summary>
         private bool IsSavedState(string sceneId, SceneHistory h, SceneState state)
         {
-            if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || h.Checkpoints.Count == 0
-                || !h.Branches.ContainsKey(h.SavedBranch)) return false;
+            if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || !h.Branches.ContainsKey(h.SavedBranch)) return false;
+            Settle();
+            if (h.Checkpoints.Count == 0) return false;
             try
             {
                 return StateAt(sceneId, h.Position, out _).Differences(state, 1).Count > 0
@@ -814,10 +850,12 @@ namespace Hindsight.Editor
             catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; } // adopted at the position, as before
         }
 
-        public void Saved(string sceneId, bool opened = false)
+        public void Saved(string sceneId, bool opened = false, string file = null)
         {
+            Settle();
             SceneHistory h = History(sceneId);
-            bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position;
+            bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position || h.SavedFile != file;
+            h.SavedFile = file;
             h.SavedBranch = h.Active.Id;
             h.SavedStep = h.Position;
             if (opened) // the file already holds what was saved: opening writes nothing to it
@@ -833,12 +871,29 @@ namespace Hindsight.Editor
             if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
         }
 
+        public bool Reopened(string sceneId, string file)
+        {
+            SceneHistory h = History(sceneId);
+            if (file == null || h.SavedFile != file || h.SavedStep < 0 || h.SavedBranch == null || !h.Branches.TryGetValue(h.SavedBranch, out Branch b)
+                || h.SavedStep > b.Steps.Count) return false;
+            try
+            {
+                SceneState saved = StateAt(sceneId, h.SavedBranch, h.SavedStep, out _);
+                // Steps since that change nothing in it (scene events) leave the scene at the position, as Baseline does.
+                if ((h.SavedBranch != h.Active.Id || h.SavedStep != h.Position) && StateAt(sceneId, h.Position, out _).Differences(saved, 1).Count > 0)
+                    MoveCursor(sceneId, h.SavedBranch, h.SavedStep);
+            }
+            catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; }
+            return true;
+        }
+
         private void WriteSaved(string sceneId, SceneHistory h)
-            => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep }, new byte[0]);
+            => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep, file = h.SavedFile }, new byte[0]);
 
         /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
         public void DamageCheckpoint(string sceneId, int step)
         {
+            Settle();
             Checkpoint checkpoint = History(sceneId).Checkpoints.FindLast(c => c.Step == step);
             checkpoint.Blob[checkpoint.Blob.Length / 2] ^= 0x5A;
         }
@@ -848,14 +903,25 @@ namespace Hindsight.Editor
         /// checkpoint is reported once and the one before it used. The state is shared: don't change it.</summary>
         public SceneState StateAt(string sceneId, int step, out JumpInfo info)
         {
+            Settle(false); // a jump never waits for a checkpoint still packing: it starts from that one's snapshot (U031)
             SceneHistory h = History(sceneId);
-            if (h.Checkpoints.Count == 0)
-                throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             step = Math.Max(0, Math.Min(step, h.Steps.Count));
+            PendingCheckpoint packing = null;
+            foreach (PendingCheckpoint p in pending)
+                if (p.Branch == h.Active && p.Checkpoint.Step <= step && (packing == null || p.Checkpoint.Step >= packing.Checkpoint.Step)) packing = p;
+            if (h.Checkpoints.Count == 0 && packing == null)
+                throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             SceneState state = null;
             int from = 0;
             // A short step forward from the last jump beats decoding the checkpoint between (#179).
             if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)) { state = h.Cached.Clone(); from = h.CachedAt; }
+            // A checkpoint still packing is the state at its step (a baseline's can differ from the steps before it), newer
+            // than a settled one at the same step.
+            if (state == null && packing != null && !h.Checkpoints.Exists(c => c.Step > packing.Checkpoint.Step && c.Step <= step && !c.Damaged))
+            {
+                if (h.Cached != null && h.CachedAt <= step && h.CachedAt >= packing.Checkpoint.Step) { state = h.Cached.Clone(); from = h.CachedAt; }
+                else { state = packing.State.Clone(); from = packing.Checkpoint.Step; }
+            }
             for (int i = h.Checkpoints.Count - 1; i >= 0 && state == null; i--)
             {
                 Checkpoint checkpoint = h.Checkpoints[i];
@@ -898,7 +964,10 @@ namespace Hindsight.Editor
         }
 
         private SceneState CurrentOf(string sceneId, SceneHistory h)
-            => h.Current ?? (h.Checkpoints.Count > 0 ? h.Current = StateAt(sceneId, h.Steps.Count, out _).Clone() : null);
+        {
+            if (h.Current == null && h.Checkpoints.Count == 0) Settle(); // the only checkpoint may still be packing
+            return h.Current ?? (h.Checkpoints.Count > 0 ? h.Current = StateAt(sceneId, h.Steps.Count, out _).Clone() : null);
+        }
 
         /// <summary>A step written: kept for jumps, applied to the current state, and every N steps a checkpoint.</summary>
         private void Track(string sceneId, byte[] payload)
@@ -911,13 +980,56 @@ namespace Hindsight.Editor
             if (h.Steps.Count % Math.Max(1, CheckpointEvery) == 0) WriteCheckpoint(sceneId, h, current, h.Steps.Count);
         }
 
+        /// <summary>A checkpoint of <paramref name="state"/>, packed and compressed on a worker (#199, U020): the main
+        /// thread only takes a snapshot (states are copy-on-write). <see cref="Settle"/> puts it into the journal.</summary>
         private void WriteCheckpoint(string sceneId, SceneHistory h, SceneState state, int step)
         {
-            byte[] raw = state.ToBytes();
-            byte[] blob = Codec.Compress(raw);
-            var checkpoint = new Checkpoint { Step = step, Blob = blob, Crc = HindsightEngine.Crc32(blob), Raw = raw.Length };
-            WriteMeta(new CheckpointHeader { kind = CheckpointKind, scene = sceneId, branch = h.Active.Id, step = step, crc = checkpoint.Crc, raw = checkpoint.Raw }, blob);
-            AddCheckpoint(h.Checkpoints, checkpoint);
+            SceneState snapshot = state.Clone();
+            ICheckpointCodec codec = Codec;
+            var checkpoint = new Checkpoint { Step = step };
+            pending.Add(new PendingCheckpoint
+            {
+                Scene = sceneId, Branch = h.Active, Checkpoint = checkpoint, State = snapshot,
+                Work = System.Threading.Tasks.Task.Run(() =>
+                {
+                    byte[] raw = snapshot.ToBytes();
+                    checkpoint.Blob = codec.Compress(raw);
+                    checkpoint.Raw = raw.Length;
+                    checkpoint.Crc = HindsightEngine.Crc32(checkpoint.Blob);
+                })
+            });
+        }
+
+        private sealed class PendingCheckpoint
+        {
+            public string Scene;
+            public Branch Branch;
+            public Checkpoint Checkpoint;
+            public SceneState State;             // the snapshot being packed: jumps start from it meanwhile
+            public System.Threading.Tasks.Task Work;
+        }
+
+        private readonly List<PendingCheckpoint> pending = new List<PendingCheckpoint>();
+
+        /// <summary>Writes the checkpoints packed so far to the journal and their branches, in the order they were made;
+        /// waits for the rest unless <paramref name="wait"/> is false. Everything that reads checkpoints settles first.</summary>
+        private void Settle(bool wait = true)
+        {
+            while (pending.Count > 0)
+            {
+                PendingCheckpoint p = pending[0];
+                if (!wait && !p.Work.IsCompleted) return;
+                pending.RemoveAt(0);
+                try { p.Work.Wait(); }
+                catch (AggregateException e)
+                {
+                    Debug.LogWarning("Hindsight could not write the checkpoint at step " + p.Checkpoint.Step + " of " + p.Scene + " (" + e.InnerException?.Message + "); jumps there start from the one before it.");
+                    continue;
+                }
+                Checkpoint c = p.Checkpoint;
+                WriteMeta(new CheckpointHeader { kind = CheckpointKind, scene = p.Scene, branch = p.Branch.Id, step = c.Step, crc = c.Crc, raw = c.Raw }, c.Blob);
+                AddCheckpoint(p.Branch.Checkpoints, c);
+            }
         }
 
         /// <summary>Rebuilds the step and checkpoint index from the journal's records (opening a journal written before).</summary>
@@ -960,7 +1072,7 @@ namespace Hindsight.Editor
                         Switch(h, b);
                         h.Cursor = -1;
                     }
-                    else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; }
+                    else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; h.SavedFile = header.file; }
                     else if (header.kind == CursorKind && h.Branches.TryGetValue(header.branch ?? MainBranch, out Branch at))
                     {
                         Switch(h, at);

@@ -348,8 +348,9 @@ namespace Hindsight.Editor.Tests
                 List<FileBlob> blobs = d.parts.Concat(d.checkpoints).ToList();
                 int pick = r.Next(blobs.Count), offset = blobs.Take(pick).Sum(b => b.len);
                 FileBlob blob = blobs[pick];
-                byte[] raw = Mutate(Zlib.Decompress(body.Skip(offset).Take(blob.len).ToArray(), blob.raw), r);
-                byte[] packed = Zlib.Compress(raw);
+                // Parts are zlib; checkpoints are the journal's, zstd since #199 (the engine's codec reads both).
+                byte[] raw = Mutate(new EngineCheckpointCodec().Decompress(body.Skip(offset).Take(blob.len).ToArray(), blob.raw), r);
+                byte[] packed = pick < d.parts.Length ? Zlib.Compress(raw) : EngineStepWriter.Codec.Compress(raw);
                 body = body.Take(offset).Concat(packed).Concat(body.Skip(offset + blob.len)).ToArray();
                 blob.len = packed.Length;
                 blob.raw = raw.Length;

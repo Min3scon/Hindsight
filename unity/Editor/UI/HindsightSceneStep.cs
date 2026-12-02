@@ -229,6 +229,7 @@ namespace Hindsight.Editor
 
         public void Write(SceneStep step)
         {
+            Settle(false);
             HistoryRecord record = JournalStepWriter.ToRecord(step);
             byte[] payload = record.CopyPayload();
             Meta meta = Meta.Of(record);
@@ -282,7 +283,11 @@ namespace Hindsight.Editor
             return records;
         }
 
-        public void Dispose() => journal.Dispose();
+        public void Dispose()
+        {
+            try { Settle(); }
+            finally { journal.Dispose(); }
+        }
 
         internal static HistoryRecord RecordOf(string meta, byte[] payload) => Meta.ToRecord(meta, payload);
 
