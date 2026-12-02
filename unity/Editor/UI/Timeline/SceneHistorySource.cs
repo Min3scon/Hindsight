@@ -27,9 +27,14 @@ namespace Hindsight.Editor.Timeline
 
         public event Action Changed;
 
-        public SceneHistorySource(Func<Scene> scene = null)
+        private readonly IHistoryJumps jumps;
+
+        /// <summary><paramref name="jumps"/> restores the scene on a final jump (#179, #197): HindsightRestore by default.</summary>
+        public SceneHistorySource(Func<Scene> scene = null, IHistoryJumps jumps = null)
         {
             this.scene = scene ?? SceneManager.GetActiveScene;
+            this.jumps = jumps ?? HindsightRestore.Instance;
+            this.jumps.Changed += RaiseChanged;
 #if !HINDSIGHT_BASELINE_WRITER
             try { HindsightEngine.EnsureLoaded(); }
             catch (DllNotFoundException e) { engineProblem = e.Message; }
@@ -89,23 +94,48 @@ namespace Hindsight.Editor.Timeline
                 step = position == 0 ? steps[0] - 1 : steps[position - 1];
             }
             step = Math.Max(0, Math.Min(length, step));
-            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.SetSelectedStep(step);
-            else if (step != length) HindsightTimelineReplay.BeginPreview(scene(), step);
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene());
+            if (!final)
+            {
+                // A drag's live updates move the cheap preview; the release restores the scene.
+                if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.SetSelectedStep(step);
+                else if (step != jumps.Position(sceneId)) HindsightTimelineReplay.BeginPreview(scene(), step);
+            }
+            else
+            {
+                if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+                Restore(() => jumps.JumpTo(sceneId, step));
+            }
             RaiseChanged();
         }
 
         public IReadOnlyList<string> Branches(out string current)
         {
-            current = JournalStepWriter.BranchId;
-            return new[] { current };
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene());
+            current = jumps.Branch(sceneId);
+            return jumps.Branches(sceneId);
         }
 
-        public void JumpToBranch(string branch) { }
+        public void JumpToBranch(string branch)
+        {
+            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene());
+            Restore(() => jumps.JumpTo(sceneId, int.MaxValue, branch));
+            RaiseChanged();
+        }
+
+        /// <summary>A jump that can't be made (no recording, Play Mode, a scene not loaded) leaves the scene as it was.</summary>
+        private static void Restore(Action jump)
+        {
+            try { jump(); }
+            catch (InvalidOperationException e) { Debug.LogWarning(e.Message); }
+        }
 
         public void Dispose()
         {
             HindsightSceneCapture.HistoryChanged -= RaiseChanged;
             HindsightTimelapseExport.StatusChanged -= RaiseChanged;
+            jumps.Changed -= RaiseChanged;
             EditorApplication.update -= Poll;
             Changed = null;
         }
@@ -136,7 +166,8 @@ namespace Hindsight.Editor.Timeline
             {
                 HindsightSceneHistory history = HindsightTimelineReplay.GetHistory(scene(), out string sceneId);
                 length = history.Count;
-                position = HindsightTimelineReplay.IsPreviewing ? Math.Min(length, HindsightTimelineReplay.SelectedStep) : length;
+                position = HindsightTimelineReplay.IsPreviewing ? Math.Min(length, HindsightTimelineReplay.SelectedStep)
+                    : HindsightTimelineReplay.Position(sceneId, length);
                 if (indexedScene != sceneId || indexed > length)
                 {
                     indexedScene = sceneId;

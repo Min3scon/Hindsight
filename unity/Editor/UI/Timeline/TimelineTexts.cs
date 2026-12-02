@@ -61,6 +61,9 @@ namespace Hindsight.Editor.Timeline
     /// <summary>Every text the timeline shows, in the Blender add-on's wording where it has one.</summary>
     public static class TimelineTexts
     {
+        /// <summary>A branch in the timeline window's menu: "Branches/1 main", "Branches/2 0123456789ab".</summary>
+        public static string BranchItem(int index, string branch) => "Branches/" + (index + 1) + " " + branch;
+
         public const string WindowTitle = "Hindsight";
         public const string EngineMissing = "Hindsight can't record: its engine didn't load. Nothing is recorded until it does.";
         public const string Unavailable = "History unavailable.";

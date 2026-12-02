@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -61,6 +62,14 @@ namespace Hindsight.Editor.Timeline
         {
             menu.AddItem(new GUIContent("Hindsight preferences"), false,
                 () => SettingsService.OpenUserPreferences("Preferences/Hindsight"));
+            // Editing after a jump back starts a branch (#197): each one can be restored from here.
+            ITimelineSource source = TimelineSources.Current;
+            IReadOnlyList<string> branches = source.Branches(out string current);
+            for (int i = 0; i < branches.Count; i++)
+            {
+                string branch = branches[i];
+                menu.AddItem(new GUIContent(TimelineTexts.BranchItem(i, branch)), branch == current, () => source.JumpToBranch(branch));
+            }
         }
 
         private void Bind()
