@@ -503,23 +503,23 @@ namespace Hindsight.Editor
 
         private static void OnSceneSaved(Scene scene)
         {
+            Rebaseline(scene, true);
             if (savingScenes.TryGetValue(scene.handle, out SceneEvent before))
             {
                 savingScenes.Remove(scene.handle);
-                // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here,
-                // before the new ID's baseline, so the saved position (#229) is after it.
+                // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here.
                 string sceneId = GetSceneId(scene);
                 if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
                 {
-                    CommitNow();
                     SceneStep step = HindsightSceneEvents.Step(HindsightSceneEvents.Saved, sceneId, scene);
                     step.Scene.previousSceneId = before.sceneId;
                     step.Scene.previousName = before.name;
                     step.Scene.previousPath = before.path;
                     WriteSceneStep(step);
+                    // The file holds the scene as at this step: reopened after closing without saving, it is here (#229).
+                    if (Active && !scene.isDirty) ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, opened: true);
                 }
             }
-            Rebaseline(scene, true);
             if (Active) CompactNow();
         }
 

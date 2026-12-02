@@ -373,7 +373,7 @@ namespace Hindsight.Editor.Tests
             Assert.Less(Median(new List<double>(one)), OneStepMs, report);
             Assert.Less(Max(far), AnyJumpMs, report);
             Assert.Less(recorder, RecorderAfterJumpMs, report);
-            Assert.AreEqual(1000, writer.StepCount(sceneId), "jumps are not steps");
+            Assert.AreEqual(1001, writer.StepCount(sceneId), "jumps are not steps: the save step (#183) and the 1,000 moves");
         }
 
         // ---- Helpers
