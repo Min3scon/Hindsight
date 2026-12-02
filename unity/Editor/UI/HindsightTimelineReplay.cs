@@ -120,8 +120,9 @@ namespace Hindsight.Editor
             preview.sourceScene = scene;
             preview.sourceSceneId = sceneId;
             preview.records = history;
-            preview.currentStep = history.Count;
-            preview.targetStep = history.Count;
+            // The clone is the live scene, which is at its position (behind the last step after a jump or Unity's undo).
+            preview.currentStep = Position(sceneId, history.Count);
+            preview.targetStep = preview.currentStep;
             preview.sceneViewCameraStates = CaptureSceneViewCameraStates();
             activePreview = preview;
             StageUtility.GoToStage(preview, true);
@@ -130,6 +131,12 @@ namespace Hindsight.Editor
             preview.SetStep(step);
             return true;
         }
+
+        /// <summary>The step the live scene is at (#178, #179): the recorder's position, or the last of <paramref name="count"/>
+        /// steps while nothing records.</summary>
+        internal static int Position(string sceneId, int count)
+            => (HindsightSceneCapture.StepWriter ?? HindsightSceneCapture.DefaultWriter) is EngineStepWriter writer
+                ? Math.Min(count, writer.Position(sceneId)) : count;
 
         public static void SetSelectedStep(int step)
         {
@@ -361,6 +368,7 @@ namespace Hindsight.Editor
 
         private void ApplyReverse(HistoryRecord record)
         {
+            if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;   // a scene step changes no object
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
             HindsightAssetHistory.Walk(payload.assets, false, currentStep - 1);
@@ -391,6 +399,7 @@ namespace Hindsight.Editor
 
         private void ApplyForward(HistoryRecord record)
         {
+            if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
             HindsightAssetHistory.Walk(payload.assets, true, currentStep);

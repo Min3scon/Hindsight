@@ -56,20 +56,22 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator CreateIsRecordedAndUndoingItRecordsADelete()
+        public IEnumerator CreateIsRecordedAndUndoingItMovesThePositionBack()
         {
             Undo.IncrementCurrentGroup();
             var go = new GameObject("HS_Create");
             Undo.RegisterCreatedObjectUndo(go, "Create HS_Create");
             yield return WaitForRecords("object-created", "HS_Create", 1);
 
+            int at = Position();
             Undo.PerformUndo();
             Assert.IsTrue(go == null, "Undo should remove the created object");
-            yield return WaitForRecords("object-deleted", "HS_Create", 1);
+            yield return WaitForUndo(at);
+            Assert.AreEqual(0, Count("object-deleted", "HS_Create"), "#178: undo moves the position, it is no step");
         }
 
         [UnityTest]
-        public IEnumerator DeleteIsRecordedAndUndoingItRecordsACreate()
+        public IEnumerator DeleteIsRecordedAndUndoingItMovesThePositionBack()
         {
             var go = new GameObject("HS_Delete");
             yield return WaitForRecords("object-created", "HS_Delete", 1);
@@ -78,12 +80,15 @@ namespace Hindsight.Editor.Tests
             Undo.DestroyObjectImmediate(go);
             yield return WaitForRecords("object-deleted", "HS_Delete", 1);
 
+            int at = Position();
             Undo.PerformUndo();
-            yield return WaitForRecords("object-created", "HS_Delete", 2);
+            Assert.IsNotNull(GameObject.Find("HS_Delete"), "Undo should bring the object back");
+            yield return WaitForUndo(at);
+            Assert.AreEqual(1, Count("object-created", "HS_Delete"), "#178: undo moves the position, it is no step");
         }
 
         [UnityTest]
-        public IEnumerator MoveIsRecordedAndUndoingItRecordsTheMoveBack()
+        public IEnumerator MoveIsRecordedAndUndoingItMovesThePositionBack()
         {
             var go = new GameObject("HS_Move");
             yield return WaitForRecords("object-created", "HS_Move", 1);
@@ -93,12 +98,11 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(Vector3.zero, moved.before.localPosition);
             Assert.AreEqual(new Vector3(1, 2, 3), moved.after.localPosition);
 
+            int at = Position();
             Undo.PerformUndo();
             Assert.AreEqual(Vector3.zero, go.transform.localPosition, "Undo should move the object back");
-            yield return WaitForRecords("transform-changed", "HS_Move", 2);
-            Payload undone = Last("transform-changed", "HS_Move");
-            Assert.AreEqual(new Vector3(1, 2, 3), undone.before.localPosition);
-            Assert.AreEqual(Vector3.zero, undone.after.localPosition);
+            yield return WaitForUndo(at);
+            Assert.AreEqual(1, Count("transform-changed", "HS_Move"), "#178: undo moves the position, it is no step");
         }
 
         [UnityTest]
@@ -186,6 +190,16 @@ namespace Hindsight.Editor.Tests
             => captured.FindLast(r => r.Kind == kind && Names(Read(r), name));
 
         private Payload Last(string kind, string name) => Read(LastRecord(kind, name));
+
+        private int Position() => HindsightRestore.Instance.Position(HindsightSceneCapture.GetSceneIdForHistory(scene));
+
+        private IEnumerator WaitForUndo(int at)
+        {
+            yield return WaitUntil(() => Position() == at - 1, "the position one step back (Unity's undo moves it)");
+            // Longer than the settle time, so a step recorded for the undo would have come by then.
+            double end = EditorApplication.timeSinceStartup + 1.0;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+        }
 
         private IEnumerator WaitForRecords(string kind, string name, int count)
             => WaitUntil(() => Count(kind, name) >= count, count + " " + kind + " record(s) for " + name);

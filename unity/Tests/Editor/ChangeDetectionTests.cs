@@ -233,20 +233,28 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator UndoOfAFieldEditRecordsTheReverse()
+        public IEnumerator UndoOfAFieldEditIsNoStepAndTheNextEditStartsFromIt()
         {
+            // #178: Unity's undo moves the scene's position back instead of recording the reverse as a step, and the
+            // recorded values follow it, so the next edit's 'before' is the undone value.
             GameObject go = null;
             yield return Existing("HS_Undo", g => go = g, typeof(BoxCollider));
             var box = go.GetComponent<BoxCollider>();
             Edit(box, () => box.isTrigger = true);
             yield return OneStep();
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(go.scene);
+            int at = HindsightRestore.Instance.Position(sceneId);
             captured.Clear();
             Undo.PerformUndo();
             Assert.IsFalse(box.isTrigger);
+            yield return Quiet();
+            Assert.AreEqual(0, captured.Count, "no step for the undo: " + string.Join(", ", captured.ConvertAll(r => r.Kind)));
+            Assert.AreEqual(at - 1, HindsightRestore.Instance.Position(sceneId), "the undo moved the position back");
+            Edit(box, () => box.isTrigger = true);
             yield return OneStep();
             Property trigger = Find(OnlyObject(captured[0], go), "UnityEngine.BoxCollider#0", "m_IsTrigger");
-            Assert.AreEqual("1", trigger.before);
-            Assert.AreEqual("0", trigger.after);
+            Assert.AreEqual("0", trigger.before);
+            Assert.AreEqual("1", trigger.after);
         }
 
         [UnityTest]

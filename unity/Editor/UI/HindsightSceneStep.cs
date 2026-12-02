@@ -12,7 +12,11 @@ namespace Hindsight.Editor
     public sealed class SceneStep
     {
         public string SceneId;
+        /// <summary>The Unity Undo group's name ("Move", "Add Component"), the step's name on the timeline (#178).</summary>
+        public string Name;
         public long UtcTicks;
+        /// <summary>What happened to the whole scene (#183): a step of its own with no objects or assets.</summary>
+        public SceneEvent Scene;
         public readonly List<ObjectChange> Objects = new List<ObjectChange>();
         /// <summary>The project assets the operation changed (#195).</summary>
         public readonly List<AssetChange> Assets = new List<AssetChange>();
@@ -24,6 +28,7 @@ namespace Hindsight.Editor
         {
             get
             {
+                if (Scene != null) return Scene.kind;
                 if (Objects.Count == 0) return "asset-changed";
                 bool created = false, deleted = false, transformOnly = Assets.Count == 0;
                 foreach (ObjectChange change in Objects)
@@ -115,8 +120,13 @@ namespace Hindsight.Editor
 
         public static HistoryRecord ToRecord(SceneStep step)
         {
-            if (step == null || step.Objects.Count + step.Assets.Count == 0) throw new ArgumentException("A step needs at least one object or asset.", nameof(step));
-            var payload = new StepPayload { schemaVersion = SchemaVersion, objects = new ObjectEntry[step.Objects.Count], assets = step.Assets.ToArray() };
+            if (step == null || (step.Objects.Count + step.Assets.Count == 0) == (step.Scene == null))
+                throw new ArgumentException("A step needs at least one object or asset, or else a scene event.", nameof(step));
+            var payload = new StepPayload
+            {
+                schemaVersion = SchemaVersion, name = step.Name ?? string.Empty, objects = new ObjectEntry[step.Objects.Count],
+                assets = step.Assets.ToArray()
+            };
             var guids = new SortedSet<string>(StringComparer.Ordinal);
             foreach (AssetChange asset in step.Assets) guids.Add(asset.guid);
             bool manifestKnown = true;
@@ -149,7 +159,9 @@ namespace Hindsight.Editor
                 payload.after = payload.objects[0].after;
             }
             string[] manifest = manifestKnown && guids.Count <= 1024 ? new List<string>(guids).ToArray() : null;
-            byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(payload));
+            byte[] bytes = Encoding.UTF8.GetBytes(step.Scene != null
+                ? JsonUtility.ToJson(new SceneStepPayload { schemaVersion = SchemaVersion, scene = step.Scene })
+                : JsonUtility.ToJson(payload));
             return new HistoryRecord(Guid.NewGuid(), step.UtcTicks != 0 ? step.UtcTicks : DateTime.UtcNow.Ticks,
                 step.SceneId, BranchId, step.Kind, SchemaVersion, bytes, manifest);
         }
@@ -158,11 +170,20 @@ namespace Hindsight.Editor
         private sealed class StepPayload
         {
             public int schemaVersion;
+            public string name;
             public string objectId;
             public SceneObjectState before;
             public SceneObjectState after;
             public ObjectEntry[] objects;
             public AssetChange[] assets;
+        }
+
+        // Its own payload: JsonUtility writes a null field of a serializable class out in full, on every step.
+        [Serializable]
+        private sealed class SceneStepPayload
+        {
+            public int schemaVersion;
+            public SceneEvent scene;
         }
 
         [Serializable]

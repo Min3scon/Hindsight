@@ -101,16 +101,17 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Undo of a jump puts the scene back where it was, Redo where it went: the position follows, and the
-        /// recorder takes the objects in without a step. Called by the recorder's own Undo handler, before it commits.</summary>
-        internal static void OnUndoRedo(in UndoRedoInfo info)
+        /// recorder takes the objects in without a step. Called by the recorder's own Undo handler, before it commits.
+        /// False when the group is not a jump's.</summary>
+        internal static bool OnUndoRedo(in UndoRedoInfo info)
         {
             int group = info.undoGroup;
             Jump jump = Load().items.Find(j => j.group == group);
             EngineStepWriter writer = Writer;
-            if (jump == null || writer == null) return;
+            if (jump == null || writer == null) return false;
             Scene scene;
             try { scene = LoadedScene(jump.scene); }
-            catch (InvalidOperationException) { return; }
+            catch (InvalidOperationException) { return false; }
             string branch = info.isRedo ? jump.toBranch : jump.fromBranch;
             int step = info.isRedo ? jump.to : jump.from;
             HashSet<string> touched = writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step);
@@ -124,6 +125,7 @@ namespace Hindsight.Editor
             });
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
+            return true;
         }
 
         private static Scene LoadedScene(string sceneId)

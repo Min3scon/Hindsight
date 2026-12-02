@@ -79,6 +79,12 @@ namespace Hindsight.Editor
         private static bool pending;
         private static int pendingGroup;
         private static int pendingSerial;
+        private static string pendingName;
+        // The operation that is Unity's last undo or redo, its name, and whether it moved the position (#178).
+        private static int undoSerial = -1;
+        private static bool undoOpen;
+        private static string undoName;
+        private static bool undoMatched;
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -170,6 +176,7 @@ namespace Hindsight.Editor
             return WhileStopped(() =>
             {
                 snapshot = null;
+                HindsightUndoSteps.instance.Forget(sceneId);
                 if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)) return 0;
                 using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
                     return writer.ClearScene(sceneId, keepLastSteps);
@@ -231,6 +238,7 @@ namespace Hindsight.Editor
                 EditorSceneManager.sceneOpened += OnSceneOpened;
                 EditorSceneManager.sceneClosing += OnSceneClosing;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
+                EditorSceneManager.sceneSaving += OnSceneSaving;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
                 EditorApplication.update += CompactWhenIdle;
                 EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
@@ -471,12 +479,58 @@ namespace Hindsight.Editor
             foreach (int instanceId in gone) restoredObjects.Remove(instanceId);
         }
 
-        private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode) => Rebaseline(scene, false);
-        private static void OnSceneOpened(Scene scene, OpenSceneMode mode) => Rebaseline(scene, false);
+        private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode)
+        {
+            Rebaseline(scene, false);
+            WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Created, GetSceneId(scene), scene, mode == NewSceneMode.Single ? "single" : "additive"));
+        }
+
+        private static void OnSceneOpened(Scene scene, OpenSceneMode mode)
+        {
+            Rebaseline(scene, false);
+            WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Opened, GetSceneId(scene), scene, HindsightSceneEvents.ModeName(mode)));
+        }
+
+        // A scene's ID, name and path before a save, so a save under a new path (a new ID) names where it came from.
+        private static readonly Dictionary<int, SceneEvent> savingScenes = new Dictionary<int, SceneEvent>();
+        private static void OnSceneSaving(Scene scene, string path)
+        {
+            if (Active && scene.IsValid()) savingScenes[scene.handle] = new SceneEvent { sceneId = GetSceneId(scene), name = scene.name, path = scene.path };
+        }
+
         private static void OnSceneSaved(Scene scene)
         {
             Rebaseline(scene, true);
+            if (savingScenes.TryGetValue(scene.handle, out SceneEvent before))
+            {
+                savingScenes.Remove(scene.handle);
+                // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here.
+                string sceneId = GetSceneId(scene);
+                if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
+                {
+                    SceneStep step = HindsightSceneEvents.Step(HindsightSceneEvents.Saved, sceneId, scene);
+                    step.Scene.previousSceneId = before.sceneId;
+                    step.Scene.previousName = before.name;
+                    step.Scene.previousPath = before.path;
+                    WriteSceneStep(step);
+                }
+            }
             if (Active) CompactNow();
+        }
+
+        /// <summary>Writes a scene step (#183) in order with the object steps. Not while the scene is behind its newest step
+        /// (after a jump or Unity's undo): it changes nothing, so it must not start a branch.</summary>
+        internal static void WriteSceneStep(SceneStep step)
+        {
+            if (!Active) return;
+            Timed(() =>
+            {
+                ISceneStepWriter writer = StepWriter ?? defaultWriter;
+                if (writer is EngineStepWriter engine && engine.Position(step.SceneId) < engine.StepCount(step.SceneId, engine.BranchOf(step.SceneId))) return;
+                step.UtcTicks = DateTime.UtcNow.Ticks;
+                try { writer?.Write(step); }
+                catch (Exception exception) { ReportCaptureError(exception); }
+            });
         }
 
         private static void CompactWhenIdle()
@@ -494,7 +548,12 @@ namespace Hindsight.Editor
         }
         // The closing scene's objects still exist: a step still pending is recorded with their values now, not after
         // Unity destroyed them, which recorded nothing or deletes of them (found in #179).
-        private static void OnSceneClosing(Scene scene, bool removingScene) => CommitNow();
+        private static void OnSceneClosing(Scene scene, bool removingScene)
+        {
+            CommitNow();
+            if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene))
+                WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Closed, GetSceneId(scene), scene, null, removingScene, scene.isDirty));
+        }
         // Play Mode is about to start (with the domain reload off no Shutdown runs): a step still pending is committed with
         // the edit-mode values now, not with Play Mode's once it settles (#225).
         private static void OnPlayModeStateChanged(PlayModeStateChange change)
@@ -559,6 +618,7 @@ namespace Hindsight.Editor
                 if (!touched) return;
                 Touch();
                 for (int i = 0; i < stream.length; i++) Mark(ref stream, i);
+                if (undoOpen) CloseUndo();
             }
             catch (Exception exception) { ReportCaptureError(exception); }
             finally { recorderClock.Stop(); adoptedCounts.Clear(); }
@@ -640,13 +700,52 @@ namespace Hindsight.Editor
             }
         }
 
+        /// <summary>The one Undo handler (#219): Undo or Redo of a jump first, then of a recorded Undo group (#178), which
+        /// moves the position of each scene it changed; what Unity then reports only brings the known values up to date.
+        /// Undo of a group Hindsight has no step for (made before recording started) is recorded as a step of its own.</summary>
         private static void OnUndoRedo(in UndoRedoInfo info)
         {
             // Undo or Redo of a jump: the restore takes the scene in first, or the commit below would log it as a step.
-            HindsightRestore.OnUndoRedo(info);
+            bool jump = HindsightRestore.OnUndoRedo(info);
+            if (!initialized || LastError != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            // Unity's undo changed the live scene the preview was cloned from: back to the scene, at its position.
+            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             if (!Active) return;
-            // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
-            Timed(() => { CommitPending(); operationSerial++; });
+            int group = info.undoGroup;
+            bool redo = info.isRedo;
+            string name = info.undoName;
+            Timed(() =>
+            {
+                // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
+                CommitPending();
+                operationSerial++;
+                undoSerial = operationSerial;
+                // Unity reports what its undo changed in the next frame, sometimes after starting another group.
+                undoOpen = true;
+                EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
+                undoName = (redo ? "Redo " : "Undo ") + name;
+                undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
+                {
+                    if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
+                    writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
+                    HistoryChanged?.Invoke();
+                }) > 0;
+            });
+        }
+
+        /// <summary>Everything reported up to the first change report after Unity's undo or redo (or two editor
+        /// updates, when it changed nothing) is that undo or redo; later reports are new operations.</summary>
+        private static void CloseUndo()
+        {
+            if (!undoOpen) return;
+            undoOpen = false;
+            if (!Active) { undoSerial = -1; return; }
+            Timed(() =>
+            {
+                if (pending && pendingSerial == undoSerial) CommitPending();
+                undoSerial = -1;
+                operationSerial++;
+            });
         }
 
         /// <summary>Objects added or removed without Undo report nothing but a hierarchy change. A root count
@@ -707,7 +806,7 @@ namespace Hindsight.Editor
         }
 
         private static bool StartsNewOperation()
-            => pending && (Undo.GetCurrentGroup() != pendingGroup || operationSerial != pendingSerial);
+            => pending && !undoOpen && (Undo.GetCurrentGroup() != pendingGroup || operationSerial != pendingSerial);
 
         private static void Touch()
         {
@@ -725,6 +824,8 @@ namespace Hindsight.Editor
                 double gap = now - lastEventAt;
                 if (gap > 0) eventGap = gap < ContinueSeconds ? gap : 0;
             }
+            // Unity names a group when its changes are flushed, so the latest name is the group's.
+            pendingName = Undo.GetCurrentGroupName();
             lastEventAt = now;
             if (!updateSubscribed)
             {
@@ -864,10 +965,20 @@ namespace Hindsight.Editor
 
             ISceneStepWriter writer = StepWriter ?? defaultWriter;
             long now = DateTime.UtcNow.Ticks;
+            bool replay = pendingSerial == undoSerial;
+            // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
+            // up to date, so it is no step.
+            if (replay && undoMatched) steps.Clear();
+            string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             foreach (SceneStep step in steps.Values)
             {
                 step.UtcTicks = now;
-                try { writer?.Write(step); }
+                step.Name = name;
+                try
+                {
+                    writer?.Write(step);
+                    if (!replay && writer is EngineStepWriter engine) HindsightUndoSteps.instance.Recorded(pendingGroup, step.SceneId, engine.Position(step.SceneId));
+                }
                 catch (Exception exception) { ReportCaptureError(exception); }
             }
             if (resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints)
@@ -1319,7 +1430,9 @@ namespace Hindsight.Editor
                     return parsed.ToString("N");
             }
 
-            string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : scene.name;
+            // Every untitled scene's name is empty, so an unsaved one is keyed by its handle, which Unity keeps for the
+            // session (domain reloads too) and through its first save, whose scene-saved step names this ID (#183, #178).
+            string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : "handle:" + scene.handle.ToString(CultureInfo.InvariantCulture);
             string key = "Hindsight.SceneSession." + sceneKey;
             string sessionId = SessionState.GetString(key, string.Empty);
             if (string.IsNullOrEmpty(sessionId))
@@ -1454,6 +1567,7 @@ namespace Hindsight.Editor
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneClosing -= OnSceneClosing;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.sceneSaving -= OnSceneSaving;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
             EditorApplication.update -= CompactWhenIdle;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
