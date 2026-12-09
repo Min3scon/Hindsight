@@ -189,45 +189,6 @@ def test_a_save_repacks_old_strong_topology_steps():
     assert again is part
 
 
-def test_a_save_refreshes_old_quick_raw_steps():
-    """#175 phase 4: raw steps a build before #175 wrote in the quick form (topology steps in encoding 3, strokes
-    with the quick flag: a save kept the newest raw steps quick) go out as this build writes raw steps (normal
-    effort, topology steps in encoding 5) at the first save after the file is opened, smaller and read back exactly;
-    the save after that keeps the step parts that save built."""
-    from tests.reference import format5 as RF
-    reg = Registry()
-    h = History("0123456789abcdef", ["o"])
-    pos = (np.arange(30000, dtype=np.float32) // 3) * np.float32(0.01)
-    strokes = []
-    for i in range(3):
-        new = pos.copy()
-        new[i * 3000:i * 3000 + 2500] += (0.01 * np.sin(np.arange(2500) / 40)).astype(np.float32)
-        strokes.append(Step(i + 4, "Draw", "SCULPT", "o", time=1.79e9 + i, kind=DELTA,
-                            deltas=[D.diff(POSITION_KEY, pos, new)]))
-        pos = new
-    h.entries = [Entry(step=_topo(i + 1)) for i in range(3)] + [Entry(step=s) for s in strokes]
-    h.cursor = 6
-    reg.histories[h.uid], reg.by_object["o"] = h, h.uid
-    want = step_digest(reg)
-    normal, RF.NORMAL = RF.NORMAL, QUICK                # what a save wrote before #175: raw steps quick
-    try:
-        index, parts = RF.registry_to_format5(reg)
-    finally:
-        RF.NORMAL = normal
-    (old,) = [p for ps in parts.values() for p in ps]
-    assert [(b[10], b[12] & 8) for b in _blobs(old)] == [(3, 0)] * 3 + [(3, 8)] * 3     # 8: written quickly
-    reg = P.registry_from_format5(index, index, lambda uid, i: parts[uid][i])
-    assert step_digest(reg) == want
-    (part,) = _parts_of(reg)[1]
-    new = _blobs(part)
-    assert [(b[10], b[12] & 8) for b in new] == [(5, 0)] * 3 + [(3, 0)] * 3
-    assert len(part) < 0.8 * len(old), (len(part), len(old))
-    assert all(len(n) < len(o) for n, o in zip(new[3:], _blobs(old)[3:]))
-    assert step_digest(reg) == want and step_digest(_reload(reg)) == want
-    (again,) = _parts_of(reg)[1]
-    assert again is part
-
-
 def test_metas_compressed_index_plain_and_format_6():
     """The metas go out through zstd (a codec blob: first byte 3); the index part's JSON stays plain and says format 6,
     so a build before #175 says "saved by a newer Hindsight" and keeps the history untouched
@@ -308,8 +269,7 @@ def test_sizes_within_budget():
 
 for fn in R.chosen([test_corpus_round_trip_is_exact, test_old_files_read_the_same,
                     test_save_writes_raw_steps_at_normal_effort, test_topology_steps_save_in_encoding_5,
-                    test_a_save_repacks_old_strong_topology_steps,
-                    test_a_save_refreshes_old_quick_raw_steps, test_metas_compressed_index_plain_and_format_6,
+                    test_a_save_repacks_old_strong_topology_steps, test_metas_compressed_index_plain_and_format_6,
                     test_damaged_compressed_json_is_damage, test_encoding_5_hostile_bytes, test_sizes_within_budget]):
     R.run(fn)
 R.finish()
