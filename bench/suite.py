@@ -85,7 +85,9 @@ def select_groups(only):
 def native_env(root, base_env=None):
     """Environment that makes the root's own shipped Rust wheel the one that gets imported."""
     env = dict(base_env or os.environ)
-    tags = {("linux", "x86_64"): ("manylinux", "x86_64"), ("win32", "AMD64"): ("win_amd64",)}.get(
+    tags = {("linux", "x86_64"): ("manylinux", "x86_64"), ("linux", "aarch64"): ("manylinux", "aarch64"),
+            ("darwin", "x86_64"): ("macosx", "x86_64"), ("darwin", "arm64"): ("macosx", "arm64"),
+            ("win32", "AMD64"): ("win_amd64",), ("win32", "ARM64"): ("win_arm64",)}.get(
         (sys.platform, platform.machine()))
     if not tags:
         return env

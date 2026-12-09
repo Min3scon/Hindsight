@@ -65,6 +65,25 @@ def test_native_env_puts_the_roots_own_wheel_first():
     assert first.startswith(tempfile.gettempdir()), first
 
 
+def test_native_env_finds_a_wheel_on_every_platform_the_addon_ships():
+    """Every wheel in hindsight/wheels (Linux, macOS and Windows, x86_64 and arm64) is the one native_env picks on
+    its own platform: the macOS CI job failed on the test above when only Linux x86_64 and Windows x64 were known."""
+    import types
+    real_sys, real_platform = suite.sys, suite.platform
+    cases = {("linux", "x86_64"): "manylinux2014_x86_64", ("linux", "aarch64"): "manylinux2014_aarch64",
+             ("darwin", "x86_64"): "macosx_10_12_x86_64", ("darwin", "arm64"): "macosx_11_0_arm64",
+             ("win32", "AMD64"): "win_amd64", ("win32", "ARM64"): "win_arm64"}
+    try:
+        for (plat, machine), tag in cases.items():
+            suite.sys = types.SimpleNamespace(platform=plat)
+            suite.platform = types.SimpleNamespace(machine=lambda m=machine: m)
+            first = suite.native_env(ROOT, {}).get("PYTHONPATH", "").split(os.pathsep)[0]
+            assert first and os.path.isdir(os.path.join(first, "hindsight_native")), (plat, machine, first)
+            assert tag in os.path.basename(first), (plat, machine, first)
+    finally:
+        suite.sys, suite.platform = real_sys, real_platform
+
+
 def test_ab_runs_where_there_is_no_load_average():
     """bench/ab.py logs the load average after each group: None on Windows, which has none."""
     import subprocess
@@ -90,6 +109,7 @@ def test_jumps_runs_one_scenario():
 H.run(test_loadavg_is_none_without_getloadavg)
 H.run(test_jumps_runs_one_scenario)
 H.run(test_native_env_puts_the_roots_own_wheel_first)
+H.run(test_native_env_finds_a_wheel_on_every_platform_the_addon_ships)
 H.run(test_ab_runs_where_there_is_no_load_average)
 H.run(test_idle_clock_sees_a_millisecond)
 H.run(test_saveload_bench_runs_without_proc)
