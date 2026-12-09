@@ -1,11 +1,11 @@
-"""#16: the recorded brush-stroke history (bench/stroke_data.py) replayed through the add-on, at 100k and 1M vertices.
+"""#16: the recorded brush-stroke history (bench/stroke_synth.py) replayed through the add-on, at 100k and 1M vertices.
 
     <bpy python> bench/scenarios/strokes.py CODE_ROOT [--quick] [--only a,b] [--reps N]
 
 Scenarios: strokes_commit_{100k,1m} (time of runtime.commit of each recorded stroke, with the numbers split by brush
 and the history's size afterwards) and strokes_goto_{100k,1m} (runtime.goto from the last step to the first and back).
 The data is read from $HS_STROKE_DATA (default <tmp>/hs_stroke_data) and made there when missing, so every code root
-replays the same strokes. They are brush models, not Blender's own brush operators (see the note in stroke_data.py).
+replays the same strokes. They are brush models, not Blender's own brush operators (see the note in stroke_synth.py).
 --quick uses 20k and 200k vertices instead.
 """
 import importlib.util
@@ -26,7 +26,7 @@ from hindsight.core.types import SETTINGS  # noqa: E402
 
 K.import_checked(opts.root)
 BL = K.load_bench_module("bench_bl")
-_spec = importlib.util.spec_from_file_location("stroke_data", os.path.join(K.CHECKOUT, "bench", "stroke_data.py"))
+_spec = importlib.util.spec_from_file_location("stroke_synth", os.path.join(K.CHECKOUT, "bench", "stroke_synth.py"))
 SD = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(SD)
 C = bpy.context

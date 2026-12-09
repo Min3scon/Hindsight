@@ -1,5 +1,5 @@
-"""#16: bench/stroke_data.py makes the brush-stroke history the benchmarks run on (deterministic, every brush, broad and
-small strokes), and bench/scenarios/strokes.py replays it. Run: <bpy python> tests/test_stroke_data.py"""
+"""#16: bench/stroke_synth.py makes the brush-stroke history the benchmarks run on (deterministic, every brush, broad and
+small strokes), and bench/scenarios/strokes.py replays it. Run: <bpy python> tests/test_stroke_synth.py"""
 import importlib.util
 import json
 import os
@@ -14,7 +14,7 @@ import tests.harness as H  # noqa: E402
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("stroke_data", os.path.join(ROOT, "bench", "stroke_data.py"))
+    spec = importlib.util.spec_from_file_location("stroke_synth", os.path.join(ROOT, "bench", "stroke_synth.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -36,7 +36,7 @@ def test_generation_is_deterministic_and_covers_the_brushes():
 def test_save_load_roundtrip_and_cli_regenerates_the_same_data():
     sd = load()
     d = tempfile.mkdtemp()
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "stroke_data.py"), "--verts", "5000",
+    p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "stroke_synth.py"), "--verts", "5000",
                         "--out", d, "--broad", "2", "--small", "12"], capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-400:]
     got = sd.load(d, 5000)

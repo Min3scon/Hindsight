@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """#16: the brush-stroke history the optimisation benchmarks run on, and the script that remakes it.
 
-    python3 bench/stroke_data.py [--verts 100000,1000000] [--out DIR] [--broad N] [--small N] [--seed S]
+    python3 bench/stroke_synth.py [--verts 100000,1000000] [--out DIR] [--broad N] [--small N] [--seed S]
 
 Writes <DIR>/stroke_data_<verts>/{strokes.npz, meta.json} (default DIR: $HS_STROKE_DATA, else <tmp>/hs_stroke_data).
 Large files stay out of the repo: they are made on demand (bench/scenarios/strokes.py calls `ensure`) or with this CLI.
