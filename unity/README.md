@@ -31,24 +31,17 @@ The first command compiles the package; search `compile.log` for `error CS` and 
 
 Hindsight is an Editor-only tool for Unity 6 (6000.0) or newer. It has no third-party package, Python runtime or external encoder dependency; its one native plugin is Hindsight's own engine.
 
-### Create a clean Unity package
+### Install from the Git URL
 
-Create a `.unitypackage` from the Unity Editor when you want to share the tool without a project's recorded history:
+In Unity 6 choose **Window > Package Manager > + > Install package from git URL** and enter `https://github.com/Min3scon/Hindsight.git?path=/unity` (the folder with `package.json`; Unity needs `git` on its PATH). To pin a release, add its tag: `https://github.com/Min3scon/Hindsight.git?path=/unity#upm/v0.1.0`. A tag `upm/vX.Y.Z` is cut by the owner at a commit where `unity/package.json` says `X.Y.Z`; without a tag Unity installs the default branch. The package then lives in `Packages/com.hindsight` (read-only), and the settings are kept in the project's `UserSettings/Hindsight` (#176). `.TestProject/` and `Tests/` stay out of what Unity uses, and the Blender add-on is not touched by this install.
 
-1. In the Project window, select `Assets/Plugins/Hindsight/Editor`, `Assets/Plugins/Hindsight/Prefs` and `Assets/Plugins/Hindsight/README.md`.
-2. Choose **Assets > Export Package...**.
-3. In the export list, confirm that only those Hindsight files and their `.meta` files are selected. Keep **Include dependencies** off.
-4. Save the package as `Hindsight.unitypackage`.
+### Install from a .unitypackage
 
-Do not export the whole `Assets/Plugins/Hindsight` folder: its `Exports` subfolder can contain local MP4/GIF captures. The `Tests~` folder is development-only. Hindsight history is stored separately at the project root in `.hindsight/history.hnd`; it is not part of the selected Assets and is ignored by the project `.gitignore`.
+Each release carries `Hindsight.unitypackage`. In Unity choose **Assets > Import Package > Custom Package...**, select it and click **Import**; the files land in `Assets/Plugins/Hindsight`. Use one install or the other in a project, not both.
 
-### Install the package
+Build it with `python tools/build_unitypackage.py --unity <Unity.exe>` (output `dist/Hindsight.unitypackage`). The script copies `Editor/`, `Plugins/`, `Prefs/`, `package.json` and `README.md` with their `.meta` files (GUIDs are kept) into a scratch project and runs Unity's batchmode `-exportPackage`; `Tests/` and `.TestProject/` are never copied, so no recorded history, exports or test project can leak in. It checks the file list of the result. Nothing is published by the script: attaching the file to a release is the owner's step. `tests/test_distribution.py` checks the list (set `UNITY_EXE` to also run the real export).
 
-In the receiving Unity 6 project, choose **Assets > Import Package > Custom Package...**, select `Hindsight.unitypackage`, review the import list, and click **Import**. **Record Everything** is on by default (change it in **Window > Hindsight Settings** or **Edit > Preferences > Hindsight**); turn on Hindsight in the Scene View Overlays menu if its timeline is hidden. Hindsight creates a new local journal at `.hindsight/history.hnd` when recording starts. No history is bundled or transmitted.
-
-### Git URL status
-
-The current repository is a complete Unity project, not a UPM package. Although Unity supports installing a package from a Git subfolder, that folder must contain `package.json`; Hindsight also currently loads its editable preference asset from the fixed `Assets/Plugins/Hindsight/Prefs/DefaultPreferences.asset` path. A Git UPM install would place files under `Packages` and would not find or be able to edit that asset. Use the `.unitypackage` workflow above until package preferences are made project-local and package-path aware.
+Hindsight is Editor-only, with no third-party package or external encoder; its one native plugin is its own engine. **Record Everything** is on by default (change it in **Window > Hindsight Settings** or **Edit > Preferences > Hindsight**). No history is bundled or transmitted.
 
 ## Scene View GUI
 
