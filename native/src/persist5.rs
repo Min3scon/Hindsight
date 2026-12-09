@@ -229,7 +229,8 @@ fn new_part<'py>(py: Python<'py>, part: &Bound<'py, PyAny>, first: &Bound<'py, P
 }
 
 /// #175 phase 3: whether a step part read from a file holds a step a save re-packs (`old_strong`: what the packer
-/// left strong before encoding 5, never re-packed by it), looked at once: the first save after the file is opened
+/// left strong before encoding 5, never re-packed by it; phase 4: `old_quick`, a raw step written quick before #175),
+/// looked at once: the first save after the file is opened
 /// rebuilds such a step part, re-packing those steps, and keeps any other as it is.
 fn stale_old(p: &Bound<'_, PyAny>) -> PyResult<bool> {
     let Ok(part) = p.downcast::<Part>() else { return Ok(false) };
@@ -244,7 +245,7 @@ fn stale_old(p: &Bound<'_, PyAny>) -> PyResult<bool> {
     let (offs, lens) = (field(p, intern!(py, "offs"))?, field(p, intern!(py, "lens"))?);
     for k in 0..offs.len()? {
         let (o, n): (usize, usize) = (offs.get_item(k)?.extract()?, lens.get_item(k)?.extract()?);
-        if b.get(o..o.saturating_add(n)).is_some_and(hindsight_core::step::old_strong) {
+        if b.get(o..o.saturating_add(n)).is_some_and(|s| hindsight_core::step::old_strong(s) || hindsight_core::step::old_quick(s)) {
             part.borrow_mut().stale = true;
             return Ok(true);
         }
@@ -594,12 +595,18 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 if !b.is_none() {
                     let b = if b.get_type().is(&slice_t) { b.call_method0(intern!(py, "view"))? } else { b };
                     if loc.get(&id(e)).is_some_and(|(p, _)| p.downcast::<Part>().is_ok_and(|p| p.borrow().stale)) {
-                        // #175 phase 3: re-packed (a step it can't re-pack, damaged or not smaller, stays as it is)
+                        // #175 phase 3: re-packed; phase 4: a step a save before #175 wrote quick goes out as a save
+                        // writes a raw step today (a step it can't write smaller, or damaged, stays as it is)
                         let inp = crate::step::input(&b)?;
                         let bs = inp.get();
-                        let new = hindsight_core::step::old_strong(bs)
-                            .then(|| py.allow_threads(|| hindsight_core::step::repack_core(bs)).ok().flatten())
-                            .flatten();
+                        let new = if hindsight_core::step::old_strong(bs) {
+                            py.allow_threads(|| hindsight_core::step::repack_core(bs)).ok().flatten()
+                        } else if hindsight_core::step::old_quick(bs) {
+                            let id = hindsight_core::codec::resolve_name(&codec.extract::<String>().unwrap_or_default());
+                            py.allow_threads(|| hindsight_core::step::refresh_core(bs, id)).ok().flatten()
+                        } else {
+                            None
+                        };
                         if let Some(v) = new {
                             let nb = PyBytes::new_bound(py, &v).into_any();
                             let nc = crc(py, &nb)?;
