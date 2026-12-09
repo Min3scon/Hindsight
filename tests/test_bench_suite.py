@@ -30,7 +30,12 @@ def test_loadavg_is_none_without_getloadavg():
 def test_saveload_bench_runs_without_proc():
     """bench/saveload_bench.py (the saveload group) reports a result where /proc does not exist (Windows)."""
     import subprocess
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "saveload_bench.py"), ROOT, "2000", "5", "1"],
+    import bpy
+    script = os.path.join(ROOT, "bench", "saveload_bench.py")
+    # In a Blender binary sys.executable is its bundled Python, which has no bpy: run the script in the binary.
+    cmd = ([bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "1", "--python", script, "--"]
+           if bpy.app.binary_path else [sys.executable, script])
+    p = subprocess.run(cmd + [ROOT, "2000", "5", "1"],
                        capture_output=True, text=True, timeout=600, env=dict(os.environ, HS_BENCH_CACHE=tempfile.mkdtemp()))
     assert any(x.startswith("RESULT ") for x in p.stdout.splitlines()), (p.stderr or p.stdout)[-400:]
 

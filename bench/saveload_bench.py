@@ -1,6 +1,7 @@
 """Save and load of a large history inside Blender, history folder and embedded, time and memory.
 
 Run: <bpy python> bench/saveload_bench.py ROOT N STEPS [REPS]
+  or:  blender -b --factory-startup --python bench/saveload_bench.py -- ROOT N STEPS [REPS]
   ROOT   checkout whose `hindsight` package is measured (run old and new alternately)
   N      vertices of the mesh (the steps touch about 2% of them, as bench_bl.Stroker does)
   STEPS  steps in the history (the newest 64 kept raw, the rest packed, as while sculpting)
@@ -14,6 +15,8 @@ the system temp folder): every build is measured on the same bytes. One real str
 first so the object, its history and the baseline are set up by the add-on itself.
 """
 import os, sys
+if "--" in sys.argv:   # run by a Blender binary: `blender -b --python this.py -- ROOT N STEPS [REPS]`
+    sys.argv = sys.argv[:1] + sys.argv[sys.argv.index("--") + 1:]
 ROOT = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
