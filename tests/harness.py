@@ -47,6 +47,12 @@ def fresh(register=True):
     runtime.reg().disabled.clear()
     from hindsight.bl import datarec, guard, idmap, persistence
     datarec.forget()          # module state from an earlier test must not leak into this one
+    # register()'s load handler applied the file default (#10) to the empty file and gave its datablocks ids;
+    # the registry that knew them is replaced above, so its ids go too: a file nothing recorded has none (D29)
+    for c in idmap.COLLECTIONS:
+        for idb in getattr(bpy.data, c, ()):
+            if idb.library is None and idmap.UID_PROP in idb.keys():
+                del idb[idmap.UID_PROP]
     idmap.forget()
     persistence._PROTECT.update(sidecar=False, embed=False)     # what loading a file resets (no handler ran)
     guard.reset()
