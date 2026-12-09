@@ -64,6 +64,7 @@ headless. The packer thread is drained before each timed commit.
 
 | group (script) | scenarios | measures |
 |---|---|---|
+| strokes | `strokes_{commit,goto}_{100k,1m}` | the recorded brush-stroke history of #16 (`stroke_synth.py`: about 300 strokes of 7 brushes, broad and small, made by brush models, not Blender's brush operators; `python3 bench/stroke_synth.py` remakes it in `$HS_STROKE_DATA`, never in the repo): `runtime.commit` per stroke split by brush, history bytes per step, and `goto` from the last step to the first and back |
 | commit | `commit_100k`, `commit_1m` | `runtime.commit` of one 2% stroke; memory of one commit |
 | commit | `goto_bl_1_100k`, `goto_bl_300_100k` | `runtime.goto` in Blender (history read plus mesh write) over 1 and 300 steps (both ways) at 100k |
 | jumps | `jump_{1,30,300,3000}_{fwd,back}_{100k,1m}` | core `History.goto` over a 5,000-step packed history (newest 64 raw). Memory on `jump_300_fwd_*` and `jump_3000_back_*` |
