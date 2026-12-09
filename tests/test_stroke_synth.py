@@ -44,6 +44,23 @@ def test_save_load_roundtrip_and_cli_regenerates_the_same_data():
     assert json.load(open(os.path.join(d, "stroke_data_5000", "meta.json")))["hash"] == got["hash"]
 
 
+def test_ensure_remakes_data_made_with_other_settings():
+    sd = load()
+    d = tempfile.mkdtemp()
+    a = sd.ensure(5000, d, n_broad=2, n_small=12)
+    b = sd.ensure(5000, d, n_broad=3, n_small=20)       # not the stale 2 + 12
+    assert len(b["brush"]) != len(a["brush"]) and b["hash"] == sd.generate(5000, n_broad=3, n_small=20)["hash"]
+    assert sd.ensure(5000, d, n_broad=3, n_small=20)["hash"] == b["hash"]
+    c = sd.ensure(5000, d, n_broad=3, n_small=20, seed=7)
+    assert c["hash"] != b["hash"] and c["seed"] == 7
+
+
+def test_data_dirs_are_ignored_by_git():
+    out = subprocess.run(["git", "check-ignore", "stroke_data_1000000/strokes.npz", "hs_stroke_data/x"], cwd=ROOT,
+                         capture_output=True, text=True)
+    assert out.returncode == 0 and len(out.stdout.split()) == 2, out.stdout
+
+
 def test_strokes_scenario_replays_every_stroke():
     d = tempfile.mkdtemp()
     p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "scenarios", "strokes.py"), ROOT, "--quick",
@@ -56,4 +73,6 @@ def test_strokes_scenario_replays_every_stroke():
 
 H.run(test_generation_is_deterministic_and_covers_the_brushes)
 H.run(test_save_load_roundtrip_and_cli_regenerates_the_same_data)
+H.run(test_ensure_remakes_data_made_with_other_settings)
+H.run(test_data_dirs_are_ignored_by_git)
 H.run(test_strokes_scenario_replays_every_stroke)

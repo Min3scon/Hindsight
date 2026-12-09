@@ -193,12 +193,12 @@ def path_of(out, verts):
     return os.path.join(out, f"stroke_data_{verts}")
 
 
-def save(a, out, verts):
+def save(a, out, verts, n_broad=DEFAULT_BROAD, n_small=DEFAULT_SMALL):
     d = path_of(out, verts)
     os.makedirs(d, exist_ok=True)
     np.savez(os.path.join(d, "strokes.npz"), **{k: a[k] for k in ("brush", "off", "voff", "idx", "val")})
     meta = {k: a[k] for k in ("nv", "rows", "cols", "seed", "brush_names", "hash")}
-    meta.update(strokes=int(len(a["brush"])), changed_vertices=int(len(a["idx"])), requested_verts=verts)
+    meta.update(strokes=int(len(a["brush"])), changed_vertices=int(len(a["idx"])), requested_verts=verts, broad=n_broad, small=n_small)
     with open(os.path.join(d, "meta.json"), "w") as f:
         json.dump(meta, f, indent=1)
     return d
@@ -213,17 +213,18 @@ def load(out, verts):
     return a
 
 
-def ensure(verts, out=None, **kw):
-    """Load the data for `verts` from `out`, making it first when it is missing or its recorded hash is wrong."""
+def ensure(verts, out=None, n_broad=DEFAULT_BROAD, n_small=DEFAULT_SMALL, seed=16):
+    """Load the data for `verts` from `out`, making it first when it is missing, its recorded hash is wrong, or it was
+    made with other settings (stroke counts, seed) than asked for."""
     out = out or default_dir()
     try:
         a = load(out, verts)
-        if content_hash(a) == a["hash"]:
+        if content_hash(a) == a["hash"] and (a["broad"], a["small"], a["seed"]) == (n_broad, n_small, seed):
             return a
     except (OSError, KeyError, ValueError):
         pass
-    a = generate(verts, **kw)
-    save(a, out, verts)
+    a = generate(verts, n_broad, n_small, seed)
+    save(a, out, verts, n_broad, n_small)
     return a
 
 
@@ -237,7 +238,7 @@ def main(argv=None):
     o = ap.parse_args(argv)
     for v in [int(x) for x in o.verts.split(",")]:
         a = generate(v, o.broad, o.small, o.seed)
-        d = save(a, o.out, v)
+        d = save(a, o.out, v, o.broad, o.small)
         print(f"{d}: {len(a['brush'])} strokes on {a['nv']} vertices, {len(a['idx'])} changed, hash {a['hash'][:12]}")
     return 0
 

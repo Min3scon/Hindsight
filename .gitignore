@@ -19,3 +19,7 @@ node_modules/
 /logs/
 /.cache/
 /native/target/
+
+# #16: generated brush-stroke data (bench/stroke_synth.py); made on demand, never committed
+stroke_data_*/
+hs_stroke_data/

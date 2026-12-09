@@ -87,7 +87,7 @@ def commit_case(verts):
         if v:
             per[k] = {"n": len(v), "median_ms": round(float(np.median(v)), 3), "max_ms": round(max(v), 3)}
     _cache[verts] = (ob, ts, names, a)       # goto reuses the recorded history
-    return K.stats(ts, vertices=a["nv"], strokes=len(a["brush"]), steps=len(h.steps) if hasattr(h, "steps") else len(ts),
+    return K.stats(ts, vertices=a["nv"], strokes=len(a["brush"]), steps=len(h.entries),
                    history_bytes=total, bytes_per_step=round(total / max(1, len(ts))), per_brush=per, data_hash=a["hash"][:12])
 
 
