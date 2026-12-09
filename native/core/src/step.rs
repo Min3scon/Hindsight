@@ -1035,6 +1035,32 @@ pub fn recompress_core(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
             return Ok(None);
         }
     }
+    reencode(b)
+}
+
+/// #175 phase 3: a strong step of encoding 3 or 4 that holds snapshots, not written quickly (what the packer left
+/// before encoding 5), told from its header alone. `recompress_core` leaves such a step; a save re-packs it.
+pub fn old_strong(b: &[u8]) -> bool {
+    if b.get(..4) != Some(MAGIC_V3) {
+        return false;
+    }
+    match parse_head(b) {
+        Ok(h) => h.ver < ENC5 && !h.quick && (h.before.is_some() || h.after.is_some() || h.snaps.is_some())
+            && h.payload.first().is_some_and(|id| codec::is_strong(*id)),
+        Err(_) => false,
+    }
+}
+
+/// #175 phase 3: an `old_strong` step re-packed (encoding 5 where it codes smaller, the strong codec setting,
+/// read back and compared as `recompress_core`), or None: any other step, or nothing gained.
+pub fn repack_core(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
+    if !old_strong(b) {
+        return Ok(None);
+    }
+    reencode(b)
+}
+
+fn reencode(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
     let d = decode(b)?;
     let codec_id = if d.version == 3 { codec::id_of(codec::name_of(d.codec)).unwrap_or(codec::ZLIB) } else { codec::ZSTD };
     let mut raw = try_vec(d.body.len() + 64)?;
@@ -1180,6 +1206,28 @@ mod enc5_tests {
         assert_eq!(n[10], 5);
         assert!(recompress_core(&n).ok().unwrap().is_none());
         assert_eq!(sections(&decode(&n).ok().unwrap()), sections(&decode(&q).ok().unwrap()));
+    }
+
+    /// #175 phase 3: a strong encoding 3 step with snapshots (the packer's before encoding 5) is re-packed into
+    /// encoding 5 with the same sections; every other step is left to `recompress_core`.
+    #[test]
+    fn repack_rewrites_old_strong_snapshot_steps_only() {
+        let (b, a) = (grid(3000, 0.0), grid(3000, 0.5));
+        let mut raw = b.clone();
+        raw.extend_from_slice(&a);
+        let l = Layout {
+            kind: "TOPO", seq: 7, time: 1.5, label: "Extrude", mode: "EDIT", target: "o", extra: b"", n_deltas: 0,
+            before: Some(b.len()), after: Some(a.len()), snaps: None, records: None, quick: false,
+        };
+        let old = assemble_as(&l, &raw, codec::ZSTD, true, 3).ok().unwrap();
+        assert!(old_strong(&old) && recompress_core(&old).ok().unwrap().is_none());
+        let n = repack_core(&old).ok().unwrap().unwrap();
+        assert_eq!(n[10], ENC5);
+        assert!(n.len() < old.len() && !old_strong(&n));
+        assert_eq!(sections(&decode(&n).ok().unwrap()), sections(&decode(&old).ok().unwrap()));
+        let q = step(Some(&b), Some(&a), None, None, true);
+        assert!(!old_strong(&q) && repack_core(&q).ok().unwrap().is_none());
+        assert!(repack_core(&n).ok().unwrap().is_none());
     }
 
     /// An encoding 5 blob around a coded section made by hand, as the before snapshot or the one extra snapshot.

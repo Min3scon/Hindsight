@@ -17,7 +17,8 @@ the .blend. The parts are taken apart and every byte is counted once:
 
 Scenarios: the history files in tests/fixtures (corpus_*), tests/corpus.py's big_format5, and generated
 sessions (sculpt on the real strokes of .tmp/corpus when present, modelling, many objects, a long time-lapse,
-hair, multires). Every scenario is made from a fixed seed, so a build's numbers are the same on every run.
+hair, multires), and some of those as the 0.25.0 engine saved them, opened by this build (older_*: #175 phase 3,
+the first save after opening). Every scenario is made from a fixed seed, so a build's numbers are the same on every run.
 """
 import json
 import os
@@ -301,6 +302,51 @@ def step_parts(b):
     return out
 
 
+OLDER = ("modelling", "multires", "timelapse", "objects")      # older_<name>: saved by the 0.25.0 engine
+
+
+def _older_engine():
+    """The 0.25.0 engine (the build before #175, hindsight/wheels) unpacked under .tmp, or None."""
+    import glob
+    import platform
+    import zipfile
+    out = os.path.join(ROOT, ".tmp", "older_engine")
+    if os.path.isdir(os.path.join(out, "hindsight_native")):
+        return out
+    tag = {"x86_64": "x86_64", "AMD64": "x86_64", "aarch64": "aarch64", "arm64": "arm64"}.get(platform.machine(), "?")
+    plat = {"Linux": "manylinux", "Darwin": "macosx", "Windows": "win"}.get(platform.system(), "?")
+    for w in glob.glob(os.path.join(ROOT, "hindsight", "wheels", "hindsight_native-0.25.0-*.whl")):
+        if plat in w and tag in w.replace("amd64", "x86_64"):
+            zipfile.ZipFile(w).extractall(out)
+            return out
+    return None
+
+
+def older_registry(name):
+    """#175 phase 3: scenario `name` as the 0.25.0 engine saved it (its packed topology steps strong in encoding 3,
+    its raw steps quick), opened by this build: its steps in the step parts read."""
+    import pickle
+    import subprocess
+    import tempfile
+    eng = _older_engine()
+    if eng is None:
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "older.pickle")
+        env = dict(os.environ, PYTHONPATH=eng)
+        subprocess.run([sys.executable, os.path.abspath(__file__), "--dump-older", name, out], env=env, check=True)
+        with open(out, "rb") as fh:
+            index, parts = pickle.load(fh)
+    return persist.registry_from_format5(index, index, lambda uid, i: parts[uid][i])
+
+
+def _dump_older(name, out):
+    import pickle
+    index, parts = persist.registry_to_format5(registry_of(SCENARIOS[name]()), "auto")
+    with open(out, "wb") as fh:
+        pickle.dump((bytes(index), {uid: [bytes(p) for p in ps] for uid, ps in parts.items()}), fh)
+
+
 def measure(reg):
     t = time.perf_counter()
     index, parts = persist.registry_to_format5(reg, "auto")
@@ -351,6 +397,7 @@ def main(argv):
              if "/" in f else "corpus_" + f.split(".")[0]] = (lambda f=f: sc_registry(f))
     todo["big_format5"] = None
     todo.update({k: (lambda v=v: registry_of(v())) for k, v in SCENARIOS.items()})
+    todo.update({"older_" + k: (lambda k=k: older_registry(k)) for k in OLDER})
     if names:
         todo = {k: v for k, v in todo.items() if any(n in k for n in names)}
     print(f"{'scenario':<22}{'steps':>7}{'total B':>12}{'B/step':>10}" + "".join(f"{k:>10}" for k in COLS))
@@ -368,6 +415,9 @@ def main(argv):
             reg = persist.registry_from_format5(idx, idx, lambda uid, i: g[uid][str(i)])
         else:
             reg = make()
+        if reg is None:
+            print(f"{name:<22}skipped: no 0.25.0 wheel for this platform in hindsight/wheels")
+            continue
         r = measure(reg)
         results[name] = r
         print(row(name, r), flush=True)
@@ -381,4 +431,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    if sys.argv[1:2] == ["--dump-older"]:
+        _dump_older(*sys.argv[2:4])
+    else:
+        main(sys.argv[1:])

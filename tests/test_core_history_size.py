@@ -164,6 +164,31 @@ def test_topology_steps_save_in_encoding_5():
     assert step_digest(_reload(reg)) == step_digest(reg)
 
 
+def test_a_save_repacks_old_strong_topology_steps():
+    """#175 phase 3: topology steps a build before encoding 5 left packed strong in encoding 3 (the packer never
+    touches a strong step again) go out in encoding 5 at the first save after the file is opened, smaller and read
+    back exactly; the save after that keeps the step parts that save built."""
+    enc5, RS._enc5 = RS._enc5, lambda *a: None
+    try:
+        olds = [RS.step_to_bytes(_topo(i + 1), "zstd", strong=True) for i in range(3)]
+    finally:
+        RS._enc5 = enc5
+    assert [b[10] for b in olds] == [3, 3, 3] and all(S.recompress(b) is None for b in olds)
+    reg = Registry()
+    h = History("0123456789abcdef", ["o"])
+    h.entries = [Entry(blob=b, meta=S.read_header(b)["meta"]) for b in olds]
+    h.cursor = 3
+    reg.histories[h.uid], reg.by_object["o"] = h, h.uid
+    want = step_digest(reg)
+    reg = _reload(reg)                                  # opened from a file: its steps in step parts
+    (part,) = _parts_of(reg)[1]
+    assert [b[10] for b in _blobs(part)] == [5, 5, 5]
+    assert len(part) < 0.8 * sum(len(b) for b in olds), (len(part), sum(len(b) for b in olds))
+    assert step_digest(reg) == want and step_digest(_reload(reg)) == want
+    (again,) = _parts_of(reg)[1]
+    assert again is part
+
+
 def test_metas_compressed_index_plain_and_format_6():
     """The metas go out through zstd (a codec blob: first byte 3); the index part's JSON stays plain and says format 6,
     so a build before #175 says "saved by a newer Hindsight" and keeps the history untouched
@@ -244,7 +269,7 @@ def test_sizes_within_budget():
 
 for fn in R.chosen([test_corpus_round_trip_is_exact, test_old_files_read_the_same,
                     test_save_writes_raw_steps_at_normal_effort, test_topology_steps_save_in_encoding_5,
-                    test_metas_compressed_index_plain_and_format_6,
+                    test_a_save_repacks_old_strong_topology_steps, test_metas_compressed_index_plain_and_format_6,
                     test_damaged_compressed_json_is_damage, test_encoding_5_hostile_bytes, test_sizes_within_budget]):
     R.run(fn)
 R.finish()
