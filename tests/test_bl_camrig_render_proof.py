@@ -341,6 +341,7 @@ def _grease_pencil_case():
     _create()
     sc = C.scene
     sc.frame_set(sc.frame_start)
+    print("  first Grease Pencil render (makes a GPU context)", flush=True)
     if not (_render(sc)[:, :, 3] > 0).any():
         print("  (Grease Pencil renders nothing in this background Blender: checked without rendering)")
         return
@@ -351,12 +352,14 @@ def test_grease_pencil():
     """_grease_pencil_case in a Blender of its own, judged by what it prints: the GPU context it makes
     crashed the 5.3 bpy module at exit on Windows, after the case had passed."""
     exe, me = bpy.app.binary_path, os.path.abspath(__file__)
-    cmd = [exe, "-b", "--factory-startup", "--python", me] if exe else [sys.executable, me]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200, env=dict(os.environ, HS_RENDER_GP="1"))
+    cmd = [exe, "-b", "--factory-startup", "--python", me] if exe else [sys.executable, "-u", me]
+    # unbuffered, so what the case printed before a crash is in r.stdout (it was empty when the child died on Windows CI)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200,
+                       env=dict(os.environ, HS_RENDER_GP="1", PYTHONUNBUFFERED="1"))
     for ln in r.stdout.splitlines():
         if "Grease Pencil" in ln and ln.startswith("  "):
             print(ln)
-    assert "PASS _grease_pencil_case" in r.stdout, (r.stdout[-3000:], r.stderr[-2000:])
+    assert "PASS _grease_pencil_case" in r.stdout, (r.returncode, r.stdout[-3000:], r.stderr[-2000:])
 
 
 # ----------------------------------------------------------------------------- lights
