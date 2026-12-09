@@ -39,6 +39,8 @@ on:
       - "hindsight/**"
       - "tests/**"
       - "native/**"
+      - "bench/**"
+      - "tools/ci/**"
       - ".github/workflows/blender.yml"
 
 permissions:
