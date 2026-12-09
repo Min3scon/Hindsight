@@ -43,13 +43,13 @@ fn no_mem() -> PyErr {
 
 /// The bytes of an argument: borrowed from a `bytes` (immutable, safe to read without the GIL),
 /// copied from anything else with the buffer protocol.
-enum In<'a> {
+pub(crate) enum In<'a> {
     B(&'a [u8]),
     V(Vec<u8>),
 }
 
 impl In<'_> {
-    fn get(&self) -> &[u8] {
+    pub(crate) fn get(&self) -> &[u8] {
         match self {
             In::B(b) => b,
             In::V(v) => v,
@@ -57,7 +57,7 @@ impl In<'_> {
     }
 }
 
-fn input<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<In<'a>> {
+pub(crate) fn input<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<In<'a>> {
     if let Ok(b) = obj.downcast::<PyBytes>() {
         return Ok(In::B(b.as_bytes()));
     }
