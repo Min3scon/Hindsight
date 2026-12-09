@@ -1,0 +1,267 @@
+{
+ "a": {
+  "label": "49a1291",
+  "root": "D:\\hs-wt\\fredraw-p23",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 22,
+   "native_module": "D:\\hs-wt\\fredraw-res\\eng-p23\\hindsight_native\\__init__.py",
+   "native_api": 22,
+   "native_version": null
+  }
+ },
+ "b": {
+  "label": "fixredraw-other",
+  "root": "D:\\hs-wt\\fredraw",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 22,
+   "native_module": "D:\\hs-wt\\fredraw-engine\\hindsight_native\\__init__.py",
+   "native_api": 22,
+   "native_version": null
+  }
+ },
+ "rounds": 3,
+ "quick": false,
+ "only": [
+  "commit_100k",
+  "jump_1_fwd_100k",
+  "idle_60s_50obj"
+ ],
+ "started": "2026-11-30 03:55:35",
+ "cores": 12,
+ "load_average_per_round": [
+  {
+   "round": 1,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 2,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 3,
+   "start": null,
+   "end": null
+  }
+ ],
+ "elapsed_s_after_round": [
+  24,
+  43,
+  59
+ ],
+ "summary": {
+  "A": {
+   "commit_100k": {
+    "min": 1.0883,
+    "median": 1.3171,
+    "spread": 0.07284459301873583,
+    "rounds": 3,
+    "unit": "ms",
+    "tracemalloc_mb": 0.046,
+    "hwm_mb": 0.0
+   },
+   "jump_300_fwd_100k": {
+    "error": "AssertionError: start state differs",
+    "rounds": 3
+   },
+   "jump_1_fwd_100k": {
+    "error": "no result reported",
+    "rounds": 3
+   },
+   "idle_60s_50obj": {
+    "min": 22.3242,
+    "median": 25.1674,
+    "spread": 0.21896262187398133,
+    "rounds": 3,
+    "unit": "ms"
+   }
+  },
+  "B": {
+   "commit_100k": {
+    "min": 1.0614,
+    "median": 1.3662,
+    "spread": 0.12013330082093811,
+    "rounds": 3,
+    "unit": "ms",
+    "tracemalloc_mb": 0.046,
+    "hwm_mb": 0.0
+   },
+   "jump_300_fwd_100k": {
+    "error": "AssertionError: start state differs",
+    "rounds": 3
+   },
+   "jump_1_fwd_100k": {
+    "error": "no result reported",
+    "rounds": 3
+   },
+   "idle_60s_50obj": {
+    "min": 21.5127,
+    "median": 23.8852,
+    "spread": 0.08883992860037775,
+    "rounds": 3,
+    "unit": "ms"
+   }
+  }
+ },
+ "per_round": {
+  "A": [
+   {
+    "commit_100k": {
+     "min_ms": 1.1555,
+     "median_ms": 1.3171,
+     "n": 25,
+     "vertices": 99904,
+     "tracemalloc_mb": 0.046,
+     "hwm_mb": 0.0
+    },
+    "jump_300_fwd_100k": {
+     "error": "AssertionError: start state differs"
+    },
+    "jump_1_fwd_100k": {
+     "error": "no result reported"
+    },
+    "idle_60s_50obj": {
+     "min_ms": 25.4602,
+     "median_ms": 29.5429,
+     "n": 7,
+     "timer_calls": 894,
+     "recorded_objects": 50,
+     "simulated_s": 60
+    }
+   },
+   {
+    "commit_100k": {
+     "min_ms": 1.2164,
+     "median_ms": 1.38,
+     "n": 25,
+     "vertices": 99904,
+     "tracemalloc_mb": 0.046,
+     "hwm_mb": 0.0
+    },
+    "jump_300_fwd_100k": {
+     "error": "AssertionError: start state differs"
+    },
+    "jump_1_fwd_100k": {
+     "error": "no result reported"
+    },
+    "idle_60s_50obj": {
+     "min_ms": 22.3242,
+     "median_ms": 24.2361,
+     "n": 7,
+     "timer_calls": 894,
+     "recorded_objects": 50,
+     "simulated_s": 60
+    }
+   },
+   {
+    "commit_100k": {
+     "min_ms": 1.0883,
+     "median_ms": 1.2863,
+     "n": 25,
+     "vertices": 99904,
+     "tracemalloc_mb": 0.046,
+     "hwm_mb": 0.0
+    },
+    "jump_300_fwd_100k": {
+     "error": "AssertionError: start state differs"
+    },
+    "jump_1_fwd_100k": {
+     "error": "no result reported"
+    },
+    "idle_60s_50obj": {
+     "min_ms": 22.9917,
+     "median_ms": 25.1674,
+     "n": 7,
+     "timer_calls": 894,
+     "recorded_objects": 50,
+     "simulated_s": 60
+    }
+   }
+  ],
+  "B": [
+   {
+    "commit_100k": {
+     "min_ms": 1.1611,
+     "median_ms": 1.3662,
+     "n": 25,
+     "vertices": 99904,
+     "tracemalloc_mb": 0.046,
+     "hwm_mb": 0.0
+    },
+    "jump_300_fwd_100k": {
+     "error": "AssertionError: start state differs"
+    },
+    "jump_1_fwd_100k": {
+     "error": "no result reported"
+    },
+    "idle_60s_50obj": {
+     "min_ms": 21.5127,
+     "median_ms": 23.1934,
+     "n": 7,
+     "timer_calls": 894,
+     "recorded_objects": 50,
+     "simulated_s": 60
+    }
+   },
+   {
+    "commit_100k": {
+     "min_ms": 1.2008,
+     "median_ms": 1.3781,
+     "n": 25,
+     "vertices": 99904,
+     "tracemalloc_mb": 0.046,
+     "hwm_mb": 0.0
+    },
+    "jump_300_fwd_100k": {
+     "error": "AssertionError: start state differs"
+    },
+    "jump_1_fwd_100k": {
+     "error": "no result reported"
+    },
+    "idle_60s_50obj": {
+     "min_ms": 24.3099,
+     "median_ms": 25.2539,
+     "n": 7,
+     "timer_calls": 894,
+     "recorded_objects": 50,
+     "simulated_s": 60
+    }
+   },
+   {
+    "commit_100k": {
+     "min_ms": 1.0614,
+     "median_ms": 1.2303,
+     "n": 25,
+     "vertices": 99904,
+     "tracemalloc_mb": 0.046,
+     "hwm_mb": 0.0
+    },
+    "jump_300_fwd_100k": {
+     "error": "AssertionError: start state differs"
+    },
+    "jump_1_fwd_100k": {
+     "error": "no result reported"
+    },
+    "idle_60s_50obj": {
+     "min_ms": 22.1072,
+     "median_ms": 23.8852,
+     "n": 7,
+     "timer_calls": 894,
+     "recorded_objects": 50,
+     "simulated_s": 60
+    }
+   }
+  ]
+ }
+}

@@ -14,6 +14,7 @@ stays for everything but this).
 Preference "Record Multires" (off by default until a real-window check). Off: recording pauses on a
 Multires object as before.
 """
+import contextlib
 import os
 import tempfile
 
@@ -21,10 +22,11 @@ import bpy
 import numpy as np
 
 from ..core import codec
+from ..core.native import ENGINE as _ENGINE
 from ..core.types import TOPO, Snapshot, Step, make_key
+from .prefs import value as _pref
 
 MR_KEY = make_key("multires:blob", "POINT", "INT8")
-FORCE = [None]            # tests: True or False when the preferences aren't registered
 _BASE: dict = {}          # object uid -> (raw blob digest, compressed blob array) at the start of the visit
 _LEVEL: dict = {}         # object uid -> (levels, sculpt_levels, render_levels) seen while sculpting
 _PENDING: dict = {}       # uid -> time the visit began; its baseline is read again at the first tick after SETTLE
@@ -34,14 +36,7 @@ SETTLE = [0.25]           # (tests set 0: no timer runs there)
 
 
 def enabled() -> bool:
-    if FORCE[0] is not None:
-        return FORCE[0]
-    try:
-        from .prefs import get_prefs
-        p = get_prefs()
-        return p is not None and bool(getattr(p, "record_multires", False))
-    except Exception:
-        return False
+    return bool(_pref("record_multires", False))
 
 
 def modifier(obj):
@@ -70,10 +65,8 @@ def snapshot_bytes(me) -> bytes:
         with open(path, "rb") as fh:
             return fh.read()
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(path)
-        except OSError:
-            pass
 
 
 def pack(raw: bytes) -> np.ndarray:
@@ -95,9 +88,11 @@ def restore(obj, arr) -> None:
     """Put the snapshot's mesh on the object: libraries.load, then user_remap. The object keeps its
     mesh's name, its materials (the load brings copies of them: they are put back and dropped) and its
     modifiers. Not in Sculpt Mode (the caller leaves it first)."""
+    from . import idmap
     raw = unpack(arr)
     old = obj.data
     name = old.name
+    uid = old.get(idmap.UID_PROP)
     mats = list(old.materials)
     before = {c: set(getattr(bpy.data, c)) for c in ("materials", "images", "meshes", "shape_keys")}
     path = _tmp_path()
@@ -107,10 +102,8 @@ def restore(obj, arr) -> None:
         with bpy.data.libraries.load(path) as (src, dst):
             dst.meshes = list(src.meshes)
     finally:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(path)
-        except OSError:
-            pass
     new = dst.meshes[0]
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):
@@ -118,65 +111,30 @@ def restore(obj, arr) -> None:
     old.user_remap(new)
     bpy.data.meshes.remove(old)
     new.name = name
+    if uid is not None:     # #104: and its id (one from an older snapshot is another mesh to Record everything)
+        new[idmap.UID_PROP] = uid
     for cat in ("materials", "images", "shape_keys"):
         coll = getattr(bpy.data, cat)
         for idb in [x for x in coll if x not in before[cat] and x.users == 0]:
             coll.remove(idb)
 
 
-_OWN_IDS = (b"ME\x00\x00", b"KE\x00\x00")    # the mesh and its shape keys; DATA blocks follow their owner
 
 
-def blend_blocks(raw: bytes) -> list:
-    """(offset, code, length) of each block of a .blend file written by Blender 4.2 to 5.x: the old
-    header ("BLENDER-v402", 12 bytes, 24-byte block heads) or the new one ("BLENDER17-01v0500", 17
-    bytes, 32-byte block heads). [] if the bytes aren't read that way."""
-    import struct
-    try:
-        if raw[:7] != b"BLENDER":
-            return []
-        if raw[7:9] == b"17":
-            pos, head = 17, struct.Struct("<4siQqq")            # code, SDNA index, old address, length, count
-            length = lambda t: t[3]
-        elif raw[7:8] == b"-" and raw[8:9] == b"v":
-            pos, head = 12, struct.Struct("<4siQii")            # code, length, old address, SDNA index, count
-            length = lambda t: t[1]
-        else:
-            return []
-        out = []
-        while pos + head.size <= len(raw):
-            t = head.unpack_from(raw, pos)
-            n = length(t)
-            if n < 0 or pos + head.size + n > len(raw):
-                return []
-            out.append((pos, t[0], head.size + n))
-            if t[0] == b"ENDB":
-                return out
-            pos += head.size + n
-        return []
-    except Exception:
-        return []
-
-
-def hash_of(raw: bytes) -> bytes:
-    """Digest of the mesh as written: its own blocks only (the mesh and its shape keys, each with the
-    DATA blocks that follow it). D150: Blender 5.0 to 5.2 write a material slightly differently each
-    time (one byte of its data), so a digest of the whole file made a visit that changed nothing a step
-    whenever the mesh had a material. Bytes that aren't read as blocks: a digest of every byte."""
-    import hashlib
-    h = hashlib.blake2b(digest_size=16)
-    blocks = blend_blocks(raw)
-    if not blocks:
-        h.update(raw)
-        return h.digest()
-    own = False
-    mv = memoryview(raw)
-    for pos, code, n in blocks:
-        if code != b"DATA":
-            own = code in _OWN_IDS
-        if own:
-            h.update(mv[pos:pos + n])
-    return h.digest()
+# Reading the blocks is the engine's (24.12, #140; native/src/multires.rs); the Python is
+# tests/reference/multires_blocks.py.
+#   blend_blocks(raw) -> [(offset, code, length)] of each block of a .blend file written by Blender 4.2 to 5.x: the old
+#       header ("BLENDER-v402", 12 bytes, 24-byte block heads) or the new one ("BLENDER17-01v0500", 17 bytes,
+#       32-byte block heads). [] if the bytes aren't read that way.
+#   hash_of(raw) -> bytes: blake2b (16 bytes) of the mesh as written: its own blocks only (the mesh and its shape
+#       keys, each with the DATA blocks that follow it). D150: Blender 5.0 to 5.2 write a material slightly
+#       differently each time, so a digest of the whole file made a visit that changed nothing a step whenever the
+#       mesh had a material. D223: 4.2 writes memory addresses (a block's head, the pointers to it) and the ID's
+#       depsgraph tags, which change while the mesh doesn't (leaving Sculpt Mode after a jump allocates a layer
+#       again): the structs are read as adapters/snapdigest reads them, the raw data without its address. Bytes that
+#       aren't read as blocks: a digest of every byte.
+blend_blocks = _ENGINE.multires_blend_blocks
+hash_of = _ENGINE.multires_hash_of
 
 
 def begin_visit(obj) -> None:
@@ -232,6 +190,7 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
+    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
     _BASE[uid] = (digest, after)
     return r
 

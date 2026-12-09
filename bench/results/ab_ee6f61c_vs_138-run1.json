@@ -1,0 +1,237 @@
+{
+ "a": {
+  "label": "ee6f61c",
+  "root": "rootA2",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "python",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 21,
+   "native_module": "hs_bench_native\\hindsight_native-0.22.0-cp311-abi3-win_amd64\\hindsight_native\\__init__.py",
+   "native_api": 21,
+   "native_version": null
+  }
+ },
+ "b": {
+  "label": "138-run1",
+  "root": "rootB2",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "python",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 21,
+   "native_module": "hs_bench_native\\hindsight_native-0.22.1dev138-cp311-abi3-win_amd64\\hindsight_native\\__init__.py",
+   "native_api": 21,
+   "native_version": null
+  }
+ },
+ "rounds": 3,
+ "quick": false,
+ "only": [
+  "movie"
+ ],
+ "started": "2026-11-29 09:33:29",
+ "cores": 12,
+ "load_average_per_round": [
+  {
+   "round": 1,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 2,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 3,
+   "start": null,
+   "end": null
+  }
+ ],
+ "elapsed_s_after_round": [
+  69,
+  131,
+  199
+ ],
+ "summary": {
+  "A": {
+   "movie_addon_ms_per_frame_100k": {
+    "min": 0.6025,
+    "median": 0.663,
+    "spread": 0.08810289389067517,
+    "rounds": 3,
+    "unit": "ms",
+    "tracemalloc_mb": 0.084,
+    "hwm_mb": 0.0
+   },
+   "movie_frame_set_ms_per_frame_100k": {
+    "min": 6.4192,
+    "median": 7.3629,
+    "spread": 0.10160451379705553,
+    "rounds": 3,
+    "unit": "ms"
+   }
+  },
+  "B": {
+   "movie_addon_ms_per_frame_100k": {
+    "min": 0.6103,
+    "median": 0.6563,
+    "spread": 0.07070863699798415,
+    "rounds": 3,
+    "unit": "ms",
+    "tracemalloc_mb": 0.084,
+    "hwm_mb": 0.0
+   },
+   "movie_frame_set_ms_per_frame_100k": {
+    "min": 6.6406,
+    "median": 7.3432,
+    "spread": 0.08202221193891726,
+    "rounds": 3,
+    "unit": "ms"
+   }
+  }
+ },
+ "per_round": {
+  "A": [
+   {
+    "movie_addon_ms_per_frame_100k": {
+     "min_ms": 0.6307,
+     "median_ms": 0.663,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150,
+     "tracemalloc_mb": 0.084,
+     "hwm_mb": 0.0
+    },
+    "movie_frame_set_ms_per_frame_100k": {
+     "min_ms": 7.1411,
+     "median_ms": 7.4973,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150
+    }
+   },
+   {
+    "movie_addon_ms_per_frame_100k": {
+     "min_ms": 0.6025,
+     "median_ms": 0.622,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150,
+     "tracemalloc_mb": 0.084,
+     "hwm_mb": 0.0
+    },
+    "movie_frame_set_ms_per_frame_100k": {
+     "min_ms": 6.4192,
+     "median_ms": 6.8058,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150
+    }
+   },
+   {
+    "movie_addon_ms_per_frame_100k": {
+     "min_ms": 0.614,
+     "median_ms": 0.6768,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150,
+     "tracemalloc_mb": 0.084,
+     "hwm_mb": 0.0
+    },
+    "movie_frame_set_ms_per_frame_100k": {
+     "min_ms": 6.9843,
+     "median_ms": 7.3629,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150
+    }
+   }
+  ],
+  "B": [
+   {
+    "movie_addon_ms_per_frame_100k": {
+     "min_ms": 0.615,
+     "median_ms": 0.6563,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150,
+     "tracemalloc_mb": 0.084,
+     "hwm_mb": 0.0
+    },
+    "movie_frame_set_ms_per_frame_100k": {
+     "min_ms": 6.6406,
+     "median_ms": 6.9152,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150
+    }
+   },
+   {
+    "movie_addon_ms_per_frame_100k": {
+     "min_ms": 0.6103,
+     "median_ms": 0.6449,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150,
+     "tracemalloc_mb": 0.084,
+     "hwm_mb": 0.0
+    },
+    "movie_frame_set_ms_per_frame_100k": {
+     "min_ms": 6.9576,
+     "median_ms": 7.3432,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150
+    }
+   },
+   {
+    "movie_addon_ms_per_frame_100k": {
+     "min_ms": 0.6539,
+     "median_ms": 0.6905,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150,
+     "tracemalloc_mb": 0.084,
+     "hwm_mb": 0.0
+    },
+    "movie_frame_set_ms_per_frame_100k": {
+     "min_ms": 6.93,
+     "median_ms": 7.4824,
+     "n": 5,
+     "frames": 301,
+     "goto_calls": 151,
+     "vertices": 100000,
+     "steps": 150
+    }
+   }
+  ]
+ }
+}

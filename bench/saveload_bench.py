@@ -1,6 +1,7 @@
 """Save and load of a large history inside Blender, history folder and embedded, time and memory.
 
 Run: <bpy python> bench/saveload_bench.py ROOT N STEPS [REPS]
+  or:  blender -b --factory-startup --python bench/saveload_bench.py -- ROOT N STEPS [REPS]
   ROOT   checkout whose `hindsight` package is measured (run old and new alternately)
   N      vertices of the mesh (the steps touch about 2% of them, as bench_bl.Stroker does)
   STEPS  steps in the history (the newest 64 kept raw, the rest packed, as while sculpting)
@@ -14,6 +15,8 @@ the system temp folder): every build is measured on the same bytes. One real str
 first so the object, its history and the baseline are set up by the add-on itself.
 """
 import os, sys
+if "--" in sys.argv:   # run by a Blender binary: `blender -b --python this.py -- ROOT N STEPS [REPS]`
+    sys.argv = sys.argv[:1] + sys.argv[sys.argv.index("--") + 1:]
 ROOT = os.path.abspath(sys.argv[1])
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -46,20 +49,14 @@ CACHE = os.environ.get("HS_BENCH_CACHE") or os.path.join(tempfile.gettempdir(), 
 _LEN = struct.Struct("<Q")
 
 
-def proc(field):
-    with open("/proc/self/status") as fh:
-        for line in fh:
-            if line.startswith(field + ":"):
-                return int(line.split()[1]) * 1024
-    return 0
+proc = K.proc  # 0 where there is no /proc (Windows)
 
 
 class Peak:
     def __enter__(self):
         gc.collect()
         self.rss0 = proc("VmRSS")
-        with open("/proc/self/clear_refs", "w") as fh:
-            fh.write("5")
+        K.reset_hwm()
         tracemalloc.start()
         tracemalloc.reset_peak()
         self.t0 = time.perf_counter()
@@ -145,27 +142,26 @@ def main():
     out = {"n": N, "steps": n_entries, "history_mb": round(hist_bytes / 2 ** 20, 2)}
     tmp = tempfile.mkdtemp(prefix="hs_saveload_")
     try:
-        for mode in ("SIDECAR", "EMBED"):
-            SETTINGS.save_mode = mode
-            blend = os.path.join(tmp, f"s_{mode}.blend")
-            rows = {"save": [], "load": []}
-            for _ in range(REPS):
-                if runtime.packer is not None:
-                    runtime.packer.drain(60)
-                with Peak() as p:
-                    bpy.ops.wm.save_as_mainfile(filepath=blend)
-                rows["save"].append(p)
-                with Peak() as p:
-                    bpy.ops.wm.open_mainfile(filepath=blend)
-                rows["load"].append(p)
-                got = sum(len(x.entries) for x in runtime.reg().histories.values())
-                assert got == n_entries, (mode, got, n_entries)   # (nothing here keeps the registry)
-            for k, ps in rows.items():
-                out[f"{k}_{mode}"] = {
-                    "ms_med": round(statistics.median(p.ms for p in ps), 1),
-                    "ms_min": round(min(p.ms for p in ps), 1),
-                    "py_mb": round(max(p.py for p in ps) / 2 ** 20, 2),
-                    "rss_mb": round(statistics.median(p.rss for p in ps) / 2 ** 20, 2)}
+        mode = "EMBED"  # #48: every save puts the history in the .blend (V1's name for that in the keys)
+        blend = os.path.join(tmp, f"s_{mode}.blend")
+        rows = {"save": [], "load": []}
+        for _ in range(REPS):
+            if runtime.packer is not None:
+                runtime.packer.drain(60)
+            with Peak() as p:
+                bpy.ops.wm.save_as_mainfile(filepath=blend)
+            rows["save"].append(p)
+            with Peak() as p:
+                bpy.ops.wm.open_mainfile(filepath=blend)
+            rows["load"].append(p)
+            got = sum(len(x.entries) for x in runtime.reg().histories.values())
+            assert got == n_entries, (mode, got, n_entries)   # (nothing here keeps the registry)
+        for k, ps in rows.items():
+            out[f"{k}_{mode}"] = {
+                "ms_med": round(statistics.median(p.ms for p in ps), 1),
+                "ms_min": round(min(p.ms for p in ps), 1),
+                "py_mb": round(max(p.py for p in ps) / 2 ** 20, 2),
+                "rss_mb": round(statistics.median(p.rss for p in ps) / 2 ** 20, 2)}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print("RESULT " + json.dumps(out))
