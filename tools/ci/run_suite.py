@@ -9,8 +9,9 @@ A positional argument is a substring of test file names (what run_tests.py takes
 environment passes through. --known-fail NAME (repeatable) names a test file whose failure
 is reported as "known" and does not fail the run; the file still runs and its log is kept. Use it only
 for failures that come from the machine (a missing file or Blender binary), never to hide a bug.
-Writes a Markdown summary to $GITHUB_STEP_SUMMARY when that is set. Exit 0 all good, 1 failures,
-2 nothing ran.
+Writes a Markdown summary to $GITHUB_STEP_SUMMARY when that is set, and under GitHub Actions one
+error annotation per failed file with the tail of its output (annotations can be read through the
+check-runs API when job logs cannot). Exit 0 all good, 1 failures, 2 nothing ran.
 """
 import argparse
 import os
@@ -54,6 +55,8 @@ def main(argv=None):
         log = open(a.log, "w", encoding="utf-8", errors="replace")
     t0 = time.time()
     rows = []
+    tails = {}                     # file -> the indented output lines run_tests.py prints after its FAIL line
+    cur = None
     p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, encoding="utf-8", errors="replace")
     for line in p.stdout:
@@ -64,6 +67,13 @@ def main(argv=None):
         m = LINE.match(line)
         if m:
             rows.append(m)
+            cur = m.group("file") if m.group(1) == "FAIL" else None
+            if cur:
+                tails[cur] = []
+        elif cur and line.startswith("    "):
+            tails[cur].append(line.rstrip()[4:])
+        else:
+            cur = None
     p.wait()
     if log:
         log.close()
@@ -87,10 +97,21 @@ def main(argv=None):
         with open(out, "a", encoding="utf-8") as fh:
             fh.write("\n".join(md) + "\n")
     print("\n".join(md))
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for m in bad:
+            print(annotation(m, tails.get(m.group("file"), [])), flush=True)
     if not rows:
         print("no test file ran (bad filter?)")
         return 2
     return 1 if bad or (p.returncode not in (0, 1)) else 0
+
+
+def annotation(m, tail):
+    """A GitHub workflow command that makes an error annotation for one failed test file."""
+    f = m.group("file")
+    msg = f"pass={m.group('p')} fail={m.group('f')} rc={m.group('rc')}\n" + "\n".join(tail[-30:])
+    msg = msg[-4000:].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::error file=tests/{f},title={f} failed::{msg}"
 
 
 if __name__ == "__main__":
