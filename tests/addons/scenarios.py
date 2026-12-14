@@ -218,6 +218,35 @@ def _looptools(tmp):
             ("LoopTools space", tool(lambda: bpy.ops.mesh.looptools_space()))]
 
 
+def _bool_tool(tmp):
+    def difference():
+        for o in C.view_layer.objects:
+            o.select_set(o.name in ("A", "B"))
+        C.view_layer.objects.active = bpy.data.objects["A"]
+        bpy.ops.object.boolean_auto_difference()
+    return [("boolean difference of B from A", difference)]
+
+
+def _mmd_tools(tmp):
+    return [("create an MMD model", lambda: bpy.ops.mmd_tools.create_mmd_model_root_object(name_j="HS", name_e="HS", scale=1.0))]
+
+
+def _vrm(tmp):
+    return [("add a VRM humanoid armature", lambda: bpy.ops.icyp.make_basic_armature())]
+
+
+def _sapling_tree_gen(tmp):
+    return [("add a tree", lambda: bpy.ops.curve.tree_add())]
+
+
+def _mio3_uv(tmp):
+    return [("checker map", lambda: bpy.ops.mio3uv.checker_map())]
+
+
+def _mpfb(tmp):
+    return [("create a human", lambda: bpy.ops.mpfb.create_human())]
+
+
 EXT = "bl_ext.user_default."
 
 SCENARIOS = {
@@ -231,7 +260,13 @@ SCENARIOS = {
     "copy_global_transform": _copy_global_transform,
     "cycles": _cycles,
     "viewport_vr_preview": _vr,
+    "bl_ext.user_default.bool_tool": _bool_tool,
     "bl_ext.user_default.boltfactory": _boltfactory,
+    "bl_ext.user_default.mio3_uv": _mio3_uv,
+    "bl_ext.user_default.mmd_tools": _mmd_tools,
+    "bl_ext.user_default.mpfb": _mpfb,
+    "bl_ext.user_default.sapling_tree_gen": _sapling_tree_gen,
+    "bl_ext.user_default.vrm": _vrm,
     "bl_ext.user_default.cell_fracture": _cell_fracture,
     "bl_ext.user_default.copy_attributes_menu": _copy_attributes_menu,
     "bl_ext.user_default.extra_curve_objectes": _extra_curve_objectes,

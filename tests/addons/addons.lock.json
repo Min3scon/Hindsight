@@ -94,5 +94,53 @@
   "sha256": "990bac36be4c6a39c4506c84a689c5ec45e1a4b43995542cd0b058663f190478",
   "blender_min": "4.2.0",
   "blender_max": null
+ },
+ {
+  "id": "bool_tool",
+  "version": "2.1.0",
+  "url": "https://extensions.blender.org/download/sha256:d3a282db25925d115dd1a7638aa28116f2f9198423b0afb6179e8127d59c06e1/add-on-bool-tool-v2.1.0.zip",
+  "sha256": "d3a282db25925d115dd1a7638aa28116f2f9198423b0afb6179e8127d59c06e1",
+  "blender_min": "4.5.0",
+  "blender_max": null
+ },
+ {
+  "id": "mmd_tools",
+  "version": "4.5.14",
+  "url": "https://extensions.blender.org/download/sha256:ed3b78184ae9862be0df04e2e147803d011ad067edd8c31029c92fb719e19a6f/add-on-mmd-tools-v4.5.14.zip",
+  "sha256": "ed3b78184ae9862be0df04e2e147803d011ad067edd8c31029c92fb719e19a6f",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "vrm",
+  "version": "4.10.5",
+  "url": "https://extensions.blender.org/download/sha256:5f0dd6a277f33961cc453ca401d36ae99272f6bcd06994e8c375d2b922b44bf1/add-on-vrm-v4.10.5.zip",
+  "sha256": "5f0dd6a277f33961cc453ca401d36ae99272f6bcd06994e8c375d2b922b44bf1",
+  "blender_min": "4.2.0",
+  "blender_max": "5.4.0"
+ },
+ {
+  "id": "mio3_uv",
+  "version": "2.2.0",
+  "url": "https://extensions.blender.org/download/sha256:597e349839c347c7894381b4fcbcea7777ec034f604ad753bcb1038323478219/add-on-mio3-uv-v2.2.0.zip",
+  "sha256": "597e349839c347c7894381b4fcbcea7777ec034f604ad753bcb1038323478219",
+  "blender_min": "5.0.0",
+  "blender_max": null
+ },
+ {
+  "id": "mpfb",
+  "version": "2.0.18",
+  "url": "https://extensions.blender.org/download/sha256:c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad/add-on-mpfb-v2.0.18.zip",
+  "sha256": "c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "sapling_tree_gen",
+  "version": "1.3.0",
+  "url": "https://extensions.blender.org/download/sha256:68f2c0cad7406ec5a1bd5915d861a5bef3fe1e4fd1cf28aa8993e89af4734043/add-on-sapling-tree-gen-v1.3.0.zip",
+  "sha256": "68f2c0cad7406ec5a1bd5915d861a5bef3fe1e4fd1cf28aa8993e89af4734043",
+  "blender_min": "5.2.0",
+  "blender_max": null
  }
 ]

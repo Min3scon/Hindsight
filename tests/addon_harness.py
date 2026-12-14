@@ -429,8 +429,9 @@ def _inner(argv):
     ap.add_argument("--addon", required=True)
     ap.add_argument("--import-from")
     ap.add_argument("--max-props", type=int, default=40)
+    ap.add_argument("--no-sweep", action="store_true")
     a = ap.parse_args(argv)
-    res = run_addon(a.addon, a.import_from, max_props=a.max_props)
+    res = run_addon(a.addon, a.import_from, max_props=a.max_props, sweep=not a.no_sweep)
     print("RESULT " + json.dumps(res), flush=True)
     H.finish()
 
@@ -473,6 +474,7 @@ def main(argv):
     ap.add_argument("--only", default="", help="comma-separated module names")
     ap.add_argument("--max-props", type=int, default=40, help="settings swept per add-on (0: all)")
     ap.add_argument("--out", default=os.path.join(ROOT, ".tmp", "addon_results.jsonl"))
+    ap.add_argument("--no-sweep", action="store_true", help="operators only (no settings sweep)")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per add-on")
     a = ap.parse_args(argv)
     sys.path.insert(0, HERE)
@@ -493,7 +495,7 @@ def main(argv):
         if a.only:
             mods = [m for m in mods if m in a.only.split(",")]
         for mod in mods:
-            args = ["--addon", mod, "--max-props", str(a.max_props)] + (["--import-from", found[mod]] if found else [])
+            args = ["--addon", mod, "--max-props", str(a.max_props)] + (["--no-sweep"] if a.no_sweep else []) + (["--import-from", found[mod]] if found else [])
             cmd = ([exe, __file__] if module_mode else
                    [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", __file__, "--"]) + args
             try:
