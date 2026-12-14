@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import binascii
 import hashlib
+import json
 import os
 import shutil
 import tempfile
@@ -29,12 +30,13 @@ from ..core.journal import Journal
 from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry
 from ..core.types import SETTINGS
-from . import guard, idmap, log, runtime
+from . import adapters, guard, idmap, log, runtime
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
 DATA_BIN_PROP = "hindsight_data_bin"    # R061: the registry's bytes as they are (no base64)
 SIDECAR_PROP = "sidecar"
+ADDONS_PROP = "hindsight_addons"        # #15: JSON, the add-ons whose settings the history has (adapters.addons)
 PARTS_PROP = "hindsight_parts"          # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md)
 UNREADABLE_PARTS_PROP = "hindsight_parts_unreadable"
 MISSING_TEXT = "History folder missing. Keep '{folder}' next to the .blend to see this file's history"
@@ -426,6 +428,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         _MOVED_IN["folder"] = (bool(text.get(SIDECAR_PROP)) and not _PROTECT["sidecar"]
                                and _same_path(_handler_path(args), _current_blend()))
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
+        text[ADDONS_PROP] = json.dumps(adapters.addons.ADDON_OF, sort_keys=True)
         old = None
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
@@ -835,6 +838,10 @@ def on_load_post(*args) -> None:
     runtime.missing_message[0] = None
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
+    saved = None
+    with contextlib.suppress(Exception):
+        saved = json.loads(text[ADDONS_PROP])
+    adapters.addons.reset(saved if isinstance(saved, dict) else None)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     reg = _load_registry(path, text)
 
