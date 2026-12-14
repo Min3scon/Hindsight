@@ -1,7 +1,7 @@
 //! Byte compression: the twin of hindsight/core/codec.py (now in tests/reference).
 //!
 //! Blob = one codec id byte, then the payload. Ids: 0 none, 1 zlib level 1, 2 lz4 frame, 3 zstd
-//! level 3, 4 zstd strong (level 15 for data up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4 and 5
+//! level 9 (level 3 before R116; any level decodes the same), 4 zstd strong (level 15 for data up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4 and 5
 //! ("strong", written by background recompression) decode exactly like 3 and 1.
 //!
 //! All three libraries are C, built from source (zstd-sys, libz-sys, lz4-sys), so the bytes written
@@ -16,6 +16,10 @@ pub const ZLIB: u8 = 1;
 pub const LZ4: u8 = 2;
 pub const ZSTD: u8 = 3;
 pub const ZSTD_MAX: u8 = 4;
+/// R116 (#17): the zstd level of a quick (not strong) blob, a stroke's step as first recorded. Level 9
+/// instead of 3: stroke steps 1.6% smaller at 100k and 1.9% at 1M. The level is not stored; a frame
+/// written at level 3 decodes the same way.
+pub const QUICK_LEVEL: i32 = 9;
 pub const ZLIB_MAX: u8 = 5;
 /// The strong zstd level for data over 1 MB (compressed with a window as large as the data and long
 /// distance matching): a topology step's two meshes. R072 measured level 15 there at 0.15 of level
@@ -104,7 +108,7 @@ fn zstd_compress(data: &[u8], strong: bool) -> Result<Vec<u8>, Err> {
                     .map_err(|_| blob("zstd: bad level"))?;
                 Ok(x)
             };
-            *g = Some((mk(3)?, mk(STRONG_LEVEL)?));
+            *g = Some((mk(QUICK_LEVEL)?, mk(STRONG_LEVEL)?));
         }
         let (n, s) = g.as_mut().unwrap();
         let ctx = if strong { s } else { n };
