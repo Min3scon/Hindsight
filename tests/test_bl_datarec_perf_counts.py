@@ -15,6 +15,8 @@
     before and after, in an id frame (R057);
   - recorded steps share their object id, mode and label strings (R058: Blender gives a new string
     each time they are read, about 150 bytes held per step);
+  - a commit reads the Object rows that are numbers or flags (transforms, the parent inverse, hide flags)
+    of every object at once, and what it reads that way is exactly what one object at a time reads (#18);
   - opening a file hashes each recorded mesh once to tell whether it changed without Hindsight (R045:
     it was hashed twice when unchanged, the usual case).
 
@@ -309,10 +311,65 @@ def test_steps_share_their_strings():
         assert all(v is vals[0] for v in vals), (key, [id(v) for v in vals])
 
 
+def test_commit_reads_object_rows_in_one_batch():
+    scene(80, tracked=True)
+    from hindsight.bl.adapters import core
+    got = []
+    orig = core._read_batch
+    core._read_batch = lambda: got.append(orig()) or got[-1]
+    try:
+        datarec.finish_operation("Select")
+    finally:
+        core._read_batch = orig
+    assert len(got) == 1, got
+    index, cols = got[0]                # not False: every batched row could be read at once
+    assert len(index) == 80 and {"location", "matrix_parent_inverse", "hide_select"} <= set(cols), cols
+
+
+def test_batched_rows_are_the_rows_read_one_at_a_time():
+    import mathutils
+    from hindsight.bl import adapters
+    scene(40, tracked=False)
+    obs = [o for o in C.scene.objects]
+    ob = {o.name: o for o in obs}
+    a = ob["N1"]
+    a.parent = ob["N0"]
+    a.parent_type = "VERTEX_3"
+    a.parent_vertices = (0, 1, 2)
+    ob["N2"].matrix_parent_inverse = mathutils.Matrix(((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (0, 0, 0, 1)))
+    ob["N3"].keyframe_insert("location", index=1)
+    ob["N4"].hide_select = True
+    ob["N4"].hide_render = True
+    ob["N5"].rotation_mode = "AXIS_ANGLE"
+    ob["N5"].rotation_axis_angle = (0.3, 0.1, 1.0, 0.7)
+    ob["N6"].scale = (0.1, 1 / 3, 1e-7)
+    ob["N7"].delta_rotation_quaternion = (0.9, 0.1, 0.2, 0.3)
+    for o in obs:
+        datarec.set_tracked(o, True)
+    datarec.set_tracked(C.scene, True)
+    datarec.finish_operation("baseline")
+    datarec.finish_operation("Select")
+    rna = adapters.ADAPTERS["rna"]
+    for o in obs:
+        st = datarec._state(idmap.uid_of(o)).values
+        one = rna.capture(o)            # outside a commit: one object at a time
+        held = {p: st[("rna", p)] for p in one}
+        assert datarec._STRICT_SAME(held, one), (o.name, held, one)
+    ob["N20"].location.x += 0.25
+    ob["N21"].hide_select = True        # tells the depsgraph nothing
+    C.view_layer.update()
+    steps = datarec.finish_operation("Move")
+    assert len(steps) == 2, steps
+    for name, path in (("N20", "location"), ("N21", "hide_select")):
+        st = datarec._state(idmap.uid_of(ob[name])).values
+        assert datarec._STRICT_SAME(st[("rna", path)], rna.capture(ob[name])[path]), name
+
+
 for fn in (test_sculpting_only_timer_reads_nothing, test_depsgraph_update_does_not_search_every_id,
            test_one_objects_read_per_commit, test_prime_reads_each_mesh_once,
            test_open_hashes_each_mesh_once, test_selection_only_operator_reads_the_selection,
            test_selection_only_operator_in_edit_mode_reads_no_mesh, test_transform_in_edit_mode_reads_no_topology,
-           test_global_drag_reads_no_recorded_values, test_steps_share_their_strings):
+           test_global_drag_reads_no_recorded_values, test_steps_share_their_strings,
+           test_commit_reads_object_rows_in_one_batch, test_batched_rows_are_the_rows_read_one_at_a_time):
     H.run(fn)
 H.finish()
