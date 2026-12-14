@@ -104,6 +104,122 @@ def _vr(tmp):
     return [("add a VR landmark", lambda: bpy.ops.view3d.vr_landmark_add())]
 
 
+def _edit(name, fn):
+    """Run fn on a mesh in Edit Mode and come back to Object Mode (the step is the leaving)."""
+    select(name)
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        fn()
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def _select_verts(name, picks):
+    import bmesh
+    ob = bpy.data.objects[name]
+    bm = bmesh.from_edit_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+    for v in bm.verts:
+        v.select_set(False)
+    for i in picks(bm):
+        bm.verts[i].select_set(True)
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(ob.data)
+
+
+def _noisy_ring():
+    """A ring of 12 vertices pushed off its plane, for the LoopTools tools and F2."""
+    bpy.ops.mesh.primitive_circle_add(vertices=12, radius=1.0, location=(4, 0, 0))
+    ob = C.object
+    ob.name = "HS Ring"
+    for i, v in enumerate(ob.data.vertices):
+        v.co.z = 0.2 * ((i * 7) % 5 - 2)
+        v.co.x *= 1.0 + 0.15 * (i % 3)
+
+
+def _boltfactory(tmp):
+    return [("add a bolt", lambda: bpy.ops.mesh.bolt_add())]
+
+
+def _cell_fracture(tmp):
+    def fracture():
+        select("A")
+        bpy.ops.object.add_fracture_cell_objects(source={"VERT_OWN"}, source_limit=8, source_noise=0.0,
+                                                 use_smooth_faces=False, use_debug_redraw=False)
+    return [("fracture a mesh into cells", fracture)]
+
+
+def _copy_attributes_menu(tmp):
+    def modifier():
+        select("A")
+        bpy.ops.object.modifier_add(type="SUBSURF")
+
+    def copy():
+        for o in C.view_layer.objects:
+            o.select_set(o.name in ("A", "B"))
+        C.view_layer.objects.active = bpy.data.objects["A"]
+        bpy.ops.object.copy_selected_modifiers(selection=[True] + [False] * 31)
+    return [("add a modifier to A", modifier), ("copy selected modifiers to B", copy)]
+
+
+def _view3d():
+    """A context with the 3D View of the background window, for operators that read context.space_data."""
+    w = bpy.context.window_manager.windows[0]
+    ar = next(a for a in w.screen.areas if a.type == "VIEW_3D")
+    return bpy.context.temp_override(window=w, area=ar, region=next(r for r in ar.regions if r.type == "WINDOW"))
+
+
+def _extra_curve_objectes(tmp):
+    return [("add a spiral curve", lambda: bpy.ops.curve.spirals()),
+            ("add a braid", lambda: bpy.ops.curve.add_braid()),
+            ("add curveaceous galore", lambda: bpy.ops.curve.curveaceous_galore())]
+
+
+def _extra_mesh_objects(tmp):
+    return [("add a diamond", lambda: bpy.ops.mesh.primitive_diamond_add()),
+            ("add a star", lambda: bpy.ops.mesh.primitive_star_add()),
+            ("add a gear", lambda: bpy.ops.mesh.primitive_gear())]
+
+
+def _f2(tmp):
+    """F2's operator only runs from a key press (its invoke reads the event; headless it passes through), so the
+    scenario calls the function its invoke calls for one selected edge, with the event's mouse position given."""
+    def make_face():
+        import importlib
+        import types
+        import bmesh
+        f2 = importlib.import_module(EXT + "f2")
+
+        def go():
+            bpy.ops.mesh.select_mode(type="VERT")
+            _select_verts("HS Ring", lambda bm: [0, 1])
+            ob = bpy.data.objects["HS Ring"]
+            bm = bmesh.from_edit_mesh(ob.data)
+            edge = next(e for e in bm.edges if e.select)
+            with _view3d():
+                f2.quad_from_edge(bm, edge, bpy.context, types.SimpleNamespace(mouse_region_x=300, mouse_region_y=200))
+            bmesh.update_edit_mesh(ob.data)
+        _edit("HS Ring", go)
+    return [("add a ring", _noisy_ring), ("F2: a face from one edge", make_face)]
+
+
+def _looptools(tmp):
+    def tool(fn):
+        def run():
+            def go():
+                bpy.ops.mesh.select_mode(type="VERT")
+                bpy.ops.mesh.select_all(action="SELECT")
+                fn()
+            _edit("HS Ring", go)
+        return run
+    return [("add a noisy ring", _noisy_ring),
+            ("LoopTools flatten", tool(lambda: bpy.ops.mesh.looptools_flatten(plane="best_fit"))),
+            ("LoopTools circle", tool(lambda: bpy.ops.mesh.looptools_circle())),
+            ("LoopTools space", tool(lambda: bpy.ops.mesh.looptools_space()))]
+
+
+EXT = "bl_ext.user_default."
+
 SCENARIOS = {
     "io_scene_fbx": _export_import("fbx", lambda: bpy.ops.export_scene.fbx, lambda: bpy.ops.import_scene.fbx),
     "io_scene_gltf2": _export_import("glb", lambda: bpy.ops.export_scene.gltf, lambda: bpy.ops.import_scene.gltf),
@@ -115,4 +231,11 @@ SCENARIOS = {
     "copy_global_transform": _copy_global_transform,
     "cycles": _cycles,
     "viewport_vr_preview": _vr,
+    "bl_ext.user_default.boltfactory": _boltfactory,
+    "bl_ext.user_default.cell_fracture": _cell_fracture,
+    "bl_ext.user_default.copy_attributes_menu": _copy_attributes_menu,
+    "bl_ext.user_default.extra_curve_objectes": _extra_curve_objectes,
+    "bl_ext.user_default.extra_mesh_objects": _extra_mesh_objects,
+    "bl_ext.user_default.f2": _f2,
+    "bl_ext.user_default.looptools": _looptools,
 }

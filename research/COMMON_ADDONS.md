@@ -1184,8 +1184,7 @@ Fetched with `tests/addons/fetch_addons.py` (pinned in `tests/addons/addons.lock
 `bpy.ops.extensions.package_install_files` into the user repository (`bl_ext.user_default.<id>`) and removed after. Blender 4.2.23 and
 5.3.0 (test venvs). All 12 pass on both (`tests/addon_harness.py --addons-dir`). "0 ops" means the harness has no scenario for the
 add-on's operators and no setting on a datablock: only loading, saving, reopening and reopening with it missing were checked, not its
-tools. Still to do for these: scenarios for their operators (Extra Mesh Objects, Extra Curve Objects, BoltFactory, Cell Fracture,
-Copy Attributes, F2, LoopTools), and the rest of the list.
+tools (the seven are now covered, see below). Still to do: the rest of the #12 list.
 
 | Add-on (version) | ops / steps / settings swept (both Blenders) |
 |---|---|
@@ -1194,4 +1193,15 @@ Copy Attributes, F2, LoopTools), and the rest of the list.
 | auto_mirror 2.5.4 | 9 / 9 / 9 |
 | print3d_toolbox 1.5.0 | 13 / 12 / 12 |
 | ucupaint 3.0.2 | 40 / 40 / 40 |
-| boltfactory 0.7.1, cell_fracture 0.2.1, copy_attributes_menu 0.6.3, extra_curve_objectes 0.2.0, extra_mesh_objects 0.4.1, f2 1.8.5, looptools 4.7.7 | 0 / 0 / 0 |
+| boltfactory 0.7.1 | 1 / 1 / 0 (add a bolt) |
+| cell_fracture 0.2.1 | 1 / 1 / 0 (fracture a mesh into cells) |
+| copy_attributes_menu 0.6.3 | 2 / 2 / 0 (modifier added, copied to a second object) |
+| extra_mesh_objects 0.4.1 | 3 / 3 / 0 (diamond, star, gear) |
+| f2 1.8.5 | 2 / 2 / 0 (a ring, then F2's face-from-an-edge, Edit Mode; the operator itself needs a key event) |
+| looptools 4.7.7 | 4 / 4 / 0 (a ring, then flatten, circle, space, in Edit Mode) |
+| extra_curve_objectes 0.2.0 | 3 / 3 / 0: **fails on 4.2, 5.0, 5.1, 5.2, 5.3** (its curves are left in Edit Mode; a walk raises, issue #241) |
+
+Second pass (same day): operator scenarios for the seven that had none, on Blender 4.2.23, 5.0.1, 5.1.2, 5.2.2 and 5.3.0 (engine API 24
+from per-version `.deps-<ver>` built from the wheel). Six pass on all five (record, scrub, reload, add-on missing). Extra Curve Objects
+fails on all five for #241 (`tests/test_bl_t1_curve_edit_walk.py`, a failing test until that is fixed). Its Torus Knot, Taper, Smooth and
+Bounce operators need a window or a 3D View headless and were not used.
