@@ -37,6 +37,9 @@ POSE_SKIP = None          # set with bpy: the oracle's skips plus a pose bone's 
 PHASES = ("record", "scrub", "reload", "addon missing", "addon state")
 
 
+EXT_PREFIX = "bl_ext.user_default."      # where Blender puts an extension installed into the user repository
+
+
 def find_addons(folder):
     """(module, folder to import it from) for every add-on in `folder`: a package (__init__.py or
     blender_manifest.toml), a single .py, or a .zip of either (unpacked into its own scratch folder)."""
@@ -44,16 +47,15 @@ def find_addons(folder):
     for name in sorted(os.listdir(folder)):
         p = os.path.join(folder, name)
         if name.endswith(".zip"):
-            dest = tempfile.mkdtemp(prefix="hs_addon_zip_")
             with zipfile.ZipFile(p) as z:
                 names = z.namelist()
-                flat = "__init__.py" in names           # an extension zip: its files at the top, its id in the manifest
-                if flat:
-                    mod = (tomllib.loads(z.read("blender_manifest.toml").decode())["id"]
-                           if "blender_manifest.toml" in names else os.path.splitext(name)[0].replace("-", "_"))
-                else:
-                    mod = names[0].split("/")[0]
-                z.extractall(os.path.join(dest, mod) if flat else dest)
+                if "blender_manifest.toml" in names:             # an extension: installed by Blender's own API in the run
+                    mod = tomllib.loads(z.read("blender_manifest.toml").decode())["id"]
+                    out.append((EXT_PREFIX + mod, "zip:" + os.path.abspath(p)))
+                    continue
+                dest = tempfile.mkdtemp(prefix="hs_addon_zip_")
+                mod = names[0].split("/")[0]
+                z.extractall(dest)
             if os.path.exists(os.path.join(dest, mod, "__init__.py")):
                 out.append((mod, dest))
         elif os.path.isdir(p) and any(os.path.exists(os.path.join(p, f)) for f in ("__init__.py", "blender_manifest.toml")):
@@ -283,7 +285,8 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
     res = {"addon": module, "blender": bpy.app.version_string, "status": "pass", "problems": [], "notes": [],
            "phases": [], "ops": 0, "steps": 0, "swept": 0}
     problems, notes = res["problems"], res["notes"]
-    if folder and folder not in sys.path:
+    zipped = bool(folder) and folder.startswith("zip:")
+    if folder and not zipped and folder not in sys.path:
         sys.path.insert(0, folder)
     tmp = tempfile.mkdtemp(prefix="hs_addon_run_")
     newp = {}           # type name -> property ids the add-on registered on it
@@ -299,6 +302,11 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             C.scene.collection.objects.link(bpy.data.objects.new(name, data))
         if module in C.preferences.addons:          # on by default (cycles): off first, to see what it adds
             addon_utils.disable(module, default_set=True)
+        if zipped:                                   # Blender's own install API, into the user repository
+            r = bpy.ops.extensions.package_install_files(filepath=folder[4:], repo="user_default",
+                                                         enable_on_install=False, overwrite=True)
+            if r != {"FINISHED"}:
+                raise RuntimeError(f"cannot load: install API gave {r}")
         before = _props()
         err = []
         addon_utils.enable(module, default_set=True, handle_error=lambda e: err.append(e))
@@ -399,6 +407,12 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             addon_utils.disable(module, default_set=True)
         if folder and folder in sys.path:
             sys.path.remove(folder)
+        if zipped:
+            try:
+                repo = next(i for i, r in enumerate(C.preferences.extensions.repos) if r.module == "user_default")
+                bpy.ops.extensions.package_uninstall(repo_index=repo, pkg_id=module[len(EXT_PREFIX):])
+            except Exception as e:
+                notes.append(f"uninstall: {e}")
     if problems:
         res["status"] = "fail"
     return res

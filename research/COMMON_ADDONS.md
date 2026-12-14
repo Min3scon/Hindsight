@@ -1177,3 +1177,21 @@ Prices from the storefronts that day.
 Not found in any source read: Hair Tool, Archipack, Scatter (the older one). They were left out rather than guessed.
 
 Vendor "not named" means the sources did not name the seller.
+
+### Third-party add-ons run so far (#15, 2026-12-14)
+
+Fetched with `tests/addons/fetch_addons.py` (pinned in `tests/addons/addons.lock.json`, sha256 checked), installed in each run through
+`bpy.ops.extensions.package_install_files` into the user repository (`bl_ext.user_default.<id>`) and removed after. Blender 4.2.23 and
+5.3.0 (test venvs). All 12 pass on both (`tests/addon_harness.py --addons-dir`). "0 ops" means the harness has no scenario for the
+add-on's operators and no setting on a datablock: only loading, saving, reopening and reopening with it missing were checked, not its
+tools. Still to do for these: scenarios for their operators (Extra Mesh Objects, Extra Curve Objects, BoltFactory, Cell Fracture,
+Copy Attributes, F2, LoopTools), and the rest of the list.
+
+| Add-on (version) | ops / steps / settings swept (both Blenders) |
+|---|---|
+| antlandscape 0.2.0 | 40 / 40 / 40 (of 469) |
+| archimesh 1.2.5 | 12 / 12 / 12 |
+| auto_mirror 2.5.4 | 9 / 9 / 9 |
+| print3d_toolbox 1.5.0 | 13 / 12 / 12 |
+| ucupaint 3.0.2 | 40 / 40 / 40 |
+| boltfactory 0.7.1, cell_fracture 0.2.1, copy_attributes_menu 0.6.3, extra_curve_objectes 0.2.0, extra_mesh_objects 0.4.1, f2 1.8.5, looptools 4.7.7 | 0 / 0 / 0 |
