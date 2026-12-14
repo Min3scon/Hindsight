@@ -54,7 +54,79 @@ def test_lost_step_is_reported():
     assert any("lost step" in p and "hidden" in p for p in res["problems"]), res["problems"]
 
 
+PROXY = "hs_downloaded_proxy"
+_PROXY_INIT = '''bl_info = {"name": "HS proxy", "blender": (4, 2, 0), "category": "Object"}
+import bpy
+from tests.addons import hs_fake_addon as F
+def register():
+    F.register()
+    # like mmd_tools: a get/set proxy of the selection under the name "select", next to a property it keeps
+    bpy.types.Object.select = bpy.props.BoolProperty(get=lambda s: s.select_get(), set=lambda s, v: s.select_set(v),
+                                                     options={"SKIP_SAVE"})
+    bpy.types.Object.hs_mark = bpy.props.BoolProperty()
+def unregister():
+    del bpy.types.Object.select, bpy.types.Object.hs_mark
+    F.unregister()
+'''
+
+
+def _proxy_folder():
+    d = tempfile.mkdtemp(prefix="hs_addon_dir_")
+    os.makedirs(os.path.join(d, PROXY))
+    with open(os.path.join(d, PROXY, "__init__.py"), "w") as f:
+        f.write(_PROXY_INIT)
+    return d
+
+
+def _unrecorded(fn):
+    """fn's change with no step made for it: the harness must report it as a lost step."""
+    def op():
+        real = datarec.finish_operation
+
+        def once(label):
+            datarec.finish_operation = real
+        datarec.finish_operation = once
+        fn()
+    return op
+
+
+def _gn_modifier():
+    ng = bpy.data.node_groups.new("HS GN", "GeometryNodeTree")
+    ng.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    ng.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    i, o = ng.nodes.new("NodeGroupInput"), ng.nodes.new("NodeGroupOutput")
+    ng.links.new(i.outputs[0], o.inputs[0])
+    bpy.data.objects["A"].modifiers.new("HS Nodes", "NODES").node_group = ng
+
+
+def test_skipped_reads_are_narrow():
+    """#245's skips (an add-on's Object.select proxy, a Geometry Nodes modifier's node_warnings, vrm's own
+    addon_version preference) leave the properties beside them compared: a change of the add-on's other
+    Object property, or of the same modifier's viewport switch, with no step is still a lost step."""
+    A = lambda: bpy.data.objects["A"]
+    ops = [("pick A alone", lambda: [o.select_set(o.name == "A") for o in C.scene.objects]),   # selection: not state
+           ("mark A, unrecorded", _unrecorded(lambda: setattr(A(), "hs_mark", True)))]
+    res = AH.run_addon(PROXY, _proxy_folder(), max_props=0, sweep=False, ops=ops)
+    assert not any(".select" in p for p in res["problems"]), res["problems"]
+    assert any("lost step" in p and "mark A" in p and "hs_mark" in p for p in res["problems"]), res["problems"]
+
+    ops = [("GN modifier on A", _gn_modifier),
+           ("hide it, unrecorded", _unrecorded(lambda: setattr(A().modifiers["HS Nodes"], "show_viewport", False)))]
+    res = AH.run_addon(PKG, _folder(), max_props=0, sweep=False, ops=ops)
+    assert any("lost step" in p and "hide it" in p and "show_viewport" in p for p in res["problems"]), res["problems"]
+
+    real = AH.O.rna_dump
+    AH.O.rna_dump = lambda d, depth: dict(d)               # a preferences dump, without bpy
+    try:
+        prefs = {"addon_version": (4, 10, 5), "export_only_selections": True}
+        assert AH._prefs("bl_ext.user_default.vrm", prefs) == {"export_only_selections": True}
+        assert AH._prefs("bl_ext.user_default.other", prefs) == prefs        # only vrm's
+    finally:
+        AH.O.rna_dump = real
+
+
 if __name__ == "__main__":
+    H.run(test_skipped_reads_are_narrow)
     H.run(test_folder_addon_passes)
     H.run(test_lost_step_is_reported)
     H.finish()

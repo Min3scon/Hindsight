@@ -35,6 +35,19 @@ ROOT = os.path.dirname(HERE)
 SESSION_ONLY = {"WindowManager", "Screen", "WorkSpace"}       # not saved in the .blend: no history
 POSE_SKIP = None          # set with bpy: the oracle's skips plus a pose bone's evaluated matrices
 PHASES = ("record", "scrub", "reload", "addon missing", "addon state")
+# #245: reads that are not document state, each an exact (collection, property) of the add-on state, with why
+NOT_STATE = {
+    ("objects", "select"): "mmd_tools' Object.select is a SKIP_SAVE get/set proxy of select_get(): view-layer "
+                           "selection, which the recorder does not record by design (datarec.py) and the oracle skips",
+}
+# #245: compared by the index stored in the datablock, not by its read: a dynamic enum whose items come from
+# the active object (selection, again), so the read changes with what is active while the stored value does not
+STORED_ONLY = {("scenes", "MPFB_MC_available_groups")}
+# #245: add-on preferences the add-on itself rewrites, (module's last part, property) -> why
+PREFS_NOT_COMPARED = {
+    ("vrm", "addon_version"): "vrm's own load_post migration (editor/migration.py) writes its version here on "
+                              "every file load: its bookkeeping, not ours and not in the .blend",
+}
 
 
 EXT_PREFIX = "bl_ext.user_default."      # where Blender puts an extension installed into the user repository
@@ -131,14 +144,33 @@ def _read(value):
     return O._norm(value)
 
 
+def _stored(idb, ident):
+    """The value a Python-defined property keeps in the datablock (an enum's index), without its get/items."""
+    get = getattr(idb, "bl_system_properties_get", None)        # 5.0+: kept apart from custom properties
+    store = get() if get is not None else idb
+    return None if store is None else O._norm(store.get(ident))
+
+
+def _prefs(module, apref):
+    out = O.rna_dump(apref, 2) if apref is not None else None
+    for (mod, ident) in PREFS_NOT_COMPARED:
+        if out is not None and module.rsplit(".", 1)[-1] == mod:
+            out.pop(ident, None)
+    return out
+
+
 def _addon_state(owned, registered):
     """registered: the add-on's property names. Blender 4 keeps their values in the datablock's custom
     properties too: they are read through RNA (as the add-on sees them), and so is Hindsight's own group."""
     skip = set(registered) | {"hindsight"}
     out = {}
     for coll, name, ident in owned:
+        if (coll, ident) in NOT_STATE:
+            continue
         idb = getattr(bpy.data, coll).get(name)
-        out[f"{coll}[{name}].{ident}"] = None if idb is None else {"value": _read(getattr(idb, ident, None)),
+        value = None if idb is None else (_stored(idb, ident) if (coll, ident) in STORED_ONLY
+                                          else _read(getattr(idb, ident, None)))
+        out[f"{coll}[{name}].{ident}"] = None if idb is None else {"value": value,
                                                                     "custom": {k: v for k, v in O.id_props(idb).items() if k not in skip}}
     for ob in C.scene.objects:          # armatures an add-on makes or edits (rigify, poses, imports)
         if ob.type == "ARMATURE":
@@ -332,6 +364,9 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             # Blender 4 keeps the add-on's groups in custom properties too, in an order a step back may change:
             # they are read by name, through RNA, in __addon__
             st["custom"] = {k: v for k, v in st.get("custom", {}).items() if k not in registered}
+            for m in st.get("modifiers", {}).values():
+                if isinstance(m, dict) and m.get("type") == "NODES":
+                    m.pop("node_warnings", None)   # #245: read-only output of the last evaluation, not saved data
         out["__addon__"] = _addon_state(_owned(newp), registered)
         return out
     L.snap = snap
@@ -343,7 +378,7 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             notes.append(str(e)[:300])
             return res
         apref = C.preferences.addons[module].preferences
-        prefs_before = O.rna_dump(apref, 2) if apref is not None else None
+        prefs_before = _prefs(module, apref)
         todo = list(ops) if ops is not None else SC.SCENARIOS.get(module, lambda t: [])(tmp)
         n_scen = len(todo)
         if sweep:
@@ -394,7 +429,7 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             problems.append("addon state: the add-on is off")
         else:
             apref = C.preferences.addons[module].preferences
-            now = O.rna_dump(apref, 2) if apref is not None else None
+            now = _prefs(module, apref)
             if now != prefs_before:
                 problems.append(f"addon state: preferences changed {O.diff(prefs_before, now)[:3]}")
         res["phases"].append("addon state")
