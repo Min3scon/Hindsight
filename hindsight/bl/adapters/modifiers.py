@@ -12,8 +12,12 @@ from .settings import _id_props
 
 # ----------------------------------------------------------------------------- modifiers (D110)
 MOD_PREFIX = "mod:"
+# #248: the "Edit Mode" and "On Cage" buttons are saved in the .blend and change what Edit Mode shows: data, not
+# UI state, for a modifier. Every record of a modifier keeps them (the stack here, a whole object in object_body).
+MOD_KEPT_UI = frozenset({"show_in_editmode", "show_on_cage"})
+MOD_BODY_SKIP = _UI_PROPS - MOD_KEPT_UI
 _MOD_SKIP = frozenset(_UI_PROPS | {"execution_time", "persistent_uid", "is_override_data", "show_expanded",
-                                   "is_active", "use_pin_to_last"}) - {"show_in_editmode", "show_on_cage"}
+                                   "is_active", "use_pin_to_last"}) - MOD_KEPT_UI
 _NOT_REMADE = {"MULTIRES"}       # its subdivision data can't be made again from settings
 
 

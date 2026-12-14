@@ -25,7 +25,7 @@ from .materials import (
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, constraint_row, users_collection
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_BODY_SKIP, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -190,7 +190,8 @@ def object_body(ob) -> dict:
         "hide": [bool(ob.hide_viewport), bool(ob.hide_render), bool(ob.hide_select)],
         "props": struct_values(ob, _BODY_SKIP),
         "constraints": [constraint_row(c) for c in ob.constraints],
-        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m), "custom": _id_props(m),
+        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m, MOD_BODY_SKIP),
+                       "custom": _id_props(m),
                        "gn": _gn_inputs(m), "nested": _nested_values(m), "particles": _particles(m)}
                       for m in ob.modifiers],
         "physics": _physics(ob),
