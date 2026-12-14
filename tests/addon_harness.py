@@ -40,9 +40,14 @@ NOT_STATE = {
     ("objects", "select"): "mmd_tools' Object.select is a SKIP_SAVE get/set proxy of select_get(): view-layer "
                            "selection, which the recorder does not record by design (datarec.py) and the oracle skips",
 }
+# #245: a family of get/set proxies, (collection, property-name prefix) -> why
+NOT_STATE_PREFIX = {
+    ("scenes", "mpfb_macropanel_"): "mpfb's macro sliders read and write the active object's human settings "
+                                    "(ui/model/_macrosubpanel.py); those settings are compared on the object itself",
+}
 # #245: compared by the index stored in the datablock, not by its read: a dynamic enum whose items come from
 # the active object (selection, again), so the read changes with what is active while the stored value does not
-STORED_ONLY = {("scenes", "MPFB_MC_available_groups")}
+STORED_ONLY = {("scenes", "MPFB_MC_available_groups"), ("scenes", "MPFB_MW_vertex_group")}
 # #245: add-on preferences the add-on itself rewrites, (module's last part, property) -> why
 PREFS_NOT_COMPARED = {
     ("vrm", "addon_version"): "vrm's own load_post migration (editor/migration.py) writes its version here on "
@@ -165,7 +170,7 @@ def _addon_state(owned, registered):
     skip = set(registered) | {"hindsight"}
     out = {}
     for coll, name, ident in owned:
-        if (coll, ident) in NOT_STATE:
+        if (coll, ident) in NOT_STATE or any(c == coll and ident.startswith(p) for c, p in NOT_STATE_PREFIX):
             continue
         idb = getattr(bpy.data, coll).get(name)
         value = None if idb is None else (_stored(idb, ident) if (coll, ident) in STORED_ONLY
