@@ -8,9 +8,9 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 
 | Status | Rows |
 | --- | --- |
-| done | 72 |
+| done | 73 |
 | partial | 17 |
-| missing | 4 |
+| missing | 3 |
 | n/a | 10 |
 
 ## Recording
@@ -50,7 +50,7 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 31 | A deleted object comes back with its physics, particle and modifier settings | a deleted object's components and fields | done | RecordEverythingTests.PreviewRebuildsADeletedObjectsFields; RestoreTests.AnObjectARestoreMadeAgainKeepsItsHistoryIdInANewEditorSession |
 | 32 | New Scene and Delete Scene are steps | new, open, close, unload, Save As, rename and delete | done | SceneEventsTests (9 tests); SceneCloseTests (10 tests) |
 | 33 | Says what can't be recorded | window layout, selection, Hierarchy folding, visibility and picking are named | done | SceneEventsTests.TheEditorStateThatIsNeverRecordedIsNamed |
-| 34 | Tested with the most common add-ons (#12, #15, PR #86) | URP, HDRP, Cinemachine, ProBuilder, Timeline, Splines, TextMeshPro: none is in the test project | missing | #187 (its own body; adding the packages needs the owner's go-ahead to download them) |
+| 34 | Tested with the most common add-ons (#12, #15, PR #86) | The package harness (Packages, below): Terrain, Cinemachine, Animation Rigging, Timeline, ProBuilder, Splines, TextMeshPro, Polybrush, VFX Graph, URP renderer features and HDRP volumes, in a Built-in, a URP and an HDRP project | done | `unity/Tests/Packages` PackageHarnessTests (each package one test), PackageFindingsTests |
 | 35 | Edit Mode step by step; Edit Mode steps up to | Unity has no mesh Edit Mode (ProBuilder is row 34) | n/a | - |
 | 36 | Record Dyntopo, Record Multires | nothing like them | n/a | - |
 | 37 | Vertex Paint, Weight Paint, masks and Face Sets | no mesh painting in Unity (Polybrush is a package, row 34) | n/a | - |
@@ -169,3 +169,23 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 ## Unity only
 
 Play Mode changes are not recorded and leave the history alone (PlayModeTests.WithTheSceneReloaded, WithoutTheSceneReloaded). Asset versions are stored once by content hash and walk back with their GUIDs (AssetHistoryTests). The `.hindsight` file shows its scene, size, steps and newest steps in the Project (HindsightFileImporter).
+
+## Packages (#187)
+
+The package harness (`Tests/Packages`, run in `.TestProject`, `.TestProjectURP` and `.TestProjectHDRP`) records each package's common edits one step each, walks them back and forward, and saves and reopens. What it found in Hindsight is fixed, each with a test that needs no package (`PackageFindingsTests`): a jump now walks the asset versions its steps recorded (Terrain, Timeline), a list element added to an object not yet read keeps its values (Animation Rigging's `RigLayer.m_Active`), and a jump that removes a component no longer rewrites the other components whole from the record (Cinemachine's `m_StreamingVersion`, which the camera sets itself without Undo), and a jump restores the asset versions before it writes the scene, so a reference to a sub-asset that a step in between added resolves (Timeline's binding of a new track, after reopening), and a jump back writes the values the steps it walks back over found, as the preview and Unity's Undo do, where the state it goes to lacks them or differs (Splines, below).
+
+The cases: Terrain (sculpt, pixel error, a layer), Cinemachine (lens, target, follow offset, priority, a composer, disabling), Animation Rigging (a rig layer, a two-bone IK, weights), Timeline (a track, its binding, a clip, wrap mode), ProBuilder (move, extrude, colour and delete faces), Splines (move and add a knot, auto-smooth, close, a second spline), TextMeshPro (text, size, alignment, rect), Polybrush (start an edit, sculpt, paint vertex colours), VFX Graph (seed, initial event, a property binder and a position binder bound to a target; URP and HDRP), URP renderer features (add a Render Objects feature, its event and layers, turn it off; the camera's post-processing, anti-aliasing and shadows) and HDRP volumes (a bloom override on a profile, its intensity, the volume's weight and priority; the camera's background and anti-aliasing). Results on PR #278 and #187.
+
+Splines (found walking back over "Auto-smooth tangents"): Splines fills a spline's tangent modes (`m_MetaData`) itself the first time it measures the spline (`Spline.EnsureMetaDataValid`, from `GetLength`), without Undo and without marking anything changed, when a spline was made from knots alone. No step records that, so Hindsight's state before the auto-smooth step had the new knot's mode only, while the step's own record has all four modes, 4 before and 0 after (traced with a step writer that logs each step: "Add: size[3->4] data[3].Mode[->4]", "Smooth: data[0..3].Mode[4->0]"). The jump wrote the state, so three knots kept auto-smooth; it now writes what the steps walked back over found (`EngineStepWriter.ValuesWalkedBack`; `PackageFindingsTests.WalkingBackOverAnEditWritesWhatItFoundThoughAPackageSetItWithoutUndo` shows it with a list filled without Undo).
+
+Closing and opening a scene at its newest step are steps of its own (#183); the harness checks that the steps after its last edit are scene steps that change nothing.
+
+What the packages do themselves:
+
+- ProBuilder, Splines and Polybrush keep state derived from their serialized data (the drawn mesh; a spline's cached length; Polybrush's drawn mesh) and refresh it only from editor callbacks for the selection, an open inspector or the package's own window (ProBuilder's `UndoUtility`, Splines' `SplineContainerEditor`, the Polybrush window's `UndoRedoPerformed` for the objects it is editing). A jump that writes an unselected one leaves that state stale, as Unity's own Undo of an unselected one does. Their harness cases (`StaleAfterUndo`) check that state after the setup, each edit and reopening, not after a jump; with the check after a jump too, Polybrush fails "walking back to step 2: the drawn mesh is not Polybrush's vertices".
+- Splines also fills what it builds lazily (the tangent modes, above) whenever it measures a spline, so the harness takes every snapshot after the case's check, as it takes the setup's and each edit's.
+- Polybrush's `PolybrushMesh` and VFX Graph's binders are internal to their packages: their cases call them by reflection, as the packages' brushes and Add Binder menu do.
+- Cinemachine's brain moves the Unity camera (its Transform and Camera) on every editor update from the live Cinemachine camera, without Undo and without marking it changed, so Hindsight cannot see those writes and records none. A jump restores the Cinemachine cameras and the brain moves the Unity camera on its next update; a jump past the step that disabled the last live camera leaves the Unity camera where the brain last put it. The harness case leaves the brain's camera out of its comparison (`Driven`).
+- VFX Graph 17.0.4 logs "VisualEffectGraphResource without graph" while it first imports its own templates (`Editor/Templates`), and URP 17.0.4 logs "Cannot load ... AutodeskInteractive.shadergraph" during its first import: in a new (or moved) Library the first test of the run fails on those errors. Open the project once (`-batchmode -quit`) before the first test run; the next runs are clean.
+- A Library folder that is a junction (or link) to another drive leaves the packages' scripts unbound (`MonoScript.GetClass()` is null): components are saved with scene-local scripts and are missing after reopening. Keep each test project's Library a real folder.
+- TextMeshPro needs a graphics device (run without `-nographics`) and its Essential Resources.

@@ -21,12 +21,22 @@ node_modules/
 /native/target/
 
 # Unity test host project: Unity's generated folders and the history journal the tests write
-/unity/.TestProject/Library/
-/unity/.TestProject/Temp/
-/unity/.TestProject/Logs/
-/unity/.TestProject/UserSettings/
-/unity/.TestProject/.hindsight/
-/unity/.TestProject/*.csproj
-/unity/.TestProject/*.sln
-/unity/.TestProject/ProjectSettings/*
-!/unity/.TestProject/ProjectSettings/ProjectVersion.txt
+/unity/.TestProject*/Library/
+/unity/.TestProject*/Temp/
+/unity/.TestProject*/Logs/
+/unity/.TestProject*/UserSettings/
+/unity/.TestProject*/.hindsight/
+/unity/.TestProject*/*.csproj
+/unity/.TestProject*/*.sln
+/unity/.TestProject*/ProjectSettings/*
+!/unity/.TestProject*/ProjectSettings/ProjectVersion.txt
+# URP and HDRP test projects (#187): the pipeline assets their Assets/Editor/HS187Pipeline.cs makes on load
+/unity/.TestProject*/Assets/Settings/
+/unity/.TestProject*/Assets/Settings.meta
+/unity/.TestProject*/Assets/HDRPDefaultResources/
+/unity/.TestProject*/Assets/HDRPDefaultResources.meta
+/unity/.TestProject*/Assets/UniversalRenderPipelineGlobalSettings.asset*
+/unity/.TestProject*/Assets/TextMesh Pro/
+/unity/.TestProject*/Assets/TextMesh Pro.meta
+/unity/.TestProject*/Assets/DefaultVolumeProfile.asset*
+/unity/.TestProject*/Assets/UniversalRenderPipelineGlobalSettings*

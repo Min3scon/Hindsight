@@ -515,30 +515,68 @@ namespace Hindsight.Editor
                     writes.Add((path, version.File, version.Meta));
                     if (!toLive) NameUsersOutside(guid, path);
                 }
-                if (writes.Count == 0) return;
-                // The walk's own deletes: not recorded (busy), and not a deletion of the asset's history (its history is kept).
-                foreach ((string path, string file, string meta) in writes)
-                    if (file == Absent) AssetDatabase.DeleteAsset(path);
-                AssetDatabase.StartAssetEditing();
-                try
-                {
-                    foreach ((string path, string file, string meta) in writes)
-                    {
-                        if (file == Absent) continue;
-                        Directory.CreateDirectory(Path.GetDirectoryName(path));
-                        // The .meta first: an asset made again keeps its GUID, so every reference to it reconnects.
-                        if (meta != "" && meta != Absent) File.WriteAllBytes(path + ".meta", Store.Get(meta));
-                        File.WriteAllBytes(path, Store.Get(file));
-                        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-                    }
-                }
-                finally { AssetDatabase.StopAssetEditing(); }
+                WriteVersions(writes);
             }
             finally
             {
                 wanted.Clear();
                 busy = false;
             }
+        }
+
+        /// <summary>A jump (#187): each asset at the version of the step it went to, as the present (unlike a preview,
+        /// no live version is kept to go back to). guid -> the change whose after is that version.</summary>
+        internal static void Restore(Dictionary<string, AssetChange> versions)
+        {
+            if (versions.Count == 0) return;
+            var writes = new List<(string Path, string File, string Meta)>();
+            busy = true;
+            try
+            {
+                foreach (AssetChange version in versions.Values)
+                {
+                    if (string.IsNullOrEmpty(version.after)) continue; // not known before its first recorded version: kept
+                    string path = AssetDatabase.GUIDToAssetPath(version.guid);
+                    bool exists = !string.IsNullOrEmpty(path) && AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) == version.guid;
+                    if (!exists) path = version.path;
+                    if (!Recordable(path)) continue;
+                    (string File, string Meta) now = (Absent, Absent);
+                    if (exists)
+                    {
+                        AssetDatabase.SaveAssetIfDirty(new GUID(version.guid));
+                        if (!TryRead(path, out now)) continue;
+                    }
+                    else if (version.after != Absent && File.Exists(path)) continue; // another asset is at its path now (#183)
+                    string meta = string.IsNullOrEmpty(version.metaAfter) ? now.Meta : version.metaAfter;
+                    known[version.guid] = (version.after, meta);
+                    if (now.File != version.after || now.Meta != meta) writes.Add((path, version.after, meta));
+                }
+                WriteVersions(writes);
+            }
+            finally { busy = false; }
+        }
+
+        // While busy: the walk's or jump's own writes and deletes are not recorded.
+        private static void WriteVersions(List<(string Path, string File, string Meta)> writes)
+        {
+            if (writes.Count == 0) return;
+            // Not a deletion of the asset's history (its history is kept).
+            foreach ((string path, string file, string meta) in writes)
+                if (file == Absent) AssetDatabase.DeleteAsset(path);
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach ((string path, string file, string meta) in writes)
+                {
+                    if (file == Absent) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    // The .meta first: an asset made again keeps its GUID, so every reference to it reconnects.
+                    if (meta != "" && meta != Absent) File.WriteAllBytes(path + ".meta", Store.Get(meta));
+                    File.WriteAllBytes(path, Store.Get(file));
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                }
+            }
+            finally { AssetDatabase.StopAssetEditing(); }
         }
 
         // A change to a shared asset belongs to the history that recorded it; walking that history shows the asset's

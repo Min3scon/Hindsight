@@ -1448,12 +1448,29 @@ namespace Hindsight.Editor
         private static Dictionary<string, string> ValuesBefore(UnityEngine.Object target, List<PropertyModification> previous)
         {
             Dictionary<string, string> values = HindsightPropertyValues.Read(target);
+            var shorter = new List<(string Elements, int Size)>();
             using (var serialized = new SerializedObject(target))
                 foreach (PropertyModification modification in previous)
                     if (values.ContainsKey(modification.propertyPath)
                         && HindsightPropertyValues.TryReadPrevious(serialized, modification, out string value))
+                    {
                         values[modification.propertyPath] = value;
+                        if (modification.propertyPath.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
+                            shorter.Add((modification.propertyPath.Substring(0, modification.propertyPath.Length - 4) + "data[", size));
+                    }
+            // #187: the elements an array grew by were not there before, so the step records their values (a list element's
+            // m_Active, say), and a jump forward writes them instead of leaving a new element's defaults.
+            if (shorter.Count > 0)
+                foreach (string path in new List<string>(values.Keys))
+                    foreach ((string elements, int size) in shorter)
+                        if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
             return values;
+        }
+
+        private static int ElementIndex(string path, int from)
+        {
+            int end = path.IndexOf(']', from);
+            return end > from && int.TryParse(path.Substring(from, end - from), out int index) ? index : -1;
         }
 
         /// <summary>The previous operation ends with the values its successor's Undo record says were there.</summary>
