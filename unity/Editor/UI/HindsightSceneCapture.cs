@@ -289,6 +289,56 @@ namespace Hindsight.Editor
             SessionState.SetString(RestoredKey + instanceId, objectId);
         }
 
+        /// <summary>Reads these objects' values now where they were not read yet, so what a restore writes to them is
+        /// compared with what they held (#270).</summary>
+        internal static void ReadValues(IEnumerable<string> ids, Func<string, GameObject> find)
+        {
+            if (!Active) return;
+            Timed(() =>
+            {
+                foreach (string id in ids)
+                {
+                    GameObject gameObject = find(id);
+                    if (gameObject == null) continue;
+                    Values(gameObject);
+                    foreach (Component component in gameObject.GetComponents<Component>())
+                        if (component != null) Values(component);
+                }
+            });
+        }
+
+        /// <summary>A restore of some objects (#270) wrote them: what it made, changed or removed is one step now, of Undo
+        /// group <paramref name="group"/> (so Undo of the group moves the position back over it), and Unity's later reports
+        /// of those writes are dropped.</summary>
+        internal static void RecordRestore(Scene scene, ICollection<string> ids, Func<string, GameObject> find, int group, string name)
+        {
+            if (!Active) return;
+            Timed(() =>
+            {
+                CommitPending();
+                foreach (string id in ids)
+                {
+                    GameObject gameObject = find(id);
+                    if (gameObject == null)
+                    {
+                        if (knownObjects.TryGetValue(id, out ObjectSnapshot gone)) destroyedRoots.Add(gone.InstanceId);
+                    }
+                    else if (!knownObjects.ContainsKey(id)) createdRoots.Add(gameObject.GetInstanceID());
+                    else
+                    {
+                        dirtyObjects.Add(gameObject.GetInstanceID());
+                        deepObjects.Add(gameObject.GetInstanceID());
+                    }
+                }
+                pending = true;
+                pendingGroup = group;
+                pendingName = name;
+                pendingSerial = operationSerial;
+                CommitPending();
+            });
+            Adopt(scene, ids, find);
+        }
+
         /// <summary>A jump or its Undo made these objects of <paramref name="scene"/> the recorded state: they become the
         /// known state without a step, and their values are read again when next needed.</summary>
         internal static void Adopt(Scene scene, ICollection<string> ids, Func<string, GameObject> find)
