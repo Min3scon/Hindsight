@@ -48,6 +48,19 @@ namespace Hindsight.Packages.Tests
     /// is one package through <see cref="PackageHarness.Run"/>; a package the project lacks has no test.</summary>
     public class PackageHarnessTests
     {
+        /// <summary>A package script Unity left unbound (no class) is saved as a missing script, so every case would fail
+        /// on reopening for a reason that is not Hindsight's. That happens when the project runs in place inside unity/
+        /// (its Library sits in the package folder) or its Library is a junction (unity/README.md, Package harness).</summary>
+        [OneTimeSetUp]
+        public void ThePackagesScriptsAreBound()
+        {
+#if HS_TIMELINE
+            var probe = ScriptableObject.CreateInstance<TimelineAsset>();
+            try { Assert.IsNotNull(MonoScript.FromScriptableObject(probe), "the packages' scripts are unbound: run this project from a copy outside unity/ with a real Library folder (unity/README.md, Package harness)"); }
+            finally { Object.DestroyImmediate(probe); }
+#endif
+        }
+
         [UnityTearDown]
         public IEnumerator TearDown()
         {

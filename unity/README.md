@@ -15,7 +15,7 @@ The baseline is the teacher's `Hindsight.unitypackage` (Editor-only C#, `.hnd` j
 
 ## Tests
 
-Run from the repository root, where `<Unity>` is the Unity 6 editor executable (on Windows, `Editor\Unity.exe` in the Unity Hub folder for 6000.0.56f1). The first run imports the project, which takes a minute or two. The test framework (1.5.1) is built into the editor, so nothing is downloaded.
+Run from the repository root, where `<Unity>` is the Unity 6 editor executable (on Windows, `Editor\Unity.exe` in the Unity Hub folder for 6000.0.56f1). The first run imports the project, which takes a minute or two. The test framework (1.5.1) is built into the editor; the packages the harness uses (below) come through Unity's package manager on the first import.
 
 ```
 <Unity> -batchmode -nographics -quit -projectPath unity/.TestProject -logFile compile.log
@@ -24,6 +24,17 @@ Run from the repository root, where `<Unity>` is the Unity 6 editor executable (
 
 The first command compiles the package; search `compile.log` for `error CS` and `warning CS`. The time-lapse video tests render frames, so `-nographics` skips them (Ignored): on a PC with a GPU, run the second command without `-nographics` to include them. Their size and quality checks use an `ffmpeg` on PATH when there is one. `TimelapseVideoBench` (explicit, about 5 minutes per case) holds the A/B rounds of the video size: run it alone with `-testFilter TimelapseVideoBench`; it appends its table to `%TEMP%/hindsight-video-bench.txt`. The second runs the tests and exits with 0 when all pass and 2 when any fail; the results are NUnit XML in `results.xml`. The tests write a history journal to `unity/.TestProject/.hindsight/`, which git ignores, as it does Unity's `Library`, `Temp`, `Logs` and `UserSettings` folders.
 
+
+### Package harness
+
+`Tests/Packages` (#187) runs in `.TestProject` (Built-in), `.TestProjectURP` and `.TestProjectHDRP`, whose manifests list the packages. Run each from a copy outside `unity/`: in place, the project's `Library` sits inside the package folder and Unity imports the packages' scripts without their classes, so what the harness saves comes back with missing scripts (its `ThePackagesScriptsAreBound` check stops the run with that message). A `Library` that is a junction does the same, so keep it a real folder. Copy `Assets`, `Packages` and `ProjectSettings`, point `com.hindsight` at this folder by its full path, open the copy once to import it, then run the harness with graphics (TextMeshPro needs them):
+
+```
+mkdir ../hs-urp && cp -r unity/.TestProjectURP/Assets unity/.TestProjectURP/Packages unity/.TestProjectURP/ProjectSettings ../hs-urp/
+sed -i 's#"file:../.."#"file:<repo>/unity"#' ../hs-urp/Packages/manifest.json
+<Unity> -batchmode -quit -projectPath ../hs-urp -logFile import.log
+<Unity> -batchmode -projectPath ../hs-urp -runTests -testPlatform EditMode -assemblyNames Hindsight.Packages.Tests -testResults packages.xml -logFile packages.log
+```
 
 # Hindsight: lightweight scene history
 

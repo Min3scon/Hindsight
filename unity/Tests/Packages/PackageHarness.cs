@@ -143,7 +143,10 @@ namespace Hindsight.Packages.Tests
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 if (path.EndsWith(".unity") || path.EndsWith(".hindsight") || AssetDatabase.IsValidFolder(path)) continue;
                 foreach (Object asset in AssetDatabase.LoadAllAssetsAtPath(path))
-                    if (asset != null && (asset.hideFlags & HideFlags.DontSaveInEditor) == 0) into[Name(asset)] = Json(asset);
+                    // A compute shader an importer makes (VFX Graph's) holds GPU code compiled in memory: whether it is there
+                    // depends on how the package imported, and reloading drops it (unity/PARITY.md, Packages).
+                    if (asset != null && (asset.hideFlags & HideFlags.DontSaveInEditor) == 0 && !(asset is ComputeShader && !AssetDatabase.IsMainAsset(asset)))
+                        into[Name(asset)] = Json(asset);
             }
             return into;
         }
