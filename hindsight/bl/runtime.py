@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import time
 
 import bpy
@@ -1362,10 +1363,41 @@ def pack_idle_states(wait: bool = False) -> int:
     return done
 
 
+TRIM_EVERY_S = 1.0
+_TRIM = [None, 0.0]       # libc's malloc_trim (False where there is none), the time of the last trim
+
+
+def _trim_fn():
+    """glibc's malloc_trim, or False (another libc, or not Linux)."""
+    if _TRIM[0] is None:
+        _TRIM[0] = False
+        if sys.platform.startswith("linux"):
+            with contextlib.suppress(OSError, AttributeError):
+                import ctypes
+                f = ctypes.CDLL("libc.so.6").malloc_trim
+                f.argtypes, f.restype = [ctypes.c_size_t], ctypes.c_int
+                _TRIM[0] = f
+    return _TRIM[0]
+
+
+def _trim_heap() -> None:
+    """#19: hand freed heap back to the system, at most once a second. glibc keeps what a commit's reads and the raw
+    steps (packed since) freed in its arenas: 100,000 strokes on a 1M-vertex mesh held 5.6 GB of RSS for 0.7 GB of
+    history. Trimming touches no live memory (well under a millisecond here)."""
+    now = time.monotonic()
+    if now - _TRIM[1] < TRIM_EVERY_S:
+        return
+    _TRIM[1] = now
+    f = _trim_fn()
+    if f:
+        f(0)
+
+
 def _maybe_pack() -> None:
     p = packer
     if p is not None:
         p.take_in()       # the packer thread's results (#155): packed steps replace their raw ones here when idle
+    _trim_heap()
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
