@@ -440,7 +440,18 @@ def _make_loose_again(values: dict, recorded=None) -> None:
     """D152: a text, unused material or world, or node group that was deleted since (its record is in the
     values and nothing has its id) is made again with its name, fake user and id; the record is written
     into it by the writers that follow. A name another datablock holds gets Blender's .001."""
-    for kind, pre in _LOOSE_REC.items():
+    make_again(values, recorded, _LOOSE_REC)
+    _snapshots_back(values, recorded)
+
+
+def make_groups_again(values: dict, recorded=None) -> None:
+    """#253: the node groups an object's materials or modifiers use (its NG_PREFIX records), deleted since by a jump
+    that went to before they were made, made again under their ids and names before the object's records are written."""
+    make_again(values, recorded, {"ng": NG_PREFIX})
+
+
+def make_again(values: dict, recorded, kinds: dict) -> None:
+    for kind, pre in kinds.items():
         for path, v in values.items():
             if not path.startswith(pre) or not isinstance(v, dict):
                 continue
@@ -462,7 +473,6 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                     idb.use_fake_user = True
             except Exception as e:
                 log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
-    _snapshots_back(values, recorded)
 
 
 def _loose_owner(sc) -> bool:

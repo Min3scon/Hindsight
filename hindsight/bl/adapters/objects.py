@@ -84,6 +84,8 @@ class ObjectAdapter(Adapter):
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
         _EXT_CACHE.pop(idb.session_uid, None)
+        from .loose import make_groups_again
+        make_groups_again(values, recorded)       # #253: a jump back deleted the groups made in a step
         for path, v in values.items():          # D126: node groups before the modifiers using them
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
                 write_group(path[len(NG_PREFIX):], v)
