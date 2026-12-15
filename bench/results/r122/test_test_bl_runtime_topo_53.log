@@ -1,0 +1,4 @@
+PASS test_topology_read_matches_legacy
+PASS test_write_snapshot_matches_legacy
+PASS test_fingerprint_same_both_paths
+PASS test_topology_step_round_trip

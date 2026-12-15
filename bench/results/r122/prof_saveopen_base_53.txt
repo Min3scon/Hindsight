@@ -1,0 +1,88 @@
+open_ms [157.1966910014453, 141.71832299689413, 176.89883599814493]
+save_ms [161.88319900174974, 189.9488779999956, 200.68856699799653]
+         76443 function calls (76362 primitive calls) in 0.375 seconds
+
+   Ordered by: cumulative time
+   List reduced from 422 to 45 due to restriction <45>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+    48/30    0.000    0.000    0.374    0.012 /home/user/wt/w21/hindsight/bl/guard.py:100(wrapper)
+        3    0.001    0.000    0.242    0.081 /home/user/wt/w21/hindsight/bl/persistence.py:832(on_load_post)
+        3    0.000    0.000    0.150    0.050 /home/user/wt/w21/hindsight/bl/persistence.py:634(_load_registry)
+        3    0.000    0.000    0.150    0.050 /home/user/wt/w21/hindsight/bl/persistence.py:687(from_parts)
+        3    0.051    0.017    0.150    0.050 {built-in method hindsight_native.hindsight_native.registry_from_format5}
+        3    0.000    0.000    0.063    0.021 /home/user/wt/w21/hindsight/bl/persistence.py:360(on_save_pre)
+        3    0.000    0.000    0.057    0.019 /home/user/wt/w21/hindsight/bl/persistence.py:536(on_save_post)
+        3    0.000    0.000    0.050    0.017 /home/user/wt/w21/hindsight/bl/persistence.py:500(_take_parts_back)
+        3    0.001    0.000    0.050    0.017 {built-in method hindsight_native.hindsight_native.take_back}
+        3    0.038    0.013    0.040    0.013 {method 'queue_recompress' of 'hindsight_native.Packer' objects}
+        3    0.003    0.001    0.035    0.012 {built-in method hindsight_native.hindsight_native.hand_over}
+       42    0.034    0.001    0.034    0.001 /home/user/wt/w21/hindsight/bl/persistence.py:690(take)
+       42    0.034    0.001    0.034    0.001 /home/user/wt/w21/hindsight/bl/persistence.py:508(take)
+       84    0.000    0.000    0.032    0.000 /home/user/wt/w21/hindsight/core/crc.py:9(crc32)
+       84    0.032    0.000    0.032    0.000 {built-in method hindsight_native.hindsight_native.crc32}
+       42    0.032    0.001    0.032    0.001 /home/user/wt/w21/hindsight/bl/persistence.py:415(put)
+    18003    0.023    0.000    0.026    0.000 /home/user/wt/w21/hindsight/core/step.py:159(is_unknown)
+        6    0.000    0.000    0.023    0.004 /home/user/wt/w21/hindsight/bl/runtime.py:1726(mesh_fingerprint)
+        6    0.001    0.000    0.023    0.004 /home/user/wt/w21/hindsight/bl/meshio.py:444(fingerprint)
+       48    0.000    0.000    0.022    0.000 /usr/local/lib/python3.13/json/__init__.py:304(loads)
+       48    0.000    0.000    0.021    0.000 /usr/local/lib/python3.13/json/decoder.py:340(decode)
+        3    0.000    0.000    0.021    0.007 /home/user/wt/w21/hindsight/bl/runtime.py:2081(saved_prints)
+       48    0.021    0.000    0.021    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+      105    0.020    0.000    0.020    0.000 {method 'foreach_get' of 'bpy_prop_collection' objects}
+       18    0.000    0.000    0.018    0.001 /home/user/wt/w21/hindsight/bl/datarec.py:289(capture)
+        6    0.000    0.000    0.018    0.003 /home/user/wt/w21/hindsight/bl/runtime.py:562(ensure_state)
+        6    0.000    0.000    0.018    0.003 /home/user/wt/w21/hindsight/bl/runtime.py:534(read_mesh_snapshot)
+        6    0.000    0.000    0.018    0.003 /home/user/wt/w21/hindsight/bl/meshio.py:197(read_snapshot)
+       12    0.000    0.000    0.017    0.001 /home/user/wt/w21/hindsight/bl/meshio.py:185(fo)
+       12    0.009    0.001    0.017    0.001 /home/user/wt/w21/hindsight/bl/meshio.py:150(_face_offsets)
+        3    0.000    0.000    0.017    0.006 /home/user/wt/w21/hindsight/bl/datarec.py:1528(prime)
+        6    0.000    0.000    0.016    0.003 /home/user/wt/w21/hindsight/bl/meshio.py:193(read_topology)
+        3    0.000    0.000    0.016    0.005 /home/user/wt/w21/hindsight/bl/runtime.py:2168(check_outside_changes)
+       27    0.000    0.000    0.012    0.000 /home/user/wt/w21/hindsight/bl/meshio.py:118(_corner_ints)
+        9    0.000    0.000    0.012    0.001 /home/user/wt/w21/hindsight/bl/adapters/scene.py:26(capture)
+        9    0.000    0.000    0.011    0.001 /home/user/wt/w21/hindsight/bl/runtime.py:1244(on_depsgraph)
+        9    0.000    0.000    0.011    0.001 /home/user/wt/w21/hindsight/bl/runtime.py:1250(_on_depsgraph)
+        3    0.000    0.000    0.011    0.004 /home/user/wt/w21/hindsight/bl/runtime.py:612(prime_states)
+        3    0.000    0.000    0.009    0.003 /home/user/wt/w21/hindsight/bl/runtime.py:1717(mesh_changed)
+        3    0.000    0.000    0.009    0.003 /home/user/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+        9    0.000    0.000    0.008    0.001 /home/user/wt/w21/hindsight/bl/runtime.py:1208(check_mode_transition)
+        3    0.000    0.000    0.008    0.003 /home/user/wt/w21/hindsight/bl/runtime.py:1173(_enter)
+      123    0.002    0.000    0.008    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+        6    0.000    0.000    0.008    0.001 /home/user/wt/w21/hindsight/bl/datarec.py:414(baseline)
+       12    0.000    0.000    0.008    0.001 /home/user/wt/w21/hindsight/bl/meshio.py:189(<lambda>)
+
+
+         76443 function calls (76362 primitive calls) in 0.375 seconds
+
+   Ordered by: internal time
+   List reduced from 422 to 25 due to restriction <25>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        3    0.051    0.017    0.150    0.050 {built-in method hindsight_native.hindsight_native.registry_from_format5}
+        3    0.038    0.013    0.040    0.013 {method 'queue_recompress' of 'hindsight_native.Packer' objects}
+       42    0.034    0.001    0.034    0.001 /home/user/wt/w21/hindsight/bl/persistence.py:690(take)
+       42    0.034    0.001    0.034    0.001 /home/user/wt/w21/hindsight/bl/persistence.py:508(take)
+       84    0.032    0.000    0.032    0.000 {built-in method hindsight_native.hindsight_native.crc32}
+       42    0.032    0.001    0.032    0.001 /home/user/wt/w21/hindsight/bl/persistence.py:415(put)
+    18003    0.023    0.000    0.026    0.000 /home/user/wt/w21/hindsight/core/step.py:159(is_unknown)
+       48    0.021    0.000    0.021    0.000 /usr/local/lib/python3.13/json/decoder.py:351(raw_decode)
+      105    0.020    0.000    0.020    0.000 {method 'foreach_get' of 'bpy_prop_collection' objects}
+       12    0.009    0.001    0.017    0.001 /home/user/wt/w21/hindsight/bl/meshio.py:150(_face_offsets)
+     5052    0.006    0.000    0.006    0.000 {built-in method builtins.getattr}
+        6    0.006    0.001    0.006    0.001 /home/user/wt/w21/hindsight/bl/runtime.py:160(set_registry)
+       12    0.006    0.000    0.006    0.000 {method 'cumsum' of 'numpy.ndarray' objects}
+        3    0.005    0.002    0.006    0.002 {built-in method hindsight_native.hindsight_native.registry_to_format5}
+        3    0.005    0.002    0.005    0.002 {method 'truncate' of 'hindsight_native.Journal' objects}
+       66    0.004    0.000    0.004    0.000 {method 'update' of 'hindsight_native.Hasher128' objects}
+    18003    0.003    0.000    0.003    0.000 {built-in method hindsight_native.hindsight_native.step_encoding}
+        3    0.003    0.001    0.035    0.012 {built-in method hindsight_native.hindsight_native.hand_over}
+    18006    0.002    0.000    0.002    0.000 /home/user/wt/w21/hindsight/bl/persistence.py:941(<genexpr>)
+        6    0.002    0.000    0.002    0.000 /home/user/venvs/bpy53/lib/python3.13/site-packages/numpy/_core/numeric.py:2471(array_equal)
+      123    0.002    0.000    0.008    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+3366/3330    0.002    0.000    0.002    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+       42    0.001    0.000    0.001    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+        6    0.001    0.000    0.001    0.000 {method 'flush' of 'hindsight_native.Journal' objects}
+        3    0.001    0.000    0.050    0.017 {built-in method hindsight_native.hindsight_native.take_back}
+
+

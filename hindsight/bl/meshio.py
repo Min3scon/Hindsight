@@ -147,6 +147,9 @@ def _set_ints(me, name: str, domain: str, dtype: str, count: int, arr, legacy, l
         legacy.foreach_set(legacy_prop, arr)
 
 
+_FO_RNA_MAX = 256       # R122: faces below which loop_start is read directly (crossover about 380 on 5.3)
+
+
 def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
     """Where each face's corners start, and the corner count last (n_faces + 1 ints). R077: from Blender's
     triangles (a face of n corners is n - 2 triangles, whatever its shape), counted per face and summed:
@@ -154,10 +157,14 @@ def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
     through the triangles, which Blender usually has already). Never `calc_loop_triangles()`: forcing them
     again changed what a later operator did on Blender 4.2 (the T0 gate); reading them only builds Blender's
     own cache when it has none. The sizes must add up to the corner count, or the faces are read one by
-    one as before: the result is the same array."""
+    one as before: the result is the same array. R122: a mesh of fewer than _FO_RNA_MAX faces reads them face by
+    face: the triangle path's fixed cost (about 8 us of numpy calls) is more than the RNA read of a few hundred."""
     out = np.empty(n_faces + 1, np.int32)
     out[-1] = n_corners
     if not n_faces:
+        return out
+    if n_faces < _FO_RNA_MAX:
+        me.polygons.foreach_get("loop_start", out[:-1])
         return out
     try:
         ltp = me.loop_triangle_polygons

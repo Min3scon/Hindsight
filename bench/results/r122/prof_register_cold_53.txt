@@ -1,0 +1,77 @@
+register_cold_ms 26.94
+         10768 function calls (10729 primitive calls) in 0.027 seconds
+
+   Ordered by: cumulative time
+   List reduced from 511 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.023    0.023 /home/user/wt/w21/hindsight/bl/persistence.py:965(register)
+        1    0.000    0.000    0.022    0.022 /home/user/wt/w21/hindsight/bl/guard.py:100(wrapper)
+        1    0.000    0.000    0.022    0.022 /home/user/wt/w21/hindsight/bl/persistence.py:832(on_load_post)
+        1    0.000    0.000    0.022    0.022 /home/user/wt/w21/hindsight/bl/datarec.py:140(record_file_default)
+        4    0.000    0.000    0.021    0.005 /home/user/wt/w21/hindsight/bl/datarec.py:414(baseline)
+        4    0.000    0.000    0.018    0.005 /home/user/wt/w21/hindsight/bl/datarec.py:289(capture)
+        1    0.000    0.000    0.016    0.016 /home/user/wt/w21/hindsight/bl/adapters/scene.py:26(capture)
+       28    0.000    0.000    0.015    0.001 /home/user/wt/w21/hindsight/bl/adapters/extparts.py:16(_part)
+        9    0.000    0.000    0.014    0.002 /home/user/wt/w21/hindsight/bl/adapters/extparts.py:29(_upd)
+        1    0.000    0.000    0.014    0.014 /home/user/wt/w21/hindsight/bl/adapters/loose.py:350(scene_loose)
+        1    0.000    0.000    0.014    0.014 /home/user/wt/w21/hindsight/bl/adapters/loose.py:131(_file_snapshots)
+        2    0.000    0.000    0.013    0.007 /home/user/wt/w21/hindsight/bl/adapters/loose.py:113(_take)
+        2    0.000    0.000    0.007    0.004 /home/user/wt/w21/hindsight/bl/adapters/snapdigest.py:31(_dna_digest)
+        2    0.007    0.004    0.007    0.004 {built-in method hindsight_native.hindsight_native.snapdigest_dna_digest}
+        2    0.000    0.000    0.003    0.002 /home/user/wt/w21/hindsight/bl/multires.py:60(snapshot_bytes)
+       30    0.000    0.000    0.003    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+        4    0.000    0.000    0.002    0.001 /home/user/wt/w21/hindsight/bl/adapters/loose.py:105(_b64)
+        4    0.000    0.000    0.002    0.001 /home/user/wt/w21/hindsight/core/codec.py:34(compress)
+        4    0.002    0.001    0.002    0.001 {built-in method hindsight_native.hindsight_native.codec_compress}
+        2    0.002    0.001    0.002    0.001 {built-in method write}
+       15    0.000    0.000    0.002    0.000 /home/user/wt/w21/hindsight/bl/reg.py:8(register_classes)
+       53    0.001    0.000    0.002    0.000 {built-in method register_class}
+        1    0.000    0.000    0.002    0.002 /home/user/wt/w21/hindsight/bl/datarec.py:511(refresh_bodies)
+        3    0.000    0.000    0.002    0.001 /home/user/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+        3    0.000    0.000    0.002    0.001 /home/user/wt/w21/hindsight/bl/adapters/objects.py:177(object_body)
+        2    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/runtime.py:562(ensure_state)
+       30    0.001    0.000    0.001    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:364(_props)
+        2    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/runtime.py:534(read_mesh_snapshot)
+        2    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/meshio.py:197(read_snapshot)
+     2174    0.001    0.000    0.001    0.000 {built-in method builtins.getattr}
+        1    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/adapters/scene.py:146(scene_settings)
+        1    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/warnings.py:374(register)
+       40    0.001    0.000    0.001    0.000 /usr/local/lib/python3.13/typing.py:2426(get_type_hints)
+        2    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/meshio.py:193(read_topology)
+        1    0.000    0.000    0.001    0.001 /home/user/wt/w21/hindsight/bl/morph.py:331(register)
+        1    0.000    0.000    0.001    0.001 /home/user/venvs/bpy53/lib/python3.13/site-packages/bpy/5.3/scripts/modules/bpy/utils/__init__.py:1066(register_tool)
+        8    0.000    0.000    0.001    0.000 /home/user/wt/w21/hindsight/bl/adapters/settings.py:143(settings_of)
+        2    0.000    0.000    0.001    0.000 /home/user/wt/w21/hindsight/bl/adapters/materials.py:307(material_record)
+        1    0.000    0.000    0.001    0.001 /home/user/venvs/bpy53/lib/python3.13/site-packages/bpy/5.3/scripts/modules/bpy/utils/__init__.py:1105(tool_from_class)
+        1    0.000    0.000    0.001    0.001 /home/user/venvs/bpy53/lib/python3.13/site-packages/bpy/5.3/scripts/startup/bl_ui/space_toolsystem_common.py:498(_km_action_simple)
+
+
+         10768 function calls (10729 primitive calls) in 0.027 seconds
+
+   Ordered by: internal time
+   List reduced from 511 to 20 due to restriction <20>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        2    0.007    0.004    0.007    0.004 {built-in method hindsight_native.hindsight_native.snapdigest_dna_digest}
+        4    0.002    0.001    0.002    0.001 {built-in method hindsight_native.hindsight_native.codec_compress}
+        2    0.002    0.001    0.002    0.001 {built-in method write}
+     2174    0.001    0.000    0.001    0.000 {built-in method builtins.getattr}
+       30    0.001    0.000    0.001    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:364(_props)
+       53    0.001    0.000    0.002    0.000 {built-in method register_class}
+        2    0.001    0.000    0.001    0.000 {built-in method posix.remove}
+       40    0.001    0.000    0.001    0.000 /usr/local/lib/python3.13/typing.py:2426(get_type_hints)
+       26    0.001    0.000    0.001    0.000 {method 'foreach_get' of 'bpy_prop_collection' objects}
+       30    0.000    0.000    0.003    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+  969/957    0.000    0.000    0.000    0.000 /home/user/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+        2    0.000    0.000    0.001    0.000 /home/user/wt/w21/hindsight/bl/adapters/materials.py:339(capture_tree)
+        5    0.000    0.000    0.000    0.000 /home/user/venvs/bpy53/lib/python3.13/site-packages/bpy/5.3/scripts/modules/_bpy_types.py:1246(append)
+        2    0.000    0.000    0.000    0.000 {built-in method marshal.loads}
+        3    0.000    0.000    0.002    0.001 /home/user/wt/w21/hindsight/bl/adapters/objects.py:177(object_body)
+      964    0.000    0.000    0.000    0.000 {built-in method builtins.isinstance}
+        4    0.000    0.000    0.000    0.000 {built-in method binascii.b2a_base64}
+        3    0.000    0.000    0.000    0.000 {built-in method posix.open}
+      654    0.000    0.000    0.000    0.000 {method 'get' of 'dict' objects}
+        2    0.000    0.000    0.000    0.000 /home/user/wt/w21/hindsight/bl/meshio.py:150(_face_offsets)
+
+
