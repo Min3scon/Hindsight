@@ -77,6 +77,31 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void GoToStep_ShowsANumberFieldThatJumpsOnEnterAndClosesOnEscape()
+        {
+            // #274: Blender's Go to Step.
+            Assert.AreEqual(DisplayStyle.None, view.GoToRow.style.display.value);
+            view.ShowGoTo();
+            Assert.AreEqual(DisplayStyle.Flex, view.GoToRow.style.display.value);
+            Assert.AreEqual(10, view.GoTo.value, "it starts at the step shown");
+            view.GoTo.value = 4;
+            view.SubmitGoTo();
+            Assert.AreEqual((4, true), (source.Jumps.Last().position, source.Jumps.Last().final));
+            Assert.AreEqual("4 / 10", view.Counter.text);
+            Assert.AreEqual(DisplayStyle.None, view.GoToRow.style.display.value, "Enter closes it");
+
+            view.ShowGoTo();
+            view.GoTo.value = 99;
+            view.SubmitGoTo();
+            Assert.AreEqual(10, source.Jumps.Last().position, "past the end is the newest step");
+            view.ShowGoTo();
+            view.GoTo.value = 2;
+            view.HideGoTo();
+            Assert.AreEqual(10, source.Jumps.Last().position, "Escape: no jump");
+            Assert.AreEqual(DisplayStyle.None, view.GoToRow.style.display.value);
+        }
+
+        [Test]
         public void GlobalToggle_SwitchesTheView()
         {
             source.AddStep("b", "Lamp", "Rotated Lamp");

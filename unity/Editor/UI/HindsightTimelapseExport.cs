@@ -247,7 +247,7 @@ namespace Hindsight.Editor
                 frameIndex = 0;
                 currentStep = -1;
                 IsRunning = true;
-                Status = "Preparing timelapse…";
+                Status = "Preparing timelapse...";
                 EditorApplication.update += Update;
                 NotifyStatusChanged();
             }

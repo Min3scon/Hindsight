@@ -5,7 +5,8 @@
     python tools/check_copy.py --list     # also print what was scanned
 
 Scanned: README.md, CHANGELOG.md, .github/release-notes/*.md, .github/ISSUE_TEMPLATE/*.yml, the add-on
-manifest tagline, and the add-on's user-facing strings (every string literal in hindsight/**/*.py except
+manifest tagline, the Unity package's strings (every string literal in unity/Editor/**/*.cs) and the
+add-on's user-facing strings (every string literal in hindsight/**/*.py except
 docstrings and identifier-like values, plus the docstrings Blender shows as tooltips). Internal docs
 (STYLE.md, DECISIONS.md, HANDOFF.md, docs/adr/, ...) are not scanned.
 """
@@ -154,8 +155,65 @@ def check_addon():
         check_text("hindsight/blender_manifest.toml permissions", reason)
 
 
+def csharp_strings(src):
+    """(line, text) of every string literal in C# source, comments skipped. "..." and @"..." are unescaped; an
+    interpolated string's holes read as {}."""
+    out, i, n, line = [], 0, len(src), 1
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            i = src.find("\n", i) if "\n" in src[i:] else n
+        elif src.startswith("/*", i):
+            end = src.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            line += src.count("\n", i, end)
+            i = end
+        elif c == "'":                                   # a char literal: '"' or '\''
+            i = src.index("'", i + 3 if src[i + 1] == "\\" else i + 2) + 1
+        elif c == '"' or (c in "@$" and src[i + 1:i + 2] in ('"', "@", "$") and '"' in src[i + 1:i + 3]):
+            prefix = src[i:src.index('"', i)]
+            i += len(prefix) + 1
+            start, text = line, []
+            while i < n:
+                ch = src[i]
+                if ch == '"' and "@" in prefix and src[i + 1:i + 2] == '"':
+                    text.append('"'); i += 2
+                elif ch == '"':
+                    i += 1; break
+                elif ch == "\\" and "@" not in prefix:
+                    text.append(src[i + 1]); i += 2
+                elif ch == "{" and "$" in prefix and src[i + 1:i + 2] == "{":
+                    text.append("{"); i += 2
+                elif ch == "{" and "$" in prefix:          # a hole: skip to its closing brace
+                    depth = 0
+                    while i < n:
+                        depth += {"{": 1, "}": -1}.get(src[i], 0)
+                        i += 1
+                        if depth == 0:
+                            break
+                    text.append("{}")
+                else:
+                    line += ch == "\n"
+                    text.append(ch); i += 1
+            out.append((start, "".join(text)))
+            continue
+        else:
+            i += 1
+            line += c == "\n"
+    return out
+
+
+def check_unity(root=ROOT):
+    """The Unity package's UI and error texts: every string literal in unity/Editor/**/*.cs, as the add-on's."""
+    for path in sorted((root / "unity" / "Editor").rglob("*.cs")):
+        for lineno, s in csharp_strings(path.read_text(encoding="utf-8")):
+            if not re.search(r"[A-Za-z]{2,}[ ,.][^|]*[A-Za-z]", s) or re.fullmatch(r"[\w.|:/%{}()\[\]-]+", s):
+                continue
+            check_text(f"{path.relative_to(root).as_posix()}:{lineno}", s, MAX_WORDS_UI)
+
+
 def public_files():
-    """The public text files, in scan order (the add-on's strings are scanned separately)."""
+    """The public text files, in scan order (the add-on's and the Unity package's strings are scanned separately)."""
     files = [ROOT / name for name in ("README.md", "CHANGELOG.md") if (ROOT / name).is_file()]
     files += sorted((ROOT / ".github" / "release-notes").glob("*.md"))
     files += sorted((ROOT / ".github" / "ISSUE_TEMPLATE").glob("*.yml"))
@@ -163,16 +221,18 @@ def public_files():
 
 
 def main():
+    sys.stdout.reconfigure(errors="backslashreplace")   # a finding may quote a character the console can't show
     scanned = public_files()
     for p in scanned:
         (check_yaml_text if p.suffix == ".yml" else check_markdown)(p)
     check_addon()
+    check_unity()
     if "--list" in sys.argv:
         for p in scanned:
             print("scanned", p.relative_to(ROOT))
     for f in findings:
         print(f)
-    print(f"check_copy: {len(findings)} problem(s) in {len(scanned)} files plus the add-on's UI strings")
+    print(f"check_copy: {len(findings)} problem(s) in {len(scanned)} files plus the add-on's and the Unity package's UI strings")
     return 1 if findings else 0
 
 

@@ -27,8 +27,36 @@ def test_no_html_scanner_left():
     assert "html.parser" not in Path(cc.__file__).read_text(encoding="utf-8")
 
 
+def test_csharp_strings_skip_comments_and_read_every_literal_form():
+    src = ('// a comment "not this"\n'
+           '/// <summary>"nor this"</summary>\n'
+           '/* block "no" */ var a = "Plain text, here.";\n'
+           'var b = @"Verbatim ""quoted"" text."; var c = $"Step {n} of {Count("x")} steps.";\n'
+           'char q = \'"\'; var d = "esc \\"q\\" end";\n')
+    got = cc.csharp_strings(src)
+    assert got == [(3, "Plain text, here."), (4, 'Verbatim "quoted" text.'), (4, "Step {} of {} steps."),
+                   (5, 'esc "q" end')], got
+
+
+def test_unity_texts_are_checked():
+    """The Unity package's C# strings are checked like the add-on's; its comments are not."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        ui = Path(d) / "unity" / "Editor" / "UI"
+        ui.mkdir(parents=True)
+        (ui / "Texts.cs").write_text('// Comments may use a dash — like this.\n'
+                                     'const string A = "Clear the history — all of it.";\n'
+                                     'const string B = "Go to step...";\n', encoding="utf-8")
+        before = len(cc.findings)
+        cc.check_unity(Path(d))
+        new = cc.findings[before:]
+        del cc.findings[before:]
+    assert len(new) == 1 and "dash" in new[0] and "Texts.cs:2" in new[0], new
+
+
 def main():
-    for t in (test_scans_the_public_text_only, test_no_html_scanner_left):
+    for t in (test_scans_the_public_text_only, test_no_html_scanner_left,
+              test_csharp_strings_skip_comments_and_read_every_literal_form, test_unity_texts_are_checked):
         R.run(t)
     R.finish()
 

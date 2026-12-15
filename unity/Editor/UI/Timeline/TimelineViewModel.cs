@@ -21,6 +21,7 @@ namespace Hindsight.Editor.Timeline
         private readonly List<TimelineMessage> messages = new List<TimelineMessage>();
         private readonly List<StepRow> rows = new List<StepRow>();
         private readonly List<RulerTick> ticks = new List<RulerTick>();
+        private readonly List<TimelineMenuItem> menu = new List<TimelineMenuItem>();
         private bool useGlobal;
         private string objectId;
         private string objectName;
@@ -269,13 +270,62 @@ namespace Hindsight.Editor.Timeline
             }
         }
 
-        /// <summary>What "Copy diagnostics" puts on the clipboard.</summary>
+        // ---------------------------------------------------------------------------------------------
+        // The History Menu (#274)
+
+        /// <summary>Asks (title, question) before a menu item deletes steps: a dialog in the window. Null asks nobody.</summary>
+        public Func<string, string, bool> Confirm { get; set; }
+
+        /// <summary>Blender's History Menu and Help, in order: the timeline window's menu and Tools > Hindsight. Deleting
+        /// acts on the scene's history whichever view is shown; Help works at any time. The list is reused.</summary>
+        public IReadOnlyList<TimelineMenuItem> MenuItems()
+        {
+            menu.Clear();
+            TimelineSnapshot scene = source.State == TimelineSourceState.Ready ? source.Read(TimelineScope.Global) : default;
+            bool canDelete = source.State == TimelineSourceState.Ready && !scene.Locked && !dragging;
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.UseGlobal, true, useGlobal));
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.GoToStep, Interactive && !dragging));
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.DeleteEarlierSteps, canDelete && scene.Position > 0));
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.ClearHistory, canDelete && scene.Length > 0));
+            menu.Add(new TimelineMenuItem(recordingEnabled ? TimelineMessageAction.PauseRecording : TimelineMessageAction.TurnOnRecording, true));
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.RemoveData, true));
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.CopyDiagnostics, true));
+            menu.Add(new TimelineMenuItem(TimelineMessageAction.RunSelfCheck, true));
+            return menu;
+        }
+
+        /// <summary>Carries out the menu items the view model owns (Global history, Delete earlier steps and Clear
+        /// history, asking first), when they can be used; false for the ones the window carries out.</summary>
+        public bool Run(TimelineMessageAction action)
+        {
+            switch (action)
+            {
+                case TimelineMessageAction.UseGlobal:
+                    UseGlobal = !useGlobal;
+                    return true;
+                case TimelineMessageAction.DeleteEarlierSteps:
+                case TimelineMessageAction.ClearHistory:
+                    TimelineMenuItem item = default;
+                    foreach (TimelineMenuItem i in MenuItems()) if (i.Action == action) item = i;
+                    if (!item.Enabled) return true;
+                    bool delete = action == TimelineMessageAction.DeleteEarlierSteps;
+                    string question = delete ? TimelineTexts.DeleteEarlierQuestion(source.Read(TimelineScope.Global).Position) : TimelineTexts.ClearQuestion;
+                    if (Confirm != null && !Confirm(item.Text, question)) return true;
+                    if (delete) source.DeleteEarlierSteps();
+                    else source.ClearHistory();
+                    Refresh();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>What "Copy diagnostics" puts on the clipboard: Help's (versions, settings, history, errors, the
+        /// last self-check) and the timeline's state, with paths and the user's name removed.</summary>
         public string Diagnostics()
         {
             var sb = new StringBuilder();
-            sb.AppendLine("Hindsight timeline diagnostics");
-            sb.AppendLine("Unity: " + UnityEngine.Application.unityVersion);
-            sb.AppendLine("OS: " + UnityEngine.SystemInfo.operatingSystem);
+            sb.AppendLine("Timeline:");
             sb.AppendLine("Source: " + source.GetType().FullName);
             sb.AppendLine("State: " + source.State);
             if (source.Problem != null) sb.AppendLine("Problem: " + source.Problem);
@@ -284,7 +334,7 @@ namespace Hindsight.Editor.Timeline
             sb.AppendLine("Position: " + snapshot.Position + " / " + snapshot.Length);
             if (snapshot.Locked) sb.AppendLine("Locked: " + snapshot.LockReason);
             foreach (var m in messages) sb.AppendLine("Message: " + m);
-            return sb.ToString();
+            return HindsightHelp.Diagnostics(sb.ToString());
         }
 
         // ---------------------------------------------------------------------------------------------

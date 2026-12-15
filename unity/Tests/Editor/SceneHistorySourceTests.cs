@@ -155,6 +155,26 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator DeleteEarlierSteps_KeepsTheLaterOnesAndClearHistory_KeepsNone()
+        {
+            // #274: the History Menu's Delete earlier steps and Clear history. The scene stays as it is.
+            int start = Jumps.Length(sceneId);
+            GameObject go = null;
+            yield return MadeAndMoved(g => go = g, start);
+            source.Jump(TimelineScope.Global, start + 1, true);
+            Assert.AreEqual(start + 1, source.DeleteEarlierSteps());
+            var s = source.Read(TimelineScope.Global);
+            Assert.AreEqual((0, 1), (s.Position, s.Length), "the scene's step is the new start; the later step stays");
+            Assert.AreEqual(Vector3.zero, go.transform.localPosition, "the scene is not changed");
+
+            source.Jump(TimelineScope.Global, 1, true);
+            Assert.AreEqual(3, go.transform.localPosition.x, "the later step still restores");
+            Assert.AreEqual(1, source.ClearHistory());
+            Assert.AreEqual(0, source.Read(TimelineScope.Global).Length);
+            Assert.AreEqual(3, go.transform.localPosition.x, "the scene is not changed");
+        }
+
+        [UnityTest]
         public IEnumerator ObjectScope_ListsTheStepsThatNameTheObject()
         {
             int start = source.Read(TimelineScope.Global).Length;

@@ -108,7 +108,7 @@ namespace Hindsight.Editor
                 EditorGUILayout.HelpBox("Capture stopped: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
             else
                 EditorGUILayout.LabelField("Capture", HindsightSceneCapture.IsRecording
-                    ? "Recording Edit Mode scene changes" : "Starting capture…");
+                    ? "Recording Edit Mode scene changes" : "Starting capture...");
             if (HindsightSceneCapture.IsRecording)
                 EditorGUILayout.LabelField("Captured Changes", HindsightSceneCapture.RecordCount.ToString("N0"));
 
@@ -281,7 +281,7 @@ namespace Hindsight.Editor
             GUILayout.FlexibleSpace();
             if (HindsightTimelapseExport.IsRunning)
             {
-                EditorGUILayout.LabelField(HindsightTimelapseExport.Status ?? "Capturing…", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField(HindsightTimelapseExport.Status ?? "Capturing...", EditorStyles.miniLabel);
                 if (GUILayout.Button("Cancel", GUILayout.Width(72), GUILayout.Height(24))) HindsightTimelapseExport.Cancel();
             }
             else if (GUILayout.Button("Capture Timelapse", GUILayout.Width(150), GUILayout.Height(26)))

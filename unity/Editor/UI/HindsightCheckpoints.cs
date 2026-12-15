@@ -1068,6 +1068,15 @@ namespace Hindsight.Editor
             => WriteMeta(new CheckpointHeader { kind = SavedKind, scene = sceneId, branch = h.SavedBranch, step = h.SavedStep, file = h.SavedFile }, new byte[0]);
 
         /// <summary>For tests: flips a byte of the checkpoint at <paramref name="step"/>, as damage on the disk would.</summary>
+        /// <summary>The self-check's (#274): the steps of the scene's checkpoints that are damaged (marked so, or their
+        /// CRC-32 doesn't match), and how many checkpoints it has.</summary>
+        public List<int> DamagedCheckpoints(string sceneId, out int count)
+        {
+            List<Checkpoint> checkpoints = History(sceneId).Checkpoints;
+            count = checkpoints.Count;
+            return checkpoints.FindAll(c => c.Damaged || HindsightEngine.Crc32(c.Blob) != (uint)c.Crc).ConvertAll(c => c.Step);
+        }
+
         public void DamageCheckpoint(string sceneId, int step)
         {
             Settle();

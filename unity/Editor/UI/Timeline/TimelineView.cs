@@ -29,6 +29,8 @@ namespace Hindsight.Editor.Timeline
         public TimelineScrubber Scrubber { get; }
         public Label StepLine { get; }
         public IReadOnlyList<Button> StepRows => rows;
+        public VisualElement GoToRow { get; }
+        public IntegerField GoTo { get; }
 
         /// <summary>A message's button was pressed; the window carries it out.</summary>
         public event Action<TimelineMessageAction> ActionRequested;
@@ -58,6 +60,21 @@ namespace Hindsight.Editor.Timeline
             bar.Add(Counter);
             bar.Add(forward);
             Add(bar);
+
+            // Go to step (#274): shown by the History Menu, Enter jumps, Escape closes.
+            GoTo = new IntegerField(TimelineTexts.GoToStep.TrimEnd('.')) { name = "go-to-step", tooltip = TimelineTexts.GoToStepTooltip };
+            GoTo.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) SubmitGoTo();
+                else if (e.keyCode == KeyCode.Escape) HideGoTo();
+                else return;
+                e.StopPropagation();
+            }, TrickleDown.TrickleDown);
+            GoToRow = new VisualElement { name = "go-to-step-row" };
+            GoToRow.style.flexShrink = 0;
+            GoToRow.style.display = DisplayStyle.None;
+            GoToRow.Add(GoTo);
+            Add(GoToRow);
 
             Messages = new VisualElement { name = "messages" };
             Messages.style.flexShrink = 0;
@@ -119,6 +136,23 @@ namespace Hindsight.Editor.Timeline
         {
             if (row.userData is int step) vm.Goto(step);
         }
+
+        /// <summary>Shows the Go to step field at the step shown, with the keyboard on it.</summary>
+        public void ShowGoTo()
+        {
+            GoTo.SetValueWithoutNotify(vm.DisplayPosition);
+            GoToRow.style.display = DisplayStyle.Flex;
+            GoTo.Focus();
+        }
+
+        /// <summary>Enter: jumps to the typed step of the view shown (clamped to the history), then closes.</summary>
+        public void SubmitGoTo()
+        {
+            HideGoTo();
+            vm.Goto(GoTo.value);
+        }
+
+        public void HideGoTo() => GoToRow.style.display = DisplayStyle.None;
 
         public void RunAction(Button button)
         {

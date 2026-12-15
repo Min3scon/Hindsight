@@ -13,8 +13,8 @@ namespace Hindsight.Editor
     public static class HindsightData
     {
         public const string Title = "Remove Hindsight data";
-        public const string ButtonText = "Remove Hindsight data…";
-        public const string MenuPath = "Window/Hindsight/Remove Hindsight Data…";
+        public const string ButtonText = "Remove Hindsight data...";
+        public const string MenuPath = "Window/Hindsight/Remove Hindsight Data...";
         public const string Folder = ".hindsight";
         private const string AssetCopies = "assets";
 

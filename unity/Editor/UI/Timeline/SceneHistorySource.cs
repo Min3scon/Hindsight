@@ -129,6 +129,32 @@ namespace Hindsight.Editor.Timeline
             RaiseChanged();
         }
 
+        public int DeleteEarlierSteps()
+        {
+            History(out int length, out _);
+            // Where the scene is, not a preview's step: that state becomes the start.
+            int position = Math.Min(length, jumps.Position(HindsightSceneCapture.GetSceneIdForHistory(scene())));
+            return position <= 0 ? 0 : Clear(length - position);
+        }
+
+        public int ClearHistory() => Clear(-1);
+
+        /// <summary>Keeps the newest <paramref name="keepLast"/> steps (none at 0 or -1); the scene isn't changed.</summary>
+        private int Clear(int keepLast)
+        {
+            try { return HindsightSceneCapture.ClearSceneHistory(HindsightSceneCapture.GetSceneIdForHistory(scene()), keepLast > 0 ? keepLast : -1); }
+            catch (InvalidOperationException e)   // a capture error: what was pending in other scenes would be lost
+            {
+                Debug.LogWarning(e.Message);
+                return 0;
+            }
+            finally
+            {
+                indexedScene = null;    // the steps are numbered from the new start: index them again
+                RaiseChanged();
+            }
+        }
+
         /// <summary>A jump that can't be made (no recording, Play Mode, a scene not loaded) leaves the scene as it was.</summary>
         private static void Restore(Action jump)
         {

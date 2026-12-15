@@ -83,6 +83,13 @@ namespace Hindsight.Editor.Timeline
         /// <summary>Restores the scene to the newest step of another branch.</summary>
         void JumpToBranch(string branch);
 
+        /// <summary>Deletes the scene's steps before the one it is at (#274): the scene as it is becomes the start and
+        /// the later steps stay. How many went.</summary>
+        int DeleteEarlierSteps();
+
+        /// <summary>Deletes the scene's whole history (#274): the scene as it is becomes the start. How many went.</summary>
+        int ClearHistory();
+
         /// <summary>Raised when the history, its position or State changes.</summary>
         event Action Changed;
     }

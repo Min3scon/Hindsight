@@ -106,6 +106,26 @@ namespace Hindsight.Editor.Timeline
 
         public void JumpToBranch(string branch) => CurrentBranch = branch;
 
+        /// <summary>Drops the global history's steps before its position (the objects' histories stay, a fake's shortcut).</summary>
+        public int DeleteEarlierSteps()
+        {
+            int n = global.Position;
+            global.Labels.RemoveRange(0, n);
+            global.Position = 0;
+            Changed?.Invoke();
+            return n;
+        }
+
+        public int ClearHistory()
+        {
+            int n = global.Labels.Count;
+            global.Labels.Clear();
+            global.Position = 0;
+            objects.Clear();
+            Changed?.Invoke();
+            return n;
+        }
+
         public void Jump(TimelineScope scope, int position, bool final)
         {
             Jumps.Add((scope, position, final));
