@@ -212,8 +212,9 @@ def _addon_state(owned, registered):
     return out
 
 
-def _leaves(owner, label, depth=2):
-    """Settable values under an add-on's property group (or the plain property itself)."""
+def _leaves(owner, label, depth=2, chain=()):
+    """Settable values under an add-on's property group (or the plain property itself): (attribute chain
+    from `owner` to the value's owner, property id, property, label)."""
     for p in owner.bl_rna.properties:
         ident = p.identifier
         if ident in ("rna_type", "name") or ident.startswith("bl_"):
@@ -224,9 +225,9 @@ def _leaves(owner, label, depth=2):
             continue
         if p.type == "POINTER" and v is not None and not isinstance(v, bpy.types.ID):
             if depth:
-                yield from _leaves(v, f"{label}.{ident}", depth - 1)
+                yield from _leaves(v, f"{label}.{ident}", depth - 1, chain + (ident,))
         elif p.type in ("BOOLEAN", "INT", "FLOAT", "ENUM", "STRING") and not p.is_readonly:
-            yield owner, ident, p, f"{label}.{ident}"
+            yield chain, ident, p, f"{label}.{ident}"
 
 
 def _changed(p, v):
@@ -263,17 +264,26 @@ def _sweep_ops(owned, max_props, notes):
         idb = getattr(bpy.data, coll)[name]
         v = getattr(idb, ident, None)
         if hasattr(v, "bl_rna") and not isinstance(v, bpy.types.ID):
-            found += _leaves(v, f"{coll}[{name}].{ident}")
+            found += [(coll, name, (ident,) + chain, *rest) for chain, *rest in _leaves(v, f"{coll}[{name}].{ident}")]
         else:
             p = idb.bl_rna.properties.get(ident)
             if p is not None and p.type in ("BOOLEAN", "INT", "FLOAT", "ENUM", "STRING") and not p.is_readonly:
-                found.append((idb, ident, p, f"{coll}[{name}].{ident}"))
+                found.append((coll, name, (), ident, p, f"{coll}[{name}].{ident}"))
     if max_props and len(found) > max_props:
         notes.append(f"sweep: {max_props} of {len(found)} settings, evenly spread")
         found = [found[i * len(found) // max_props] for i in range(max_props)]
 
-    def op(owner, ident, p, label):
+    def op(coll, name, chain, ident, p, label):
         def run():
+            # #boolcrash: found again by name now, never a reference kept from before the operators ran: one into
+            # a datablock an operator deleted since (Bool Tool's cutter) is freed memory, and reading it segfaults
+            idb = getattr(bpy.data, coll).get(name)
+            if idb is None:
+                notes.append(f"sweep: {label}: its datablock is gone")
+                return "skip"
+            owner = idb
+            for a in chain:
+                owner = getattr(owner, a)
             new = _changed(p, getattr(owner, ident))
             if new is None:
                 return "skip"

@@ -138,7 +138,19 @@ def test_skipped_reads_are_narrow():
         AH.O.rna_dump = real
 
 
+def test_sweep_after_operator_deleted_object():
+    """Bool Tool's Auto Difference deletes the cutter B before the sweep reaches B's settings. The sweep
+    must not keep a Python reference into B's property group from before the operator (reading it after
+    B is freed segfaults Blender, rc=-11): it finds each setting again when it runs, and B's are skipped."""
+    ops = [("delete B", lambda: bpy.data.objects.remove(bpy.data.objects["B"], do_unlink=True))]
+    res = AH.run_addon(PKG, _folder(), max_props=0, ops=ops)       # every setting, B's included
+    assert res["status"] == "pass", res
+    assert res["swept"] >= 5, res                                  # A's settings are still swept
+    assert any("objects[B]" in n and "gone" in n for n in res["notes"]), res["notes"]
+
+
 if __name__ == "__main__":
+    H.run(test_sweep_after_operator_deleted_object)
     H.run(test_skipped_reads_are_narrow)
     H.run(test_folder_addon_passes)
     H.run(test_lost_step_is_reported)
