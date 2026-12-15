@@ -12,6 +12,9 @@ namespace Hindsight.Editor.Timeline
     public static class HindsightInspectorPanel
     {
         public const string OpenTimeline = "Timeline";
+        public static readonly GUIContent RecordThis = new GUIContent("Record this object",
+            "Off: this object and everything below it make no steps, and jumps leave them alone. Its history is kept; on again records what changed meanwhile as one step.");
+        public const string LeftOutByFilter = "Not recorded: it or an object above it is switched off or matches a filter in Hindsight Settings.";
         private static TimelineViewModel vm;
         private static UnityEditor.Editor shownIn;
         private static int shownId;
@@ -62,6 +65,9 @@ namespace Hindsight.Editor.Timeline
 
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Hindsight", EditorStyles.boldLabel);
+            bool record = HindsightRecordFilter.Records(go);
+            if (EditorGUILayout.ToggleLeft(RecordThis, record) != record) HindsightRecordFilter.SetRecorded(go, !record);
+            else if (record && HindsightRecordFilter.Excludes(go)) EditorGUILayout.HelpBox(LeftOutByFilter, MessageType.Info);
             foreach ((MessageType type, string text) in Lines(vm))
             {
                 if (type == MessageType.None) EditorGUILayout.LabelField(text);

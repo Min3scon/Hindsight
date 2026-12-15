@@ -77,7 +77,7 @@ namespace Hindsight.Editor
 
             SceneState current = writer.StateNow(sceneId);
             SceneState target = writer.StateAt(sceneId, branch, step, out _);
-            HashSet<string> touched = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
+            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(sceneId, fromBranch, from, branch, step));
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
             GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id);
@@ -287,7 +287,7 @@ namespace Hindsight.Editor
             catch (InvalidOperationException) { return false; }
             string branch = info.isRedo ? jump.toBranch : jump.fromBranch;
             int step = info.isRedo ? jump.to : jump.from;
-            HashSet<string> touched = writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step);
+            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
             touched.UnionWith(jump.ids);
             var instances = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < jump.ids.Count; i++) instances[jump.ids[i]] = jump.instances[i];
@@ -299,6 +299,14 @@ namespace Hindsight.Editor
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;
+        }
+
+        /// <summary>Without the loaded objects the filter leaves out (#271): a jump leaves them as they are, and they keep
+        /// their last recorded state for the step that includes them again.</summary>
+        private static HashSet<string> LeaveOut(HashSet<string> ids)
+        {
+            ids.RemoveWhere(id => HindsightSceneCapture.FindLive(id) is GameObject g && HindsightRecordFilter.Excludes(g));
+            return ids;
         }
 
         private static Scene LoadedScene(string sceneId)

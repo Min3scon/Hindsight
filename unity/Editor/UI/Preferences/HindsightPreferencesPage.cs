@@ -25,7 +25,7 @@ namespace Hindsight.Editor.Preferences
         /// <summary>The sections in order, each with the fields it lists first and the name prefixes it takes.</summary>
         private static readonly (string title, string[] fields, string[] prefixes)[] Known =
         {
-            ("Recording", new[] { "recordingEnabled" }, new[] { "record" }),
+            ("Recording", new[] { "recordingEnabled" }, new[] { "record", "leaveOut" }),
             ("Timeline", new[] { "showTimeline", "showPosition", "keepLastTimelineSteps" }, new[] { "timeline", "show", "scrub" }),
             ("Preview", new[] { "previewOperationsPerUpdate", "previewRootsPerUpdate" }, new[] { "preview" }),
             ("Time-lapse", new[] { "timelapseFormat", "timelapseResolution", "timelapseFrameCount", "captureCamera",

@@ -75,6 +75,8 @@ namespace Hindsight.Editor
         private static readonly List<int> recent = new List<int>();
         private static readonly HashSet<int> walkedRoots = new HashSet<int>();
         private static readonly List<GameObject> rootBuffer = new List<GameObject>();
+        // Objects whose changes a filter left out of a step (#271): their known state stays the last recorded one.
+        private static readonly HashSet<int> leftOut = new HashSet<int>();
         private static bool settingsDirty;
         private static double nextPollAt;
         // The active scene's RenderSettings and LightmapSettings objects; Unity has no public getter for either.
@@ -120,6 +122,8 @@ namespace Hindsight.Editor
         public static event Action<HistoryRecord> RecordCaptured;
 
         public static string GetSceneIdForHistory(Scene scene) => GetSceneId(scene);
+        /// <summary>The name of the step that records what changed on an object while it was left out (#271).</summary>
+        public const string ChangesWhileExcluded = "Changes While Excluded";
 
         /// <summary>An asset changed (#195): it joins the current operation's step. False when nothing is being recorded.</summary>
         internal static bool AssetChanged()
@@ -305,6 +309,39 @@ namespace Hindsight.Editor
         {
             if (Active) Timed(CommitPending);
         }
+
+        /// <summary>The filter changed (#271): what changed on each left-out object that is recorded again now becomes
+        /// one step. shortcut: the left-out objects are kept in memory, so after a domain reload such changes are taken
+        /// in without a step; keep them in SessionState if that matters.</summary>
+        internal static void IncludeAgain()
+        {
+            if (!Active || leftOut.Count == 0) return;
+            Timed(() =>
+            {
+                var included = new List<int>();
+                foreach (int id in new List<int>(leftOut))
+                {
+                    var gameObject = EditorUtility.InstanceIDToObject(id) as GameObject;
+                    bool live = gameObject != null && IsCaptureScene(gameObject.scene);
+                    if (live && HindsightRecordFilter.Excludes(gameObject)) continue;
+                    leftOut.Remove(id);
+                    if (live) included.Add(id);
+                }
+                if (included.Count == 0) return;
+                CommitPending(); // the operation being gathered is a step of its own
+                // A created root's walk compares a known object in full and creates the others, parents first.
+                createdRoots.UnionWith(included);
+                pending = true;
+                pendingGroup = -1;
+                pendingSerial = ++operationSerial;
+                pendingName = ChangesWhileExcluded;
+                CommitPending();
+                operationSerial++;
+            });
+        }
+
+        /// <summary>The history ID of a loaded object, through the recorder's caches (the filter's per-change check).</summary>
+        internal static string IdOf(GameObject gameObject) => GetObjectId(gameObject, SceneIdOf(gameObject.scene));
 
         /// <summary>A jump made this object for a recorded one: it keeps that history ID (through domain reloads too).</summary>
         internal static void Bind(GameObject gameObject, string objectId)
@@ -1075,6 +1112,7 @@ namespace Hindsight.Editor
                     if (created.Contains(id)) continue;
                     var gameObject = EditorUtility.InstanceIDToObject(id) as GameObject;
                     if (gameObject == null || !IsCaptureScene(gameObject.scene)) continue;
+                    if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(id); continue; }
                     string sceneId = SceneIdOf(gameObject.scene);
                     if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
                     {
@@ -1089,6 +1127,7 @@ namespace Hindsight.Editor
                 List<AssetChange> assets = HindsightAssetHistory.Collect();
                 Scene active = SceneManager.GetActiveScene();
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
+                dirtyObjects.ExceptWith(leftOut); // not watched: a tool rewriting a left-out object would keep the poll busy
                 Remember(dirtyObjects);
                 Remember(created);
             }
@@ -1137,6 +1176,7 @@ namespace Hindsight.Editor
 
         private static void AddCreated(GameObject gameObject, Dictionary<string, SceneStep> steps, HashSet<int> created)
         {
+            if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(gameObject.GetInstanceID()); return; }
             string sceneId = SceneIdOf(gameObject.scene);
             string objectId = GetObjectId(gameObject, sceneId);
             if (knownObjects.ContainsKey(objectId))
@@ -1817,6 +1857,7 @@ namespace Hindsight.Editor
             hierarchyCounts.Clear();
             recent.Clear();
             walkedRoots.Clear();
+            leftOut.Clear();
             settingsDirty = false;
             NotifyStatusChanged();
             CaptureSessionChanged?.Invoke();
