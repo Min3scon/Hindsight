@@ -19,6 +19,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import threading
 import uuid
 
 import bpy
@@ -153,8 +154,34 @@ def _close_journal(remove_untitled: bool = False) -> None:
         except Exception as e:
             guard.fail("saving", e, "journal close error")
         if remove_untitled and path == journal_path(""):
-            with contextlib.suppress(OSError):
-                os.remove(path)
+            _remove_later(path)
+
+
+_REMOVING: list = []
+
+
+def _remove_later(path: str) -> None:
+    """#19 R119: the untitled journal holds every step since the session began, and unlinking it took 0.65 s of
+    the first save at 100,000 steps. It is renamed out of the way here (recovery only looks for its own name) and
+    a thread deletes it; the name is fixed, so at most one copy is ever left if Blender dies before that."""
+    gone = path + ".del"
+    try:
+        os.replace(path, gone)
+    except OSError:
+        return
+
+    def remove():
+        with contextlib.suppress(OSError):
+            os.remove(gone)
+    t = threading.Thread(target=remove, name="hindsight-journal-remove")   # not a daemon: quitting finishes it
+    _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
+    t.start()
+
+
+def wait_removals() -> None:
+    """The journals _remove_later is deleting, deleted (tests)."""
+    for t in list(_REMOVING):
+        t.join()
 
 
 def _open_journal(blend_path: str, keep: bool = False, discard: bool = False) -> Journal:
