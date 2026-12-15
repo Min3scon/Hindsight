@@ -1356,6 +1356,21 @@ fn _strong_level(level: Option<i32>) -> PyResult<i32> {
     Ok(codec::STRONG_NOW.load(Relaxed))
 }
 
+/// Tests and measurements (R116): _quick_level(level=None) -> the level every quick zstd blob gets (0:
+/// codec::QUICK_LEVEL), after setting it to `level` (0, or 1 to 22) if given. Not used by the add-on.
+#[pyfunction]
+#[pyo3(signature = (level=None))]
+fn _quick_level(level: Option<i32>) -> PyResult<i32> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if let Some(lv) = level {
+        if !(0..=22).contains(&lv) {
+            return Err(PyValueError::new_err("zstd level must be 0 (QUICK_LEVEL) or 1 to 22"));
+        }
+        codec::QUICK_NOW.store(lv, Relaxed);
+    }
+    Ok(codec::QUICK_NOW.load(Relaxed))
+}
+
 /// recompress(blob) -> a smaller blob for the same step, or None (see step.recompress).
 #[pyfunction]
 fn recompress<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyBytes>>> {
@@ -1445,6 +1460,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(recompress, m)?)?;
     m.add_function(wrap_pyfunction!(_test_fault, m)?)?;
     m.add_function(wrap_pyfunction!(_strong_level, m)?)?;
+    m.add_function(wrap_pyfunction!(_quick_level, m)?)?;
     let py = m.py();
     m.add("CorruptStep", py.get_type_bound::<CorruptStep>())?;
     m.add("UnknownEncoding", py.get_type_bound::<UnknownEncoding>())?;
