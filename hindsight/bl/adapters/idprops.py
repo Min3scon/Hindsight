@@ -102,7 +102,12 @@ def _sys_group(idb, create: bool = False):
 def _idp_json(v):
     """An ID property value (from to_dict) as a JSON value: a datablock becomes {REF_KEY: its id}. An
     empty group is left out: it reads as the defaults, like no group (Blender 4 makes one when a panel
-    only reads an add-on's settings, which isn't a change)."""
+    only reads an add-on's settings, which isn't a change). A CollectionProperty reads as a list of
+    IDPropertyGroup items, each taken as its dict (#262: read as a list, an item gave its keys only)."""
+    if hasattr(v, "to_dict") and not isinstance(v, bpy.types.ID):
+        v = v.to_dict()
+    elif hasattr(v, "to_list"):
+        v = v.to_list()
     if isinstance(v, dict):
         out = {}
         for k, x in v.items():
