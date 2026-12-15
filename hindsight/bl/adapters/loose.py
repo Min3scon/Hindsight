@@ -436,11 +436,12 @@ def _loose_meta(uid, values, recorded):
     return m if isinstance(m, (list, tuple)) and len(m) >= 4 else None
 
 
-def _make_loose_again(values: dict, recorded=None) -> None:
+def _make_loose_again(values: dict, recorded=None, kinds=None) -> None:
     """D152: a text, unused material or world, or node group that was deleted since (its record is in the
     values and nothing has its id) is made again with its name, fake user and id; the record is written
-    into it by the writers that follow. A name another datablock holds gets Blender's .001."""
-    for kind, pre in _LOOSE_REC.items():
+    into it by the writers that follow. A name another datablock holds gets Blender's .001.
+    #253: kinds {"ng": NG_PREFIX} for the node groups an object's materials or modifiers use (object.write)."""
+    for kind, pre in (kinds or _LOOSE_REC).items():
         for path, v in values.items():
             if not path.startswith(pre) or not isinstance(v, dict):
                 continue
@@ -462,7 +463,8 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                     idb.use_fake_user = True
             except Exception as e:
                 log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
-    _snapshots_back(values, recorded)
+    if kinds is None:
+        _snapshots_back(values, recorded)
 
 
 def _loose_owner(sc) -> bool:

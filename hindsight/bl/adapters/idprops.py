@@ -12,7 +12,7 @@ from .animation import action_record, anim_values, write_action, write_anim
 from .core import set_struct_values, struct_values, to_rna
 from .keys import (
     ACT_PREFIX, ANIMATED, ANIM_KEY, ASSET_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
-    LPROPS_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
+    LPROPS_PREFIX, MATP_PREFIX, MAT_PREFIX, META_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
     WORLDP_PREFIX, WORLD_PREFIX)
 
 
@@ -58,7 +58,8 @@ def owned_path(adapter_id: str, path: str) -> bool:
         # (the inventories coming and going is no step either: before #104 Movie Mode stopped reading them)
         return path in ("settings", COMP_TREE, INV_LOOSE, INV_GROUPS) or path.startswith((WORLD_PREFIX, WORLDP_PREFIX))
     return adapter_id == "object" and path.startswith((DATA_PREFIX, MAT_PREFIX, MATP_PREFIX, ACT_PREFIX,
-                                                       SK_PREFIX, MATA_PREFIX, NG_PREFIX, NGA_PREFIX, PART_PREFIX))
+                                                       SK_PREFIX, MATA_PREFIX, NG_PREFIX, NGA_PREFIX, PART_PREFIX,
+                                                       META_PREFIX))
 
 
 def _owns_data(ob, d) -> bool:
