@@ -1203,7 +1203,9 @@ namespace Hindsight.Editor
         private static void PollDirty()
         {
             // Not while an operation is being gathered: a change found after it commits is a step of its own anyway.
-            if (!Active || pending || EditorApplication.timeSinceStartup < nextPollAt) return;
+            // Not in Animation Mode (the Animation window's preview and record, #272): it moves the driven objects' dirty
+            // counts every frame, which is no change of the user's; a count that moved is looked at once it ends.
+            if (!Active || pending || AnimationMode.InAnimationMode() || EditorApplication.timeSinceStartup < nextPollAt) return;
             nextPollAt = EditorApplication.timeSinceStartup + PollSeconds;
             Timed(() =>
             {

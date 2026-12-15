@@ -16,7 +16,7 @@ namespace Hindsight.Editor.Tests
 {
     /// <summary>#195: changes to project assets are steps, their bytes stored once by content hash, and walking the
     /// timeline brings each asset's recorded bytes back, then the live ones when the preview closes.</summary>
-    public class AssetHistoryTests
+    public partial class AssetHistoryTests
     {
         private const double TimeoutSeconds = 20;
         private const string Folder = "Assets/HS_AssetHistory";
