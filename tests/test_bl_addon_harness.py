@@ -115,6 +115,19 @@ def test_skipped_reads_are_narrow():
     res = AH.run_addon(PKG, _folder(), max_props=0, sweep=False, ops=ops)
     assert any("lost step" in p and "hide it" in p and "show_viewport" in p for p in res["problems"]), res["problems"]
 
+    # #15 sweep: mmd_tools' active_mesh_index (selection) goes, the same group's stored settings stay compared
+    root = {"active_mesh_index": 4, "active_bone_index": 2, "show_meshes": True}
+    assert AH._drop_group_not_state("mmd_root", root) == {"active_bone_index": 2, "show_meshes": True}
+    assert AH._drop_group_not_state("other_root", root) == root                # only mmd_tools' group
+    assert AH._drop_group_not_state("mmd_root", 4) == 4                        # not a group: untouched
+    # mpfb's skips (#245): the macro proxies only on scenes and only by their prefix; the by-index enums exact
+    assert AH._not_state("scenes", "mpfb_macropanel_gender") and AH._not_state("objects", "select")
+    assert not AH._not_state("objects", "mpfb_macropanel_gender")             # another collection: compared
+    assert not AH._not_state("scenes", "MPFB_MC_available_groups")            # by its stored index, still compared
+    assert not AH._not_state("scenes", "mpfb_macro") and not AH._not_state("scenes", "select")
+    assert ("scenes", "MPFB_MC_available_groups") in AH.STORED_ONLY
+    assert ("scenes", "MPFB_MC_other_setting") not in AH.STORED_ONLY           # nearby MPFB_MC_*: compared by read
+
     real = AH.O.rna_dump
     AH.O.rna_dump = lambda d, depth: dict(d)               # a preferences dump, without bpy
     try:
