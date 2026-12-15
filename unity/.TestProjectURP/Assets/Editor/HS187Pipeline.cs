@@ -9,7 +9,11 @@ internal static class HS187Pipeline
 {
     private const string Folder = "Assets/Settings";
 
-    static HS187Pipeline()
+    // After the first import: URP loads its renderer's resources through the AssetDatabase, which can't load them while
+    // the editor is still loading (the renderer came out without them).
+    static HS187Pipeline() => EditorApplication.delayCall += Use;
+
+    private static void Use()
     {
         if (GraphicsSettings.defaultRenderPipeline is UniversalRenderPipelineAsset) return;
         var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(Folder + "/HS187_URP.asset");

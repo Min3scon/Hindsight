@@ -38,3 +38,5 @@ node_modules/
 /unity/.TestProject*/Assets/UniversalRenderPipelineGlobalSettings.asset*
 /unity/.TestProject*/Assets/TextMesh Pro/
 /unity/.TestProject*/Assets/TextMesh Pro.meta
+/unity/.TestProject*/Assets/DefaultVolumeProfile.asset*
+/unity/.TestProject*/Assets/UniversalRenderPipelineGlobalSettings*
