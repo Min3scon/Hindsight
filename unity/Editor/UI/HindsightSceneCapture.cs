@@ -37,6 +37,10 @@ namespace Hindsight.Editor
         private static readonly HashSet<string> resync = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>The object ID of a scene's lighting and render settings in a step.</summary>
         public const string SceneSettingsId = "scene-settings";
+        /// <summary>The names of the one step a scene gets when capture adopts it and it differs from the recorded state at
+        /// its position (#269): changed while Record was off, or outside Hindsight (a git pull, another tool, a session
+        /// without Hindsight). The Blender add-on's labels.</summary>
+        public const string ChangesWhileOff = "Changes While Off", ChangesOutside = "Changes Outside Hindsight";
 
         // The last recorded state.
         private static readonly Dictionary<string, ObjectSnapshot> knownObjects = new Dictionary<string, ObjectSnapshot>(StringComparer.Ordinal);
@@ -218,6 +222,8 @@ namespace Hindsight.Editor
         private static void Configure()
         {
             bool shouldRecord = HindsightSettings.Preferences != null && HindsightSettings.Preferences.recordingEnabled;
+            // Kept through a domain reload: what changes until Record is on again is "Changes While Off" (#269).
+            if (!shouldRecord) SessionState.SetBool(RecordOffKey, true);
             if (shouldRecord == (defaultWriter != null)) return;
             if (!shouldRecord) { StopCapture(); return; }
 
@@ -229,7 +235,12 @@ namespace Hindsight.Editor
                 snapshot = null;
                 defaultWriter = new EngineStepWriter(EngineJournalPath, OnStepWritten, OldJournalPath);
 
-                SeedLoadedScenes();
+                // Play Mode's scenes are no edits: adopted as before, with no step.
+                catchUpName = PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode ? null
+                    : SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : ChangesOutside;
+                try { SeedLoadedScenes(); }
+                finally { catchUpName = ChangesOutside; }
+                SessionState.EraseBool(RecordOffKey);
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
@@ -378,7 +389,7 @@ namespace Hindsight.Editor
             // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene.
             if ((StepWriter ?? defaultWriter) is ISceneCheckpointWriter checkpoints)
             {
-                checkpoints.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory));
+                checkpoints.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory), catchUpName);
                 // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
                 if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true);
             }
@@ -569,6 +580,9 @@ namespace Hindsight.Editor
             if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
         }
         private const string PlayModeChangeKey = "Hindsight.PlayModeChange";
+        private const string RecordOffKey = "Hindsight.RecordOff";
+        // The name of the step a scene gets when capture adopts it changed (#269): a scene opened, or Record turned on.
+        private static string catchUpName = ChangesOutside;
         private static bool PlayModeChanging => SessionState.GetBool(PlayModeChangeKey, false);
         private static void OnSceneClosed(Scene scene)
         {

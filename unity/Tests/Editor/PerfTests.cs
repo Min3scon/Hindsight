@@ -157,6 +157,24 @@ namespace Hindsight.Editor.Tests
                     Assert.Less(decode, budget.Decode, "decode: " + report);
                 }
                 Assert.AreEqual(baseline.Objects.Count, end.Objects.Count);
+
+                // #269: capture adopting the unchanged scene again (each domain reload) first compares it with the
+                // recorded state at the position. A: adopted as before, B: with that compare; neither writes a step.
+                var adopt = new double[2];
+                SceneState live = end.Clone();
+                foreach (RecordedObject o in live.Objects.Values) _ = o.Values; // as a whole-scene read gives it: not packed
+                for (int ab = 0; ab < 2; ab++)
+                    using (var writer = new EngineStepWriter(journal, null, null, fileOf))
+                    {
+                        clock.Restart();
+                        writer.Baseline("big", live.Clone(), ab == 0 ? null : HindsightSceneCapture.ChangesOutside);
+                        adopt[ab] = clock.Elapsed.TotalMilliseconds;
+                        Assert.AreEqual(Steps, writer.StepCount("big"), "no catch-up step for the unchanged scene");
+                    }
+                string adopted = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "HSPERF269 {0} objects: adopt again {1:F0} ms, with the catch-up compare {2:F0} ms", objects, adopt[0], adopt[1]);
+                Debug.Log(adopted);
+                Assert.Less(adopt[1], budget.Open, adopted);
             }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }

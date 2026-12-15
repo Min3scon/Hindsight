@@ -41,6 +41,7 @@ namespace Hindsight.Editor.Tests
         public void TearDown()
         {
             EngineStepWriter.CheckpointEvery = savedEvery;
+            catchUps.Clear();
             if (HindsightSceneCapture.StepWriter is EngineStepWriter own) { HindsightSceneCapture.StepWriter = null; own.Dispose(); }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             foreach (string asset in new[] { ReopenPath, BudgetPath }) AssetDatabase.DeleteAsset(asset);
@@ -219,6 +220,153 @@ namespace Hindsight.Editor.Tests
             yield return Quiet(writer, sceneId);
             Assert.AreEqual(head, writer.StepCount(sceneId), "no step");
             Assert.AreEqual(1, Jumps.Branches(sceneId).Count);
+        }
+
+        // ---- #269: what changed while nothing recorded (Record off, outside Unity) is one step.
+
+        private readonly List<KeyValuePair<string, int>> catchUps = new List<KeyValuePair<string, int>>();
+
+        /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
+        private void NoteCatchUp(Hindsight.Data.HistoryRecord record)
+        {
+            string payload = System.Text.Encoding.UTF8.GetString(record.CopyPayload());
+            foreach (string name in new[] { HindsightSceneCapture.ChangesWhileOff, HindsightSceneCapture.ChangesOutside })
+                if (payload.Contains("\"name\":\"" + name + "\""))
+                    catchUps.Add(new KeyValuePair<string, int>(name, ((EngineStepWriter)HindsightSceneCapture.DefaultWriter).StepCount(record.SceneId)));
+        }
+
+        /// <summary>A saved scene with three cubes, each made by the real recorder as a step.</summary>
+        private IEnumerator RecordThreeCubes()
+        {
+            yield return Record(0, 0);
+            for (int i = 0; i < 3; i++)
+            {
+                int before = writer.StepCount(sceneId);
+                Undo.IncrementCurrentGroup();
+                GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = "HS269_" + i;
+                cube.transform.position = new Vector3(i * 2, 0, 0);
+                Undo.RegisterCreatedObjectUndo(cube, "Create");
+                yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the step of cube " + i);
+                yield return Quiet(writer, sceneId);
+            }
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            HindsightSceneCapture.RecordCaptured += NoteCatchUp;
+        }
+
+        private IEnumerator SetRecord(bool on)
+        {
+            HindsightSettings.Preferences.recordingEnabled = on;
+            HindsightSettings.Save();
+            if (on) yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to restart");
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+        }
+
+        private IEnumerator Reopen()
+        {
+            string path = scene.path;
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return null;
+            scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
+            yield return null;
+            Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
+        }
+
+        [UnityTest]
+        public IEnumerator ChangesWhileRecordWasOffAreOneStepThatGoesBackToTheRecordedValues()
+        {
+            yield return RecordThreeCubes();
+            int head = writer.StepCount(sceneId);
+            SceneState recordedState = Live(scene);
+            try
+            {
+                yield return SetRecord(false);
+                GameObject a = GameObject.Find("HS269_0"), b = GameObject.Find("HS269_1"), c = GameObject.Find("HS269_2");
+                a.transform.localPosition = new Vector3(5, 6, 7);
+                a.name = "HS269_moved";
+                b.GetComponent<BoxCollider>().size = new Vector3(3, 2, 1);
+                UnityEngine.Object.DestroyImmediate(b.GetComponent<MeshRenderer>());
+                b.transform.SetSiblingIndex(0);
+                UnityEngine.Object.DestroyImmediate(c);
+                new GameObject("HS269_made", typeof(Rigidbody)).transform.position = Vector3.one;
+                yield return null;
+                yield return null;
+                SceneState edited = Live(scene);
+                Assert.IsNotEmpty(recordedState.Differences(edited, 1));
+                // The step alone rebuilds the new state (a jump uses it when the checkpoint after it is damaged).
+                SceneState rebuilt = recordedState.Clone();
+                rebuilt.Apply(recordedState.StepTo(edited, sceneId, HindsightSceneCapture.ChangesWhileOff));
+                CollectionAssert.IsEmpty(rebuilt.Differences(edited, 12), "the step applied to the recorded state");
+                Assert.IsTrue(rebuilt.Same(edited), "Same agrees with Differences");
+                Assert.IsFalse(recordedState.Same(edited), "Same sees the changes");
+
+                yield return SetRecord(true);
+                Assert.AreEqual(head + 1, writer.StepCount(sceneId), "one step for what changed while Record was off");
+                CollectionAssert.AreEqual(new[] { new KeyValuePair<string, int>(HindsightSceneCapture.ChangesWhileOff, head + 1) }, catchUps);
+                AssertDigest(edited, "Record on leaves the scene as it is");
+                Jumps.JumpTo(sceneId, head);
+                AssertDigest(recordedState, "going back over the step: the recorded values");
+                Jumps.JumpTo(sceneId, head + 1);
+                AssertDigest(edited, "forward again: the changes made while Record was off");
+                yield return Quiet(writer, sceneId);
+                Assert.AreEqual(head + 1, writer.StepCount(sceneId), "no other step");
+            }
+            finally
+            {
+                HindsightSceneCapture.RecordCaptured -= NoteCatchUp;
+                if (!HindsightSettings.Preferences.recordingEnabled) { HindsightSettings.Preferences.recordingEnabled = true; HindsightSettings.Save(); }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASceneFileChangedOutsideUnityIsOneStepWhenReopened()
+        {
+            yield return RecordThreeCubes();
+            SceneState saved = Live(scene);
+            try
+            {
+                // As a git pull would, while the scene is open; then Unity reloads it.
+                string text = File.ReadAllText(scene.path);
+                StringAssert.Contains("m_Name: HS269_0", text);
+                File.WriteAllText(scene.path, text.Replace("m_Name: HS269_0", "m_Name: HS269_pulled"));
+                AssetDatabase.ImportAsset(scene.path, ImportAssetOptions.ForceUpdate);
+                yield return Reopen();
+                Assert.NotNull(GameObject.Find("HS269_pulled"), "the reopened scene is the file's");
+                SceneState outside = Live(scene);
+
+                Assert.AreEqual(1, catchUps.Count, "one step for the change made outside Unity");
+                Assert.AreEqual(HindsightSceneCapture.ChangesOutside, catchUps[0].Key);
+                int at = catchUps[0].Value;
+                Jumps.JumpTo(sceneId, at - 1);
+                AssertDigest(saved, "going back over the step: the scene as last saved in Unity");
+                Jumps.JumpTo(sceneId, at);
+                AssertDigest(outside, "forward again: the file's change");
+            }
+            finally { HindsightSceneCapture.RecordCaptured -= NoteCatchUp; }
+        }
+
+        [UnityTest]
+        public IEnumerator NoCatchUpStepWhenNothingChanged()
+        {
+            yield return RecordThreeCubes();
+            int head = writer.StepCount(sceneId);
+            SceneState saved = Live(scene);
+            try
+            {
+                yield return SetRecord(false);
+                yield return null;
+                yield return SetRecord(true);
+                Assert.AreEqual(head, writer.StepCount(sceneId), "Record off and on again with nothing changed");
+                yield return Reopen();
+                yield return Quiet(writer, sceneId);
+                AssertDigest(saved, "the reopened scene");
+                Assert.IsEmpty(catchUps, "no catch-up step when nothing changed");
+            }
+            finally
+            {
+                HindsightSceneCapture.RecordCaptured -= NoteCatchUp;
+                if (!HindsightSettings.Preferences.recordingEnabled) { HindsightSettings.Preferences.recordingEnabled = true; HindsightSettings.Save(); }
+            }
         }
 
         [UnityTest]

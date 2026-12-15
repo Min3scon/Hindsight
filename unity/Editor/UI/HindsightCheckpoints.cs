@@ -226,17 +226,119 @@ namespace Hindsight.Editor
                 if (pair.Key == HindsightSceneCapture.SceneSettingsId) continue;
                 if (!other.Objects.TryGetValue(pair.Key, out RecordedObject theirs)) { Add(pair.Key + ": missing"); continue; }
                 if (ReferenceEquals(theirs, pair.Value)) continue;
-                SceneObjectState a = pair.Value.State ?? new SceneObjectState(), b = theirs.State ?? new SceneObjectState();
-                if (a.name != b.name || (a.parentId ?? "") != (b.parentId ?? "") || a.active != b.active
-                    || a.localPosition != b.localPosition || a.localRotation != b.localRotation || a.localScale != b.localScale
-                    || string.Join(",", a.componentTypes ?? new string[0]) != string.Join(",", b.componentTypes ?? new string[0]))
-                    Add(pair.Key + ": state " + JsonUtility.ToJson(a) + " != " + JsonUtility.ToJson(b));
+                if (!SameState(pair.Value.State, theirs.State))
+                    Add(pair.Key + ": state " + JsonUtility.ToJson(pair.Value.State ?? new SceneObjectState()) + " != " + JsonUtility.ToJson(theirs.State ?? new SceneObjectState()));
                 CompareValues(pair.Key, pair.Value.Values, theirs.Values, Add);
                 CompareValues(pair.Key, theirs.Values, pair.Value.Values, Add, true);
             }
             foreach (string key in other.Objects.Keys)
                 if (key != HindsightSceneCapture.SceneSettingsId && !Objects.ContainsKey(key)) Add(key + ": extra");
             return found;
+        }
+
+        /// <summary>True when <see cref="Differences"/> would find nothing, without its cost (#269, capture start): each
+        /// object's values are compared as written, so a decoded checkpoint's stay packed, and value by value only when
+        /// those bytes differ (the same values in another order).</summary>
+        public bool Same(SceneState other)
+        {
+            var mine = new MemoryStream();
+            var theirs = new MemoryStream();
+            using (var a = new BinaryWriter(mine, Encoding.UTF8, true))
+            using (var b = new BinaryWriter(theirs, Encoding.UTF8, true))
+            {
+                int count = 0;
+                foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+                {
+                    if (pair.Key == HindsightSceneCapture.SceneSettingsId) continue;
+                    count++;
+                    if (!other.Objects.TryGetValue(pair.Key, out RecordedObject o)) return false;
+                    if (ReferenceEquals(o, pair.Value)) continue;
+                    if (!SameState(pair.Value.State, o.State)) return false;
+                    mine.SetLength(0);
+                    theirs.SetLength(0);
+                    pair.Value.WriteValues(a);
+                    o.WriteValues(b);
+                    a.Flush();
+                    b.Flush();
+                    if (new ReadOnlySpan<byte>(mine.GetBuffer(), 0, (int)mine.Length).SequenceEqual(new ReadOnlySpan<byte>(theirs.GetBuffer(), 0, (int)theirs.Length))) continue;
+                    bool same = true;
+                    CompareValues(pair.Key, pair.Value.Values, o.Values, _ => same = false);
+                    CompareValues(pair.Key, o.Values, pair.Value.Values, _ => same = false, true);
+                    if (!same) return false;
+                }
+                foreach (string key in other.Objects.Keys) if (key != HindsightSceneCapture.SceneSettingsId) count--;
+                if (count != 0) return false;
+            }
+            foreach (KeyValuePair<string, List<string>> pair in Children)
+                if (!SameChildren(pair.Value, other.Children.TryGetValue(pair.Key, out List<string> b) ? b : null)) return false;
+            foreach (KeyValuePair<string, List<string>> pair in other.Children)
+                if (!Children.ContainsKey(pair.Key) && pair.Value.Count > 0) return false;
+            return true;
+        }
+
+        private static bool SameChildren(List<string> a, List<string> b)
+        {
+            if (b == null) return a.Count == 0;
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++) if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
+            return true;
+        }
+
+        private static bool SameState(SceneObjectState a, SceneObjectState b)
+        {
+            a = a ?? new SceneObjectState();
+            b = b ?? new SceneObjectState();
+            return a.name == b.name && (a.parentId ?? "") == (b.parentId ?? "") && a.active == b.active
+                && a.localPosition == b.localPosition && a.localRotation == b.localRotation && a.localScale == b.localScale
+                && string.Join(",", a.componentTypes ?? new string[0]) == string.Join(",", b.componentTypes ?? new string[0]);
+        }
+
+        /// <summary>The step that takes this state to <paramref name="to"/> (#269), so that <see cref="Apply(byte[])"/> on this
+        /// state gives one with no <see cref="Differences"/> from it: objects deleted and created, each changed object's values
+        /// that differ (a value that went is set empty, a component that went is removed), and every child of a parent whose
+        /// order differs, so they go back in at their indices. The scene settings are left out, as in Differences.
+        /// shortcut: every differing value goes in, with no value budget like the recorder's; add one if catch-ups of whole
+        /// scenes (tens of thousands of objects rewritten outside Unity) turn up.</summary>
+        public SceneStep StepTo(SceneState to, string sceneId, string name)
+        {
+            var step = new SceneStep { SceneId = sceneId, Name = name };
+            var reordered = new HashSet<string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, List<string>> pair in to.Children)
+                if (!Children.TryGetValue(pair.Key, out List<string> mine) || string.Join(",", mine) != string.Join(",", pair.Value)) reordered.UnionWith(pair.Value);
+            var none = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+                if (pair.Key != HindsightSceneCapture.SceneSettingsId && !to.Objects.ContainsKey(pair.Key))
+                    step.Objects.Add(new ObjectChange { ObjectId = pair.Key, Type = ObjectChangeType.Deleted, Before = pair.Value.State });
+            foreach (KeyValuePair<string, RecordedObject> pair in to.Objects)
+            {
+                if (pair.Key == HindsightSceneCapture.SceneSettingsId) continue;
+                Objects.TryGetValue(pair.Key, out RecordedObject was);
+                var change = new ObjectChange
+                {
+                    ObjectId = pair.Key, Type = was == null ? ObjectChangeType.Created : ObjectChangeType.Changed,
+                    Before = was?.State, After = pair.Value.State
+                };
+                Dictionary<string, Dictionary<string, string>> before = was?.Values ?? none, after = pair.Value.Values;
+                foreach (string key in before.Keys) if (!after.ContainsKey(key)) change.ComponentsRemoved.Add(key);
+                foreach (KeyValuePair<string, Dictionary<string, string>> component in after)
+                {
+                    if (!before.TryGetValue(component.Key, out Dictionary<string, string> old) && was != null) change.ComponentsAdded.Add(component.Key);
+                    foreach (KeyValuePair<string, string> value in component.Value)
+                    {
+                        string oldValue = old != null && old.TryGetValue(value.Key, out string v) ? v : string.Empty;
+                        if (!string.Equals(oldValue, value.Value, StringComparison.Ordinal))
+                            change.Properties.Add(new PropertyChange { Component = component.Key, Path = value.Key, Before = oldValue, After = value.Value });
+                    }
+                    if (old != null)
+                        foreach (KeyValuePair<string, string> value in old)
+                            if (value.Value.Length > 0 && !component.Value.ContainsKey(value.Key))
+                                change.Properties.Add(new PropertyChange { Component = component.Key, Path = value.Key, Before = value.Value, After = string.Empty });
+                }
+                if (was == null || change.Properties.Count + change.ComponentsAdded.Count + change.ComponentsRemoved.Count > 0
+                    || reordered.Contains(pair.Key) || !SameState(was.State, pair.Value.State))
+                    step.Objects.Add(change);
+            }
+            return step;
         }
 
         private static void CompareValues(string id, Dictionary<string, Dictionary<string, string>> mine, Dictionary<string, Dictionary<string, string>> theirs,
@@ -570,7 +672,9 @@ namespace Hindsight.Editor
     /// <summary>A step writer that also keeps checkpoints: told the whole scene when capture adopts it, and when it is saved.</summary>
     public interface ISceneCheckpointWriter
     {
-        void Baseline(string sceneId, SceneState state);
+        /// <summary>The scene as it is now. With <paramref name="catchUp"/> (capture adopting it) a difference from the
+        /// recorded state at its position becomes one step of that name (#269); without, the state replaces it there.</summary>
+        void Baseline(string sceneId, SceneState state, string catchUp = null);
         /// <summary>The scene was saved, or (<paramref name="opened"/>) opened as its file holds it: only the position is noted then.</summary>
         void Saved(string sceneId, bool opened = false);
     }
@@ -785,12 +889,33 @@ namespace Hindsight.Editor
 
         public int[] CheckpointSteps(string sceneId) => History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
 
-        public void Baseline(string sceneId, SceneState state)
+        public void Baseline(string sceneId, SceneState state, string catchUp = null)
         {
             SceneHistory h = History(sceneId);
             // Closed without saving, then opened again: the scene is at the step its file was saved at again, and the
             // steps after it stay ahead of it (#225).
             if (IsSavedState(sceneId, h, state)) { MoveCursor(sceneId, h.SavedBranch, h.SavedStep); return; }
+            // Changed while nothing recorded (#269): one step from the recorded state to this one, so going back over it
+            // gives the recorded values. Only the journal is written; the scene stays as it is.
+            if (catchUp != null && h.Checkpoints.Count > 0)
+            {
+                SceneState recorded;
+                try { recorded = StateAt(sceneId, h.Position, out _); }
+                catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { recorded = null; } // adopted at the position, as before
+                if (recorded != null && !recorded.Same(state))
+                {
+                    Write(recorded.StepTo(state, sceneId, catchUp));
+                    h.Current = state.Clone();
+                    WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
+                    return;
+                }
+                // The scene is the state recorded there: a checkpoint of it would only be hidden by compaction.
+                if (recorded != null)
+                {
+                    if (h.Position == h.Steps.Count) h.Current = state.Clone();
+                    return;
+                }
+            }
             // The adopted state replaces the one at the position: a jump's cached state there is out of date.
             h.Cached = null;
             h.CachedAt = -1;
