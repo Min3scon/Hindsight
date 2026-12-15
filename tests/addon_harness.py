@@ -48,6 +48,23 @@ NOT_STATE_PREFIX = {
 # #245: compared by the index stored in the datablock, not by its read: a dynamic enum whose items come from
 # the active object (selection, again), so the read changes with what is active while the stored value does not
 STORED_ONLY = {("scenes", "MPFB_MC_available_groups"), ("scenes", "MPFB_MW_vertex_group")}
+# #15 sweep: one setting inside an add-on's Object property group, (group, property) -> why; dropped from the object's
+# RNA dump and from __addon__, the group's other settings stay compared
+GROUP_NOT_STATE = {
+    ("mmd_root", "active_mesh_index"): "mmd_tools' getter returns the active object's scene index and writes it back "
+                                       "on read (properties/root.py): selection, which the recorder does not record",
+}
+
+
+def _not_state(coll, ident):
+    return (coll, ident) in NOT_STATE or any(c == coll and ident.startswith(p) for c, p in NOT_STATE_PREFIX)
+
+
+def _drop_group_not_state(group, value):
+    """value: an Object property group's dump; the GROUP_NOT_STATE settings of `group` taken out (a copy)."""
+    if not isinstance(value, dict):
+        return value
+    return {k: v for k, v in value.items() if (group, k) not in GROUP_NOT_STATE}
 # #245: add-on preferences the add-on itself rewrites, (module's last part, property) -> why
 PREFS_NOT_COMPARED = {
     ("vrm", "addon_version"): "vrm's own load_post migration (editor/migration.py) writes its version here on "
@@ -170,11 +187,13 @@ def _addon_state(owned, registered):
     skip = set(registered) | {"hindsight"}
     out = {}
     for coll, name, ident in owned:
-        if (coll, ident) in NOT_STATE or any(c == coll and ident.startswith(p) for c, p in NOT_STATE_PREFIX):
+        if _not_state(coll, ident):
             continue
         idb = getattr(bpy.data, coll).get(name)
         value = None if idb is None else (_stored(idb, ident) if (coll, ident) in STORED_ONLY
                                           else _read(getattr(idb, ident, None)))
+        if coll == "objects":
+            value = _drop_group_not_state(ident, value)
         out[f"{coll}[{name}].{ident}"] = None if idb is None else {"value": value,
                                                                     "custom": {k: v for k, v in O.id_props(idb).items() if k not in skip}}
     for ob in C.scene.objects:          # armatures an add-on makes or edits (rigify, poses, imports)
@@ -369,6 +388,8 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             # Blender 4 keeps the add-on's groups in custom properties too, in an order a step back may change:
             # they are read by name, through RNA, in __addon__
             st["custom"] = {k: v for k, v in st.get("custom", {}).items() if k not in registered}
+            for grp in {g for g, _ in GROUP_NOT_STATE} & set(st.get("rna", {})):
+                st["rna"][grp] = _drop_group_not_state(grp, st["rna"][grp])
             for m in st.get("modifiers", {}).values():
                 if isinstance(m, dict) and m.get("type") == "NODES":
                     m.pop("node_warnings", None)   # #245: read-only output of the last evaluation, not saved data
