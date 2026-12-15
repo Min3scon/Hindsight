@@ -97,7 +97,8 @@ def off() -> list:
             gone = getattr(bpy.types, kind).bl_rna_get_subclass_py(ident) is None
         else:
             t, _dot, p = key.partition(".")
-            T = getattr(bpy.types, t, None)          # Blender's own struct (node groups' ID properties aren't read)
+            # Blender's own struct, or an add-on's node tree type (#256: node groups' properties are read)
+            T = getattr(bpy.types, t, None) or bpy.types.ID.bl_rna_get_subclass_py(t)
             gone = T is None or T.bl_rna.properties.get(p) is None
         if gone:
             out.add(name)
