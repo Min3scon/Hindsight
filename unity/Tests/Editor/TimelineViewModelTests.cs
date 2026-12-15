@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Hindsight.Editor.Timeline;
 using NUnit.Framework;
@@ -288,6 +289,123 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(TimelineScope.Object("a", "Cube"), source.Jumps.Last().scope);
             Assert.AreEqual(10, source.Jumps.Last().position, "the object goes back to where it was");
         }
+
+        // #274: the History Menu (Blender's), in the timeline window's menu and Tools > Hindsight.
+
+        [Test]
+        public void HistoryMenu_HasBlendersItemsInOrder()
+        {
+            CollectionAssert.AreEqual(new[] { "Global history (all objects)", "Go to step...", "Delete earlier steps",
+                    "Clear history", "Pause recording", "Remove Hindsight data...", "Copy diagnostics", "Run self-check" },
+                vm.MenuItems().Select(i => i.Text));
+            Assert.IsTrue(vm.MenuItems().All(i => i.Enabled), "at the newest step every item can be used");
+        }
+
+        [Test]
+        public void HistoryMenu_GlobalHistorySwitchesTheViewAndIsTicked()
+        {
+            Assert.IsFalse(Item(TimelineMessageAction.UseGlobal).On);
+            Assert.IsTrue(vm.Run(TimelineMessageAction.UseGlobal));
+            Assert.IsTrue(vm.UseGlobal);
+            Assert.AreEqual(13, vm.Length);
+            Assert.IsTrue(Item(TimelineMessageAction.UseGlobal).On);
+            vm.Run(TimelineMessageAction.UseGlobal);
+            Assert.IsFalse(vm.UseGlobal);
+        }
+
+        [Test]
+        public void HistoryMenu_GoToStepIsTheWindowsAndOffWhileLocked()
+        {
+            Assert.IsFalse(vm.Run(TimelineMessageAction.GoToStep), "the window shows the number field");
+            source.SetLock("a time-lapse is captured");
+            Assert.IsFalse(Item(TimelineMessageAction.GoToStep).Enabled);
+        }
+
+        [Test]
+        public void HistoryMenu_DeleteEarlierStepsAsksThenDeletesTheScenesStepsBeforeTheCurrentOne()
+        {
+            var asked = new List<string>();
+            bool answer = false;
+            vm.Confirm = (title, question) =>
+            {
+                asked.Add(title + ": " + question);
+                return answer;
+            };
+            vm.UseGlobal = true;
+            vm.Goto(6);
+            vm.Run(TimelineMessageAction.DeleteEarlierSteps);
+            Assert.AreEqual(1, asked.Count);
+            StringAssert.Contains("6 steps", asked[0]);
+            Assert.AreEqual(13, vm.Length, "declined: nothing deleted");
+
+            answer = true;
+            vm.Run(TimelineMessageAction.DeleteEarlierSteps);
+            Assert.AreEqual((0, 7), (vm.Snapshot.Position, vm.Length), "the scene's step is the new start; the later steps stay");
+            Assert.IsFalse(Item(TimelineMessageAction.DeleteEarlierSteps).Enabled, "nothing is before the start");
+        }
+
+        [Test]
+        public void HistoryMenu_ClearHistoryAsksThenDeletesTheScenesWholeHistory()
+        {
+            int asked = 0;
+            vm.Confirm = (title, question) => ++asked > 0;
+            vm.Run(TimelineMessageAction.ClearHistory);
+            Assert.AreEqual(1, asked);
+            Assert.AreEqual(0, vm.Length, "the object's steps went with the scene's");
+            vm.UseGlobal = true;
+            Assert.AreEqual(0, vm.Length);
+            Assert.IsFalse(Item(TimelineMessageAction.ClearHistory).Enabled);
+            Assert.IsFalse(Item(TimelineMessageAction.DeleteEarlierSteps).Enabled);
+        }
+
+        [Test]
+        public void HistoryMenu_DeletingIsOffWhileLockedOrUnreadableAndHelpIsAlwaysOn()
+        {
+            vm.Confirm = (title, question) => true;
+            source.SetLock("a time-lapse is captured");
+            Assert.IsFalse(Item(TimelineMessageAction.DeleteEarlierSteps).Enabled);
+            Assert.IsFalse(Item(TimelineMessageAction.ClearHistory).Enabled);
+            vm.Run(TimelineMessageAction.ClearHistory);
+            vm.Run(TimelineMessageAction.DeleteEarlierSteps);
+            source.SetLock(null);
+            vm.UseGlobal = true;
+            Assert.AreEqual((13, 13), (vm.Snapshot.Position, vm.Length), "locked: nothing deleted");
+
+            source.SetState(TimelineSourceState.EngineMissing, "no plugin");
+            Assert.IsFalse(Item(TimelineMessageAction.ClearHistory).Enabled);
+            Assert.IsFalse(Item(TimelineMessageAction.GoToStep).Enabled);
+            foreach (var help in new[] { TimelineMessageAction.CopyDiagnostics, TimelineMessageAction.RunSelfCheck,
+                         TimelineMessageAction.RemoveData, TimelineMessageAction.PauseRecording })
+                Assert.IsTrue(Item(help).Enabled, help + " works at any time");
+        }
+
+        [Test]
+        public void HistoryMenu_PauseRecordingIsTheWindowsAndBecomesTurnOnWhilePaused()
+        {
+            Assert.IsFalse(vm.Run(TimelineMessageAction.PauseRecording), "the window writes the setting");
+            vm.RecordingEnabled = false;
+            var texts = vm.MenuItems().Select(i => i.Text).ToList();
+            CollectionAssert.Contains(texts, TimelineTexts.TurnOnRecording);
+            CollectionAssert.DoesNotContain(texts, TimelineTexts.PauseRecording);
+        }
+
+        [Test]
+        public void Diagnostics_HoldVersionsSettingsAndHistoryButNoPathOrUserName()
+        {
+            string project = System.IO.Path.GetDirectoryName(UnityEngine.Application.dataPath);
+            string home = System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile);
+            source.SetState(TimelineSourceState.Failed, "IOException: " + project + "/.hindsight/engine.journal is locked ("
+                + home.Replace('/', '\\') + "\\Logs\\Editor.log)");
+            string text = vm.Diagnostics();
+            foreach (string part in new[] { "Hindsight diagnostics", "Hindsight 0.", "Unity 6", "Settings:", "History:", "is locked" })
+                StringAssert.Contains(part, text);
+            var secrets = new List<string> { project, project.Replace('/', '\\'), home, home.Replace('\\', '/') };
+            if (System.Environment.UserName.Length >= 3) secrets.Add(System.Environment.UserName);
+            foreach (string secret in secrets)
+                Assert.IsFalse(text.IndexOf(secret, System.StringComparison.OrdinalIgnoreCase) >= 0, "'" + secret + "' is in:\n" + text);
+        }
+
+        private TimelineMenuItem Item(TimelineMessageAction action) => vm.MenuItems().Single(i => i.Action == action);
 
         private TimelineMessage AssertOnly(TimelineMessageKind kind, string text)
         {

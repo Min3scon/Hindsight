@@ -25,6 +25,13 @@ namespace Hindsight.Editor
             return store.RecordAt(sceneId, index);
         }
 
+        /// <summary>The steps of the scene's damaged checkpoints and how many it has (the self-check's, #274).</summary>
+        public System.Collections.Generic.List<int> DamagedCheckpoints(out int count)
+        {
+            count = 0;
+            return store != null ? store.DamagedCheckpoints(sceneId, out count) : new System.Collections.Generic.List<int>();
+        }
+
         public void Dispose() { }
     }
 }

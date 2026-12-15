@@ -5,8 +5,30 @@ namespace Hindsight.Editor.Timeline
 {
     public enum TimelineMessageKind { Info, Warning, Error }
 
-    /// <summary>The button a message carries, handled by the window.</summary>
-    public enum TimelineMessageAction { None, CopyDiagnostics, TurnOnRecording }
+    /// <summary>The button a message carries, or a History Menu item (#274): <see cref="TimelineViewModel.Run"/> or the
+    /// window carries it out.</summary>
+    public enum TimelineMessageAction
+    {
+        None, CopyDiagnostics, TurnOnRecording,
+        UseGlobal, GoToStep, DeleteEarlierSteps, ClearHistory, PauseRecording, RemoveData, RunSelfCheck
+    }
+
+    /// <summary>A History Menu item: what it does, whether it can be used now, and whether it is ticked.</summary>
+    public readonly struct TimelineMenuItem
+    {
+        public readonly TimelineMessageAction Action;
+        public readonly bool Enabled;
+        public readonly bool On;
+
+        public TimelineMenuItem(TimelineMessageAction action, bool enabled, bool on = false)
+        {
+            Action = action;
+            Enabled = enabled;
+            On = on;
+        }
+
+        public string Text => TimelineTexts.ActionText(Action);
+    }
 
     public readonly struct TimelineMessage
     {
@@ -81,12 +103,36 @@ namespace Hindsight.Editor.Timeline
         public const string StepForward = "Step forward";
         public const string TrackTooltip = "Click or drag to move through the history. Escape while dragging goes back.";
 
+        // The History Menu and Help (#274), in Blender's wording.
+        public const string GoToStep = "Go to step...";
+        public const string GoToStepTooltip = "Type a step and press Enter to jump there. Escape closes it.";
+        public const string DeleteEarlierSteps = "Delete earlier steps";
+        public const string ClearHistory = "Clear history";
+        public const string PauseRecording = "Pause recording";
+        public const string RunSelfCheck = "Run self-check";
+        public const string SelfCheckTitle = "Hindsight self-check";
+        public const string DiagnosticsCopied = "Diagnostics copied";
+
+        public static string DeleteEarlierQuestion(int steps) =>
+            "Delete the " + Number(steps) + (steps == 1 ? " step" : " steps") + " before the current one to free space? "
+            + "The scene as it is now becomes the start; later steps stay. This can't be undone.";
+
+        public const string ClearQuestion =
+            "Delete this scene's whole history? The scene as it is now becomes the start. This can't be undone.";
+
         public static string ActionText(TimelineMessageAction action)
         {
             switch (action)
             {
                 case TimelineMessageAction.CopyDiagnostics: return CopyDiagnostics;
                 case TimelineMessageAction.TurnOnRecording: return TurnOnRecording;
+                case TimelineMessageAction.UseGlobal: return GlobalToggle;
+                case TimelineMessageAction.GoToStep: return GoToStep;
+                case TimelineMessageAction.DeleteEarlierSteps: return DeleteEarlierSteps;
+                case TimelineMessageAction.ClearHistory: return ClearHistory;
+                case TimelineMessageAction.PauseRecording: return PauseRecording;
+                case TimelineMessageAction.RemoveData: return HindsightData.ButtonText;
+                case TimelineMessageAction.RunSelfCheck: return RunSelfCheck;
                 default: return null;
             }
         }

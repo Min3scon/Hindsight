@@ -136,6 +136,23 @@ namespace Hindsight.Data
             loaded = true;
         }
 
+        /// <summary>The self-check's (#274): the plugin loads and has every function <paramref name="declarations"/>
+        /// (this package's, by default) calls, so it was built from the same header as the scripts.</summary>
+        public static void CheckPlugin(Type declarations = null)
+        {
+            EnsureLoaded();
+            foreach (System.Reflection.MethodInfo m in (declarations ?? typeof(HindsightNative)).GetMethods(
+                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+            {
+                try { Marshal.Prelink(m); }
+                catch (EntryPointNotFoundException e)
+                {
+                    throw new EntryPointNotFoundException("Hindsight's engine plugin " + PluginFile + " has no " + m.Name
+                        + ": it was built from another version than this package's scripts.", e);
+                }
+            }
+        }
+
         /// <summary>CRC-32 (zlib's), as format 5 and the journal check it.</summary>
         public static uint Crc32(byte[] data)
         {
