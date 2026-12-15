@@ -41,6 +41,56 @@ namespace Hindsight.Editor
             set { values = value; packed = null; names = null; }
         }
 
+        /// <summary>The components' "asset:" values (not the GameObject's own), read off the packed bytes while still packed, so
+        /// capture start can take every object's asset manifest from a kept state without unpacking it (#199, U033).</summary>
+        internal List<string> ComponentAssetValues()
+        {
+            var found = new List<string>();
+            Dictionary<string, Dictionary<string, string>> v = values;
+            byte[] p = packed;
+            if (v != null || p == null)
+            {
+                foreach (KeyValuePair<string, Dictionary<string, string>> component in v ?? Values ?? new Dictionary<string, Dictionary<string, string>>())
+                    if (component.Key != HindsightPropertyValues.GameObjectKey)
+                        foreach (string value in component.Value.Values)
+                            if (value != null && value.StartsWith("asset:", StringComparison.Ordinal)) found.Add(value);
+                return found;
+            }
+            int at = offset;
+            int components = BitConverter.ToInt32(p, at);
+            at += 4;
+            for (int c = 0; c < components; c++)
+            {
+                int length = Length(p, ref at);
+                bool own = Encoding.UTF8.GetString(p, at, length) == HindsightPropertyValues.GameObjectKey;
+                at += length;
+                int count = BitConverter.ToInt32(p, at);
+                at += 4;
+                for (int i = 0; i < count; i++)
+                {
+                    length = Length(p, ref at); // the path (read before at moves: not at += Length(...))
+                    at += length;
+                    length = Length(p, ref at);
+                    if (!own && length > 6 && p[at] == 'a' && p[at + 1] == 's' && p[at + 2] == 's' && p[at + 3] == 'e' && p[at + 4] == 't' && p[at + 5] == ':')
+                        found.Add(Encoding.UTF8.GetString(p, at, length));
+                    at += length;
+                }
+            }
+            return found;
+        }
+
+        // BinaryWriter's 7-bit encoded string length.
+        private static int Length(byte[] bytes, ref int at)
+        {
+            int length = 0;
+            for (int shift = 0; ; shift += 7)
+            {
+                byte b = bytes[at++];
+                length |= (b & 0x7F) << shift;
+                if (b < 0x80 || shift >= 28) return length;
+            }
+        }
+
         internal static RecordedObject Packed(SceneObjectState state, byte[] bytes, int offset, int length, Dictionary<string, string> names)
             => new RecordedObject { State = state, packed = bytes, offset = offset, length = length, names = names };
 
@@ -597,10 +647,11 @@ namespace Hindsight.Editor
         /// <summary>The scene was saved, or (<paramref name="opened"/>) opened as its file holds it: only the position is noted then.</summary>
         /// <paramref name="file"/> is the scene file's fingerprint (#199, U032), kept with the saved step for <see cref="Reopened"/>.
         void Saved(string sceneId, bool opened = false, string file = null);
-        /// <summary>The scene opened as its file was when last saved or opened (#199, U032): true when <paramref name="file"/>, its
-        /// fingerprint, is the one kept with the saved step, and the scene is then the state there (the position moves to it), so
-        /// capture adopts it without reading the whole scene. False when the file changed, none was kept or the state can't be built.</summary>
-        bool Reopened(string sceneId, string file);
+        /// <summary>The scene opened as its file was when last saved or opened (#199, U032): when <paramref name="file"/>, its
+        /// fingerprint, is the one kept with the saved step, the scene is the state there (the position moves to it), returned
+        /// (shared: don't change it), so capture adopts it without reading the whole scene. Null when the file changed, none was
+        /// kept or the state can't be built.</summary>
+        SceneState Reopened(string sceneId, string file);
     }
 
     /// <summary>Full checkpoints every <see cref="CheckpointEvery"/> steps and on save, kept in the engine journal as
@@ -871,20 +922,21 @@ namespace Hindsight.Editor
             if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
         }
 
-        public bool Reopened(string sceneId, string file)
+        public SceneState Reopened(string sceneId, string file)
         {
             SceneHistory h = History(sceneId);
             if (file == null || h.SavedFile != file || h.SavedStep < 0 || h.SavedBranch == null || !h.Branches.TryGetValue(h.SavedBranch, out Branch b)
-                || h.SavedStep > b.Steps.Count) return false;
+                || h.SavedStep > b.Steps.Count) return null;
+            SceneState saved;
             try
             {
-                SceneState saved = StateAt(sceneId, h.SavedBranch, h.SavedStep, out _);
+                saved = StateAt(sceneId, h.SavedBranch, h.SavedStep, out _);
                 // Steps since that change nothing in it (scene events) leave the scene at the position, as Baseline does.
                 if ((h.SavedBranch != h.Active.Id || h.SavedStep != h.Position) && StateAt(sceneId, h.Position, out _).Differences(saved, 1).Count > 0)
                     MoveCursor(sceneId, h.SavedBranch, h.SavedStep);
             }
-            catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; }
-            return true;
+            catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return null; }
+            return saved;
         }
 
         private void WriteSaved(string sceneId, SceneHistory h)

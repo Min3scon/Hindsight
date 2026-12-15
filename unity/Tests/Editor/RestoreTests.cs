@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using Hindsight.Data;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -217,6 +218,62 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(reads + 1, HindsightSceneCapture.WholeSceneReads(sceneId), "the changed scene is read");
             Assert.IsNotNull(GameObject.Find("HS_Renamed"));
             AssertDigest(writer.StateNow(sceneId), "the changed scene against the state adopted for it");
+        }
+
+        [UnityTest]
+        public IEnumerator AdoptingASceneScansNoObjectForItsAssetsAndADeleteStillNamesThem()
+        {
+            // #199 (U033): the asset manifests capture start keeps come from the state it adopts (read or kept), not from a
+            // second pass over every object; a step still names exactly the assets a scan of the object finds.
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            const string materialPath = "Assets/HS199_Manifest.mat";
+            recorded.Add(materialPath);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Standard")), materialPath);
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            for (int i = 0; i < 3; i++) GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_" + i;
+            GameObject.Find("HS_1").GetComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ReopenPath));
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+
+            int scans = HindsightSceneCapture.AssetScans;
+            var steps = new List<HistoryRecord>();
+            Action<HistoryRecord> onStep = steps.Add;
+            HindsightSceneCapture.RecordCaptured += onStep;
+            try
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                yield return null;
+                scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single); // the kept state (U032)
+                yield return null;
+                Assert.AreEqual(scans, HindsightSceneCapture.AssetScans, "no object is scanned for its assets when the scene is adopted from its kept state");
+                yield return DeleteNamesWhatAScanFinds("HS_1", steps);
+                CollectionAssert.Contains(steps[steps.Count - 1].AssetGuids, AssetDatabase.AssetPathToGUID(materialPath));
+
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                yield return null;
+                File.WriteAllText(ReopenPath, File.ReadAllText(ReopenPath).Replace("m_Name: HS_2", "m_Name: HS_Renamed"));
+                AssetDatabase.ImportAsset(ReopenPath);
+                scans = HindsightSceneCapture.AssetScans;
+                scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single); // read: the file changed
+                yield return null;
+                Assert.AreEqual(scans, HindsightSceneCapture.AssetScans, "nor when it is read");
+                yield return DeleteNamesWhatAScanFinds("HS_1", steps);
+                yield return DeleteNamesWhatAScanFinds("HS_0", steps);
+            }
+            finally { HindsightSceneCapture.RecordCaptured -= onStep; }
+        }
+
+        private static IEnumerator DeleteNamesWhatAScanFinds(string name, List<HistoryRecord> steps)
+        {
+            GameObject gone = GameObject.Find(name);
+            string[] scanned = HindsightSceneCapture.ScanAssetGuids(gone);
+            Assert.IsNotNull(scanned);
+            int count = steps.Count;
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(gone);
+            yield return WaitUntil(() => steps.Count > count, "the delete of " + name + " as a step");
+            Assert.IsTrue(steps[steps.Count - 1].HasAssetManifest, name);
+            CollectionAssert.AreEqual(scanned, steps[steps.Count - 1].AssetGuids, "the delete of " + name + " names what a scan finds");
         }
 
         [UnityTest]

@@ -215,7 +215,22 @@ namespace Hindsight.Editor
             EditorApplication.quitting += Shutdown;
         }
 
+        private static bool configuring, configureAgain;
+
+        // Opening the journal can move steps into a scene's .hindsight file, whose import raises projectChanged and so the
+        // settings' Changed: run inside this one, that started capture twice and hooked every event twice (#199).
         private static void Configure()
+        {
+            if (configuring) { configureAgain = true; return; }
+            configuring = true;
+            try
+            {
+                do { configureAgain = false; ConfigureOnce(); } while (configureAgain);
+            }
+            finally { configuring = false; }
+        }
+
+        private static void ConfigureOnce()
         {
             bool shouldRecord = HindsightSettings.Preferences != null && HindsightSettings.Preferences.recordingEnabled;
             if (shouldRecord == (defaultWriter != null)) return;
@@ -367,25 +382,37 @@ namespace Hindsight.Editor
             string sceneId = GetSceneId(scene);
             knownSceneIds[scene.handle] = sceneId;
             knownRootCounts[scene.handle] = scene.rootCount;
+            // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene. A scene
+            // opened as its file was when last saved or opened is the state kept there, so it isn't read (#199, U032).
+            SceneState state = null;
+            if ((StepWriter ?? defaultWriter) is ISceneCheckpointWriter checkpoints)
+            {
+                string file = !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
+                state = checkpoints.Reopened(sceneId, file);
+                if (state == null)
+                {
+                    sceneReads.TryGetValue(sceneId, out int reads);
+                    sceneReads[sceneId] = reads + 1;
+                    checkpoints.Baseline(sceneId, state = SceneState.Read(scene, GetObjectIdForHistory));
+                    // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
+                    if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
+                }
+            }
+            // Each object's asset manifest comes from that state's values, not from a second pass over the scene (#199, U033).
             foreach (GameObject root in scene.GetRootGameObjects())
             {
                 hierarchyCounts[root.GetInstanceID()] = root.transform.hierarchyCount;
                 Walk(root.transform, gameObject =>
                 {
-                    SetKnown(CaptureSnapshot(gameObject, sceneId, null, true));
+                    if (state == null || !state.Objects.TryGetValue(GetObjectId(gameObject, sceneId), out RecordedObject recorded))
+                    {
+                        SetKnown(CaptureSnapshot(gameObject, sceneId, null, true));
+                        return;
+                    }
+                    ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, false);
+                    snapshot.AssetGuids = AssetGuidsOf(gameObject, snapshot, recorded, out snapshot.HasAssetManifest);
+                    SetKnown(snapshot);
                 });
-            }
-            // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene. A scene
-            // opened as its file was when last saved or opened is the state kept there, so it isn't read (#199, U032).
-            if ((StepWriter ?? defaultWriter) is ISceneCheckpointWriter checkpoints)
-            {
-                string file = !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
-                if (checkpoints.Reopened(sceneId, file)) return;
-                sceneReads.TryGetValue(sceneId, out int reads);
-                sceneReads[sceneId] = reads + 1;
-                checkpoints.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory));
-                // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
-                if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
             }
         }
 
@@ -1436,8 +1463,19 @@ namespace Hindsight.Editor
             };
         }
 
+        /// <summary>For tests: how many objects were scanned for their assets in this domain (#199, U033).</summary>
+        internal static int AssetScans;
+
+        /// <summary>For tests: the asset manifest a scan of the object finds, or null when it is incomplete.</summary>
+        internal static string[] ScanAssetGuids(GameObject gameObject)
+        {
+            string[] guids = CollectAssetGuids(gameObject, out bool complete);
+            return complete ? guids : null;
+        }
+
         private static string[] CollectAssetGuids(GameObject gameObject, out bool complete)
         {
+            AssetScans++;
             complete = true;
             try
             {
@@ -1458,35 +1496,79 @@ namespace Hindsight.Editor
                         if (!string.IsNullOrEmpty(path)) assetPaths.Add(path);
                     }
                 }
-
-                var guids = new SortedSet<string>(StringComparer.Ordinal);
-                foreach (string path in assetPaths)
-                {
-                    if (!assetDependencyCache.TryGetValue(path, out string[] dependencies))
-                    {
-                        var dependencyGuids = new SortedSet<string>(StringComparer.Ordinal);
-                        foreach (string dependency in AssetDatabase.GetDependencies(path, true))
-                        {
-                            string guid = AssetDatabase.AssetPathToGUID(dependency);
-                            if (Guid.TryParseExact(guid, "N", out Guid parsed) && parsed != Guid.Empty)
-                                dependencyGuids.Add(parsed.ToString("N"));
-                        }
-                        dependencies = new List<string>(dependencyGuids).ToArray();
-                        assetDependencyCache[path] = dependencies;
-                    }
-                    foreach (string guid in dependencies)
-                    {
-                        guids.Add(guid);
-                        if (guids.Count > 1024) { complete = false; return null; }
-                    }
-                }
-                return new List<string>(guids).ToArray();
+                string[] guids = DependencyGuids(assetPaths);
+                if (guids == null) complete = false;
+                return guids;
             }
             catch
             {
                 complete = false;
                 return null;
             }
+        }
+
+        /// <summary>What <see cref="CollectAssetGuids"/> finds, from the object's recorded values instead of a scan (#199, U033):
+        /// the assets its components reference (a scan's m_CorrespondingSourceObject, which values leave out, from Unity's
+        /// prefab link) and its prefab, with everything they depend on.</summary>
+        private static string[] AssetGuidsOf(GameObject gameObject, ObjectSnapshot snapshot, RecordedObject recorded, out bool complete)
+        {
+            complete = Array.IndexOf(snapshot.ComponentTypes, "<missing>") < 0;
+            try
+            {
+                var assetPaths = new HashSet<string>(StringComparer.Ordinal);
+                string prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(gameObject);
+                if (!string.IsNullOrEmpty(prefabPath))
+                {
+                    assetPaths.Add(prefabPath);
+                    foreach (Component component in gameObject.GetComponents<Component>())
+                    {
+                        UnityEngine.Object source = component != null ? PrefabUtility.GetCorrespondingObjectFromSource(component) : null;
+                        string path = source != null ? AssetDatabase.GetAssetPath(source) : null;
+                        if (!string.IsNullOrEmpty(path)) assetPaths.Add(path);
+                    }
+                }
+                foreach (string value in recorded.ComponentAssetValues())
+                {
+                    int end = value.IndexOf(':', 6); // asset:<guid>:<file ID>:<name>
+                    string path = end > 6 ? AssetDatabase.GUIDToAssetPath(value.Substring(6, end - 6)) : null;
+                    if (!string.IsNullOrEmpty(path)) assetPaths.Add(path);
+                }
+                string[] guids = DependencyGuids(assetPaths);
+                if (guids == null) complete = false;
+                return guids;
+            }
+            catch
+            {
+                complete = false;
+                return null;
+            }
+        }
+
+        /// <summary>Every asset the paths are or depend on, as sorted GUIDs; null past 1,024.</summary>
+        private static string[] DependencyGuids(HashSet<string> assetPaths)
+        {
+            var guids = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (string path in assetPaths)
+            {
+                if (!assetDependencyCache.TryGetValue(path, out string[] dependencies))
+                {
+                    var dependencyGuids = new SortedSet<string>(StringComparer.Ordinal);
+                    foreach (string dependency in AssetDatabase.GetDependencies(path, true))
+                    {
+                        string guid = AssetDatabase.AssetPathToGUID(dependency);
+                        if (Guid.TryParseExact(guid, "N", out Guid parsed) && parsed != Guid.Empty)
+                            dependencyGuids.Add(parsed.ToString("N"));
+                    }
+                    dependencies = new List<string>(dependencyGuids).ToArray();
+                    assetDependencyCache[path] = dependencies;
+                }
+                foreach (string guid in dependencies)
+                {
+                    guids.Add(guid);
+                    if (guids.Count > 1024) return null;
+                }
+            }
+            return new List<string>(guids).ToArray();
         }
 
         private static string SceneIdOf(Scene scene)

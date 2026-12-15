@@ -113,7 +113,7 @@ namespace Hindsight.Editor.Tests
                 clock.Restart();
                 using (var writer = new EngineStepWriter(journal, null, null, fileOf))
                 {
-                    Assert.IsTrue(writer.Reopened("big", "big-file"), "the unchanged scene file is adopted");
+                    Assert.IsNotNull(writer.Reopened("big", "big-file"), "the unchanged scene file is adopted");
                     reopen = clock.Elapsed.TotalMilliseconds;
                 }
 
