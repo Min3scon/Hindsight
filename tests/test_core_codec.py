@@ -281,6 +281,41 @@ def test_quick_zstd_is_level_9_and_level_3_steps_still_load():
         assert stepmod.same_step(st, stepmod.step_from_bytes(stepmod.step_to_bytes(st, "zstd", delta.NORMAL)))
 
 
+def test_quick_level_default_is_9_and_round_trips():
+    """R116: the engine's quick level hook (`_quick_level`, as `_strong_level` is for strong blobs) is at 0, the
+    rule, and the rule writes level 9, not 3; `_quick_level(3)` writes the old level-3 bytes; a level-9 step
+    read back and written again is the same bytes, bit for bit. The hook takes 0 or 1 to 22 and nothing else."""
+    import zstandard
+    from hindsight.core import native
+    eng = native.ENGINE
+    assert eng._quick_level() == 0, "the add-on runs with the rule"
+    data = RNG.integers(0, 40, 50_000, dtype=np.int32).tobytes()
+    b9 = codec.compress(data, "zstd")
+    assert b9[1:] == zstandard.ZstdCompressor(level=9).compress(data)
+    assert b9[1:] != zstandard.ZstdCompressor(level=3).compress(data)
+    eng._quick_level(3)
+    try:
+        assert codec.compress(data, "zstd")[1:] == zstandard.ZstdCompressor(level=3).compress(data)
+    finally:
+        eng._quick_level(0)
+    assert codec.compress(data, "zstd") == b9 and codec.decompress(b9) == data
+    key = make_key("position", "POINT", "FLOAT_VECTOR")
+    for d, _old, _new in list(deltas_for(key, 700))[:6]:
+        st = Step(7, "Stroke", "SCULPT", "obj", 1.5, DELTA, [d])
+        b = stepmod.step_to_bytes(st, "zstd", delta.NORMAL)
+        back = stepmod.step_from_bytes(b)
+        assert stepmod.same_step(st, back)
+        assert stepmod.step_to_bytes(back, "zstd", delta.NORMAL) == b
+    for bad in (-1, 23, 100):
+        try:
+            eng._quick_level(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"_quick_level({bad}) accepted")
+    assert eng._quick_level() == 0
+
+
 def test_inner_checks_without_the_checksum():
     key = all_keys()[4]
     d = next(x for x in deltas_for(key, 300) if x[0].idx.size > 20)[0]
@@ -389,6 +424,7 @@ def main():
     for t in (test_round_trips, test_steps_through_every_codec, test_encoder_refuses_unsorted_or_repeated_indices,
               test_prediction_pays_off, test_same_change_matches_undo_and_redo, test_recompress_refuses_a_bad_result,
               test_apply_refuses_indices_past_the_end, test_quick_zstd_is_level_9_and_level_3_steps_still_load,
+              test_quick_level_default_is_9_and_round_trips,
               test_inner_checks_without_the_checksum,
               test_damaged_input_fails_cleanly):
         R.run(t)

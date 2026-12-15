@@ -34,6 +34,19 @@ const SMALL: usize = 1 << 20;
 /// strong blobs.
 pub static STRONG_NOW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
+/// A level for every quick zstd blob instead of QUICK_LEVEL, set by a test or a measurement
+/// (`_quick_level`, as `_strong_level` is for strong blobs); 0: QUICK_LEVEL. The level is not stored,
+/// so this changes only the size and the time of new quick blobs.
+pub static QUICK_NOW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The zstd level of a quick blob.
+pub fn quick_level() -> i32 {
+    match QUICK_NOW.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => QUICK_LEVEL,
+        lv => lv,
+    }
+}
+
 /// The zstd level of a strong blob of `n` bytes of data.
 pub fn strong_level(n: usize) -> i32 {
     match STRONG_NOW.load(std::sync::atomic::Ordering::Relaxed) {
@@ -112,10 +125,8 @@ fn zstd_compress(data: &[u8], strong: bool) -> Result<Vec<u8>, Err> {
         }
         let (n, s) = g.as_mut().unwrap();
         let ctx = if strong { s } else { n };
-        if strong {
-            ctx.set_parameter(zstd_safe::CParameter::CompressionLevel(strong_level(data.len())))
-                .map_err(|_| blob("zstd: bad level"))?;
-        }
+        let level = if strong { strong_level(data.len()) } else { quick_level() };
+        ctx.set_parameter(zstd_safe::CParameter::CompressionLevel(level)).map_err(|_| blob("zstd: bad level"))?;
         // A body over 1 MB gets a window as large as itself (up to 128 MB, zstd's default decoder limit) and long
         // distance matching:
         // the two meshes of a TOPO step are alike, and the default window (2 MB at level 3) never sees the
