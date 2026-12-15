@@ -1,0 +1,3 @@
+   7 hindsight/bl/filtering.py:91 draw_item
+   6 hindsight/bl/morph.py:320 draw_settings
+   2 hindsight/bl/scrubber.py:517 draw_select
