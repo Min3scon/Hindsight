@@ -8,9 +8,9 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 
 | Status | Rows |
 | --- | --- |
-| done | 63 |
-| partial | 19 |
-| missing | 11 |
+| done | 72 |
+| partial | 17 |
+| missing | 4 |
 | n/a | 10 |
 
 ## Recording
@@ -19,10 +19,10 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | --- | --- | --- | --- | --- |
 | 1 | Record everything is on by default; a stored choice survives an update | Record Everything on by default, kept in `UserSettings/Hindsight/Settings.asset` | done | HindsightSettingsTests.AFreshProjectRecordsEverythingAndStoresTheChoice, AStoredChoiceSurvivesAPackageUpdate, AnOldEditablePreferencesAssetIsMigrated |
 | 2 | Record choice in Preferences (Everything or Sculpting only) | Record Everything in Edit > Preferences > Hindsight and in Hindsight Settings | done | HindsightSettingsTests.TheRecordChoiceIsInPreferencesAndSaysItIsOnByDefault; PreferencesPageTests.Build_LabelsTheRecordChoiceRecordEverything |
-| 3 | Record per file and per object: Everything in this file, Everything on this object, Record this object, Objects added and deleted, Data kinds | one switch for the whole project | missing | #271 |
-| 4 | Collection Filtering (blacklist or whitelist); an excluded object's history is hidden, not deleted | nothing can be left out | missing | #271 |
+| 3 | Record per file and per object: Everything in this file, Everything on this object, Record this object, Objects added and deleted, Data kinds | Record this object (Inspector) and leave-out filters by tag, layer, name, component and asset folder; no per-scene or data-kind switch | partial | RecordFilterTests.AnObjectSwitchedOffMakesNoStepAndTheOthersStillRecord, TagLayerNameAndComponentFiltersLeaveObjectsOut; per scene and data kinds: no ticket |
+| 4 | Collection Filtering (blacklist or whitelist); an excluded object's history is hidden, not deleted | leave-out filters (a blacklist, no whitelist); a left-out object's history is kept and a jump leaves it alone; including it again is one "Changes While Excluded" step | partial | RecordFilterTests.AJumpLeavesALeftOutObjectAlone, IncludingItAgainRecordsWhatChangedMeanwhileAsOneStep; whitelist: no ticket |
 | 5 | Pause recording keeps the steps and the change still settling | Record off and on keeps the history and the pending edit | done | HindsightSettingsTests.TurningRecordOffAndOnKeepsTheHistory |
-| 6 | Changes made while paused, or while Hindsight wasn't running, become one step | taken into a checkpoint at the current step, no step; going back leaves them in place | missing | #269 |
+| 6 | Changes made while paused, or while Hindsight wasn't running, become one step | one "Changes While Off" or "Changes Outside Hindsight" step when capture adopts a scene that differs from the recorded state; going back over it gives the recorded values | done | RestoreTests.ChangesWhileRecordWasOffAreOneStepThatGoesBackToTheRecordedValues, ASceneFileChangedOutsideUnityIsOneStepWhenReopened, NoCatchUpStepWhenNothingChanged |
 | 7 | One operation is one step; dragging a value is one step | one step per Undo group; moves settle after 250 ms | done | ChangeDetectionTests.ManyUpdatesInOneOperationAreOneStep, MovingTwoObjectsInOneOperationIsOneStep; UndoRedoTests.NestedGroupsAreOneStepEachAndUndoOneAtATime |
 | 8 | Selecting records nothing | the same | done | ChangeDetectionTests.SelectionAndUnchangedValuesRecordNothing |
 | 9 | Transforms and parenting | Transform values, parent and local position | done | BaselineRecordingTests.MoveIsRecordedAndUndoingItMovesThePositionBack; ChangeDetectionTests.ParentingIsOneStepWithTheNewParent, MovingOneAxisRecordsOnlyThatProperty; SceneCloseTests.ReparentingUnderAParentThatMovedRecordsTheChildsLocalPosition |
@@ -44,7 +44,7 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 25 | Sculpt strokes (the add-on's core) | terrain height and painting (TerrainData) | done | AssetHistoryTests.TerrainHeightWalksBackAndForward |
 | 26 | Mesh data: custom normals, vertex groups, shape keys, UV maps, topology | meshes and model files are stored as asset files; no test walks one | partial | #195 (meshes) |
 | 27 | Posing: each bone's location, rotation and scale | bones are Transforms | done | as row 9 |
-| 28 | Animation: keyframes, F-curves, drivers, NLA | animation clips and Animator controllers are asset files; no test | partial | #272 |
+| 28 | Animation: keyframes, F-curves, drivers, NLA | animation clips (keys, tangents, events, settings), Animator controllers (parameters, states, transitions, layers) and avatar masks walk back and forward | done | AnimationHistoryTests.AnimationKeyAddedWalksBackAndForward, AnimatorStateChangedWalksBackAndForward, AnimationModeIsNoStepAndARecordedKeyIsOne |
 | 29 | Library overrides keep their history | prefab overrides, applied overrides, variants, nested prefabs, Prefab Mode | done | RecordEverythingTests.PrefabOverridesAndRevertsAreOneStepEach; PrefabHistoryTests.AppliedOverrideAndRevertWalkBackThroughHindsight, AVariantChainAndANestedPrefabFollowTheirBase, PrefabModeEditWalksBackAndForwardAndTheInstancesFollow, WalkingAPrefabNeverDestroysPartsOfALiveInstance |
 | 30 | Changes no operator reports (add-ons, scripts) | changes made without Undo, found by dirty counts | done | RecordEverythingTests.ChangesWithoutUndoAreRecorded, CostWithoutUndoOnA5000ObjectSceneIsSmall; RestoreTests.AJumpFirstRecordsAnEditNothingWatchedSoItRestoresThePastAndKeepsTheEdit |
 | 31 | A deleted object comes back with its physics, particle and modifier settings | a deleted object's components and fields | done | RecordEverythingTests.PreviewRebuildsADeletedObjectsFields; RestoreTests.AnObjectARestoreMadeAgainKeepsItsHistoryIdInANewEditorSession |
@@ -76,8 +76,8 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 47 | Drag to go back and forth; live jumps throttled | the same; a cancelled drag goes back | done | TimelineViewModelTests.Drag_FollowsThePointerAtOnceAndThrottlesLiveJumps, CancelledDrag_GoesBackToWhereItStarted, PosFromX_RoundsToTheNearestStepAndClamps; TimelineViewTests.Drag_Across10000Steps_StaysSmooth |
 | 48 | Step counter (214 / 10,000) | the same | done | TimelineViewModelTests.Counter_UsesThousandsSeparators |
 | 49 | Slider settings: colours, size, margin, step counter on or off | colours, Show Timeline and Show Position; the overlay sets the size; no counter switch | partial | #274 |
-| 50 | History Menu from the dot by the slider | the window menu lists the branches only | partial | SceneHistorySourceTests.TheTimelineWindowMenuListsTheBranches; the rest #274 |
-| 51 | Go to Step (a typed step) | a click on a step row; no typed step | partial | TimelineViewTests.StepRowClick_JumpsThere; #274 |
+| 50 | History Menu from the dot by the slider | the History Menu in the Timeline window and Tools > Hindsight, Blender's items in order | done | TimelineViewModelTests.HistoryMenu_HasBlendersItemsInOrder; SceneHistorySourceTests.TheTimelineWindowMenuListsTheBranches |
+| 51 | Go to Step (a typed step) | Go to step: a number field that jumps on Enter | done | TimelineViewTests.GoToStep_ShowsANumberFieldThatJumpsOnEnterAndClosesOnEscape |
 | 52 | (Blender shows the counter only) | step names under the pointer, the steps around the handle, ruler labels (better) | done | TimelineViewModelTests.HoverText_NamesTheStepUnderThePointer, StepRows_AreTheStepsAroundTheCursorNewestFirst, Ruler_UsesRoundStepsSpacedApart |
 | 53 | Slider locked while Movie Mode plays | locked while a time-lapse captures | done | TimelineViewModelTests.Locked_SaysWhyAndIgnoresInput |
 
@@ -88,7 +88,7 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 54 | Global history: every object's steps on one timeline | the scene's steps, whatever is selected | done | TimelineViewModelTests.GlobalView_ShowsEveryStepWhateverIsSelected; TimelineViewTests.GlobalToggle_SwitchesTheView; SceneHistorySourceTests.Global_ReadsTheScenesStepsAndJumpsMoveThePreview |
 | 55 | One timeline for the whole file | one per scene; scenes open together are separate timelines | partial | #179 ("all objects and scenes") |
 | 56 | The active object's own history | the steps that name the selected object | done | TimelineViewModelTests.ObjectView_ShowsTheSelectedObjectsHistory; SceneHistorySourceTests.ObjectScope_ListsTheStepsThatNameTheObject |
-| 57 | Moving an object's slider changes only that object | moves the whole scene to that step | missing | #270 |
+| 57 | Moving an object's slider changes only that object | the object view restores only that object (or one component) as one step | done | ObjectRestoreTests.TheObjectViewRestoresOnlyThatObjectAndBKeepsItsLaterEdits, AComponentRestoreLeavesTheObjectsOtherComponentsAlone |
 | 58 | Every jump lands exactly on the recorded state | the same, rebuilt from checkpoints | done | RestoreTests.JumpRestoresTheSceneExactlyAtEveryStep; CheckpointTests.JumpRebuildsTheRecordedSceneAtEveryStep |
 | 59 | Position and history survive saving and reopening | position and branches survive a domain reload, reopening and saving | done | RestoreTests.PositionAndBranchesSurviveADomainReload, PositionAndBranchesSurviveReopeningTheJournal, RestoreSurvivesSavingAndReopeningTheScene |
 | 60 | Bring Back a deleted parent or constraint target | a jump makes a deleted object again with its history id | done | RestoreTests.AnObjectARestoreMadeAgainKeepsItsHistoryIdInANewEditorSession |
@@ -102,8 +102,8 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 63 | Delete earlier steps | keep the last N steps when clearing | done | JournalTests.ClearingAScenesHistoryKeepsTheLastStepsFromTheirCheckpoint |
 | 64 | Clear history for this object or for all | per scene only | partial | #271 |
 | 65 | Clear and stop recording; Remove Hindsight Data from This File | Remove Hindsight data: asks first, takes the journal, the `.hindsight` files and the stored asset versions | done | HindsightDataTests.RemoveAsksFirstThenClearsTheRecordedHistory, AlsoDeletesTheScenesHistoryFilesAndTheStoredAssetCopies, DeletesOnlyHindsightsFiles, ThePreferencesPageOffersIt |
-| 66 | Steps per object (10,000, up to 100,000) and a memory limit | no limit | missing | #273 |
-| 67 | Live memory and step readout | a count of captured changes only | partial | #273 |
+| 66 | Steps per object (10,000, up to 100,000) and a memory limit | 10,000 steps per scene by default and a 4,096 MB disk budget; the oldest steps and the asset versions only they used are dropped | done | HistoryLimitsTests.TheCapKeepsTheNewestStepsAndEveryPositionStillRestores, TheLimitsDropOnlyTheAssetVersionsOldStepsAloneUsed |
+| 67 | Live memory and step readout | steps, memory and disk by kind against the budget, in the Timeline window and Preferences | done | HistoryLimitsTests.TheReadoutIsTheFilesSizes |
 
 ## Movie Mode and time-lapse
 
@@ -127,10 +127,10 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 78 | First-run notice | the same | done | FirstRunNoticeAndPanelTests.TheFirstRunNoticeShowsOnceAndIsRemembered, TheNoticeIsRememberedForTheProjectButIsNotASetting |
 | 79 | The engine didn't load: says so with the reason | the same, with Copy diagnostics | done | TimelineViewModelTests.EngineMissing_SaysSoWithTheReasonAndOffersDiagnostics; TimelineViewTests.Messages_ReplaceTheTrackWhenTheEngineIsMissing |
 | 80 | Messages when recording is off or the history can't be read | the same, with a Turn on button | done | TimelineViewModelTests.RecordingOff_IsShownWithATurnOnButtonAndTheHistoryStays, ReadFailure_SaysHistoryUnavailable, MissingItems_AreNamed |
-| 81 | Help: Copy diagnostics, report a bug | report a bug is shown; Copy diagnostics only on the engine message | partial | TimelineViewTests.Notice_AndReportABug_AreShown; #274 |
-| 82 | Run Self-check | none | missing | #274 |
+| 81 | Help: Copy diagnostics, report a bug | Copy diagnostics and report a bug in the History Menu and Tools > Hindsight | done | HistoryMenuTests.ToolsMenu_CopiesDiagnosticsAtAnyTime; TimelineViewModelTests.Diagnostics_HoldVersionsSettingsAndHistoryButNoPathOrUserName |
+| 82 | Run Self-check | Run Self-check names a missing plugin or a damaged checkpoint | done | HistoryMenuTests.SelfCheck_PassesOnAGoodInstall, SelfCheck_NamesTheFaultOnAMissingPlugin, SelfCheck_NamesADamagedCheckpoint |
 | 83 | Warnings: linked duplicates share data; risky operations ask first | a shared asset names its other users; a prefab version that would destroy parts of an instance isn't written | done | PrefabHistoryTests.AMaterialSharedByTwoObjectsNamesTheOneOutsideTheWalkedHistory, WalkingAPrefabNeverDestroysPartsOfALiveInstance |
-| 84 | Every public text checked against STYLE.md (`tools/check_copy.py`) | the Unity texts are not checked | missing | #274 |
+| 84 | Every public text checked against STYLE.md (`tools/check_copy.py`) | `tools/check_copy.py` scans the Unity package's strings; not `unity/README.md` yet | partial | #274 (unity/README.md) |
 
 ## Saving and recovery
 
