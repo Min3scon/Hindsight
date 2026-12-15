@@ -538,13 +538,16 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(body):
-    """A snapshot of the mesh behind a body, while the mesh datablock still exists."""
+def _mesh_snapshot(body, uid=None):
+    """A snapshot of the mesh behind a body: read from the mesh datablock while it still exists, else
+    (#244: an operator that deleted the object also removed its mesh, as Bool Tool does with a cutter)
+    the mesh as the object's recorded state last had it."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
     if me is None:
-        return None
+        st = _rt()._STATES.get(uid) if uid else None
+        return st.to_snapshot() if st is not None and st.counts else None
     from . import meshio
     return meshio.read_snapshot(me)
 
@@ -899,7 +902,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                 else:
                     by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
-                snap = _mesh_snapshot(body)
+                snap = _mesh_snapshot(body, ou)
                 if snap is not None:
                     snaps[ou] = snap
             if snaps:
