@@ -764,7 +764,25 @@ _same_values = functools.partial(_ENGINE.datarec_same_values, _ME)
 _fast_diff_ok = functools.partial(_ENGINE.datarec_fast_diff_ok, _ME)
 _diff = functools.partial(_ENGINE.datarec_diff, _ME)
 _data_diff = functools.partial(_ENGINE.datarec_data_diff, _ME)
-_moves_only = functools.partial(_ENGINE.datarec_moves_only, _ME)
+_NG_PATHS = (adapters.NG_PREFIX, adapters.NGA_PREFIX, adapters.META_PREFIX)
+
+
+def _moves_only(changes) -> list:
+    """The engine's _moves_only, less the node groups made in this step (#253): an object's material or modifier
+    that starts using a group no recorded value has yet is a change of its own, not an ownership move, so going
+    forward over the step makes the group again after a jump back deleted it."""
+    keys = _ENGINE.datarec_moves_only(_ME, changes)
+    new = {k[1].split(":", 1)[1] for k in keys
+           if k[0] == "object" and k[1].startswith(_NG_PATHS) and changes[k][0] is MISSING}
+    if not new:
+        return keys
+    for st in _rt()._STATES.values():
+        for gu in [gu for gu in new if ("object", adapters.NG_PREFIX + gu) in st.values
+                   or ("scene", adapters.NG_PREFIX + gu) in st.values]:
+            new.discard(gu)
+        if not new:
+            return keys
+    return [k for k in keys if not (k[1].startswith(_NG_PATHS) and k[1].split(":", 1)[1] in new)]
 
 
 def _owner_moves(st, changes: dict) -> None:

@@ -50,12 +50,6 @@ def _ext_part(idb) -> dict:
     if groups and groups is not _FAILED:
         e.update(groups)
     deps += [g for g in groups_of(idb)] if groups is not _FAILED else []
-    for sl in getattr(idb, "material_slots", ()):     # #253: a material given a group node uses one more group
-        mt = sl.material
-        if mt is not None:
-            deps.append(mt)
-            if getattr(mt, "node_tree", None) is not None:
-                deps.append(mt.node_tree)
     for g in (groups_of(idb) if groups is not _FAILED else ()):          # D146: and the actions they play
         gad = g.animation_data
         if gad is not None and gad.action is not None:
