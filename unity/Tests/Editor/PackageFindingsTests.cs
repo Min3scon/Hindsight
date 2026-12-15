@@ -94,6 +94,41 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(head, writer.StepCount(sceneId), "the jumps' asset writes are not steps");
         }
 
+        /// <summary>Timeline binds a track that the step before added to its .playable. A jump over both steps restores the
+        /// asset versions first, so the scene's reference to the new sub-asset resolves.</summary>
+        [UnityTest]
+        public IEnumerator AJumpOverASubAssetAndAReferenceToItRestoresTheAssetFirst()
+        {
+            string path = Folder + "/HS_Fields.asset";
+            MeshFilter filter = null;
+            yield return Saved(() =>
+            {
+                AssetDatabase.CreateAsset(ScriptableObject.CreateInstance<HindsightAssetFixture>(), path);
+                filter = new GameObject("HS_Bound").AddComponent<MeshFilter>();
+            });
+            int start = writer.StepCount(sceneId);
+            yield return Step("add a sub-asset", () =>
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<HindsightAssetFixture>(path);
+                Undo.RegisterCompleteObjectUndo(asset, "Add");
+                var mesh = new Mesh { name = "HS_Sub" };
+                AssetDatabase.AddObjectToAsset(mesh, path);
+                Undo.RegisterCreatedObjectUndo(mesh, "Add");
+                AssetDatabase.SaveAssets();
+            });
+            yield return Step("use it", () =>
+            {
+                Undo.RecordObject(filter, "Use");
+                filter.sharedMesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            });
+            int head = writer.StepCount(sceneId);
+            Jumps.JumpTo(sceneId, start);
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Mesh>(path), "back: the asset has no mesh");
+            Jumps.JumpTo(sceneId, head);
+            Assert.IsNotNull(filter.sharedMesh, "forward over both steps: the reference to the mesh the asset holds again");
+            Assert.AreEqual("HS_Sub", filter.sharedMesh.name);
+        }
+
         // Objects made before the scene's first save, as a package case's setup makes them: none of their values read yet.
         private IEnumerator Saved(Action setup)
         {

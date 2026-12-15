@@ -78,6 +78,8 @@ namespace Hindsight.Editor
             foreach (string id in touched)
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
 
+            // The assets first: a scene reference to a sub-asset a step between added (a Timeline track) resolves only then.
+            HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step));
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             string name = "Hindsight: go to step " + step;
@@ -93,10 +95,10 @@ namespace Hindsight.Editor
             catch (Exception e)
             {
                 Undo.RevertAllDownToGroup(group);
+                HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from));
                 throw new InvalidOperationException("Hindsight could not restore step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
             finally { HindsightSceneCapture.Suspended = false; }
-            HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step));
             foreach (KeyValuePair<string, GameObject> pair in made) jump.Note(pair.Key, pair.Value);
             HindsightSceneCapture.Adopt(scene, touched, Find);
             writer.MoveCursor(sceneId, branch, step);

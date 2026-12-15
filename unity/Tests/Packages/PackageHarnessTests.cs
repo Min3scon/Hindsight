@@ -118,6 +118,7 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "Cinemachine",
+                Driven = { "HS_MainCamera@0:UnityEngine.Transform#0", "HS_MainCamera@0:UnityEngine.Camera#0" },
                 Setup = () =>
                 {
                     new GameObject("HS_MainCamera", typeof(Camera), typeof(CinemachineBrain));
@@ -152,6 +153,7 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "ProBuilder",
+                StaleAfterUndo = true,
                 Setup = () =>
                 {
                     pb = ShapeGenerator.CreateShape(ShapeType.Cube);
@@ -277,6 +279,7 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "Splines",
+                StaleAfterUndo = true,
                 Setup = () =>
                 {
                     container = new GameObject("HS_Spline").AddComponent<SplineContainer>();

@@ -21,6 +21,14 @@ namespace Hindsight.Packages.Tests
         public Action Setup;
         public readonly List<(string what, Action edit)> Edits = new List<(string, Action)>();
         public Func<string> Problem = () => null;
+        /// <summary>Snapshot keys of values the package sets itself on every editor update, from other objects, without
+        /// Undo and without marking them changed (Cinemachine's brain on the Unity camera): Hindsight cannot see those
+        /// writes, so they are left out of the comparison (unity/PARITY.md, Packages).</summary>
+        public readonly List<string> Driven = new List<string>();
+        /// <summary>The package refreshes its derived state only from editor callbacks for the selection, after Unity's own
+        /// Undo as after a jump (unity/PARITY.md, Packages): <see cref="Problem"/> is checked after the setup, each edit
+        /// and reopening, not after a jump.</summary>
+        public bool StaleAfterUndo;
 
         public PackageCase Edit(string what, Action edit) { Edits.Add((what, edit)); return this; }
     }
@@ -50,7 +58,7 @@ namespace Hindsight.Packages.Tests
             Assert.IsNull(c.Problem(), c.Name + " after its setup");
 
             var steps = new List<int> { Jumps.Length(sceneId) };
-            var states = new Dictionary<int, Dictionary<string, string>> { [steps[0]] = Snapshot(scene) };
+            var states = new Dictionary<int, Dictionary<string, string>> { [steps[0]] = Snapshot(scene, c) };
             foreach (var (what, edit) in c.Edits)
             {
                 int before = Jumps.Length(sceneId);
@@ -64,7 +72,7 @@ namespace Hindsight.Packages.Tests
                 Assert.IsNull(c.Problem(), c.Name + " after " + what);
                 int at = Jumps.Length(sceneId);
                 steps.Add(at);
-                states[at] = Snapshot(scene);
+                states[at] = Snapshot(scene, c);
                 Assert.AreNotEqual(Describe(states[steps[steps.Count - 2]]), Describe(states[at]), c.Name + ": " + what + " changed nothing the harness can see");
             }
             int head = steps[steps.Count - 1];
@@ -81,13 +89,19 @@ namespace Hindsight.Packages.Tests
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
             yield return null;
             Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene), c.Name + ": the reopened scene's history");
-            Assert.AreEqual(head, Jumps.Position(sceneId), c.Name + ": the position after reopening");
-            AssertSame(states[head], Snapshot(scene), c.Name + " reopened");
+            // Closing and opening a scene at its newest step are steps of its own (#183) that change nothing in it.
+            int end = Jumps.Length(sceneId);
+            Assert.AreEqual(end, Jumps.Position(sceneId), c.Name + ": the position after reopening");
+            var history = new HindsightSceneHistory((EngineStepWriter)HindsightSceneCapture.DefaultWriter, sceneId);
+            for (int i = head; i < end; i++) StringAssert.StartsWith("scene-", history.ReadAt(i).Kind, c.Name + ": step " + (i + 1) + " after reopening");
+            states[end] = states[head];
+            AssertSame(states[head], Snapshot(scene, c), c.Name + " reopened");
             Assert.IsNull(c.Problem(), c.Name + " reopened");
             yield return Visit(c, sceneId, steps[0], states, "after reopening, back to the start");
-            yield return Visit(c, sceneId, head, states, "after reopening, forward to the end");
+            yield return Visit(c, sceneId, head, states, "after reopening, forward to the last edit");
+            yield return Visit(c, sceneId, end, states, "after reopening, forward to the end");
             yield return Quiet(sceneId);
-            Assert.AreEqual(head, Jumps.Length(sceneId), c.Name + ": walking after reopening records nothing");
+            Assert.AreEqual(end, Jumps.Length(sceneId), c.Name + ": walking after reopening records nothing");
             Assert.IsTrue(HindsightSceneCapture.IsRecording, c.Name + ": still recording: " + HindsightSceneCapture.LastError);
         }
 
@@ -102,11 +116,18 @@ namespace Hindsight.Packages.Tests
             Jumps.JumpTo(sceneId, step);
             Assert.AreEqual(step, Jumps.Position(sceneId), c.Name + " " + when + ": the position");
             yield return null; // a frame for the package's own callbacks
-            AssertSame(states[step], Snapshot(SceneManager.GetActiveScene()), c.Name + " " + when + " to step " + step);
-            Assert.IsNull(c.Problem(), c.Name + " " + when + " to step " + step);
+            AssertSame(states[step], Snapshot(SceneManager.GetActiveScene(), c), c.Name + " " + when + " to step " + step);
+            if (!c.StaleAfterUndo) Assert.IsNull(c.Problem(), c.Name + " " + when + " to step " + step);
         }
 
         // ---- The snapshot: what a save writes, with references as stable names instead of instance IDs.
+
+        private static Dictionary<string, string> Snapshot(Scene scene, PackageCase c)
+        {
+            Dictionary<string, string> state = Snapshot(scene);
+            foreach (string key in c.Driven) state.Remove(key);
+            return state;
+        }
 
         public static Dictionary<string, string> Snapshot(Scene scene)
         {
