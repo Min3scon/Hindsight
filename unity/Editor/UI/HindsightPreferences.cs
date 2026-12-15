@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Hindsight.Editor
@@ -40,6 +41,19 @@ namespace Hindsight.Editor
         [Tooltip("Record everything Hindsight captures in Edit Mode scenes. On by default. The choice is kept for this "
                  + "project in UserSettings/Hindsight/Settings.asset, so package updates keep it.")]
         public bool recordingEnabled = true;
+        // #271: what is left out. A left-out object (and everything below it) makes no step and jumps leave it alone.
+        [Tooltip("Objects with one of these tags, and everything below them, are not recorded.")]
+        public List<string> leaveOutTags = new List<string>();
+        [Tooltip("Objects on these layers, and everything below them, are not recorded.")]
+        public LayerMask leaveOutLayers;
+        [Tooltip("Objects whose name matches one of these (* and ? as wildcards, case ignored), and everything below them, are not recorded.")]
+        public List<string> leaveOutNames = new List<string>();
+        [Tooltip("Objects with a component of one of these types (a name such as Terrain, or a full name), and everything below them, are not recorded.")]
+        public List<string> leaveOutComponents = new List<string>();
+        [Tooltip("Assets in these folders (such as Assets/Generated) are not recorded.")]
+        public List<string> leaveOutFolders = new List<string>();
+        /// <summary>History IDs of the objects switched off in their Inspector's Hindsight panel.</summary>
+        [HideInInspector] public List<string> leftOutObjects = new List<string>();
         public bool showTimeline = true;
         public bool showPosition;
         [Min(16), Tooltip("Maximum scene-history operations applied during each Editor update while scrubbing. Lower values keep the Editor more responsive on large histories.")]

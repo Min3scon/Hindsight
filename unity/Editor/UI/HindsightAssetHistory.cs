@@ -194,7 +194,8 @@ namespace Hindsight.Editor
 
         internal static bool Recordable(string path)
         {
-            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) || !UnderAssets(path) || AssetDatabase.IsValidFolder(path)) return false;
+            if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) || !UnderAssets(path) || AssetDatabase.IsValidFolder(path)
+                || HindsightRecordFilter.ExcludesAsset(path)) return false;
             foreach (string extension in Unrecorded)
                 if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return false;
             return true;
