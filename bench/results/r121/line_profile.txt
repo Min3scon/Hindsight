@@ -1,0 +1,43 @@
+total blank comment doc code
+2376 322 104 143 1807 hindsight/bl/runtime.py
+1563 199 61 153 1150 hindsight/bl/datarec.py
+1387 178 29 150 1030 hindsight/bl/camrig.py
+1009 117 92 51 749 hindsight/bl/persistence.py
+718 114 8 24 572 hindsight/bl/ui_panel.py
+667 125 38 28 476 hindsight/bl/scrubber.py
+600 64 19 59 458 hindsight/bl/adapters/loose.py
+588 63 9 19 497 hindsight/bl/adapters/materials.py
+559 87 15 51 406 hindsight/bl/meshio.py
+472 75 7 10 380 hindsight/bl/selfcheck.py
+456 61 4 42 349 hindsight/bl/adapters/idprops.py
+440 67 21 34 318 hindsight/bl/adapters/core.py
+381 61 9 20 291 hindsight/bl/warnings.py
+374 54 12 12 296 hindsight/bl/joinsep.py
+371 37 5 7 322 hindsight/bl/adapters/animation.py
+ALL 18895 2659 701 1423 14112
+longest functions:
+160 hindsight/bl/runtime.py:880 commit
+148 hindsight/bl/datarec.py:835 _commit
+145 hindsight/bl/joinsep.py:82 join_with_history
+124 hindsight/bl/persistence.py:634 _load_registry
+122 hindsight/bl/persistence.py:834 on_load_post
+110 hindsight/bl/runtime.py:1525 _goto_history
+92 hindsight/bl/persistence.py:362 on_save_pre
+91 hindsight/bl/adapters/objects.py:84 write
+89 hindsight/bl/camrig.py:1113 frame
+85 hindsight/bl/camrig.py:1022 _at_every_step
+73 hindsight/bl/adapters/objects.py:294 _recreate_object
+69 hindsight/bl/scrubber.py:397 _draw
+68 hindsight/bl/runtime.py:724 _write_state
+64 hindsight/bl/runtime.py:636 _observe
+62 hindsight/bl/adapters/scene.py:47 write
+61 hindsight/bl/adapters/materials.py:477 write_tree
+60 hindsight/bl/datarec.py:1426 _on_undo
+59 hindsight/bl/adapters/geometry.py:280 write_geometry
+58 hindsight/bl/adapters/extparts.py:42 _ext_part
+57 hindsight/bl/persistence.py:538 on_save_post
+57 hindsight/bl/adapters/loose.py:131 _file_snapshots
+56 hindsight/bl/movie.py:81 _apply
+56 hindsight/bl/camrig.py:755 _measure_stack
+55 hindsight/bl/warnings.py:215 everything_notes
+54 hindsight/bl/selfcheck.py:190 _check_round_trip

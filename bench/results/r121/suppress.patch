@@ -1,0 +1,333 @@
+diff --git a/hindsight/bl/adapters/animation.py b/hindsight/bl/adapters/animation.py
+index 912aaba..f0d5a50 100644
+--- a/hindsight/bl/adapters/animation.py
++++ b/hindsight/bl/adapters/animation.py
+@@ -1,6 +1,7 @@
+ """Data adapters: actions, drivers and NLA (see ADAPTERS.md)."""
+ from __future__ import annotations
+ 
++import contextlib
+ import bpy
+ from .. import idmap, log
+ from .core import _UI_PROPS, _fcurves, set_struct_values, struct_values
+@@ -178,11 +179,9 @@ def _write_drivers(ob, ad, want: list) -> None:
+             v.name = vw["name"]
+             v.type = vw["type"]
+             for t, tw in zip(v.targets, vw.get("targets") or ()):
+-                try:
++                with contextlib.suppress(Exception):
+                     if t.id_type != tw.get("id_type", t.id_type):
+                         t.id_type = tw["id_type"]
+-                except Exception:
+-                    pass
+                 set_struct_values(t, {k: x for k, x in tw.items() if k != "id_type"})
+         _set_keys(fc, w.get("keys") or {})
+         if mods is not None:
+diff --git a/hindsight/bl/adapters/geometry.py b/hindsight/bl/adapters/geometry.py
+index 03c6147..3b3f486 100644
+--- a/hindsight/bl/adapters/geometry.py
++++ b/hindsight/bl/adapters/geometry.py
+@@ -151,18 +151,14 @@ def _attrs_of(owner) -> dict:
+ 
+ def _write_attrs(owner, want: dict) -> None:
+     for a in [a for a in owner.attributes if a.name not in want and not a.name.startswith(".")]:
+-        try:
++        with contextlib.suppress(Exception):
+             owner.attributes.remove(a)
+-        except Exception:
+-            pass
+     for name, (domain, dtype, vals) in want.items():
+         a = owner.attributes.get(name)
+         if a is None or a.data_type != dtype or a.domain != domain:
+             if a is not None:
+-                try:
++                with contextlib.suppress(Exception):
+                     owner.attributes.remove(a)
+-                except Exception:
+-                    pass
+             a = owner.attributes.new(name, dtype, domain)
+         key, width = _ATTR_KEY[dtype]
+         if len(a.data) * width == len(vals):
+diff --git a/hindsight/bl/adapters/idprops.py b/hindsight/bl/adapters/idprops.py
+index ec3b79f..116b6be 100644
+--- a/hindsight/bl/adapters/idprops.py
++++ b/hindsight/bl/adapters/idprops.py
+@@ -292,10 +292,8 @@ def _write_group(g, want: dict, owner=None) -> None:
+     want = want or {}
+     owner = g if owner is None else owner
+     for k in [k for k in g.keys() if not _skipped(owner, k) and k not in want]:
+-        try:
++        with contextlib.suppress(Exception):
+             del g[k]                     # not set then: back to the add-on's default
+-        except Exception:
+-            pass
+     for k, v in want.items():
+         if _skipped(owner, k):
+             continue
+@@ -402,10 +400,8 @@ def _set_id_props(owner, props: dict) -> None:
+             v = idmap.find(v[REF_KEY]) if v[REF_KEY] else None
+             if v is None:
+                 continue                              # deleted now: left unset, like other references
+-        try:
++        with contextlib.suppress(Exception):
+             owner[k] = v
+-        except Exception:
+-            pass
+ 
+ 
+ def _hidden(ob) -> dict:
+@@ -432,11 +428,9 @@ def _set_hidden(ob, hidden) -> None:
+         sc = bpy.data.scenes.get(sc_name)
+         vl = sc.view_layers.get(vl_name) if sc is not None else None
+         if vl is not None:
+-            try:
++            with contextlib.suppress(Exception):
+                 if ob.hide_get(view_layer=vl) != bool(h):
+                     ob.hide_set(bool(h), view_layer=vl)
+-            except Exception:
+-                pass
+ 
+ 
+ # Settings a physics modifier keeps in structs of its own (struct_values leaves nested structs out).
+diff --git a/hindsight/bl/adapters/materials.py b/hindsight/bl/adapters/materials.py
+index f5c1438..488e343 100644
+--- a/hindsight/bl/adapters/materials.py
++++ b/hindsight/bl/adapters/materials.py
+@@ -1,6 +1,7 @@
+ """Data adapters: materials and node groups (see ADAPTERS.md)."""
+ from __future__ import annotations
+ 
++import contextlib
+ import bpy
+ from .. import idmap, log
+ from . import core
+@@ -194,11 +195,9 @@ def write_interface(ng, rows) -> None:
+             log.error_once(("iface", str(e)), f"could not restore a group input or output: {e}", e)
+     order = [have[r[4]] for r in rows if r[0] == "SOCKET" and r[4] in have]
+     for pos, it in enumerate(order):
+-        try:
++        with contextlib.suppress(Exception):
+             if it.position != pos:
+                 iface.move(it, pos)
+-        except Exception:
+-            pass
+     for r in rows:
+         it = have.get(r[4]) if r[0] == "SOCKET" else None
+         if it is None:
+@@ -497,24 +496,18 @@ def write_tree(nt, tree: dict) -> None:
+         for ident, v in rec.get("in") or ():
+             sock = by_id.get(ident)
+             if sock is not None:
+-                try:
++                with contextlib.suppress(Exception):
+                     _set_socket(sock, v)
+-                except Exception:
+-                    pass
+         if "out" in rec and node.outputs:
+-            try:
++            with contextlib.suppress(Exception):
+                 _set_socket(node.outputs[0], rec["out"])
+-            except Exception:
+-                pass
+     for n, rec in (tree.get("node") or {}).items():     # D130: zones paired once both nodes exist
+         node, out = nt.nodes.get(n), nt.nodes.get(rec.get("pair") or "")
+         if node is not None and out is not None and hasattr(node, "pair_with_output"):
+             po = getattr(node, "paired_output", None)
+             if po is None or po.name != out.name:
+-                try:
++                with contextlib.suppress(Exception):
+                     node.pair_with_output(out)
+-                except Exception:
+-                    pass
+     want_links = [tuple(l) for l in tree.get("links") or ()]
+     have = [(l.from_node.name, l.from_socket.identifier, l.to_node.name, l.to_socket.identifier,
+              _sock_index(l.from_node.outputs, l.from_socket), _sock_index(l.to_node.inputs, l.to_socket))
+diff --git a/hindsight/bl/adapters/meshlists.py b/hindsight/bl/adapters/meshlists.py
+index 97cbf7b..5a8c56e 100644
+--- a/hindsight/bl/adapters/meshlists.py
++++ b/hindsight/bl/adapters/meshlists.py
+@@ -1,6 +1,7 @@
+ """Data adapters: mesh lists: vertex groups, shape keys, UV and attribute lists (see ADAPTERS.md)."""
+ from __future__ import annotations
+ 
++import contextlib
+ import bpy
+ from ...core.types import MISSING
+ from .. import idmap, log
+@@ -149,11 +150,9 @@ def _write_shapekeys(ob, rec) -> list:
+         for f, v in zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]):
+             if v == ANIMATED:
+                 continue                      # D124: the animation sets it
+-            try:
++            with contextlib.suppress(Exception):
+                 if getattr(kb, f) != v:
+                     setattr(kb, f, v)
+-            except Exception:
+-                pass
+         rel = b[1 + len(_SK_FIELDS)] if len(b) > 1 + len(_SK_FIELDS) else ""
+         if rel and key.key_blocks.get(rel) is not None and kb.relative_key.name != rel:
+             kb.relative_key = key.key_blocks[rel]
+diff --git a/hindsight/bl/adapters/objects.py b/hindsight/bl/adapters/objects.py
+index 9200e8f..308309e 100644
+--- a/hindsight/bl/adapters/objects.py
++++ b/hindsight/bl/adapters/objects.py
+@@ -117,10 +117,8 @@ class ObjectAdapter(Adapter):
+             _note_ref(idb, "collections", missing[0] if missing else None, None, "object", "collections")
+             for ref in set(have) - want:
+                 if len(idb.users_collection) > 1:      # never take an object out of its last collection
+-                    try:
++                    with contextlib.suppress(Exception):
+                         have[ref].objects.unlink(idb)
+-                    except Exception:
+-                        pass
+         if "hide" in values and values["hide"] is not MISSING:
+             _set_hidden(idb, values["hide"])
+         if "constraints" in values and values["constraints"] is not MISSING:
+diff --git a/hindsight/bl/header.py b/hindsight/bl/header.py
+index 6f80db9..fbfe74c 100644
+--- a/hindsight/bl/header.py
++++ b/hindsight/bl/header.py
+@@ -89,10 +89,8 @@ def unregister():
+     for name in _MENUS:
+         menu = getattr(bpy.types, name, None)
+         if menu is not None:
+-            try:
++            with contextlib.suppress(Exception):
+                 menu.remove(menu_entry)
+-            except Exception:
+-                pass
+     with contextlib.suppress(Exception):
+         bpy.types.VIEW3D_MT_editor_menus.remove(draw_header_button)
+     reg.unregister_classes(classes)
+diff --git a/hindsight/bl/idmap.py b/hindsight/bl/idmap.py
+index 540a74a..0631a03 100644
+--- a/hindsight/bl/idmap.py
++++ b/hindsight/bl/idmap.py
+@@ -313,12 +313,10 @@ def find(uid: str):
+             idb = idx[1].get(uid)
+             if idb is None:
+                 continue                      # no local object carries it
+-            try:
++            with contextlib.suppress(Exception):
+                 if idb.library is None and idb.get(UID_PROP) == uid:
+                     _cache[uid] = (c, idb.name)
+                     return idb
+-            except Exception:
+-                pass
+             # the index is out of date for this one: search as usual
+         for idb in col:
+             try:
+diff --git a/hindsight/bl/meshio.py b/hindsight/bl/meshio.py
+index 48769ce..906a52a 100644
+--- a/hindsight/bl/meshio.py
++++ b/hindsight/bl/meshio.py
+@@ -518,10 +518,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
+     for key, arr in a.items():
+         if key in TOPO_KEYS or key == POSITION_KEY or is_extra(key):
+             continue
+-        try:
++        with contextlib.suppress(Exception):
+             write_channel(me, key, arr)
+-        except Exception:
+-            pass
+     if ob is not None:
+         for name, lock in groups:
+             if ob.vertex_groups.get(name) is None:
+diff --git a/hindsight/bl/morph.py b/hindsight/bl/morph.py
+index 380ccf6..f8dc959 100644
+--- a/hindsight/bl/morph.py
++++ b/hindsight/bl/morph.py
+@@ -343,10 +343,8 @@ def unregister():
+     _TARGETS.clear()
+     for uid in list(_SESSION):
+         s = _SESSION.pop(uid)
+-        try:
++        with contextlib.suppress(Exception):
+             s["susp"].__exit__(None, None, None)
+-        except Exception:
+-            pass
+     if _tool_registered[0]:
+         with contextlib.suppress(Exception):
+             bpy.utils.unregister_tool(HINDSIGHT_TOOL_morph_history)
+diff --git a/hindsight/bl/reg.py b/hindsight/bl/reg.py
+index 0c5212c..67e3cb3 100644
+--- a/hindsight/bl/reg.py
++++ b/hindsight/bl/reg.py
+@@ -2,6 +2,7 @@
+ """The register and unregister steps every module shares: classes (tolerant on the way out) and keymap items."""
+ from __future__ import annotations
+ 
++import contextlib
+ import bpy
+ 
+ 
+@@ -16,10 +17,8 @@ def register_classes(classes, again_ok=False):
+ 
+ def unregister_classes(classes):
+     for c in reversed(classes):
+-        try:
++        with contextlib.suppress(Exception):
+             bpy.utils.unregister_class(c)
+-        except Exception:
+-            pass
+ 
+ 
+ def add_keymap(store, km_name, idname, key, **mods):
+@@ -34,8 +33,6 @@ def add_keymap(store, km_name, idname, key, **mods):
+ 
+ def remove_keymaps(store):
+     for km, k in store:
+-        try:
++        with contextlib.suppress(Exception):
+             km.keymap_items.remove(k)
+-        except Exception:
+-            pass
+     store.clear()
+diff --git a/hindsight/bl/runtime.py b/hindsight/bl/runtime.py
+index 46a741a..bdcaca8 100644
+--- a/hindsight/bl/runtime.py
++++ b/hindsight/bl/runtime.py
+@@ -2159,10 +2159,8 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
+             for k in kinds:
+                 col = getattr(bpy.data, k)
+                 for d in [d for d in col if d.as_pointer() not in before_ids[k] and d.users == 0]:
+-                    try:
++                    with contextlib.suppress(Exception):
+                         col.remove(d)
+-                    except Exception:
+-                        pass
+ 
+ 
+ def check_outside_changes(saved: dict) -> None:
+diff --git a/hindsight/bl/selfcheck.py b/hindsight/bl/selfcheck.py
+index 55fee14..7e12c94 100644
+--- a/hindsight/bl/selfcheck.py
++++ b/hindsight/bl/selfcheck.py
+@@ -415,10 +415,8 @@ def flash_status(text, seconds=12.0):
+ 
+ def _clear_status():
+     for ws in _STATUS_WS:
+-        try:
++        with contextlib.suppress(Exception):
+             ws.status_text_set(None)
+-        except Exception:
+-            pass
+     _STATUS_WS.clear()
+     return None
+ 
+diff --git a/hindsight/bl/ui_panel.py b/hindsight/bl/ui_panel.py
+index c628e92..a7e2978 100644
+--- a/hindsight/bl/ui_panel.py
++++ b/hindsight/bl/ui_panel.py
+@@ -92,10 +92,8 @@ def _operator(layout, idname, text, icon='NONE', **props):
+     if _op_exists(idname):
+         op = layout.operator(idname, text=text, icon=icon)
+         for k, v in props.items():
+-            try:
++            with contextlib.suppress(Exception):
+                 setattr(op, k, v)
+-            except Exception:
+-                pass
+         return op
+     sub = layout.row()
+     sub.enabled = False

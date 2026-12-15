@@ -1,0 +1,22 @@
+hindsight/bl/adapters/animation.py:181-185 except Exception | "if t.id_type != tw.get('id_type', t.id_type):\n    t.id_type = tw['id_t"
+hindsight/bl/adapters/geometry.py:154-157 except Exception | 'owner.attributes.remove(a)'
+hindsight/bl/adapters/geometry.py:162-165 except Exception | 'owner.attributes.remove(a)'
+hindsight/bl/adapters/idprops.py:295-298 except Exception | 'del g[k]'
+hindsight/bl/adapters/idprops.py:405-408 except Exception | 'owner[k] = v'
+hindsight/bl/adapters/idprops.py:435-439 except Exception | 'if ob.hide_get(view_layer=vl) != bool(h):\n    ob.hide_set(bool(h), vie'
+hindsight/bl/adapters/materials.py:197-201 except Exception | 'if it.position != pos:\n    iface.move(it, pos)'
+hindsight/bl/adapters/materials.py:505-508 except Exception | "_set_socket(node.outputs[0], rec['out'])"
+hindsight/bl/adapters/materials.py:500-503 except Exception | '_set_socket(sock, v)'
+hindsight/bl/adapters/materials.py:514-517 except Exception | 'node.pair_with_output(out)'
+hindsight/bl/adapters/meshlists.py:152-156 except Exception | 'if getattr(kb, f) != v:\n    setattr(kb, f, v)'
+hindsight/bl/adapters/objects.py:120-123 except Exception | 'have[ref].objects.unlink(idb)'
+hindsight/bl/datarec.py:556-562 except Exception | 'for win in bpy.context.window_manager.windows:\n    for op in getattr(w'
+hindsight/bl/header.py:92-95 except Exception | 'menu.remove(menu_entry)'
+hindsight/bl/idmap.py:316-321 except Exception | 'if idb.library is None and idb.get(UID_PROP) == uid:\n    _cache[uid] ='
+hindsight/bl/meshio.py:521-524 except Exception | 'write_channel(me, key, arr)'
+hindsight/bl/morph.py:346-349 except Exception | "s['susp'].__exit__(None, None, None)"
+hindsight/bl/reg.py:19-22 except Exception | 'bpy.utils.unregister_class(c)'
+hindsight/bl/reg.py:37-40 except Exception | 'km.keymap_items.remove(k)'
+hindsight/bl/runtime.py:2162-2165 except Exception | 'col.remove(d)'
+hindsight/bl/selfcheck.py:418-421 except Exception | 'ws.status_text_set(None)'
+hindsight/bl/ui_panel.py:95-98 except Exception | 'setattr(op, k, v)'
