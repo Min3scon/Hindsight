@@ -95,8 +95,9 @@ namespace Hindsight.Packages.Tests
             var history = new HindsightSceneHistory((EngineStepWriter)HindsightSceneCapture.DefaultWriter, sceneId);
             for (int i = head; i < end; i++) StringAssert.StartsWith("scene-", history.ReadAt(i).Kind, c.Name + ": step " + (i + 1) + " after reopening");
             states[end] = states[head];
+            string reopened = c.Problem();
             AssertSame(states[head], Snapshot(scene, c), c.Name + " reopened");
-            Assert.IsNull(c.Problem(), c.Name + " reopened");
+            Assert.IsNull(reopened, c.Name + " reopened");
             yield return Visit(c, sceneId, steps[0], states, "after reopening, back to the start");
             yield return Visit(c, sceneId, head, states, "after reopening, forward to the last edit");
             yield return Visit(c, sceneId, end, states, "after reopening, forward to the end");
@@ -116,8 +117,11 @@ namespace Hindsight.Packages.Tests
             Jumps.JumpTo(sceneId, step);
             Assert.AreEqual(step, Jumps.Position(sceneId), c.Name + " " + when + ": the position");
             yield return null; // a frame for the package's own callbacks
+            // The check first, as before each snapshot of the walk: it can make the package fill what it builds lazily
+            // (Splines measuring a spline fills its tangent modes), and the snapshots compared must both have that.
+            string problem = c.Problem();
             AssertSame(states[step], Snapshot(SceneManager.GetActiveScene(), c), c.Name + " " + when + " to step " + step);
-            if (!c.StaleAfterUndo) Assert.IsNull(c.Problem(), c.Name + " " + when + " to step " + step);
+            if (!c.StaleAfterUndo) Assert.IsNull(problem, c.Name + " " + when + " to step " + step);
         }
 
         // ---- The snapshot: what a save writes, with references as stable names instead of instance IDs.

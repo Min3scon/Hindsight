@@ -67,6 +67,30 @@ namespace Hindsight.Editor.Tests
             CollectionAssert.AreEqual(new[] { 5 }, fixture.numbers, "the value no step changed is kept");
         }
 
+        /// <summary>Splines fills a spline's tangent modes (m_MetaData) itself when it first measures it, without Undo and
+        /// without dirtying, so no step has them and the state before a later edit that changes them (auto-smooth) lacks
+        /// them. Walking back over that edit writes the values its own record found, as the preview and Unity's Undo do.</summary>
+        [UnityTest]
+        public IEnumerator WalkingBackOverAnEditWritesWhatItFoundThoughAPackageSetItWithoutUndo()
+        {
+            HindsightFieldFixture fixture = null;
+            yield return Saved(() => fixture = new GameObject("HS_Lazy").AddComponent<HindsightFieldFixture>());
+            fixture.numbers.Add(5); // as the package does: no Undo, nothing dirty, so no step
+            yield return Step("edit another field", () =>
+            {
+                Undo.RecordObject(fixture, "Waypoint");
+                fixture.waypoints = new[] { new HindsightFieldFixture.Waypoint { label = "a" } };
+            });
+            int before = writer.StepCount(sceneId);
+            yield return Step("change the value", () =>
+            {
+                Undo.RecordObject(fixture, "Change");
+                fixture.numbers[0] = 7;
+            });
+            Jumps.JumpTo(sceneId, before);
+            CollectionAssert.AreEqual(new[] { 5 }, fixture.numbers, "back over the change: the value it had");
+        }
+
         /// <summary>Terrain and Timeline keep their edits in assets (TerrainData, the .playable): a jump walks the asset
         /// versions its steps recorded, as the preview does, and Undo of the jump walks them back.</summary>
         [UnityTest]

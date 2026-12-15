@@ -14,6 +14,7 @@
     "Unity.TextMeshPro",
     "Unity.Splines",
     "Unity.Polybrush",
+    "Unity.VisualEffectGraph.Runtime",
     "Unity.Animation.Rigging",
     "Unity.RenderPipelines.Core.Runtime",
     "Unity.RenderPipelines.Universal.Runtime",

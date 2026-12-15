@@ -70,6 +70,8 @@ namespace Hindsight.Editor
 
             SceneState current = writer.StateNow(sceneId);
             SceneState target = writer.StateAt(sceneId, branch, step, out _);
+            var walkedBack = writer.ValuesWalkedBack(sceneId, fromBranch, from, branch, step);
+            if (walkedBack.Count > 0) target = target.With(walkedBack);
             HashSet<string> touched = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);

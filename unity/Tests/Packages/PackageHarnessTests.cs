@@ -28,6 +28,19 @@ using UnityEngine.Splines;
 #if HS_RIGGING
 using UnityEngine.Animations.Rigging;
 #endif
+#if HS_POLYBRUSH
+using System.Reflection;
+#endif
+#if HS_VFX
+using UnityEngine.VFX;
+using UnityEngine.VFX.Utility;
+#endif
+#if HS_URP
+using UnityEngine.Rendering.Universal;
+#endif
+#if HS_HDRP
+using UnityEngine.Rendering.HighDefinition;
+#endif
 
 namespace Hindsight.Packages.Tests
 {
@@ -348,6 +361,236 @@ namespace Hindsight.Packages.Tests
              })
              .Edit("Rig weight", () => Recorded(rig, () => rig.weight = 0.5f))
              .Edit("Constraint weight", () => { var ik = rig.GetComponent<TwoBoneIKConstraint>(); Recorded(ik, () => ik.weight = 0.25f); });
+            yield return Run(c);
+        }
+#endif
+
+#if HS_POLYBRUSH
+        /// <summary>Polybrush keeps a mesh's edited data in its PolybrushMesh component and draws a mesh rebuilt from it. The
+        /// component is internal to the package, so the edits call it by reflection, as its brushes do.</summary>
+        [UnityTest]
+        public IEnumerator Polybrush()
+        {
+            System.Type type = System.Type.GetType("UnityEngine.Polybrush.PolybrushMesh, Unity.Polybrush", true);
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            GameObject rock = null;
+            Component pb = null;
+            object Data(Component p) => type.GetProperty("polyMesh", any).GetValue(p);
+            FieldInfo Field(Component p, string name) => Data(p).GetType().GetField(name, any);
+            void Draw() => type.GetMethod("SynchronizeWithMeshRenderer", any).Invoke(pb, null);
+            var c = new PackageCase
+            {
+                Name = "Polybrush",
+                StaleAfterUndo = true,
+                Setup = () =>
+                {
+                    rock = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    rock.name = "HS_Rock";
+                },
+                // The mesh Unity draws is the one Polybrush's data describes.
+                Problem = () =>
+                {
+                    var p = (Component)Object.FindFirstObjectByType(type);
+                    if (p == null) return null;
+                    Mesh mesh = p.GetComponent<MeshFilter>().sharedMesh;
+                    var vertices = (Vector3[])Field(p, "vertices").GetValue(Data(p));
+                    var colors = (Color[])Field(p, "colors").GetValue(Data(p));
+                    if (mesh == null || !mesh.vertices.SequenceEqual(vertices)) return "the drawn mesh is not Polybrush's vertices";
+                    return colors == null || colors.Length == 0 || mesh.colors.SequenceEqual(colors) ? null : "the drawn mesh is not Polybrush's colours";
+                }
+            };
+            c.Edit("Start a Polybrush edit", () =>
+            {
+                pb = Undo.AddComponent(rock, type);
+                type.GetMethod("Initialize", any).Invoke(pb, null);
+            })
+            .Edit("Sculpt", () => Recorded(pb, () =>
+            {
+                var vertices = (Vector3[])Field(pb, "vertices").GetValue(Data(pb));
+                for (int i = 0; i < 4; i++) vertices[i] += Vector3.up * 0.25f;
+                Draw();
+            }))
+            .Edit("Paint vertex colours", () => Recorded(pb, () =>
+            {
+                var colors = Enumerable.Repeat(Color.white, rock.GetComponent<MeshFilter>().sharedMesh.vertexCount).ToArray();
+                for (int i = 0; i < 4; i++) colors[i] = Color.red;
+                Field(pb, "colors").SetValue(Data(pb), colors);
+                Draw();
+            }));
+            yield return Run(c);
+        }
+#endif
+
+#if HS_VFX
+        [UnityTest]
+        public IEnumerator VisualEffectGraph()
+        {
+            VisualEffect effect = null;
+            // A binder type of the package's own (its binders are internal), added as its Add Binder menu adds it.
+            System.Type positionBinder = typeof(VFXBinderBase).Assembly.GetType("UnityEngine.VFX.Utility.VFXPositionBinder", true);
+            var c = new PackageCase
+            {
+                Name = "VisualEffectGraph",
+                Setup = () =>
+                {
+                    Assert.IsTrue(AssetDatabase.CopyAsset("Packages/com.unity.visualeffectgraph/Editor/Templates/01_Minimal_System.vfx", Folder + "/HS_Effect.vfx"), "the graph from the package's template");
+                    effect = new GameObject("HS_Effect").AddComponent<VisualEffect>();
+                    effect.visualEffectAsset = AssetDatabase.LoadAssetAtPath<VisualEffectAsset>(Folder + "/HS_Effect.vfx");
+                },
+                // The effect has its graph, and the property binder updates each binder on its object once.
+                Problem = () =>
+                {
+                    var e = Object.FindFirstObjectByType<VisualEffect>();
+                    if (e.visualEffectAsset == null) return "the effect lost its graph";
+                    var binder = e.GetComponent<VFXPropertyBinder>();
+                    if (binder == null) return null;
+                    VFXBinderBase[] on = e.GetComponents<VFXBinderBase>();
+                    return binder.m_Bindings.Count == on.Length && on.All(binder.m_Bindings.Contains) ? null : "the property binder lists " + binder.m_Bindings.Count + " binders, the object has " + on.Length;
+                }
+            };
+            c.Edit("Seed", () => Recorded(effect, () => { effect.resetSeedOnPlay = false; effect.startSeed = 42; }))
+             .Edit("Initial event", () => Recorded(effect, () => effect.initialEventName = "HS_Start"))
+             .Edit("Add a property binder", () => Undo.AddComponent<VFXPropertyBinder>(effect.gameObject))
+             .Edit("Add a position binder", () => Undo.AddComponent(effect.gameObject, positionBinder))
+             .Edit("Bind the position to a target", () => Inspector(effect.GetComponent(positionBinder), "Target", p => p.objectReferenceValue = effect.transform));
+            yield return Run(c);
+        }
+#endif
+
+#if HS_URP || HS_HDRP
+        /// <summary>A sub-asset added to a list of the asset that owns it, as the pipelines' editors add a renderer feature
+        /// or a volume override: Undo, the sub-asset, the list (and its map), then a save.</summary>
+        private static void AddSubAsset(Object owner, ScriptableObject item, string list, string map = null)
+        {
+            var serialized = new SerializedObject(owner);
+            Undo.RegisterCreatedObjectUndo(item, "Add " + item.name);
+            AssetDatabase.AddObjectToAsset(item, owner);
+            SerializedProperty items = serialized.FindProperty(list);
+            items.arraySize++;
+            items.GetArrayElementAtIndex(items.arraySize - 1).objectReferenceValue = item;
+            if (map != null)
+            {
+                AssetDatabase.TryGetGUIDAndLocalFileIdentifier(item, out string _, out long localId);
+                SerializedProperty ids = serialized.FindProperty(map);
+                ids.arraySize++;
+                ids.GetArrayElementAtIndex(ids.arraySize - 1).longValue = localId;
+            }
+            serialized.ApplyModifiedProperties();
+            EditorUtility.SetDirty(owner);
+            AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>An asset (or sub-asset) changed as its Inspector changes it, then saved.</summary>
+        private static void SavedAsset(Object asset, System.Action change)
+        {
+            Undo.RecordObject(asset, "Edit");
+            change();
+            EditorUtility.SetDirty(asset);
+            AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>Each item of the list is a sub-asset of the asset at <paramref name="path"/>, none missing.</summary>
+        private static string SubAssetsProblem(string path, System.Collections.Generic.IEnumerable<Object> items)
+        {
+            foreach (Object item in items)
+                if (item == null || AssetDatabase.GetAssetPath(item) != path) return "an item of " + path + " is missing or not its own";
+            return null;
+        }
+#endif
+
+#if HS_URP
+        /// <summary>URP: a renderer's features (sub-assets of the renderer) and a camera's URP data.</summary>
+        [UnityTest]
+        public IEnumerator UniversalRendererFeatures()
+        {
+            const string path = Folder + "/HS_Renderer.asset";
+            UniversalRendererData renderer = null;
+            UniversalAdditionalCameraData camera = null;
+            RenderObjects Feature() => (RenderObjects)renderer.rendererFeatures[0];
+            var c = new PackageCase
+            {
+                Name = "UniversalRendererFeatures",
+                Setup = () =>
+                {
+                    renderer = ScriptableObject.CreateInstance<UniversalRendererData>();
+                    AssetDatabase.CreateAsset(renderer, path);
+                    camera = new GameObject("HS_Camera", typeof(Camera)).GetComponent<Camera>().GetUniversalAdditionalCameraData();
+                },
+                // Each feature is the renderer's own sub-asset, and the renderer's map names each one.
+                Problem = () =>
+                {
+                    var r = AssetDatabase.LoadAssetAtPath<UniversalRendererData>(path);
+                    int mapped = new SerializedObject(r).FindProperty("m_RendererFeatureMap").arraySize;
+                    if (mapped != r.rendererFeatures.Count) return "the renderer maps " + mapped + " features of " + r.rendererFeatures.Count;
+                    return SubAssetsProblem(path, r.rendererFeatures);
+                }
+            };
+            c.Edit("Add a renderer feature", () =>
+            {
+                var feature = ScriptableObject.CreateInstance<RenderObjects>();
+                feature.name = "HS_RenderObjects";
+                AddSubAsset(renderer, feature, "m_RendererFeatures", "m_RendererFeatureMap");
+            })
+            .Edit("Feature event and layers", () => SavedAsset(Feature(), () =>
+            {
+                Feature().settings.Event = RenderPassEvent.AfterRenderingTransparents;
+                Feature().settings.filterSettings.LayerMask = 1 << 3;
+            }))
+            .Edit("Turn the feature off", () => SavedAsset(Feature(), () => Feature().SetActive(false)))
+            .Edit("Camera post-processing and anti-aliasing", () => Recorded(camera, () =>
+            {
+                camera.renderPostProcessing = true;
+                camera.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+            }))
+            .Edit("Camera shadows", () => Recorded(camera, () => camera.renderShadows = false));
+            yield return Run(c);
+        }
+#endif
+
+#if HS_HDRP
+        /// <summary>HDRP: a volume, its profile's overrides (sub-assets of the profile) and a camera's HDRP data.</summary>
+        [UnityTest]
+        public IEnumerator HighDefinitionVolumes()
+        {
+            const string path = Folder + "/HS_Profile.asset";
+            VolumeProfile profile = null;
+            Volume volume = null;
+            HDAdditionalCameraData camera = null;
+            Bloom Override() => (Bloom)profile.components[0];
+            var c = new PackageCase
+            {
+                Name = "HighDefinitionVolumes",
+                Setup = () =>
+                {
+                    profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                    AssetDatabase.CreateAsset(profile, path);
+                    volume = new GameObject("HS_Volume").AddComponent<Volume>();
+                    volume.sharedProfile = profile;
+                    camera = new GameObject("HS_Camera", typeof(Camera), typeof(HDAdditionalCameraData)).GetComponent<HDAdditionalCameraData>();
+                },
+                // Each override is the profile's own sub-asset, and the volume uses the profile.
+                Problem = () =>
+                {
+                    var p = AssetDatabase.LoadAssetAtPath<VolumeProfile>(path);
+                    if (Object.FindFirstObjectByType<Volume>().sharedProfile != p) return "the volume lost its profile";
+                    return SubAssetsProblem(path, p.components);
+                }
+            };
+            c.Edit("Add a bloom override", () =>
+            {
+                var bloom = ScriptableObject.CreateInstance<Bloom>();
+                bloom.name = "Bloom";
+                bloom.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy;
+                AddSubAsset(profile, bloom, "components");
+            })
+            .Edit("Bloom intensity", () => SavedAsset(Override(), () => Override().intensity.Override(0.6f)))
+            .Edit("Volume weight and priority", () => Recorded(volume, () => { volume.weight = 0.5f; volume.priority = 3; }))
+            .Edit("Camera background", () => Recorded(camera, () =>
+            {
+                camera.clearColorMode = HDAdditionalCameraData.ClearColorMode.Color;
+                camera.backgroundColorHDR = Color.blue;
+            }))
+            .Edit("Camera anti-aliasing", () => Recorded(camera, () => camera.antialiasing = HDAdditionalCameraData.AntialiasingMode.TemporalAntialiasing));
             yield return Run(c);
         }
 #endif
