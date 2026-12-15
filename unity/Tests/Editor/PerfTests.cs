@@ -20,7 +20,7 @@ namespace Hindsight.Editor.Tests
 
         private struct Budget
         {
-            public double Read, Checkpoint, Record, Worst, Save, Open, FarJump, OneStep, Decode;
+            public double Read, Checkpoint, Record, Worst, Save, Open, FarJump, OneStep, Decode, CatchUp;
         }
 
         // Milliseconds; 20,000 objects scale the 5,000-object budgets by 4 (all of these are linear in the scene). Open, far
@@ -32,7 +32,10 @@ namespace Hindsight.Editor.Tests
             return new Budget
             {
                 Read = 12000 * k, Checkpoint = 400 * Math.Max(1, k), Record = 1.5, Worst = 50 * Math.Max(1, k), Save = 1000 * Math.Max(1, k),
-                Open = 200 * k, FarJump = 200 * k, OneStep = 50, Decode = 200 * k
+                Open = 200 * k, FarJump = 200 * k, OneStep = 50, Decode = 200 * k,
+                // #269's compare at capture start (a decode and a whole-state compare): open's budget, floored at 5,000 objects
+                // like checkpoint and save (it measured 42 ms at 1,000 against open's 40 once #199 tightened open).
+                CatchUp = 200 * Math.Max(1, k)
             };
         }
 
@@ -171,6 +174,24 @@ namespace Hindsight.Editor.Tests
                     Assert.Less(decode, budget.Decode, "decode: " + report);
                 }
                 Assert.AreEqual(baseline.Objects.Count, end.Objects.Count);
+
+                // #269: capture adopting the unchanged scene again (each domain reload) first compares it with the
+                // recorded state at the position. A: adopted as before, B: with that compare; neither writes a step.
+                var adopt = new double[2];
+                SceneState live = end.Clone();
+                foreach (RecordedObject o in live.Objects.Values) _ = o.Values; // as a whole-scene read gives it: not packed
+                for (int ab = 0; ab < 2; ab++)
+                    using (var writer = new EngineStepWriter(journal, null, null, fileOf))
+                    {
+                        clock.Restart();
+                        writer.Baseline("big", live.Clone(), ab == 0 ? null : HindsightSceneCapture.ChangesOutside);
+                        adopt[ab] = clock.Elapsed.TotalMilliseconds;
+                        Assert.AreEqual(Steps, writer.StepCount("big"), "no catch-up step for the unchanged scene");
+                    }
+                string adopted = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "HSPERF269 {0} objects: adopt again {1:F0} ms, with the catch-up compare {2:F0} ms", objects, adopt[0], adopt[1]);
+                Debug.Log(adopted);
+                Assert.Less(adopt[1], budget.CatchUp, adopted);
             }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
