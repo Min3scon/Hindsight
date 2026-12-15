@@ -13,34 +13,27 @@ The layout helpers (``layout``, ``pos_from_x``, ``x_from_pos``, ``hit_test``, ``
 are pure and testable headless. Nothing touches ``gpu`` until the draw callback runs.
 """
 
-import math
+import contextlib
 import time
+from functools import partial
+from types import SimpleNamespace
 
 import bpy
 
-from . import guard
+from ..core.native import ENGINE as _ENGINE
+from . import guard, reg
 from .ctx import active_object as _ctx_active
+from .prefs import SCRUB_DEFAULTS
 
 MENU_NAME = "HINDSIGHT_MT_history"
 THROTTLE = 1.0 / 60.0      # min seconds between live (final=False) gotos during a drag
-HIT_PAD = 10.0             # bar hit area extends this many px (x ui_scale) above/below the bar
-FONT_SIZE = 11.0           # counter font size in px (x ui_scale)
 MORPH_COLOR = (0.35, 0.85, 1.0, 1.0)
 LOCKED_COLOR = (0.55, 0.55, 0.55, 0.7)
 
 _clock = time.perf_counter  # patched by tests
 
 
-class _Defaults:
-    scrub_height = 6
-    scrub_margin = 18
-    scrub_width_pct = 60
-    scrub_color = (1.0, 0.6, 0.24, 1.0)
-    scrub_bg_color = (0.1, 0.1, 0.1, 0.6)
-    scrub_show_counter = True
-
-
-DEFAULTS = _Defaults()
+DEFAULTS = SimpleNamespace(**SCRUB_DEFAULTS)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -99,7 +92,6 @@ def _report(where, exc):
 # ---------------------------------------------------------------------------------------------
 # Pure layout
 
-WIDE_PANEL = 96.0          # px (x ui_scale): a side panel wider than this moves the slider's centre
 MIN_DIGITS = 3             # counter room is kept for at least "999 / 999", so the bar rarely shifts
 
 
@@ -108,225 +100,37 @@ def counter_digits(length) -> int:
     return max(MIN_DIGITS, len(str(max(0, int(length or 0)))))
 
 
-def layout(region_w, region_h, ui_scale, prefs_like, insets=(0.0, 0.0, 0.0), digits=MIN_DIGITS):
-    """Pixel layout of the scrubber in region space (origin bottom-left).
-
-    insets = (left, right, bottom) pixels covered by overlapping regions (toolbar, sidebar,
-    asset shelf). The whole slider (dot, bar and counter) is centred on the viewport and sits above
-    the bottom inset. A wide panel on a side (the sidebar, a toolbar that shows names) moves the
-    centre to the middle of the space it leaves; the narrow icon toolbar doesn't, so the slider
-    doesn't hang to one side. It never goes under a panel.
-    """
-    s = float(ui_scale) if ui_scale and ui_scale > 0 else 1.0
-    left, right, bottom = (max(0.0, float(v)) for v in insets)
-    region_w = float(region_w)
-    h = max(1.0, float(_pref(prefs_like, "scrub_height"))) * s
-    m = max(0.0, float(_pref(prefs_like, "scrub_margin"))) * s + bottom
-    pct = min(100.0, max(1.0, float(_pref(prefs_like, "scrub_width_pct"))))
-    cap = h / 2.0                       # rounded caps extend past x0 / x1
-    r = max(5.0, float(_pref(prefs_like, "scrub_height")) / 2.0 + 3.0) * s
-    gap = 8.0 * s
-    font = FONT_SIZE * s
-    left_extra = cap + gap + 2.0 * r    # the dot
-    right_extra = cap                   # the counter: "pos / length", digits about 0.6 em wide
-    if _pref(prefs_like, "scrub_show_counter"):
-        right_extra += gap + font * (1.2 * max(1, int(digits)) + 1.0)
-    avail = max(40.0 * s, region_w - left - right)
-    w = min(avail * pct / 100.0, max(20.0 * s, avail - left_extra - right_extra))
-    wide = WIDE_PANEL * s
-    lo = left if left > wide else 0.0
-    hi = region_w - right if right > wide else region_w
-    group = left_extra + w + right_extra
-    gx0 = (lo + hi) / 2.0 - group / 2.0
-    gx0 = max(left, min(gx0, region_w - right - group))
-    x0 = gx0 + left_extra
-    x1 = x0 + w
-    y0 = float(round(m))
-    y1 = y0 + float(round(h))
-    cy = (y0 + y1) / 2.0
-    dot_cx = x0 - cap - gap - r
-    return {
-        "bar": (x0, y0, x1, y1),
-        "dot": (dot_cx, cy, r),
-        "counter": (x1 + cap + gap, cy - font * 0.35),
-        "extent": (gx0, gx0 + group),
-        "hint": ((x0 + x1) / 2.0, y1 + 7.0 * s),
-        "global": (dot_cx - r * 0.45, cy + r + 4.0 * s),
-        "font_size": font,
-        "scale": s,
-        "hit_pad": HIT_PAD * s,
-        "hit_pad_x": cap + 2.0 * s,
-        "dot_pad": 3.0 * s,
-        "handle_r": cap + 3.0 * s,
-        "region": (int(region_w), int(region_h)),
-    }
+# The slider's layout and shapes are the engine's (24.12b, #140; native/src/scrubber.rs, which holds the hit pad, counter
+# font size and wide panel sizes); the Python is tests/reference/scrubber_shapes.py.
+#   layout(region_w, region_h, ui_scale, prefs_like, insets=(0.0, 0.0, 0.0), digits=MIN_DIGITS) -> {name: value}, the
+#       pixel layout in region space (origin bottom-left). insets = (left, right, bottom) pixels covered by overlapping
+#       regions (toolbar, sidebar, asset shelf). The whole slider (dot, bar and counter) is centred on the viewport and
+#       sits above the bottom inset. A wide panel on a side (the sidebar, a toolbar that shows names) moves the centre
+#       to the middle of the space it leaves; the narrow icon toolbar doesn't, so the slider doesn't hang to one side.
+#       It never goes under a panel.
+#   pos_from_x(x, lay, length) -> history position, clamped to 0..length, rounded to the nearest step.
+#   x_from_pos(pos, lay, length) -> region x of a history position.
+#   hit_test(x, y, lay) -> "dot", "bar" or None for a region-space point.
+#   geometry(lay, pos, length, morph_target=None, hover=None) -> {name: [(x, y), ...]} triangle lists, drawn in
+#       DRAW_ORDER; *_aa are one-pixel soft edges (Blender's flat shader has no AA). Its parts in groups, each with
+#       only what it depends on besides the layout (see _plan): _geo_track(lay), _geo_core(lay, hover),
+#       _geo_fill(lay, xp), _geo_handle(lay, xp, hover), _geo_tick(lay, xm); _morph_x(lay, morph_target, length) is
+#       the x of the morph target tick, or None when there is no tick.
+layout = partial(_ENGINE.scrub_layout, DEFAULTS)
+pos_from_x = _ENGINE.scrub_pos_from_x
+x_from_pos = _ENGINE.scrub_x_from_pos
+hit_test = _ENGINE.scrub_hit_test
+geometry = _ENGINE.scrub_geometry
+_geo_track = _ENGINE.scrub_geo_track
+_geo_core = _ENGINE.scrub_geo_core
+_geo_fill = _ENGINE.scrub_geo_fill
+_geo_handle = _ENGINE.scrub_geo_handle
+_geo_tick = _ENGINE.scrub_geo_tick
+_morph_x = _ENGINE.scrub_morph_x
 
 
 def _layout_key(lay):
     return (lay["bar"], lay["dot"], lay["scale"])
-
-
-def pos_from_x(x, lay, length):
-    """Region x -> history position, clamped to 0..length, rounded to the nearest step."""
-    length = int(length)
-    x0, _, x1, _ = lay["bar"]
-    if length <= 0 or x1 <= x0:
-        return 0
-    t = min(1.0, max(0.0, (float(x) - x0) / (x1 - x0)))
-    return int(math.floor(t * length + 0.5))
-
-
-def x_from_pos(pos, lay, length):
-    x0, _, x1, _ = lay["bar"]
-    if int(length) <= 0:
-        return x0
-    t = min(1.0, max(0.0, float(pos) / float(length)))
-    return x0 + (x1 - x0) * t
-
-
-def hit_test(x, y, lay):
-    """"dot", "bar" or None for a region-space point."""
-    cx, cy, r = lay["dot"]
-    rr = r + lay.get("dot_pad", 0.0)
-    if (x - cx) ** 2 + (y - cy) ** 2 <= rr * rr:
-        return "dot"
-    x0, y0, x1, y1 = lay["bar"]
-    pad = lay.get("hit_pad", HIT_PAD)
-    padx = lay.get("hit_pad_x", 0.0)
-    if x0 - padx <= x <= x1 + padx and y0 - pad <= y <= y1 + pad:
-        return "bar"
-    return None
-
-
-# ---------------------------------------------------------------------------------------------
-# Pure geometry (triangle lists)
-#
-# The slider's parts are kept as GPU batches by what each one depends on (see _plan): a redraw
-# that changes nothing builds nothing, and moving the handle rebuilds only the fill and the
-# handle. The cosines and sines of each arc are kept too; the points are the same floats as
-# before (same expressions, same order).
-
-_ARCS = {}
-
-
-def _arc(seg, a0, a1):
-    """[(cos t0, sin t0, cos t1, sin t1)] for the seg pieces of the arc a0..a1."""
-    key = (seg, a0, a1)
-    tab = _ARCS.get(key)
-    if tab is None:
-        tab = []
-        for i in range(seg):
-            t0 = a0 + (a1 - a0) * i / seg
-            t1 = a0 + (a1 - a0) * (i + 1) / seg
-            tab.append((math.cos(t0), math.sin(t0), math.cos(t1), math.sin(t1)))
-        if len(_ARCS) > 32:
-            _ARCS.clear()
-        _ARCS[key] = tab
-    return tab
-
-
-def _rect(x0, y0, x1, y1):
-    return [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)]
-
-
-def _disc(cx, cy, r, seg=24, a0=0.0, a1=2.0 * math.pi):
-    pts = []
-    for c0, s0, c1, s1 in _arc(seg, a0, a1):
-        pts += [(cx, cy), (cx + r * c0, cy + r * s0), (cx + r * c1, cy + r * s1)]
-    return pts
-
-
-def _capsule(x0, y0, x1, y1):
-    """Rect x0..x1 with non-overlapping half-disc caps outside it (safe for alpha blending)."""
-    r = (y1 - y0) / 2.0
-    cy = (y0 + y1) / 2.0
-    pts = _rect(x0, y0, x1, y1) if x1 > x0 else []
-    pts += _disc(x0, cy, r, 10, 0.5 * math.pi, 1.5 * math.pi)
-    pts += _disc(max(x0, x1), cy, r, 10, -0.5 * math.pi, 0.5 * math.pi)
-    return pts
-
-
-def _annulus(cx, cy, r0, r1, seg=32, a0=0.0, a1=2.0 * math.pi):
-    """Ring between radius r0 and r1 (also used as a soft edge, Blender's flat shader has no AA)."""
-    pts = []
-    for c0, s0, c1, s1 in _arc(seg, a0, a1):
-        p0, p1 = (cx + r0 * c0, cy + r0 * s0), (cx + r1 * c0, cy + r1 * s0)
-        p2, p3 = (cx + r1 * c1, cy + r1 * s1), (cx + r0 * c1, cy + r0 * s1)
-        pts += [p0, p1, p2, p0, p2, p3]
-    return pts
-
-
-def _capsule_edge(x0, y0, x1, y1, w):
-    """Soft edge around the two round caps of a capsule."""
-    r = (y1 - y0) / 2.0
-    cy = (y0 + y1) / 2.0
-    return (_annulus(x0, cy, r, r + w, 10, 0.5 * math.pi, 1.5 * math.pi)
-            + _annulus(max(x0, x1), cy, r, r + w, 10, -0.5 * math.pi, 0.5 * math.pi))
-
-
-# The parts in groups, each with only what it depends on besides the layout.
-
-def _geo_track(lay):
-    x0, y0, x1, y1 = lay["bar"]
-    s = lay["scale"]
-    aa = 0.9 * s
-    cx, dcy, r = lay["dot"]
-    ring = max(1.5, 1.6 * s)
-    return {
-        "bg": _capsule(x0, y0, x1, y1),
-        "bg_aa": _capsule_edge(x0, y0, x1, y1, aa),
-        "dot_bg": _disc(cx, dcy, r),
-        "dot": _annulus(cx, dcy, r - ring, r),
-        "dot_aa": _annulus(cx, dcy, r, r + aa),
-    }
-
-
-def _geo_core(lay, hover):
-    cx, dcy, r = lay["dot"]
-    return {"dot_core": _disc(cx, dcy, r * (0.55 if hover == "dot" else 0.32))}
-
-
-def _geo_fill(lay, xp):
-    x0, y0, _x1, y1 = lay["bar"]
-    aa = 0.9 * lay["scale"]
-    return {"fill": _capsule(x0, y0, xp, y1), "fill_aa": _capsule_edge(x0, y0, xp, y1, aa)}
-
-
-def _geo_handle(lay, xp, hover):
-    _x0, y0, _x1, y1 = lay["bar"]
-    s = lay["scale"]
-    aa = 0.9 * s
-    cy = (y0 + y1) / 2.0
-    hr = lay["handle_r"] + (1.5 * s if hover == "bar" else 0.0)
-    return {
-        "handle_shadow": _disc(xp, cy - 0.8 * s, hr + 1.6 * s),
-        "handle": _disc(xp, cy, hr),
-        "handle_aa": _annulus(xp, cy, hr, hr + aa),
-    }
-
-
-def _geo_tick(lay, xm):
-    _x0, y0, _x1, y1 = lay["bar"]
-    s = lay["scale"]
-    return {"tick": _rect(xm - 1.0 * s, y0 - 5.0 * s, xm + 1.0 * s, y1 + 5.0 * s)}
-
-
-def _morph_x(lay, morph_target, length):
-    """x of the morph target tick, or None when there is no tick."""
-    return x_from_pos(morph_target, lay, length) if morph_target is not None and length > 0 else None
-
-
-def geometry(lay, pos, length, morph_target=None, hover=None):
-    """{name: [(x, y), ...]} triangle lists. Drawn in DRAW_ORDER; *_aa are one-pixel soft edges."""
-    xp = x_from_pos(pos, lay, length)
-    g = _geo_track(lay)
-    g.update(_geo_fill(lay, xp))
-    g.update(_geo_handle(lay, xp, hover))
-    g.update(_geo_core(lay, hover))
-    xm = _morph_x(lay, morph_target, length)
-    if xm is not None:
-        g.update(_geo_tick(lay, xm))
-    return g
 
 
 # ---------------------------------------------------------------------------------------------
@@ -386,10 +190,8 @@ class _Drag:
     def _remove_timer(self, context):
         if self.timer is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             context.window_manager.event_timer_remove(self.timer)
-        except Exception:
-            pass
         self.timer = None
 
 
@@ -441,20 +243,9 @@ def _note_digits(ptr, digits):
 
 
 _LAYOUTS = {}              # layout() results by everything they depend on
-_LAYOUT_PREFS = ("scrub_height", "scrub_margin", "scrub_width_pct", "scrub_show_counter")
-
-
-def _layout_cached(region_w, region_h, ui_scale, prefs_like, insets, digits):
-    """layout(), kept while the region size, UI scale, panels, preferences and digits stay the same.
-    The result is shared: callers only read it."""
-    key = (region_w, region_h, ui_scale, insets, digits) + tuple(_pref(prefs_like, n) for n in _LAYOUT_PREFS)
-    lay = _LAYOUTS.get(key)
-    if lay is None:
-        lay = layout(region_w, region_h, ui_scale, prefs_like, insets, digits)
-        if len(_LAYOUTS) >= 16:
-            _LAYOUTS.clear()
-        _LAYOUTS[key] = lay
-    return lay
+# _layout_cached(region_w, region_h, ui_scale, prefs_like, insets, digits): layout(), kept in _LAYOUTS while the region
+# size, UI scale, panels, preferences and digits stay the same. The result is shared: callers only read it.
+_layout_cached = partial(_ENGINE.scrub_layout_cached, DEFAULTS, _LAYOUTS)
 
 
 def _layout_for(context, region=None):
@@ -519,10 +310,8 @@ def _hover_for(region, ptr=None):
 
 def _set_hover(region, part):
     global _hover
-    try:
+    with contextlib.suppress(Exception):
         _hover = (region.as_pointer(), part)
-    except Exception:
-        pass
 
 
 def _lighten(c, k=0.5):
@@ -680,11 +469,9 @@ def draw_callback():
     try:
         _draw(bpy.context)
     except Exception as exc:
-        try:
+        with contextlib.suppress(Exception):
             import gpu
             gpu.state.blend_set('NONE')
-        except Exception:
-            pass
         guard.fail("slider", exc, "draw")
 
 
@@ -692,10 +479,8 @@ def _remove_draw_handler():
     """Called once if drawing fails: only the slider goes away, nothing else."""
     global _draw_handle
     if _draw_handle is not None:
-        try:
+        with contextlib.suppress(Exception):
             bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, 'WINDOW')
-        except Exception:
-            pass
         _draw_handle = None
 
 
@@ -857,9 +642,7 @@ def _on_load_post(*_a):
 
 
 def register():
-    for cls in classes:
-        if "bl_rna" not in cls.__dict__:
-            bpy.utils.register_class(cls)
+    reg.register_classes([c for c in classes if "bl_rna" not in c.__dict__])
     ensure_draw_handler()
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
@@ -874,20 +657,11 @@ def ensure_draw_handler():
 def unregister():
     global _draw_handle, _shader
     if _draw_handle is not None:
-        try:
+        with contextlib.suppress(Exception):
             bpy.types.SpaceView3D.draw_handler_remove(_draw_handle, 'WINDOW')
-        except Exception:
-            pass
         _draw_handle = None
-    for cls in reversed(classes):
-        if "bl_rna" in cls.__dict__:
-            try:
-                bpy.utils.unregister_class(cls)
-            except Exception:
-                pass
-    try:
+    reg.unregister_classes([c for c in classes if "bl_rna" in c.__dict__])
+    with contextlib.suppress(ValueError):
         bpy.app.handlers.load_post.remove(_on_load_post)
-    except ValueError:
-        pass
     _forget_cache()
     _shader = None

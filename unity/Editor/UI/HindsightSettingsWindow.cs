@@ -25,7 +25,8 @@ namespace Hindsight.Editor
             "Front (Orthographic)",
             "Side (Orthographic)"
         };
-        private static readonly string[] TimelapseFormatLabels = { "MP4 (H.264)", "GIF" };
+        private static readonly string[] TimelapseFormatLabels = { "MP4", "GIF" };
+        private static readonly string[] TimelapseCodecLabels = { "H.265", "AV1 (smallest; not every player)", "H.264 (plays everywhere)" };
 
         private Vector2 scroll;
         private bool showPreferencesSetup = true;
@@ -107,14 +108,16 @@ namespace Hindsight.Editor
                 EditorGUILayout.HelpBox("Capture stopped: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
             else
                 EditorGUILayout.LabelField("Capture", HindsightSceneCapture.IsRecording
-                    ? "Recording Edit Mode scene changes" : "Starting capture…");
+                    ? "Recording Edit Mode scene changes" : "Starting capture...");
             if (HindsightSceneCapture.IsRecording)
                 EditorGUILayout.LabelField("Captured Changes", HindsightSceneCapture.RecordCount.ToString("N0"));
 
             using (var serialized = new SerializedObject(prefs))
             {
                 serialized.Update();
-                EditorGUILayout.PropertyField(serialized.FindProperty("recordingEnabled"), new GUIContent("Recording Enabled"));
+                EditorGUILayout.PropertyField(serialized.FindProperty("recordingEnabled"), HindsightSettings.RecordLabel);
+                foreach (string filter in new[] { "leaveOutTags", "leaveOutLayers", "leaveOutNames", "leaveOutComponents", "leaveOutFolders" })
+                    EditorGUILayout.PropertyField(serialized.FindProperty(filter)); // #271
                 EditorGUILayout.PropertyField(serialized.FindProperty("showTimeline"), new GUIContent("Show Timeline"));
                 EditorGUILayout.PropertyField(serialized.FindProperty("showPosition"), new GUIContent("Show Position"));
                 if (serialized.ApplyModifiedProperties()) HindsightSettings.Save();
@@ -178,13 +181,25 @@ namespace Hindsight.Editor
                 prefs.timelapseFormat = (HindsightTimelapseFormat)formatIndex;
                 HindsightSettings.Save();
             }
+            if (prefs.timelapseFormat == HindsightTimelapseFormat.MP4)
+            {
+                EditorGUI.BeginChangeCheck();
+                int codec = EditorGUILayout.Popup(new GUIContent("Codec", "Through an ffmpeg on PATH; without one Unity writes H.264."),
+                    (int)prefs.timelapseCodec, TimelapseCodecLabels);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(prefs, "Change Hindsight Timelapse Codec");
+                    prefs.timelapseCodec = (HindsightVideoCodec)codec;
+                    HindsightSettings.Save();
+                }
+            }
             if (prefs.timelapseFormat == HindsightTimelapseFormat.GIF)
                 EditorGUILayout.HelpBox("GIF exports use 256 colours, loop continuously, and can be much larger and slower to export than MP4.", MessageType.Info);
 
             EditorGUI.BeginChangeCheck();
             int frameCount = EditorGUILayout.IntSlider(new GUIContent("Timelapse Frames",
-                "Maximum frames sampled evenly across the scene history for the export."),
-                Mathf.Clamp(prefs.timelapseFrameCount, 2, 1000), 2, 1000);
+                "Every step is a frame up to this limit; past it, steps are sampled evenly across the scene history."),
+                Mathf.Clamp(prefs.timelapseFrameCount, 2, HindsightPreferences.MaxTimelapseFrames), 2, HindsightPreferences.MaxTimelapseFrames);
             if (EditorGUI.EndChangeCheck())
             {
                 Undo.RecordObject(prefs, "Change Hindsight Timelapse Frame Limit");
@@ -266,7 +281,7 @@ namespace Hindsight.Editor
             GUILayout.FlexibleSpace();
             if (HindsightTimelapseExport.IsRunning)
             {
-                EditorGUILayout.LabelField(HindsightTimelapseExport.Status ?? "Capturing…", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField(HindsightTimelapseExport.Status ?? "Capturing...", EditorStyles.miniLabel);
                 if (GUILayout.Button("Cancel", GUILayout.Width(72), GUILayout.Height(24))) HindsightTimelapseExport.Cancel();
             }
             else if (GUILayout.Button("Capture Timelapse", GUILayout.Width(150), GUILayout.Height(26)))

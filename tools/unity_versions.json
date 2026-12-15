@@ -1,0 +1,8 @@
+{
+  "supported": ["6000.0.56f1"],
+  "notes": [
+    "The Unity editor versions the package is tested on. The first one is the test project's own version (unity/.TestProject/ProjectSettings/ProjectVersion.txt).",
+    "CI (.github/workflows/unity.yml) runs exactly these versions. Locally, tools/unity_tests.py --unity all runs every installed editor of the same series (6000.0.x here).",
+    "2022.3 LTS is an owner decision: unity/package.json asks for 6000.0. To add it, put e.g. 2022.3.62f1 here and lower the package's \"unity\" field once the code compiles there."
+  ]
+}

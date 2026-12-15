@@ -6,7 +6,8 @@ using UnityEngine;
 
 namespace Hindsight.Data
 {
-    /// <summary>Source-asset lifetime only. Never observes GameObject or hierarchy deletion.</summary>
+    /// <summary>Source-asset lifetime only. Never observes GameObject or hierarchy deletion. An asset whose delete is
+    /// a step in the history (#184) keeps its history.</summary>
     [InitializeOnLoad]
     public static class AssetHistoryCleanup
     {
@@ -16,6 +17,9 @@ namespace Hindsight.Data
         private static bool running;
         private static double retryAt;
         private static string lastError;
+        // Assets whose delete is a step in the history (#184): walking back past it makes them again, so they are not
+        // missing dependencies. On disk, so a journal opened later doesn't purge them; lost or unreadable, they are purged.
+        private static HashSet<string> walkable;
 
         static AssetHistoryCleanup()
         {
@@ -28,10 +32,11 @@ namespace Hindsight.Data
         internal static void AssetsDeleted(string[] paths)
         {
             if (paths.Length == 0) return;
-            hasDeletion = true;
             foreach (string path in paths)
             {
                 string guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.IncludeRecentlyDeletedAssets);
+                if (Walkable(guid)) continue;
+                hasDeletion = true;
                 if (Guid.TryParseExact(guid, "N", out var parsed) && parsed != Guid.Empty && !AssetExists(guid))
                     pendingGuids.Add(parsed.ToString("N"));
             }
@@ -47,6 +52,45 @@ namespace Hindsight.Data
             Run();
             if (retryAt > 0 || lastError != null)
                 throw new IOException(lastError ?? "Hindsight asset cleanup could not finish.");
+        }
+
+        /// <summary>The asset's delete is a step in the history (#184): its history is kept, not purged. A GUID the
+        /// deletion policy already holds stays purged.</summary>
+        public static void KeepHistoryOf(string guid)
+        {
+            if (!Guid.TryParseExact(guid, "N", out var parsed) || Walkable(guid)) return;
+            string normalized = parsed.ToString("N");
+            walkable.Add(normalized);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(WalkablePath));
+                File.AppendAllText(WalkablePath, normalized + "\n");
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Hindsight could not note that a deleted asset's history is kept, so it is purged when the history next opens: " + exception.Message);
+            }
+        }
+
+        private static string WalkablePath => Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight", "walkable-deletes.txt");
+
+        /// <summary>True when the asset's delete is a step a walk can pass (#184), not the end of its history.</summary>
+        /// <summary>Forgets the walkable deletes read, after Remove Hindsight data deleted their file.</summary>
+        public static void Reset() => walkable = null;
+
+        public static bool Walkable(string guid)
+        {
+            if (walkable == null)
+            {
+                walkable = new HashSet<string>(StringComparer.Ordinal);
+                try
+                {
+                    foreach (string line in File.ReadAllLines(WalkablePath))
+                        if (Guid.TryParseExact(line, "N", out var kept)) walkable.Add(kept.ToString("N"));
+                }
+                catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException) { }
+            }
+            return Guid.TryParseExact(guid, "N", out var parsed) && walkable.Contains(parsed.ToString("N"));
         }
 
         private static bool AssetExists(string guid)
@@ -66,7 +110,7 @@ namespace Hindsight.Data
         {
             var removed = new HashSet<string>(StringComparer.Ordinal);
             foreach (string guid in record.AssetGuids)
-                if (!AssetExists(guid)) removed.Add(guid);
+                if (!AssetExists(guid) && !Walkable(guid)) removed.Add(guid);
             if (Guid.TryParseExact(record.SceneId, "N", out var scene) && !AssetExists(scene.ToString("N")))
                 removed.Add(scene.ToString("N"));
             if (removed.Count != 0) journal.PurgeAssets(removed);
@@ -76,7 +120,7 @@ namespace Hindsight.Data
         {
             var removed = new HashSet<string>(pendingGuids, StringComparer.Ordinal);
             foreach (string guid in journal.GetReferencedAssetGuids())
-                if (!AssetExists(guid)) removed.Add(guid);
+                if (!AssetExists(guid) && !Walkable(guid)) removed.Add(guid);
             if (removed.Count != 0 || hasDeletion) journal.PurgeAssets(removed);
         }
 

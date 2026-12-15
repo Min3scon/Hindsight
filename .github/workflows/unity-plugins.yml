@@ -1,0 +1,67 @@
+# The Unity package's native plugins (unity/Plugins, the engine's C ABI from native/cabi). One Linux runner rebuilds
+# all four with tools/build_unity_plugins.sh (cargo zigbuild, as the wheels) and checks that the committed ones and
+# the rebuilt ones export exactly the functions of native/cabi/include/hindsight.h; then each committed plugin is
+# loaded on its own OS and CPU and asked for a CRC. Needs no secrets: the arm64 macOS plugin is signed ad hoc by
+# the linker, not with a Developer ID, which is enough for Unity's editor to load it.
+name: Unity plugins
+
+on:
+  push:
+    paths:
+      - "native/**"
+      - "unity/Plugins/**"
+      - "tools/build_unity_plugins.sh"
+      - ".github/workflows/unity-plugins.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Rust targets, llvm-objdump, zig and cargo-zigbuild (tools/dev_env.sh's pins)
+        run: |
+          rustup target add x86_64-pc-windows-gnu x86_64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin
+          rustup component add llvm-tools
+          python -m pip install ziglang==0.17.1 cargo-zigbuild==0.24.1
+      - name: The committed plugins export the header's functions
+        run: bash tools/build_unity_plugins.sh --check unity/Plugins
+      - name: Rebuild them from native/ and check them again
+        run: bash tools/build_unity_plugins.sh --out "$RUNNER_TEMP/plugins"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-plugins
+          path: ${{ runner.temp }}/plugins
+
+  load:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, plugin: unity/Plugins/x86_64/hindsight.dll }
+          - { os: macos-latest, plugin: unity/Plugins/macOS/arm64/libhindsight.dylib }
+          - { os: macos-15-intel, plugin: unity/Plugins/macOS/x86_64/libhindsight.dylib }
+          - { os: ubuntu-latest, plugin: unity/Plugins/Linux/x86_64/libhindsight.so }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: The committed plugin loads here and answers
+        shell: bash
+        run: >-
+          python -c "import ctypes, os, platform, sys;
+          lib = ctypes.CDLL(os.path.abspath(sys.argv[1])); f = lib.hs_crc32;
+          f.restype = ctypes.c_uint32; f.argtypes = [ctypes.c_char_p, ctypes.c_size_t];
+          crc = f(b'123456789', 9); print(sys.argv[1], platform.system(), platform.machine(), hex(crc));
+          assert crc == 0xCBF43926, 'wrong CRC-32'" "${{ matrix.plugin }}"

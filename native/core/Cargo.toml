@@ -1,0 +1,18 @@
+[package]
+name = "hindsight_core"
+version = "0.25.0"
+edition = "2021"
+description = "Hindsight's engine core: pure Rust, shared by the Python binding (Blender) and the C ABI (Unity)"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+crc32fast = "1"
+# the codec (#203: moved from the binding): zstd and zlib built from source by the cc crate, lz4's C library
+zstd-safe = { version = "=8.3.0", default-features = false, features = ["std"] }
+lz4-sys = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+libz-sys = { version = "1", default-features = false, features = ["static"] }
+# the step container's JSON header
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order"] }

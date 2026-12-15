@@ -1,5 +1,4 @@
-One-off profiling scripts left by earlier agents (draw, data recorder, jumps, save and load stages,
-commit profile). They are NOT part of `bench/suite.py`; each was written against an older layout
+One-off A/B and profiling scripts kept because OPTIMISATION_LOG.md and its result files point at them. They are NOT part of `bench/suite.py`; each was written against an older layout
 and may need small path edits. The suite's scenarios in the parent folder cover the same ground.
 
 `embed_ab.py CODE_ROOT` (R061): Save mode Embed at 100k vertices and 6,000 steps; prints one `AB {...}` line
@@ -10,8 +9,12 @@ with the median save and open times, the .blend size and the memory peak while s
 `AB {...}` line with the open time, how much the process grew over the open, the history's size and how many
 of its steps are decoded.
 
+`replay_core_ab.py CODE_ROOT [N]` (24.8, #136): `persist.replay` alone, no Blender: N (3,000) journaled steps of
+one history onto an empty registry, and a join's RESET with the N steps written again onto a registry holding
+them; prints one `AB {...}` line with the best and median ms of 15 runs.
+
 `rawsave_ab.py CODE_ROOT VERTICES` (R066): what a save spends building the history it writes
-(`persist.registry_parts`) with the newest 64 steps of a mesh still unpacked; prints one `AB {...}` line.
+(`registry_parts`, tests/reference/format4_writer.py since 24.6) with the newest 64 steps of a mesh still unpacked; prints one `AB {...}` line.
 
 `open_journal_ab.py CODE_ROOT` (R067): `replay_ab.py` with the crash recovery setting taken from `HS_RECOVERY`
 (`LAST_SAVED` times an open that lets an earlier session's journal go).
@@ -61,3 +64,8 @@ edges subdivided between steps); the median time of `runtime.commit`.
 
 `morph_dab.py CODE_ROOT N [prof]` (R081): Morph History dabs on an N-vertex grid sphere (40 dabs along a path, 3 strokes,
 radius about 3% of the vertices); the median time of `morph.apply_morph_at` and of `begin`.
+`morph_begin.py CODE_ROOT N` (R084): the start of 10 Morph History strokes (`begin`), the first and the later ones.
+`frame_walk.py CODE_ROOT N STEPS [prof]` (R085): Movie Mode's framing walk over STEPS strokes at N vertices, 3 bases;
+HS_ENGINE puts an unpacked engine first on the path (both probes).
+`journal_write_ab.py CODE_ROOT` (#144 review): the journal's write path as `_on_journal` runs it, with no mesh work; prints one
+`AB {...}` line. Put each side's engine first with PYTHONPATH and alternate the two.

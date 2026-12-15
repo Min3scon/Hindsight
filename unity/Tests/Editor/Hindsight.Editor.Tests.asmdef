@@ -4,6 +4,7 @@
   "references": [
     "Hindsight.Data",
     "Hindsight.Editor",
+    "Hindsight.Tests.Fixtures",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],

@@ -1,0 +1,9 @@
+{
+  "name": "Hindsight.Tests.Fixtures",
+  "rootNamespace": "Hindsight.Tests.Fixtures",
+  "references": [],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ]
+}
