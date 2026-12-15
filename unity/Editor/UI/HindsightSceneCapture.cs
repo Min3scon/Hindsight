@@ -493,7 +493,7 @@ namespace Hindsight.Editor
                 {
                     sceneReads.TryGetValue(sceneId, out int reads);
                     sceneReads[sceneId] = reads + 1;
-                    checkpoints.Baseline(sceneId, state = SceneState.Read(scene, GetObjectIdForHistory), catchUpName);
+                    checkpoints.Baseline(sceneId, state = SceneState.Read(scene, GetObjectIdForHistory), catchUpName, catchUpName != null ? LeftOutIds(scene) : null);
                     // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
                     if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
                 }
@@ -517,6 +517,15 @@ namespace Hindsight.Editor
         }
 
         private static readonly Dictionary<string, int> sceneReads = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        /// <summary>The history IDs of the scene's left-out objects (#271), which never enter a catch-up step.</summary>
+        private static HashSet<string> LeftOutIds(Scene scene)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (GameObject root in scene.GetRootGameObjects())
+                Walk(root.transform, g => { if (HindsightRecordFilter.Excludes(g)) ids.Add(GetObjectIdForHistory(g)); });
+            return ids.Count > 0 ? ids : null;
+        }
 
         /// <summary>For tests: how often capture read the whole of a scene in this domain (#199).</summary>
         internal static int WholeSceneReads(string sceneId) => sceneReads.TryGetValue(sceneId, out int n) ? n : 0;

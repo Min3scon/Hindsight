@@ -352,20 +352,22 @@ namespace Hindsight.Editor
         /// that differ (a value that went is set empty, a component that went is removed), and every child of a parent whose
         /// order differs, so they go back in at their indices. The scene settings are left out, as in Differences.
         /// shortcut: every differing value goes in, with no value budget like the recorder's; add one if catch-ups of whole
-        /// scenes (tens of thousands of objects rewritten outside Unity) turn up.</summary>
-        public SceneStep StepTo(SceneState to, string sceneId, string name)
+        /// scenes (tens of thousands of objects rewritten outside Unity) turn up.
+        /// The <paramref name="leftOut"/> objects (#271) are not in it, and their places among their siblings move no one into it.</summary>
+        public SceneStep StepTo(SceneState to, string sceneId, string name, ICollection<string> leftOut = null)
         {
             var step = new SceneStep { SceneId = sceneId, Name = name };
             var reordered = new HashSet<string>(StringComparer.Ordinal);
+            string Order(List<string> ids) => string.Join(",", leftOut == null ? ids : ids.FindAll(id => !leftOut.Contains(id)));
             foreach (KeyValuePair<string, List<string>> pair in to.Children)
-                if (!Children.TryGetValue(pair.Key, out List<string> mine) || string.Join(",", mine) != string.Join(",", pair.Value)) reordered.UnionWith(pair.Value);
+                if (!Children.TryGetValue(pair.Key, out List<string> mine) || Order(mine) != Order(pair.Value)) reordered.UnionWith(pair.Value);
             var none = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, RecordedObject> pair in Objects)
                 if (pair.Key != HindsightSceneCapture.SceneSettingsId && !to.Objects.ContainsKey(pair.Key))
                     step.Objects.Add(new ObjectChange { ObjectId = pair.Key, Type = ObjectChangeType.Deleted, Before = pair.Value.State });
             foreach (KeyValuePair<string, RecordedObject> pair in to.Objects)
             {
-                if (pair.Key == HindsightSceneCapture.SceneSettingsId) continue;
+                if (pair.Key == HindsightSceneCapture.SceneSettingsId || (leftOut != null && leftOut.Contains(pair.Key))) continue;
                 Objects.TryGetValue(pair.Key, out RecordedObject was);
                 var change = new ObjectChange
                 {
@@ -805,8 +807,9 @@ namespace Hindsight.Editor
     public interface ISceneCheckpointWriter
     {
         /// <summary>The scene as it is now. With <paramref name="catchUp"/> (capture adopting it) a difference from the
-        /// recorded state at its position becomes one step of that name (#269); without, the state replaces it there.</summary>
-        void Baseline(string sceneId, SceneState state, string catchUp = null);
+        /// recorded state at its position becomes one step of that name (#269); without, the state replaces it there. The
+        /// <paramref name="leftOut"/> objects (#271) never enter that step: when only they changed, the state replaces it.</summary>
+        void Baseline(string sceneId, SceneState state, string catchUp = null, ICollection<string> leftOut = null);
         /// <summary>The scene was saved, or (<paramref name="opened"/>) opened as its file holds it: only the position is noted then.</summary>
         /// <paramref name="file"/> is the scene file's fingerprint (#199, U032), kept with the saved step for <see cref="Reopened"/>.
         void Saved(string sceneId, bool opened = false, string file = null);
@@ -1100,7 +1103,7 @@ namespace Hindsight.Editor
             return History(sceneId).Checkpoints.ConvertAll(c => c.Step).ToArray();
         }
 
-        public void Baseline(string sceneId, SceneState state, string catchUp = null)
+        public void Baseline(string sceneId, SceneState state, string catchUp = null, ICollection<string> leftOut = null)
         {
             SceneHistory h = History(sceneId);
             // Closed without saving, then opened again: the scene is at the step its file was saved at again, and the
@@ -1113,19 +1116,21 @@ namespace Hindsight.Editor
                 SceneState recorded;
                 try { recorded = StateAt(sceneId, h.Position, out _); }
                 catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { recorded = null; } // adopted at the position, as before
-                if (recorded != null && !recorded.Same(state))
-                {
-                    Write(recorded.StepTo(state, sceneId, catchUp));
-                    h.Current = state.Clone();
-                    WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
-                    return;
-                }
                 // The scene is the state recorded there: a checkpoint of it would only be hidden by compaction.
-                if (recorded != null)
+                if (recorded != null && recorded.Same(state))
                 {
                     if (h.Position == h.Steps.Count) h.Current = state.Clone();
                     return;
                 }
+                SceneStep step = recorded?.StepTo(state, sceneId, catchUp, leftOut);
+                if (step != null && step.Objects.Count > 0)
+                {
+                    Write(step);
+                    h.Current = state.Clone();
+                    WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
+                    return;
+                }
+                // Only left-out objects changed: adopted at the position, as below.
             }
             // The adopted state replaces the one at the position: a jump's cached state there is out of date.
             h.Cached = null;
