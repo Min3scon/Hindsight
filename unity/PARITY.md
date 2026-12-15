@@ -169,3 +169,13 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 ## Unity only
 
 Play Mode changes are not recorded and leave the history alone (PlayModeTests.WithTheSceneReloaded, WithoutTheSceneReloaded). Asset versions are stored once by content hash and walk back with their GUIDs (AssetHistoryTests). The `.hindsight` file shows its scene, size, steps and newest steps in the Project (HindsightFileImporter).
+
+## Packages (#187)
+
+The package harness (`Tests/Packages`, run in `.TestProject`, `.TestProjectURP` and `.TestProjectHDRP`) records each package's common edits one step each, walks them back and forward, and saves and reopens. What it found in Hindsight is fixed, each with a test that needs no package (`PackageFindingsTests`): a jump now walks the asset versions its steps recorded (Terrain, Timeline), a list element added to an object not yet read keeps its values (Animation Rigging's `RigLayer.m_Active`), and a jump that removes a component no longer rewrites the other components whole from the record (Cinemachine's `m_StreamingVersion`, which the camera sets itself without Undo).
+
+What the packages do themselves:
+
+- ProBuilder and Splines keep state derived from their serialized data (the drawn mesh; a spline's cached length) and refresh it only from editor callbacks for the selection or an open inspector (ProBuilder's `UndoUtility`, Splines' `SplineContainerEditor`). A jump that writes an unselected one leaves that state stale, as Unity's own Undo of an unselected one does; ProBuilder's harness case and the Splines case fail on it.
+- VFX Graph 17.0.4 logs "VisualEffectGraphResource without graph" while it first imports its own templates (`Editor/Templates`), in the URP and HDRP projects alike.
+- TextMeshPro needs a graphics device (run without `-nographics`) and its Essential Resources.

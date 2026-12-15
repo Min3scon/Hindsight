@@ -96,6 +96,7 @@ namespace Hindsight.Editor
                 throw new InvalidOperationException("Hindsight could not restore step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
             finally { HindsightSceneCapture.Suspended = false; }
+            HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step));
             foreach (KeyValuePair<string, GameObject> pair in made) jump.Note(pair.Key, pair.Value);
             HindsightSceneCapture.Adopt(scene, touched, Find);
             writer.MoveCursor(sceneId, branch, step);
@@ -128,6 +129,7 @@ namespace Hindsight.Editor
                 GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id);
             });
+            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;

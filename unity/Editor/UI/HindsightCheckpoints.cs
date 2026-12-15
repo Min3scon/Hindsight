@@ -723,6 +723,40 @@ namespace Hindsight.Editor
             return ids;
         }
 
+        /// <summary>Each asset the steps between two positions name, at its version at <paramref name="b"/> of
+        /// <paramref name="branchB"/> (#187): a jump writes these, as it writes the objects <see cref="ObjectsBetween"/>
+        /// names. guid -> the change whose after is that version ("" when not known: the asset stays as it is).</summary>
+        public Dictionary<string, AssetChange> AssetsBetween(string sceneId, string branchA, int a, string branchB, int b)
+        {
+            SceneHistory h = History(sceneId);
+            List<byte[]> sa = h.Branches[branchA ?? MainBranch].Steps, sb = h.Branches[branchB ?? MainBranch].Steps;
+            a = Math.Max(0, Math.Min(a, sa.Count));
+            b = Math.Max(0, Math.Min(b, sb.Count));
+            int common = 0;
+            for (int max = Math.Min(a, b); common < max && ReferenceEquals(sa[common], sb[common]); common++) { }
+            var versions = new Dictionary<string, AssetChange>(StringComparer.Ordinal);
+            for (int s = a - 1; s >= common; s--)
+            {
+                AssetChange[] assets = AssetsOf(sa[s]);
+                for (int i = assets.Length - 1; i >= 0; i--)
+                    if (!string.IsNullOrEmpty(assets[i]?.guid))
+                        versions[assets[i].guid] = new AssetChange { guid = assets[i].guid, path = assets[i].path, after = assets[i].before ?? "", metaAfter = assets[i].metaBefore ?? "" };
+            }
+            for (int s = common; s < b; s++)
+                foreach (AssetChange asset in AssetsOf(sb[s]))
+                    if (!string.IsNullOrEmpty(asset?.guid)) versions[asset.guid] = asset;
+            return versions;
+        }
+
+        [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
+
+        private static AssetChange[] AssetsOf(byte[] payload)
+        {
+            if (payload.Length == 0) return new AssetChange[0];
+            try { return JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
+            catch (ArgumentException) { return new AssetChange[0]; } // a damaged step names no asset
+        }
+
         /// <summary>The branch the next step goes on. Editing after a jump back starts a new branch at the cursor; the
         /// later steps stay on the branch they were on and can be restored (#197).</summary>
         private string Advance(string sceneId)
@@ -1051,12 +1085,14 @@ namespace Hindsight.Editor
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
             var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
-            var remade = new HashSet<string>(StringComparer.Ordinal);
+            // object ID -> the keys of its components made again: only theirs are written whole (#187)
+            var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, RecordedObject> pair in changed)
             {
                 RecordedObject old = Old(pair.Key);
                 GameObject gameObject = Find(pair.Key);
-                if (SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes)) remade.Add(pair.Key);
+                HashSet<string> keys = SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes);
+                if (keys != null) remade[pair.Key] = keys;
                 GameObject parent = Find(pair.Value.State.parentId);
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
@@ -1112,11 +1148,13 @@ namespace Hindsight.Editor
                     transform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
                     transform.localScale = state.localScale;
                 }
-                bool all = remade.Contains(pair.Key);
+                remade.TryGetValue(pair.Key, out HashSet<string> wholes);
                 foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value.Values)
                 {
                     Dictionary<string, string> before = null;
-                    if (!all && old != null && old.Values.TryGetValue(component.Key, out before)
+                    // A kept component is written where the record differs, never whole: a value its package set without
+                    // Undo since the record was read (Cinemachine's m_StreamingVersion) stays as it is.
+                    if ((wholes == null || !wholes.Contains(component.Key)) && old != null && old.Values.TryGetValue(component.Key, out before)
                         && (ReferenceEquals(before, component.Value) || SameValues(before, component.Value))) continue;
                     UnityEngine.Object target2 = FindTarget(gameObject, component.Key);
                     if (target2 != null) Write(target2, component.Value, before);
@@ -1185,15 +1223,15 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Keeps the components up to the first one that differs from the recorded types, in order, and makes the
-        /// rest again. True when any were made again (their values must all be written).</summary>
-        private bool SyncComponents(GameObject gameObject, string[] had, string[] wanted)
+        /// rest again. The keys of those made again (their values must all be written), or null when none were.</summary>
+        private HashSet<string> SyncComponents(GameObject gameObject, string[] had, string[] wanted)
         {
             wanted = wanted ?? new string[0];
-            if (had != null && string.Join(",", had) == string.Join(",", wanted)) return false;
+            if (had != null && string.Join(",", had) == string.Join(",", wanted)) return null;
             Component[] components = gameObject.GetComponents<Component>();
             int keep = 0;
             while (keep < components.Length && keep < wanted.Length && components[keep] != null && components[keep].GetType().FullName == wanted[keep]) keep++;
-            if (keep == components.Length && keep == wanted.Length) return false;
+            if (keep == components.Length && keep == wanted.Length) return null;
             for (int i = components.Length - 1; i >= keep; i--)
                 if (components[i] != null && !(components[i] is Transform))
                 {
@@ -1211,7 +1249,14 @@ namespace Hindsight.Editor
                 }
                 catch (Exception e) { Debug.LogWarning("Hindsight could not rebuild a " + wanted[i] + " on " + gameObject.name + ": " + e.Message); }
             }
-            return true;
+            var rebuilt = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = keep; i < wanted.Length; i++)
+            {
+                int index = 0;
+                for (int j = 0; j < i; j++) if (wanted[j] == wanted[i]) index++;
+                rebuilt.Add(wanted[i] + "#" + index);
+            }
+            return rebuilt;
         }
 
         private static readonly Dictionary<string, Type> types = new Dictionary<string, Type>(StringComparer.Ordinal);
