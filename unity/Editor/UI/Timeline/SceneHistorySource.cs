@@ -10,7 +10,8 @@ namespace Hindsight.Editor.Timeline
 {
     /// <summary>The timeline's real history: the active Scene's steps as the replay reads them (the journal every
     /// <see cref="ISceneStepWriter"/> passes its records on to, #177 and #189), moved with the Scene View preview.
-    /// An object's history is the steps that name it; moving it moves the whole preview to that step.</summary>
+    /// An object's history is the steps that name it; dragging it moves the whole preview to that step, and releasing
+    /// restores only that object (#270).</summary>
     public sealed class SceneHistorySource : ITimelineSource, IDisposable
     {
         public const string CaptureLock = "a time-lapse is captured";
@@ -21,6 +22,8 @@ namespace Hindsight.Editor.Timeline
         // Per object: its steps (1-based global step numbers), built once per record as the history grows.
         private readonly Dictionary<string, List<int>> objectSteps = new Dictionary<string, List<int>>();
         private readonly Dictionary<int, string> labels = new Dictionary<int, string>();
+        // Per object: its restores (#270), as (the restore's step, the step it went back to).
+        private readonly Dictionary<string, List<KeyValuePair<int, int>>> restores = new Dictionary<string, List<KeyValuePair<int, int>>>();
         private string indexedScene;
         private int indexed;
         private (bool, int) last;
@@ -55,7 +58,7 @@ namespace Hindsight.Editor.Timeline
             string lockReason = HindsightTimelapseExport.IsRunning ? CaptureLock : null;
             if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason);
             List<int> steps = StepsOf(history, scope.ObjectId);
-            int at = steps.BinarySearch(position);
+            int at = steps.BinarySearch(Shown(scope.ObjectId, steps, position));
             return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason);
         }
 
@@ -104,7 +107,9 @@ namespace Hindsight.Editor.Timeline
             else
             {
                 if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
-                Restore(() => jumps.JumpTo(sceneId, step));
+                // In an object's view only that object goes back (#270): the rest of the scene keeps its later work.
+                if (scope.IsGlobal) Restore(() => jumps.JumpTo(sceneId, step));
+                else Restore(() => jumps.RestoreObject(sceneId, scope.ObjectId, step));
             }
             RaiseChanged();
         }
@@ -143,6 +148,9 @@ namespace Hindsight.Editor.Timeline
         /// <summary>A step's short label from its record: "Moved Cube", "Added Cube and 2 more".</summary>
         public static string Label(HistoryRecord record)
         {
+            Payload payload = Parse(record);
+            // A restore (#270) is named for what it did: "Restore A to step N".
+            if (payload?.name != null && payload.name.StartsWith(HindsightRestore.RestorePrefix, StringComparison.Ordinal)) return payload.name;
             string verb;
             switch (record.Kind)
             {
@@ -152,7 +160,6 @@ namespace Hindsight.Editor.Timeline
                 case "object-state-changed": verb = "Changed"; break;
                 default: return record.Kind;
             }
-            Payload payload = Parse(record);
             int count = payload?.objects != null && payload.objects.Length > 0 ? payload.objects.Length : 1;
             string name = payload == null ? null : NameOf(payload.after) ?? NameOf(payload.before);
             if (name == null) return verb + " " + (count == 1 ? "an object" : TimelineTexts.Number(count) + " objects");
@@ -173,6 +180,7 @@ namespace Hindsight.Editor.Timeline
                     indexedScene = sceneId;
                     indexed = 0;
                     objectSteps.Clear();
+                    restores.Clear();
                     labels.Clear();
                 }
                 readProblem = null;
@@ -192,11 +200,35 @@ namespace Hindsight.Editor.Timeline
             {
                 Payload payload = Parse(ReadAt(history, indexed));
                 if (payload == null) continue;
+                // A restore (#270) is not one of the object's own steps: its view goes to the step the restore went back to.
+                if (HindsightRestore.RestoredStep(payload.name, out int to) && payload.objects != null)
+                {
+                    foreach (Entry entry in payload.objects)
+                    {
+                        if (string.IsNullOrEmpty(entry.objectId)) continue;
+                        if (!restores.TryGetValue(entry.objectId, out List<KeyValuePair<int, int>> list)) restores[entry.objectId] = list = new List<KeyValuePair<int, int>>();
+                        list.Add(new KeyValuePair<int, int>(indexed + 1, to));
+                    }
+                    continue;
+                }
                 Add(payload.objectId, indexed + 1);
                 if (payload.objects != null)
                     foreach (Entry entry in payload.objects) Add(entry.objectId, indexed + 1);
             }
             return objectSteps.TryGetValue(objectId ?? string.Empty, out List<int> steps) ? steps : new List<int>();
+        }
+
+        /// <summary>The step the object shows at <paramref name="position"/>: the one its latest restore went back to, when
+        /// no step of its own came after it.</summary>
+        private int Shown(string objectId, List<int> steps, int position)
+        {
+            if (!restores.TryGetValue(objectId ?? string.Empty, out List<KeyValuePair<int, int>> list)) return position;
+            int last = list.FindLastIndex(r => r.Key <= position);
+            // shortcut: N in "to step N" is not renumbered when old steps are dropped; store it in the payload if that shows.
+            if (last < 0 || list[last].Value >= list[last].Key) return position;
+            int own = steps.BinarySearch(position);
+            int latest = own >= 0 ? steps[own] : ~own > 0 ? steps[~own - 1] : 0;
+            return list[last].Key > latest ? list[last].Value : position;
         }
 
         private void Add(string objectId, int step)
@@ -237,7 +269,7 @@ namespace Hindsight.Editor.Timeline
 
         private static string NameOf(Named state) => state == null || string.IsNullOrEmpty(state.name) ? null : state.name;
 
-        [Serializable] private sealed class Payload { public string objectId; public Named before; public Named after; public Entry[] objects; }
+        [Serializable] private sealed class Payload { public string name; public string objectId; public Named before; public Named after; public Entry[] objects; }
         [Serializable] private sealed class Entry { public string objectId; }
         [Serializable] private sealed class Named { public string name; }
     }

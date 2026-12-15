@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -26,6 +27,12 @@ namespace Hindsight.Editor
         /// null): objects, components, values and hierarchy, as one Undo group. Throws, with the scene unchanged, when it
         /// cannot.</summary>
         void JumpTo(string sceneId, int step, string branch = null);
+
+        /// <summary>Restores one object of the loaded scene to how it was at <paramref name="step"/> of the current branch
+        /// (#270): its values, components, children and their order, made again where deleted since, or only its
+        /// <paramref name="component"/> ("Type#index"). The rest of the scene stays as it is. One Undo group and one step
+        /// ("Restore A to step N"), so it can be gone back over. Throws, with the scene unchanged, when it cannot.</summary>
+        void RestoreObject(string sceneId, string objectId, int step, string component = null);
 
         /// <summary>Raised after a jump, and after Undo or Redo of one.</summary>
         event Action Changed;
@@ -103,6 +110,167 @@ namespace Hindsight.Editor
             Save(jump);
             Undo.IncrementCurrentGroup();
             Changed?.Invoke();
+        }
+
+        /// <summary>The start of a restore's step name (#270).</summary>
+        internal const string RestorePrefix = "Restore ";
+        private const string RestoredTo = " to step ";
+
+        public void RestoreObject(string sceneId, string objectId, int step, string component = null)
+        {
+            EngineStepWriter writer = Writer ?? throw new InvalidOperationException("Hindsight is not recording, so it has no history to restore.");
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight restores the scene in Edit Mode only.");
+            Scene scene = LoadedScene(sceneId);
+            if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            if (RecordUnwatchedEdits) HindsightSceneCapture.CheckEveryObject();
+            HindsightSceneCapture.CommitNow();
+            step = Math.Max(0, Math.Min(step, writer.StepCount(sceneId)));
+            SceneState current = writer.StateNow(sceneId);
+            SceneState past = writer.StateAt(sceneId, writer.BranchOf(sceneId), step, out _);
+            current.Objects.TryGetValue(objectId ?? string.Empty, out RecordedObject now);
+            past.Objects.TryGetValue(objectId ?? string.Empty, out RecordedObject then);
+            string objectName = (then ?? now)?.State?.name ?? throw new InvalidOperationException("Hindsight has no object " + objectId + " in this scene's history.");
+            SceneState target = current.Clone();
+            HashSet<string> ids;
+            string name;
+            if (component == null)
+            {
+                ids = Restore(target, current, past, objectId);
+                name = RestorePrefix + objectName + RestoredTo + step;
+            }
+            else
+            {
+                if (now == null || then == null || !now.Values.ContainsKey(component) || !then.Values.ContainsKey(component))
+                    throw new InvalidOperationException("Hindsight restores " + component + " only where " + objectName + " has it now and had it at step " + step + ".");
+                ids = new HashSet<string>(StringComparer.Ordinal) { objectId };
+                target.Objects[objectId] = WithComponent(now, then, component);
+                int hash = component.IndexOf('#') < 0 ? component.Length : component.IndexOf('#'), dot = component.LastIndexOf('.', hash - 1);
+                name = RestorePrefix + objectName + "'s " + component.Substring(dot + 1, hash - dot - 1) + " from step " + step;
+            }
+            foreach (string id in ids)
+                if (target.Objects.TryGetValue(id, out RecordedObject wanted)) target.Objects[id] = WithoutDangling(wanted, target);
+
+            var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
+            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id);
+            HindsightSceneCapture.ReadValues(ids, Find);
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(name);
+            HindsightSceneCapture.Suspended = true;
+            try
+            {
+                using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
+                           (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
+                    rebuild.SyncTo(target, ids);
+                Undo.CollapseUndoOperations(group);
+            }
+            catch (Exception e)
+            {
+                Undo.RevertAllDownToGroup(group);
+                throw new InvalidOperationException("Hindsight could not restore " + objectName + " to step " + step + ", so the scene is unchanged: " + e.Message, e);
+            }
+            finally { HindsightSceneCapture.Suspended = false; }
+            // Unlike a jump, a restore is a step of its own: Undo of its group moves the position back over it.
+            HindsightSceneCapture.RecordRestore(scene, ids, Find, group, name);
+            Undo.IncrementCurrentGroup();
+            Changed?.Invoke();
+        }
+
+        /// <summary>The step a whole-object restore went back to, from its step's name ("Restore A to step N").</summary>
+        internal static bool RestoredStep(string stepName, out int step)
+        {
+            step = 0;
+            int at = stepName != null && stepName.StartsWith(RestorePrefix, StringComparison.Ordinal) ? stepName.LastIndexOf(RestoredTo, StringComparison.Ordinal) : -1;
+            return at > 0 && int.TryParse(stepName.Substring(at + RestoredTo.Length), NumberStyles.None, CultureInfo.InvariantCulture, out step);
+        }
+
+        /// <summary>Puts the object and every object under it, then or now, into <paramref name="target"/> as they were in
+        /// <paramref name="past"/>: made again where deleted since, gone where made since, children in their recorded order.
+        /// Returns them.</summary>
+        private static HashSet<string> Restore(SceneState target, SceneState current, SceneState past, string objectId)
+        {
+            HashSet<string> ids = Tree(current, objectId);
+            ids.UnionWith(Tree(past, objectId));
+            foreach (string id in ids)
+                if (current.Objects.TryGetValue(id, out RecordedObject now) && now.State != null
+                    && target.Children.TryGetValue(now.State.parentId ?? string.Empty, out List<string> siblings)) siblings.Remove(id);
+            var placed = new List<KeyValuePair<string, SceneObjectState>>();
+            var copied = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string id in ids)
+            {
+                if (!past.Objects.TryGetValue(id, out RecordedObject then)) { target.Objects.Remove(id); continue; }
+                target.Objects[id] = then;
+                if (then.State == null) continue;
+                string parent = then.State.parentId ?? string.Empty;
+                if (!ids.Contains(parent)) placed.Add(new KeyValuePair<string, SceneObjectState>(id, then.State));
+                else if (copied.Add(parent))
+                    target.Children[parent] = past.Children.TryGetValue(parent, out List<string> order) ? new List<string>(order) : new List<string>();
+            }
+            // Under a parent that stays, as a step places them: at their recorded indices, in ascending order.
+            placed.Sort((x, y) => x.Value.siblingIndex.CompareTo(y.Value.siblingIndex));
+            foreach (KeyValuePair<string, SceneObjectState> pair in placed)
+            {
+                string parent = pair.Value.parentId ?? string.Empty;
+                if (!target.Children.TryGetValue(parent, out List<string> siblings)) target.Children[parent] = siblings = new List<string>();
+                siblings.Insert(Math.Max(0, Math.Min(pair.Value.siblingIndex, siblings.Count)), pair.Key);
+            }
+            return ids;
+        }
+
+        private static HashSet<string> Tree(SceneState state, string id, HashSet<string> ids = null)
+        {
+            ids = ids ?? new HashSet<string>(StringComparer.Ordinal);
+            if (state.Objects.ContainsKey(id) && ids.Add(id) && state.Children.TryGetValue(id, out List<string> children))
+                foreach (string child in children) Tree(state, child, ids);
+            return ids;
+        }
+
+        /// <summary>The object as it is now, with one component as it was then (a Transform's position, rotation and scale,
+        /// and the GameObject's name and active state, are the object's state).</summary>
+        private static RecordedObject WithComponent(RecordedObject now, RecordedObject then, string component)
+        {
+            var values = new Dictionary<string, Dictionary<string, string>>(now.Values, StringComparer.Ordinal) { [component] = then.Values[component] };
+            SceneObjectState state = now.State;
+            bool transform = component.StartsWith("UnityEngine.Transform#", StringComparison.Ordinal) || component.StartsWith("UnityEngine.RectTransform#", StringComparison.Ordinal);
+            if (transform || component == HindsightPropertyValues.GameObjectKey)
+            {
+                state = JsonUtility.FromJson<SceneObjectState>(JsonUtility.ToJson(now.State));
+                if (transform)
+                {
+                    state.localPosition = then.State.localPosition;
+                    state.localRotation = then.State.localRotation;
+                    state.localScale = then.State.localScale;
+                }
+                else
+                {
+                    state.name = then.State.name;
+                    state.active = then.State.active;
+                }
+            }
+            return new RecordedObject { State = state, Values = values };
+        }
+
+        /// <summary>A reference to an object that is not in <paramref name="target"/> is left empty: only the restored
+        /// objects go back, so one deleted since is not made again for it.</summary>
+        private static RecordedObject WithoutDangling(RecordedObject recorded, SceneState target)
+        {
+            var dangling = new List<KeyValuePair<string, string>>();
+            foreach (KeyValuePair<string, Dictionary<string, string>> component in recorded.Values)
+                foreach (KeyValuePair<string, string> value in component.Value)
+                {
+                    if (!value.Value.StartsWith("scene:", StringComparison.Ordinal)) continue;
+                    int slash = value.Value.IndexOf('/', 6);
+                    if (!target.Objects.ContainsKey(slash < 0 ? value.Value.Substring(6) : value.Value.Substring(6, slash - 6)))
+                        dangling.Add(new KeyValuePair<string, string>(component.Key, value.Key));
+                }
+            if (dangling.Count == 0) return recorded;
+            var values = new Dictionary<string, Dictionary<string, string>>(recorded.Values, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, string> pair in dangling)
+            {
+                if (ReferenceEquals(values[pair.Key], recorded.Values[pair.Key])) values[pair.Key] = new Dictionary<string, string>(values[pair.Key], StringComparer.Ordinal);
+                values[pair.Key][pair.Value] = "null";
+            }
+            return new RecordedObject { State = recorded.State, Values = values };
         }
 
         /// <summary>Undo of a jump puts the scene back where it was, Redo where it went: the position follows, and the
