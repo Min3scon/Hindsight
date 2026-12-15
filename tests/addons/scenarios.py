@@ -247,6 +247,101 @@ def _mpfb(tmp):
     return [("create a human", lambda: bpy.ops.mpfb.create_human())]
 
 
+def _modifier_tools(tmp):
+    def mods():
+        select("A")
+        bpy.ops.object.modifier_add(type="SUBSURF")
+        bpy.ops.object.modifier_add(type="BEVEL")
+    return [("add two modifiers to A", mods),
+            ("hide modifiers in the viewport", lambda: bpy.ops.object.toggle_apply_modifiers_view()),
+            ("show them again", lambda: bpy.ops.object.toggle_apply_modifiers_view()),
+            ("apply all modifiers", lambda: bpy.ops.object.apply_all_modifiers())]
+
+
+def _edit_mesh_tools(tmp):
+    def tool(name, fn):
+        def run():
+            def go():
+                bpy.ops.mesh.select_mode(type="FACE" if name == "A" else "VERT")
+                bpy.ops.mesh.select_all(action="SELECT")
+                fn()
+            _edit(name, go)
+        return run
+    return [("add a noisy ring", _noisy_ring),
+            ("random vertices", tool("HS Ring", lambda: bpy.ops.mesh.random_vertices())),
+            ("split solidify", tool("A", lambda: bpy.ops.mesh.split_solidify())),
+            ("face inset fillet", tool("A", lambda: bpy.ops.mesh.face_inset_fillet())),
+            ("edge roundifier", tool("HS Ring", lambda: bpy.ops.mesh.edge_roundifier())),
+            ("offset edges", tool("HS Ring", lambda: bpy.ops.mesh.offset_edges()))]
+
+
+DXF = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n4.0\n21\n1.0\n31\n0.0\n0\nCIRCLE\n8\n0\n10\n2.0\n20\n2.0\n30\n0.0\n40\n1.5\n0\nENDSEC\n0\nEOF\n"
+
+
+def link_orphan_collections(scene):
+    """Harness noise, not document state: the DXF importer's per-layer groups are collections linked to no scene, which
+    Blender itself drops on save (a plain save and reopen of the same import loses them, with or without Hindsight), so
+    live and reopened could never match. Link each such collection under the scene's own, so it is saved. Returns how many."""
+    n = 0
+    for c in bpy.data.collections:
+        if c.users == 0 and c not in list(scene.collection.children_recursive):
+            scene.collection.children.link(c)
+            n += 1
+    return n
+
+
+def _dxf(tmp):
+    path = os.path.join(tmp, "shape.dxf")
+    with open(path, "w") as f:
+        f.write(DXF)
+
+    def load():
+        bpy.ops.import_scene.dxf(directory=tmp, files=[{"name": "shape.dxf"}])
+        link_orphan_collections(C.scene)
+    return [("import dxf", load)]
+
+
+def _measureit(tmp):
+    def segment():
+        def go():
+            bpy.ops.mesh.select_mode(type="VERT")
+            _select_verts("A", lambda bm: [0, 1])
+            with _view3d():
+                bpy.ops.measureit.addsegment()
+        _edit("A", go)
+    return [("MeasureIt: a segment between two vertices", segment)]
+
+
+def skip_no_ui_scale():
+    """Harness noise, not document state: a bpy module that never opened a window reports preferences.system.ui_scale
+    as 0.0 (read-only there) and Node Arrange divides node.dimensions by it, so it can't run. Skipped only then."""
+    return "skip"
+
+
+def _node_arrange(tmp):
+    def tree():
+        m = bpy.data.materials.new("HS Mat")
+        m.use_nodes = True
+        nt = m.node_tree
+        for i in range(3):
+            nt.nodes.new("ShaderNodeMath").location = (i * 37, (i % 2) * 91)
+        bpy.data.objects["A"].data.materials.append(m)
+
+    def arrange():
+        if C.preferences.system.ui_scale == 0.0:
+            return skip_no_ui_scale()
+        nt = bpy.data.materials["HS Mat"].node_tree
+        for n in nt.nodes:
+            n.select = True
+        w = C.window_manager.windows[0]
+        ar = w.screen.areas[0]
+        ar.type = "NODE_EDITOR"
+        ar.spaces[0].node_tree = nt
+        with C.temp_override(window=w, area=ar, region=next(r for r in ar.regions if r.type == "WINDOW")):
+            bpy.ops.node.na_arrange_selected()
+    return [("a material with three nodes", tree), ("arrange the nodes", arrange)]
+
+
 EXT = "bl_ext.user_default."
 
 SCENARIOS = {
@@ -273,4 +368,9 @@ SCENARIOS = {
     "bl_ext.user_default.extra_mesh_objects": _extra_mesh_objects,
     "bl_ext.user_default.f2": _f2,
     "bl_ext.user_default.looptools": _looptools,
+    "bl_ext.user_default.modifier_tools": _modifier_tools,
+    "bl_ext.user_default.edit_mesh_tools": _edit_mesh_tools,
+    "bl_ext.user_default.import_autocad_dxf_format_dxf": _dxf,
+    "bl_ext.user_default.measureit": _measureit,
+    "bl_ext.user_default.node_arrange": _node_arrange,
 }
