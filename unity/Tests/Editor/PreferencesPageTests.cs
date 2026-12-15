@@ -19,7 +19,7 @@ namespace Hindsight.Editor.Tests
             var layout = HindsightPreferencesPage.Layout(names);
             var placed = layout.SelectMany(s => s.Fields).ToList();
             CollectionAssert.AreEquivalent(names, placed);
-            CollectionAssert.AreEqual(new[] { "Recording", "Timeline", "Preview", "Time-lapse", "Colours" },
+            CollectionAssert.AreEqual(new[] { "Recording", "History", "Timeline", "Preview", "Time-lapse", "Colours" },
                 layout.Select(s => s.Title), "the baseline's preferences need no 'More' section");
         }
 

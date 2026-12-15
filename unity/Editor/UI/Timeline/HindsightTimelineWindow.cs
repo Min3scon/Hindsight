@@ -31,6 +31,7 @@ namespace Hindsight.Editor.Timeline
 
         private TimelineViewModel vm;
         private TimelineView view;
+        private UnityEngine.UIElements.Label size;
 
         [MenuItem(MenuPath)]
         public static void Open()
@@ -81,6 +82,8 @@ namespace Hindsight.Editor.Timeline
             view = new TimelineView(vm, prefs != null ? prefs.colours : null);
             view.ActionRequested += OnAction;
             rootVisualElement.Add(view);
+            size = HindsightHistoryLimits.ReadoutLabel();   // #273: the scene's steps and the history's size, and the warning near the budget
+            rootVisualElement.Add(size);
         }
 
         private void Unbind()
@@ -93,6 +96,8 @@ namespace Hindsight.Editor.Timeline
             }
             vm?.Dispose();
             vm = null;
+            size?.RemoveFromHierarchy();
+            size = null;
         }
 
         private void OnSelectionChanged()
