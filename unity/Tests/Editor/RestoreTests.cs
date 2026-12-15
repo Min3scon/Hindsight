@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using Hindsight.Data;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -174,6 +175,105 @@ namespace Hindsight.Editor.Tests
             yield return Quiet(writer, sceneId);
             Assert.AreEqual(head, writer.StepCount(sceneId));
             Assert.AreEqual(1, Jumps.Branches(sceneId).Count);
+        }
+
+        [UnityTest]
+        public IEnumerator AnUnchangedSceneOpenedAgainIsNotReadAndAChangedOneIs()
+        {
+            // #199 (U032): a scene its file holds as last saved is the state kept for it, adopted without a whole-scene read.
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            for (int i = 0; i < 3; i++) GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_" + i;
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ReopenPath));
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            GameObject moved = GameObject.Find("HS_0");
+            int before = writer.StepCount(sceneId);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(moved.transform, "Move");
+            moved.transform.localPosition = new Vector3(4, 5, 6);
+            Undo.FlushUndoRecordObjects();
+            yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the move as a step");
+            yield return Quiet(writer, sceneId);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            SceneState saved = Live(scene);
+            int reads = HindsightSceneCapture.WholeSceneReads(sceneId);
+
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return null;
+            scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
+            yield return null;
+            Assert.AreEqual(reads, HindsightSceneCapture.WholeSceneReads(sceneId), "the unchanged scene is not read again");
+            Assert.AreEqual(writer.StepCount(sceneId), Jumps.Position(sceneId), "still at the last step: the scene steps since change nothing in it");
+            AssertDigest(saved, "the reopened scene");
+            AssertDigest(writer.StateAt(sceneId, Jumps.Position(sceneId), out _), "the reopened scene against the state kept for it");
+
+            // Changed outside the editor: read again, and the state adopted is the file's.
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return null;
+            File.WriteAllText(ReopenPath, File.ReadAllText(ReopenPath).Replace("m_Name: HS_1", "m_Name: HS_Renamed"));
+            AssetDatabase.ImportAsset(ReopenPath);
+            scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
+            yield return null;
+            Assert.AreEqual(reads + 1, HindsightSceneCapture.WholeSceneReads(sceneId), "the changed scene is read");
+            Assert.IsNotNull(GameObject.Find("HS_Renamed"));
+            AssertDigest(writer.StateNow(sceneId), "the changed scene against the state adopted for it");
+        }
+
+        [UnityTest]
+        public IEnumerator AdoptingASceneScansNoObjectForItsAssetsAndADeleteStillNamesThem()
+        {
+            // #199 (U033): the asset manifests capture start keeps come from the state it adopts (read or kept), not from a
+            // second pass over every object; a step still names exactly the assets a scan of the object finds.
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            const string materialPath = "Assets/HS199_Manifest.mat";
+            recorded.Add(materialPath);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Standard")), materialPath);
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            for (int i = 0; i < 3; i++) GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_" + i;
+            GameObject.Find("HS_1").GetComponent<MeshRenderer>().sharedMaterial = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ReopenPath));
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+
+            int scans = HindsightSceneCapture.AssetScans;
+            var steps = new List<HistoryRecord>();
+            Action<HistoryRecord> onStep = steps.Add;
+            HindsightSceneCapture.RecordCaptured += onStep;
+            try
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                yield return null;
+                scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single); // the kept state (U032)
+                yield return null;
+                Assert.AreEqual(scans, HindsightSceneCapture.AssetScans, "no object is scanned for its assets when the scene is adopted from its kept state");
+                yield return DeleteNamesWhatAScanFinds("HS_1", steps);
+                CollectionAssert.Contains(steps[steps.Count - 1].AssetGuids, AssetDatabase.AssetPathToGUID(materialPath));
+
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                yield return null;
+                File.WriteAllText(ReopenPath, File.ReadAllText(ReopenPath).Replace("m_Name: HS_2", "m_Name: HS_Renamed"));
+                AssetDatabase.ImportAsset(ReopenPath);
+                scans = HindsightSceneCapture.AssetScans;
+                scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single); // read: the file changed
+                yield return null;
+                Assert.AreEqual(scans, HindsightSceneCapture.AssetScans, "nor when it is read");
+                yield return DeleteNamesWhatAScanFinds("HS_1", steps);
+                yield return DeleteNamesWhatAScanFinds("HS_0", steps);
+            }
+            finally { HindsightSceneCapture.RecordCaptured -= onStep; }
+        }
+
+        private static IEnumerator DeleteNamesWhatAScanFinds(string name, List<HistoryRecord> steps)
+        {
+            GameObject gone = GameObject.Find(name);
+            string[] scanned = HindsightSceneCapture.ScanAssetGuids(gone);
+            Assert.IsNotNull(scanned);
+            int count = steps.Count;
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(gone);
+            yield return WaitUntil(() => steps.Count > count, "the delete of " + name + " as a step");
+            Assert.IsTrue(steps[steps.Count - 1].HasAssetManifest, name);
+            CollectionAssert.AreEqual(scanned, steps[steps.Count - 1].AssetGuids, "the delete of " + name + " names what a scan finds");
         }
 
         [UnityTest]

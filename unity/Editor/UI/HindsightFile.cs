@@ -185,11 +185,12 @@ namespace Hindsight.Editor
             return contents;
         }
 
-        /// <summary>The next blob, checked to lie in the file and to unpack to no more than zlib can (about 1032:1).</summary>
+        /// <summary>The next blob, checked to lie in the file and, when it is zlib, to unpack to no more than zlib can (about
+        /// 1032:1); zstd checkpoints (#199) can pack tighter, and the engine refuses an implausible size itself.</summary>
         private static byte[] Take(byte[] bytes, ref long at, int length, int raw, string what)
         {
             if (length <= 0 || length > bytes.Length - at) throw new InvalidDataException(what + " is cut short");
-            if (raw < 0 || raw > ZlibCheckpointCodec.MostRaw || raw > (long)length * 1032 + 64) throw new InvalidDataException(what + " claims an impossible size");
+            if (raw < 0 || raw > ZlibCheckpointCodec.MostRaw || (bytes[at] == ZlibCheckpointCodec.Id && raw > (long)length * 1032 + 64)) throw new InvalidDataException(what + " claims an impossible size");
             byte[] blob = Slice(bytes, (int)at, length);
             at += length;
             return blob;

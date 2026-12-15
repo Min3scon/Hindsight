@@ -229,6 +229,42 @@ namespace Hindsight.Editor.Tests
             Assert.False(state.Objects["a"].Values.ContainsKey("UnityEngine.BoxCollider#1"));
         }
 
+        /// <summary>A codec that takes its time, so a checkpoint is still packing on its worker when the test jumps.</summary>
+        private sealed class SlowCodec : ICheckpointCodec
+        {
+            private readonly ICheckpointCodec inner = new EngineCheckpointCodec();
+            public byte[] Compress(byte[] raw) { System.Threading.Thread.Sleep(300); return inner.Compress(raw); }
+            public byte[] Decompress(byte[] blob, int rawLength) => inner.Decompress(blob, rawLength);
+        }
+
+        [Test]
+        public void AJumpWhileCheckpointsAreStillPackingGetsTheRightState()
+        {
+            // #199 (U031): checkpoints pack on a worker; a jump meanwhile starts from the snapshot being packed.
+            ICheckpointCodec saved = EngineStepWriter.Codec;
+            EngineStepWriter.CheckpointEvery = 3;
+            EngineStepWriter.Codec = new SlowCodec();
+            try
+            {
+                using (var writer = new EngineStepWriter(TempJournal(), null, null, _ => null))
+                {
+                    SceneState grid = HindsightFileTests.Grid(4), expected = grid.Clone();
+                    writer.Baseline("s", grid);
+                    Assert.AreEqual(grid.Digest(), writer.StateAt("s", 0, out _).Digest(), "a jump before the first checkpoint is packed");
+                    for (int i = 1; i <= 4; i++)
+                    {
+                        SceneStep step = Move("s", "o1", i, grid.Objects["o1"].State);
+                        writer.Write(step);
+                        expected.Apply(step);
+                    }
+                    Assert.AreEqual(expected.Digest(), writer.StateAt("s", 4, out JumpInfo info).Digest(), "a jump past a checkpoint still packing");
+                    Assert.AreEqual(3, info.CheckpointStep, "from the snapshot of the checkpoint at step 3, still packing");
+                    CollectionAssert.AreEqual(new[] { 0, 3 }, writer.CheckpointSteps("s"));
+                }
+            }
+            finally { EngineStepWriter.Codec = saved; }
+        }
+
         // ---- Budgets: 5,000 objects, 1,000 steps.
 
         [Test]
@@ -269,6 +305,7 @@ namespace Hindsight.Editor.Tests
                         writer.Write(Move("big", id, i, baseline.Objects[id].State));
                         worstWrite = Math.Max(worstWrite, clock.Elapsed.TotalMilliseconds);
                     }
+                    writer.CheckpointSteps("big"); // #199: the 1,000th step's checkpoint packs on a worker; count it written, as before
                     double diskMb = (new FileInfo(path).Length - disk0) / 1048576.0;
                     double memoryMb = (GC.GetTotalMemory(true) - memory0) / 1048576.0;
 

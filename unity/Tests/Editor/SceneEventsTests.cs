@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using Hindsight.Data;
 using NUnit.Framework;
@@ -136,6 +137,33 @@ namespace Hindsight.Editor.Tests
                 CollectionAssert.AreEqual(steps.ConvertAll(r => r.Kind), kinds.GetRange(first, 5),
                     "the steps reach the scene's timeline in order");
             }
+        }
+
+        [UnityTest]
+        public IEnumerator StartingCaptureWhileItMovesStepsIntoASceneFileHooksEachEventOnce()
+        {
+            // #199: a scene saved under a new path keeps its steps in the journal until its .hindsight file is written. Capture
+            // starting then (Record Everything turned on, or after a domain reload) moves them into the file, and that file's
+            // import tells the settings the project changed, which started capture a second time inside the first: every
+            // scene event after it was recorded twice (OpeningUnloadingLoadingAndClosingASceneAreSteps' doubled steps).
+            string path = MakeSceneAsset("HS_Moved");
+            string id = AssetDatabase.AssetPathToGUID(path);
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            prefs.recordingEnabled = false;
+            HindsightSettings.Save();
+            try { Assert.IsFalse(File.Exists(HindsightFile.SiblingOf(path)), "the steps are still in the journal only"); }
+            finally
+            {
+                prefs.recordingEnabled = true;
+                HindsightSettings.Save();
+            }
+            Assert.IsTrue(File.Exists(HindsightFile.SiblingOf(path)), "starting capture moved them into the scene's file");
+            captured.Clear();
+            Scene opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            yield return WaitForStep("scene-opened", id);
+            yield return null;
+            Assert.AreEqual(1, Steps(id).Count, "one step for one open: " + string.Join(", ", Steps(id).ConvertAll(r => r.Kind)));
+            Assert.IsTrue(EditorSceneManager.CloseScene(opened, true));
         }
 
         [UnityTest]
