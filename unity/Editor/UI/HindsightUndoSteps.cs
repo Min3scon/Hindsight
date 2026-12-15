@@ -66,5 +66,19 @@ namespace Hindsight.Editor
 
         /// <summary>The scene's history was cleared: its steps can no longer be undone into.</summary>
         internal void Forget(string sceneId) => entries.RemoveAll(entry => entry.sceneId == sceneId);
+
+        /// <summary>The scene's oldest <paramref name="dropped"/> steps went (#273): the positions move with them, and a step
+        /// whose undo would go into the dropped part can no longer be undone into.</summary>
+        internal void Shift(string sceneId, int dropped)
+        {
+            entries.RemoveAll(entry => entry.sceneId == sceneId && entry.step <= dropped);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (entries[i].sceneId != sceneId) continue;
+                Entry entry = entries[i];
+                entry.step -= dropped;
+                entries[i] = entry;
+            }
+        }
     }
 }

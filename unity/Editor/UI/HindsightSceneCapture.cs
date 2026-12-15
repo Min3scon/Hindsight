@@ -714,6 +714,7 @@ namespace Hindsight.Editor
             {
                 Debug.LogWarning("Hindsight could not compact " + EngineJournalPath + " (" + e.Message + "); the journal is as it was.");
             }
+            if (HindsightHistoryLimits.Apply(defaultWriter) > 0) HistoryChanged?.Invoke();   // #273: the step cap and the disk budget
         }
         // The closing scene's objects still exist: a step still pending is recorded with their values now, not after
         // Unity destroyed them, which recorded nothing or deletes of them (found in #179).

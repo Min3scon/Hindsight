@@ -26,6 +26,7 @@ namespace Hindsight.Editor.Preferences
         private static readonly (string title, string[] fields, string[] prefixes)[] Known =
         {
             ("Recording", new[] { "recordingEnabled" }, new[] { "record", "leaveOut" }),
+            ("History", new[] { "maxStepsPerScene", "diskBudgetMB" }, new[] { "maxSteps", "disk" }),
             ("Timeline", new[] { "showTimeline", "showPosition", "keepLastTimelineSteps" }, new[] { "timeline", "show", "scrub" }),
             ("Preview", new[] { "previewOperationsPerUpdate", "previewRootsPerUpdate" }, new[] { "preview" }),
             ("Time-lapse", new[] { "timelapseFormat", "timelapseResolution", "timelapseFrameCount", "captureCamera",
@@ -92,6 +93,7 @@ namespace Hindsight.Editor.Preferences
                     pf.BindProperty(prop);
                     root.Add(pf);
                 }
+                if (section.Title == "History") root.Add(HindsightHistoryLimits.ReadoutLabel());
             }
             root.TrackSerializedObjectValue(so, _ => HindsightSettings.Save());
             var store = new Label("Kept for this project in " + HindsightSettings.StorePath + ".");
