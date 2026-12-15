@@ -196,6 +196,43 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(new Vector3(1, 0, 0), a.transform.localPosition);
         }
 
+        /// <summary>With #269: what changed while Record was off is one catch-up step when it is on again, but a left-out
+        /// object's changes never enter it, and a left-out object made in front of the others moves no one into it.</summary>
+        [UnityTest]
+        public IEnumerator ALeftOutObjectNeverEntersTheCatchUpStep()
+        {
+            GameObject a = null, b = null;
+            yield return Made("HS_a", g => a = g);
+            yield return Made("HS_b", g => b = g);
+            HindsightRecordFilter.SetRecorded(a, false);
+            SetFilters(p => p.leaveOutNames.Add("HS_left*"));
+            yield return Settle();
+            int head = writer.StepCount(sceneId);
+            try
+            {
+                yield return SetRecord(false);
+                a.transform.localPosition = new Vector3(3, 0, 0);
+                new GameObject("HS_left_made").transform.SetSiblingIndex(0);
+                yield return SetRecord(true);
+                yield return Quiet(writer, sceneId);
+                Assert.AreEqual(head, writer.StepCount(sceneId), "only left-out objects changed: no catch-up step");
+
+                yield return SetRecord(false);
+                a.transform.localPosition = new Vector3(4, 0, 0);
+                b.transform.localPosition = new Vector3(0, 5, 0);
+                captured.Clear();
+                yield return SetRecord(true);
+                yield return Quiet(writer, sceneId);
+                Assert.AreEqual(head + 1, writer.StepCount(sceneId), "one catch-up step");
+                Assert.AreEqual(HindsightSceneCapture.ChangesWhileOff, Read(Last()).name);
+                CollectionAssert.AreEquivalent(new[] { Id(b) }, Ids(Last()), "only the recorded object is in it");
+            }
+            finally
+            {
+                if (!HindsightSettings.Preferences.recordingEnabled) { HindsightSettings.Preferences.recordingEnabled = true; HindsightSettings.Save(); }
+            }
+        }
+
         [Test]
         public void ALeftOutAssetFolderIsNotRecorded()
         {
@@ -319,6 +356,15 @@ namespace Hindsight.Editor.Tests
             Undo.RecordObject(go.transform, "Move " + go.name);
             go.transform.localPosition = to;
             Undo.FlushUndoRecordObjects();
+        }
+
+        private IEnumerator SetRecord(bool on)
+        {
+            HindsightSettings.Preferences.recordingEnabled = on;
+            HindsightSettings.Save();
+            if (on) yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to restart");
+            else yield return WaitUntil(() => !HindsightSceneCapture.IsRecording, "recording to stop");
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
         }
 
         /// <summary>Long enough for a step to have been written if there were one.</summary>
