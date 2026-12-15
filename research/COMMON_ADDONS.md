@@ -1205,3 +1205,16 @@ Second pass (same day): operator scenarios for the seven that had none, on Blend
 from per-version `.deps-<ver>` built from the wheel). Six pass on all five (record, scrub, reload, add-on missing). Extra Curve Objects
 fails on all five for #241 (`tests/test_bl_t1_curve_edit_walk.py`, a failing test until that is fixed). Its Torus Knot, Taper, Smooth and
 Bounce operators need a window or a 3D View headless and were not used.
+
+### Batch 3 (#15, 2026-12-15)
+
+Six more from the #12 list (rank 18 and 20 to 24), pinned in `tests/addons/addons.lock.json`, sweep on, Blender 4.2.23 and 5.3.0.
+
+| Add-on (version) | 4.2.23 | 5.3.0 |
+|---|---|---|
+| edit_mesh_tools 0.3.6 | pass (6 ops, 4 steps) | pass (6, 4) |
+| import_autocad_dxf_format_dxf 0.9.10 | pass (1, 1) | pass (1, 1) |
+| node_arrange 1.12.1 | pass (14, 13, 12 settings swept) | pass (14, 13, 12) |
+| modifier_tools 0.2.7 | needs 4.3+ | pass (4, 4) |
+| measureit 1.8.4 | needs 5.0+ | **fails**: its segment is lost on going back and forward (issue linked in the PR; `tests/test_bl_addon_measureit.py`) |
+| io_scene_max 1.9.2 | pass, no scenario | pass, no scenario: its importer needs a .max file and none is available here |
