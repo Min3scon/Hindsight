@@ -70,6 +70,8 @@ namespace Hindsight.Editor
 
             SceneState current = writer.StateNow(sceneId);
             SceneState target = writer.StateAt(sceneId, branch, step, out _);
+            var walkedBack = writer.ValuesWalkedBack(sceneId, fromBranch, from, branch, step);
+            if (walkedBack.Count > 0) target = target.With(walkedBack);
             HashSet<string> touched = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
@@ -78,6 +80,8 @@ namespace Hindsight.Editor
             foreach (string id in touched)
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
 
+            // The assets first: a scene reference to a sub-asset a step between added (a Timeline track) resolves only then.
+            HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step));
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             string name = "Hindsight: go to step " + step;
@@ -93,6 +97,7 @@ namespace Hindsight.Editor
             catch (Exception e)
             {
                 Undo.RevertAllDownToGroup(group);
+                HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from));
                 throw new InvalidOperationException("Hindsight could not restore step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
             finally { HindsightSceneCapture.Suspended = false; }
@@ -128,6 +133,7 @@ namespace Hindsight.Editor
                 GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id);
             });
+            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;

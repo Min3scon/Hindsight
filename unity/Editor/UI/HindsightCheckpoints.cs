@@ -486,6 +486,65 @@ namespace Hindsight.Editor
             public string[] componentsRemoved;
         }
         [Serializable] private sealed class PropertyView { public string component; public string path; public string after; }
+
+        /// <summary>One step's values per object (#187): <paramref name="before"/>, those it found, else those it left. An
+        /// object the step made, deleted or added or removed components of goes in <paramref name="structural"/> instead:
+        /// its component keys name other components on either side.</summary>
+        internal static void ValuesOf(byte[] payload, bool before, Dictionary<string, Dictionary<string, Dictionary<string, string>>> into, HashSet<string> structural)
+        {
+            if (payload.Length == 0) return;
+            ValuesView view;
+            try { view = JsonUtility.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
+            catch (ArgumentException) { return; } // a damaged step adds nothing
+            if (view == null || view.objects == null) return;
+            foreach (ValuesEntryView entry in view.objects)
+            {
+                if (string.IsNullOrEmpty(entry.objectId)) continue;
+                if (entry.change != "changed" || entry.componentsAdded?.Length > 0 || entry.componentsRemoved?.Length > 0) { structural.Add(entry.objectId); continue; }
+                if (entry.properties == null) continue;
+                if (!into.TryGetValue(entry.objectId, out Dictionary<string, Dictionary<string, string>> components))
+                    into[entry.objectId] = components = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+                foreach (ValuesPropertyView property in entry.properties)
+                {
+                    if (property.component == null || property.path == null) continue;
+                    if (!components.TryGetValue(property.component, out Dictionary<string, string> paths))
+                        components[property.component] = paths = new Dictionary<string, string>(StringComparer.Ordinal);
+                    paths[property.path] = (before ? property.before : property.after) ?? string.Empty;
+                }
+            }
+        }
+
+        /// <summary>This state with <paramref name="values"/> in place of its own (object ID -> component -> path -> value),
+        /// for the objects and components it has; this state is not changed.</summary>
+        internal SceneState With(Dictionary<string, Dictionary<string, Dictionary<string, string>>> values)
+        {
+            SceneState copy = Clone();
+            foreach (KeyValuePair<string, Dictionary<string, Dictionary<string, string>>> pair in values)
+            {
+                if (!Objects.TryGetValue(pair.Key, out RecordedObject old) || old.State == null) continue;
+                var merged = new Dictionary<string, Dictionary<string, string>>(old.Values, StringComparer.Ordinal);
+                foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value)
+                {
+                    if (!merged.TryGetValue(component.Key, out Dictionary<string, string> paths)) continue;
+                    paths = new Dictionary<string, string>(paths, StringComparer.Ordinal);
+                    foreach (KeyValuePair<string, string> value in component.Value) paths[value.Key] = value.Value;
+                    merged[component.Key] = paths;
+                }
+                copy.Objects[pair.Key] = new RecordedObject { State = old.State, Values = merged };
+            }
+            return copy;
+        }
+
+        [Serializable] private sealed class ValuesView { public ValuesEntryView[] objects; }
+        [Serializable] private sealed class ValuesEntryView
+        {
+            public string objectId;
+            public string change;
+            public ValuesPropertyView[] properties;
+            public string[] componentsAdded;
+            public string[] componentsRemoved;
+        }
+        [Serializable] private sealed class ValuesPropertyView { public string component; public string path; public string before; public string after; }
     }
 
     /// <summary>Where a jump's state came from: the checkpoint (or the state cached from the last jump) at
@@ -721,6 +780,72 @@ namespace Hindsight.Editor
             for (int s = common; s < a; s++) ids.UnionWith(SceneState.ObjectIds(sa[s]));
             for (int s = common; s < b; s++) ids.UnionWith(SceneState.ObjectIds(sb[s]));
             return ids;
+        }
+
+        /// <summary>Each asset the steps between two positions name, at its version at <paramref name="b"/> of
+        /// <paramref name="branchB"/> (#187): a jump writes these, as it writes the objects <see cref="ObjectsBetween"/>
+        /// names. guid -> the change whose after is that version ("" when not known: the asset stays as it is).</summary>
+        public Dictionary<string, AssetChange> AssetsBetween(string sceneId, string branchA, int a, string branchB, int b)
+        {
+            SceneHistory h = History(sceneId);
+            List<byte[]> sa = h.Branches[branchA ?? MainBranch].Steps, sb = h.Branches[branchB ?? MainBranch].Steps;
+            a = Math.Max(0, Math.Min(a, sa.Count));
+            b = Math.Max(0, Math.Min(b, sb.Count));
+            int common = 0;
+            for (int max = Math.Min(a, b); common < max && ReferenceEquals(sa[common], sb[common]); common++) { }
+            var versions = new Dictionary<string, AssetChange>(StringComparer.Ordinal);
+            for (int s = a - 1; s >= common; s--)
+            {
+                AssetChange[] assets = AssetsOf(sa[s]);
+                for (int i = assets.Length - 1; i >= 0; i--)
+                    if (!string.IsNullOrEmpty(assets[i]?.guid))
+                        versions[assets[i].guid] = new AssetChange { guid = assets[i].guid, path = assets[i].path, after = assets[i].before ?? "", metaAfter = assets[i].metaBefore ?? "" };
+            }
+            for (int s = common; s < b; s++)
+                foreach (AssetChange asset in AssetsOf(sb[s]))
+                    if (!string.IsNullOrEmpty(asset?.guid)) versions[asset.guid] = asset;
+            return versions;
+        }
+
+        /// <summary>What the scene held where a jump back from <paramref name="a"/> ends (#187), as the preview and Unity's
+        /// Undo have it: the values the steps walked back over found, the earliest step's winning. The state there can lack
+        /// them or differ: a value a package set without Undo is never a step of its own (Splines fills a spline's tangent
+        /// modes when it measures it), so only the next step that changed it knows it. Values the steps forward to
+        /// <paramref name="b"/> set, values not known ("") and objects whose components changed on the way are left out.</summary>
+        public Dictionary<string, Dictionary<string, Dictionary<string, string>>> ValuesWalkedBack(string sceneId, string branchA, int a, string branchB, int b)
+        {
+            SceneHistory h = History(sceneId);
+            List<byte[]> sa = h.Branches[branchA ?? MainBranch].Steps, sb = h.Branches[branchB ?? MainBranch].Steps;
+            a = Math.Max(0, Math.Min(a, sa.Count));
+            b = Math.Max(0, Math.Min(b, sb.Count));
+            int common = 0;
+            for (int max = Math.Min(a, b); common < max && ReferenceEquals(sa[common], sb[common]); common++) { }
+            var back = new Dictionary<string, Dictionary<string, Dictionary<string, string>>>(StringComparer.Ordinal);
+            if (common == a) return back;
+            var forward = new Dictionary<string, Dictionary<string, Dictionary<string, string>>>(StringComparer.Ordinal);
+            var structural = new HashSet<string>(StringComparer.Ordinal);
+            for (int s = a - 1; s >= common; s--) SceneState.ValuesOf(sa[s], true, back, structural);
+            for (int s = common; s < b; s++) SceneState.ValuesOf(sb[s], false, forward, structural);
+            foreach (string id in structural) back.Remove(id);
+            foreach (KeyValuePair<string, Dictionary<string, Dictionary<string, string>>> pair in back)
+                foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value)
+                {
+                    forward.TryGetValue(pair.Key, out Dictionary<string, Dictionary<string, string>> set);
+                    Dictionary<string, string> setPaths = null;
+                    set?.TryGetValue(component.Key, out setPaths);
+                    foreach (string path in new List<string>(component.Value.Keys))
+                        if (component.Value[path].Length == 0 || (setPaths != null && setPaths.ContainsKey(path))) component.Value.Remove(path);
+                }
+            return back;
+        }
+
+        [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
+
+        private static AssetChange[] AssetsOf(byte[] payload)
+        {
+            if (payload.Length == 0) return new AssetChange[0];
+            try { return JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
+            catch (ArgumentException) { return new AssetChange[0]; } // a damaged step names no asset
         }
 
         /// <summary>The branch the next step goes on. Editing after a jump back starts a new branch at the cursor; the
@@ -1051,12 +1176,14 @@ namespace Hindsight.Editor
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
             var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
-            var remade = new HashSet<string>(StringComparer.Ordinal);
+            // object ID -> the keys of its components made again: only theirs are written whole (#187)
+            var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, RecordedObject> pair in changed)
             {
                 RecordedObject old = Old(pair.Key);
                 GameObject gameObject = Find(pair.Key);
-                if (SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes)) remade.Add(pair.Key);
+                HashSet<string> keys = SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes);
+                if (keys != null) remade[pair.Key] = keys;
                 GameObject parent = Find(pair.Value.State.parentId);
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
@@ -1112,11 +1239,13 @@ namespace Hindsight.Editor
                     transform.SetLocalPositionAndRotation(state.localPosition, state.localRotation);
                     transform.localScale = state.localScale;
                 }
-                bool all = remade.Contains(pair.Key);
+                remade.TryGetValue(pair.Key, out HashSet<string> wholes);
                 foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value.Values)
                 {
                     Dictionary<string, string> before = null;
-                    if (!all && old != null && old.Values.TryGetValue(component.Key, out before)
+                    // A kept component is written where the record differs, never whole: a value its package set without
+                    // Undo since the record was read (Cinemachine's m_StreamingVersion) stays as it is.
+                    if ((wholes == null || !wholes.Contains(component.Key)) && old != null && old.Values.TryGetValue(component.Key, out before)
                         && (ReferenceEquals(before, component.Value) || SameValues(before, component.Value))) continue;
                     UnityEngine.Object target2 = FindTarget(gameObject, component.Key);
                     if (target2 != null) Write(target2, component.Value, before);
@@ -1185,15 +1314,15 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Keeps the components up to the first one that differs from the recorded types, in order, and makes the
-        /// rest again. True when any were made again (their values must all be written).</summary>
-        private bool SyncComponents(GameObject gameObject, string[] had, string[] wanted)
+        /// rest again. The keys of those made again (their values must all be written), or null when none were.</summary>
+        private HashSet<string> SyncComponents(GameObject gameObject, string[] had, string[] wanted)
         {
             wanted = wanted ?? new string[0];
-            if (had != null && string.Join(",", had) == string.Join(",", wanted)) return false;
+            if (had != null && string.Join(",", had) == string.Join(",", wanted)) return null;
             Component[] components = gameObject.GetComponents<Component>();
             int keep = 0;
             while (keep < components.Length && keep < wanted.Length && components[keep] != null && components[keep].GetType().FullName == wanted[keep]) keep++;
-            if (keep == components.Length && keep == wanted.Length) return false;
+            if (keep == components.Length && keep == wanted.Length) return null;
             for (int i = components.Length - 1; i >= keep; i--)
                 if (components[i] != null && !(components[i] is Transform))
                 {
@@ -1211,7 +1340,14 @@ namespace Hindsight.Editor
                 }
                 catch (Exception e) { Debug.LogWarning("Hindsight could not rebuild a " + wanted[i] + " on " + gameObject.name + ": " + e.Message); }
             }
-            return true;
+            var rebuilt = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = keep; i < wanted.Length; i++)
+            {
+                int index = 0;
+                for (int j = 0; j < i; j++) if (wanted[j] == wanted[i]) index++;
+                rebuilt.Add(wanted[i] + "#" + index);
+            }
+            return rebuilt;
         }
 
         private static readonly Dictionary<string, Type> types = new Dictionary<string, Type>(StringComparer.Ordinal);
