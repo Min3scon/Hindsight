@@ -15,7 +15,7 @@ from hindsight.core import delta, history, step, store, topopack  # noqa: E402,F
 
 OLD = {delta: ("apply", "view_bits"), step: ("is_unknown", "step_parts"),
        topopack: ("TOPO_KEYS", "unpack_array", "packed_bytes"),
-       store: ("QUIET_S", "IDLE_S", "USER_IDLE_S", "DUTY", "STRONG_MAX_BYTES")}
+       store: ("QUIET_S", "QUIET_MAX_STEPS", "IDLE_S", "USER_IDLE_S", "DUTY", "STRONG_MAX_BYTES")}
 for k in [k for k in sys.modules if k == "hindsight" or k.startswith("hindsight.")]:
     del sys.modules[k]
 from hindsight.core import store as store2  # noqa: E402  (the second: history.py and store.py set the engine up again)
