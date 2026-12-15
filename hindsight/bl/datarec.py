@@ -767,11 +767,14 @@ _data_diff = functools.partial(_ENGINE.datarec_data_diff, _ME)
 _NG_PATHS = (adapters.NG_PREFIX, adapters.NGA_PREFIX, adapters.META_PREFIX)
 
 
-def _moves_only(changes) -> list:
-    """The engine's _moves_only, less the node groups made in this step (#253): an object's material or modifier
-    that starts using a group no recorded value has yet is a change of its own, not an ownership move, so going
-    forward over the step makes the group again after a jump back deleted it."""
-    keys = _ENGINE.datarec_moves_only(_ME, changes)
+_moves_only = functools.partial(_ENGINE.datarec_moves_only, _ME)
+
+
+def _owner_moves_of(changes) -> list:
+    """_moves_only less the node groups made in this step (#253): an object's material or modifier that starts
+    using a group no recorded value has yet is a change of its own, not an ownership move, so going forward over
+    the step makes the group again after a jump back deleted it."""
+    keys = _moves_only(changes)
     new = {k[1].split(":", 1)[1] for k in keys
            if k[0] == "object" and k[1].startswith(_NG_PATHS) and changes[k][0] is MISSING}
     if not new:
@@ -789,7 +792,7 @@ def _owner_moves(st, changes: dict) -> None:
     """Values an object records for data it owns (its mesh's properties, the materials it records)
     come and go with the ownership: another user deleted, a material put in a slot. That isn't a change
     of the data, so it only becomes the new baseline (no step)."""
-    for k in _moves_only(changes):
+    for k in _owner_moves_of(changes):
         _a, b = changes.pop(k)
         if b is MISSING:
             st.values.pop(k, None)
