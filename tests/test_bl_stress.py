@@ -41,7 +41,6 @@ def _stroke(co, rng, nv):
 
 def test_stress_10k_steps():
     H.fresh()
-    SETTINGS.max_steps = 10000
     SETTINGS.memory_limit_mb = 4096
     SETTINGS.truncation_threshold = 10
     ob = H.make_mesh(100_000)

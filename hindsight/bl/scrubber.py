@@ -269,7 +269,7 @@ def slider_info(context):
         return None
     if not rt.can_record(obj):
         return None
-    return {"pos": 0, "len": 0, "cap": rt.SETTINGS.max_steps, "global": False, "locked": False,
+    return {"pos": 0, "len": 0, "global": False, "locked": False,
             "morph_target": None, "empty": True}
 
 

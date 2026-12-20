@@ -189,42 +189,25 @@ def _journal_and_live(strokes, verts=2000, n=50, saved_after=0):
     return live, [e.seq for e in h.entries], h.cursor, recs
 
 
-def test_crash_journal_knows_what_the_step_cap_dropped():
-    """Steps dropped by the step cap were never written to the crash journal, so recovery after a
-    crash put later steps on top of the wrong ones (history [4..8] came back as [1,2,3,4,5,8])."""
+def test_recovery_keeps_every_step_past_the_old_step_cap_and_memory_limit():
+    """Decision 3 (#283): the step cap and the memory limit no longer drop steps, so the journal
+    holds no DROP for them and recovery gives back every step. (Replaces the two tests that
+    asserted the cap and the limit dropped steps and the journal knew.)"""
     from hindsight.core.types import SETTINGS
     H.fresh()
-    cap = SETTINGS.max_steps
-    SETTINGS.max_steps = 5
-    try:
-        live, replayed, cursor, recs = _journal_and_live(8, saved_after=5)
-        assert len(live) == 5 and replayed == live and cursor == 2, (live, replayed, cursor)
-        assert sum(1 for r in recs if r[0] == "DROP") == 3
-        # D77: nothing saved yet: the file's mesh is the one before the first step, so every step
-        # stays, the dropped ones too (the history is trimmed again once the cursor has moved on)
-        H.fresh()
-        SETTINGS.max_steps = 5
-        live, replayed, cursor, recs = _journal_and_live(8)
-        assert len(live) == 5 and replayed == list(range(live[0] - 3, live[0])) + live and cursor == 0, \
-            (live, replayed, cursor)
-    finally:
-        SETTINGS.max_steps = cap
-
-
-def test_crash_journal_knows_what_the_memory_limit_dropped():
-    from hindsight.core.types import SETTINGS
+    live, replayed, cursor, recs = _journal_and_live(8, saved_after=5)
+    assert len(live) == 8 and replayed == live and cursor == 5, (live, replayed, cursor)
+    assert not any(r[0] == "DROP" for r in recs)
     H.fresh()
     limit, raw = SETTINGS.memory_limit_mb, SETTINGS.raw_steps
     SETTINGS.memory_limit_mb = 1
-    SETTINGS.raw_steps = 1000              # steps stay unpacked, so 1 MB is passed after a few dozen
+    SETTINGS.raw_steps = 1000
     try:
         live, replayed, cursor, recs = _journal_and_live(90, verts=20000, n=2000, saved_after=70)
     finally:
         SETTINGS.memory_limit_mb, SETTINGS.raw_steps = limit, raw
-    assert len(live) < 90, "the memory limit dropped nothing: the test needs bigger strokes"
-    assert any(r[0] == "DROP" for r in recs), "nothing was dropped after the save"
-    assert replayed == live, (live[:5], replayed[:5], len(live), len(replayed))
-    assert 0 < cursor < len(live) and live[cursor - 1] == 70, (cursor, live[:3])
+    assert len(live) == 90 and replayed == live, (len(live), len(replayed))
+    assert not any(r[0] == "DROP" for r in recs)
 
 
 def test_global_timeline_is_built_once_until_it_changes():
@@ -311,7 +294,7 @@ def test_diagnostics_say_when_the_engine_is_missing():
     assert line.startswith("Engine: missing ("), line
 
 
-for fn in (test_diagnostics_say_which_engine_runs, test_diagnostics_say_when_the_engine_is_missing, test_global_timeline_is_built_once_until_it_changes, test_crash_journal_knows_what_the_step_cap_dropped, test_crash_journal_knows_what_the_memory_limit_dropped,
+for fn in (test_diagnostics_say_which_engine_runs, test_diagnostics_say_when_the_engine_is_missing, test_global_timeline_is_built_once_until_it_changes, test_recovery_keeps_every_step_past_the_old_step_cap_and_memory_limit,
            test_error_once_stays_once_after_many_errors, test_error_once_is_bounded_when_the_text_varies, test_jumps_kept_only_as_far_as_blender_can_undo,
            test_exclusion_check_is_free_without_collection_filtering, test_topology_undo_match_is_bit_exact,
            test_clamped_weights_note_goes_away):
