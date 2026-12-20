@@ -235,6 +235,79 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // ---- Format versions (#181): a save writes only the new steps; a newer file is refused and left alone.
+
+        [Test]
+        public void ASaveAfterNewStepsPacksOnlyThoseSteps()
+        {
+            int total;
+            EngineStepWriter.CheckpointEvery = 100;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                for (int i = 1; i <= 250; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
+                writer.Saved(Scene);
+                int before = writer.StepCount(Scene);
+                for (int i = 251; i <= 260; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                HindsightFile.StepsPacked = 0;
+                writer.Saved(Scene);
+                Assert.AreEqual(writer.StepCount(Scene) - before, HindsightFile.StepsPacked, "a save after N new steps packs N steps");
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(File5).Steps.Count);
+                for (int i = 261; i <= 270; i++) writer.Write(JournalTests.Move(Scene, "o2", i));
+                total = writer.StepCount(Scene);
+                writer.Saved(Scene);
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(total, writer.StepCount(Scene), "the file written in three saves holds every step");
+                for (int k = 0; k < total; k += 9) Assert.IsNotNull(writer.StateAt(Scene, k, out _), "the state at step " + k);
+            }
+        }
+
+        [Test]
+        public void AStepChangedSinceTheLastSaveIsNeverTakenFromTheOldFile()
+        {
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                for (int i = 1; i <= 40; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
+                writer.Saved(Scene);
+            }
+            HindsightFileContents contents = HindsightFile.Read(File5);
+            byte[] changed = (byte[])contents.Steps[3].Clone();
+            changed[changed.Length - 1] ^= 0x5A;
+            contents.Steps[3] = changed;
+            HindsightFile.StepsPacked = 0;
+            HindsightFile.Write(File5, contents);
+            Assert.AreEqual(contents.Steps.Count, HindsightFile.StepsPacked, "a part whose steps changed is packed again");
+            CollectionAssert.AreEqual(changed, HindsightFile.Read(File5).Steps[3], "the file holds the changed step, not the old one");
+        }
+
+        [Test]
+        public void ANewerFileVersionOrFormatIsRefusedByNameAndLeftUntouched()
+        {
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                for (int i = 1; i <= 20; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
+                writer.Saved(Scene);
+            }
+            byte[] good = File.ReadAllBytes(File5);
+            string doc = "{\"format\":6,\"file\":1,\"scene\":\"" + Scene + "\",\"steps\":0,\"codec\":1,\"parts\":[],\"checkpoints\":[]}";
+            StringAssert.Contains("newer", Assert.Throws<InvalidDataException>(() => HindsightFile.Read(Crafted(doc, new byte[0]))).Message, "a newer format number");
+            StringAssert.Contains("newer", Assert.Throws<InvalidDataException>(() => HindsightFile.Read(With(good, 4, 99))).Message, "a newer file version");
+
+            byte[] newer = With(good, 4, 99);
+            File.WriteAllBytes(File5, newer);
+            LogAssert.Expect(LogType.Error, new Regex("newer Hindsight"));
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Saved(Scene);
+            }
+            CollectionAssert.AreEqual(newer, File.ReadAllBytes(File5), "an older build leaves a newer history file as it is");
+        }
+
         [Test]
         public void MovingRenamingDuplicatingAndDeletingTheSceneTakeItsHistoryAlong()
         {
