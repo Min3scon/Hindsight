@@ -636,13 +636,12 @@ class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
             _draw_memory_readout(col, stats)
             limit = getattr(prefs, "memory_limit_mb", None) if prefs is not None else None
             if limit:
-                col.label(text=f"Limit: {int(limit)} MB, oldest steps go first")
+                col.label(text=f"Limit: {int(limit)} MB, a warning shows when it is passed")
         if prefs is not None:
             col = layout.column()
             col.use_property_split = True
             col.use_property_decorate = False
             col.prop(prefs, "memory_limit_mb")
-            col.prop(prefs, "max_steps")
             col.prop(prefs, "raw_steps")
             col.prop(prefs, "compression")
 

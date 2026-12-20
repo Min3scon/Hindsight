@@ -167,10 +167,8 @@ def reg() -> Registry:
 def set_registry(r: Registry) -> None:
     global _REG
     _REG = r
-    MEMORY.update(estimate=0, evicted=0, warned=False)
+    MEMORY.update(estimate=0, over=False, warned=False)
     _GEN[0] += 1
-    if _CAPS_MEMO is not None:
-        _CAPS_MEMO.clear()
     _STATES.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
@@ -1114,17 +1112,15 @@ def confirm_truncate(obj) -> int:
 
 
 _ENFORCE_COUNT = [0]
-_CAPS_MEMO = None             # store.CapsMemo, made on first use (core.store is imported lazily here)
-# Memory accounting: "estimate" is an upper bound of the history size (new steps are added at their
-# unpacked size), so the exact (slower) check only runs when the limit might be crossed.
-MEMORY = {"estimate": 0, "evicted": 0, "warned": False}
-MEMORY_TEXT = ("Memory limit reached: the oldest steps are being dropped to stay under {limit} MB. "
-               "Raise the limit in Preferences if you want to keep more")
+MEMORY = {"estimate": 0, "over": False, "warned": False}
+MEMORY_TEXT = ("Memory limit passed: the history is using more than {limit} MB. Nothing is dropped. "
+               "Raise the limit in Preferences, or save and delete earlier steps to free memory")
 
 
-def _note_eviction(n: int) -> None:
-    MEMORY["evicted"] += n
-    if not MEMORY["warned"]:
+def _note_over_limit(over: bool) -> None:
+    """The exact size was measured: remember if it is over the limit; say so once."""
+    MEMORY["over"] = over
+    if over and not MEMORY["warned"]:
         MEMORY["warned"] = True
         text = MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
         log.warn(text)
@@ -1132,36 +1128,16 @@ def _note_eviction(n: int) -> None:
             flash_status("Hindsight: " + text, 15.0)
 
 
-def _journal_drop(h, n) -> None:
-    """The step cap or the memory limit dropped the n oldest steps of h: the crash journal has to
-    know, or recovery puts later steps in the wrong place."""
-    if n:
-        _journal("DROP", {"hist": h.uid, "n": int(n)})
-
-
-def _after_caps(drops, stats) -> None:
-    """The caps of a full pass have dropped steps (before any packing starts)."""
-    for x, n in drops:
-        _journal_drop(x, n)
-    if stats.get("memory_dropped"):
-        _note_eviction(int(stats["memory_dropped"]))
-
-
 def _enforce(h=None) -> None:
-    """Keep caps and tiers. Incremental per commit (O(1)); full rescans every 64 commits or when
-    the memory estimate crosses the limit, so recording cost does not grow with history length."""
+    """Keep tiers (packing). Incremental per commit (O(1)); a full pass every 64 commits or when
+    the memory estimate crosses the limit, so recording cost does not grow with history length.
+    Nothing is ever dropped: past the memory limit only a warning shows (decision 3, #283)."""
     try:
-        global _CAPS_MEMO
-        if _CAPS_MEMO is None:
-            _CAPS_MEMO = store.CapsMemo()
         _ENFORCE_COUNT[0] += 1
         if h is not None and h.entries:
             MEMORY["estimate"] += h.entries[-1].nbytes()
-        over_limit = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20)
-        if h is not None and _ENFORCE_COUNT[0] % 64 and not over_limit:
-            excess = len(h.entries) - SETTINGS.max_steps
-            if excess > 0:
-                _journal_drop(h, h.drop_oldest(excess))
+        crossed = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20) and not MEMORY["over"]
+        if h is not None and _ENFORCE_COUNT[0] % 64 and not crossed:
             k = len(h.entries) - max(0, SETTINGS.raw_steps) - 1
             if k >= 0 and not h.entries[k].is_packed():
                 if packer is not None:
@@ -1170,10 +1146,9 @@ def _enforce(h=None) -> None:
                     h.entries[k].pack(SETTINGS.compression)
             return
         stats = {}
-        # S4-3: over the limit with nothing that may be dropped, a pass after one history changed
-        # only looks at that history (store.CapsMemo); otherwise every history is checked
-        store.enforce(_REG.all(), SETTINGS, packer, stats, _CAPS_MEMO, h, on_caps=_after_caps)
+        store.enforce(_REG.all(), SETTINGS, packer, stats)
         MEMORY["estimate"] = stats["total"]
+        _note_over_limit(stats["over_limit"])
     except Exception as e:
         log.error_once(("store", str(e)), f"history store error: {e}", e)
 
@@ -1919,12 +1894,12 @@ def _scrub_key(context):
     # rigmark.GEN: counts Movie Mode marks set or taken off, where rigmark has it (setting a custom
     # property sends no depsgraph update)
     return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
-            filt, int(SETTINGS.max_steps), tracked, tuple(getattr(rigmark, "GEN", ())),
+            filt, tracked, tuple(getattr(rigmark, "GEN", ())),
             tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in _REG.histories.values()))
 
 
 def scrub_info(context, cached: bool = False):
-    """Where the slider is: {"pos", "len", "cap", "global", "locked", "morph_target"} or None.
+    """Where the slider is: {"pos", "len", "global", "locked", "morph_target"} or None.
     cached (for drawing only, which asks several times per redraw): in global mode the answer is
     kept until _scrub_key changes. Operators that act on the answer leave it off."""
     if cached:
@@ -1947,12 +1922,12 @@ def scrub_info(context, cached: bool = False):
             if not n:
                 return None
             return {"pos": _position(vis, groups), "len": n,
-                    "cap": SETTINGS.max_steps, "global": True, "locked": locked, "morph_target": None}
+                    "global": True, "locked": locked, "morph_target": None}
         obj = _ctx_active(context)
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "cap": SETTINGS.max_steps, "global": False,
+        return {"pos": h.cursor, "len": len(h.entries), "global": False,
                 "locked": locked, "morph_target": h.morph_target}
     except Exception:
         return None
@@ -2372,9 +2347,8 @@ def warnings_for(context, obj) -> list:
     if missing_message[0]:
         out.append(("ERROR", missing_message[0]))
     out.extend(load_notes)
-    if MEMORY["evicted"]:
-        out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
-                    + f". Dropped so far: {MEMORY['evicted']} steps"))
+    if MEMORY["over"]:
+        out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))))
     with contextlib.suppress(Exception):
         out.extend(_warn.collect(context, obj))
     return out
