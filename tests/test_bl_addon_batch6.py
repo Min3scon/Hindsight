@@ -55,6 +55,10 @@ def test_add_camera_rigs():
     _scenario("add_camera_rigs", 1, 1)
 
 
+def test_camera_shakify():
+    _scenario("camera_shakify", 1, 1, min_version=(4, 4, 0))
+
+
 def test_bsurfaces_passes():
     if bpy.app.version < (4, 3, 0):
         print("bsurfaces needs Blender 4.3+; this is %s: not applicable" % bpy.app.version_string)
@@ -69,5 +73,6 @@ if __name__ == "__main__":
     H.run(test_3ds_export_and_import)
     H.run(test_tri_lighting)
     H.run(test_add_camera_rigs)
+    H.run(test_camera_shakify)
     H.run(test_bsurfaces_passes)
     H.finish()

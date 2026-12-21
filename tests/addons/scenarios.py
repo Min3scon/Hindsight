@@ -327,6 +327,13 @@ def _add_camera_rigs(tmp):
     return [("build a dolly camera rig", lambda: bpy.ops.object.build_camera_rig(mode="DOLLY"))]
 
 
+def _camera_shakify(tmp):
+    def add():
+        select("HS Cam")
+        return bpy.ops.object.camera_shake_add()
+    return [("add a camera shake", add)]
+
+
 DXF = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n4.0\n21\n1.0\n31\n0.0\n0\nCIRCLE\n8\n0\n10\n2.0\n20\n2.0\n30\n0.0\n40\n1.5\n0\nENDSEC\n0\nEOF\n"
 
 
@@ -430,4 +437,5 @@ SCENARIOS = {
     "bl_ext.user_default.EdgeFlow": _edgeflow,
     "bl_ext.user_default.align_tools": _align_tools,
     "bl_ext.user_default.add_camera_rigs": _add_camera_rigs,
+    "bl_ext.user_default.camera_shakify": _camera_shakify,
 }
