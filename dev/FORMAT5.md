@@ -257,8 +257,8 @@ Left to other tickets:
   deleting the parts after a save leaves the file unchanged in a real 4.2 window, and whether changing the Text at open
   marks the file as changed.
 - **#8**: removing what writes a history folder, and the Save history preference.
-- **The build**: how a step part numbers its first step after the oldest steps go (Delete earlier steps, and the step
-  cap and the memory limit if point 8 keeps them), which decides whether the step parts after a drop are reused or
+- **The build**: how a step part numbers its first step after the oldest steps go (Delete earlier steps; nothing
+  else drops them, point 8), which decides whether the step parts after a drop are reused or
   rebuilt once (#43): settled by #65, counted from the first step the history ever recorded, so they are reused;
   and removing what writes formats 1 to 4.
 
