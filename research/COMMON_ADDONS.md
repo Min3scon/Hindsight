@@ -134,8 +134,8 @@ Second pass (2026-12-01, every difference listed, not the first three):
 | Sun Position | pass once `sun_pos_properties.coordinates` is left out (a text getter that formats latitude and longitude, or returns the parse error of the last text set: a read, not file state); latitude, longitude and the rest stay compared |
 | Bsurfaces | pass (10 settings swept; needs 4.3+) |
 | Export DXF | pass, no scenario (an exporter writes a file, nothing in the .blend) |
-| **Add Camera Rigs** | **open, probably Hindsight's**: Build Camera Rig (`object.build_camera_rig`) is one step, but going back past it and forward gives the camera `parent_type OBJECT` and no `parent_bone` where `BONE` / `Camera_Offset` was recorded (and `matrix_world` differs). A bone parent that is set by hand and walked passes, so it is likely the path that re-creates the objects. No scenario committed yet. |
-| **Camera Shakify** (4.4+) | **open, not looked into**: with a camera shake added, the add-on-missing phase reports "reopening without the add-on made a step". No scenario committed yet. |
+| Add Camera Rigs | pass, scenario (Build Camera Rig, one step). Was Hindsight's: an object made again on a walk got its parent but not its parent type and bone (fixed in `reparent`) |
+| Camera Shakify (4.4+) | pass, scenario (Add Shake Item, one step). Was Hindsight's: the add-on's drivers on constraint influence go invalid with the add-on off and were then read as plain values (fixed in `animated_slots`) |
 
 Skipped on purpose: `io_scene_max` needs a `.max` file (owner point: please provide one); Bonsai, MPFB-like archives over 25 MB were not run again.
 

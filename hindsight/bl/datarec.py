@@ -1173,8 +1173,7 @@ def bring_back(uid: str):
     if isinstance(body, dict) and body.get("parent"):
         par = idmap.find(body["parent"])
         if par is not None:
-            ob.parent = par
-            ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
+            adapters.reparent(ob, par, body)
     idmap.forget()
     finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
     resolve_missing_refs()
