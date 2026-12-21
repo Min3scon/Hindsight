@@ -116,7 +116,7 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 72 | Lights only while the scene has none, taken out after | Hindsight's lights exist only in the render; gone after a failure or a domain reload | done | TimelapseCamrigTests.AFailedExportRemovesItsCameraAndLights, AFailedMp4ExportLeavesNothingBehind, ADomainReloadRemovesALeftOverRig |
 | 73 | Use this view; Frame the model | Capture Camera (Scene View) and a centre point; neither is tested | partial | #185 |
 | 74 | Every object type renders at its recorded state, proven by rendering | the render tests need a GPU and are Ignored under `-nographics` | partial | #185 |
-| 75 | (Blender renders through its own output settings) | H.265 by default, AV1 as an option, two passes to a size budget, near-duplicate frames dropped (better) | done | TimelapseVideoTests.FfmpegGetsH265ByDefaultAndAV1AsAnOption, AFirstPassOverTheBudgetIsEncodedAgainInTwoPassesInsideIt, AShortClipStaysUnderThe720pBudget, NearDuplicateFramesAreDroppedButTheFirstAndLastAreKept, WithoutAWorkingFfmpegTheVideoFallsBackToMediaEncoder |
+| 75 | (Blender renders through its own output settings) | H.264 by default (#283 decision 27), H.265 and AV1 as options, two passes to a size budget, near-duplicate frames dropped (better) | done | TimelapseVideoTests.FfmpegGetsH264ByDefaultAndH265AndAV1AsOptions, AFirstPassOverTheBudgetIsEncodedAgainInTwoPassesInsideIt, AShortClipStaysUnderThe720pBudget, NearDuplicateFramesAreDroppedButTheFirstAndLastAreKept, WithoutAWorkingFfmpegTheVideoFallsBackToMediaEncoder |
 
 ## Panels and messages
 

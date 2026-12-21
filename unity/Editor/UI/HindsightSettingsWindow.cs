@@ -26,7 +26,7 @@ namespace Hindsight.Editor
             "Side (Orthographic)"
         };
         private static readonly string[] TimelapseFormatLabels = { "MP4", "GIF" };
-        private static readonly string[] TimelapseCodecLabels = { "H.265", "AV1 (smallest; not every player)", "H.264 (plays everywhere)" };
+        private static readonly string[] TimelapseCodecLabels = { "H.265 (smaller)", "AV1 (smallest; not every player)", "H.264 (plays everywhere; default)" };
 
         private Vector2 scroll;
         private bool showPreferencesSetup = true;
