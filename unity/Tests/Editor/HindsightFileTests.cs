@@ -284,6 +284,28 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void OnlyThePartsAfterAChangedStepArePackedAgain()
+        {
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                for (int i = 1; i <= 40; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
+                writer.Saved(Scene);
+                for (int i = 41; i <= 50; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.Saved(Scene); // the file now holds two parts: the first 40 steps, then the next 10
+            }
+            HindsightFileContents contents = HindsightFile.Read(File5);
+            int last = contents.Steps.Count - 1;
+            byte[] changed = (byte[])contents.Steps[last].Clone();
+            changed[changed.Length - 1] ^= 0x5A;
+            contents.Steps[last] = changed;
+            HindsightFile.StepsPacked = 0;
+            HindsightFile.Write(File5, contents);
+            Assert.AreEqual(10, HindsightFile.StepsPacked, "the untouched first part is copied; only the part holding the changed step is packed");
+            CollectionAssert.AreEqual(changed, HindsightFile.Read(File5).Steps[last], "the file holds the changed step, not the old one");
+        }
+
+        [Test]
         public void ANewerFileVersionOrFormatIsRefusedByNameAndLeftUntouched()
         {
             using (EngineStepWriter writer = Open())
