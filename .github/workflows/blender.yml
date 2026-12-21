@@ -132,6 +132,27 @@ jobs:
         run: |
           python -m pip install "bpy==$BPY"
           python tools/ci/install_deps.py --python python
+      # Decision 19 on #283: the Windows runner has no GPU and no OpenGL 4.3, so Blender crashed making a
+      # GPU context at the first Grease Pencil render (#129). Mesa's llvmpipe, pinned and checked, next to
+      # python.exe (the bpy module's own process, also the test's child) gives it a software OpenGL.
+      - name: Mesa software OpenGL (Windows)
+        if: runner.os == 'Windows'
+        env:
+          MESA_VERSION: "26.3.2"
+          MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
+        run: |
+          f="mesa3d-$MESA_VERSION-release-msvc.7z"
+          curl -fsSL -o "$f" "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA_VERSION/$f"
+          echo "$MESA_SHA256 *$f" | sha256sum -c -
+          7z x -y -omesa "$f" > /dev/null
+          dest="$(dirname "$(python -c 'import sys; print(sys.executable)')")"
+          cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll "$dest/"
+          ls "$dest"/opengl32.dll "$dest"/libgallium_wgl.dll
+          {
+            echo "GALLIUM_DRIVER=llvmpipe"
+            echo "MESA_GL_VERSION_OVERRIDE=4.5"
+            echo "MESA_GLSL_VERSION_OVERRIDE=450"
+          } >> "$GITHUB_ENV"
       - name: bpy loads
         run: python -c "import bpy, platform; print(platform.platform(), bpy.app.version_string)"
       - name: Whole suite with the bpy module
@@ -141,6 +162,13 @@ jobs:
           python tools/ci/run_suite.py --python python \
             --known-fail test_bl_t1_migrate.py \
             --log ci-out/suite.log "$FILTER"
+      # The case passes quietly when Grease Pencil renders nothing; here it must really render (no skip).
+      - name: Grease Pencil really rendered (Windows, Mesa)
+        if: runner.os == 'Windows'
+        run: |
+          HS_RENDER_GP=1 python tests/test_bl_camrig_render_proof.py 2>&1 | tee gp.log
+          grep -q "Grease Pencil: .* steps rendered" gp.log
+          if grep -q "renders nothing" gp.log; then exit 1; fi
       - name: Collect per-file results
         if: always()
         run: |
