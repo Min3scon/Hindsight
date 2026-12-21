@@ -22,8 +22,9 @@ use pyo3::{PyTraverseError, PyVisit};
 use crate::guard;
 
 const FORMAT5: i64 = 5;
-/// #144: steps an index part may list for one history, 42 times the most any keeps (prefs max_steps, at most
-/// 100,000); more is MemoryError, needing no part data. tests/reference/format5.py's MOST_STEPS.
+/// #144: steps an index part may list for one history, 42 times the old step cap's most (100,000; no cap since
+/// decision 3, #283) and past any real history; more is MemoryError, needing no part data.
+/// tests/reference/format5.py's MOST_STEPS.
 const MOST_STEPS: usize = 1 << 22;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);

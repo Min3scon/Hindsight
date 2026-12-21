@@ -1,12 +1,11 @@
-"""#154 (24.5a): the caps, the tiers and the caps memo run in the engine. hindsight/core/store.py's enforce_tiers,
-enforce_caps, total_bytes, enforce, CapsMemo, _sig, _packer_key and _can_gain (the engine's) against
-tests/reference/store.py, bit for bit: two worlds built alike, one per side, get the same calls drawn by hypothesis
-(random histories, cursors, cap settings, a packer or none, the memo and the one changed history), and must give the
-same result or exception (class and message), the same stats and memo state, the same calls on every history, entry
-and packer in the same order (what is read, packed, submitted and dropped), and entries with the same bytes. Entries
-are real (packed by the engine) or duck-typed with hostile sizes and seqs; histories answer drop_oldest with a count,
-None, junk or an exception. _can_gain over the corpus's steps cut at every length and with flipped bytes, and hostile
-input, through tests/equiv.py.
+"""#154 (24.5a): the tiers run in the engine. hindsight/core/store.py's enforce_tiers, total_bytes, enforce, _sig,
+_packer_key and _can_gain (the engine's) against tests/reference/store.py, bit for bit: two worlds built alike, one
+per side, get the same calls drawn by hypothesis (random histories, cursors, settings, a packer or none), and must
+give the same result or exception (class and message), the same stats, the same calls on every history, entry and
+packer in the same order (what is read, packed and submitted), and entries with the same bytes. Decision 3 (#283):
+nothing is ever dropped, so no side may call drop_oldest, whatever the memory limit. Entries are real (packed by
+the engine) or duck-typed with hostile sizes and seqs. _can_gain over the corpus's steps cut at every length and
+with flipped bytes, and hostile input, through tests/equiv.py.
 Run: <bpy python> tests/test_core_store_engine.py"""
 import ast
 import os
@@ -127,10 +126,9 @@ class TP:
 
 
 class S:
-    """Settings, any values (Settings is a dataclass; the caps read four of its fields)."""
-    def __init__(self, max_steps, memory_limit_mb, raw_steps, compression):
-        self.max_steps, self.memory_limit_mb, self.raw_steps, self.compression = (max_steps, memory_limit_mb,
-                                                                                  raw_steps, compression)
+    """Settings, any values (Settings is a dataclass; enforce reads three of its fields)."""
+    def __init__(self, memory_limit_mb, raw_steps, compression):
+        self.memory_limit_mb, self.raw_steps, self.compression = memory_limit_mb, raw_steps, compression
 
 
 _STEPS = {}
@@ -151,7 +149,6 @@ class World:
         self.hs = [self._history(h) for h in spec["hs"]]
         self.settings = S(*spec["settings"])
         self.packer = None
-        self.memo = side.CapsMemo()
         self.ids = {}
 
     def _entry(self, e):
@@ -172,7 +169,7 @@ class World:
         return x
 
     def names(self):
-        """id -> name of every history, entries list and entry made so far (for _sig and the memo)."""
+        """id -> name of every history, entries list and entry made so far (for _sig)."""
         out = {}
         for x in self.keep:
             out[id(x)] = (type(x).__name__, getattr(x, "tag", getattr(x, "_uid", None)))
@@ -210,23 +207,15 @@ def _call(w, op):
     kind = op[0]
     if kind == "tiers":
         return store_fn(w, "enforce_tiers")(w.hs, w.settings, w.packer)
-    if kind == "caps":
-        stats = {} if op[1] else None
-        r = store_fn(w, "enforce_caps")(w.hs, w.settings, stats)
-        return r, stats
     if kind == "total":
         return store_fn(w, "total_bytes")(w.hs)
     if kind == "enforce":
-        _k, use_memo, changed, use_stats, on_caps = op
-        stats = {} if use_stats else None
-        ch = w.hs[changed % len(w.hs)] if changed is not None and w.hs else None
-        seen = []
-        cb = (lambda drops, st: seen.append((list(drops), dict(st)))) if on_caps else None
-        r = store_fn(w, "enforce")(w.hs, w.settings, w.packer, stats, w.memo if use_memo else None, ch, cb)
-        return r, stats, seen
-    if kind == "stroke":                # as runtime._enforce: a new step, then a pass told which history got it
+        stats = {} if op[1] else None
+        r = store_fn(w, "enforce")(w.hs, w.settings, w.packer, stats)
+        return r, stats
+    if kind == "stroke":                # as runtime._enforce: a new step, then a full pass
         _call(w, ("push", op[1], op[2]))
-        return _call(w, ("enforce", True, op[1], True, True))
+        return _call(w, ("enforce", True))
     if kind == "sig":
         return store_fn(w, "_sig")(w.hs[op[1] % len(w.hs)])
     if kind == "pkey":
@@ -257,9 +246,6 @@ def _call(w, op):
             if w.packer is not None:
                 w.packer.packed += 1
         return None
-    if kind == "memo_clear":
-        w.memo.clear()
-        return None
     raise AssertionError(op)
 
 
@@ -278,29 +264,30 @@ def run_both(spec, ops):
             except Exception as e:      # noqa: BLE001 - compared below
                 r = e
             names = w.names()
-            outs.append((equiv._exc(r) or _norm(r, names), list(w.log), w.state(),
-                         _norm(w.memo.state, names)))
-        (rr, rl, rs, rm), (er, el, es, em) = outs
+            outs.append((equiv._exc(r) or _norm(r, names), list(w.log), w.state()))
+        (rr, rl, rs), (er, el, es) = outs
         at = f"op {i} {op!r}"
         assert equiv._diff(rr, er) is None, f"{at}: result: reference {rr!r}, engine {er!r}"
         assert rl == el, f"{at}: calls differ: reference {rl}, engine {el}"
         assert equiv._diff(rs, es) is None, f"{at}: entries differ at {equiv._diff(rs, es)}"
-        assert equiv._diff(rm, em) is None, f"{at}: memo state: reference {rm!r}, engine {em!r}"
+        assert not any(c[0] == "drop_oldest" for c in rl + el), f"{at}: steps dropped (decision 3, #283): {el}"
 
 
 # ------------------------------------------------------------------------------ the tests
 def test_store_names_the_engine():
-    """store.py's caps, tiers and packer are the engine's (24.5a, 24.5b); it holds no function or loop."""
+    """store.py's tiers and packer are the engine's (24.5a, 24.5b); it holds no function or loop. The caps are gone
+    (decision 3, #283)."""
     tree = ast.parse(open(store.__file__, encoding="utf-8").read())
     for node in tree.body:
         assert not isinstance(node, (ast.FunctionDef, ast.For, ast.While, ast.If)), \
             f"store.py still has {type(node).__name__} at line {node.lineno}"
-    names = {"enforce_tiers": "enforce_tiers", "enforce_caps": "enforce_caps", "total_bytes": "total_bytes",
-             "enforce": "enforce", "CapsMemo": "CapsMemo", "_sig": "caps_sig", "_packer_key": "packer_key",
+    names = {"enforce_tiers": "enforce_tiers", "total_bytes": "total_bytes",
+             "enforce": "enforce", "_sig": "caps_sig", "_packer_key": "packer_key",
              "_can_gain": "store_can_gain", "Packer": "Packer"}
     for py, eng in names.items():
         assert getattr(store, py) is getattr(store._N, eng), py
-    assert store.EVICT_TO == ref.EVICT_TO
+    for gone in ("EVICT_TO", "enforce_caps", "CapsMemo"):
+        assert not hasattr(store, gone) and not hasattr(store._N, gone) and not hasattr(ref, gone), gone
 
 
 def test_can_gain_corpus_and_hostile():
@@ -331,7 +318,7 @@ def test_can_gain_corpus_and_hostile():
 
 
 def _spec_strategy(hostile):
-    """Plain values (so steps are packed, dropped and the memo's pass runs), or now and then hostile ones."""
+    """Plain values (so steps are packed and the limit is passed), or now and then hostile ones."""
     from hypothesis import strategies as st
 
     def mostly(plain, bad):
@@ -350,26 +337,25 @@ def _spec_strategy(hostile):
     num = mostly(st.integers(0, 8), [-3, 1 << 70, -1 << 70, 2.7, None, "3", np.int64(2)])
     mb = mostly(st.integers(0, 3), [-1, 1 << 70, -1 << 70, 0.5, None, "1", np.int32(1), 1e300, 1 << 1100])
     codec = mostly(st.sampled_from(["zlib", "none"]), ["lz4", "bogus", None])
-    settings = st.tuples(num, mb, num, codec)
+    settings = st.tuples(mb, num, codec)
     spec = st.fixed_dictionaries({"hs": st.lists(hist, max_size=4), "settings": settings})
     hi = st.integers(0, 6)
     op = st.one_of(
-        st.tuples(st.just("tiers")), st.tuples(st.just("caps"), st.booleans()), st.tuples(st.just("total")),
-        st.tuples(st.just("enforce"), st.booleans(), st.one_of(st.none(), hi), st.booleans(), st.booleans()),
+        st.tuples(st.just("tiers")), st.tuples(st.just("total")), st.tuples(st.just("enforce"), st.booleans()),
         st.tuples(st.just("stroke"), hi, entry), st.tuples(st.just("stroke"), hi, entry),
         st.tuples(st.just("stroke"), hi, entry),
         st.tuples(st.just("sig"), hi), st.tuples(st.just("pkey")),
         st.tuples(st.just("packer"), st.sampled_from([None, True, False])),
         st.tuples(st.just("push"), hi, entry), st.tuples(st.just("cursor"), hi, cursor),
-        st.tuples(st.just("set"), st.sampled_from(["max_steps", "raw_steps"]), num),
+        st.tuples(st.just("set"), st.just("raw_steps"), num),
         st.tuples(st.just("set"), st.just("memory_limit_mb"), mb),
         st.tuples(st.just("set"), st.just("compression"), codec),
-        st.tuples(st.just("new"), hist), st.tuples(st.just("pack"), hi, hi), st.tuples(st.just("memo_clear")))
+        st.tuples(st.just("new"), hist), st.tuples(st.just("pack"), hi, hi))
     return spec, op
 
 
 def test_hypothesis_worlds():
-    """Random histories, cursors, cap settings and calls: the same as the reference after every call; with plain
+    """Random histories, cursors, settings and calls: the same as the reference after every call; with plain
     values, then with hostile ones (sizes, seqs, cursors and settings of other types, drop_oldest's answers)."""
     from hypothesis import HealthCheck, given, settings, strategies as st
     for hostile in (False, True):
@@ -382,21 +368,25 @@ def test_hypothesis_worlds():
         prop()
 
 
-def test_stuck_over_the_limit_memo():
-    """The case the memo is for (CapsMemo): over the limit with every cursor at 0, then strokes on one history; real
-    entries big enough to go past 1 MB, so the memo's pass runs and must match the reference's, call for call."""
+def test_over_the_limit_nothing_is_dropped():
+    """Decision 3 (#283): far over the limit (cursors at 0 and not), strokes on every history; real entries big enough
+    to go past 1 MB. The engine's pass must match the reference's, call for call, and drop nothing (run_both)."""
     big = [("real", 1000 + i, i + 1, 200_000) for i in range(6)]
     spec = {"hs": [("A", big, 0, "n"), ("B", [("real", 2000, 30, 60_000)], 1, "n"), ("C", [], 0, "n")],
-            "settings": (40, 1, 2, "zlib")}
-    ops = [("enforce", True, 1, True, True)]
+            "settings": (1, 2, "zlib")}
+    ops = [("enforce", True)]
     for i in range(12):
-        ops += [("push", 1 + i % 2, ("real", 3000 + i, 50 + i, 200_000)), ("enforce", True, 1 + i % 2, True, True)]
+        ops += [("push", 1 + i % 2, ("real", 3000 + i, 50 + i, 200_000)), ("enforce", True)]
         if i == 5:
             ops += [("cursor", 0, 3), ("packer", True)]
         if i == 8:
             ops += [("set", "memory_limit_mb", 2), ("pack", 0, 0)]
     run_both(spec, ops)
-    # then random runs of strokes as in tests/test_core_store.py's memo test, with duck-typed entries (fast)
+    w = World(spec, store)
+    rs = [_call(w, op) for op in ops]
+    assert rs[-1][1]["over_limit"] is True and [len(h._entries) for h in w.hs] == [6, 7, 6], \
+        (rs[-1], [len(h._entries) for h in w.hs])   # past the limit, and every step kept (6 strokes each on B and C)
+    # then random runs of strokes, with duck-typed entries (fast)
     for seed in range(24):
         rng = np.random.default_rng(seed)
         tag = iter(range(10_000, 10 ** 6))
@@ -404,8 +394,8 @@ def test_stuck_over_the_limit_memo():
         def fake():
             return ("fake", next(tag), int(rng.integers(50_000, 700_000)), int(rng.integers(0, 60)))
         spec = {"hs": [("A", [fake() for _ in range(8)], 0, "n"), ("B", [fake()], 1, "n"),
-                       ("C", [fake(), fake()], 2, "n")], "settings": (12, 1, 2, "zlib")}
-        ops = [("enforce", True, 1, True, False)]
+                       ("C", [fake(), fake()], 2, "n")], "settings": (1, 2, "zlib")}
+        ops = [("enforce", True)]
         for _ in range(60):
             r = rng.random()
             if r < 0.75:
@@ -424,7 +414,7 @@ def test_stuck_over_the_limit_memo():
 
 
 def main():
-    for t in (test_store_names_the_engine, test_can_gain_corpus_and_hostile, test_stuck_over_the_limit_memo,
+    for t in (test_store_names_the_engine, test_can_gain_corpus_and_hostile, test_over_the_limit_nothing_is_dropped,
               test_hypothesis_worlds):
         R.run(t)
     R.finish()
