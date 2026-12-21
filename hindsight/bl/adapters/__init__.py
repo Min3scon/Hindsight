@@ -63,7 +63,7 @@ from .membership import (  # noqa: F401
     _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)
 from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
-    after_mesh_write, drop_recreated_orphans, mesh_lists, write_mesh_lists)
+    after_mesh_write, drop_recreated_orphans, mesh_lists, shape_key_list, write_mesh_lists)
 from .modifiers import (  # noqa: F401
     MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401

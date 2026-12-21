@@ -309,10 +309,37 @@ def test_steps_share_their_strings():
         assert all(v is vals[0] for v in vals), (key, [id(v) for v in vals])
 
 
+def test_owner_check_walks_a_history_once():
+    """#156: the owner check of a mesh shared by linked duplicates walks a user's history once until that
+    history changes, not on every refresh (it was users x steps, twice, on every operator)."""
+    scene(1, tracked=False)
+    a = bpy.data.objects["N0"]
+    for _ in range(5):
+        C.scene.collection.objects.link(a.copy())
+    for o in list(C.scene.objects):
+        datarec.set_tracked(o, True)
+    datarec.set_tracked(C.scene, True)
+    for _ in range(3):
+        for o in C.scene.objects:
+            o.location.x += 0.1
+        datarec.finish_operation("Move")
+    datarec.refresh_mesh_users()
+    with counting((datarec, "_mesh_steps")) as n:
+        for _ in range(10):
+            datarec.refresh_mesh_users()
+    assert n["_mesh_steps"] == 0, n
+    a.location.x += 0.1
+    datarec.finish_operation("Move")
+    with counting((datarec, "_mesh_steps")) as n:
+        datarec.refresh_mesh_users()
+    assert n["_mesh_steps"] == 1, n             # only the history that changed
+
+
 for fn in (test_sculpting_only_timer_reads_nothing, test_depsgraph_update_does_not_search_every_id,
            test_one_objects_read_per_commit, test_prime_reads_each_mesh_once,
            test_open_hashes_each_mesh_once, test_selection_only_operator_reads_the_selection,
            test_selection_only_operator_in_edit_mode_reads_no_mesh, test_transform_in_edit_mode_reads_no_topology,
-           test_global_drag_reads_no_recorded_values, test_steps_share_their_strings):
+           test_global_drag_reads_no_recorded_values, test_steps_share_their_strings,
+           test_owner_check_walks_a_history_once):
     H.run(fn)
 H.finish()
