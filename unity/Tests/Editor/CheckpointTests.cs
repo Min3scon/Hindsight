@@ -230,7 +230,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>A codec that takes its time, so a checkpoint is still packing on its worker when the test jumps.</summary>
-        private sealed class SlowCodec : ICheckpointCodec
+        internal sealed class SlowCodec : ICheckpointCodec
         {
             private readonly ICheckpointCodec inner = new EngineCheckpointCodec();
             public byte[] Compress(byte[] raw) { System.Threading.Thread.Sleep(300); return inner.Compress(raw); }

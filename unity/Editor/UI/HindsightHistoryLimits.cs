@@ -93,6 +93,7 @@ namespace Hindsight.Editor
         /// start from can't be read or the scene's file is damaged.</summary>
         public int TrimOldest(string sceneId, int count, List<byte[]> dropped = null, Action<string, int> trimmed = null)
         {
+            Settle(); // a checkpoint still packing would land later under its old step number
             SceneHistory h = History(sceneId);
             int d = Math.Min(count, h.Position);
             if (d <= 0 || h.FileDamaged) return 0;   // a damaged file's steps would come back in front of a re-based start
