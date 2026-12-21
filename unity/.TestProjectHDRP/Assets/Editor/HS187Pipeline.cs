@@ -1,4 +1,5 @@
 using UnityEditor;
+using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
 
@@ -11,12 +12,13 @@ internal static class HS187Pipeline
 
     static HS187Pipeline()
     {
+        if (PlayerSettings.colorSpace != ColorSpace.Linear) PlayerSettings.colorSpace = ColorSpace.Linear; // HDRP renders nothing in Gamma
         if (GraphicsSettings.defaultRenderPipeline is HDRenderPipelineAsset) return;
         var asset = AssetDatabase.LoadAssetAtPath<HDRenderPipelineAsset>(Folder + "/HS187_HDRP.asset");
         if (asset == null)
         {
             if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "Settings");
-            asset = UnityEngine.ScriptableObject.CreateInstance<HDRenderPipelineAsset>();
+            asset = ScriptableObject.CreateInstance<HDRenderPipelineAsset>();
             AssetDatabase.CreateAsset(asset, Folder + "/HS187_HDRP.asset");
             AssetDatabase.SaveAssets();
         }
