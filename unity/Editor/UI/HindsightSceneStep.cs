@@ -238,7 +238,7 @@ namespace Hindsight.Editor
             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(json), payload);
             journal.Flush(false);
             SceneHistory h = History(record.SceneId);
-            try { Track(record.SceneId, payload); }
+            try { Track(record.SceneId, payload, step); }
             finally
             {
                 // The step is kept even when its checkpoint fails; its meta stays beside it.

@@ -1109,11 +1109,12 @@ namespace Hindsight.Editor
                     var root = EditorUtility.InstanceIDToObject(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
                     string sceneId = SceneIdOf(root.scene);
-                    Walk(root.transform, gameObject =>
+                    // U036: the walk hands each object its id and its parent's, so none is looked up again through Unity.
+                    WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
                     {
                         if (created.Contains(gameObject.GetInstanceID())) return;
-                        if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
-                        else if (known.ParentId != ParentIdOf(gameObject, sceneId)) dirtyObjects.Add(gameObject.GetInstanceID());
+                        if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
+                        else if (known.ParentId != parentId) dirtyObjects.Add(gameObject.GetInstanceID());
                     });
                 }
 
@@ -1535,6 +1536,15 @@ namespace Hindsight.Editor
 
         private static GameObject OwnerOf(UnityEngine.Object target)
             => target as GameObject ?? (target as Component)?.gameObject;
+
+        private static void WalkIds(Transform transform, string sceneId, string parentId, Action<GameObject, string, string> visit)
+        {
+            GameObject gameObject = transform.gameObject;
+            if ((gameObject.hideFlags & HideFlags.HideInHierarchy) != 0) return;
+            string objectId = GetObjectId(gameObject, sceneId);
+            visit(gameObject, objectId, parentId);
+            for (int i = 0; i < transform.childCount; i++) WalkIds(transform.GetChild(i), sceneId, objectId, visit);
+        }
 
         private static void Walk(Transform transform, Action<GameObject> visit)
         {
