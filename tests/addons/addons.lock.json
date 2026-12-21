@@ -238,5 +238,61 @@
   "sha256": "741ca75b391bda65d2dc22160b4f594b7d4ed9a8772dd055535b7c2c7eb9b9de",
   "blender_min": "4.2.0",
   "blender_max": null
+ },
+ {
+  "id": "autodesk_3ds_format",
+  "version": "3.0.2",
+  "url": "https://extensions.blender.org/download/sha256:b16aca18ac142f8826e9a3cfec4df2553a434df50ada1a5596f81a6ebcae3bc3/add-on-autodesk-3ds-format-v3.0.2.zip",
+  "sha256": "b16aca18ac142f8826e9a3cfec4df2553a434df50ada1a5596f81a6ebcae3bc3",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "camera_shakify",
+  "version": "0.5.1",
+  "url": "https://extensions.blender.org/download/sha256:40bb62e0960b301fe8c7b1de11ec959b8ce6c55ce03ed720c5c3b21c0c764e36/add-on-camera-shakify-v0.5.1.zip",
+  "sha256": "40bb62e0960b301fe8c7b1de11ec959b8ce6c55ce03ed720c5c3b21c0c764e36",
+  "blender_min": "4.4.0",
+  "blender_max": null
+ },
+ {
+  "id": "tri_lighting",
+  "version": "0.2.1",
+  "url": "https://extensions.blender.org/download/sha256:91bd27546e4be010ed03eb732dcf04500086ba79278c7259ec0912c996b3b04b/add-on-tri-lighting-v0.2.1.zip",
+  "sha256": "91bd27546e4be010ed03eb732dcf04500086ba79278c7259ec0912c996b3b04b",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "add_camera_rigs",
+  "version": "1.9.2",
+  "url": "https://extensions.blender.org/download/sha256:548ecf6372563948f5b3cf292dd01a3209f77ef730eb38b0197cd50ffd7377cd/add-on-add-camera-rigs-v1.9.2.zip",
+  "sha256": "548ecf6372563948f5b3cf292dd01a3209f77ef730eb38b0197cd50ffd7377cd",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "sun_position",
+  "version": "4.4.0",
+  "url": "https://extensions.blender.org/download/sha256:b8a83c2ff04fad709687de51065faf6add52e824ec06fef22b4a95fe98955856/add-on-sun-position-v4.4.0.zip",
+  "sha256": "b8a83c2ff04fad709687de51065faf6add52e824ec06fef22b4a95fe98955856",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "export_autocad_dxf_format_dxf",
+  "version": "2.3.0",
+  "url": "https://extensions.blender.org/download/sha256:15fbca721f7f1700c551a0b99a0e21e1953ab455e8ef674b4570086509ba8aa7/add-on-export-autocad-dxf-format-dxf-v2.3.0.zip",
+  "sha256": "15fbca721f7f1700c551a0b99a0e21e1953ab455e8ef674b4570086509ba8aa7",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "bsurfaces_gpl_edition",
+  "version": "1.8.4",
+  "url": "https://extensions.blender.org/download/sha256:a521277138cf2bac92655e3e684f0714aafca25dd86fc5adc2e0f274df34dd6e/add-on-bsurfaces-gpl-edition-v1.8.4.zip",
+  "sha256": "a521277138cf2bac92655e3e684f0714aafca25dd86fc5adc2e0f274df34dd6e",
+  "blender_min": "4.3.0",
+  "blender_max": null
  }
 ]
