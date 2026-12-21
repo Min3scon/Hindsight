@@ -13,7 +13,7 @@ history.py call the engine. The Python versions are in tests/reference/.
 """
 from __future__ import annotations
 
-API = 24                    # the module's API number (native/src/lib.rs) this code is written for
+API = 25                    # the module's API number (native/src/lib.rs) this code is written for
 # API 1: diff, apply, pack, unpack.  API 2: + apply_steps.  API 3: + codecs, step container,
 # recompress, the exceptions CorruptStep, CorruptBlob, CorruptDelta, NewerFormatError.  API 4: step_encode
 # packs the records itself (takes arrays), + record (diff, pack and codec of a stroke in one call).
@@ -79,6 +79,9 @@ API = 24                    # the module's API number (native/src/lib.rs) this c
 #   + scrub_fields: scrub_info's object-mode (cursor, len(entries), morph_target) in one call (history.py, #141's
 #   object-mode redraws, R092); Registry.history_for, scrub_x_from_pos and scrub_morph_x read exact dicts, str, int
 #   and float directly (no new name, R092).
+# API 25 (decision 3, #283: never drop history): - enforce_caps, CapsMemo: no step cap, nothing dropped past the
+#   memory limit; enforce(histories, settings, packer, stats) only packs (enforce_tiers) and sets stats["total"] and
+#   stats["over_limit"], its memo, changed and on_caps arguments and its list of drops gone.
 
 
 class EngineMissing(ImportError):

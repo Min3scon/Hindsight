@@ -131,7 +131,6 @@ def _brute_memory():
 
 
 def test_memory_stats_same_numbers():
-    from hindsight.core.types import SETTINGS
     obs = _two_objects(70)                          # more than the 64 raw steps: some get packed
     checks = [lambda: None,
               lambda: runtime.packer.drain(60),
@@ -144,14 +143,9 @@ def test_memory_stats_same_numbers():
         assert runtime.memory_stats() == _brute_memory(), fn
         assert runtime.memory_stats() == _brute_memory(), "asked twice"
     H.enter(obs[0], "SCULPT")
-    old = SETTINGS.max_steps
-    try:
-        SETTINGS.max_steps = 20                     # the cap drops steps
-        H.fake_stroke(obs[0], 999)
-        runtime.commit(obs[0])
-        assert runtime.memory_stats() == _brute_memory()
-    finally:
-        SETTINGS.max_steps = old
+    H.fake_stroke(obs[0], 999)
+    runtime.commit(obs[0])
+    assert runtime.memory_stats() == _brute_memory()
     h = runtime.history_of(obs[0])
     e = next(x for x in h.entries if not x.is_packed())
     runtime.packer.submit(e, "zlib")                # the packer changes one step's size
@@ -170,7 +164,6 @@ def _check_cache(what):
 
 
 def test_scrub_info_cache_never_stale():
-    from hindsight.core.types import SETTINGS
     obs = _two_objects(8)
     runtime.set_global(C, True)
     C.view_layer.objects.active = obs[0]
@@ -182,10 +175,6 @@ def test_scrub_info_cache_never_stale():
     runtime.commit(obs[1])
     _check_cache("stroke (later steps dropped)")
     H.enter(obs[1], "OBJECT")
-    old = SETTINGS.max_steps
-    SETTINGS.max_steps = 3
-    _check_cache("step cap")
-    SETTINGS.max_steps = old
     p = C.scene.hindsight
     coll = bpy.data.collections.new("Skip")
     C.scene.collection.children.link(coll)

@@ -448,12 +448,11 @@ def test_hypothesis_calls():
 
 
 def test_gc_frees_cycles_through_a_history():
-    """The cycle collector reaches what a history, a mesh state and the caps memo hold (gc.get_referents), and a cycle
+    """The cycle collector reaches what a history and a mesh state hold (gc.get_referents), and a cycle
     through one is freed: through a field, through recovered_cursor (which core/persist.py's replay sets) and through
     a Python subclass's own attribute (review of #144, problem 2)."""
     import gc
     import weakref
-    from hindsight.core import store
 
     class W:
         pass
@@ -471,11 +470,6 @@ def test_gc_frees_cycles_through_a_history():
         s.extra = w
         return s
 
-    def memo(w):
-        m = store.CapsMemo()
-        m.state = w
-        return m
-
     def reach(o, w):
         near = gc.get_referents(o)              # the object's fields, its __dict__ or the dict's values
         return any(x is w for x in near + [y for x in near for y in gc.get_referents(x)])
@@ -490,8 +484,7 @@ def test_gc_frees_cycles_through_a_history():
         return found, r() is None
 
     for name, make in (("members", lambda w: history.History("a", [w])), ("recovered_cursor", recovered),
-                       ("subclass", sub), ("MeshState", lambda w: history.MeshState({}, {}, {("object", "x"): w})),
-                       ("CapsMemo", memo)):
+                       ("subclass", sub), ("MeshState", lambda w: history.MeshState({}, {}, {("object", "x"): w}))):
         assert held_and_freed(make) == (True, True), name
 
 

@@ -527,7 +527,7 @@ Checklist items that were checked and are NOT the cause:
 12. **Shift+D duplicate** starts its own, empty history (it is not a copy of the original's history).
 13. **Changes made outside recording modes** (e.g. Object Mode operations that alter the mesh) are
     recorded as one "Changes Outside History" step when the object next enters Sculpt/Vertex Paint.
-14. **Memory limit** default 4096 MB covers all histories; oldest steps (by global sequence) evicted first.
+14. **Memory limit** default 4096 MB covers all histories; past it a warning shows and nothing is dropped (decision 3, #283; was: oldest steps evicted first).
 15. **Sidecar folder** name: `<blend name>_hindsight` next to the .blend. Missing-folder message:
     "Undo History Not Found".
 16. **Morph History** respects the sculpt mask (masked areas are not morphed).
