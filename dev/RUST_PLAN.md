@@ -227,6 +227,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/adapters/core.py` `RNAAdapter.id_types`, `kind_on`: the allowlist as a tuple; a lookup in the enabled kinds.
 - `bl/adapters/core.py` `_anim_base`, `_live`, `_props`: read a struct's RNA and its F-curves (`bl_rna`, `mute`,
   `group`), given as `st`, `f` and `anim`.
+- `bl/adapters/core.py` `rna_batch`: marks the id frame's cache so a commit reads the Object rows at once (#18); the reading is `_read_batch`'s.
 - `bl/adapters/core.py` `drop_changed_refs`: the references waiting for a deleted object (D60), kept in a dict.
 - `bl/adapters/extparts.py` `_part`, `_put`, `_upd`: call one reader and log its failure.
 - `bl/adapters/geometry.py` `_curve_sizes`, `_geom_print`, `_stroke_sizes`, `_write_attrs`, `_write_drawing`,
