@@ -106,7 +106,6 @@ def setup():
     H.fresh()
     SETTINGS.raw_steps = 64
     SETTINGS.compression = "auto"
-    SETTINGS.max_steps = 100000
     SETTINGS.memory_limit_mb = 8192
     ob = make_mesh(N)
     ob[runtime.UID_PROP] = UID

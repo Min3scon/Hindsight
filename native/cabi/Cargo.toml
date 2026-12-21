@@ -1,6 +1,6 @@
 [package]
 name = "hindsight_cabi"
-version = "0.25.0"
+version = "0.26.0"
 edition = "2021"
 description = "Hindsight's engine as a C ABI for the Unity package (header: include/hindsight.h)"
 license = "GPL-3.0-or-later"

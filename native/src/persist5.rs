@@ -22,10 +22,11 @@ use pyo3::{PyTraverseError, PyVisit};
 use crate::guard;
 
 /// The index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd),
-/// so a build before it says "saved by a newer Hindsight" and keeps the history untouched (owner point, #233).
+/// so a build before it says "saved by a newer Hindsight" and keeps the history untouched (decision 7, #283).
 const INDEX_FORMAT: i64 = 6;
-/// #144: steps an index part may list for one history, 42 times the most any keeps (prefs max_steps, at most
-/// 100,000); more is MemoryError, needing no part data. tests/reference/format5.py's MOST_STEPS.
+/// #144: steps an index part may list for one history, 42 times the old step cap's most (100,000; no cap since
+/// decision 3, #283) and past any real history; more is MemoryError, needing no part data.
+/// tests/reference/format5.py's MOST_STEPS.
 const MOST_STEPS: usize = 1 << 22;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);

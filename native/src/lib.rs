@@ -35,7 +35,7 @@ pyo3::create_exception!(hindsight_native, CorruptDelta, PyValueError, "A packed 
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyString};
 
 /// Bumped when a function's meaning changes; hindsight/core/native.py refuses a different one.
-const API: u32 = 24;
+const API: u32 = 25;
 
 // ----------------------------------------------------------------------------------- buffers
 /// A contiguous buffer borrowed from a Python object for the duration of one call (GIL held).
