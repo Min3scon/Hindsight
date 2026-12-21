@@ -168,7 +168,7 @@ The review of #142 asked for design choices. These are the answers the moves fol
    at a time, as soon as the user is idle, so the thread's own idle wait (IDLE_S, USER_IDLE_S, DUTY) is unchanged.
    The alternative, a GIL-holding callback from the thread, breaks GIL rule 3.
 
-7. **Where glue ends (24.13, #141).** `tools/glue_scan.py` finds 134 functions under `hindsight/` that call neither
+7. **Where glue ends (24.13, #141).** `tools/glue_scan.py` finds 133 functions under `hindsight/` that call neither
    Blender nor the engine. A function only computes, and so moves, when it walks data without Blender: a loop or
    recursion over values, keys, records or bytes (ten of them, 24.14 and 24.15). A one-line lookup, prefix test or
    formula (`codec_of`, `version_of`, `kind_of`, `owned_path`, `_movie_frames`), a single numpy or stdlib call
@@ -270,7 +270,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
   properties hold, the crash journal's session id, file paths.
 - `bl/prefs.py` `_root_package`: the add-on's package name.
 - `bl/reg.py` `remove_keymaps`: removes keymap items (`km.keymap_items`).
-- `bl/runtime.py` `_journal`, `_journal_drop`: hand a record to the crash journal's hook.
+- `bl/runtime.py` `_journal`: hands a record to the crash journal's hook.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
