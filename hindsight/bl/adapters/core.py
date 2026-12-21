@@ -80,7 +80,7 @@ def _live(f) -> bool:
 
 def animated_slots(idb) -> dict:
     """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
-    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
+    (muted F-curves, groups, tracks, strips and drivers set nothing)."""
     ad = getattr(idb, "animation_data", None)
     if ad is None:
         return {}
@@ -89,8 +89,7 @@ def animated_slots(idb) -> dict:
     def add(f):
         out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
     for f in ad.drivers:
-        drv = getattr(f, "driver", None)
-        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
+        if _live(f):                  # an invalid one too: it is invalid while an add-on that is off is missing (#15)
             add(f)
     if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
         for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
