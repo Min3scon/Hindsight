@@ -222,6 +222,8 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `core/persist.py` `NewerFormatError.__init__`: the exception's message.
 - `core/step.py` `version_of`: a blob's four magic bytes compared with two constants (owner point 7).
 - `bl/adapters/__init__.py` `kind_of`: a recorded path's kind by its prefix (owner point 7).
+- `bl/adapters/addons.py` `_uses`, `reset`: a name looked up in the add-on's loaded-code names; the add-on table emptied and refilled from the file.
+- `bl/warnings.py` `addon_off_note`: one message built from the add-on names (a join of strings).
 - `bl/adapters/colls.py` `_walk_colls`: walks a Blender collection's children (`c.children`).
 - `bl/adapters/core.py` `Adapter.capture`, `Adapter.write`: abstract, they raise NotImplementedError.
 - `bl/adapters/core.py` `RNAAdapter.id_types`, `kind_on`: the allowlist as a tuple; a lookup in the enabled kinds.

@@ -380,6 +380,30 @@ def test_addon_bone_settings_of_an_armature_that_comes_back():
         unregister()
 
 
+def test_addon_bone_setting_is_a_step():
+    """#15 (Rigify's Rig Type, in the hand scenario): Blender 5 keeps a pose bone's add-on settings apart from
+    its custom properties, and a step read only the custom properties, so setting one (a rig type, as Rigify's
+    Bone panel does) was no step; going back and forward must put it back. Blender 4 keeps them together."""
+    bpy.types.PoseBone.hs_kind = bpy.props.StringProperty()
+    try:
+        L.fresh_scene()
+        ob = make_rig()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        L.track_all()
+        L.tick_like("baseline")
+        tip = ob.pose.bones["Tip"]
+        for v in ("limbs.arm", "limbs.leg"):
+            tip.hs_kind = v
+            L.tick_like("rig type")
+        h = runtime.history_of(ob)
+        assert h is not None and len(h.entries) == 2, h and len(h.entries)
+        for pos, want in ((1, "limbs.arm"), (0, ""), (2, "limbs.leg")):
+            runtime._goto_history(h, pos, True)
+            assert tip.hs_kind == want, (pos, tip.hs_kind, want)
+    finally:
+        del bpy.types.PoseBone.hs_kind
+
+
 def test_body_reads_the_pose_once_a_step():
     """R095: a step that changes an armature reads its body twice (the scene's kept bodies, then the object's
     own changes); its pose (on a generated Rigify rig most of the body) is read for the first only, from the
@@ -404,6 +428,7 @@ def test_body_reads_the_pose_once_a_step():
 
 
 if __name__ == "__main__":
+    H.run(test_addon_bone_setting_is_a_step)
     H.run(test_body_reads_the_pose_once_a_step)
     H.run(test_armature_constraint_targets)
     H.run(test_rig_settings_of_an_armature_that_comes_back)

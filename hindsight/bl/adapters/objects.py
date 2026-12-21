@@ -25,7 +25,7 @@ from .materials import (
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, constraint_row, users_collection
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_BODY_SKIP, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -84,6 +84,8 @@ class ObjectAdapter(Adapter):
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
         _EXT_CACHE.pop(idb.session_uid, None)
+        from .loose import _make_loose_again
+        _make_loose_again(values, recorded, {"ng": NG_PREFIX})       # #253: a jump back deleted the groups made in a step
         for path, v in values.items():          # D126: node groups before the modifiers using them
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
                 write_group(path[len(NG_PREFIX):], v)
@@ -135,7 +137,7 @@ class ObjectAdapter(Adapter):
             elif path.startswith(MATP_PREFIX) and isinstance(v, dict):
                 m = idmap.find(path[len(MATP_PREFIX):])
                 if m is not None:
-                    write_id_props(m, v)
+                    write_id_props(m, v, whole=True)
         if "slots" in values and values["slots"] is not MISSING and idb.data is not None:
             write_material_slots(idb, values["slots"])
         write_id_props(idb, values)             # D114: custom properties and add-on data
@@ -190,14 +192,15 @@ def object_body(ob) -> dict:
         "hide": [bool(ob.hide_viewport), bool(ob.hide_render), bool(ob.hide_select)],
         "props": struct_values(ob, _BODY_SKIP),
         "constraints": [constraint_row(c) for c in ob.constraints],
-        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m), "custom": _id_props(m),
+        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m, MOD_BODY_SKIP),
+                       "custom": _id_props(m),
                        "gn": _gn_inputs(m), "nested": _nested_values(m), "particles": _particles(m)}
                       for m in ob.modifiers],
         "physics": _physics(ob),
         "slots": [[s.link, idmap.ref_of(s.material) if s.material is not None else None] for s in ob.material_slots],
         "hidden": _hidden(ob),
         "custom": _group_json(ob),              # D114: nested groups and their pointers too
-        "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
+        "sys": _group_json(_sys_group(ob), ob),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
         **({"pose": _body_pose(ob)} if ob.type == "ARMATURE" else {}),     # #15: its pose (D119)

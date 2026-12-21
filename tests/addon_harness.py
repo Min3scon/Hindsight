@@ -35,6 +35,44 @@ ROOT = os.path.dirname(HERE)
 SESSION_ONLY = {"WindowManager", "Screen", "WorkSpace"}       # not saved in the .blend: no history
 POSE_SKIP = None          # set with bpy: the oracle's skips plus a pose bone's evaluated matrices
 PHASES = ("record", "scrub", "reload", "addon missing", "addon state")
+# #245: reads that are not document state, each an exact (collection, property) of the add-on state, with why
+NOT_STATE = {
+    ("objects", "select"): "mmd_tools' Object.select is a SKIP_SAVE get/set proxy of select_get(): view-layer "
+                           "selection, which the recorder does not record by design (datarec.py) and the oracle skips",
+}
+# #245: a family of get/set proxies, (collection, property-name prefix) -> why
+NOT_STATE_PREFIX = {
+    ("scenes", "mpfb_macropanel_"): "mpfb's macro sliders read and write the active object's human settings "
+                                    "(ui/model/_macrosubpanel.py); those settings are compared on the object itself",
+}
+# #245: compared by the index stored in the datablock, not by its read: a dynamic enum whose items come from
+# the active object (selection, again), so the read changes with what is active while the stored value does not
+STORED_ONLY = {("scenes", "MPFB_MC_available_groups"), ("scenes", "MPFB_MW_vertex_group")}
+# #15 sweep: one setting inside an add-on's Object property group, (group, property) -> why; dropped from the object's
+# RNA dump and from __addon__, the group's other settings stay compared
+GROUP_NOT_STATE = {
+    ("mmd_root", "active_mesh_index"): "mmd_tools' getter returns the active object's scene index and writes it back "
+                                       "on read (properties/root.py): selection, which the recorder does not record",
+}
+
+
+def _not_state(coll, ident):
+    return (coll, ident) in NOT_STATE or any(c == coll and ident.startswith(p) for c, p in NOT_STATE_PREFIX)
+
+
+def _drop_group_not_state(group, value):
+    """value: an Object property group's dump; the GROUP_NOT_STATE settings of `group` taken out (a copy)."""
+    if not isinstance(value, dict):
+        return value
+    return {k: v for k, v in value.items() if (group, k) not in GROUP_NOT_STATE}
+# #245: add-on preferences the add-on itself rewrites, (module's last part, property) -> why
+PREFS_NOT_COMPARED = {
+    ("vrm", "addon_version"): "vrm's own load_post migration (editor/migration.py) writes its version here on "
+                              "every file load: its bookkeeping, not ours and not in the .blend",
+}
+
+
+EXT_PREFIX = "bl_ext.user_default."      # where Blender puts an extension installed into the user repository
 
 
 def find_addons(folder):
@@ -44,16 +82,15 @@ def find_addons(folder):
     for name in sorted(os.listdir(folder)):
         p = os.path.join(folder, name)
         if name.endswith(".zip"):
-            dest = tempfile.mkdtemp(prefix="hs_addon_zip_")
             with zipfile.ZipFile(p) as z:
                 names = z.namelist()
-                flat = "__init__.py" in names           # an extension zip: its files at the top, its id in the manifest
-                if flat:
-                    mod = (tomllib.loads(z.read("blender_manifest.toml").decode())["id"]
-                           if "blender_manifest.toml" in names else os.path.splitext(name)[0].replace("-", "_"))
-                else:
-                    mod = names[0].split("/")[0]
-                z.extractall(os.path.join(dest, mod) if flat else dest)
+                if "blender_manifest.toml" in names:             # an extension: installed by Blender's own API in the run
+                    mod = tomllib.loads(z.read("blender_manifest.toml").decode())["id"]
+                    out.append((EXT_PREFIX + mod, "zip:" + os.path.abspath(p)))
+                    continue
+                dest = tempfile.mkdtemp(prefix="hs_addon_zip_")
+                mod = names[0].split("/")[0]
+                z.extractall(dest)
             if os.path.exists(os.path.join(dest, mod, "__init__.py")):
                 out.append((mod, dest))
         elif os.path.isdir(p) and any(os.path.exists(os.path.join(p, f)) for f in ("__init__.py", "blender_manifest.toml")):
@@ -129,14 +166,35 @@ def _read(value):
     return O._norm(value)
 
 
+def _stored(idb, ident):
+    """The value a Python-defined property keeps in the datablock (an enum's index), without its get/items."""
+    get = getattr(idb, "bl_system_properties_get", None)        # 5.0+: kept apart from custom properties
+    store = get() if get is not None else idb
+    return None if store is None else O._norm(store.get(ident))
+
+
+def _prefs(module, apref):
+    out = O.rna_dump(apref, 2) if apref is not None else None
+    for (mod, ident) in PREFS_NOT_COMPARED:
+        if out is not None and module.rsplit(".", 1)[-1] == mod:
+            out.pop(ident, None)
+    return out
+
+
 def _addon_state(owned, registered):
     """registered: the add-on's property names. Blender 4 keeps their values in the datablock's custom
     properties too: they are read through RNA (as the add-on sees them), and so is Hindsight's own group."""
     skip = set(registered) | {"hindsight"}
     out = {}
     for coll, name, ident in owned:
+        if _not_state(coll, ident):
+            continue
         idb = getattr(bpy.data, coll).get(name)
-        out[f"{coll}[{name}].{ident}"] = None if idb is None else {"value": _read(getattr(idb, ident, None)),
+        value = None if idb is None else (_stored(idb, ident) if (coll, ident) in STORED_ONLY
+                                          else _read(getattr(idb, ident, None)))
+        if coll == "objects":
+            value = _drop_group_not_state(ident, value)
+        out[f"{coll}[{name}].{ident}"] = None if idb is None else {"value": value,
                                                                     "custom": {k: v for k, v in O.id_props(idb).items() if k not in skip}}
     for ob in C.scene.objects:          # armatures an add-on makes or edits (rigify, poses, imports)
         if ob.type == "ARMATURE":
@@ -283,7 +341,8 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
     res = {"addon": module, "blender": bpy.app.version_string, "status": "pass", "problems": [], "notes": [],
            "phases": [], "ops": 0, "steps": 0, "swept": 0}
     problems, notes = res["problems"], res["notes"]
-    if folder and folder not in sys.path:
+    zipped = bool(folder) and folder.startswith("zip:")
+    if folder and not zipped and folder not in sys.path:
         sys.path.insert(0, folder)
     tmp = tempfile.mkdtemp(prefix="hs_addon_run_")
     newp = {}           # type name -> property ids the add-on registered on it
@@ -299,6 +358,11 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             C.scene.collection.objects.link(bpy.data.objects.new(name, data))
         if module in C.preferences.addons:          # on by default (cycles): off first, to see what it adds
             addon_utils.disable(module, default_set=True)
+        if zipped:                                   # Blender's own install API, into the user repository
+            r = bpy.ops.extensions.package_install_files(filepath=folder[4:], repo="user_default",
+                                                         enable_on_install=False, overwrite=True)
+            if r != {"FINISHED"}:
+                raise RuntimeError(f"cannot load: install API gave {r}")
         before = _props()
         err = []
         addon_utils.enable(module, default_set=True, handle_error=lambda e: err.append(e))
@@ -324,6 +388,11 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             # Blender 4 keeps the add-on's groups in custom properties too, in an order a step back may change:
             # they are read by name, through RNA, in __addon__
             st["custom"] = {k: v for k, v in st.get("custom", {}).items() if k not in registered}
+            for grp in {g for g, _ in GROUP_NOT_STATE} & set(st.get("rna", {})):
+                st["rna"][grp] = _drop_group_not_state(grp, st["rna"][grp])
+            for m in st.get("modifiers", {}).values():
+                if isinstance(m, dict) and m.get("type") == "NODES":
+                    m.pop("node_warnings", None)   # #245: read-only output of the last evaluation, not saved data
         out["__addon__"] = _addon_state(_owned(newp), registered)
         return out
     L.snap = snap
@@ -335,7 +404,7 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             notes.append(str(e)[:300])
             return res
         apref = C.preferences.addons[module].preferences
-        prefs_before = O.rna_dump(apref, 2) if apref is not None else None
+        prefs_before = _prefs(module, apref)
         todo = list(ops) if ops is not None else SC.SCENARIOS.get(module, lambda t: [])(tmp)
         n_scen = len(todo)
         if sweep:
@@ -386,7 +455,7 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             problems.append("addon state: the add-on is off")
         else:
             apref = C.preferences.addons[module].preferences
-            now = O.rna_dump(apref, 2) if apref is not None else None
+            now = _prefs(module, apref)
             if now != prefs_before:
                 problems.append(f"addon state: preferences changed {O.diff(prefs_before, now)[:3]}")
         res["phases"].append("addon state")
@@ -399,6 +468,12 @@ def run_addon(module, folder=None, ops=None, max_props=40, sweep=True):
             addon_utils.disable(module, default_set=True)
         if folder and folder in sys.path:
             sys.path.remove(folder)
+        if zipped:
+            try:
+                repo = next(i for i, r in enumerate(C.preferences.extensions.repos) if r.module == "user_default")
+                bpy.ops.extensions.package_uninstall(repo_index=repo, pkg_id=module[len(EXT_PREFIX):])
+            except Exception as e:
+                notes.append(f"uninstall: {e}")
     if problems:
         res["status"] = "fail"
     return res
@@ -415,8 +490,9 @@ def _inner(argv):
     ap.add_argument("--addon", required=True)
     ap.add_argument("--import-from")
     ap.add_argument("--max-props", type=int, default=40)
+    ap.add_argument("--no-sweep", action="store_true")
     a = ap.parse_args(argv)
-    res = run_addon(a.addon, a.import_from, max_props=a.max_props)
+    res = run_addon(a.addon, a.import_from, max_props=a.max_props, sweep=not a.no_sweep)
     print("RESULT " + json.dumps(res), flush=True)
     H.finish()
 
@@ -459,6 +535,7 @@ def main(argv):
     ap.add_argument("--only", default="", help="comma-separated module names")
     ap.add_argument("--max-props", type=int, default=40, help="settings swept per add-on (0: all)")
     ap.add_argument("--out", default=os.path.join(ROOT, ".tmp", "addon_results.jsonl"))
+    ap.add_argument("--no-sweep", action="store_true", help="operators only (no settings sweep)")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per add-on")
     a = ap.parse_args(argv)
     sys.path.insert(0, HERE)
@@ -479,7 +556,7 @@ def main(argv):
         if a.only:
             mods = [m for m in mods if m in a.only.split(",")]
         for mod in mods:
-            args = ["--addon", mod, "--max-props", str(a.max_props)] + (["--import-from", found[mod]] if found else [])
+            args = ["--addon", mod, "--max-props", str(a.max_props)] + (["--no-sweep"] if a.no_sweep else []) + (["--import-from", found[mod]] if found else [])
             cmd = ([exe, __file__] if module_mode else
                    [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", __file__, "--"]) + args
             try:

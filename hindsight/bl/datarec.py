@@ -538,13 +538,16 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(body):
-    """A snapshot of the mesh behind a body, while the mesh datablock still exists."""
+def _mesh_snapshot(body, uid=None):
+    """A snapshot of the mesh behind a body: read from the mesh datablock while it still exists, else
+    (#244: an operator that deleted the object also removed its mesh, as Bool Tool does with a cutter)
+    the mesh as the object's recorded state last had it."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
     if me is None:
-        return None
+        st = _rt()._STATES.get(uid) if uid else None
+        return st.to_snapshot() if st is not None and st.counts else None
     from . import meshio
     return meshio.read_snapshot(me)
 
@@ -764,14 +767,35 @@ _same_values = functools.partial(_ENGINE.datarec_same_values, _ME)
 _fast_diff_ok = functools.partial(_ENGINE.datarec_fast_diff_ok, _ME)
 _diff = functools.partial(_ENGINE.datarec_diff, _ME)
 _data_diff = functools.partial(_ENGINE.datarec_data_diff, _ME)
+_NG_PATHS = (adapters.NG_PREFIX, adapters.NGA_PREFIX, adapters.META_PREFIX)
+
+
 _moves_only = functools.partial(_ENGINE.datarec_moves_only, _ME)
+
+
+def _owner_moves_of(changes) -> list:
+    """_moves_only less the node groups made in this step (#253): an object's material or modifier that starts
+    using a group no recorded value has yet is a change of its own, not an ownership move, so going forward over
+    the step makes the group again after a jump back deleted it."""
+    keys = _moves_only(changes)
+    new = {k[1].split(":", 1)[1] for k in keys
+           if k[0] == "object" and k[1].startswith(_NG_PATHS) and changes[k][0] is MISSING}
+    if not new:
+        return keys
+    for st in _rt()._STATES.values():
+        for gu in [gu for gu in new if ("object", adapters.NG_PREFIX + gu) in st.values
+                   or ("scene", adapters.NG_PREFIX + gu) in st.values]:
+            new.discard(gu)
+        if not new:
+            return keys
+    return [k for k in keys if not (k[1].startswith(_NG_PATHS) and k[1].split(":", 1)[1] in new)]
 
 
 def _owner_moves(st, changes: dict) -> None:
     """Values an object records for data it owns (its mesh's properties, the materials it records)
     come and go with the ownership: another user deleted, a material put in a slot. That isn't a change
     of the data, so it only becomes the new baseline (no step)."""
-    for k in _moves_only(changes):
+    for k in _owner_moves_of(changes):
         _a, b = changes.pop(k)
         if b is MISSING:
             st.values.pop(k, None)
@@ -899,7 +923,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                 else:
                     by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
-                snap = _mesh_snapshot(body)
+                snap = _mesh_snapshot(body, ou)
                 if snap is not None:
                     snaps[ou] = snap
             if snaps:

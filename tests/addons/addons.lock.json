@@ -1,0 +1,146 @@
+[
+ {
+  "id": "looptools",
+  "version": "4.7.7",
+  "url": "https://extensions.blender.org/download/sha256:ff1ca3b3fff73094379da8b1fa2c1acbc9d88d26b7dfc73bb9de5941a6b50108/add-on-looptools-v4.7.7.zip",
+  "sha256": "ff1ca3b3fff73094379da8b1fa2c1acbc9d88d26b7dfc73bb9de5941a6b50108",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "extra_mesh_objects",
+  "version": "0.4.1",
+  "url": "https://extensions.blender.org/download/sha256:c85ce4bb2820d5af26b4dad66bf1a0fdeb4bfeffc668c5e4f098f1e416ed434b/add-on-extra-mesh-objects-v0.4.1.zip",
+  "sha256": "c85ce4bb2820d5af26b4dad66bf1a0fdeb4bfeffc668c5e4f098f1e416ed434b",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "extra_curve_objectes",
+  "version": "0.2.0",
+  "url": "https://extensions.blender.org/download/sha256:4ca91ce5563d094694b2c7f1fc9acece8b5ba8f5dd017a49f080e9cfa5553909/add-on-extra-curve-objectes-v0.2.0.zip",
+  "sha256": "4ca91ce5563d094694b2c7f1fc9acece8b5ba8f5dd017a49f080e9cfa5553909",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "print3d_toolbox",
+  "version": "1.5.0",
+  "url": "https://extensions.blender.org/download/sha256:3e3121a8052d52ce1fe8fd13bc6431679018f0cf1cb51ac0224fc47073a8e12a/add-on-print3d-toolbox-v1.5.0.zip",
+  "sha256": "3e3121a8052d52ce1fe8fd13bc6431679018f0cf1cb51ac0224fc47073a8e12a",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "antlandscape",
+  "version": "0.2.0",
+  "url": "https://extensions.blender.org/download/sha256:230571bc14c50952f3af99b70fdb365cf0cee503382975dc38149407a5a4c8c0/add-on-antlandscape-v0.2.0.zip",
+  "sha256": "230571bc14c50952f3af99b70fdb365cf0cee503382975dc38149407a5a4c8c0",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "f2",
+  "version": "1.8.5",
+  "url": "https://extensions.blender.org/download/sha256:dc8f19637a61c332b3eb937a6b86e2363511cbb29a9a22ea8571fe7d924ab05c/add-on-f2-v1.8.5.zip",
+  "sha256": "dc8f19637a61c332b3eb937a6b86e2363511cbb29a9a22ea8571fe7d924ab05c",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "cell_fracture",
+  "version": "0.2.1",
+  "url": "https://extensions.blender.org/download/sha256:878bbd46e0c735da689101aeed9ebe99f18c0d8d0cbd2e9e17ed8cda6b264fb2/add-on-cell-fracture-v0.2.1.zip",
+  "sha256": "878bbd46e0c735da689101aeed9ebe99f18c0d8d0cbd2e9e17ed8cda6b264fb2",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "archimesh",
+  "version": "1.2.5",
+  "url": "https://extensions.blender.org/download/sha256:44745a86dd472e296e06cd45c511e002a1105512a73009cb0018c87611d18d87/add-on-archimesh-v1.2.5.zip",
+  "sha256": "44745a86dd472e296e06cd45c511e002a1105512a73009cb0018c87611d18d87",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "ucupaint",
+  "version": "3.0.2",
+  "url": "https://extensions.blender.org/download/sha256:0f3d42b857c364a9d5559b9a3a9dc7b371cb11db9ef141ba3fabf957d9c68eb2/add-on-ucupaint-v3.0.2.zip",
+  "sha256": "0f3d42b857c364a9d5559b9a3a9dc7b371cb11db9ef141ba3fabf957d9c68eb2",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "boltfactory",
+  "version": "0.7.1",
+  "url": "https://extensions.blender.org/download/sha256:b75f6f946b5c29f7a2122737da891917cd9c862e85b37daef82c662a348223b3/add-on-boltfactory-v0.7.1.zip",
+  "sha256": "b75f6f946b5c29f7a2122737da891917cd9c862e85b37daef82c662a348223b3",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "auto_mirror",
+  "version": "2.5.4",
+  "url": "https://extensions.blender.org/download/sha256:68c7785f641c91905b07b8122af6a0147834e9a7b77285966253b1f770f30cc7/add-on-auto-mirror-v2.5.4.zip",
+  "sha256": "68c7785f641c91905b07b8122af6a0147834e9a7b77285966253b1f770f30cc7",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "copy_attributes_menu",
+  "version": "0.6.3",
+  "url": "https://extensions.blender.org/download/sha256:990bac36be4c6a39c4506c84a689c5ec45e1a4b43995542cd0b058663f190478/add-on-copy-attributes-menu-v0.6.3.zip",
+  "sha256": "990bac36be4c6a39c4506c84a689c5ec45e1a4b43995542cd0b058663f190478",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "bool_tool",
+  "version": "2.1.0",
+  "url": "https://extensions.blender.org/download/sha256:d3a282db25925d115dd1a7638aa28116f2f9198423b0afb6179e8127d59c06e1/add-on-bool-tool-v2.1.0.zip",
+  "sha256": "d3a282db25925d115dd1a7638aa28116f2f9198423b0afb6179e8127d59c06e1",
+  "blender_min": "4.5.0",
+  "blender_max": null
+ },
+ {
+  "id": "mmd_tools",
+  "version": "4.5.14",
+  "url": "https://extensions.blender.org/download/sha256:ed3b78184ae9862be0df04e2e147803d011ad067edd8c31029c92fb719e19a6f/add-on-mmd-tools-v4.5.14.zip",
+  "sha256": "ed3b78184ae9862be0df04e2e147803d011ad067edd8c31029c92fb719e19a6f",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "vrm",
+  "version": "4.10.5",
+  "url": "https://extensions.blender.org/download/sha256:5f0dd6a277f33961cc453ca401d36ae99272f6bcd06994e8c375d2b922b44bf1/add-on-vrm-v4.10.5.zip",
+  "sha256": "5f0dd6a277f33961cc453ca401d36ae99272f6bcd06994e8c375d2b922b44bf1",
+  "blender_min": "4.2.0",
+  "blender_max": "5.4.0"
+ },
+ {
+  "id": "mio3_uv",
+  "version": "2.2.0",
+  "url": "https://extensions.blender.org/download/sha256:597e349839c347c7894381b4fcbcea7777ec034f604ad753bcb1038323478219/add-on-mio3-uv-v2.2.0.zip",
+  "sha256": "597e349839c347c7894381b4fcbcea7777ec034f604ad753bcb1038323478219",
+  "blender_min": "5.0.0",
+  "blender_max": null
+ },
+ {
+  "id": "mpfb",
+  "version": "2.0.18",
+  "url": "https://extensions.blender.org/download/sha256:c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad/add-on-mpfb-v2.0.18.zip",
+  "sha256": "c075b3e9b94b8e5556a5f03f4653602d02ea306de08126e8f55ed6dee28a2dad",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "sapling_tree_gen",
+  "version": "1.3.0",
+  "url": "https://extensions.blender.org/download/sha256:68f2c0cad7406ec5a1bd5915d861a5bef3fe1e4fd1cf28aa8993e89af4734043/add-on-sapling-tree-gen-v1.3.0.zip",
+  "sha256": "68f2c0cad7406ec5a1bd5915d861a5bef3fe1e4fd1cf28aa8993e89af4734043",
+  "blender_min": "5.2.0",
+  "blender_max": null
+ }
+]

@@ -119,9 +119,22 @@ Second pass (2026-12-01, every difference listed, not the first three):
 - The free add-ons on the list below and the paid ones: they need downloading, which needs the owner's approval
   (#15 comment). The harness takes a folder of them as they come (`.zip`, folder or `.py`) and unpacks each into its
   own scratch folder; nothing is installed into Blender's settings.
-- "A note says which add-on it needs" when the add-on is missing: Hindsight has no such note yet. The harness checks
-  that the data and history are kept and nothing fails; the note is a feature for the owner to decide on.
-- The by-hand tier (real windows) for the top add-ons.
+- The by-hand tier (real windows) for the free add-ons. The bundled ones are done: see below.
+
+### A note names the add-on a history needs; the bundled add-ons in a real window
+
+- When a history has settings, node types or tree types of an add-on that isn't on, the Warnings panel shows one
+  message naming it (`hindsight/bl/adapters/addons.py`, learnt while the add-on is on and saved with the history;
+  `tests/test_bl_addon_needed.py`: Rigify off when the file is opened, Node Wrangler off in the same session, an
+  add-on's own node and tree types).
+- `tests_ui/scenarios/s_addon_bundled.py` on the three installs (5.0.1, 5.1.2, 5.2.3): Rigify (human metarig, rig
+  name, a bone's Rig Type), Pose Library (Create Pose Asset, which works in a window on 5.0.1 and 5.1.2 with the
+  Current File library), Node Wrangler (Add Reroutes in the Shader Editor, its scene setting), FBX, glTF and BVH
+  imports: each one step, the global slider gives back every step, and switching Rigify and Node Wrangler off
+  shows one note naming both, gone once they're on. Not passing: D224 (a pose asset's mark isn't recorded; on
+  5.0.1 the walk deleted the pose asset; on all three the walk makes a step).
+- Rigify on Blender 5.3 keeps its file-loading handler after it is switched off ("'Armature' object has no
+  attribute 'rigify_action_slots'" when a file is opened): a Rigify bug, not Hindsight's.
 
 ## Free add-ons: top 1,000 on extensions.blender.org
 
@@ -1164,3 +1177,31 @@ Prices from the storefronts that day.
 Not found in any source read: Hair Tool, Archipack, Scatter (the older one). They were left out rather than guessed.
 
 Vendor "not named" means the sources did not name the seller.
+
+### Third-party add-ons run so far (#15, 2026-12-14)
+
+Fetched with `tests/addons/fetch_addons.py` (pinned in `tests/addons/addons.lock.json`, sha256 checked), installed in each run through
+`bpy.ops.extensions.package_install_files` into the user repository (`bl_ext.user_default.<id>`) and removed after. Blender 4.2.23 and
+5.3.0 (test venvs). All 12 pass on both (`tests/addon_harness.py --addons-dir`). "0 ops" means the harness has no scenario for the
+add-on's operators and no setting on a datablock: only loading, saving, reopening and reopening with it missing were checked, not its
+tools (the seven are now covered, see below). Still to do: the rest of the #12 list.
+
+| Add-on (version) | ops / steps / settings swept (both Blenders) |
+|---|---|
+| antlandscape 0.2.0 | 40 / 40 / 40 (of 469) |
+| archimesh 1.2.5 | 12 / 12 / 12 |
+| auto_mirror 2.5.4 | 9 / 9 / 9 |
+| print3d_toolbox 1.5.0 | 13 / 12 / 12 |
+| ucupaint 3.0.2 | 40 / 40 / 40 |
+| boltfactory 0.7.1 | 1 / 1 / 0 (add a bolt) |
+| cell_fracture 0.2.1 | 1 / 1 / 0 (fracture a mesh into cells) |
+| copy_attributes_menu 0.6.3 | 2 / 2 / 0 (modifier added, copied to a second object) |
+| extra_mesh_objects 0.4.1 | 3 / 3 / 0 (diamond, star, gear) |
+| f2 1.8.5 | 2 / 2 / 0 (a ring, then F2's face-from-an-edge, Edit Mode; the operator itself needs a key event) |
+| looptools 4.7.7 | 4 / 4 / 0 (a ring, then flatten, circle, space, in Edit Mode) |
+| extra_curve_objectes 0.2.0 | 3 / 3 / 0: **fails on 4.2, 5.0, 5.1, 5.2, 5.3** (its curves are left in Edit Mode; a walk raises, issue #241) |
+
+Second pass (same day): operator scenarios for the seven that had none, on Blender 4.2.23, 5.0.1, 5.1.2, 5.2.2 and 5.3.0 (engine API 24
+from per-version `.deps-<ver>` built from the wheel). Six pass on all five (record, scrub, reload, add-on missing). Extra Curve Objects
+fails on all five for #241 (`tests/test_bl_t1_curve_edit_walk.py`, a failing test until that is fixed). Its Torus Knot, Taper, Smooth and
+Bounce operators need a window or a 3D View headless and were not used.

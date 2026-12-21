@@ -7,6 +7,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import adapters, runtime
+from hindsight.core import globaltl
 
 C = bpy.context
 
@@ -99,6 +100,60 @@ def test_frame_change_is_not_a_step_and_gone_action_is_made_again():
     assert not [x.name for x in bpy.data.actions if x.users == 0], [x.name for x in bpy.data.actions]
     runtime._goto_history(h, len(h.entries), True)
     assert anim_state(a) == keyed, (anim_state(a), keyed)
+
+
+def _handles(ob):
+    out = []
+    for fc in fcurves(ob):
+        kp = fc.keyframe_points
+        for f in ("co", "handle_left", "handle_right"):
+            buf = [0.0] * (2 * len(kp))
+            kp.foreach_get(f, buf)
+            out.append(tuple(round(x, 5) for x in buf))
+    return out
+
+
+def test_keys_an_importer_added_come_back_as_they_were():
+    """D224 (s_addon_bundled): keys added the way an importer adds them (BVH: keyframe_points.add, then their
+    co), whose handles were never worked out, are put back as they were: going back over them and forward again
+    gives the same handles, and the walk makes no step of its own."""
+    L.fresh_scene()
+    a, b = bpy.data.objects["A"], bpy.data.objects["B"]
+    L.track_all()
+    L.tick_like("baseline")
+
+    def import_keys():
+        a.keyframe_insert("location", index=2, frame=1)
+        kp = fc_of(a, "location", 2).keyframe_points
+        kp.add(2)
+        kp.foreach_set("co", [1.0, 0.0, 2.0, 0.5, 3.0, 1.0])
+    import_keys()
+    L.tick_like("import")
+    keyed = _handles(a)
+    assert keyed[1] != tuple(round(x, 5) for x in _recalculated(a)), "the handles were worked out"
+    b.location.x = 4
+    L.tick_like("move")
+    groups = len(globaltl.global_groups(runtime.reg(), runtime._visible_uids()))
+    before = L.lengths()
+    for pos in list(range(groups, -1, -1)) + list(range(groups + 1)):
+        runtime.global_goto(C, pos)
+    assert _handles(a) == keyed, (_handles(a), keyed)
+    L.tick_like("after the walk")
+    assert L.lengths() == before, (before, L.lengths())
+
+
+def _recalculated(ob):
+    """The left handles the F-curve's keys would have once Blender works them out (on a copy)."""
+    act = ob.animation_data.action.copy()
+    try:
+        slot = getattr(ob.animation_data, "action_slot", None)
+        fc = next(f for f in adapters._fcurves(act, slot) if f.data_path == "location" and f.array_index == 2)
+        fc.update()
+        buf = [0.0] * (2 * len(fc.keyframe_points))
+        fc.keyframe_points.foreach_get("handle_left", buf)
+        return buf
+    finally:
+        bpy.data.actions.remove(act)
 
 
 def drv_state(ob):
@@ -374,6 +429,7 @@ def test_driver_envelope_points_come_back():
 
 
 if __name__ == "__main__":
+    H.run(test_keys_an_importer_added_come_back_as_they_were)
     H.run(test_keyframes_come_back)
     H.run(test_frame_change_is_not_a_step_and_gone_action_is_made_again)
     H.run(test_drivers_and_nla)
