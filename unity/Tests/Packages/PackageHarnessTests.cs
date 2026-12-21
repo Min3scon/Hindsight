@@ -75,6 +75,7 @@ namespace Hindsight.Packages.Tests
             string active = GraphicsSettings.currentRenderPipeline == null ? "Built-in" : GraphicsSettings.currentRenderPipeline.GetType().Name;
 #if HS_HDRP
             Assert.AreEqual("HDRenderPipelineAsset", active);
+            Assert.AreEqual(ColorSpace.Linear, PlayerSettings.colorSpace, "HDRP renders nothing in Gamma, only an error");
 #elif HS_URP
             Assert.AreEqual("UniversalRenderPipelineAsset", active);
 #else
