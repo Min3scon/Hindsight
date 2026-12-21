@@ -39,6 +39,8 @@ PHASES = ("record", "scrub", "reload", "addon missing", "addon state")
 NOT_STATE = {
     ("objects", "select"): "mmd_tools' Object.select is a SKIP_SAVE get/set proxy of select_get(): view-layer "
                            "selection, which the recorder does not record by design (datarec.py) and the oracle skips",
+    ("scenes", "muv_align_uv_cursor_cursor_loc"): "Magic UV's getter reads the UV Editor's 2D cursor (op/align_uv_cursor.py) "
+                                                  "and raises with no Image Editor open: a value of the editor, not the file",
 }
 # #245: a family of get/set proxies, (collection, property-name prefix) -> why
 NOT_STATE_PREFIX = {

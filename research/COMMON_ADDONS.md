@@ -114,6 +114,17 @@ Second pass (2026-12-01, every difference listed, not the first three):
 - **Switching the render engine to Cycles** is a step, as it should be; the harness doesn't read render settings, so
   it lists it as "a step with no change it reads".
 
+### #15 batch 5: ranks 25-30 of the free list (`tests/test_bl_addon_batch5.py`, 4.2.23 to 5.3.0)
+
+| Add-on | Result |
+|---|---|
+| EdgeFlow | pass: Set Flow, Set Curve and Set Linear on a bent row of a grid, one step each (its poll needs a 3D View and its `execute` reads `is_invoked` before any invoke: the scenario sets that) |
+| Align Tools | pass: two align steps on the meshes of the scene |
+| Curve Tools | pass (24 settings swept) |
+| Magic UV | pass once one read is left out: Scene `muv_align_uv_cursor_cursor_loc` has a getter that reads the UV Editor's cursor and raises with no editor open, so it is not file state (`NOT_STATE`); no operator scenario yet (they need UVs and an Image Editor) |
+| Screencast Keys | pass, nothing it keeps on a datablock; its tools are modal and need a window (by-hand tier) |
+| 3D Viewport Pie Menus | **add-on bug, not Hindsight's**: after it is switched off and on in one session it does not register again (its `register()` skips when its own `_VPM_AGENT_IMMEDIATE_REGISTER_DONE` flag is set and waits for a timer), so the harness's add-on-missing phase reads its Scene collections as missing. Not in the batch test. |
+
 ### Not done yet in #15
 
 - The free add-ons on the list below and the paid ones: they need downloading, which needs the owner's approval

@@ -190,5 +190,53 @@
   "sha256": "68a98d3c992800dbb76d580835be0d4c023696d8fdcb41e590ec0c367876442a",
   "blender_min": "4.3.0",
   "blender_max": null
+ },
+ {
+  "id": "EdgeFlow",
+  "version": "1.1.2",
+  "url": "https://extensions.blender.org/download/sha256:4fa53590a837813c72dc9ed0a416f8e3de61352abb262b461974cd9f7092b1c1/add-on-edgeflow-v1.1.2.zip",
+  "sha256": "4fa53590a837813c72dc9ed0a416f8e3de61352abb262b461974cd9f7092b1c1",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "screencast_keys",
+  "version": "4.2.2",
+  "url": "https://extensions.blender.org/download/sha256:dc9f079d49cf18058646a0d8c0efc88c2928554f6960cf1bff5fbabf6dd48bc4/add-on-screencast-keys-v4.2.2.zip",
+  "sha256": "dc9f079d49cf18058646a0d8c0efc88c2928554f6960cf1bff5fbabf6dd48bc4",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "curve_tools",
+  "version": "0.4.6",
+  "url": "https://extensions.blender.org/download/sha256:af1e26d5e38c0c024598898e31e35373c978505a1942deb12588ef87ad85696f/add-on-curve-tools-v0.4.6.zip",
+  "sha256": "af1e26d5e38c0c024598898e31e35373c978505a1942deb12588ef87ad85696f",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "magic_uv",
+  "version": "6.7.1",
+  "url": "https://extensions.blender.org/download/sha256:09451ad3876aa1a1f693cdce4a5837e9a6c69cfc96cfc292ebc398a529d28571/add-on-magic-uv-v6.7.1.zip",
+  "sha256": "09451ad3876aa1a1f693cdce4a5837e9a6c69cfc96cfc292ebc398a529d28571",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "viewport_pie_menus",
+  "version": "1.7.6",
+  "url": "https://extensions.blender.org/download/sha256:42e9a364a82d080918883b56641102fa1188af897d397589553e721289a8a1ce/add-on-viewport-pie-menus-v1.7.6.zip",
+  "sha256": "42e9a364a82d080918883b56641102fa1188af897d397589553e721289a8a1ce",
+  "blender_min": "5.0.0",
+  "blender_max": "6.0.0"
+ },
+ {
+  "id": "align_tools",
+  "version": "0.3.6",
+  "url": "https://extensions.blender.org/download/sha256:741ca75b391bda65d2dc22160b4f594b7d4ed9a8772dd055535b7c2c7eb9b9de/add-on-align-tools-v0.3.6.zip",
+  "sha256": "741ca75b391bda65d2dc22160b4f594b7d4ed9a8772dd055535b7c2c7eb9b9de",
+  "blender_min": "4.2.0",
+  "blender_max": null
  }
 ]
