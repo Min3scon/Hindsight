@@ -180,6 +180,8 @@ Splines (found walking back over "Auto-smooth tangents"): Splines fills a spline
 
 Closing and opening a scene at its newest step are steps of its own (#183); the harness checks that the steps after its last edit are scene steps that change nothing.
 
+Whose job (#283, decision 38; provisional, the recommended option, as no box was ticked by the deadline): what a package updates by itself is the package's. The harness leaves out four such states, each named with its reason where it is left out (`Driven`, `StaleAfterUndo`): the Unity camera that Cinemachine's brain moves, ProBuilder's and Polybrush's drawn meshes, and Splines' cached length. The details are below. If the other box is ticked, Hindsight must refresh them and these exclusions go.
+
 What the packages do themselves:
 
 - ProBuilder, Splines and Polybrush keep state derived from their serialized data (the drawn mesh; a spline's cached length; Polybrush's drawn mesh) and refresh it only from editor callbacks for the selection, an open inspector or the package's own window (ProBuilder's `UndoUtility`, Splines' `SplineContainerEditor`, the Polybrush window's `UndoRedoPerformed` for the objects it is editing). A jump that writes an unselected one leaves that state stale, as Unity's own Undo of an unselected one does. Their harness cases (`StaleAfterUndo`) check that state after the setup, each edit and reopening, not after a jump; with the check after a jump too, Polybrush fails "walking back to step 2: the drawn mesh is not Polybrush's vertices".
