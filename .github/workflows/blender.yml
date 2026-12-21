@@ -10,7 +10,6 @@
 #
 # Known failures that come from the machine, not from the code (the files still run, their logs are kept,
 # and the job summary lists them):
-#   test_bl_t1_migrate.py  needs .tmp/old/b1.zip, the beta 1 release zip, which is not in the repository.
 #   test_bl_metadata.py    (module job only) one test starts a Blender binary; the bpy module has none.
 name: Blender tests
 
@@ -60,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0            # test_bl_t1_migrate builds an old commit from history
+          fetch-depth: 0            # test_bl_t1_migrate builds two old commits from history
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -95,7 +94,7 @@ jobs:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --known-fail test_bl_t1_migrate.py --log ci-out/suite.log "$FILTER"
+            --log ci-out/suite.log "$FILTER"
       - name: Collect per-file results
         if: always()
         run: |
@@ -140,7 +139,7 @@ jobs:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
           python tools/ci/run_suite.py --python python \
-            --known-fail test_bl_t1_migrate.py --known-fail test_bl_metadata.py \
+            --known-fail test_bl_metadata.py \
             --log ci-out/suite.log "$FILTER"
       - name: Collect per-file results
         if: always()
