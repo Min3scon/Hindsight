@@ -39,6 +39,8 @@ PHASES = ("record", "scrub", "reload", "addon missing", "addon state")
 NOT_STATE = {
     ("objects", "select"): "mmd_tools' Object.select is a SKIP_SAVE get/set proxy of select_get(): view-layer "
                            "selection, which the recorder does not record by design (datarec.py) and the oracle skips",
+    ("scenes", "muv_align_uv_cursor_cursor_loc"): "Magic UV's getter reads the UV Editor's 2D cursor (op/align_uv_cursor.py) "
+                                                  "and raises with no Image Editor open: a value of the editor, not the file",
 }
 # #245: a family of get/set proxies, (collection, property-name prefix) -> why
 NOT_STATE_PREFIX = {
@@ -53,6 +55,8 @@ STORED_ONLY = {("scenes", "MPFB_MC_available_groups"), ("scenes", "MPFB_MW_verte
 GROUP_NOT_STATE = {
     ("mmd_root", "active_mesh_index"): "mmd_tools' getter returns the active object's scene index and writes it back "
                                        "on read (properties/root.py): selection, which the recorder does not record",
+    ("sun_pos_properties", "coordinates"): "Sun Position's text getter formats latitude and longitude, or returns the "
+                                           "parse error of the last text set (sun_calc.py): a read, not file state",
 }
 
 
@@ -192,8 +196,7 @@ def _addon_state(owned, registered):
         idb = getattr(bpy.data, coll).get(name)
         value = None if idb is None else (_stored(idb, ident) if (coll, ident) in STORED_ONLY
                                           else _read(getattr(idb, ident, None)))
-        if coll == "objects":
-            value = _drop_group_not_state(ident, value)
+        value = _drop_group_not_state(ident, value)
         out[f"{coll}[{name}].{ident}"] = None if idb is None else {"value": value,
                                                                     "custom": {k: v for k, v in O.id_props(idb).items() if k not in skip}}
     for ob in C.scene.objects:          # armatures an add-on makes or edits (rigify, poses, imports)

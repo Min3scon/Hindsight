@@ -275,6 +275,54 @@ def _edit_mesh_tools(tmp):
             ("offset edges", tool("HS Ring", lambda: bpy.ops.mesh.offset_edges()))]
 
 
+def _edgeflow(tmp):
+    def grid():
+        bpy.ops.mesh.primitive_grid_add(x_subdivisions=8, y_subdivisions=8, size=4, location=(0, 8, 0))
+        C.object.name = "HS Grid"
+        for v in C.object.data.vertices:         # a bent row to even out
+            if abs(v.co.y) < 0.01:
+                v.co.z = 0.3 * ((int(round(v.co.x * 2)) * 7) % 5 - 2)
+
+    def tool(fn):
+        def run():
+            def go():
+                bpy.ops.mesh.select_mode(type="VERT")
+                _select_verts("HS Grid", lambda bm: [v.index for v in bm.verts if abs(v.co.y) < 0.01])
+                bpy.ops.mesh.select_mode(type="EDGE")
+                for idname in ("set_edge_flow", "set_edge_curve", "set_edge_linear"):
+                    getattr(bpy.types, "MESH_OT_" + idname).is_invoked = False   # EdgeFlow reads it before any invoke
+                with _view3d():             # EdgeFlow's poll reads context.space_data
+                    fn()
+            _edit("HS Grid", go)
+        return run
+    return [("add a grid with a bent row", grid),
+            ("set edge flow", tool(lambda: bpy.ops.mesh.set_edge_flow())),
+            ("set edge curve", tool(lambda: bpy.ops.mesh.set_edge_curve())),
+            ("set edge linear", tool(lambda: bpy.ops.mesh.set_edge_linear()))]
+
+
+def _align_tools(tmp):
+    def align(**kw):
+        def run():
+            select("A")
+            for o in C.view_layer.objects:
+                o.select_set(o.type == "MESH")
+            return bpy.ops.object.align_tools(**kw)
+        return run
+    return [("add a cube to align", lambda: bpy.ops.mesh.primitive_cube_add(location=(5, 3, 2))),
+            ("align X to the centre", align(loc_x=True, ref1="1", ref2="1")),
+            ("align Y and Z to the minimum", align(loc_y=True, loc_z=True, ref1="0", ref2="0"))]
+
+
+def _tri_lighting(tmp):
+    def lights():
+        select("A")
+        C.scene.camera = bpy.data.objects["HS Cam"]      # it places the lights from the scene camera
+        with _view3d():                                  # and reads context.space_data
+            return bpy.ops.object.trilighting()
+    return [("tri-lighting around A", lights)]
+
+
 DXF = "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n4.0\n21\n1.0\n31\n0.0\n0\nCIRCLE\n8\n0\n10\n2.0\n20\n2.0\n30\n0.0\n40\n1.5\n0\nENDSEC\n0\nEOF\n"
 
 
@@ -373,4 +421,8 @@ SCENARIOS = {
     "bl_ext.user_default.import_autocad_dxf_format_dxf": _dxf,
     "bl_ext.user_default.measureit": _measureit,
     "bl_ext.user_default.node_arrange": _node_arrange,
+    "io_scene_3ds": _export_import("3ds", lambda: bpy.ops.export_scene.max3ds, lambda: bpy.ops.import_scene.max3ds),
+    "bl_ext.user_default.tri_lighting": _tri_lighting,
+    "bl_ext.user_default.EdgeFlow": _edgeflow,
+    "bl_ext.user_default.align_tools": _align_tools,
 }

@@ -30,6 +30,6 @@ def test_node_arrange_skips_only_without_ui_scale():
 
 
 if __name__ == "__main__":
-    test_orphan_collections_are_linked_in_but_others_are_left()
-    test_node_arrange_skips_only_without_ui_scale()
-    print("ok")
+    H.run(test_orphan_collections_are_linked_in_but_others_are_left)
+    H.run(test_node_arrange_skips_only_without_ui_scale)
+    H.finish()

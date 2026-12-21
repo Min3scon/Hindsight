@@ -114,6 +114,31 @@ Second pass (2026-12-01, every difference listed, not the first three):
 - **Switching the render engine to Cycles** is a step, as it should be; the harness doesn't read render settings, so
   it lists it as "a step with no change it reads".
 
+### #15 batch 5: ranks 25-30 of the free list (`tests/test_bl_addon_batch5.py`, 4.2.23 to 5.3.0)
+
+| Add-on | Result |
+|---|---|
+| EdgeFlow | pass: Set Flow, Set Curve and Set Linear on a bent row of a grid, one step each (its poll needs a 3D View and its `execute` reads `is_invoked` before any invoke: the scenario sets that) |
+| Align Tools | pass: two align steps on the meshes of the scene |
+| Curve Tools | pass (24 settings swept) |
+| Magic UV | pass once one read is left out: Scene `muv_align_uv_cursor_cursor_loc` has a getter that reads the UV Editor's cursor and raises with no editor open, so it is not file state (`NOT_STATE`); no operator scenario yet (they need UVs and an Image Editor) |
+| Screencast Keys | pass, nothing it keeps on a datablock; its tools are modal and need a window (by-hand tier) |
+| 3D Viewport Pie Menus | **add-on bug, not Hindsight's**: after it is switched off and on in one session it does not register again (its `register()` skips when its own `_VPM_AGENT_IMMEDIATE_REGISTER_DONE` flag is set and waits for a timer), so the harness's add-on-missing phase reads its Scene collections as missing. Not in the batch test. |
+
+### #15 batch 6: ranks 31-42 that run headless (`tests/test_bl_addon_batch6.py`, 4.2.23 to 5.3.0)
+
+| Add-on | Result |
+|---|---|
+| Autodesk 3DS (`io_scene_3ds`) | pass: export and import, one step each |
+| Tri-lighting | pass: three lights round the selected object (scene camera set, 3D View context) |
+| Sun Position | pass once `sun_pos_properties.coordinates` is left out (a text getter that formats latitude and longitude, or returns the parse error of the last text set: a read, not file state); latitude, longitude and the rest stay compared |
+| Bsurfaces | pass (10 settings swept; needs 4.3+) |
+| Export DXF | pass, no scenario (an exporter writes a file, nothing in the .blend) |
+| **Add Camera Rigs** | **open, probably Hindsight's**: Build Camera Rig (`object.build_camera_rig`) is one step, but going back past it and forward gives the camera `parent_type OBJECT` and no `parent_bone` where `BONE` / `Camera_Offset` was recorded (and `matrix_world` differs). A bone parent that is set by hand and walked passes, so it is likely the path that re-creates the objects. No scenario committed yet. |
+| **Camera Shakify** (4.4+) | **open, not looked into**: with a camera shake added, the add-on-missing phase reports "reopening without the add-on made a step". No scenario committed yet. |
+
+Skipped on purpose: `io_scene_max` needs a `.max` file (owner point: please provide one); Bonsai, MPFB-like archives over 25 MB were not run again.
+
 ### Not done yet in #15
 
 - The free add-ons on the list below and the paid ones: they need downloading, which needs the owner's approval

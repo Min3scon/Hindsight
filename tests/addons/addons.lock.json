@@ -190,5 +190,109 @@
   "sha256": "68a98d3c992800dbb76d580835be0d4c023696d8fdcb41e590ec0c367876442a",
   "blender_min": "4.3.0",
   "blender_max": null
+ },
+ {
+  "id": "EdgeFlow",
+  "version": "1.1.2",
+  "url": "https://extensions.blender.org/download/sha256:4fa53590a837813c72dc9ed0a416f8e3de61352abb262b461974cd9f7092b1c1/add-on-edgeflow-v1.1.2.zip",
+  "sha256": "4fa53590a837813c72dc9ed0a416f8e3de61352abb262b461974cd9f7092b1c1",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "screencast_keys",
+  "version": "4.2.2",
+  "url": "https://extensions.blender.org/download/sha256:dc9f079d49cf18058646a0d8c0efc88c2928554f6960cf1bff5fbabf6dd48bc4/add-on-screencast-keys-v4.2.2.zip",
+  "sha256": "dc9f079d49cf18058646a0d8c0efc88c2928554f6960cf1bff5fbabf6dd48bc4",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "curve_tools",
+  "version": "0.4.6",
+  "url": "https://extensions.blender.org/download/sha256:af1e26d5e38c0c024598898e31e35373c978505a1942deb12588ef87ad85696f/add-on-curve-tools-v0.4.6.zip",
+  "sha256": "af1e26d5e38c0c024598898e31e35373c978505a1942deb12588ef87ad85696f",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "magic_uv",
+  "version": "6.7.1",
+  "url": "https://extensions.blender.org/download/sha256:09451ad3876aa1a1f693cdce4a5837e9a6c69cfc96cfc292ebc398a529d28571/add-on-magic-uv-v6.7.1.zip",
+  "sha256": "09451ad3876aa1a1f693cdce4a5837e9a6c69cfc96cfc292ebc398a529d28571",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "viewport_pie_menus",
+  "version": "1.7.6",
+  "url": "https://extensions.blender.org/download/sha256:42e9a364a82d080918883b56641102fa1188af897d397589553e721289a8a1ce/add-on-viewport-pie-menus-v1.7.6.zip",
+  "sha256": "42e9a364a82d080918883b56641102fa1188af897d397589553e721289a8a1ce",
+  "blender_min": "5.0.0",
+  "blender_max": "6.0.0"
+ },
+ {
+  "id": "align_tools",
+  "version": "0.3.6",
+  "url": "https://extensions.blender.org/download/sha256:741ca75b391bda65d2dc22160b4f594b7d4ed9a8772dd055535b7c2c7eb9b9de/add-on-align-tools-v0.3.6.zip",
+  "sha256": "741ca75b391bda65d2dc22160b4f594b7d4ed9a8772dd055535b7c2c7eb9b9de",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "autodesk_3ds_format",
+  "version": "3.0.2",
+  "url": "https://extensions.blender.org/download/sha256:b16aca18ac142f8826e9a3cfec4df2553a434df50ada1a5596f81a6ebcae3bc3/add-on-autodesk-3ds-format-v3.0.2.zip",
+  "sha256": "b16aca18ac142f8826e9a3cfec4df2553a434df50ada1a5596f81a6ebcae3bc3",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "camera_shakify",
+  "version": "0.5.1",
+  "url": "https://extensions.blender.org/download/sha256:40bb62e0960b301fe8c7b1de11ec959b8ce6c55ce03ed720c5c3b21c0c764e36/add-on-camera-shakify-v0.5.1.zip",
+  "sha256": "40bb62e0960b301fe8c7b1de11ec959b8ce6c55ce03ed720c5c3b21c0c764e36",
+  "blender_min": "4.4.0",
+  "blender_max": null
+ },
+ {
+  "id": "tri_lighting",
+  "version": "0.2.1",
+  "url": "https://extensions.blender.org/download/sha256:91bd27546e4be010ed03eb732dcf04500086ba79278c7259ec0912c996b3b04b/add-on-tri-lighting-v0.2.1.zip",
+  "sha256": "91bd27546e4be010ed03eb732dcf04500086ba79278c7259ec0912c996b3b04b",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "add_camera_rigs",
+  "version": "1.9.2",
+  "url": "https://extensions.blender.org/download/sha256:548ecf6372563948f5b3cf292dd01a3209f77ef730eb38b0197cd50ffd7377cd/add-on-add-camera-rigs-v1.9.2.zip",
+  "sha256": "548ecf6372563948f5b3cf292dd01a3209f77ef730eb38b0197cd50ffd7377cd",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "sun_position",
+  "version": "4.4.0",
+  "url": "https://extensions.blender.org/download/sha256:b8a83c2ff04fad709687de51065faf6add52e824ec06fef22b4a95fe98955856/add-on-sun-position-v4.4.0.zip",
+  "sha256": "b8a83c2ff04fad709687de51065faf6add52e824ec06fef22b4a95fe98955856",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "export_autocad_dxf_format_dxf",
+  "version": "2.3.0",
+  "url": "https://extensions.blender.org/download/sha256:15fbca721f7f1700c551a0b99a0e21e1953ab455e8ef674b4570086509ba8aa7/add-on-export-autocad-dxf-format-dxf-v2.3.0.zip",
+  "sha256": "15fbca721f7f1700c551a0b99a0e21e1953ab455e8ef674b4570086509ba8aa7",
+  "blender_min": "4.2.0",
+  "blender_max": null
+ },
+ {
+  "id": "bsurfaces_gpl_edition",
+  "version": "1.8.4",
+  "url": "https://extensions.blender.org/download/sha256:a521277138cf2bac92655e3e684f0714aafca25dd86fc5adc2e0f274df34dd6e/add-on-bsurfaces-gpl-edition-v1.8.4.zip",
+  "sha256": "a521277138cf2bac92655e3e684f0714aafca25dd86fc5adc2e0f274df34dd6e",
+  "blender_min": "4.3.0",
+  "blender_max": null
  }
 ]
