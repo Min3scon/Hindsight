@@ -10,6 +10,7 @@ Blender binary or the bpy module (never committed: a .blend keeps the path it wa
 Run: blender -b --factory-startup --python tests/test_bl_t1_migrate.py (or tests/run_tests.py).
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import io
 import json
 import subprocess
@@ -21,6 +22,7 @@ import tests.harness as H
 from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
+from hindsight.bl import persistence
 from hindsight.bl import runtime
 from hindsight.bl import prefs
 
@@ -99,6 +101,9 @@ def old_file(tag) -> tuple:
 def open_old(blend):
     def setup():
         H.fresh()
+        # a first open: the row before left unsaved steps in the file's crash journal, and they come back (#128)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(persistence.journal_path(blend))
         bpy.ops.wm.open_mainfile(filepath=blend)
     return setup
 
