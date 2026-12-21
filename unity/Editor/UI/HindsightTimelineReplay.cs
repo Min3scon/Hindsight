@@ -331,6 +331,7 @@ namespace Hindsight.Editor
                 EditorApplication.update -= ProcessStepChunk;
                 return;
             }
+            HindsightExportClock.Lap(ExportStage.Wait);
 
             int batchSize = HindsightSettings.Preferences != null
                 ? Mathf.Clamp(HindsightSettings.Preferences.previewOperationsPerUpdate, 16, 4096) : 256;
@@ -364,6 +365,7 @@ namespace Hindsight.Editor
 
             if (currentStep == targetStep) EditorApplication.update -= ProcessStepChunk;
             SceneView.RepaintAll();
+            HindsightExportClock.Lap(ExportStage.Replay);
         }
 
         private void ApplyReverse(HistoryRecord record)

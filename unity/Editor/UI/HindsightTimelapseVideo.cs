@@ -92,7 +92,9 @@ namespace Hindsight.Editor
             Unity.Collections.NativeArray<uint> pixels = frame.GetRawTextureData<uint>();
             if (current == null || current.Length != pixels.Length) current = new uint[pixels.Length];
             pixels.CopyTo(current);
-            if (!mustKeep && IsNearDuplicate(current, kept)) return false;
+            bool drop = !mustKeep && IsNearDuplicate(current, kept);
+            HindsightExportClock.Lap(ExportStage.Compare);
+            if (drop) return false;
             if (ffmpeg != null)
             {
                 try { input.Write(MemoryMarshal.AsBytes(current.AsSpan())); }

@@ -148,6 +148,9 @@ namespace Hindsight.Editor
         /// <summary>Called before each frame renders, with the frame's index; tests check the framing here and can fail an export.</summary>
         internal static event Action<Camera, int> FrameRendering;
 
+        /// <summary>After an MP4 frame went to the encoder, or was dropped as a near-duplicate (false): the bench.</summary>
+        internal static event Action<Texture2D, bool> FrameAdded;
+
         public static bool TrySetOutputFolder(string absolutePath, out string projectRelativePath)
         {
             projectRelativePath = null;
@@ -167,6 +170,7 @@ namespace Hindsight.Editor
         public static void Start()
         {
             if (IsRunning) return;
+            HindsightExportClock.Reset();
             HindsightPreferences prefs = HindsightSettings.Preferences;
             if (prefs == null) { Fail("The Hindsight preferences asset is missing."); return; }
             if (EditorApplication.isPlayingOrWillChangePlaymode) { Fail("Timelapse capture is available in Edit Mode only."); return; }
@@ -250,6 +254,7 @@ namespace Hindsight.Editor
                 Status = "Preparing timelapse...";
                 EditorApplication.update += Update;
                 NotifyStatusChanged();
+                HindsightExportClock.Lap(ExportStage.Open);
             }
             catch (Exception exception)
             {
@@ -418,6 +423,7 @@ namespace Hindsight.Editor
         private static void Update()
         {
             if (!IsRunning) { EditorApplication.update -= Update; return; }
+            HindsightExportClock.Lap(ExportStage.Wait);
             if (!HindsightTimelineReplay.IsPreviewing)
             {
                 Finish("Timelapse capture stopped because its replay preview was closed.", false);
@@ -427,6 +433,7 @@ namespace Hindsight.Editor
                     "Capturing frame " + (frameIndex + 1) + " of " + frameCount,
                     frameIndex / (float)frameCount))
             { Cancel(); return; }
+            HindsightExportClock.Lap(ExportStage.Progress);
             if (!HindsightTimelineReplay.IsSettled) return;
 
             try
@@ -434,6 +441,7 @@ namespace Hindsight.Editor
                 if (measureIndex >= 0)
                 {
                     MeasureShot();
+                    HindsightExportClock.Lap(ExportStage.Plan);
                     return;
                 }
                 if (frameIndex >= frameCount)
@@ -442,6 +450,7 @@ namespace Hindsight.Editor
                         gifEncoder.Complete();
                     else
                         video.Complete();
+                    HindsightExportClock.Lap(ExportStage.Drain);
                     if (!File.Exists(partialVideoPath) || new FileInfo(partialVideoPath).Length == 0)
                         throw new IOException(captureFormat == HindsightTimelapseFormat.GIF
                             ? "The GIF encoder did not produce an output file."
@@ -451,6 +460,7 @@ namespace Hindsight.Editor
                     AssetDatabase.Refresh();
                     LastOutputPath = outputAssetPath + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
                     Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : ""), true);
+                    HindsightExportClock.Lap(ExportStage.Close);
                     return;
                 }
 
@@ -507,14 +517,22 @@ namespace Hindsight.Editor
                 // Without a graphics device (batchmode -nographics) Camera.Render crashes the editor: the frame stays blank.
                 if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
                 {
+                    HindsightExportClock.Lap(ExportStage.Other);
                     exportCamera.Render();
+                    HindsightExportClock.Lap(ExportStage.Draw);
                     RenderTexture.active = renderTarget;
                     readback.ReadPixels(new Rect(0, 0, frameWidth, frameHeight), 0, 0, false);
                     readback.Apply(false, false);
+                    HindsightExportClock.Lap(ExportStage.ReadBack);
                 }
                 if (captureFormat == HindsightTimelapseFormat.GIF)
                     gifEncoder.AddFrame(readback);
-                else video.AddFrame(readback, index == 0 || index == frameCount - 1);
+                else
+                {
+                    bool kept = video.AddFrame(readback, index == 0 || index == frameCount - 1);
+                    HindsightExportClock.Lap(ExportStage.Encode);
+                    FrameAdded?.Invoke(readback, kept);
+                }
             }
             finally { RenderTexture.active = previousTarget; }
         }
