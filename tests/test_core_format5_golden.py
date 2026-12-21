@@ -6,13 +6,15 @@ metas hold what a step part's metas JSON has to write exactly (quotes, backslash
 and astral characters in the labels; floats of every form, NaN and the infinities; big ints; bools and None; nested
 extras; an extra with "_snapshots"; a tuple, a numpy value and a non-str key, which json.dumps hands to its default
 or converts), saved twice (the second after two more steps), and the SHA-256 of the index and of every step part
-compared with the digests the engine before R120 wrote (the engine of R119, cb6199f). Plain Python plus numpy.
+compared with the digests the engine before R120 wrote (the engine of R119, cb6199f). Quick zstd was level 3 then
+(R116 made it 9), so the engine writes at level 3 here (`_quick_level`). Plain Python plus numpy.
 """
 import hashlib
 import numpy as np
 
 from hindsight.core import delta as D
 from hindsight.core import persist as P
+from hindsight.core import native
 from hindsight.core.history import History
 from hindsight.core.registry import Registry
 from hindsight.core.types import DELTA, POSITION_KEY, Entry, Step
@@ -64,6 +66,7 @@ def saves(part_limit):
     """One step per step part (part_limit 1: the plain metas alone in theirs), a few, all of them."""
     limit, writer = P.PART_LIMIT, P.WRITER
     P.PART_LIMIT, P.WRITER = part_limit, "Hindsight"
+    native.ENGINE._quick_level(3)
     try:
         reg = _registry()
         first = _digests(*P.registry_to_format5(reg, "auto"))
@@ -73,6 +76,7 @@ def saves(part_limit):
         return first, _digests(*P.registry_to_format5(reg, "auto"))
     finally:
         P.PART_LIMIT, P.WRITER = limit, writer
+        native.ENGINE._quick_level(0)
 
 
 LIMITS = (1, 300, 1 << 20)
