@@ -125,6 +125,15 @@ as the only persistent state. Decisions taken for that plan:
 - Work is done by at most four agents at a time (two bursts of ten hit the usage limit); the main
   session reviews, re-runs the tests and merges. Nothing counts as done on an agent's word.
 
+## Movie Mode decisions 14 and 18 (#283, recommendations applied 2026-12-20)
+
+- 14: the Movie Mode panel switch can only switch Movie Mode off (greyed while off, `ui_panel.py`);
+  Create time lapse is the only way to switch it on. Test: `test_panel_switch_only_switches_movie_mode_off`.
+- 18: both #107 bugs are fixed before release by #108's commits (stroke at the end moves the Step value;
+  a change still settling, or an operator that just ended, is recorded before a jump). The two tests the
+  first patch broke, `test_save_and_reload` and `test_crash_recovery_replays_the_visits`, pass on all five
+  Blenders.
+
 ## Beta 3 job (owner, 2026-11-18, in a cloud sandbox)
 
 Owner's requests, in order: Movie Mode camera that has the whole model in frame, good lighting even
