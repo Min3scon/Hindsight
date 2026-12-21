@@ -129,7 +129,38 @@ namespace Hindsight.Editor
             return list;
         }
 
-        public void Apply(SceneStep step) => Apply(JournalStepWriter.ToRecord(step).CopyPayload());
+        internal static int JsonParses; // payloads parsed by Apply(byte[]), so a test sees a step applied without one (U035)
+
+        /// <summary>Applies a step as it is written, without the JSON round trip of <see cref="Apply(byte[])"/> (U035): the same
+        /// entries, built from the step's own changes.</summary>
+        public void Apply(SceneStep step)
+        {
+            if (step == null || (step.Objects.Count + step.Assets.Count == 0) == (step.Scene == null))
+                throw new ArgumentException("A step needs at least one object or asset, or else a scene event.", nameof(step));
+            var entries = new List<EntryView>(step.Objects.Count);
+            foreach (ObjectChange change in step.Objects)
+            {
+                var entry = new EntryView
+                {
+                    objectId = change.ObjectId,
+                    change = change.Type == ObjectChangeType.Created ? "created" : change.Type == ObjectChangeType.Deleted ? "deleted" : "changed",
+                    after = CopyOf(change.After),
+                    properties = new PropertyView[change.Properties.Count],
+                    componentsRemoved = change.ComponentsRemoved.ToArray()
+                };
+                for (int p = 0; p < entry.properties.Length; p++)
+                    entry.properties[p] = new PropertyView { component = change.Properties[p].Component, path = change.Properties[p].Path, after = change.Properties[p].After };
+                entries.Add(entry);
+            }
+            ApplyEntries(entries);
+        }
+
+        // As a JSON round trip gives it: a copy, and an object where the step had none.
+        private static SceneObjectState CopyOf(SceneObjectState s) => s == null ? new SceneObjectState() : new SceneObjectState
+        {
+            name = s.name, parentId = s.parentId, siblingIndex = s.siblingIndex, active = s.active, localPosition = s.localPosition,
+            localRotation = s.localRotation, localScale = s.localScale, componentTypes = s.componentTypes == null ? new string[0] : (string[])s.componentTypes.Clone()
+        };
 
         /// <summary>Applies one recorded step (its payload, JSON schema 2) forward: created and changed objects take
         /// their after state and values, deleted ones go, removed components shift the later ones of their type down.
@@ -137,13 +168,19 @@ namespace Hindsight.Editor
         public void Apply(byte[] payload)
         {
             if (payload.Length == 0) return; // an asset-deleted step: its data is gone
+            JsonParses++;
             StepView view;
             try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
             if (view == null || view.objects == null) return;
+            ApplyEntries(view.objects);
+        }
+
+        private void ApplyEntries(IEnumerable<EntryView> entries)
+        {
             var placed = new List<RecordedObject>();
             var placedIds = new List<string>();
-            foreach (EntryView entry in view.objects)
+            foreach (EntryView entry in entries)
             {
                 if (string.IsNullOrEmpty(entry.objectId)) continue;
                 Objects.TryGetValue(entry.objectId, out RecordedObject old);
@@ -1286,13 +1323,14 @@ namespace Hindsight.Editor
         }
 
         /// <summary>A step written: kept for jumps, applied to the current state, and every N steps a checkpoint.</summary>
-        private void Track(string sceneId, byte[] payload)
+        private void Track(string sceneId, byte[] payload, SceneStep step = null)
         {
             SceneHistory h = History(sceneId);
             SceneState current = CurrentOf(sceneId, h);
             h.Steps.Add(payload);
             if (current == null) return;
-            current.Apply(payload);
+            if (step != null && step.Scene == null) current.Apply(step); // U035: the step is in hand, so its JSON is not parsed again
+            else current.Apply(payload);
             if (h.Steps.Count % Math.Max(1, CheckpointEvery) == 0) WriteCheckpoint(sceneId, h, current, h.Steps.Count);
         }
 
