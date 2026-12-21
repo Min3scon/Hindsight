@@ -163,6 +163,13 @@ jobs:
           python tools/ci/run_suite.py --python python \
             --known-fail test_bl_t1_migrate.py --known-fail test_bl_metadata.py \
             --log ci-out/suite.log "$FILTER"
+      # The case passes quietly when Grease Pencil renders nothing; here it must really render (no skip).
+      - name: Grease Pencil really rendered (Windows, Mesa)
+        if: runner.os == 'Windows'
+        run: |
+          HS_RENDER_GP=1 python tests/test_bl_camrig_render_proof.py 2>&1 | tee gp.log
+          grep -q "Grease Pencil: .* steps rendered" gp.log
+          if grep -q "renders nothing" gp.log; then exit 1; fi
       - name: Collect per-file results
         if: always()
         run: |
