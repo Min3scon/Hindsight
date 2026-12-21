@@ -215,8 +215,8 @@ namespace Hindsight.Editor.Tests
                 StringAssert.Contains(EditorUtility.FormatBytes(size.Total), HindsightHistoryLimits.Readout(size, 1L << 30));
                 StringAssert.Contains(EditorUtility.FormatBytes(1L << 30), HindsightHistoryLimits.Readout(size, 1L << 30));
 
-                Assert.IsNull(HindsightHistoryLimits.Warning(size, size.Total * 2), "far under the budget");
-                StringAssert.Contains("%", HindsightHistoryLimits.Warning(size, size.Total + size.Total / 20), "near it");
+                Assert.IsNull(HindsightHistoryLimits.Warning(size, size.Total * 2, true), "far under the budget");
+                StringAssert.Contains("%", HindsightHistoryLimits.Warning(size, size.Total + size.Total / 20, true), "near it");
 
                 Assert.AreEqual(15, writer.StepCount(Scene));
                 long payloads = Enumerable.Range(0, 15).Sum(i => (long)writer.RecordAt(Scene, i).CopyPayload().Length);
@@ -232,6 +232,8 @@ namespace Hindsight.Editor.Tests
         {
             HindsightPreferences prefs = HindsightSettings.Preferences;
             int savedCap = prefs.maxStepsPerScene;
+            bool savedLimit = prefs.limitHistory;
+            prefs.limitHistory = true;   // #283 decision 40: the limits are opt-in
             prefs.maxStepsPerScene = 3;
             GameObject cube = null;
             try
@@ -260,11 +262,59 @@ namespace Hindsight.Editor.Tests
             finally
             {
                 prefs.maxStepsPerScene = savedCap;
+                prefs.limitHistory = savedLimit;
                 HindsightSettings.Save();   // a save during the test kept the cap of 3 for the next run
                 if (cube != null) Object.DestroyImmediate(cube);
             }
         }
 
+        // #283 decision 40: the limits are off by default and history is never dropped; only the size warning stays.
+        [UnityTest]
+        public IEnumerator ByDefaultNoStepIsEverDropped()
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            int savedCap = prefs.maxStepsPerScene;
+            prefs.maxStepsPerScene = 3;   // a cap that is set but not switched on
+            GameObject cube = null;
+            try
+            {
+                Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                yield return CheckpointTests.WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+                var writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+                string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+                cube = new GameObject("HS283");
+                Undo.RegisterCreatedObjectUndo(cube, "Create");
+                for (int i = 1; i <= 6; i++)
+                {
+                    int before = writer.StepCount(sceneId);
+                    Undo.IncrementCurrentGroup();
+                    Undo.RecordObject(cube.transform, "Move");
+                    cube.transform.localPosition = new Vector3(i, 0, 0);
+                    yield return CheckpointTests.WaitUntil(() => writer.StepCount(sceneId) > before, "a step after move " + i);
+                }
+                int reached = writer.StepCount(sceneId);
+                Assert.Greater(reached, 3);
+                double end = EditorApplication.timeSinceStartup + 6;   // long enough for the recorder's settle pass
+                while (EditorApplication.timeSinceStartup < end) yield return null;
+                Assert.AreEqual(reached, writer.StepCount(sceneId), "no step went: the limits are off");
+            }
+            finally
+            {
+                prefs.maxStepsPerScene = savedCap;
+                HindsightSettings.Save();
+                if (cube != null) Object.DestroyImmediate(cube);
+            }
+        }
+
+        [Test]
+        public void TheSizeWarningOfAnUnlimitedHistoryDoesNotPromiseDrops()
+        {
+            var size = new HindsightHistoryLimits.HistorySize { Journal = 100 };
+            string warning = HindsightHistoryLimits.Warning(size, 100, limited: false);
+            StringAssert.Contains("100%", warning);
+            StringAssert.DoesNotContain("go", warning.Replace("good", ""), "nothing is dropped, so it does not say steps go");
+            StringAssert.Contains("go", HindsightHistoryLimits.Warning(size, 100, limited: true), "with the limits on, the oldest steps go");
+        }
         private static void AssertSame(SceneState expected, SceneState actual, string what)
         {
             List<string> differences = expected.Differences(actual, 12);

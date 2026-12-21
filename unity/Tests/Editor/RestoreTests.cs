@@ -625,11 +625,14 @@ namespace Hindsight.Editor.Tests
             string report = string.Format(System.Globalization.CultureInfo.InvariantCulture,
                 "#179 jump budgets, 5,000 objects, 1,000 steps, N={0}: one step median {1:F1} ms, worst {2:F1} ms; far jump median {3:F0} ms, worst {4:F0} ms; recorder after a far jump {5:F1} ms",
                 EngineStepWriter.CheckpointEvery, Median(new List<double>(one)), Max(one), Median(new List<double>(far)), Max(far), recorder);
+            // #283 decision 42: on a busy PC the budgets scale by PerfTests' load margin (1 when idle, at most 4), as PerfTests' do.
+            double load = PerfTests.LoadFactor(PerfTests.SpinMs());
+            report += string.Format(System.Globalization.CultureInfo.InvariantCulture, "; load margin x{0:F2}", load);
             Debug.Log(report);
             AssertDigest(writer.StateAt(sceneId, Jumps.Position(sceneId), out _), "the big scene after the jumps");
-            Assert.Less(Median(new List<double>(one)), OneStepMs, report);
-            Assert.Less(Max(far), AnyJumpMs, report);
-            Assert.Less(recorder, RecorderAfterJumpMs, report);
+            Assert.Less(Median(new List<double>(one)), OneStepMs * load, report);
+            Assert.Less(Max(far), AnyJumpMs * load, report);
+            Assert.Less(recorder, RecorderAfterJumpMs * load, report);
             Assert.AreEqual(1001, writer.StepCount(sceneId), "jumps are not steps: the save step (#183) and the 1,000 moves");
         }
 

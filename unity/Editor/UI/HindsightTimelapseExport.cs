@@ -450,7 +450,7 @@ namespace Hindsight.Editor
                     WriteManifest();
                     AssetDatabase.Refresh();
                     LastOutputPath = outputAssetPath + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
-                    Finish("Timelapse saved to " + LastOutputPath, true);
+                    Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : ""), true);
                     return;
                 }
 

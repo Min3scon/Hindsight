@@ -241,9 +241,10 @@ namespace Hindsight.Editor
                + Bytes(s.Files) + ", " + s.AssetVersions.ToString("N0") + " asset versions " + Bytes(s.Assets) + ")";
 
         /// <summary>The warning before the budget is reached, or null under <see cref="WarnShare"/> of it.</summary>
-        public static string Warning(HistorySize s, long budget)
+        public static string Warning(HistorySize s, long budget, bool limited)
             => s.Total < WarnShare * budget ? null
-                : "Hindsight's history is at " + (int)(100.0 * s.Total / budget) + "% of its disk budget (" + Bytes(budget) + "): past it, the oldest steps go.";
+                : "Hindsight's history is at " + (int)(100.0 * s.Total / budget) + "% of its " + (limited ? "disk budget (" : "size warning (") + Bytes(budget) + "): "
+                  + (limited ? "past it, the oldest steps go." : "no step is dropped; clear history or turn on the limits (Preferences > Hindsight > History) to free space.");
 
         public static string SceneReadout(EngineStepWriter writer, string sceneId)
         {
@@ -335,12 +336,19 @@ namespace Hindsight.Editor
         {
             HindsightPreferences prefs = HindsightSettings.Preferences;
             if (writer == null || prefs == null || HindsightTimelineReplay.IsPreviewing || HindsightTimelapseExport.IsRunning) return 0;
+            bool limited = prefs.limitHistory;
             int cap = Cap(prefs);
             long budget = Budget(prefs);
             if (applied == (writer.TotalSteps, cap, budget)) return 0;
             int n = 0;
             try
             {
+                if (!limited)   // #283 decision 40: never drop; only warn near the size
+                {
+                    if (!warned && Warning(Measure(ProjectRoot), budget, false) is string note) { warned = true; Debug.LogWarning(note); }
+                    applied = (writer.TotalSteps, cap, budget);
+                    return 0;
+                }
                 string root = ProjectRoot;
                 AssetBlobStore store = HindsightAssetHistory.Store;
                 var held = new List<string>(HindsightAssetHistory.HeldVersions());
@@ -357,7 +365,7 @@ namespace Hindsight.Editor
                 if (fitted > 0)
                     Tell(ref toldBudget, "Hindsight's history reached its disk budget of " + Bytes(budget) + " (Preferences > Hindsight > History): its oldest "
                         + fitted.ToString("N0") + " steps went, with the asset versions only they used.");
-                else if (!warned && Warning(size, budget) is string warning) { warned = true; Debug.LogWarning(warning); }
+                else if (!warned && Warning(size, budget, true) is string warning) { warned = true; Debug.LogWarning(warning); }
                 n = capped + fitted;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -382,7 +390,7 @@ namespace Hindsight.Editor
             if (prefs == null) return;
             long budget = Budget(prefs);
             HistorySize size = Measure(ProjectRoot);
-            string warning = Warning(size, budget);
+            string warning = Warning(size, budget, prefs.limitHistory);
             string scene = "";
             if (HindsightSceneCapture.DefaultWriter is EngineStepWriter writer)
             {
