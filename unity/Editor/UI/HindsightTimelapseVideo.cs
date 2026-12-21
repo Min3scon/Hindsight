@@ -41,6 +41,7 @@ namespace Hindsight.Editor
 
         internal int EncodedFrames { get; private set; }
         internal string Encoder { get; private set; }
+        internal string SizeNotice { get; private set; }
 
         internal HindsightTimelapseVideo(string path, int width, int height, HindsightVideoCodec codec = HindsightVideoCodec.H265)
             : this(path, width, height, UseFfmpeg ? FindFfmpeg() : null, null, null, codec, true) { }
@@ -119,6 +120,13 @@ namespace Hindsight.Editor
                 return;
             }
             Dispose();
+            // #283 decision 28: MediaEncoder overshoots the budget (U007); the bigger file is kept and the user is told.
+            if (EncodedFrames > 0 && new FileInfo(path).Length > Budget(EncodedFrames))
+            {
+                SizeNotice = "Without ffmpeg on PATH the video is " + EditorUtility.FormatBytes(new FileInfo(path).Length) + ", over its size budget of "
+                    + EditorUtility.FormatBytes((long)Budget(EncodedFrames)) + "; install ffmpeg for a smaller file.";
+                Debug.LogWarning("Hindsight: " + SizeNotice);
+            }
         }
 
         /// <summary>The size budget for this clip's length (#174's rate).</summary>
