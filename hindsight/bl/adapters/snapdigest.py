@@ -145,11 +145,17 @@ def _digest(raw: bytes, blocks: list, info: tuple = (-1, {})) -> bytes:
     return h.digest()
 
 
-def _dna_digest(raw: bytes, blocks: list) -> tuple:
-    """(DNA block, its id, _digest) of a snapshot written with its DNA."""
+def _dna_of(raw: bytes, blocks: list) -> tuple:
+    """(DNA block, its id, its _dna_info, read once per DNA) of a snapshot written with its DNA."""
     mv = memoryview(raw)
     dna = b"".join(mv[p:p + n] for p, c, n in blocks if c == b"DNA1")
     did = hashlib.blake2b(dna, digest_size=8).hexdigest() if blocks else ""
     if did and did not in _DINFO:
         _DINFO[did] = _dna_info(raw, blocks)
-    return dna, did, _digest(raw, blocks, _DINFO.get(did, (-1, {})))
+    return dna, did, _DINFO.get(did, (-1, {}))
+
+
+def _dna_digest(raw: bytes, blocks: list) -> tuple:
+    """(DNA block, its id, _digest) of a snapshot written with its DNA."""
+    dna, did, info = _dna_of(raw, blocks)
+    return dna, did, _digest(raw, blocks, info)
