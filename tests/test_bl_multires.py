@@ -414,9 +414,6 @@ def test_jumps_in_sculpt_mode_over_an_object_mode_change():
     """Jumps while in Sculpt Mode (from a frame handler too, as Movie Mode plays: the restore waits for a
     timer, which runs between frames) across a visit and an Object Mode change: the steps stay as they
     were (leaving Sculpt Mode takes no step) and each position is exact afterwards."""
-    if bpy.app.version < (5, 0, 0):
-        print("SKIP test_jumps_in_sculpt_mode_over_an_object_mode_change: D223 (4.2 takes a step on leaving)")
-        return
     for handler in (False, True):
         ob, states = start()
         states.append(visit(ob, 1))
@@ -466,17 +463,18 @@ def test_digest_reads_the_mesh_not_its_materials():
             owner = code
         by_id.append((pos, code, ln, owner))
     bh = 32 if raw[7:9] == b"17" else 24
-    ma = [(p, ln) for p, c, ln, o in by_id if o == b"MA\x00\x00" and ln > 8]
-    me = [(p, ln) for p, c, ln, o in by_id if o == b"ME\x00\x00" and c == b"DATA" and ln > 8]
+    # (ln counts the block's head: D223, its middle was past a short block, in the next one's address)
+    ma = [(p, ln) for p, c, ln, o in by_id if o == b"MA\x00\x00" and ln - bh > 8]
+    me = [(p, ln) for p, c, ln, o in by_id if o == b"ME\x00\x00" and c == b"DATA" and ln - bh > 8]
     assert ma and me, (ma[:2], me[:2])
     d0 = multires.hash_of(raw)
     for p, ln in ma:
         x = bytearray(raw)
-        x[p + bh + ln // 2] ^= 0x07                     # a byte of the material's data
+        x[p + (bh + ln) // 2] ^= 0x07                   # a byte of the material's data
         assert multires.hash_of(bytes(x)) == d0, (p, ln)
     p, ln = me[0]
     y = bytearray(raw)
-    y[p + bh + ln // 2] ^= 0x07                         # a byte of the mesh's data
+    y[p + (bh + ln) // 2] ^= 0x07                       # a byte of the mesh's data
     assert multires.hash_of(bytes(y)) != d0
     assert multires.hash_of(b"not a blend file") != multires.hash_of(b"not a blend file!")   # every byte then
     # two writes of the same mesh give the same digest (on 5.0 to 5.2 the bytes themselves may differ)
@@ -484,8 +482,33 @@ def test_digest_reads_the_mesh_not_its_materials():
     print(f"PASS test_digest_reads_the_mesh_not_its_materials ({len(blocks)} blocks)")
 
 
+def test_digest_reads_the_mesh_not_its_addresses():
+    """D223: 4.2 writes memory addresses (a block's head, the pointers to it), and leaving Sculpt Mode after
+    a jump allocates a layer again: the same mesh at another address has the same digest."""
+    H.fresh()
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2)
+    ob = C.active_object
+    ob.modifiers.new("Multires", "MULTIRES")
+    bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+    raw = multires.snapshot_bytes(ob.data)
+    blocks = multires.blend_blocks(raw)
+    bh = 32 if raw[7:9] == b"17" else 24
+    heads = {int.from_bytes(raw[p + 8:p + 16], "little"): p for p, c, _ln in blocks if c == b"DATA"}
+    me, n = next((p, ln) for p, c, ln in blocks if c == b"ME\x00\x00")
+    # a pointer of the mesh to one of its data blocks
+    w = next(i for i in range(me + bh, me + n - 7, 8) if int.from_bytes(raw[i:i + 8], "little") in heads)
+    old = int.from_bytes(raw[w:w + 8], "little")
+    new = (old ^ (1 << 44)).to_bytes(8, "little")
+    moved = bytearray(raw)
+    moved[w:w + 8] = new                                    # the pointer and the block's head: allocated again
+    moved[heads[old] + 8:heads[old] + 16] = new
+    assert multires.hash_of(bytes(moved)) == multires.hash_of(raw)
+    print("PASS test_digest_reads_the_mesh_not_its_addresses")
+
+
 if __name__ == "__main__":
-    for t in (test_digest_reads_the_mesh_not_its_materials, test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
+    for t in (test_digest_reads_the_mesh_not_its_materials, test_digest_reads_the_mesh_not_its_addresses,
+              test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
