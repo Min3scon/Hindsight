@@ -46,7 +46,7 @@ namespace Hindsight.Editor
         private static readonly ICheckpointCodec Pack = new ZlibCheckpointCodec(System.IO.Compression.CompressionLevel.Optimal);
 
         [Serializable] private sealed class Doc { public int format; public int file; public string writer; public string scene; public int steps; public int codec; public Part[] parts; public Blob[] checkpoints; }
-        [Serializable] private sealed class Part { public long first; public int count; public int len; public int raw; public long crc; }
+        [Serializable] private sealed class Part { public long first; public int count; public int len; public int raw; public long crc; public long sig; }
         [Serializable] private sealed class Blob { public int step; public int len; public int raw; public long crc; }
 
         public static string SiblingOf(string scenePath) => Path.ChangeExtension(scenePath, Extension);
@@ -60,18 +60,43 @@ namespace Hindsight.Editor
             return Path.GetFullPath(SiblingOf(scene));
         }
 
-        public static byte[] Build(HindsightFileContents contents)
+        /// <summary>Test hook: how many steps <see cref="Build"/> packed (a reused part packs none).</summary>
+        internal static long StepsPacked;
+
+        public static byte[] Build(HindsightFileContents contents) => Build(contents, null);
+
+        /// <summary>Format 5 as Blender saves it: parts the file already holds, whose steps and metas are unchanged (their
+        /// signature matches), are copied as packed; only the steps after them are packed. A file that cannot be read
+        /// as a previous version just means everything is packed (#181).</summary>
+        // shortcut: each save adds its own small part, never merged with the last one; merge them if a file ever holds thousands.
+        private static byte[] Build(HindsightFileContents contents, byte[] previous)
         {
             var blobs = new List<byte[]>();
             var parts = new List<Part>();
+            List<KeyValuePair<Part, byte[]>> old = PackedParts(previous);
+            int reuse = 0;
             for (int first = 0; first < contents.Steps.Count;)
             {
+                if (reuse < old.Count)
+                {
+                    Part was = old[reuse].Key;
+                    if (was.first == first && was.sig != 0 && was.count <= contents.Steps.Count - first
+                        && Signature(contents, first, was.count, MetasOf(contents, first, was.count)) == (uint)was.sig)
+                    {
+                        parts.Add(was);
+                        blobs.Add(old[reuse++].Value);
+                        first += was.count;
+                        continue;
+                    }
+                    reuse = old.Count; // the steps from here on are not the file's
+                }
                 int n = 0;
                 for (long raw = 0; first + n < contents.Steps.Count && raw < PartRaw; n++) raw += contents.Steps[first + n].Length + contents.Metas[first + n].Length;
-                byte[] metas = Encoding.UTF8.GetBytes("[" + string.Join(",", contents.Metas.GetRange(first, n)) + "]");
+                byte[] metas = MetasOf(contents, first, n);
                 byte[] part = Format5.BuildPart((ulong)first, contents.Steps.GetRange(first, n), metas).Part;
                 byte[] blob = Pack.Compress(part);
-                parts.Add(new Part { first = first, count = n, len = blob.Length, raw = part.Length, crc = HindsightEngine.Crc32(blob) });
+                StepsPacked += n;
+                parts.Add(new Part { first = first, count = n, len = blob.Length, raw = part.Length, crc = HindsightEngine.Crc32(blob), sig = Signature(contents, first, n, metas) });
                 blobs.Add(blob);
                 first += n;
             }
@@ -96,11 +121,51 @@ namespace Hindsight.Editor
             return output.ToArray();
         }
 
+        private static byte[] MetasOf(HindsightFileContents c, int first, int n) => Encoding.UTF8.GetBytes("[" + string.Join(",", c.Metas.GetRange(first, n)) + "]");
+
+        /// <summary>A CRC-32 over each step's CRC-32 and the metas: it changes when any step or meta of the part does.</summary>
+        private static uint Signature(HindsightFileContents c, int first, int n, byte[] metas)
+        {
+            var bytes = new byte[n * 4 + metas.Length];
+            for (int i = 0; i < n; i++) BitConverter.GetBytes(HindsightEngine.Crc32(c.Steps[first + i])).CopyTo(bytes, i * 4);
+            metas.CopyTo(bytes, n * 4);
+            return HindsightEngine.Crc32(bytes);
+        }
+
+        /// <summary>The step parts a previous file holds, each with its packed blob, up to the first that is not whole.</summary>
+        private static List<KeyValuePair<Part, byte[]>> PackedParts(byte[] bytes)
+        {
+            var found = new List<KeyValuePair<Part, byte[]>>();
+            try
+            {
+                if (bytes == null || bytes.Length < HeaderSize || bytes[0] != Magic[0] || bytes[1] != Magic[1] || bytes[2] != Magic[2] || bytes[3] != Magic[3] || bytes[4] != Version) return found;
+                long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
+                if (indexLength <= 0 || indexLength > bytes.Length - HeaderSize) return found;
+                Doc doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength))));
+                if (doc != null && doc.format > 5) throw new InvalidDataException("it was written by a newer Hindsight (format " + doc.format + ")");
+            if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.parts == null) return found;
+                long at = HeaderSize + indexLength;
+                foreach (Part part in doc.parts)
+                {
+                    if (part == null || part.len <= 0 || part.len > bytes.Length - at) break;
+                    byte[] blob = Slice(bytes, (int)at, part.len);
+                    if (HindsightEngine.Crc32(blob) != (uint)part.crc) break;
+                    found.Add(new KeyValuePair<Part, byte[]>(part, blob));
+                    at += part.len;
+                }
+            }
+            catch (Exception e) when (e is ArgumentException || e is InvalidDataException || e is OverflowException || e is IndexOutOfRangeException || e is FormatException) { }
+            return found;
+        }
+
         /// <summary>Writes the file crash-safely (a <c>.tmp</c> copy, synced, swapped in), after reading the bytes back
         /// and checking every step: a file that would not give the history back is never written.</summary>
         public static void Write(string path, HindsightFileContents contents)
         {
-            byte[] bytes = Build(contents);
+            byte[] previous = null;
+            try { if (File.Exists(path)) previous = File.ReadAllBytes(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            byte[] bytes = Build(contents, previous);
             HindsightFileContents back = Read(bytes);
             bool same = back.SceneId == contents.SceneId && back.Steps.Count == contents.Steps.Count && back.Checkpoints.Count == contents.Checkpoints.Count;
             for (int i = 0; same && i < back.Steps.Count; i++)
@@ -141,6 +206,7 @@ namespace Hindsight.Editor
             Doc doc;
             try { doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength)))); }
             catch (ArgumentException e) { throw new InvalidDataException("its index part is damaged", e); }
+            if (doc != null && doc.format > 5) throw new InvalidDataException("it was written by a newer Hindsight (format " + doc.format + ")");
             if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.steps < 0 || doc.parts == null || doc.checkpoints == null)
                 throw new InvalidDataException("its index part is not a Unity history's");
 
