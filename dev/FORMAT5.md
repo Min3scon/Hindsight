@@ -235,13 +235,10 @@ Each comes with a recommendation; none blocks the others.
    20,000 vertices. Recommended: treat it as a first stop and keep going towards about a kilobyte per step in the
    optimisation tickets, plus a round on the opening work that doesn't depend on the history (1.5 to 1.7 s on a
    1M-vertex mesh).
-8. **The step cap and the memory limit** (`DECISIONS.md`): today both drop a history's oldest steps on their own
-   (`max_steps`, 10,000 steps per object by default; `memory_limit_mb`, 4096 MB in all; `enforce_caps` in
-   `hindsight/core/store.py`). `DECISIONS.md` still lists the step cap (up to 100,000, default 10,000), but the
-   owner's later givens (2026-11-22) keep every step ("No merging or dropping of old steps"), and the design's target
-   of 100,000 steps is past the cap's default. Recommended: in V2 neither drops steps. The step cap goes, and the
-   memory limit warns instead of dropping. Steps then go only when the user asks: Delete earlier steps, or recording
-   after going back. No byte of format 5 changes either way, so #11 need not wait for it.
+8. **The step cap and the memory limit**: decided (decision 3, #283): neither drops steps. The step cap (`max_steps`)
+   is gone, and past the memory limit (`memory_limit_mb`, 4096 MB in all by default) `enforce` in
+   `hindsight/core/store.py` only packs and reports, and a warning shows. Steps go only when the user asks: Delete
+   earlier steps, or recording after going back. No byte of format 5 changed.
 9. **A wait in `save_pre`** (#44, review of this PR): today only `save_post` (`_mark_saved`) waits for the journal's helper
    thread, so a crash during a save can lose big records still queued. A requirement for #11, not an owner choice
    with a cost worth weighing: `save_pre` drains the helper first (`drain_journal_writer()`), at the price of waiting
