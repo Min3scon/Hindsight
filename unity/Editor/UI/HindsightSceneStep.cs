@@ -122,14 +122,28 @@ namespace Hindsight.Editor
         {
             if (step == null || (step.Objects.Count + step.Assets.Count == 0) == (step.Scene == null))
                 throw new ArgumentException("A step needs at least one object or asset, or else a scene event.", nameof(step));
-            var payload = new StepPayload
+            var guids = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (AssetChange asset in step.Assets) guids.Add(asset.guid);
+            bool manifestKnown = true;
+            foreach (ObjectChange change in step.Objects)
+            {
+                if (change.AssetGuids == null) manifestKnown = false;
+                else foreach (string guid in change.AssetGuids) guids.Add(guid);
+            }
+            string[] manifest = manifestKnown && guids.Count <= 1024 ? new List<string>(guids).ToArray() : null;
+            return new HistoryRecord(Guid.NewGuid(), step.UtcTicks != 0 ? step.UtcTicks : DateTime.UtcNow.Ticks,
+                step.SceneId, BranchId, step.Kind, SchemaVersion, Json(step), manifest);
+        }
+
+        /// <summary>The step as UTF-8 JSON schema 2.</summary>
+        internal static byte[] Json(SceneStep step)
+        {
+            if (step.Scene != null) return Encoding.UTF8.GetBytes(JsonUtility.ToJson(new SceneStepPayload { schemaVersion = SchemaVersion, scene = step.Scene }));
+            var payload = new JsonPayload
             {
                 schemaVersion = SchemaVersion, name = step.Name ?? string.Empty, objects = new ObjectEntry[step.Objects.Count],
                 assets = step.Assets.ToArray()
             };
-            var guids = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (AssetChange asset in step.Assets) guids.Add(asset.guid);
-            bool manifestKnown = true;
             for (int i = 0; i < step.Objects.Count; i++)
             {
                 ObjectChange change = step.Objects[i];
@@ -149,8 +163,6 @@ namespace Hindsight.Editor
                     entry.properties[p] = new PropertyEntry { component = property.Component, path = property.Path, before = property.Before, after = property.After };
                 }
                 payload.objects[i] = entry;
-                if (change.AssetGuids == null) manifestKnown = false;
-                else foreach (string guid in change.AssetGuids) guids.Add(guid);
             }
             if (payload.objects.Length > 0)
             {
@@ -158,16 +170,11 @@ namespace Hindsight.Editor
                 payload.before = payload.objects[0].before;
                 payload.after = payload.objects[0].after;
             }
-            string[] manifest = manifestKnown && guids.Count <= 1024 ? new List<string>(guids).ToArray() : null;
-            byte[] bytes = Encoding.UTF8.GetBytes(step.Scene != null
-                ? JsonUtility.ToJson(new SceneStepPayload { schemaVersion = SchemaVersion, scene = step.Scene })
-                : JsonUtility.ToJson(payload));
-            return new HistoryRecord(Guid.NewGuid(), step.UtcTicks != 0 ? step.UtcTicks : DateTime.UtcNow.Ticks,
-                step.SceneId, BranchId, step.Kind, SchemaVersion, bytes, manifest);
+            return Encoding.UTF8.GetBytes(JsonUtility.ToJson(payload));
         }
 
         [Serializable]
-        private sealed class StepPayload
+        private sealed class JsonPayload
         {
             public int schemaVersion;
             public string name;
