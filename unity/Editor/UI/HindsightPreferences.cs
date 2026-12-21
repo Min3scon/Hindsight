@@ -72,9 +72,11 @@ namespace Hindsight.Editor
         public HindsightVideoCodec timelapseCodec = HindsightVideoCodec.H265;
         [Tooltip("Number of newest timeline steps to retain when clearing history. -1 clears all steps.")]
         public int keepLastTimelineSteps = -1;
-        [Min(1), Tooltip("Most steps kept for one scene, up to 100,000 (Blender's Steps per object). Past it the oldest go, from a checkpoint, so every step kept still restores.")]
+        [Tooltip("Off (the default, #283 decision 40): no step is ever dropped and the readout only warns when the history nears the disk size below. On: the two limits below drop the oldest steps.")]
+        public bool limitHistory = false;
+        [Min(1), Tooltip("With the limits on: most steps kept for one scene, up to 100,000 (Blender's Steps per object). Past it the oldest go, from a checkpoint, so every step kept still restores.")]
         public int maxStepsPerScene = HindsightHistoryLimits.DefaultMaxSteps;
-        [Min(16), Tooltip("Most disk space the history takes, in MB: the journal, the scenes' .hindsight files and the stored asset versions. Past it the oldest steps go, with the asset versions only they used.")]
+        [Min(16), Tooltip("Most disk space the history takes, in MB: the journal, the scenes' .hindsight files and the stored asset versions. Warns near it; with the limits on, past it the oldest steps go, with the asset versions only they used.")]
         public int diskBudgetMB = HindsightHistoryLimits.DefaultDiskBudgetMB;
         [Tooltip("Output dimensions for the Hindsight capture.")]
         public HindsightTimelapseResolution timelapseResolution = HindsightTimelapseResolution.HD720;

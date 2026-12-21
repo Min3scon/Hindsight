@@ -243,6 +243,31 @@ namespace Hindsight.Editor.Tests
             finally { UnityEngine.Object.DestroyImmediate(frame); }
         }
 
+        // #283 decision 28: without ffmpeg the bigger file is accepted, and the user is told.
+        [Test]
+        public void WithoutFfmpegAFileOverTheSizeBudgetSaysSo()
+        {
+            string path = Temp("overbudget.mp4");
+            var frame = new Texture2D(1280, 720, TextureFormat.RGBA32, false);
+            var random = new System.Random(28);
+            var noise = new byte[1280 * 720 * 4];
+            random.NextBytes(noise);
+            frame.SetPixelData(noise, 0);
+            try
+            {
+                using (var video = new HindsightTimelapseVideo(path, 1280, 720, null, null))
+                {
+                    Assert.IsNull(video.SizeNotice, "nothing to say before the file exists");
+                    Assert.IsTrue(video.AddFrame(frame, true));
+                    video.Complete();
+                    Assert.Greater(new FileInfo(path).Length, HindsightTimelapseVideo.BudgetBytes(1280, 720) / HindsightTimelapseVideo.FramesPerSecond / SecondsPerBudget,
+                        "one noisy frame is over its share of the budget");
+                    StringAssert.Contains("ffmpeg", video.SizeNotice, "it names the missing ffmpeg");
+                    StringAssert.Contains("size budget", video.SizeNotice);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(frame); }
+        }
         // ---- A short rendered clip
 
         [Test]
