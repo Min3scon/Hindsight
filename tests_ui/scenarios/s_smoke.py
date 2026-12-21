@@ -59,6 +59,7 @@ def run(d):
     d.shot("slider")
 
     sc = bpy.context.window.scene if bpy.context.window else bpy.data.scenes[0]
+    sc.hindsight.use_global = True          # a time lapse needs it
     sc.hindsight.frames_per_step = 1
     with d.override():
         bpy.ops.hindsight.create_time_lapse()

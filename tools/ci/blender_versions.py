@@ -35,7 +35,7 @@ def synced(manifest, readme):
     names = ", ".join(SERIES[:-1]) + " and " + SERIES[-1]
     manifest, a = re.subn(r'(?m)^(# Tested on Blender ).*\n(blender_version_min = ).*$',
                           rf'\g<1>{names}\n\g<2>"{SERIES[0]}.0"', manifest)
-    readme, b = re.subn(r"(?m)^(Works on Blender )[\d., and]+(?=\. )", rf"\g<1>{names}", readme)
+    readme, b = re.subn(r"(?m)^(Tested on Blender )[\d., and]+(?=\. )", rf"\g<1>{names}", readme)
     if (a, b) != (1, 1):
         raise SystemExit(f"the version lines were not found (manifest {a}, README {b})")
     return manifest, readme

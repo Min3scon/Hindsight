@@ -10,7 +10,13 @@ Object recording passed most of its release test gate on Blender 5.0.1, 5.1.1 an
 
 ## Blender versions
 
-Works on Blender 4.2, 4.3, 4.4, 4.5, 5.0, 5.1, 5.2 and 5.3. 
+Tested on Blender 4.2, 4.3, 4.4, 4.5, 5.0, 5.1, 5.2 and 5.3. The newest 4.2, 4.5, 5.2 and 5.3 run every test. The others run a short check: install, record, slide, save, open again, render a time lapse, uninstall. Newer versions aren't blocked, but aren't tested yet.
+
+What a version can't do yet:
+
+- Before 5.0: going back over Set Custom Normals doesn't bring the old normals back.
+- 4.3 to 4.5: going back over Grease Pencil strokes doesn't work.
+- 4.5: opening and leaving Sculpt Mode on a Multires mesh can add a step although nothing changed.
 
 ## Install
 

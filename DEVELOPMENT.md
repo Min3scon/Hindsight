@@ -33,7 +33,8 @@ Where a fact has no source, this page says "not measured" or "no report".
      Blender 4.2 and 5.3 Linux binaries are unpacked in `blender/` next to the repository checkout and
      `python3 tools/ci/run_suite.py --blender <binary>` runs the suite in them. Real Blender also runs on GitHub: workflow `Blender tests` (`.github/workflows/blender.yml`, started by
      hand with inputs `versions`, `filter`, `run_module`, `run_ui`) runs the suite in Blender binaries
-     4.2 to 5.3, on Windows and macOS as a module, and a windowed probe under Xvfb. Workflow
+     and real windows under Xvfb, and on Windows and macOS as a module. The versions are in one place,
+     `tools/ci/blender_versions.py`: add one there and run it with `--write`. Workflow
      `Native engine` proves the wheels on Windows, macOS and Linux, x64 and ARM64. Both are triggered
      from a session with the GitHub tools (`actions_run_trigger`); commits carry `[skip ci]`.
    - Network: the "Hindsight" environment is Limited: package registries, MCP servers and
