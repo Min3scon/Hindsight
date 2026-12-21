@@ -17,7 +17,7 @@ namespace Hindsight.Editor.Timeline
         public const string LeftOutByFilter = "Not recorded: it or an object above it is switched off or matches a filter in Hindsight Settings.";
         private static TimelineViewModel vm;
         private static UnityEditor.Editor shownIn;
-        private static int shownId;
+        private static SessionId shownId;
 
         static HindsightInspectorPanel()
         {
@@ -52,14 +52,14 @@ namespace Hindsight.Editor.Timeline
             {
                 vm = new TimelineViewModel(TimelineSources.Current);
                 vm.Changed += () => { if (shownIn != null) shownIn.Repaint(); };
-                shownId = 0;
+                shownId = default;
             }
             shownIn = editor;
             HindsightPreferences prefs = HindsightSettings.Preferences;
             vm.RecordingEnabled = prefs == null || prefs.recordingEnabled;
-            if (shownId != go.GetInstanceID())
+            if (shownId != SessionId.Of(go))
             {
-                shownId = go.GetInstanceID();
+                shownId = SessionId.Of(go);
                 vm.SelectObject(HindsightSceneCapture.GetObjectIdForHistory(go), go.name);
             }
 

@@ -294,11 +294,11 @@ namespace Hindsight.Editor
             int step = info.isRedo ? jump.to : jump.from;
             HashSet<string> touched = LeaveOut(writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
             touched.UnionWith(jump.ids);
-            var instances = new Dictionary<string, int>(StringComparer.Ordinal);
+            var instances = new Dictionary<string, SessionId>(StringComparer.Ordinal);
             for (int i = 0; i < jump.ids.Count; i++) instances[jump.ids[i]] = jump.instances[i];
             HindsightSceneCapture.Adopt(scene, touched, id =>
             {
-                GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
+                GameObject g = instances.TryGetValue(id, out SessionId instance) ? SessionId.Find(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id);
             });
             HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
@@ -356,12 +356,12 @@ namespace Hindsight.Editor
             public string scene, fromBranch, toBranch;
             public int from, to;
             public List<string> ids = new List<string>();
-            public List<int> instances = new List<int>();
+            public List<SessionId> instances = new List<SessionId>();
 
             public void Note(string id, GameObject gameObject)
             {
                 ids.Add(id);
-                instances.Add(gameObject.GetInstanceID());
+                instances.Add(SessionId.Of(gameObject));
             }
         }
     }
