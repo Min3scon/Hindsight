@@ -20,7 +20,8 @@ crc32fast = "1"
 xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
 lz4-sys = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value", "preserve_order"] }
+# float_roundtrip: version 1 steps' floats correctly rounded from integers, so exact under DAZ too (#215)
+serde_json = { version = "1", features = ["raw_value", "preserve_order", "float_roundtrip"] }
 flate2 = { version = "1", default-features = false, features = ["zlib"] }
 libz-sys = { version = "1", default-features = false, features = ["static"] }
 

@@ -25,7 +25,7 @@ Snapshot blob: b"HSN1" | u32 json_len | JSON {"counts", "arrays": [[key, dtype_s
 """
 from __future__ import annotations
 
-import json
+from . import exactjson as json  # json itself, floats exact under DAZ too (#215)
 import os
 import struct
 import zlib

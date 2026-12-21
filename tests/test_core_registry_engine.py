@@ -140,7 +140,7 @@ def test_corpus_formats_1_to_4():
     print(f"  test_corpus_formats_1_to_4 ({len(files)} files, {n} damaged or hostile inputs)")
 
 
-JS = st.recursive(st.none() | st.booleans() | st.integers(-2 ** 70, 2 ** 70) | st.floats() | st.text(max_size=5),
+JS = st.recursive(st.none() | st.booleans() | st.integers(-2 ** 70, 2 ** 70) | equiv.floats(st) | st.text(max_size=5),
                   lambda c: st.lists(c, max_size=3) | st.dictionaries(st.text(max_size=4), c, max_size=3), max_leaves=6)
 SMALL = st.integers(-3, 8) | st.sampled_from(["3", 2.5, None, [1], "x", True])     # counts: never a huge range()
 WORD = st.sampled_from(["Sculpt", "SCULPT", "Cube", "DELTA", "TOPO"])

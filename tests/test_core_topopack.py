@@ -104,7 +104,10 @@ def test_hypothesis():
     from hypothesis.extra import numpy as hnp
 
     @settings(max_examples=300, deadline=None, database=None)
-    @given(hnp.arrays(st.sampled_from(DTYPES), hnp.array_shapes(min_dims=0, max_dims=2, min_side=0, max_side=40)))
+    # shortcut: no subnormal float32/float64 elements in the FTZ tier (hypothesis refuses them there); the uint32 and
+    # uint64 arrays still carry those bits, and topopack only moves bytes
+    @given(hnp.arrays(st.sampled_from(DTYPES), hnp.array_shapes(min_dims=0, max_dims=2, min_side=0, max_side=40),
+                      elements={"allow_subnormal": False} if equiv.flushes() else None))
     def one(a):
         check_array(a)
     one()

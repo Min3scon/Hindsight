@@ -9,7 +9,7 @@ the engine's before this move and stay so.
 from __future__ import annotations
 
 import binascii
-import json
+from . import exactjson as json  # json itself, floats exact under DAZ too (#215)
 import os
 import weakref
 from itertools import accumulate
