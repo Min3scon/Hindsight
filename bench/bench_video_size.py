@@ -79,6 +79,27 @@ def stroke(ob, rng, share=0.01, height=0.012):
     me.update()
 
 
+def real_dab(ob, rng, share=0.01, height=0.01):
+    """A brush dab on a real model: the vertices within a ball of 1/8 of the object's size around a random
+    one are lifted along their normals (the ball and the lift scale with the object, so any model works)."""
+    import numpy as np
+    me = ob.data
+    n = len(me.vertices)
+    co = np.empty(n * 3, np.float32)
+    me.attributes["position"].data.foreach_get("vector", co)
+    co = co.reshape(-1, 3)
+    nrm = np.empty(n * 3, np.float32)
+    me.vertex_normals.foreach_get("vector", nrm)
+    nrm = nrm.reshape(-1, 3)
+    size = float(np.linalg.norm(co.max(0) - co.min(0))) or 1.0
+    d = np.linalg.norm(co - co[rng.integers(n)], axis=1)
+    r = size / 8
+    m = d < r
+    co[m] += nrm[m] * (size * height * (0.5 + 0.5 * np.cos(np.pi * d[m] / r)))[:, None].astype(np.float32)
+    me.attributes["position"].data.foreach_set("vector", co.reshape(-1))
+    me.update()
+
+
 def master(out, steps, size, scene="plates"):
     import bpy
     import numpy as np
@@ -88,7 +109,11 @@ def master(out, steps, size, scene="plates"):
     C = bpy.context
     H.fresh()
     dab = stroke
-    if scene == "sphere":      # a 100k-vertex sphere dabbed all over (dabs at its poles grow spikes, so the camera frames it wide)
+    if scene.endswith(".blend"):      # a real model of the owner's (a copy, no history of its own): 5,200 dabs on its two biggest meshes
+        bpy.ops.wm.open_mainfile(filepath=scene)
+        dab = real_dab
+        objs = sorted((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: -len(o.data.vertices))[:2]
+    elif scene == "sphere":      # a 100k-vertex sphere dabbed all over (dabs at its poles grow spikes, so the camera frames it wide)
         from tests.test_bl_video_size import bump as dab
         objs = [H.make_mesh(100_000, "Model")] * 2
     else:
@@ -108,10 +133,11 @@ def master(out, steps, size, scene="plates"):
     sc.render.fps, sc.render.fps_base = FPS, 1.0
     f0, f1 = B.key_movie(fps_step=1)
     sc.frame_start, sc.frame_end = f0, f1
-    sc.render.engine = "BLENDER_WORKBENCH"
-    sc.display.shading.show_shadows = sc.display.shading.show_cavity = True    # a clay look with detail
-    sc.world = sc.world or bpy.data.worlds.new("World")
-    sc.world.color = (0.05, 0.05, 0.05)
+    if not scene.endswith(".blend"):    # a real model keeps its own engine, materials, lights and world
+        sc.render.engine = "BLENDER_WORKBENCH"
+        sc.display.shading.show_shadows = sc.display.shading.show_cavity = True    # a clay look with detail
+        sc.world = sc.world or bpy.data.worlds.new("World")
+        sc.world.color = (0.05, 0.05, 0.05)
     w, h = (int(v) for v in size.split("x"))
     sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = w, h, 100
     _video(sc.render.image_settings)

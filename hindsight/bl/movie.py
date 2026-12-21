@@ -5,6 +5,7 @@ Movie Mode only plays history back, it never changes it: no step is ever recorde
 import contextlib
 import inspect
 import math
+import os
 
 import bpy
 
@@ -258,6 +259,44 @@ def compact_video(scene) -> None:
         ff.constant_rate_factor = 'LOW'
 
 
+# The owner's size budgets (#174) for a 3 minute movie, by the output's height (decision 28 on #283: a movie over
+# its budget is never silent, the user is told). Longer or shorter movies get the same bytes per second.
+_BUDGETS = ((720, 10e6), (1080, 50e6), (None, 100e6))
+_BUDGET_SECONDS = 180
+
+
+def video_budget(scene) -> float:
+    """Bytes the scene's movie may take: 10 MB (720p and below), 50 MB (1080p) or 100 MB (above) for 3 minutes."""
+    r = scene.render
+    height = r.resolution_y * r.resolution_percentage / 100
+    per_3_min = next(mb for h, mb in _BUDGETS if h is None or height <= h)
+    seconds = (scene.frame_end - scene.frame_start + 1) * (r.fps_base or 1.0) / r.fps
+    return per_3_min * seconds / _BUDGET_SECONDS
+
+
+def report_video_budget(scene):
+    """After a render: the message (also in the console log) if the movie is over its budget, else None."""
+    path = bpy.path.abspath(scene.render.frame_path(frame=scene.frame_start))
+    if scene.render.image_settings.file_format != 'FFMPEG' or not os.path.isfile(path):
+        return None
+    size, budget = os.path.getsize(path), video_budget(scene)
+    if size <= budget:
+        return None
+    from . import log
+    msg = (f"The time lapse movie is {size / 1e6:.2f} MB, over its budget of {budget / 1e6:.2f} MB "
+           f"({scene.render.resolution_y * scene.render.resolution_percentage // 100}p). Its quality was not lowered to fit.")
+    log.warn(msg)
+    return msg
+
+
+@persistent
+def _on_render_complete(scene, *_args) -> None:
+    with contextlib.suppress(Exception):       # a size check must never break a render
+        msg = report_video_budget(scene)
+        if msg and not bpy.app.background:
+            bpy.context.window_manager.popup_menu(lambda m, _c: m.layout.label(text=msg), title="Hindsight", icon='ERROR')
+
+
 class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
     """Key the global history on the timeline and add a camera that keeps all of it in frame, with lighting
     when the scene has none"""
@@ -353,6 +392,8 @@ def register():
     reg.register_classes(classes)
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
+    if _on_render_complete not in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.append(_on_render_complete)
     with contextlib.suppress(Exception):     # bpy.data is restricted while Blender starts: load_post does it
         if _movie_mode_somewhere():
             start()
@@ -361,6 +402,8 @@ def register():
 def unregister():
     while _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
+    while _on_render_complete in bpy.app.handlers.render_complete:
+        bpy.app.handlers.render_complete.remove(_on_render_complete)
     hl = bpy.app.handlers.frame_change_post
     for fn in list(hl):
         if fn is on_frame_change or getattr(fn, "__name__", "") == "on_frame_change" and \

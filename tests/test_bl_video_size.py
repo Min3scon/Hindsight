@@ -144,9 +144,51 @@ def test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right():
         _check_clip(*_render_clip(steps, w, h, False)[:3], budget)
 
 
+def _scene_at(w, h, frames, fps=30):
+    sc = C.scene
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = w, h, 100
+    sc.render.fps, sc.render.fps_base = fps, 1.0
+    sc.frame_start, sc.frame_end = 1, frames
+    return sc
+
+
+def test_the_budget_follows_the_resolution_and_the_length():
+    """#174 (decision 28, as for Unity): a miss is told, so the budget is known per resolution tier and per second."""
+    from hindsight.bl import movie
+    H.fresh()
+    for (w, h), mb in (((1280, 720), 10), ((1920, 1080), 50), ((3840, 2160), 100), ((854, 480), 10)):
+        assert movie.video_budget(_scene_at(w, h, 5400)) == mb * 1e6, (w, h)
+    assert movie.video_budget(_scene_at(1280, 720, 2700)) == 5e6      # half the frames, half the bytes
+    sc = _scene_at(1920, 1080, 5400)
+    sc.render.resolution_percentage = 50                              # 960x540: the 720p budget
+    assert movie.video_budget(sc) == 10e6
+
+
+def test_a_movie_over_its_budget_is_reported_and_one_within_it_is_not():
+    from hindsight.bl import log, movie
+    sc = time_lapse(3)
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 160, 90, 100
+    sc.render.use_file_extension = False
+    out = os.path.join(TMP, "budget.mp4")
+    sc.render.filepath = out
+    bpy.ops.render.render(animation=True)
+    size = os.path.getsize(out)
+    assert movie.report_video_budget(sc) is None, "a tiny clip is within its budget"
+    assert movie.report_video_budget.__doc__
+    sc.render.fps = 4000            # 4 frames in a millisecond: 10 MB a second is 10 KB, the clip is over
+    before = len(log._LINES)
+    msg = movie.report_video_budget(sc)
+    assert msg and f"{size / 1e6:.2f} MB" in msg and "over its budget" in msg and "90p" in msg, msg
+    assert any(msg in line for line in list(log._LINES)[before:]), "also in the console log"
+    assert movie._on_render_complete in bpy.app.handlers.render_complete, "told after every render"
+
+
 if __name__ == "__main__":
     H.run(test_create_time_lapse_sets_the_compact_video)
     H.run(test_a_720p_time_lapse_stays_within_the_budget_and_looks_right)
     H.run(test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right)
+    H.run(test_the_budget_follows_the_resolution_and_the_length)
+    H.run(test_a_movie_over_its_budget_is_reported_and_one_within_it_is_not)
     shutil.rmtree(TMP, ignore_errors=True)
     H.finish()
