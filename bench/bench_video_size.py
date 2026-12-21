@@ -4,7 +4,14 @@ movie at 720p, 1080p and 4K.
     <venv>/python bench/bench_video_size.py master OUT.mkv [--steps 5200] [--size 3840x2160]
         builds the fixed history (two 40k-vertex grids, 5,200 strokes of 1% of the vertices),
         keys it with Create time lapse (1 frame per step, 30 fps: 5,201 frames, 173 s) and renders it
-        with Workbench to a lossless H.264 4:4:4 master, so every encode below starts from the same frames
+        with Workbench to a lossless H.264 4:4:4 master, so every encode below starts from the same frames.
+        --scene MODEL.blend dabs the two biggest meshes of a real model instead, in the model's own engine, materials and lights;
+        --from 2600 --frames 500 renders only that part (500 frames are one key frame interval, so its bytes a second are
+        the whole movie's)
+    <venv>/python bench/bench_video_size.py history OUT.blend [--steps] [--size] [--scene]
+        the same history and keys, saved instead of rendered
+    <venv>/python bench/bench_video_size.py timing HISTORY.blend OUT.mp4 [--from 2600] [--frames 200]
+        where the time of an export goes, over that many frames of a saved history, with Create time lapse's video
     python bench/bench_video_size.py scale MASTER.mkv OUT.mkv HEIGHT       a lossless, Lanczos-scaled copy
     <venv>/python bench/bench_video_size.py blender MASTER.mkv OUT.mp4 (default|hindsight)
         encodes the master with this Blender's own FFmpeg writer (the sequencer, nothing else on the
@@ -13,6 +20,7 @@ movie at 720p, 1080p and 4K.
     python bench/bench_video_size.py ffmpeg MASTER.mkv OUT.mp4 -- <ffmpeg video options>
         the same with the ffmpeg on PATH (the A/B rounds that Blender's writer can't express)
     python bench/bench_video_size.py quality DIST.mp4 REF.mkv [--sub 5]     VMAF (every 5th frame) and size
+    python bench/bench_video_size.py repeats MASTER.mkv      frames whose every pixel is the frame before's
 
 Every command prints one JSON line. ffmpeg with libvmaf must be on PATH for scale, ffmpeg and quality.
 """
@@ -29,6 +37,10 @@ FPS = 30
 
 def _arg(name, default):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+def _history_args():
+    return int(_arg("--steps", 5200)), _arg("--size", "3840x2160"), _arg("--scene", "plates")
 
 
 def _probe(path):
@@ -100,7 +112,8 @@ def real_dab(ob, rng, share=0.01, height=0.01):
     me.update()
 
 
-def master(out, steps, size, scene="plates"):
+def history(steps, size, scene):
+    """Build, key and frame the time lapse; return its first and last frame."""
     import bpy
     import numpy as np
     import bench_movie as B          # its grid_mesh, so the history is the movie bench's kind
@@ -121,7 +134,7 @@ def master(out, steps, size, scene="plates"):
     rng = np.random.default_rng(174)
     k = 0
     while k < steps:
-        ob = objs[(k // 10) % 2]           # ten strokes on one object, then the other
+        ob = objs[(k // 10) % len(objs)]           # ten strokes on one object, then the other
         H.enter(ob, "SCULPT")
         for _ in range(min(10, steps - k)):
             dab(ob, rng)
@@ -140,6 +153,15 @@ def master(out, steps, size, scene="plates"):
         sc.world.color = (0.05, 0.05, 0.05)
     w, h = (int(v) for v in size.split("x"))
     sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = w, h, 100
+    return f0, f1
+
+
+def master(out, steps, size, scene):
+    import bpy
+    f0, f1 = history(steps, size, scene)
+    sc = bpy.context.scene
+    sc.frame_start = int(_arg("--from", f0))
+    sc.frame_end = min(f1, sc.frame_start + int(_arg("--frames", f1)) - 1)
     _video(sc.render.image_settings)
     ff = sc.render.ffmpeg
     ff.format, ff.codec, ff.constant_rate_factor, ff.ffmpeg_preset = "MKV", "H264", "LOSSLESS", "REALTIME"
@@ -148,7 +170,77 @@ def master(out, steps, size, scene="plates"):
     sc.render.use_file_extension = False
     t = time.perf_counter()
     bpy.ops.render.render(animation=True)
-    _result(out, time.perf_counter() - t, frames_keyed=f1 - f0 + 1, steps=steps)
+    _result(out, time.perf_counter() - t, frames_keyed=f1 - f0 + 1, steps=steps, first=sc.frame_start)
+
+
+def save_history(out, steps, size, scene):
+    import bpy
+    t = time.perf_counter()
+    f0, f1 = history(steps, size, scene)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(out))
+    print(json.dumps({"file": out, "steps": steps, "frames": f1 - f0 + 1, "build_s": round(time.perf_counter() - t, 1)}))
+
+
+def timing(src, out, first, frames):
+    """Seconds per frame of an export, split by Blender's own handlers: `evaluate` is Blender's update for the new frame,
+    `replay` Hindsight's frame handler (the steps applied to the meshes). The same frames rendered without a file give
+    `draw_and_read` (GPU and read-back, which Python can't tell apart), and the difference to the movie is `encode`
+    (colour conversion on the CPU and FFmpeg). The first 5 frames warm up shaders and are left out."""
+    import bpy
+    import hindsight
+    from hindsight.bl import movie
+    hindsight.register()
+    bpy.ops.wm.open_mainfile(filepath=os.path.abspath(src))
+    sc = bpy.context.scene
+    h, clock, marks = bpy.app.handlers, time.perf_counter, []
+    movie.start()
+    hooks = [(h.frame_change_pre, 0, "a"), (h.frame_change_post, 0, "b"), (h.frame_change_post, None, "c"),
+             (h.render_post, None, "d")]
+    fns = [(hl, at, lambda *_a, k=k: marks.append((k, clock()))) for hl, at, k in hooks]
+    for hl, at, fn in fns:
+        hl.insert(len(hl) if at is None else at, fn)
+    movie.compact_video(sc)
+    sc.frame_start, sc.frame_end = first, first + frames - 1
+    sc.render.filepath, sc.render.use_file_extension = os.path.abspath(out), False
+
+    def split():
+        """[(evaluate, replay)] for each frame; a frame evaluated twice counts its longest replay's pass and adds up."""
+        rows = []
+        for k, t in marks:
+            if k == "a":
+                a = t
+            elif k == "b":
+                b = t
+            elif k == "c":
+                rows.append((b - a, t - b))
+        return rows
+    sc.frame_set(first)
+    marks.clear()
+    bpy.ops.render.render(animation=True)
+    ends = [t for k, t in marks if k == "d"]
+    movie_s = (ends[-1] - ends[4]) / (len(ends) - 5)
+    rows = split()[-(len(ends) - 5):]
+    evaluate, replay = (sum(r[i] for r in rows) / len(rows) for i in (0, 1))
+    stills = []
+    for f in range(first, first + frames):
+        sc.frame_set(f)                     # the replay happens here, so the render below only draws
+        marks.clear()
+        t = clock()
+        bpy.ops.render.render()
+        stills.append(clock() - t - sum(map(sum, split())))
+    draw = sum(stills[5:]) / len(stills[5:])
+    r = {"file": os.path.basename(src), "blender": bpy.app.version_string, "engine": sc.render.engine, "frames": [first, first + frames - 1],
+         "size": f"{sc.render.resolution_x}x{sc.render.resolution_y}", "movie_ms_per_frame": movie_s,
+         "evaluate": evaluate, "replay": replay, "draw_and_read": draw, "encode": movie_s - evaluate - replay - draw}
+    print(json.dumps({k: round(v * 1000, 2) if isinstance(v, float) else v for k, v in r.items()}))
+
+
+def repeats(path):
+    """How many frames of a lossless master are the frame before again, pixel for pixel."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-threads", "2", "-i", path, "-f", "framemd5", "-"], capture_output=True, text=True,
+                         check=True).stdout
+    md5 = [line.split(",")[-1].strip() for line in out.splitlines() if line and line[0] != "#"]
+    print(json.dumps({"file": os.path.basename(path), "frames": len(md5), "repeats": sum(a == b for a, b in zip(md5, md5[1:]))}))
 
 
 def blender(src, out, which):
@@ -200,7 +292,7 @@ def quality(dist, ref, sub, fps=FPS):
     lossless reference at the same size."""
     log = os.path.abspath(dist) + ".vmaf.json"
     graph = (f"[0:v]setpts=PTS-STARTPTS,fps={fps},format=yuv420p[d];[1:v]setpts=PTS-STARTPTS,fps={fps},format=yuv420p[r];"
-             f"[d][r]libvmaf=n_subsample={sub}:n_threads=6:log_fmt=json:log_path={os.path.basename(log)}")
+             f"[d][r]libvmaf=n_subsample={sub}:n_threads=2:log_fmt=json:log_path={os.path.basename(log)}")
     t = time.perf_counter()
     subprocess.run(["ffmpeg", "-v", "error", "-i", dist, "-i", ref, "-lavfi", graph, "-f", "null", "-"],
                    check=True, cwd=os.path.dirname(log))
@@ -213,7 +305,13 @@ if __name__ == "__main__":
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     cmd = sys.argv[1]
     if cmd == "master":
-        master(sys.argv[2], int(_arg("--steps", 5200)), _arg("--size", "3840x2160"), _arg("--scene", "plates"))
+        master(sys.argv[2], *_history_args())
+    elif cmd == "history":
+        save_history(sys.argv[2], *_history_args())
+    elif cmd == "timing":
+        timing(sys.argv[2], sys.argv[3], int(_arg("--from", 2600)), int(_arg("--frames", 200)))
+    elif cmd == "repeats":
+        repeats(sys.argv[2])
     elif cmd == "scale":
         scale(sys.argv[2], sys.argv[3], int(sys.argv[4]))
     elif cmd == "blender":

@@ -259,42 +259,74 @@ def compact_video(scene) -> None:
         ff.constant_rate_factor = 'LOW'
 
 
-# The owner's size budgets (#174) for a 3 minute movie, by the output's height (decision 28 on #283: a movie over
-# its budget is never silent, the user is told). Longer or shorter movies get the same bytes per second.
-_BUDGETS = ((720, 10e6), (1080, 50e6), (None, 100e6))
+# The owner's size budgets (#174) for a 3 minute movie, by the output's shorter side. A movie over its budget is
+# kept as it is and the user is told (decision 28 on #283, made for Unity). Other lengths get the same bytes per second.
+_BUDGETS = ((720, 10e6), (1080, 50e6), (math.inf, 100e6))
 _BUDGET_SECONDS = 180
+_WROTE = [False]                    # a render has written frames since the last check (a still writes none)
+_SIZE_MSG = [""]                    # what _tell shows
+
+
+def _lines(scene) -> float:
+    """The p in 720p: the output's shorter side, so a portrait movie counts as what it is."""
+    r = scene.render
+    return min(r.resolution_x, r.resolution_y) * r.resolution_percentage / 100
 
 
 def video_budget(scene) -> float:
-    """Bytes the scene's movie may take: 10 MB (720p and below), 50 MB (1080p) or 100 MB (above) for 3 minutes."""
+    """Bytes the scene's movie may take: 10 MB (up to 720p), 50 MB (up to 1080p) or 100 MB (above) for 3 minutes."""
     r = scene.render
-    height = r.resolution_y * r.resolution_percentage / 100
-    per_3_min = next(mb for h, mb in _BUDGETS if h is None or height <= h)
-    seconds = (scene.frame_end - scene.frame_start + 1) * (r.fps_base or 1.0) / r.fps
-    return per_3_min * seconds / _BUDGET_SECONDS
+    frames = (scene.frame_end - scene.frame_start) // scene.frame_step + 1
+    seconds = frames * (r.fps_base or 1.0) / r.fps
+    return next(size for lines, size in _BUDGETS if _lines(scene) <= lines) * seconds / _BUDGET_SECONDS
 
 
-def report_video_budget(scene):
-    """After a render: the message (also in the console log) if the movie is over its budget, else None."""
+def _size_message(scene) -> str:
+    """What the user must know about the size of the time lapse just rendered; "" when it is within its budget."""
     path = bpy.path.abspath(scene.render.frame_path(frame=scene.frame_start))
-    if scene.render.image_settings.file_format != 'FFMPEG' or not os.path.isfile(path):
-        return None
+    if not os.path.isfile(path):
+        return f"The time lapse movie's size could not be checked: there is no file {path}"
     size, budget = os.path.getsize(path), video_budget(scene)
     if size <= budget:
-        return None
-    from . import log
-    msg = (f"The time lapse movie is {size / 1e6:.2f} MB, over its budget of {budget / 1e6:.2f} MB "
-           f"({scene.render.resolution_y * scene.render.resolution_percentage // 100}p). Its quality was not lowered to fit.")
-    log.warn(msg)
-    return msg
+        return ""
+    return (f"The time lapse movie is {size / 1e6:.2f} MB, over its budget of {budget / 1e6:.2f} MB "
+            f"({_lines(scene):.0f}p). Its quality was not lowered to fit.\n"
+            "For a smaller file, raise Steps per frame or lower the resolution, then render again.")
+
+
+def _tell():
+    """Show _SIZE_MSG in the newest window: that is the render's, when it has one of its own (Blender refuses a
+    screen in the override for that one)."""
+    def draw(menu, _context):
+        for line in _SIZE_MSG[0].split("\n"):
+            menu.layout.label(text=line)
+    wm = bpy.context.window_manager
+    if wm.windows:                  # none in background
+        with bpy.context.temp_override(window=wm.windows[-1]):
+            wm.popup_menu(draw, title="Hindsight", icon='ERROR')
+
+
+@persistent
+def _on_render_write(*_args) -> None:
+    _WROTE[0] = True
 
 
 @persistent
 def _on_render_complete(scene, *_args) -> None:
-    with contextlib.suppress(Exception):       # a size check must never break a render
-        msg = report_video_budget(scene)
-        if msg and not bpy.app.background:
-            bpy.context.window_manager.popup_menu(lambda m, _c: m.layout.label(text=msg), title="Hindsight", icon='ERROR')
+    wrote, _WROTE[0] = _WROTE[0], False
+    if not (wrote and _active(_props(scene)) and scene.render.image_settings.file_format == 'FFMPEG'):
+        return
+    from . import log
+    try:
+        msg = _size_message(scene)
+    except Exception as exc:
+        msg = f"The time lapse movie's size could not be checked: {exc}"
+    if msg:
+        log.warn(msg.replace("\n", " "))
+        _SIZE_MSG[0] = msg
+        # a render from the UI runs this in its own thread, where no popup can open
+        if not bpy.app.timers.is_registered(_tell):
+            bpy.app.timers.register(_tell, first_interval=0.1)
 
 
 class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
@@ -392,6 +424,8 @@ def register():
     reg.register_classes(classes)
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
+    if _on_render_write not in bpy.app.handlers.render_write:
+        bpy.app.handlers.render_write.append(_on_render_write)
     if _on_render_complete not in bpy.app.handlers.render_complete:
         bpy.app.handlers.render_complete.append(_on_render_complete)
     with contextlib.suppress(Exception):     # bpy.data is restricted while Blender starts: load_post does it
@@ -402,8 +436,12 @@ def register():
 def unregister():
     while _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
+    while _on_render_write in bpy.app.handlers.render_write:
+        bpy.app.handlers.render_write.remove(_on_render_write)
     while _on_render_complete in bpy.app.handlers.render_complete:
         bpy.app.handlers.render_complete.remove(_on_render_complete)
+    if bpy.app.timers.is_registered(_tell):
+        bpy.app.timers.unregister(_tell)
     hl = bpy.app.handlers.frame_change_post
     for fn in list(hl):
         if fn is on_frame_change or getattr(fn, "__name__", "") == "on_frame_change" and \

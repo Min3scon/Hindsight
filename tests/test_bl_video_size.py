@@ -162,26 +162,57 @@ def test_the_budget_follows_the_resolution_and_the_length():
     sc = _scene_at(1920, 1080, 5400)
     sc.render.resolution_percentage = 50                              # 960x540: the 720p budget
     assert movie.video_budget(sc) == 10e6
+    assert movie.video_budget(_scene_at(1080, 1920, 5400)) == 50e6    # a phone's 1080p is 1080p
+    sc = _scene_at(1280, 720, 5400)
+    sc.frame_step = 2                                                 # every other frame: half the movie
+    assert movie.video_budget(sc) == 5e6
 
 
-def test_a_movie_over_its_budget_is_reported_and_one_within_it_is_not():
+def _render_and_read_the_log(sc, **kw):
+    """Render through Blender's own operator; return the lines Hindsight put in the console meanwhile."""
     from hindsight.bl import log, movie
+    if bpy.app.timers.is_registered(movie._tell):
+        bpy.app.timers.unregister(movie._tell)
+    before = len(log._LINES)
+    bpy.ops.render.render(**kw)
+    return list(log._LINES)[before:], bpy.app.timers.is_registered(movie._tell)
+
+
+def test_every_render_of_a_time_lapse_over_its_budget_tells_the_user():
+    """#174: a miss is never silent. Only a movie just rendered, of a time lapse, is measured."""
     sc = time_lapse(3)
     sc.render.engine = "BLENDER_WORKBENCH"
     sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 160, 90, 100
-    sc.render.use_file_extension = False
-    out = os.path.join(TMP, "budget.mp4")
-    sc.render.filepath = out
-    bpy.ops.render.render(animation=True)
-    size = os.path.getsize(out)
-    assert movie.report_video_budget(sc) is None, "a tiny clip is within its budget"
-    assert movie.report_video_budget.__doc__
-    sc.render.fps = 4000            # 4 frames in a millisecond: 10 MB a second is 10 KB, the clip is over
-    before = len(log._LINES)
-    msg = movie.report_video_budget(sc)
-    assert msg and f"{size / 1e6:.2f} MB" in msg and "over its budget" in msg and "90p" in msg, msg
-    assert any(msg in line for line in list(log._LINES)[before:]), "also in the console log"
-    assert movie._on_render_complete in bpy.app.handlers.render_complete, "told after every render"
+    sc.render.filepath = os.path.join(TMP, "budget") + os.sep       # Blender names the file, as by default
+    assert _render_and_read_the_log(sc, animation=True) == ([], False), "a tiny clip is within its budget"
+    [name] = os.listdir(sc.render.filepath)
+    sc.render.fps = 4000            # 4 frames in a millisecond: 10 MB for 3 minutes is 56 bytes for these
+    for _ in range(2):              # every time, not only the first
+        lines, popup = _render_and_read_the_log(sc, animation=True)
+        size = os.path.getsize(os.path.join(sc.render.filepath, name))
+        assert len(lines) == 1 and popup, (lines, popup)
+        assert f"{size / 1e6:.2f} MB" in lines[0] and "over its budget" in lines[0] and "90p" in lines[0], lines
+    assert _render_and_read_the_log(sc) == ([], False), "a still wrote no movie: the old file isn't measured again"
+    sc.hindsight.movie_mode = False
+    sc.camera = bpy.data.objects.new("Mine", bpy.data.cameras.new("Mine"))      # the time lapse's went with Movie Mode
+    sc.collection.objects.link(sc.camera)
+    assert _render_and_read_the_log(sc, animation=True) == ([], False), "the user's own animation has no budget"
+
+
+def test_a_movie_that_cannot_be_measured_is_reported_too():
+    sc = time_lapse(3)
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 160, 90, 100
+    sc.render.filepath = os.path.join(TMP, "moved") + os.sep
+
+    def rename(scene, *_a):         # the output path changes under the render, so the movie isn't where it says
+        scene.render.filepath = os.path.join(TMP, "elsewhere") + os.sep
+    bpy.app.handlers.render_complete.insert(0, rename)
+    try:
+        lines, _popup = _render_and_read_the_log(sc, animation=True)
+    finally:
+        bpy.app.handlers.render_complete.remove(rename)
+    assert len(lines) == 1 and "could not be checked" in lines[0], lines
 
 
 if __name__ == "__main__":
@@ -189,6 +220,7 @@ if __name__ == "__main__":
     H.run(test_a_720p_time_lapse_stays_within_the_budget_and_looks_right)
     H.run(test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right)
     H.run(test_the_budget_follows_the_resolution_and_the_length)
-    H.run(test_a_movie_over_its_budget_is_reported_and_one_within_it_is_not)
+    H.run(test_every_render_of_a_time_lapse_over_its_budget_tells_the_user)
+    H.run(test_a_movie_that_cannot_be_measured_is_reported_too)
     shutil.rmtree(TMP, ignore_errors=True)
     H.finish()
