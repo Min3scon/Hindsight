@@ -148,7 +148,7 @@ def strategies():
     from hypothesis import strategies as st
     strs = st.sampled_from(["", "x", "ab", "boom", "stop", "~animated", "M1", "M2"]) | st.text(max_size=4)
     scal = st.one_of(st.none(), st.booleans(), st.integers(-2, 2), st.integers(),
-                     st.sampled_from([0.0, -0.0, 1.0, float("inf"), _nan(0), _nan(1), _nan(7)]), st.floats(),
+                     st.sampled_from([0.0, -0.0, 1.0, float("inf"), _nan(0), _nan(1), _nan(7)]), equiv.floats(st),
                      strs, strs.map(_built))
     val = st.recursive(scal, lambda c: st.lists(c, max_size=3) | st.tuples(c, c) | st.builds(lambda v: {"ref": v}, c)
                        | st.dictionaries(st.sampled_from(["a", "b", "ref", "x"]), c, max_size=3), max_leaves=8)

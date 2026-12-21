@@ -26,7 +26,7 @@ DECISIONS.md "Manual UI checks"). Status: [x] implemented + tested, [~] implemen
 | 15 | Shade Smooth/Flat in Edit Mode recorded | `sharp_face` channel in full diff | test_edit_mode_grouping | [x] |
 | 16 | Entering and leaving Edit Mode without changes records nothing | empty diff skipped | test_edit_mode_grouping | [x] |
 | 17 | Only changed vertices stored; full copies only on topology change | core/delta.py exact per-element deltas, TOPO snapshots | test_core_store, test_core_history | [~] |
-| 18 | Up to 10,000 steps per object | core/store.enforce_caps | test_core_store (10,050 -> 10,000), test_bl_stress | [x] |
+| 18 | Up to 10,000 steps per object | no step cap: every step is kept (decision 3, #283); past the memory limit a warning shows | test_core_store::test_nothing_is_dropped_over_the_step_count, test_bl_runtime_caps, test_bl_stress | [x] |
 
 ## Undo behaviour
 | # | Original behaviour | Where | Test | Status |

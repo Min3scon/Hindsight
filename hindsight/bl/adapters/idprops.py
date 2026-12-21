@@ -205,7 +205,7 @@ def _write_group(g, want: dict, owner=None) -> None:
         try:
             cur = g[k] if k in g else MISSING
             curv = cur.to_dict() if hasattr(cur, "to_dict") else cur.to_list() if hasattr(cur, "to_list") else cur
-            if cur is not MISSING and _idp_json(curv) == v:
+            if cur is not MISSING and core.same(_idp_json(curv), v):     # by bits: -0.0, and subnormals under DAZ
                 continue
             val = _idp_py(v, curv)
             if val is MISSING:

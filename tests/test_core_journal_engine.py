@@ -155,7 +155,7 @@ def test_hostile_paths():
 def test_hypothesis_calls():
     from hypothesis import HealthCheck, given, settings, strategies as hs
     names = hs.sampled_from(list(ref.RTYPES))
-    val = hs.recursive(hs.none() | hs.booleans() | hs.integers() | hs.floats() | hs.text(),
+    val = hs.recursive(hs.none() | hs.booleans() | hs.integers() | equiv.floats(hs) | hs.text(),
                        lambda v: hs.lists(v, max_size=4) | hs.dictionaries(hs.text(), v, max_size=4), max_leaves=12)
     op = hs.one_of(hs.tuples(hs.just("append"), names, hs.dictionaries(hs.text(), val, max_size=5),
                              hs.binary(max_size=3000)),

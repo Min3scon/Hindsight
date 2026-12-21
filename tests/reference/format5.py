@@ -9,7 +9,7 @@ the engine's before this move and stay so.
 from __future__ import annotations
 
 import binascii
-import json
+from . import exactjson as json  # json itself, floats exact under DAZ too (#215)
 import os
 import weakref
 from itertools import accumulate
@@ -123,8 +123,9 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
 # ---------------------------------------------------------------------------
 FORMAT5 = 5
 PART_LIMIT = 4 << 20            # a step part is full at this many bytes of steps (a starting value, #41)
-MOST_STEPS = 1 << 22            # #144: steps an index part may list for one history, 42 times the most any keeps
-                                # (prefs max_steps, at most 100,000); more is MemoryError, needing no part data
+MOST_STEPS = 1 << 22            # #144: steps an index part may list for one history, 42 times the old step cap's
+                                # most (100,000; no cap since decision 3, #283) and past any real history; more is
+                                # MemoryError, needing no part data
 # The stub on V1's Text: a V1 history header with no steps, so older builds say "saved by a newer Hindsight"
 # and keep the Text as it is. V2 writes it and never reads it: it knows format 5 by its parts.
 _STUB_JSON = b'{"format":5,"version":5,"writer":"Hindsight 2.0.0"}'
