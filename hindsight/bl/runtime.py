@@ -1849,8 +1849,8 @@ def _switch_to(context, ob, mode: str) -> None:
         except Exception as e:
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
     _TRACK.update(name=ob.name, uid=obj_uid(ob), mode=ob.mode)
-    if ob.mode in TRACK_MODES:
-        ensure_state(ob)
+    if ob.type == "MESH" and ob.mode in TRACK_MODES:
+        ensure_state(ob)     # #241: a mesh baseline; a curve, text or armature in Edit Mode has no mesh to read
 
 
 _SCRUB = {}       # scrub_info's last global answer for drawing: {"key": ..., "info": ...}
@@ -2330,6 +2330,10 @@ def warnings_for(context, obj) -> list:
     out = []
     if missing_message[0]:
         out.append(("ERROR", missing_message[0]))
+    with contextlib.suppress(Exception):
+        off = adapters.addons.off()
+        if off:
+            out.append(_warn.addon_off_note(off))
     out.extend(load_notes)
     if MEMORY["evicted"]:
         out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))

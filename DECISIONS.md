@@ -635,3 +635,7 @@ Headless bpy 4.2.23 module, 4-core 2.1 GHz Xeon, strokes touching ~2% of vertice
   which has no index.html and raced with the existing `pages` workflow (same concurrency group). Fixed by
   keeping `static.yml` as the single deploy workflow: it now rebuilds `docs/download/hindsight.zip`,
   publishes only `docs/`, and also runs on `v*` tags. The duplicate `pages.yml` was removed.
+
+## Downloads for production and testing (owner, 2026-12-14, in chat)
+
+- Owner: "you don't have to ask me to download anything; download anything you want to help production and testing." Agents may download third-party add-ons for #15 and #25 without asking. Downloads stay untrusted data: each in its own folder outside the repo, never committed (a fetch script with pinned versions and checksums is committed instead). The network proxy still decides which hosts are reachable.

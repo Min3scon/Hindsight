@@ -5,14 +5,17 @@ import bpy
 from .. import idmap, log
 from . import core
 from .core import _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
-from .idprops import anim_of, id_props
+from .addons import _SEEN as _ADDON_SEEN, note_type
+from .idprops import anim_of, id_props, write_id_props
 from .keys import (
-    ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
+    ANIMATED, ANIM_KEY, META_PREFIX, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
     _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 
 
+# use_nodes: kept on 4.x, where a material can be without nodes and taking it back must turn them off again (#253);
+# Blender 5 always uses nodes (the property is deprecated there).
 _MAT_SKIP = frozenset(_UI_PROPS | {"preview_render_type", "use_preview_world", "paint_active_slot",
-                                   "use_nodes", "pass_index"}) - {"pass_index"}
+                                   "pass_index"} | ({"use_nodes"} if bpy.app.version >= (5, 0, 0) else set())) - {"pass_index"}
 _NODE_SKIP = frozenset(_UI_PROPS | {"location", "location_absolute", "width", "height", "dimensions",
                                     "select", "show_options", "show_preview", "show_texture", "hide",
                                     "is_active_output", "internal_links", "parent", "warning_propagation",
@@ -34,6 +37,10 @@ def material_changed(idb) -> str | None:
     if isinstance(idb, bpy.types.NodeTree):
         _MAT_GROUPS.clear()
         k = _TREE_MAT.get(k, k)          # a material's own tree, or a node group (D126)
+    else:                                # #253: its tree's nodes changing may come as the material's update only
+        nt = getattr(idb, "node_tree", None)
+        if nt is not None:
+            _MAT_GROUPS.pop(nt.session_uid, None)
     _MAT_CACHE.pop(k, None)
     return _MAT_OWNER_OF.get(k)
 
@@ -135,7 +142,13 @@ def group_record(ng, owner=None) -> dict:
         _MAT_OWNER_OF[k] = owner
     rec = _MAT_CACHE.get(k)
     if rec is None:
-        rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
+        rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng), "props": id_props(ng)}
+    else:
+        # #256: its custom and add-on properties (a group made again gets them back). Read each time: changing one
+        # need not say the tree changed. The record is the same object while they are the same.
+        p = id_props(ng)
+        if p != rec.get("props"):
+            rec = _MAT_CACHE[k] = {**rec, "props": p}
     return rec
 
 
@@ -157,6 +170,7 @@ def owned_groups(ob) -> dict:
             try:
                 out[NG_PREFIX + gu] = group_record(g, uid)
                 out[NGA_PREFIX + gu] = anim_of(g)            # D146: always there (None without animation)
+                out[META_PREFIX + gu] = ["ng", g.name, bool(g.use_fake_user), g.bl_idname]   # #253: made again
             except Exception:
                 continue
     return out
@@ -206,6 +220,8 @@ def write_group(gu: str, rec) -> None:
         write_interface(ng, rec.get("iface"))
         if rec.get("tree"):
             write_tree(ng, rec["tree"])
+        if isinstance(rec.get("props"), dict):          # #256 (a record from before it has none: left as it is)
+            write_id_props(ng, rec["props"], whole=True)
     except Exception as e:
         log.error_once(("group", str(e)), f"could not restore the node group {ng.name}: {e}", e)
     _MAT_CACHE.pop(ng.session_uid, None)
@@ -326,8 +342,12 @@ def capture_tree(nt) -> dict:
     nodes = []
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
+    if nt.bl_idname not in _ADDON_SEEN:
+        note_type(nt)               # #15: an add-on's tree or node type? Then whose, while it is on
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
+        if nodes[-1][1] not in _ADDON_SEEN:
+            note_type(n)
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
         rec = {"props": struct_values(n, _NODE_SKIP, anim=anim)}
         ins = []
