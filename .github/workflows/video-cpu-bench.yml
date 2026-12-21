@@ -1,0 +1,111 @@
+# What a time-lapse export costs with no graphics card (bench/bench_video_cpu.py). GitHub's runners have none:
+# Workbench and EEVEE draw with Mesa's llvmpipe on the processor, Cycles draws on the processor by itself.
+# The push trigger only makes GitHub know this file (a workflow that is not on the default branch can't be
+# dispatched before its first run); it fires for this branch alone.
+name: Video export without a graphics card
+
+on:
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: 'smoke, ci or oneclick (PLANS in bench/bench_video_cpu.py)'
+        default: 'ci'
+  push:
+    branches: ["v2/video-cpu-bench"]
+    paths: [".github/workflows/video-cpu-bench.yml", "bench/bench_video_cpu.py"]
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PLAN: ${{ github.event.inputs.plan || 'smoke' }}
+
+jobs:
+  linux:
+    name: Linux, Blender 5.3
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries Blender needs, Mesa
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
+            libgl1 libegl1 libgl1-mesa-dri
+          python -m pip install -q imageio-ffmpeg
+      - name: Unpack Blender
+        id: blender
+        run: python tools/ci/install_blender.py "5.3" --dest ~/blender --cache ~/blender-dl --github-output
+      - run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Measure
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          printf '#!/bin/sh\nexec "%s" --gpu-backend opengl "$@"\n' "${{ steps.blender.outputs.exe }}" > ~/blender-gl
+          chmod +x ~/blender-gl
+          lscpu | grep -E "Model name|^CPU\(s\)|Thread|MHz|L3"; free -m | head -2
+          python bench/bench_video_cpu.py run --plan "$PLAN" --out linux.json --blender ~/blender-gl \
+            --ffmpeg "$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-cpu-linux
+          path: linux.json
+
+  windows:
+    name: Windows, bpy 5.3 and Mesa
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          python -m pip install -q "bpy==5.3.0" imageio-ffmpeg
+          python tools/ci/install_deps.py --python python
+      - name: What a Windows PC with no graphics card and no Mesa does
+        continue-on-error: true
+        run: |
+          for e in BLENDER_WORKBENCH EEVEE CYCLES; do
+            mkdir -p "tmp-$e"
+            timeout 300 python bench/bench_video_cpu.py child "tmp-$e" export "$e" 64x36 2 > "$e.txt" 2>&1
+            echo "== $e: exit code $?"; tail -n 4 "$e.txt" | cut -c1-400
+          done
+          curl -fsSL -o b.zip https://download.blender.org/release/Blender5.3/blender-5.3.0-windows-x64.zip
+          7z x -y -oreal b.zip > /dev/null
+          timeout 60 real/*/blender.exe --factory-startup --python-expr "import bpy; bpy.ops.wm.quit_blender()"
+          echo "== a real Blender window: exit code $? (124 = still open after 60 s)"
+      # As the Blender tests workflow of #290 (decision 19): pinned and checked, next to python.exe.
+      - name: Mesa software OpenGL
+        env:
+          MESA_VERSION: "26.3.2"
+          MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
+        run: |
+          f="mesa3d-$MESA_VERSION-release-msvc.7z"
+          curl -fsSL -o "$f" "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA_VERSION/$f"
+          echo "$MESA_SHA256 *$f" | sha256sum -c -
+          7z x -y -omesa "$f" > /dev/null
+          dest="$(dirname "$(python -c 'import sys; print(sys.executable)')")"
+          cp mesa/x64/opengl32.dll mesa/x64/libgallium_wgl.dll "$dest/"
+      - name: Measure
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+        run: |
+          python bench/bench_video_cpu.py run --plan "$PLAN" --out windows.json \
+            --ffmpeg "$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-cpu-windows
+          path: windows.json
