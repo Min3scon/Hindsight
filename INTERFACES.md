@@ -101,12 +101,9 @@ class Packer:                                    # background thread that packs 
 def enforce_tiers(histories: list, settings: Settings, packer: Packer | None = None) -> None
     # for each history: entries older than the newest `settings.raw_steps` are packed (via packer if given,
     # else synchronously).
-def enforce_caps(histories: list, settings: Settings) -> int
-    # 1) per history: while len(h.entries) > settings.max_steps: h.drop_oldest(1)
-    # 2) global: while total bytes > memory_limit_mb*2**20: drop the entry with the smallest seq across all
-    #    histories (oldest first), never dropping the entry right before a history's cursor if that would
-    #    leave the history empty... (just drop oldest; history keeps working since deltas are relative).
-    # returns number of entries dropped
+def enforce(histories: list, settings: Settings, packer: Packer | None = None, stats: dict | None = None) -> None
+    # enforce_tiers, then stats["total"] (bytes after packing) and stats["over_limit"] (total > memory_limit_mb*2**20).
+    # Nothing is ever dropped (decision 3, #283): no step cap; over the memory limit the caller warns.
 def total_bytes(histories: list) -> int
 ```
 

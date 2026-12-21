@@ -77,8 +77,7 @@ if _N is not None:
 @dataclass
 class Settings:
     """Runtime settings (mirrored from add-on preferences)."""
-    max_steps: int = 10000
-    memory_limit_mb: int = 4096        # total history size (all objects); oldest evicted first
+    memory_limit_mb: int = 4096        # total history size (all objects); past it a warning shows, nothing is dropped
     raw_steps: int = 64                # most recent steps per history kept unpacked
     compression: str = "auto"          # auto | zstd | lz4 | zlib | none
     truncation_threshold: int = 10     # confirm before dropping >= this many future steps
