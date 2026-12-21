@@ -1,0 +1,97 @@
+times_ms [100.66645199913182, 130.14766899868846, 105.10172200156376, 94.00444900165894, 95.75215600125375, 102.1907430003921, 108.5782680020202, 104.83068299799925]
+         1263712 function calls (1247688 primitive calls) in 0.840 seconds
+
+   Ordered by: cumulative time
+   List reduced from 157 to 50 due to restriction <50>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        8    0.000    0.000    0.841    0.105 s/prof_dr.py:21(<lambda>)
+        8    0.001    0.000    0.841    0.105 ~/wt/w21/hindsight/bl/datarec.py:699(finish_operation)
+        8    0.000    0.000    0.780    0.098 ~/wt/w21/hindsight/bl/guard.py:100(wrapper)
+        8    0.000    0.000    0.780    0.098 ~/wt/w21/hindsight/bl/datarec.py:826(commit)
+        8    0.069    0.009    0.779    0.097 ~/wt/w21/hindsight/bl/datarec.py:835(_commit)
+     4008    0.049    0.000    0.633    0.000 ~/wt/w21/hindsight/bl/datarec.py:289(capture)
+     4000    0.045    0.000    0.257    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+     4000    0.075    0.000    0.254    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:280(capture)
+93528/77528    0.066    0.000    0.127    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+    12008    0.018    0.000    0.078    0.000 ~/wt/w21/hindsight/bl/idmap.py:173(claim)
+   401592    0.070    0.000    0.070    0.000 {method 'get' of 'dict' objects}
+   185192    0.066    0.000    0.066    0.000 {built-in method builtins.getattr}
+     8016    0.018    0.000    0.059    0.000 ~/wt/w21/hindsight/bl/idmap.py:288(find)
+     8064    0.003    0.000    0.058    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:16(_part)
+     4040    0.006    0.000    0.056    0.000 {built-in method builtins.sorted}
+        8    0.000    0.000    0.055    0.007 ~/wt/w21/hindsight/bl/datarec.py:329(refresh_mesh_users)
+        8    0.022    0.003    0.055    0.007 ~/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+     4000    0.002    0.000    0.051    0.000 ~/wt/w21/hindsight/bl/idmap.py:234(ref_of)
+     8008    0.006    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/idmap.py:201(_claim)
+     8016    0.012    0.000    0.048    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:266(id_props)
+        8    0.000    0.000    0.042    0.005 ~/wt/w21/hindsight/bl/adapters/scene.py:26(capture)
+     4024    0.004    0.000    0.039    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:29(_upd)
+     8032    0.005    0.000    0.038    0.000 ~/wt/w21/hindsight/bl/idmap.py:150(uid_of)
+     1448    0.013    0.000    0.032    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+    36056    0.029    0.000    0.029    0.000 {method 'get' of 'bpy_struct' objects}
+     4008    0.004    0.000    0.029    0.000 ~/wt/w21/hindsight/bl/adapters/scene.py:34(<genexpr>)
+     1336    0.002    0.000    0.028    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:51(constraint_row)
+     8032    0.021    0.000    0.026    0.000 ~/wt/w21/hindsight/bl/idmap.py:34(note)
+     4000    0.024    0.000    0.024    0.000 ~/wt/w21/hindsight/bl/adapters/meshlists.py:16(mesh_lists)
+    16032    0.012    0.000    0.023    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:138(_group_json)
+     8000    0.002    0.000    0.020    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:42(<genexpr>)
+     4000    0.007    0.000    0.018    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:36(_coll_ref)
+     4008    0.002    0.000    0.018    0.000 ~/wt/w21/hindsight/bl/datarec.py:274(_state)
+     4000    0.006    0.000    0.017    0.000 ~/wt/w21/hindsight/bl/runtime.py:289(is_excluded)
+     8016    0.003    0.000    0.017    0.000 ~/wt/w21/hindsight/bl/idmap.py:91(_frame_index)
+     4000    0.016    0.000    0.016    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:411(_hidden)
+     4000    0.008    0.000    0.016    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:12(users_collection)
+     4000    0.011    0.000    0.015    0.000 ~/wt/w21/hindsight/bl/adapters/modifiers.py:24(modifier_values)
+     7888    0.006    0.000    0.014    0.000 ~/wt/w21/hindsight/bl/idmap.py:100(_objects_index)
+     4104    0.005    0.000    0.013    0.000 ~/wt/w21/hindsight/bl/datarec.py:74(_rt)
+    32232    0.011    0.000    0.011    0.000 {built-in method builtins.hasattr}
+    52432    0.010    0.000    0.010    0.000 {built-in method builtins.isinstance}
+     8000    0.002    0.000    0.010    0.000 ~/wt/w21/hindsight/bl/rigmark.py:20(is_rig)
+     8000    0.004    0.000    0.009    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:112(animated_paths)
+     8016    0.007    0.000    0.009    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:90(_sys_group)
+    16064    0.008    0.000    0.008    0.000 {method 'update' of 'dict' objects}
+     8000    0.004    0.000    0.008    0.000 ~/wt/w21/hindsight/bl/rigmark.py:11(role_of)
+    12000    0.004    0.000    0.007    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:81(animated_slots)
+     8040    0.003    0.000    0.007    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:82(_skipped)
+     4000    0.002    0.000    0.007    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:42(_ext_part)
+
+
+         1263712 function calls (1247688 primitive calls) in 0.840 seconds
+
+   Ordered by: internal time
+   List reduced from 157 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+     4000    0.075    0.000    0.254    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:280(capture)
+   401592    0.070    0.000    0.070    0.000 {method 'get' of 'dict' objects}
+        8    0.069    0.009    0.779    0.097 ~/wt/w21/hindsight/bl/datarec.py:835(_commit)
+93528/77528    0.066    0.000    0.127    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+   185192    0.066    0.000    0.066    0.000 {built-in method builtins.getattr}
+     4008    0.049    0.000    0.633    0.000 ~/wt/w21/hindsight/bl/datarec.py:289(capture)
+     4000    0.045    0.000    0.257    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+    36056    0.029    0.000    0.029    0.000 {method 'get' of 'bpy_struct' objects}
+     4000    0.024    0.000    0.024    0.000 ~/wt/w21/hindsight/bl/adapters/meshlists.py:16(mesh_lists)
+        8    0.022    0.003    0.055    0.007 ~/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+     8032    0.021    0.000    0.026    0.000 ~/wt/w21/hindsight/bl/idmap.py:34(note)
+     8016    0.018    0.000    0.059    0.000 ~/wt/w21/hindsight/bl/idmap.py:288(find)
+    12008    0.018    0.000    0.078    0.000 ~/wt/w21/hindsight/bl/idmap.py:173(claim)
+     4000    0.016    0.000    0.016    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:411(_hidden)
+     1448    0.013    0.000    0.032    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+    16032    0.012    0.000    0.023    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:138(_group_json)
+     8016    0.012    0.000    0.048    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:266(id_props)
+     4000    0.011    0.000    0.015    0.000 ~/wt/w21/hindsight/bl/adapters/modifiers.py:24(modifier_values)
+    32232    0.011    0.000    0.011    0.000 {built-in method builtins.hasattr}
+    52432    0.010    0.000    0.010    0.000 {built-in method builtins.isinstance}
+     4000    0.008    0.000    0.016    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:12(users_collection)
+    16064    0.008    0.000    0.008    0.000 {method 'update' of 'dict' objects}
+     8016    0.007    0.000    0.009    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:90(_sys_group)
+     4000    0.007    0.000    0.018    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:36(_coll_ref)
+     8008    0.006    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/idmap.py:201(_claim)
+     4040    0.006    0.000    0.056    0.000 {built-in method builtins.sorted}
+     4000    0.006    0.000    0.017    0.000 ~/wt/w21/hindsight/bl/runtime.py:289(is_excluded)
+     7888    0.006    0.000    0.014    0.000 ~/wt/w21/hindsight/bl/idmap.py:100(_objects_index)
+     8032    0.005    0.000    0.038    0.000 ~/wt/w21/hindsight/bl/idmap.py:150(uid_of)
+     4104    0.005    0.000    0.013    0.000 ~/wt/w21/hindsight/bl/datarec.py:74(_rt)
+
+
