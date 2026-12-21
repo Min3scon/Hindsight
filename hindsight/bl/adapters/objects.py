@@ -291,6 +291,17 @@ def _body_pose(ob) -> dict:
     return pose
 
 
+def reparent(ob, par, body) -> None:
+    """Put a made-again object under its recorded parent: the parent type and bone go with it (a bone parent is
+    lost when they are set on an object that has no parent yet), then the parent inverse, which they reset."""
+    ob.parent = par
+    props = body.get("props") or {}
+    for k in ("parent_type", "parent_bone"):
+        if props.get(k) is not None:
+            setattr(ob, k, props[k])
+    ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
