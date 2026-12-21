@@ -51,6 +51,21 @@ jobs:
           lscpu | grep -E "Model name|^CPU\(s\)|Thread|MHz|L3"; free -m | head -2
           python bench/bench_video_cpu.py run --plan "$PLAN" --out linux.json --blender ~/blender-gl \
             --ffmpeg "$(python -c 'import imageio_ffmpeg as f; print(f.get_ffmpeg_exe())')"
+      - name: Where a frame's time goes (perf, by library)
+        continue-on-error: true
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          sudo apt-get install -y -q "linux-tools-$(uname -r)" strace
+          sudo sysctl -qw kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          bench="-b --factory-startup --python bench/bench_video_cpu.py -- child /tmp export BLENDER_WORKBENCH"
+          for size in 64x36 3840x2160; do
+            perf record -q -F 199 -o p.data ~/blender-gl $bench $size 25 > /dev/null 2>&1
+            echo "== $size, by thread and library"; perf report -i p.data --sort comm,dso --stdio 2>/dev/null | grep -v "^#" | grep . | head -14
+            echo "== $size, by function"; perf report -i p.data --sort dso,symbol --stdio 2>/dev/null | grep -v "^#" | grep . | head -14 | cut -c1-150
+          done
+          strace -f -c -w -o s.txt ~/blender-gl $bench 64x36 25 > /dev/null 2>&1; head -14 s.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,6 +90,7 @@ jobs:
       - name: What a Windows PC with no graphics card and no Mesa does
         continue-on-error: true
         run: |
+          set +e
           for e in BLENDER_WORKBENCH EEVEE CYCLES; do
             mkdir -p "tmp-$e"
             timeout 300 python bench/bench_video_cpu.py child "tmp-$e" export "$e" 64x36 2 > "$e.txt" 2>&1

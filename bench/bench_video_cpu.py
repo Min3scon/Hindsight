@@ -9,7 +9,8 @@ Next to a Hindsight checkout the frames come from a recorded history and Create 
 Alone (the one-click benchmark) the same strokes are played by a plain frame handler ("history": "synthetic").
 
 Tests in a plan:
-    export  ENGINE WxH FRAMES      today's export (render animation to H.264), wall and processor time per stage
+    export  ENGINE WxH FRAMES      today's export (render animation to H.264), wall and processor time per stage;
+                                   with "1 0 keep" after it, with Blender's Persistent Data on
     parts   ENGINE WxH STEPS       whole picture against only the changed rectangle: time and pixel difference
     slices  ENGINE WxH FRAMES N    the same export cut in N pieces, N Blenders at once
     encode  WxH                    frames through ffmpeg's encoders (x264 and the graphics card's)
@@ -35,7 +36,8 @@ PLANS = {
            "slices BLENDER_WORKBENCH 3840x2160 24 1", "slices BLENDER_WORKBENCH 3840x2160 24 2",
            "slices BLENDER_WORKBENCH 3840x2160 24 4",
            "encode 1920x1080", "encode 3840x2160",
-           "export EEVEE 64x36 7", "export EEVEE 1920x1080 5", "export EEVEE 3840x2160 3",
+           "export BLENDER_WORKBENCH 64x36 25 1 0 keep", "export BLENDER_WORKBENCH 1920x1080 25 1 0 keep",
+           "export EEVEE 1920x1080 5 1 0 keep", "export EEVEE 64x36 7", "export EEVEE 1920x1080 5", "export EEVEE 3840x2160 3",
            "parts EEVEE 1920x1080 1",
            "export CYCLES 64x36 5", "export CYCLES 1920x1080 2", "parts CYCLES 1920x1080 1",
            "export CYCLES 3840x2160 1"],
@@ -148,7 +150,7 @@ def scene(engine, size, threads=0):
         last = [None, None]
 
         def play(s, _dg=None):
-            for i, co in enumerate(states[min(STEPS, max(0, s.frame_current - 1) // 2)]):
+            for i, co in enumerate(states[min(STEPS, s.frame_current // 2)]):
                 if last[i] is not co:
                     objs[i].data.attributes["position"].data.foreach_set("vector", co)
                     objs[i].data.update()
@@ -201,12 +203,13 @@ def gpu_name():
         return f"none: {type(e).__name__}"
 
 
-def t_export(engine, size, frames, slices="1", index="0", tmp=None):
+def t_export(engine, size, frames, slices="1", index="0", keep="", tmp=None):
     import bpy
     slices, index, frames = int(slices), int(index), int(frames)
     sc, kind = scene(engine, size, max(1, os.cpu_count() // slices) if slices > 1 else 0)
     a = index * frames // slices
     b = (index + 1) * frames // slices
+    sc.render.use_persistent_data = bool(keep)
     first = sc.frame_start
     sc.frame_start, sc.frame_end = first + a, first + b - 1
     out = os.path.join(tmp, f"part{index}.mp4")
@@ -233,7 +236,8 @@ def t_export(engine, size, frames, slices="1", index="0", tmp=None):
         stages[k] = {"n": len(v), "first_ms": round(v[0][0] * 1e3, 1), "median_ms": round(w[len(w) // 2] * 1e3, 1),
                      "sum_s": round(sum(w), 3), "cores": round(sum(x[1] for x in v) / max(1e-9, sum(w)), 2)}
     wall = end[1] - t
-    emit(test="export", engine=sc.render.engine, size=size, frames=b - a, history=kind, wall_s=round(wall, 2),
+    emit(test="export", engine=sc.render.engine, size=size, frames=b - a, history=kind, persistent_data=bool(keep),
+         wall_s=round(wall, 2),
          fps=round((b - a) / wall, 3), cores=round((end[2] - c) / wall, 2), peak_mb=peak_mb(),
          bytes=os.path.getsize(out), stages=stages, gpu=gpu_name(), blender=bpy.app.version_string)
 
@@ -276,11 +280,12 @@ def t_parts(engine, size, steps, tmp=None):
     r = sc.render
     W, H = r.resolution_x, r.resolution_y
     bmp = os.path.join(tmp, "f.bmp")
-    f = sc.frame_start + 4
+    r.dither_intensity = 0.0                    # its noise moves with the rectangle; the export keeps it
+    f = sc.frame_start + 3                      # Create time lapse shows step k on frames 2k - 1 and 2k
     sc.frame_set(f)
     still(sc, bmp)                              # warm: shaders and first upload
     _t, before = still(sc, bmp)
-    again = still(sc, bmp)[1]
+    twice = bool((still(sc, bmp)[1] == before).all())
     rows = []
     raw = open(os.path.join(tmp, f"frames_{size}.bgr"), "wb")
     raw.write(before.tobytes())
@@ -314,8 +319,8 @@ def t_parts(engine, size, steps, tmp=None):
         rows.append(row)
         before = after
     raw.close()
-    emit(test="parts", engine=r.engine, size=size, history=kind, same_frame_twice_identical=bool((again == before).all())
-         if not rows else None, steps=rows, peak_mb=peak_mb())
+    emit(test="parts", engine=r.engine, size=size, history=kind, same_frame_twice_identical=twice,
+         steps=rows, peak_mb=peak_mb())
 
 
 # ---------------------------------------------------------------- outside Blender
@@ -434,6 +439,9 @@ def run(argv):
                     text = p.stdout.decode(errors="replace")
                     got = [r for r in lines_of(text) if r.get("test")]
                     r = got[0] if got else {"test": name, "failed": f"exit code {p.returncode}"}
+                    saving = [float(m[0]) * 60 + float(m[1]) for m in re.findall(r"\(Saving: (\d+):([\d.]+)\)", text)]
+                    if saving:
+                        r["saving_s"] = [min(saving), sorted(saving)[len(saving) // 2], max(saving)]
                     if not got:
                         print(text[-1500:], flush=True)         # on screen only: it can hold paths
                 except subprocess.TimeoutExpired:
