@@ -22,7 +22,6 @@ NAME = "Sculpty"
 def setup():
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
-    SETTINGS.max_steps = 10000
     runtime.missing_message[0] = None
 
 
@@ -80,40 +79,37 @@ def notes():
     return [t for _sev, t in runtime.load_notes]
 
 
-# D77: the step cap (or the memory limit) dropped more of the oldest steps than the file was saved at
-def test_cap_drops_past_the_saved_step():
+# Decision 3 (#283): the step cap and the memory limit drop nothing, so recovery gives back every step
+# Decision 3 (#283): the step cap and the memory limit drop nothing, so recovery gives back every step
+# (these replace the two tests that asserted the cap dropped steps; Delete earlier steps still does, see below)
+def test_recovery_keeps_every_step_after_the_save():
     setup()
-    ob, after, path = start("cap", 5)
+    ob, after, path = start("keep_all", 5)
     file_state = save(ob, path)
-    SETTINGS.max_steps = 5
     for s in range(6):
         stroke(ob, 50 + s, after)
     live = seqs(ob)
-    assert len(live) == 5
-    SETTINGS.max_steps = 10000
+    assert len(live) == 11
     ob = interrupt(path)
     h = runtime.history_of(ob)
-    # the step that leads away from the saved state is kept, though the session had dropped it
-    assert seqs(ob) == [live[0] - 1] + live and h.cursor == 0, (seqs(ob), h.cursor)
+    assert seqs(ob) == live and h.cursor == 5, (seqs(ob), h.cursor)
     check(ob, after, file_state)
     assert not notes(), notes()
 
 
-def test_cap_drops_after_saving_scrubbed_back():
+def test_recovery_keeps_every_step_after_saving_scrubbed_back():
     setup()
-    ob, after, path = start("cap_back", 5)
+    ob, after, path = start("keep_all_back", 5)
     all5 = seqs(ob)
     runtime.goto(C, 2)
     file_state = save(ob, path)
     runtime.goto(C, 5)
-    SETTINGS.max_steps = 3
     stroke(ob, 50, after)
     live = seqs(ob)
-    assert live == all5[3:] + [live[-1]], live
-    SETTINGS.max_steps = 10000
+    assert live == all5 + [live[-1]], live
     ob = interrupt(path)
     h = runtime.history_of(ob)
-    assert seqs(ob) == all5[2:] + [live[-1]] and h.cursor == 0, (seqs(ob), h.cursor)
+    assert seqs(ob) == live and h.cursor == 2, (seqs(ob), h.cursor)
     check(ob, after, file_state)
 
 
@@ -215,10 +211,10 @@ def test_second_interruption_starts_from_the_recovered_history():
     setup()
     ob, after, path = start("twice", 5)
     file_state = save(ob, path)
-    SETTINGS.max_steps = 5
     for s in range(6):
         stroke(ob, 50 + s, after)
-    SETTINGS.max_steps = 10000
+    runtime.goto(C, 8)
+    runtime.delete_past(C, ob)      # drops more of the oldest steps than lay before the saved position (the step cap did)
     ob = interrupt(path)
     first = seqs(ob)
     assert len(first) == 6 and runtime.history_of(ob).cursor == 0
