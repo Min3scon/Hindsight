@@ -3,9 +3,10 @@
 #
 # Manual run (Actions tab, "Blender tests", Run workflow) inputs:
 #   versions    JSON list of Blender versions for the binary job. "5.2" means the newest 5.2.x on
-#               download.blender.org, "5.1.2" exactly that one. Default: all six.
+#               download.blender.org, "5.1.2" exactly that one. Default: FULL in tools/ci/blender_versions.py,
+#               the one list of versions every job here reads.
 #   filter      substring of test file names (tests/run_tests.py): "core_codec", "t1_gate", ...; empty = all.
-#   bpy_version the bpy wheel the Windows and macOS jobs install (default 5.3.0).
+#   bpy_version the bpy wheel the Windows and macOS jobs install (default: the newest).
 #   run_module / run_ui   switch the module job and the window probe off.
 #
 # Known failures that come from the machine, not from the code (the files still run, their logs are kept,
@@ -18,13 +19,13 @@ on:
     inputs:
       versions:
         description: 'Blender versions for the binary job (JSON list)'
-        default: '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]'
+        default: ''
       filter:
         description: 'Only test files whose name contains this (empty = the whole suite)'
         default: ''
       bpy_version:
         description: 'bpy wheel for the Windows and macOS jobs'
-        default: '5.3.0'
+        default: ''
       run_module:
         description: 'Run the bpy module job (Windows, macOS)'
         type: boolean
@@ -38,7 +39,11 @@ on:
       - "hindsight/**"
       - "tests/**"
       - "native/**"
+      - "tools/ci/**"
+      - ".github/actions/**"
       - ".github/workflows/blender.yml"
+  schedule:
+    - cron: "17 3 * * 1"        # Mondays: new point releases and daily builds come out without a push here
 
 permissions:
   contents: read
@@ -48,14 +53,28 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
+  versions:
+    name: Blender versions
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.list.outputs.full }}
+      smoke: ${{ steps.list.outputs.smoke }}
+      newest: ${{ steps.list.outputs.newest }}
+      next: ${{ steps.list.outputs.next }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: python3 tools/ci/blender_versions.py --github-output
+
   binary:
     name: Blender ${{ matrix.version }} (Linux binary)
+    needs: versions
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
+        version: ${{ fromJSON(github.event.inputs.versions || needs.versions.outputs.full) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,6 +128,7 @@ jobs:
 
   module:
     name: bpy module on ${{ matrix.os }}
+    needs: versions
     if: github.event_name == 'push' || github.event.inputs.run_module != 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
@@ -128,7 +148,7 @@ jobs:
           python-version: "3.13"
       - name: Install bpy, the test dependencies and the committed native wheel
         env:
-          BPY: ${{ github.event.inputs.bpy_version || '5.3.0' }}
+          BPY: ${{ github.event.inputs.bpy_version || format('{0}.*', fromJSON(needs.versions.outputs.newest)) }}
         run: |
           python -m pip install "bpy==$BPY"
           python tools/ci/install_deps.py --python python
@@ -184,6 +204,7 @@ jobs:
   # Allowed to fail; the job log and the screenshots say what worked.
   ui:
     name: Window probe, Blender ${{ matrix.version }}
+    needs: versions
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -191,256 +212,112 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
+        version: ${{ fromJSON(needs.versions.outputs.full) }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/blender-window
         with:
-          python-version: "3.12"
-      - name: System libraries, Xvfb and Mesa software rendering
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
-            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick
-      - name: Resolve, cache, install Blender
-        id: resolve
-        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
-      - uses: actions/cache@v4
-        with:
-          path: ~/blender-dl
-          key: blender-tarball-${{ steps.resolve.outputs.filename }}
-      - name: Unpack Blender
-        id: blender
-        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
-      - name: Dependencies and native wheel
-        run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
-      - name: Put a blender command on PATH that asks for the OpenGL backend
-        run: |
-          mkdir -p ~/shim
-          cat > ~/shim/blender <<EOF
-          #!/bin/sh
-          # tests_ui/hs_ui.py finds Blender with "which blender"; --command (extension build/install) must stay first
-          if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
-          exec "${{ steps.blender.outputs.exe }}" --gpu-backend opengl "\$@"
-          EOF
-          chmod +x ~/shim/blender
-          echo "$HOME/shim" >> "$GITHUB_PATH"
-      - name: What OpenGL does Xvfb plus llvmpipe give?
-        continue-on-error: true
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-        run: |
-          xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" glxinfo -B || true
-          timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" \
-            blender --factory-startup --python-expr \
-            "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
-      - name: Build the add-on zip
-        run: python tests_ui/hs_ui.py build
+          version: ${{ matrix.version }}
       - name: Slider scenario in a real window, screenshot included
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          # Blender's own screenshot reads the front buffer: all black under Xvfb. The driver grabs the X root
-          # window instead (ImageMagick), so the screen must be exactly as big as the Blender window.
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run regress_slider_visible --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Weight, Vertex and Texture Paint strokes in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run paint_modes --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Movie Mode camera, lamps and timelapse renders in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run movie_mode --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 1200
       - name: Multires strokes and jumps in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run multires --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Painting in an Image Editor in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run image_paint --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Slider with the toolbar and the sidebar in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run slider_layout --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Dyntopo strokes and jumps in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run dyntopo --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: A third-party add-on's data in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run addon --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Grease Pencil drawn in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run grease_pencil --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Posing and keyframes in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run pose_keys --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Modifiers changed with the keyboard in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run modifier_keys --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Material, render and light settings in a real window
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run settings_keys --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Selection operators read little, what follows is recorded (R048)
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run select_ops --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: The global slider over strokes on two objects in turn (R056)
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run global_two --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: A Dyntopo visit with Record Dyntopo off is one step (D153)
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run dyntopo_paused --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Topology packed while idle, then a real Voxel Remesh and the slider over it (R069)
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run topo_pack --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Crash recovery after Blender is killed with unsaved strokes (R064, R065, R067)
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           # make: strokes, save, more strokes, then SIGKILL; check keeps the profile (the crash journal
           # lives in the extension's user folder) and opens the file again
@@ -452,12 +329,6 @@ jobs:
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash
       - name: Crash recovery after a big Voxel Remesh written by the journal helper (R079)
         if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run crash_topo --blender "${{ matrix.version }}" \
@@ -475,4 +346,93 @@ jobs:
         with:
           name: ui-${{ matrix.version }}
           path: ci-out
+          if-no-files-found: warn
+
+  # tests_ui/scenarios/s_smoke.py on every version in the list: install, record, slide, save, open, time lapse, uninstall.
+  smoke:
+    name: Smoke test, Blender ${{ matrix.version }}
+    needs: versions
+    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.versions.outputs.smoke) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/blender-window
+        with:
+          version: ${{ matrix.version }}
+      - name: Install, record, slide, save, open again, time lapse, uninstall
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run smoke --fresh --geometry 0,0,1600,900 --timeout 900
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.version }}
+          path: .tmp/ui
+          if-no-files-found: warn
+
+  # Vulkan is the default on Windows and Linux from 5.3: what Hindsight draws and renders, on it too (Mesa lavapipe).
+  vulkan:
+    name: Vulkan, Blender ${{ fromJSON(needs.versions.outputs.newest) }}
+    needs: versions
+    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/blender-window
+        with:
+          version: ${{ fromJSON(needs.versions.outputs.newest) }}
+          backend: vulkan
+      - name: Smoke test, slider, overlays, Grease Pencil and time lapse renders
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run smoke,regress_slider_visible,slider_layout,grease_pencil,movie_mode \
+            --fresh --geometry 0,0,1600,900 --timeout 1200
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-vulkan
+          path: .tmp/ui
+          if-no-files-found: warn
+
+  # Early warning: the version in development. A red job here never fails the run; the summary says what broke.
+  next:
+    name: Early warning, Blender ${{ fromJSON(needs.versions.outputs.next) }} daily build
+    needs: versions
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/blender-window
+        with:
+          version: ${{ fromJSON(needs.versions.outputs.next) }}-daily
+      - name: Smoke test
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run smoke --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: Whole suite
+        if: success() || failure()
+        env:
+          FILTER: ${{ github.event.inputs.filter }}
+        run: |
+          python tools/ci/run_suite.py --blender "$(ls -d ~/blender/*/blender)" \
+            --known-fail test_bl_t1_migrate.py --log ci-out/suite.log "$FILTER"
+      - name: Say so
+        if: failure()
+        run: echo "::warning title=Next Blender::Hindsight has failures on the Blender ${{ fromJSON(needs.versions.outputs.next) }} daily build, see this job's summary and log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: next-log
+          path: |
+            ci-out
+            .tmp/ui
           if-no-files-found: warn

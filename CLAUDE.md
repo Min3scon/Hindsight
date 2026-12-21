@@ -23,7 +23,7 @@ unassigned ticket (blocked tickets start with a `Blocked by:` line).
 2. **Build** it the way Matt Pocock's `implement` skill does: `/tdd` for new behaviour (a failing test first, at agreed
    seams), `/diagnosing-bugs` for bugs, then `/code-review` of the diff before committing. Changes aimed at speed, memory
    or code size are measured rounds in `OPTIMISATION_LOG.md`.
-3. **Test** on Blender 4.2, 5.0, 5.1, 5.2 and 5.3 (full suites) before pushing. Commit subjects end with `[skip ci]`.
+3. **Test** in CI ("Blender tests") on the versions in `tools/ci/blender_versions.py`, the one list, before asking for a merge. Commit subjects end with `[skip ci]`.
 4. **Open the PR** into `claude/lucid-brahmagupta-9gsdsn` (a draft), its body in the shape of Matt Pocock's `pr` skill,
    using the words in `GLOSSARY.md`, no preamble, prose brief:
 

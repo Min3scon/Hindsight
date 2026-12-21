@@ -8,6 +8,7 @@ maintainer = "Min3scon"
 type = "add-on"
 website = "https://github.com/Min3scon/Hindsight"
 tags = ["Sculpt", "Paint", "Mesh"]
+# Tested on Blender 4.2, 4.3, 4.4, 4.5, 5.0, 5.1, 5.2 and 5.3
 blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 copyright = ["2026 Min3scon"]

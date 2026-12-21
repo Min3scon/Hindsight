@@ -8,10 +8,14 @@ Beta. See what it records and what it doesn't: [COVERAGE.md](COVERAGE.md). Objec
 
 Object recording passed most of its release test gate on Blender 5.0.1, 5.1.1 and 5.1.2 on Windows. The long soak runs and the fixes from the latest review aren't finished. It hasn't been tried on macOS or Linux. Back up your files.
 
+## Blender versions
+
+Works on Blender 4.2, 4.3, 4.4, 4.5, 5.0, 5.1, 5.2 and 5.3. 
+
 ## Install
 
 1. Download hindsight.zip from [GitHub Releases](https://github.com/Min3scon/Hindsight/releases) ([1.0.0-beta.2](https://github.com/Min3scon/Hindsight/releases/download/v1.0.0-beta.2/hindsight.zip)). Keep it zipped.
-2. In Blender (4.2 or newer), open Edit > Preferences > Get Extensions, click the arrow at the top right and choose Install from Disk.
+2. In Blender, open Edit > Preferences > Get Extensions, click the arrow at the top right and choose Install from Disk.
 3. Pick the zip. Press N in the 3D Viewport and open the Undo History tab.
 
 ## What it does
