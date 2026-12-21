@@ -1035,7 +1035,7 @@ pub fn recompress_core(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
             return Ok(None);
         }
     }
-    reencode(b)
+    reencode(b, None, true)
 }
 
 /// #175 phase 3: a strong step of encoding 3 or 4 that holds snapshots, not written quickly (what the packer left
@@ -1057,12 +1057,38 @@ pub fn repack_core(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
     if !old_strong(b) {
         return Ok(None);
     }
-    reencode(b)
+    reencode(b, None, true)
 }
 
-fn reencode(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
+/// #175 phase 4: what a save before #175 wrote for the newest raw steps, told from the header alone: a step written
+/// quickly (delta values as they are), or one of encoding 3 or 4 that holds snapshots with a codec setting neither
+/// strong nor none (a save writes those in encoding 5 today).
+pub fn old_quick(b: &[u8]) -> bool {
+    if b.get(..4) != Some(MAGIC_V3) {
+        return false;
+    }
+    match parse_head(b) {
+        Ok(h) => h.quick || (h.ver < ENC5 && (h.before.is_some() || h.after.is_some() || h.snaps.is_some())
+            && h.payload.first().is_some_and(|id| !codec::is_strong(*id) && *id != codec::NONE)),
+        Err(_) => false,
+    }
+}
+
+/// #175 phase 4: an `old_quick` step written again as a save writes a raw step today (`codec_id` at its normal
+/// setting, not quick: encoding 5 where it codes smaller), read back and compared as `recompress_core`; or None:
+/// any other step, or nothing gained.
+pub fn refresh_core(b: &[u8], codec_id: u8) -> Result<Option<Vec<u8>>, StepErr> {
+    if !old_quick(b) || codec_id == codec::NONE {
+        return Ok(None);
+    }
+    reencode(b, Some(codec_id), false)
+}
+
+fn reencode(b: &[u8], codec_id: Option<u8>, strong: bool) -> Result<Option<Vec<u8>>, StepErr> {
     let d = decode(b)?;
-    let codec_id = if d.version == 3 { codec::id_of(codec::name_of(d.codec)).unwrap_or(codec::ZLIB) } else { codec::ZSTD };
+    let codec_id = codec_id.unwrap_or_else(|| {
+        if d.version == 3 { codec::id_of(codec::name_of(d.codec)).unwrap_or(codec::ZLIB) } else { codec::ZSTD }
+    });
     let mut raw = try_vec(d.body.len() + 64)?;
     for x in &d.deltas {
         pack_record(&x.as_ref(), x.add, &mut raw)?;
@@ -1078,7 +1104,7 @@ fn reencode(b: &[u8]) -> Result<Option<Vec<u8>>, StepErr> {
         kind: &d.kind, seq: d.seq, time: d.time, label: &d.label, mode: &d.mode, target: &d.target, extra: &d.extra,
         n_deltas: d.deltas.len(), before, after, snaps, records, quick: false,
     };
-    let new = assemble(&l, &raw, codec_id, true)?;
+    let new = assemble(&l, &raw, codec_id, strong)?;
     drop(raw);
     if new.len() >= b.len() {
         return Ok(None);
@@ -1228,6 +1254,31 @@ mod enc5_tests {
         let q = step(Some(&b), Some(&a), None, None, true);
         assert!(!old_strong(&q) && repack_core(&q).ok().unwrap().is_none());
         assert!(repack_core(&n).ok().unwrap().is_none());
+    }
+
+    /// #175 phase 4: a quick encoding 3 step with snapshots (a raw step a save wrote before #175) is written again
+    /// at the normal setting in encoding 5 with the same sections; strong and encoding 5 steps are left as they are.
+    #[test]
+    fn refresh_rewrites_old_quick_snapshot_steps_only() {
+        let (b, a) = (grid(3000, 0.0), grid(3000, 0.5));
+        let q = step(Some(&b), Some(&a), None, None, true);
+        assert_eq!(q[10], 3);
+        assert!(old_quick(&q) && !old_strong(&q));
+        let n = refresh_core(&q, codec::ZSTD).ok().unwrap().unwrap();
+        assert_eq!(n[10], ENC5);
+        assert!(n.len() < q.len() && !old_quick(&n) && !old_strong(&n));
+        assert_eq!(sections(&decode(&n).ok().unwrap()), sections(&decode(&q).ok().unwrap()));
+        assert_eq!(n, step(Some(&b), Some(&a), None, None, false));      // what a save writes for it today
+        assert!(refresh_core(&n, codec::ZSTD).ok().unwrap().is_none());
+        assert!(refresh_core(&q, codec::NONE).ok().unwrap().is_none());
+        let mut raw = b.clone();
+        raw.extend_from_slice(&a);
+        let l = Layout {
+            kind: "TOPO", seq: 7, time: 1.5, label: "Extrude", mode: "EDIT", target: "o", extra: b"", n_deltas: 0,
+            before: Some(b.len()), after: Some(a.len()), snaps: None, records: None, quick: false,
+        };
+        let strong = assemble_as(&l, &raw, codec::ZSTD, true, 3).ok().unwrap();
+        assert!(!old_quick(&strong) && refresh_core(&strong, codec::ZSTD).ok().unwrap().is_none());
     }
 
     /// An encoding 5 blob around a coded section made by hand, as the before snapshot or the one extra snapshot.

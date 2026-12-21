@@ -28,7 +28,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)
+sys.path.insert(0, os.environ.get("HS_OLDER_BUILD") or ROOT)       # --dump-older runs the older build's own code
 
 import numpy as np                                                          # noqa: E402
 import zstandard                                                            # noqa: E402
@@ -302,38 +302,22 @@ def step_parts(b):
     return out
 
 
-OLDER = ("modelling", "multires", "timelapse", "objects")      # older_<name>: saved by the 0.25.0 engine
-
-
-def _older_engine():
-    """The 0.25.0 engine (the build before #175, hindsight/wheels) unpacked under .tmp, or None."""
-    import glob
-    import platform
-    import zipfile
-    out = os.path.join(ROOT, ".tmp", "older_engine")
-    if os.path.isdir(os.path.join(out, "hindsight_native")):
-        return out
-    tag = {"x86_64": "x86_64", "AMD64": "x86_64", "aarch64": "aarch64", "arm64": "arm64"}.get(platform.machine(), "?")
-    plat = {"Linux": "manylinux", "Darwin": "macosx", "Windows": "win"}.get(platform.system(), "?")
-    for w in glob.glob(os.path.join(ROOT, "hindsight", "wheels", "hindsight_native-0.25.0-*.whl")):
-        if plat in w and tag in w.replace("amd64", "x86_64"):
-            zipfile.ZipFile(w).extractall(out)
-            return out
-    return None
+OLDER = ("modelling", "multires", "timelapse", "objects")      # older_<name>: saved by the 0.25.0 build
 
 
 def older_registry(name):
-    """#175 phase 3: scenario `name` as the 0.25.0 engine saved it (its packed topology steps strong in encoding 3,
+    """#175 phase 3: scenario `name` as the 0.25.0 build saved it (its packed topology steps strong in encoding 3,
     its raw steps quick), opened by this build: its steps in the step parts read."""
     import pickle
     import subprocess
     import tempfile
-    eng = _older_engine()
-    if eng is None:
+    from tests import corpus as C
+    old = C.older_build()
+    if old is None:
         return None
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "older.pickle")
-        env = dict(os.environ, PYTHONPATH=eng)
+        env = dict(os.environ, HS_OLDER_BUILD=old)
         subprocess.run([sys.executable, os.path.abspath(__file__), "--dump-older", name, out], env=env, check=True)
         with open(out, "rb") as fh:
             index, parts = pickle.load(fh)
@@ -416,7 +400,7 @@ def main(argv):
         else:
             reg = make()
         if reg is None:
-            print(f"{name:<22}skipped: no 0.25.0 wheel for this platform in hindsight/wheels")
+            print(f"{name:<22}skipped: the 0.25.0 build isn't in this git clone or has no wheel for this platform")
             continue
         r = measure(reg)
         results[name] = r

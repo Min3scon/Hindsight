@@ -17,10 +17,16 @@ MADE names the files this module makes with today's code (#144 review, point 2),
 `make(name)` gives a payload as `payload` does. `wrong_types(kind)` gives inputs of the wrong type (rule 2).
 """
 import binascii
+import glob
+import io
 import os
+import platform
 import shutil
 import struct
+import subprocess
+import tarfile
 import tempfile
+import zipfile
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -47,6 +53,33 @@ MADE = (  # (name, where its history is, format): made by make(name), not kept i
     ("big_format5", "parts", 6),            # 6,000 steps, several MB, two histories, more than one step part; format
                                             # 5's layout, number 6 since #175 (saved by today's code)
 )
+
+OLDER_COMMIT = "24997c5"    # the build before #175 and decision 3 (#283): engine 0.25.0, API 24
+
+
+def older_build():
+    """The build before #175 whole, from git: its add-on and its own 0.25.0 engine, unpacked under .tmp once (this
+    add-on refuses that engine since API 25). The folder to put on sys.path, or None without git, that commit or a
+    wheel for this platform."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = os.path.join(root, ".tmp", "old_builds", OLDER_COMMIT)
+    if os.path.isdir(os.path.join(out, "hindsight_native")):
+        return out
+    try:
+        tar = subprocess.run(["git", "-C", root, "archive", OLDER_COMMIT, "hindsight"], capture_output=True,
+                             check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        t.extractall(out)
+    arch = {"x86_64": "x86_64", "AMD64": "x86_64", "aarch64": "aarch64", "arm64": "arm64"}.get(platform.machine(), "?")
+    system = {"Linux": "manylinux", "Darwin": "macosx", "Windows": "win"}.get(platform.system(), "?")
+    for w in glob.glob(os.path.join(out, "hindsight", "wheels", "hindsight_native-0.25.0-*.whl")):
+        if system in w and arch in w.replace("amd64", "x86_64"):
+            with zipfile.ZipFile(w) as z:
+                z.extractall(out)
+            return out
+    return None
 
 
 def payload(path, kind):

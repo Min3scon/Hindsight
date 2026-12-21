@@ -81,7 +81,8 @@ API = 25                    # the module's API number (native/src/lib.rs) this c
 #   and float directly (no new name, R092).
 # API 25 (decision 3, #283: never drop history): - enforce_caps, CapsMemo: no step cap, nothing dropped past the
 #   memory limit; enforce(histories, settings, packer, stats) only packs (enforce_tiers) and sets stats["total"] and
-#   stats["over_limit"], its memo, changed and on_caps arguments and its list of drops gone.
+#   stats["over_limit"], its memo, changed and on_caps arguments and its list of drops gone. In the same bump, no name
+#   changed: the engine's split (#203), step encoding 5 and index format 6 (#175).
 
 
 class EngineMissing(ImportError):
