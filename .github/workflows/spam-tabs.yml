@@ -1,0 +1,87 @@
+# The window scenario "spam" (tests_ui/scenarios/s_spam.py): an impatient person in the Properties editor.
+# Runs by a push to v2/spam-tabs that changes this file. "args" goes to the scenario (seed, only, off, minutes).
+name: Spam tabs
+
+on:
+  push:
+    branches: [v2/spam-tabs]
+    paths: [.github/workflows/spam-tabs.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["4.2", "5.1.2", "5.3"]
+        args: ["seed=1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries, Xvfb and Mesa software rendering
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
+            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick
+      - name: Resolve, cache, install Blender
+        id: resolve
+        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-tarball-${{ steps.resolve.outputs.filename }}
+      - name: Unpack Blender
+        id: blender
+        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+      - name: Dependencies and native wheel
+        run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Put a blender command on PATH that asks for the OpenGL backend
+        run: |
+          mkdir -p ~/shim
+          cat > ~/shim/blender <<EOF
+          #!/bin/sh
+          # tests_ui/hs_ui.py finds Blender with "which blender"; --command (extension build/install) must stay first
+          if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
+          exec "${{ steps.blender.outputs.exe }}" --gpu-backend opengl "\$@"
+          EOF
+          chmod +x ~/shim/blender
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+      - name: Build the add-on zip
+        run: python tests_ui/hs_ui.py build
+      - name: Spam
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+          ARGS: ${{ matrix.args }}
+        run: |
+          set -- ; for a in $ARGS; do set -- "$@" --arg "$a"; done
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run spam --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 840 "$@"
+      - name: Table
+        if: always()
+        run: python tools/ci/spam_table.py .tmp/ui/spam
+      - name: Name of the artifact
+        id: name
+        if: always()
+        env:
+          ARGS: ${{ matrix.args }}
+        run: echo "name=spam-${{ matrix.version }}-$(echo "$ARGS" | tr -c 'a-zA-Z0-9\n' '_')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: .tmp/ui/spam
+          include-hidden-files: true
