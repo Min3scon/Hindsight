@@ -12,7 +12,8 @@ crash ends Blender: then there is no result.json and the runner says FAIL.
   object   Tab out again before the drag
   single   drag, with the history of one object instead of the global one
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
-  random   200 random actions (--arg seed=N)
+  random   200 random actions (--arg seed=N); --arg strokes=1: with real strokes, and after every action each mesh
+           is compared with the shape it had when the step at the cursor was recorded
 
 --arg plain=1 (random): the control, Hindsight switched off and the drags left out. plain=write: each drag replaced by a
 script that takes an object away or adds one and pushes one full undo step, as a jump does.
@@ -263,13 +264,36 @@ def _watch_jumps(broken):
     runtime.goto, datarec.push_undo = watched_goto, watched_push
 
 
+def _wrong_shapes(seen, wrong, count, what):
+    """Is every recorded mesh the one its history's cursor names? seen: (history, step) -> the shape when first there."""
+    rt, dr = C.mod("runtime"), C.mod("datarec")
+    for h in list(rt._REG.histories.values()):
+        u = next(iter(h.members), None)
+        ob = rt.find_object(u) if len(h.members) == 1 else None
+        if ob is None or ob.type != "MESH" or dr.mesh_owned_elsewhere(ob) or u in rt._DIRTY:
+            continue
+        if u in getattr(h, "loose", ()):        # Blender's undo left a shape no step has: the next jump writes it
+            count["loose"] += 1
+            continue
+        now = _coords(ob.name)
+        was = seen.setdefault((h.uid, h.entries[h.cursor - 1].seq if h.cursor else 0), now)
+        count["compared"] += 1
+        if was != now:
+            n = sum(a != b for a, b in zip(was, now)) + abs(len(was) - len(now))
+            wrong.append(f"{what}: {ob.name} at step {h.cursor} of {len(h.entries)}: {n} of {len(was)} points wrong")
+            print("SAID: WRONG SHAPE", wrong[-1], flush=True)
+
+
 def _random(d, seed):
-    broken = []
+    broken, seen, wrong, count = [], {}, [], {"compared": 0, "loose": 0, "strokes": 0}
+    acts = ("dup", "tab", "tab", "tab", "drag", "drag", "undo", "undo", "redo", "sculpt", "move", "delete")
+    if d.args.get("strokes"):
+        acts += ("stroke",) * 4
     if not d.args.get("plain"):
         _watch_jumps(broken)
     rnd = random.Random(seed)
     for n in range(200):
-        act = rnd.choice(("dup", "tab", "tab", "tab", "drag", "drag", "undo", "undo", "redo", "sculpt", "move", "delete"))
+        act = rnd.choice(acts)
         print(f"SAID: {seed}/{n} {act} {bpy.context.mode}", flush=True)
         if act == "tab":
             yield from _key(d, "TAB", n=rnd.randint(1, 5))
@@ -277,6 +301,11 @@ def _random(d, seed):
             yield from _drag(d, rnd.randint(0, d.args.get("plain") is None and (C.info(d) or {}).get("len") or 0))
         elif act in ("undo", "redo"):
             yield from _key(d, "Z", n=rnd.randint(1, 9), ctrl=True, shift=act == "redo")
+        elif act == "stroke":
+            if bpy.context.mode == "SCULPT":
+                yield from C.real_stroke(d, rnd.randint(0, 1))
+                count["strokes"] += 1
+                yield 0.4
         elif act == "sculpt":
             yield from _key(d, "TAB", ctrl=True, wait=0.1)          # the mode pie, closed by the next key
             yield from _key(d, "ESC", wait=0.1)
@@ -294,6 +323,13 @@ def _random(d, seed):
             elif act == "delete" and len(bpy.context.scene.objects) > 1:
                 yield from _key(d, "DEL", wait=0.3)
         yield 0.05
+        if d.args.get("strokes"):
+            yield 0.2
+            _wrong_shapes(seen, wrong, count, f"{seed}/{n} {act}")
     yield 0.6
+    if d.args.get("strokes"):
+        print("SAID: COUNT", count, flush=True)
+        d.check("every mesh has the shape of the step its cursor names", not wrong, wrong[:6])
+        d.check("strokes were made and shapes compared", count["strokes"] > 5 and count["compared"] > 100, count)
     d.check("every jump that changed the scene ended in a full undo step", not broken, broken[:5])
     _whole(d, f"after 200 actions of seed {seed}")
