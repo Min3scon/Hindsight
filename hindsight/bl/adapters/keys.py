@@ -121,3 +121,5 @@ DNA_PREFIX = "@dna:"       # DNA id -> the DNA block those snapshots were writte
 
 # ----------------------------------------------------------------------------- collection settings (D127)
 COLL_SETTINGS = "coll_settings"
+# on an object a jump left in the file, in no scene, with a fake user it didn't have; on a collection: keep_linked
+KEPT = "_hindsight_kept"

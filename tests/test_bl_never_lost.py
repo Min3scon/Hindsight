@@ -83,6 +83,13 @@ def mesh():
     return ob
 
 
+def dressed():
+    """A mesh with nothing but a material: that one goes with its last user."""
+    ob = S.new("Dressed")
+    ob.data.materials.append(D.materials.new("Dress"))
+    return ob
+
+
 def spline(kind, n):
     cu = D.curves.new(kind, type=kind)
     sp = cu.splines.new("NURBS")
@@ -112,6 +119,12 @@ def meta():
     return d
 
 
+def picture():
+    ob = D.objects.new("Picture", None)
+    ob.empty_display_type, ob.data = "IMAGE", D.images.new("Picture", 4, 4)
+    return ob
+
+
 def instance():
     c = D.collections.new("Shown")
     c.objects.link(S.new("Part"))
@@ -120,12 +133,12 @@ def instance():
     return ob
 
 
-MAKE = {"MESH": mesh, "EMPTY": lambda: None, "CAMERA": lambda: D.cameras.new("Camera"),
+MAKE = {"MESH": mesh, "dressed": dressed, "EMPTY": lambda: None, "CAMERA": lambda: D.cameras.new("Camera"),
         "SPEAKER": lambda: D.speakers.new("Speaker"), "LATTICE": lambda: D.lattices.new("Lattice"), "META": meta,
         "CURVE": lambda: spline("CURVE", 3), "SURFACE": lambda: spline("SURFACE", 4),
         "FONT": lambda: D.curves.new("Text", type="FONT"), "VOLUME": lambda: D.volumes.new("Volume"),
         "ARMATURE": armature, "GREASEPENCIL": grease_pencil, "CURVES": hair,
-        "LIGHT_PROBE": lambda: D.lightprobes.new("Probe", "SPHERE"), "image": lambda: D.images.new("Picture", 4, 4),
+        "LIGHT_PROBE": lambda: D.lightprobes.new("Probe", "SPHERE"), "image": picture,
         "instance": instance, **{t: (lambda t=t: D.lights.new(t, type=t)) for t in ("POINT", "SUN", "SPOT", "AREA")}}
 if bpy.app.version >= (4, 3):
     MAKE["POINTCLOUD"] = points

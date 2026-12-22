@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import json
 from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
@@ -16,7 +17,7 @@ from .idprops import (
     _gn_inputs, _group_json, _hidden, _nested_values, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
 from .keys import (
-    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
+    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, KEPT, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
     NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
@@ -247,13 +248,9 @@ def _remake_data(body, uid):
     return d
 
 
-KEPT = "_hindsight_kept"       # on an object a jump left in the file, in no scene, with a fake user it didn't have
-
-
 def can_remake(ob) -> bool:
     """#385: whether the history can make ob and its data again completely once they have left the file: the one
-    answer for removing it, for making it again (_remake_data) and for the note about it."""
-    from .. import runtime
+    answer for removing it."""
     d = ob.data
     uses = [ob, d, *(s.material for s in ob.material_slots), *(getattr(m, "node_group", None) for m in ob.modifiers)]
     if ob.instance_collection is not None or any(i is not None and (i.library or i.override_library) for i in uses):
@@ -261,10 +258,10 @@ def can_remake(ob) -> bool:
     if d is None:
         return ob.type == "EMPTY"
     t = d.bl_rna.identifier
-    if t in _SHAPE_RECORDED:        # only the object that records the data has its shape
-        st = runtime._STATES.get(idmap.uid_of(ob))
-        return (st is not None and t in _REMAKE and ob.mode != "EDIT" and d.users - bool(d.use_fake_user) == 1
-                and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict))
+    # their shape, vertex groups and shape keys' own values are only in a running session's state: a file saved while
+    # the object is gone doesn't have them
+    if t in _SHAPE_RECORDED or getattr(d, "shape_keys", None) is not None or len(ob.vertex_groups):
+        return False
     return ob.type in OBJECT_TYPES_REMADE and (t == "Mesh" or t in _REMAKE)
 
 
@@ -281,6 +278,30 @@ def release_objects(scene) -> None:
         if ob.library is None and KEPT in ob:
             del ob[KEPT]
             ob.use_fake_user = False
+
+
+def keep_linked(scene, uid, obs) -> None:
+    """Linked objects aren't recorded: those only this scene holds wait, while it is gone, in a collection of their
+    own that notes the scene's id (uid) and the collections they were in."""
+    at = {ob.name_full: [_coll_ref(c) for c in ob.users_collection] for ob in obs}
+    c = bpy.data.collections.new(f"Hindsight: {scene.name}")
+    c.use_fake_user = True
+    c[KEPT], c[KEPT + "_in"] = uid, json.dumps(at)
+    for ob in obs:
+        c.objects.link(ob)
+
+
+def relink_kept(scene) -> None:
+    """The scene is there again: its linked objects go back where keep_linked found them."""
+    uid = idmap.uid_of(scene)
+    for kept in [c for c in bpy.data.collections if c.library is None and c.get(KEPT) == uid]:
+        at = json.loads(kept[KEPT + "_in"])
+        for ob in kept.objects:
+            colls = [c for r in at.get(ob.name_full, ()) if (c := _coll_from_ref(r)) is not None]
+            for c in [c for c in colls if c.library is None] or [scene.collection]:
+                with contextlib.suppress(RuntimeError):     # it is in there already
+                    c.objects.link(ob)
+        bpy.data.collections.remove(kept)
 
 
 def _remove_object(ob) -> None:

@@ -14,6 +14,7 @@ from . import core, materials
 from .core import note_name
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
+    KEPT,
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
 from .materials import group_owner_map, material_owner_map, write_material
@@ -69,7 +70,7 @@ def _ids(name: str):
         # D179: one holding a scene's object too (light linking makes those): made again after the scene's objects
         # shortcut: its snapshot holds that object and its data, written again when the object changes; record
         # the collection's own blocks only if that gets slow
-        return [c for c in coll if c.users and c.as_pointer() not in held]
+        return [c for c in coll if c.users and c.as_pointer() not in held and KEPT not in c]
     if name not in _WHEN_UNUSED or not len(coll):
         return coll
     users, fake = np.empty(len(coll), np.int32), np.empty(len(coll), bool)

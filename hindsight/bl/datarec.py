@@ -1277,11 +1277,14 @@ def scene_here(uid: str, sc, st):
     try:
         if name is None:
             if sc is not None:
-                idmap.unnote(sc)
                 others = {o for s in bpy.data.scenes if s != sc for o in s.objects}
-                for ob in sc.objects:
-                    if ob not in others and not rigmark.is_rig(ob) and not adapters.can_remake(ob):
+                alone = [ob for ob in sc.objects if ob not in others and not rigmark.is_rig(ob)]
+                for ob in alone:
+                    if ob.library is None and not adapters.can_remake(ob):
                         adapters.keep_object(ob)
+                if linked := [ob for ob in alone if ob.library is not None]:
+                    adapters.keep_linked(sc, uid, linked)
+                idmap.unnote(sc)
                 bpy.data.scenes.remove(sc)        # (the window shows another scene; what only it held stays)
             return None
         if sc is None:

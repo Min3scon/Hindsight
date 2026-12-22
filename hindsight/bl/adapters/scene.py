@@ -15,7 +15,7 @@ from .keys import (
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .membership import _coll_ref, recorded_collections, refs_in, scenes_there, write_collections
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object, finish_remade, release_objects
+from .objects import _recreate_object, _remove_object, finish_remade, release_objects, relink_kept
 
 
 def _take_out(scene, ob, recorded, there) -> None:
@@ -142,6 +142,7 @@ class SceneAdapter(Adapter):
         if made and isinstance(rec, dict) and not _movie_playing() and "camera" in (rec.get("scene") or {}):
             set_struct_values(idb, {"camera": rec["scene"]["camera"]})    # written above before it was there again
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
+        relink_kept(idb)
 
 
 _SCENE_SKIP = frozenset(_UI_PROPS | {
