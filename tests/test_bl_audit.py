@@ -280,6 +280,17 @@ def test_diagnostics_say_which_engine_runs():
     assert line == "Engine: Rust", line
 
 
+def test_diagnostics_hold_no_file_name_from_the_log():
+    """A logged error with a path in it: Copy diagnostics keeps the error, not the names (rules: test_core_scrub)."""
+    from hindsight.bl import log, selfcheck
+    H.fresh()
+    log.error("cannot open D:/Klant/Secret Car.blend: No such file")  # precheck: allow (a made-up path)
+    text = selfcheck.diagnostics_text()
+    assert "Klant" not in text and "Secret" not in text, text
+    assert "ERROR cannot open <path>: No such file" in text, text
+    assert f"Blender {bpy.app.version_string}" in text and "GPU" in text and "Engine: Rust" in text, text
+
+
 def test_diagnostics_say_when_the_engine_is_missing():
     """Without the engine the line reads "Engine: missing (...)", never "Engine: Python"."""
     import sys
@@ -296,7 +307,7 @@ def test_diagnostics_say_when_the_engine_is_missing():
     assert line.startswith("Engine: missing ("), line
 
 
-for fn in (test_diagnostics_say_which_engine_runs, test_diagnostics_say_when_the_engine_is_missing, test_global_timeline_is_built_once_until_it_changes, test_recovery_keeps_every_step_past_the_old_step_cap_and_memory_limit,
+for fn in (test_diagnostics_say_which_engine_runs, test_diagnostics_hold_no_file_name_from_the_log, test_diagnostics_say_when_the_engine_is_missing, test_global_timeline_is_built_once_until_it_changes, test_recovery_keeps_every_step_past_the_old_step_cap_and_memory_limit,
            test_error_once_stays_once_after_many_errors, test_error_once_is_bounded_when_the_text_varies, test_jumps_kept_only_as_far_as_blender_can_undo,
            test_exclusion_check_is_free_without_collection_filtering, test_topology_undo_match_is_bit_exact,
            test_clamped_weights_note_goes_away):

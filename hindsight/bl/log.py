@@ -5,9 +5,12 @@ time a given error happens and stays quiet after that.
 """
 import contextlib
 import os
+import platform
+import re
 import sys
 import time
 import traceback
+import unicodedata
 from collections import deque
 
 PREFIX = "Hindsight"
@@ -90,25 +93,71 @@ def tail(n=50):
     return [scrub(line) for line in list(_LINES)[-n:]]
 
 
+# What text for a bug report may not hold is found by its form, never by a list of known folders. A name
+# with spaces has no visible end or start, so when in doubt more is hidden: a path runs to its last file
+# type or to the end of the phrase (": ", a double quote or the line's end), and a phrase that holds a bare
+# file name goes from its start.
+# shortcut: a bare name without quotes, folder or known file type looks like any word and stays; log it
+# in quotes with its type.
+_FILE_TYPE = re.compile(
+    r"\.(?:blend\w*|py[cd]?|cs|json|txt|log|journal|hindsight|png|jpe?g|exr|hdr|tiff?|tga|bmp|webp|psd|svg|fbx|obj"
+    r"|mtl|glb|gltf|abc|usd[acz]?|stl|ply|dae|bvh|vdb|mp4|mov|mkv|avi|webm|gif|wav|mp3|ogg|flac|ttf|otf|csv|zip"
+    r"|unity|unitypackage|prefab|asset|mat|meta|controller|anim|shader|dll|so|dylib|exe|ini|cfg|toml|xml|ya?ml"
+    r"|html?|pdf|docx?|xlsx?|tmp|bak)(?!\w)", re.I)
+_START = r"(?:[A-Za-z]:[\\/]|~\w*[\\/]|%\w+%[\\/]|\$\{?\w+\}?[\\/]|\.{1,2}[\\/]|[\\/](?=\S))"
+_QUOTED_PATH = re.compile(rf"(?<!\w)(['\"`])(?={_START})(.*)\1")
+_PATH = re.compile(rf"(?<![\w<]){_START}(?:[^\":\n]|:(?!\s|$))*", re.M)
+_QUOTED = re.compile(r"(?<!\w)(['\"`])((?:(?!\1).)+)\1")
+_PHRASE = re.compile(r"\d\d:\d\d:\d\d(?: [A-Z]+ +)?|(?:[^\":<>\n]|:(?!\s|$))+", re.M)  # precheck: allow (no path, a regex)
+# Slashes that are no path, and the files of Hindsight itself.
+_HARMLESS = re.compile(r"(?<![\w\\/])(?:and/or|n/a|I/O|[KMG]i?B/s|\d+/\d+|native/[\w./-]+\.rs|hindsight/(?:\w+/)*\w+\.py)(?![\w\\/])")
+_OWN = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace("\\", "/") + "/"
+
+
+def _keep(s):
+    """`s` with its slashes and dots as marks, so no rule sees a path in it; scrub puts them back."""
+    return s.replace("/", "\x02").replace(".", "\x03")
+
+
+def _cut(s, label):
+    """`label` for the name at the start of `s`: up to its last file type, or all of `s`."""
+    ends = [m.end() for m in _FILE_TYPE.finditer(s)]
+    if not ends or re.search(r"[\\/]", s[ends[-1]:]):
+        return label
+    return label + s[ends[-1]:]
+
+
+def _quoted_path(m):
+    name = re.sub(r"[\\/]+", "/", m[2])
+    if name.lower().startswith(_OWN.lower()) and re.fullmatch(r"(?:\w+/)*\w+\.py", name[len(_OWN):]):
+        return m[1] + _keep("hindsight/" + name[len(_OWN):]) + m[1]
+    return m[1] + "<path>" + m[1]
+
+
+def _has_name(s):
+    return re.search(r"(?<=\S)[\\/]", s) or _FILE_TYPE.search(s)
+
+
+def _phrase(m):
+    body = m[0].lstrip()
+    return m[0][:len(m[0]) - len(body)] + _cut(body, "<file>") if _has_name(body) else m[0]
+
+
 def scrub(text):
-    """Remove personal paths and the user name from text meant for a bug report."""
-    s = str(text)
-    reps = []
-    for var in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
-        v = os.environ.get(var)
-        if v and len(v) > 3:
-            reps.append((v, "<" + var.lower() + ">"))
-    with contextlib.suppress(Exception):
-        import bpy
-        fp = bpy.data.filepath
-        if fp:
-            reps.append((os.path.dirname(fp), "<blend dir>"))
-            reps.append((os.path.basename(fp), "<blend>"))
-    reps.sort(key=lambda r: -len(r[0]))
-    for old, new in reps:
-        s = s.replace(old, new).replace(old.replace("\\", "/"), new)
-    for var in ("USERNAME", "USER"):
-        v = os.environ.get(var)
-        if v and len(v) > 2:
-            s = s.replace(v, "<user>")
+    """`text` for a bug report: without folder and file names, the user's name and the PC's name."""
+    s = unicodedata.normalize("NFC", str(text)).replace("\x02", "").replace("\x03", "")
+    s = _QUOTED_PATH.sub(_quoted_path, s)
+    s = _PATH.sub(lambda m: _cut(m[0], "<path>"), s)
+    s = _HARMLESS.sub(lambda m: _keep(m[0]), s)
+    s = _QUOTED.sub(lambda m: m[1] + "<file>" + m[1] if _has_name(m[2]) else m[0], s)
+    s = _PHRASE.sub(_phrase, s)
+    s = s.replace("\x02", "/").replace("\x03", ".")
+    names = {}
+    for v in (os.environ.get("USERNAME"), os.environ.get("USER"), os.path.basename(os.path.expanduser("~"))):
+        names[v] = "<user>"
+    for v in (os.environ.get("COMPUTERNAME"), platform.node()):
+        names[v] = names[(v or "").split(".")[0]] = "<pc>"
+    # shortcut: a one letter name stays, as replacing it would garble the text.
+    for name in sorted((n for n in names if n and len(n) > 1), key=len, reverse=True):
+        s = re.sub(rf"(?<![^\W_]){re.escape(unicodedata.normalize('NFC', name))}(?![^\W_])", names[name], s, flags=re.I)
     return s
