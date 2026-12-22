@@ -343,9 +343,9 @@ def test_kept_datablocks_opened_with_a_full_disk_claim_no_change():
     for name, target, attr, fake in (("comparing", loose, "open", writes), ("everything", multires, "_tmp_path", full)):
         for changed in (False, True):
             setup()
-            p = bpy.data.particles.new("Kept")
-            p.use_fake_user = True
-            p.count = 50
+            bpy.data.particles.new("Kept").use_fake_user = True
+            op(T.translate("A", (0, 0, 1)))
+            bpy.data.particles["Kept"].count = 50
             op(T.translate("A", (1, 0, 0)))
             path = os.path.join(tempfile.mkdtemp(prefix="hs_full_"), "kept.blend")
 
@@ -370,7 +370,9 @@ def test_kept_datablocks_opened_with_a_full_disk_claim_no_change():
             for uid in L.lengths():
                 if (h := runtime.reg().history_for(uid)) is not None and h.entries:
                     runtime._goto_history(h, len(h.entries) - 1, True)
-            assert bpy.data.particles["Kept"].count == 50, (name, changed, bpy.data.particles["Kept"].count)
+            # unchanged, the last step that holds "Kept" is the one from 1000 to 50
+            assert bpy.data.particles["Kept"].count == (50 if changed else 1000), (
+                name, changed, bpy.data.particles["Kept"].count)
 
 
 def test_blake2b_prints_saved_normally_never_raise_the_alarm():
