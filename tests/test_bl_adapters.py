@@ -232,13 +232,14 @@ def test_driver_with_missing_target_makes_no_step():
     var.targets[0].id = ob
     var.targets[0].data_path = "camera_shakes[0].influence"       # not registered: unresolved
     fc.driver.expression = var.name
+    uid = idmap.uid_of(ob)
+    assert fc.driver.is_valid, "not evaluated yet: still valid"
+    assert len(datarec.commit("driver added", [uid])) == 1, "adding a driver is a step"
     bpy.context.view_layer.update()
     ob.scale[1] = 0.5                                              # what the failed evaluation left
     assert not fc.driver.is_valid, "the driver should be invalid after evaluating"
-    uid = idmap.uid_of(ob)
-    st = datarec._state(uid)
-    st.values[("rna", "scale")] = [1.0, adapters.ANIMATED, 1.0]        # as recorded while the driver was valid
-    assert not datarec.commit("add-on off", [uid]), "the driver going invalid is no step"
+    steps = datarec.commit("add-on off", [uid])
+    assert not steps, f"the driver going invalid is no step: {[r.changes for s in steps for r in s.records]}"
     ob.scale[1] = 0.75
     assert len(datarec.commit("edit", [uid])) == 1, "an edit by hand is"
 
