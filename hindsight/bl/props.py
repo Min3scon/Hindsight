@@ -27,23 +27,12 @@ def _upd_redraw(self, context):
     runtime.tag_redraw_all()
 
 
-def _upd_movie_rig(self, context, place=False):
-    """Movie Mode or one of its camera and lighting settings changed."""
-    with contextlib.suppress(ImportError):
-        from . import movie
-        if self.movie_mode:
+def _upd_movie_mode(self, context):
+    if self.movie_mode:
+        with contextlib.suppress(ImportError):
+            from . import movie
             movie.start()
-        else:
-            movie.give_range_back(self.id_data)
-    with contextlib.suppress(ImportError):
-        from . import camrig
-        camrig.on_settings_changed(context, place)
     _upd_redraw(self, context)
-
-
-def _upd_movie_view(self, context):
-    """Another angle or height: the camera and lights go there, also when the user had moved them."""
-    _upd_movie_rig(self, context, place=True)
 
 
 class HINDSIGHT_PG_coll_item(bpy.types.PropertyGroup):
@@ -58,10 +47,8 @@ class HINDSIGHT_PG_scene(bpy.types.PropertyGroup):
         name="Follow object and mode", default=True, update=_upd_preserve,
         description="When global history moves to another object's step, select that object and enter its mode")
     movie_mode: bpy.props.BoolProperty(
-        name="Movie Mode", default=False, update=_upd_movie_rig,
-        description="Switch off to stop playing the time lapse on the timeline. The camera and lights Hindsight "
-                    "added are hidden, not deleted, and your own camera is the scene's camera again. "
-                    "Your own camera and lights are never changed")
+        name="Movie Mode", default=False, update=_upd_movie_mode,
+        description="Switch off to stop playing the time lapse on the timeline")
     movie_step: bpy.props.IntProperty(
         name="Step", default=0, min=0, update=_upd_movie_step, options={'ANIMATABLE'},
         description="The global history step Movie Mode shows, keyed by Create time lapse")
@@ -73,29 +60,23 @@ class HINDSIGHT_PG_scene(bpy.types.PropertyGroup):
         description="How many steps each frame of the time lapse moves on, so above 1 the movie is "
                     "shorter and renders sooner")
     movie_camera: bpy.props.BoolProperty(
-        name="Camera", default=True, update=_upd_movie_rig,
-        description="Film the time lapse with a camera of Hindsight's own that has the whole model in view at "
-                    "every step. Your own camera stays as it is and is used again when this or Movie Mode "
-                    "is switched off")
+        name="Camera", default=True,
+        description="Render time lapse uses its own camera, with the whole history in frame. Switch off to render "
+                    "with your camera")
     movie_lighting: bpy.props.BoolProperty(
-        name="Lights", default=True, update=_upd_movie_rig,
-        description="Light the time lapse with three lights of Hindsight's own, placed around the model. Your own "
-                    "lights stay as they are and stay on. Switch this off to use only yours")
+        name="Lighting", default=True,
+        description="Render time lapse uses its own lights instead of yours. Switch off to render with your lights")
     movie_view_angle: bpy.props.FloatProperty(
         name="Angle", subtype='ANGLE', default=0.5235987755982988, min=-3.141592653589793,
-        max=3.141592653589793, update=_upd_movie_view, options={'HIDDEN'},
+        max=3.141592653589793, options={'HIDDEN'},
         description="Where the camera stands, turned around the model from its front. Use this view sets it")
     movie_view_height: bpy.props.FloatProperty(
         name="Height", subtype='ANGLE', default=0.2617993877991494, min=-1.5533430342749532,
-        max=1.5533430342749532, update=_upd_movie_view, options={'HIDDEN'},
+        max=1.5533430342749532, options={'HIDDEN'},
         description="How far above or below the model the camera stands. Use this view sets it")
     movie_user_camera: bpy.props.PointerProperty(
         type=bpy.types.Object, name="Camera before Movie Mode", options={'HIDDEN'},
-        description="The scene camera Hindsight's camera stood in for. It is put back when Movie Mode is switched off")
-    movie_user_frame_end: bpy.props.IntProperty(
-        name="End frame before Movie Mode", default=-1, options={'HIDDEN'},
-        description="The scene's end frame before Create time lapse moved it. It is put back when Movie Mode is "
-                    "switched off")
+        description="The camera to put back, in files saved by earlier builds")
     movie_prev_camera: bpy.props.StringProperty(
         name="Camera before Movie Mode (name)", default="", options={'HIDDEN'},
         description="Name of the camera to put back, in files saved by earlier builds. "

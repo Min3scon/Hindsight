@@ -518,30 +518,17 @@ def _movie_length(context):
 
 
 def draw_movie_camera(layout, context, sh):
-    """Movie Mode's own camera and lights: two switches and what you can do with them."""
+    """The camera and lighting Render time lapse adds for the render."""
     col = layout.column(align=True)
     col.active = bool(sh.movie_mode)
-    col.label(text="Hindsight's camera and lights")
+    col.label(text="Camera and lighting")
     row = col.row(align=True)
     row.prop(sh, "movie_camera", text="Camera", toggle=True)
-    row.prop(sh, "movie_lighting", text="Lights", toggle=True)
-    row = col.row(align=True)
-    _operator(row, "hindsight.movie_frame", "Frame the model", 'CAMERA_DATA')
-    _operator(row, "hindsight.movie_view_from_viewport", "Use this view", 'VIEW3D')
-    if sh.movie_mode and sh.movie_lighting:
-        try:
-            from . import camrig
-            own = camrig.scene_has_own_light(context.scene)
-        except Exception:
-            own = False
-        if own:
-            wrap(layout, context, "Your own lights are on too. Switch Lights off to use only yours.", 'INFO')
+    row.prop(sh, "movie_lighting", text="Lighting", toggle=True)
+    _operator(col, "hindsight.movie_view_from_viewport", "Use this view", 'VIEW3D')
     if sh.movie_mode and sh.movie_camera:
         try:
             from . import camrig
-            if camrig.camera_moved(context.scene):
-                wrap(layout, context, "You moved this camera, so it stays there. Frame the model puts it back.",
-                     'INFO')
             names = camrig.bounded(context.scene)
         except Exception:
             names = ()
@@ -585,12 +572,12 @@ class VIEW3D_PT_hindsight_movie(_SubPanel, bpy.types.Panel):
         length = _movie_length(context)
         if length:
             wrap(layout, context, length, 'TIME')
-        _operator(layout, "hindsight.create_time_lapse", "Create time lapse", 'RENDER_ANIMATION')
+        _operator(layout, "hindsight.create_time_lapse", "Create time lapse", 'KEY_HLT')
+        _operator(layout, "hindsight.render_time_lapse", "Render time lapse", 'RENDER_ANIMATION')
         if sh.movie_mode and getattr(context, "mode", "") in ("SCULPT", "PAINT_VERTEX"):
             # measured at 100k vertices: Blender spends 15 ms per frame in Sculpt Mode, 0.3 ms in Object Mode
             wrap(layout, context, "Playback and rendering are quicker in Object Mode.", 'INFO')
         draw_movie_camera(layout, context, sh)
-        _operator(layout, "hindsight.movie_remove_rig", "Delete Hindsight's camera and lights", 'TRASH')
 
 
 class VIEW3D_PT_hindsight_filter(_SubPanel, bpy.types.Panel):

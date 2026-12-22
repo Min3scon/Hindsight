@@ -4,6 +4,7 @@ Movie Mode only plays history back, it never changes it: no step is ever recorde
 """
 import contextlib
 import inspect
+import json
 import math
 
 import bpy
@@ -11,7 +12,7 @@ import bpy
 from . import reg
 from bpy.app.handlers import persistent
 
-from . import guard, runtime
+from . import guard, log, runtime
 
 DATA_PATH = "hindsight.movie_step"
 _BUSY = [False]   # re-entrancy guard (goto / keying write meshes and the Step value)
@@ -170,6 +171,8 @@ def on_frame_change(scene, depsgraph=None) -> None:
             with contextlib.suppress(Exception):
                 value = scene.evaluated_get(depsgraph).hindsight.movie_step
     _apply(_no_operator_context(bpy.context), value)
+    from . import camrig
+    camrig.hold(scene)
     _SHOWN["frame"] = frame
 
 
@@ -220,8 +223,7 @@ def movie_length(scene) -> dict | None:
 
 
 class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
-    """Key the global history on the timeline and show it with a camera and lights of Hindsight's own.
-    Your camera and lights stay as they are"""
+    """Key the whole global history on the timeline, so playing the timeline shows it being made"""
     bl_idname = "hindsight.create_time_lapse"
     bl_label = "Create time lapse"
     bl_options = {'REGISTER', 'UNDO'}
@@ -246,19 +248,11 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
             return {'CANCELLED'}
         f0 = scene.frame_start
         f1 = f0 + _movie_frames(n, sh)
-        from . import camrig
-        if not sh.movie_mode:     # #113: on now; the camera and lights come after the keys, below
-            camrig._HOLD[0] = True
-            try:
-                sh.movie_mode = True
-            finally:
-                camrig._HOLD[0] = False
+        sh.movie_mode = True
         _BUSY[0] = True
         try:
             fc = _step_fcurve(scene)
-            old_end = None
             if fc is not None:  # re-keying replaces the previous first/last keys
-                old_end = max((kp.co[0] for kp in fc.keyframe_points), default=None)
                 fc.keyframe_points.clear()
             sh.movie_step = 0
             scene.keyframe_insert(data_path=DATA_PATH, frame=f0)
@@ -269,48 +263,134 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
                 for kp in fc.keyframe_points:
                     kp.interpolation = 'LINEAR'
                 fc.update()
-            if scene.frame_end < f1 or old_end is not None and scene.frame_end == old_end:
-                if sh.movie_user_frame_end < 0:
-                    sh.movie_user_frame_end = scene.frame_end
-                scene.frame_end = f1     # also shorter, when the range ended at the old last key
             value = fc.evaluate(scene.frame_current) if fc is not None else sh.movie_step
             sh.movie_step = max(0, int(round(value)))
         finally:
             _BUSY[0] = False
-        camrig.on_settings_changed(context)     # placed for the whole history, before the jump (whose
-                                                # lamps check then finds them made)
         _apply(context, sh.movie_step)
         runtime.tag_redraw_all()
         self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}")
         return {'FINISHED'}
 
 
-def give_range_back(scene) -> None:
-    """Movie Mode went off: the scene's end frame is what it was before Create time lapse moved it,
-    unless the user changed it since."""
-    sh = scene.hindsight
-    if sh.movie_user_frame_end < 0:
-        return
+def _keyed_frames(scene):
+    """(first, last) frame of the time lapse on the timeline, or None."""
     fc = _step_fcurve(scene)
-    last = max((kp.co[0] for kp in fc.keyframe_points), default=None) if fc is not None else None
-    with runtime.suspended():
-        if scene.frame_end == last:
-            scene.frame_end = sh.movie_user_frame_end
-        sh.movie_user_frame_end = -1
+    at = [kp.co[0] for kp in fc.keyframe_points] if fc is not None else []
+    return (math.floor(min(at)), math.ceil(max(at))) if at else None
 
 
-classes = (HINDSIGHT_OT_create_time_lapse,)
+_BLOCKING = [False]     # a render without a window: no render job to ask about
+
+
+def _rendering() -> bool:
+    return _BLOCKING[0] or bpy.app.is_job_running('RENDER')
+
+
+def end_render(scene) -> None:
+    """After a time-lapse render, however it ended: the user's scene and step as they were. Only from
+    the main thread with no render running: Blender can crash on a scene changed under a render."""
+    from . import camrig
+    raw = scene.get(camrig.STATE)
+    if raw is None:
+        return
+    try:
+        was = json.loads(raw)
+        scene.frame_set(int(was["now"][0]), subframe=was["now"][1])
+        _apply(_no_operator_context(_Proxy(bpy.context, scene=scene)), was["step"])
+    finally:
+        camrig.finish(scene)
+    runtime.tag_redraw_all()
+
+
+def _end_renders() -> None:
+    for sc in bpy.data.scenes:
+        if sc.library is None:
+            end_render(sc)
+
+
+def _watch_render():
+    """Timer: finished, failed and cancelled all look the same here, the render job is gone."""
+    if _rendering():
+        return 0.2
+    _end_renders()
+    return None
+
+
+@persistent
+def _on_save_pre(*_args) -> None:
+    """A save between the end of a render and the timer."""
+    if not _rendering():
+        try:
+            _end_renders()
+        except Exception as e:      # never stop a save
+            log.error_once(("movie_save_pre", type(e).__name__), f"Movie Mode before save: {e}", e)
+
+
+class HINDSIGHT_OT_render_time_lapse(bpy.types.Operator):
+    """Render the time lapse with a camera and lights that Hindsight adds for this render and takes away
+    after it. Your own camera, lights and frame range stay as they are"""
+    bl_idname = "hindsight.render_time_lapse"
+    bl_label = "Render time lapse"
+    bl_options = set()                  # nothing to undo: the scene is the same afterwards
+
+    @classmethod
+    def poll(cls, context):
+        sh = _props(context.scene)
+        if not _active(sh) or _keyed_frames(context.scene) is None:
+            cls.poll_message_set("Click Create time lapse first")
+            return False
+        if context.mode.startswith("EDIT"):      # the history can't be walked there, to frame all of it
+            cls.poll_message_set("Leave Edit Mode first")
+            return False
+        if _rendering():
+            cls.poll_message_set("A render is running")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        return self._render(context, 'INVOKE_DEFAULT')
+
+    def execute(self, context):
+        return self._render(context, 'EXEC_DEFAULT')
+
+    def _render(self, context, how):
+        from . import camrig
+        scene = context.scene
+        info = runtime.scrub_info(context)
+        if info is None or not info.get("global"):
+            self.report({'WARNING'}, "No global history to render yet")
+            return {'CANCELLED'}
+        res = {'CANCELLED'}
+        _BLOCKING[0] = how == 'EXEC_DEFAULT'
+        try:
+            camrig.begin(scene, *_keyed_frames(scene), runtime._position(*_vis_groups()))
+            res = bpy.ops.render.render(how, animation=True)
+        except RuntimeError as e:       # Blender's own words: no output folder, engine error, ...
+            self.report({'ERROR'}, str(e).strip())
+        finally:
+            _BLOCKING[0] = False
+            if bpy.app.is_job_running('RENDER'):
+                bpy.app.timers.register(_watch_render, first_interval=0.2)
+            else:
+                end_render(scene)
+        return {'CANCELLED'} if 'CANCELLED' in res else {'FINISHED'}
+
+
+def _vis_groups() -> tuple:
+    vis = frozenset(runtime._visible_uids())
+    return vis, runtime._groups(vis)
+
+
+classes = (HINDSIGHT_OT_create_time_lapse, HINDSIGHT_OT_render_time_lapse)
 
 
 def start() -> None:
-    """#113: the frame handler and the camera and lighting's check start when Movie Mode goes on (Create
-    time lapse, or a file saved with it on), never before. They stay until another file is loaded: both do
-    nothing while Movie Mode is off, and undo can switch it back on without telling anyone."""
+    """#113: the frame handler starts when Movie Mode goes on (Create time lapse, or a file saved with it
+    on), never before. It stays until another file is loaded: it does nothing while Movie Mode is off, and
+    undo can switch it back on without telling anyone."""
     if on_frame_change not in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.append(on_frame_change)
-    with contextlib.suppress(ImportError):
-        from . import camrig
-        camrig.start()
 
 
 def _movie_mode_somewhere() -> bool:
@@ -329,12 +409,18 @@ def register():
     reg.register_classes(classes)
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
+    if _on_save_pre not in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.append(_on_save_pre)
     with contextlib.suppress(Exception):     # bpy.data is restricted while Blender starts: load_post does it
         if _movie_mode_somewhere():
             start()
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_watch_render):
+        bpy.app.timers.unregister(_watch_render)
+    while _on_save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(_on_save_pre)
     while _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
     hl = bpy.app.handlers.frame_change_post

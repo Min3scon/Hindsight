@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import bpy
-from .. import idmap, log, rigmark
+from .. import idmap, log
 from .core import _UI_PROPS, set_struct_values, struct_values
 from .keys import COLL_NAMES, _RECREATED
 from .meshlists import _give_name
@@ -15,8 +15,6 @@ _LC_FLAGS = ("exclude", "hide_viewport", "holdout", "indirect_only")
 
 def _walk_colls(c, out):
     for ch in c.children:
-        if rigmark.COLL_PROP in ch:     # Movie Mode's own: never recorded, never moved
-            continue
         out.append(ch)
         _walk_colls(ch, out)
 
@@ -81,8 +79,6 @@ def collection_tree(scene) -> list:
 
     def walk(c, parent):
         for ch in c.children:
-            if rigmark.COLL_PROP in ch:
-                continue
             u = idmap.claim(ch)
             rows.append([u, ch.name, parent])
             if u:
