@@ -204,7 +204,7 @@ def timing(src, out, first, frames):
     sc.render.filepath, sc.render.use_file_extension = os.path.abspath(out), False
 
     def split():
-        """[(evaluate, replay)] for each frame; a frame evaluated twice counts its longest replay's pass and adds up."""
+        """[(evaluate, replay)] in seconds, one row for each time Blender evaluated a frame."""
         rows = []
         for k, t in marks:
             if k == "a":
