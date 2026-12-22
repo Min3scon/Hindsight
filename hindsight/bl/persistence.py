@@ -19,6 +19,7 @@ import hashlib
 import os
 import queue
 import shutil
+import struct
 import tempfile
 import threading
 import uuid
@@ -44,6 +45,11 @@ UNREADABLE_TEXT = ("The saved history could not be read, so it was not loaded. Y
                    "The unreadable copy was kept as '{name}'")
 UNREADABLE_EMBED_TEXT = ("The history stored in this .blend could not be read, so it was not loaded. "
                          "It is kept in the file in case it can be recovered")
+LOST_PROP = "hindsight_file_unreadable"     # the blocks of a damaged file that held the history, as they were on disk
+LOST_TEXT = "This file held a history, but the file is damaged and the history could not be read"
+LOST_KEPT = ". What is left of it is kept in the file"
+UNLINKED_TEXT = ("{n} saved histor{y} no object in this file any more, as the file is damaged. {they} kept in the "
+                 "file")
 DAMAGED_TEXT = "{lost} damaged step{s} of '{obj}' could not be loaded. The {kept} steps before them are fine"
 DAMAGED_PART_TEXT = ("{lost} step{s} of '{obj}' could not be kept because part of its history is damaged. "
                      "The {kept} steps next to where it was saved are fine")
@@ -671,6 +677,88 @@ def _note(sev, text):
     (runtime.log.warn if sev != "INFO" else runtime.log.info)(text)
 
 
+def _history_text():
+    """The Text with the history: by its name, else (a damaged name) the one Text that holds one."""
+    text = bpy.data.texts.get(TEXT_NAME)
+    if text is None:
+        # ".001" and so on is a copy appended from another file
+        held = [t for t in bpy.data.texts if t.library is None and _holds_history(t)
+                and not t.name.startswith(TEXT_NAME + ".")]
+        if len(held) == 1:
+            text = held[0]
+            text.name = TEXT_NAME
+    return text
+
+
+def _history_blocks(path: str) -> bytes:
+    """The .blend's blocks that hold the history, read past Blender: a datablock's own block and the data blocks
+    after it. From a block with an impossible head on, all the rest counts as one. b"": none of it is there."""
+    with contextlib.ExitStack() as stack:
+        f = stack.enter_context(open(path, "rb"))
+        head = f.read(12)
+        if head[:4] == b"\x28\xb5\x2f\xfd":
+            import zstandard            # comes with Blender
+            f.seek(0)
+            f = stack.enter_context(zstandard.ZstdDecompressor().stream_reader(f, read_across_frames=True))
+            head = f.read(12)
+        if head[:7] != b"BLENDER":
+            return b""
+        new = head[7:9] == b"17"        # Blender 5.0's file header and block heads
+        if new:
+            f.read(5)
+        size, at, fmt = (32, 16, "<q") if new else (24, 4, "<i")
+        run = []
+        while True:
+            h = f.read(size)
+            n = struct.unpack_from(fmt, h, at)[0] if len(h) == size else -1
+            data = f.read(n) if 0 <= n < 1 << 31 else None
+            if h[:4] != b"DATA" or data is None:        # another datablock, or the end of what can be followed
+                got = b"".join(run)
+                if any(p.encode() in got for p in (PARTS_PROP, DATA_PROP)):
+                    return got
+                run = []
+            if data is None:
+                got = h + f.read()
+                return got if PARTS_PROP.encode() in got or DATA_PROP.encode() in got else b""
+            run += (h, data)
+
+
+def _find_lost(path: str, text) -> None:
+    """#355: nothing was loaded and nothing said. A file that held a history says so, and keeps what is left."""
+    if text is not None:
+        if _holds_history(text) or text.get(SIDECAR_PROP):
+            return
+    elif not any(runtime.obj_uid(ob) for ob in bpy.data.objects):
+        return                          # no trace of Hindsight: an ordinary file isn't read twice
+    left = b""
+    try:
+        left = _history_blocks(path)
+    except Exception as e:
+        runtime.log.error_once(("lost_blocks", str(e)), f"could not look for the history in the file: {e}", e)
+    if text is None:
+        if not left:
+            return                      # objects appended from a file with a history
+        text = bpy.data.texts.new(TEXT_NAME)
+        text.use_fake_user = True
+    kept = (LOST_PROP, UNREADABLE_PARTS_PROP, UNREADABLE_PROP)      # the last two: set aside by an earlier open
+    if left and not any(p in text for p in kept):
+        try:
+            text[LOST_PROP] = left
+        except Exception as e:
+            runtime.log.error_once(("lost_keep", str(e)), f"could not keep the damaged history: {e}", e)
+    _note("ERROR", LOST_TEXT + (LOST_KEPT if any(p in text for p in kept) else ""))
+
+
+def _report_unlinked(reg) -> None:
+    """Histories whose object was there at the save and can't be found now."""
+    saved = getattr(reg, "saved", None) or {}
+    n = sum(1 for h in reg.all() if h.entries and any(m in saved for m in h.members)
+            and not any(runtime.find_object(m) or idmap.find(m) for m in h.members))
+    if n:
+        _note("ERROR", UNLINKED_TEXT.format(n=n, y="y has" if n == 1 else "ies have",
+                                            they="It is" if n == 1 else "They are"))
+
+
 def _load_registry(path: str, text):
     """The saved registry for this file, or None. Never raises; problems become sidebar notes."""
     embedded = text is not None and (DATA_PROP in text or DATA_BIN_PROP in text)
@@ -883,9 +971,14 @@ def on_load_post(*args) -> None:
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     path = _current_blend()
-    text = bpy.data.texts.get(TEXT_NAME)
+    text = _history_text()
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     reg = _load_registry(path, text)
+    if path and not runtime.load_notes:
+        if reg is None:
+            _find_lost(path, text)
+        else:
+            _report_unlinked(reg)
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways

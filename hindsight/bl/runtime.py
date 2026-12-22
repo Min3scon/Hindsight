@@ -545,11 +545,23 @@ def _watch_image_paint() -> bool:
     return obj is not None
 
 
+MENDED_MESH_TEXT = ("The mesh of '{obj}' is damaged in this file. Blender's repair was run on it, which can remove "
+                    "faces. Go back in its history to get the saved shape")
+DAMAGED_MESH_TEXT = "The mesh of '{obj}' is damaged in this file, so Hindsight does not read it. Its history is kept"
+
+
+def _damage_note(text: str, obj) -> None:
+    load_notes.append(("ERROR", text.format(obj=obj.name)))
+    log.warn(load_notes[-1][1])
+
+
 def read_mesh_snapshot(obj):
     """The object's mesh as a Snapshot. In Edit Mode the mesh attributes are the edit-mode layers,
     so the edit mesh is written back first and a plain copy is read instead."""
     ext = extras_on(obj)
     if obj.mode != "EDIT":
+        if not meshio.sound(obj.data):
+            _damage_note(MENDED_MESH_TEXT, obj)
         return meshio.read_snapshot(obj.data, ob=obj, extras=ext)
     with suspended():
         obj.update_from_editmode()
@@ -628,7 +640,10 @@ def prime_states() -> None:
     for ob in bpy.data.objects:
         u = obj_uid(ob)
         if u is not None and _REG.history_for(u) is not None and ob.mode != "EDIT":
-            ensure_state(ob, refresh=True)
+            try:
+                ensure_state(ob, refresh=True)
+            except meshio.DamagedMesh:
+                _damage_note(DAMAGED_MESH_TEXT, ob)     # the other objects are read all the same
 
 
 # ----------------------------------------------------------------------------- recording
