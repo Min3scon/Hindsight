@@ -11,9 +11,8 @@ _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_after_undo_push", b"session_uid")
-# #443: pointers a snapshot loaded into a separate main gets or loses while the datablock is the same: where it was
-# appended from (4.2 notes that at every load), and whose an embedded node tree is (5.3: a light's, not set there)
-_PTR_RUNTIME = (b"*library_weak_reference", b"*owner_id")
+# #443: whose an embedded node tree is: a snapshot loaded into a separate main loses it (5.3: a light's)
+_PTR_RUNTIME = (b"*owner_id",)
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
@@ -28,7 +27,8 @@ def _heads(raw: bytes):
 def _dna_info(raw: bytes, blocks: list) -> tuple:
     """From the snapshot's DNA block: (the SDNA number of IDProperty, -1 when it isn't found; {SDNA number:
     (struct size, byte offsets of its pointers, byte offsets of its IDs' _ID_RUNTIME fields and padding)}; the
-    SDNA number of LibraryWeakReference, whose blocks are left out); (-1, {}) when it isn't read."""
+    SDNA number of LibraryWeakReference, whose blocks are left out (#443: where it was appended from, which 4.2
+    notes at every load)); (-1, {}) when it isn't read."""
     try:
         hs = _heads(raw)[0]
         pos, n = next((p, n) for p, c, n in blocks if c == b"DNA1")
