@@ -147,7 +147,7 @@ def child(n, path):
 
 def killed_and_recovered(n):
     path, process = CHILDREN[n]
-    code = process.wait()
+    code = process.wait(900)
     assert code == (15 if os.name == "nt" else -9), f"the recording process ended by itself: {code}"
     t = time.perf_counter()
     z = np.load(path + ".npz")
@@ -188,5 +188,7 @@ if __name__ == "__main__":
                   test_10001_steps_after_a_kill, test_25000_steps_after_a_kill):
             H.run(f)
     finally:
+        for _path, process in CHILDREN.values():
+            process.kill()           # nothing to do unless it hangs
         shutil.rmtree(TMP, ignore_errors=True)
     H.finish()
