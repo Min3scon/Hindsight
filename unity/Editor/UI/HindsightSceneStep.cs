@@ -235,6 +235,7 @@ namespace Hindsight.Editor
             Meta meta = Meta.Of(record);
             meta.branch = Advance(record.SceneId);
             string json = JsonUtility.ToJson(meta);
+            Fault?.Invoke("append");
             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(json), payload);
             journal.Flush(false);
             SceneHistory h = History(record.SceneId);

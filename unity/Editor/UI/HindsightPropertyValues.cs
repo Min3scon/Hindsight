@@ -24,8 +24,12 @@ namespace Hindsight.Editor
             "m_EditorHideFlags", "m_EditorClassIdentifier"
         };
 
+        /// <summary>For tests: throws for an object that can't be read.</summary>
+        internal static Action<UnityEngine.Object> Fault;
+
         public static Dictionary<string, string> Read(UnityEngine.Object target)
         {
+            Fault?.Invoke(target);
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             using (var serialized = new SerializedObject(target))
             {

@@ -104,8 +104,8 @@ namespace Hindsight.Editor
         {
             if (!prefs.recordingEnabled)
                 EditorGUILayout.LabelField("Recording", "Paused");
-            else if (HindsightSceneCapture.LastError != null)
-                EditorGUILayout.HelpBox("Recording stopped after an error, so new changes aren't recorded: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
+            else if (HindsightSceneCapture.Notice != null)
+                EditorGUILayout.HelpBox(HindsightSceneCapture.Notice, HindsightSceneCapture.LastError != null ? MessageType.Error : MessageType.Warning);
             else
                 EditorGUILayout.LabelField("Recording", HindsightSceneCapture.IsRecording
                     ? "On" : "Starts when a scene is open in Edit Mode");
