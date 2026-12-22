@@ -48,7 +48,7 @@ jobs:
       - name: Probe
         run: |
           mkdir -p ci-out
-          for c in f1bdc09 95ccaf1 500769c 4bef0c5 d8df091 b85b98d 0df8415 2cef445; do
+          for c in f1bdc09 95ccaf1 0b6c3d7 685c8a9 08ce0bf a884cdd 4b6a2cb 2f0a041 f03685d 2f3c9eb c79dd8d 258f192 7cd4033 c8a911b 500769c 2cef445; do
             git worktree add -q "../w-$c" "$c"
             cp probe/*.py "../w-$c/tests/"
             (cd "../w-$c" && HINDSIGHT_VERIFY=1 timeout 900 "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tests/run_probe.py -- "$c" > "$GITHUB_WORKSPACE/ci-out/$c.log" 2>&1 || true)

@@ -2,6 +2,13 @@
 import os, sys, traceback, collections
 sys.path.insert(0, os.getcwd()); sys.path.insert(0, os.path.join(os.getcwd(), "tests"))
 from tests import brk
+from hindsight.bl import runtime
+_g = runtime._goto_history
+def goto(h, pos, final, acc=None):
+    if pos > len(h.entries) or h.cursor > len(h.entries):
+        print("@@", n, "PAST THE END pos", pos, "cursor", h.cursor, "len", len(h.entries), "first steps", [(e.seq, e.meta.get("label")) for e in h.entries[-3:]], "plan", runtime._PLAN_DEBUG if hasattr(runtime, "_PLAN_DEBUG") else "", flush=True)
+    return _g(h, pos, final, acc)
+runtime._goto_history = goto
 n = sys.argv[sys.argv.index("--") + 1]
 def crash(self, phase, i): print("@@", n, "RAISED", i, traceback.format_exc()[-560:].replace("\n", " | "), flush=True)
 brk.Attack.crash = crash

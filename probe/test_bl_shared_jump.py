@@ -5,7 +5,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from tests import oracle as O, t1_gate_lib as L
-from hindsight.bl import idmap, runtime
+from hindsight.bl import runtime
 from hindsight.core import globaltl
 
 C = bpy.context
@@ -54,17 +54,37 @@ def build(script: str):
     return shapes, pos
 
 
-def wrong_jumps(script: str) -> list:
-    """Every direct jump between two positions, on the global timeline"""
-    shapes, pos = build(script)
-    n, bad = pos[-1], []
-    for a, b in itertools.permutations(sorted(set(pos)), 2):
+def wrong_jumps(script: str) -> tuple:
+    """From the end to a, then to b, on the global timeline, each pair on a scene made again: the jumps that left a
+    wrong shape as (from, to, objects), and the steps a jump recorded as (from, to, what)"""
+    ends = sorted(set(build(script)[1]))
+    bad, steps = set(), set()
+    for a, b in itertools.permutations(ends, 2):
+        shapes, pos = build(script)
+        n = at = pos[-1]
+        seqs = {e.seq for h in runtime.reg().histories.values() for e in h.entries}
         for p in (a, b):
+            if p == at:
+                continue
             runtime.global_goto(C, p)
             L.tick_like("tick")
-            if shapes.wrong(p):
-                bad.append((a, b, p, sorted({d.split(".")[0].split("/")[0] if isinstance(d, str) else str(d)[:40]
-                                             for d in shapes.wrong(p)})[:3]))
-        if length() != n:
-            return bad + [("steps", n, length())]
-    return bad
+            wrong = shapes.wrong(p)
+            if wrong:
+                bad.add((at, p, "".join(sorted({d.split("/")[1].split(":")[0] for d in wrong}))))
+            if length() != n:
+                new = [e for h in runtime.reg().histories.values() for e in h.entries if e.seq not in seqs]
+                steps.add((at, p, str([(e.meta.get("label"), e.meta.get("kind"), (e.meta.get("extra") or {}).get("mesh"))
+                                       for e in new])[:160]))
+                break                       # the positions after it are other ones
+            at = p
+    return sorted(bad), sorted(steps)
+
+
+def test_every_jump_gives_both_objects_their_shape():
+    bad = {s: b for s in scripts(4) + ["eLefBe"] if (b := wrong_jumps(s)[0])}
+    assert not bad, f"{len(bad)} orders leave a wrong shape (from, to, objects): {list(bad.items())[:6]}"
+
+
+if __name__ == "__main__":
+    H.run(test_every_jump_gives_both_objects_their_shape)
+    H.finish()
