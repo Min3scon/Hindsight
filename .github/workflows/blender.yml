@@ -323,6 +323,34 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run slider_layout --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: The slider clear of the Adjust Last Operation box, and the handle at step 0, in a real window
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run slider_clear --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: Ctrl+Z after a delete, and mixed with slider jumps, in a real window
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for s in undo_after_delete undo_mix; do
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tests_ui/hs_ui.py run "$s" --blender "${{ matrix.version }}" \
+              --fresh --geometry 0,0,1600,900 --timeout 900 || bad=1
+          done
+          exit $bad
       - name: Dyntopo strokes and jumps in a real window
         if: success() || failure()
         env:

@@ -193,6 +193,28 @@ def test_drag_throttle_and_final():
         S._runtime, S._clock = old_rt, old_clock
 
 
+def test_drag_is_one_jump_from_its_start():
+    """Only a final jump goes onto Blender's undo: it starts where the drag started, or Ctrl+Z skips the drag."""
+    lay = S.layout(1000, 600, 1.0, P())
+    fake = FakeRuntime({"pos": 10, "len": 100, "cap": 10000, "global": False,
+                        "locked": False, "morph_target": None})
+    old_rt, S._runtime = S._runtime, lambda: fake
+    try:
+        d = S._Drag(lay, fake.info)
+        d.begin(None, S.x_from_pos(30, lay, 100))
+        d.end(None)
+        assert fake.calls == [(30, False), (10, False), (30, True)], fake.calls
+    finally:
+        S._runtime = old_rt
+
+
+def test_near_miss_left_of_the_handle():
+    """At step 0 a press a little left of the handle takes the handle, not the morph target button."""
+    lay = S.layout(1000, 600, 1.0, P())
+    x0, y0, _x1, y1 = lay["bar"]
+    assert S.hit_test(x0 - lay["handle_r"] - 5, (y0 + y1) / 2, lay) == "bar"
+
+
 def test_register():
     def registered():
         return [("bl_rna" in c.__dict__) for c in S.classes]
