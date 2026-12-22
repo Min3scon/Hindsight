@@ -113,6 +113,8 @@ def test_every_action_beside_before_and_after_every_such_step():
         spoil(h, kind)
         kept = [e.to_bytes() for e in h.entries]
         try:
+            u.push("before")
+            u.push("here")
             u.op(act, ACTIONS[act])
             if act == "stroke":
                 runtime.commit(obj())
@@ -128,7 +130,8 @@ def test_every_action_beside_before_and_after_every_such_step():
         finally:
             u.close()
         off, m = [f[0] for f in guard.failed()], h.cursor
-        # recorded in the middle of the history, a change replaces the steps after it: they are readable ones only
+        # a change recorded past the step replaces the steps after the position, as in every history
+        n = pos if act in ("stroke", "join") and pos > AT else n
         gone = [i for i in range(n) if i >= len(h.entries) or h.entries[i].to_bytes() != kept[i]]
         unrecorded = act in ("stroke", "join") and (pos <= AT or len(h.entries) != n)
         if err or off or gone or not (unrecorded or m <= n and eq(H.snapshot(obj()), truth[m])):
