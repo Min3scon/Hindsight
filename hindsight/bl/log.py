@@ -18,7 +18,7 @@ PREFIX = "Hindsight"
 _LINES = deque(maxlen=400)
 # {name: kind} of each logged text that holds names from the file, noted when it is logged: by the time of the
 # report the object can be deleted, renamed or in another file. As long as _LINES, so no line outlives its names.
-_NAMES = deque(maxlen=_LINES.maxlen)
+_NAMES = deque(maxlen=2 * _LINES.maxlen)      # a text adds two at most
 REPORT_TEXT = "Versions, settings and recent log, names replaced. Goes to the clipboard only."
 _SEEN = set()
 # error_once stays bounded (S4-2). Keys often carry the error text, so an error whose text varies
@@ -39,8 +39,8 @@ def _kind(key, exc):
     return (key[:-1], type(exc).__name__)
 
 
-def _emit(level, text, name=None):
-    _remember(str(text), name)
+def _emit(level, text):
+    _remember(str(text))
     stamp = time.strftime("%H:%M:%S")
     for line in str(text).splitlines() or [""]:
         _LINES.append(f"{stamp} {level:5s} {line}")
@@ -54,7 +54,8 @@ def info(text):
 
 
 def warn(text, name=None):
-    _emit("WARN", text, name)
+    _note(name)
+    _emit("WARN", text)
 
 
 def error(text):
@@ -76,7 +77,8 @@ def error_once(key, text, exc=None, name=None):
     _SEEN.add(key)
     if kind is not None:
         _KINDS[kind] = _KINDS.get(kind, 0) + 1
-    _emit("ERROR", text, name)
+    _note(name)
+    _emit("ERROR", text)
     if exc is not None:
         tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
         _emit("TRACE", tb.rstrip())
@@ -151,8 +153,13 @@ def _tells(name):
     return not hasattr(getattr(sys.modules.get("bpy"), "types", None), name)
 
 
-def _remember(text, name=None):
-    found = {name[1]: name[0]} if name and name[1] and _tells(name[1]) else {}
+def _note(name):
+    if name and name[1] and _tells(name[1]):
+        _NAMES.append({name[1]: name[0]})
+
+
+def _remember(text):
+    found = {}
     if threading.current_thread() is threading.main_thread():       # bpy.data is not for other threads
         for n, kind in _names_in_file():
             if n not in found and (n in text or "\\" in text and repr(n)[1:-1] in text) and _tells(n):
