@@ -33,7 +33,7 @@ def _report_failures():
             col.label(text="Reinstall the add-on. Details are in the system console.")
         else:
             col.label(text=f"These parts did not start: {names}.")
-            col.label(text="The rest of Hindsight works. Details are in the system console.")
+            col.label(text="Hindsight may not record until this is fixed. Details are in the system console.")
         col.operator("hindsight.copy_diagnostics", text="Copy diagnostics", icon='COPYDOWN')
         col.operator("wm.url_open", text="Report a bug", icon='URL').url = \
             "https://github.com/Min3scon/Hindsight/issues/new/choose"
@@ -61,7 +61,7 @@ def register():
         except Exception as exc:
             tb = traceback.format_exc()
             _errors.append((name, f"{type(exc).__name__}: {exc}", tb))
-            log.error(f"module '{name}' failed to register: {type(exc).__name__}: {exc}")
+            log.error(f"the part '{name}' did not start: {type(exc).__name__}: {exc}")
             log.error(tb.rstrip())
             guard.fail("registration", exc, name)
             continue
@@ -70,7 +70,7 @@ def register():
         from .bl import prefs
         prefs.sync_settings(prefs.get_prefs())
     except Exception as exc:
-        log.error_once("sync_settings", f"could not read preferences: {exc}", exc)
+        log.error_once("sync_settings", f"could not read the preferences, so the defaults are used: {exc}", exc)
     if _errors:
         import bpy
         if not bpy.app.background:
@@ -87,7 +87,7 @@ def unregister():
         try:
             mod.unregister()
         except Exception as exc:
-            log.error_once(("unregister", mod.__name__), f"unregister error in {mod.__name__}: {exc}", exc)
+            log.error_once(("unregister", mod.__name__), f"{mod.__name__} did not switch off cleanly: {exc}", exc)
     _loaded.clear()
     with contextlib.suppress(Exception):
         import bpy

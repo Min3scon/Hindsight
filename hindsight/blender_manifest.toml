@@ -23,7 +23,7 @@ wheels = [
 ]
 
 [permissions]
-files = "Keep a crash journal in user data, read older history folders"
+files = "Keep unsaved steps for after a crash, read old history folders"
 
 [build]
 paths_exclude_pattern = ["__pycache__/", ".*", "*.pyc", "/tests/"]

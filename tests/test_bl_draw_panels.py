@@ -114,7 +114,7 @@ class _Layout:
 
 def test_wrap_same_lines_kept():
     texts = [ui_panel.NO_HISTORY, ui_panel.OBJECTS_OFF, ui_panel.NO_HISTORY_OTHER, "", "short",
-             "Recording is paused: Dyntopo is on. Hindsight doesn't support that yet."]
+             "Recording is paused: Dyntopo is on. To record it, switch on Record Dyntopo."]
     for scale in (1.0, 1.5, 2.0):
         for width in (None, 120, 260, 400, 1200):
             ctx = SimpleNamespace(preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=scale)),

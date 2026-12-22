@@ -84,7 +84,7 @@ class HINDSIGHT_OT_toggle_global(bpy.types.Operator):
     def execute(self, context):
         on = not bool(_settings(context).use_global)
         _rt().set_global(context, on)
-        self.report({'INFO'}, "Global history on" if on else "Per-object history on")
+        self.report({'INFO'}, "Global history is on." if on else "Each object has its own history again.")
         return {'FINISHED'}
 
 
@@ -101,7 +101,7 @@ class HINDSIGHT_OT_toggle_preserve_modes(bpy.types.Operator):
     def execute(self, context):
         on = not bool(_settings(context).preserve_modes)
         _rt().set_preserve_modes(context, on)
-        self.report({'INFO'}, "Follow object and mode on" if on else "Follow object and mode off")
+        self.report({'INFO'}, "Follow object and mode is on." if on else "Follow object and mode is off.")
         return {'FINISHED'}
 
 
@@ -113,7 +113,7 @@ class HINDSIGHT_OT_set_morph_target(_ObjectHistoryOp, bpy.types.Operator):
 
     def execute(self, context):
         _rt().set_morph_target(context)
-        self.report({'INFO'}, "Morph target set")
+        self.report({'INFO'}, "Morph target set.")
         return {'FINISHED'}
 
 
@@ -133,7 +133,7 @@ class HINDSIGHT_OT_morph_brush(_ObjectHistoryOp, bpy.types.Operator):
         except Exception:
             result = None
         if not result or 'FINISHED' not in result:
-            self.report({'ERROR'}, "Morph History brush not available")
+            self.report({'ERROR'}, "The Morph History brush is not available.")
             return {'CANCELLED'}
         return {'FINISHED'}
 
@@ -141,34 +141,34 @@ class HINDSIGHT_OT_morph_brush(_ObjectHistoryOp, bpy.types.Operator):
 class HINDSIGHT_OT_delete_past(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.delete_past"
     bl_label = "Delete earlier steps"
-    bl_description = "Delete the steps before the current one to free memory. Later steps stay"
+    bl_description = "Delete this object's steps before the current one to free memory. Later steps stay. Can't be undone"
     bl_options = {'REGISTER'}
 
     def execute(self, context):
         n = int(_rt().delete_past(context, _active_mesh(context)) or 0)
         if n:
-            self.report({'INFO'}, "Deleted %d earlier step%s" % (n, "" if n == 1 else "s"))
+            self.report({'INFO'}, "Deleted %d earlier step%s." % (n, "" if n == 1 else "s"))
         else:
-            self.report({'INFO'}, "No earlier steps to delete")
+            self.report({'INFO'}, "There are no earlier steps to delete.")
         return {'FINISHED'}
 
 
 class HINDSIGHT_OT_reset_history(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.reset_history"
     bl_label = "Clear history"
-    bl_description = "Delete this object's history. The mesh as it is now becomes the new start"
+    bl_description = "Delete this object's history. The model stays as it is now. Can't be undone"
     bl_options = {'REGISTER'}
 
     def execute(self, context):
         _rt().reset_history(context, _active_mesh(context))
-        self.report({'INFO'}, "History cleared")
+        self.report({'INFO'}, "History cleared. The model stays as it is.")
         return {'FINISHED'}
 
 
 class HINDSIGHT_OT_turn_off(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.turn_off"
     bl_label = "Pause recording"
-    bl_description = "Stop recording this object and keep its steps. Changes made while paused become one step when you resume"
+    bl_description = "Stop recording this object and keep its steps. Changes made while paused become one step when you resume, and that deletes any later steps"
     bl_options = {'REGISTER'}
 
     @classmethod
@@ -177,14 +177,14 @@ class HINDSIGHT_OT_turn_off(_ObjectHistoryOp, bpy.types.Operator):
 
     def execute(self, context):
         _rt().turn_off(context, _active_mesh(context))
-        self.report({'INFO'}, "Recording paused")
+        self.report({'INFO'}, "Recording paused.")
         return {'FINISHED'}
 
 
 class HINDSIGHT_OT_reset_and_turn_off(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.reset_and_turn_off"
     bl_label = "Clear and stop recording"
-    bl_description = "Delete this object's history and stop recording it. Can't be undone"
+    bl_description = "Delete this object's history and stop recording it. The model stays as it is. Can't be undone"
     bl_options = {'REGISTER'}
 
     def invoke(self, context, event):
@@ -192,7 +192,7 @@ class HINDSIGHT_OT_reset_and_turn_off(_ObjectHistoryOp, bpy.types.Operator):
 
     def execute(self, context):
         _rt().reset_and_turn_off(context, _active_mesh(context))
-        self.report({'INFO'}, "History deleted. Recording stopped")
+        self.report({'INFO'}, "History deleted. Recording stopped.")
         return {'FINISHED'}
 
 
@@ -214,14 +214,14 @@ class HINDSIGHT_OT_turn_on(bpy.types.Operator):
 
     def execute(self, context):
         _rt().turn_on(context, _active_mesh(context))
-        self.report({'INFO'}, "Recording")
+        self.report({'INFO'}, "Recording this object.")
         return {'FINISHED'}
 
 
 class HINDSIGHT_OT_reset_all(bpy.types.Operator):
     bl_idname = "hindsight.reset_all"
     bl_label = "Clear all histories"
-    bl_description = "Delete the history of every object. Can't be undone"
+    bl_description = "Delete the history of every mesh object in this file. Steps of lights, cameras, other objects and the scene stay. Can't be undone"
     bl_options = {'REGISTER'}
 
     @classmethod
@@ -229,11 +229,11 @@ class HINDSIGHT_OT_reset_all(bpy.types.Operator):
         return getattr(context, "scene", None) is not None
 
     def invoke(self, context, event):
-        return _confirm(self, context, event, "Delete the history of every object? This can't be undone.")
+        return _confirm(self, context, event, "Delete the history of every mesh object? Steps of lights, cameras and other objects stay. This can't be undone.")
 
     def execute(self, context):
         _rt().reset_all(context)
-        self.report({'INFO'}, "All histories cleared")
+        self.report({'INFO'}, "The history of every mesh object is cleared.")
         return {'FINISHED'}
 
 

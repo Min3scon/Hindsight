@@ -469,7 +469,7 @@ def test_panel_draw_with_fake_layout():
         ui_panel._rt = lambda: FakeRuntime(None, recording=False)
         lay = draw_panel(ui_panel.VIEW3D_PT_hindsight, ctx)
         assert "hindsight.turn_on" in [a[0] for n, a, kw in lay.log if n == "operator"]
-        assert "Enable for this object" in lay.texts("operator")
+        assert "Record this object" in lay.texts("operator")
         # no active object / not a mesh
         ctx.active_object = None
         assert "Select a mesh object to see its history." in _joined(draw_panel(ui_panel.VIEW3D_PT_hindsight, ctx))
@@ -491,8 +491,8 @@ def test_record_texts_follow_the_everything_default():
     from hindsight.bl import ops_core
     root = os.path.join(os.path.dirname(__file__), "..")
     texts = {"Record choices": " ".join(i[2] for i in items),
-             "Record Everything on This Object": ops_core.HINDSIGHT_OT_record_everything.bl_description,
-             "Record Everything in This File": ops_core.HINDSIGHT_OT_record_file.bl_description}
+             "Record everything on this object": ops_core.HINDSIGHT_OT_record_everything.bl_description,
+             "Record everything in this file": ops_core.HINDSIGHT_OT_record_file.bl_description}
     for name in ("README.md", "GLOSSARY.md", "COVERAGE.md"):
         with open(os.path.join(root, name), encoding="utf-8") as f:
             texts[name] = f.read()
