@@ -65,20 +65,20 @@ def last_ok(name):
 def fail(name, exc, where=""):
     text = f"{type(exc).__name__}: {exc}"
     label = LABELS.get(name, name)
-    log.error_once((name, where, text), f"{label} failed{(' in ' + where) if where else ''}: {text}", exc)
+    log.error_once((name, where, text), f"{label} failed{f' ({where})' if where else ''}: {text}", exc)
     if name in SOFT:
         _FAILED[name] = (time.time(), text)
         return
     if name in _FAILED:
         return
     _FAILED[name] = (time.time(), text)
-    log.warn(f"{label} is switched off for this session. Run Self-check in the Undo History tab to retry.")
+    log.warn(f"{label} is switched off after that error. Click Run self-check in the Undo History tab to switch it back on.")
     cb = _ON_FAIL.get(name)
     if cb is not None:
         try:
             cb()
         except Exception as e2:  # the cleanup itself must never raise
-            log.error_once((name, "on_fail"), f"cleanup after {label} failure failed: {e2}", e2)
+            log.error_once((name, "on_fail"), f"cleaning up after the {label} error failed: {e2}", e2)
     _redraw()
 
 

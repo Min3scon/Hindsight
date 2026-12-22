@@ -156,7 +156,7 @@ def test_topology_change_invalidates_target():
     st = runtime.ensure_state(ob)
     assert CM.target_positions(h, st, runtime.obj_uid(ob)) is None
     assert not BM.begin(ob)
-    assert BM.last_message[0] == "The mesh was remeshed since the morph target. Set a new one"
+    assert BM.last_message[0] == "The mesh was remeshed after the morph target was set. Set a new one."
     # a new target after the remesh works again
     runtime.set_morph_target(C)
     H.fake_stroke(ob, 9, n=100000)

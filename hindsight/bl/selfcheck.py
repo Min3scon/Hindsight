@@ -67,7 +67,7 @@ def _history_lines():
         return [f"  objects with history: {st.get('objects', 0)}",
                 f"  steps in total: {st.get('steps', 0)} (longest history: {longest})",
                 f"  history size: {st.get('total_bytes', 0) / 2**20:.1f} MB "
-                f"(in RAM with baselines: {st.get('ram_bytes', 0) / 2**20:.1f} MB)",
+                f"(in memory now: {st.get('ram_bytes', 0) / 2**20:.1f} MB)",
                 f"  global history: {runtime.use_global()}"]
     except Exception as exc:
         return [f"  unreadable: {exc}"]
@@ -228,7 +228,7 @@ def _check_round_trip():
             if _positions(me).tobytes() != frames[pos].tobytes():
                 return False, "Record and scrub", f"step {pos} did not match after a jump"
         ms = (time.perf_counter() - t0) * 1000
-        return True, "Record and scrub", f"2 steps recorded, 5 jumps bit-exact ({ms:.0f} ms)"
+        return True, "Record and scrub", f"2 steps recorded, 5 jumps exact ({ms:.0f} ms)"
     finally:
         (runtime._REG, states, dirty, cache, track, runtime.journal_hook, runtime.is_excluded) = saved
         runtime._STATES.clear()
@@ -319,8 +319,8 @@ def summary():
 # ----------------------------------------------------------------------------- operators
 class HINDSIGHT_OT_self_check(bpy.types.Operator):
     bl_idname = "hindsight.self_check"
-    bl_label = "Hindsight: Run Self-check"
-    bl_description = "Check that every part of Hindsight is working and show the result"
+    bl_label = "Hindsight: Run self-check"
+    bl_description = "Check that every part of Hindsight works, and switch back on anything that was switched off after an error"
 
     def execute(self, context):
         res = run_checks()
@@ -365,7 +365,7 @@ class HINDSIGHT_OT_copy_diagnostics(bpy.types.Operator):
 class HINDSIGHT_OT_open_history_menu(bpy.types.Operator):
     bl_idname = "hindsight.open_history_menu"
     bl_label = "Hindsight: Open History Menu"
-    bl_description = "Open the History Menu (global history, morph target, reset and more)"
+    bl_description = "Open the History Menu (global history, morph target, Clear history and more)"
 
     def execute(self, context):
         bpy.ops.wm.call_menu(name="HINDSIGHT_MT_history")
@@ -383,7 +383,8 @@ class HINDSIGHT_OT_notice(bpy.types.Operator):
         return {'FINISHED'}
 
 
-WELCOME = "Hindsight is on. Press N and open the Undo History tab, or make a stroke in Sculpt Mode."
+WELCOME = ("Hindsight is on. Make a stroke in Sculpt Mode, then press N and open the Undo History tab to see your "
+           "steps.")
 
 
 _STATUS_WS = []

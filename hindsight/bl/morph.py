@@ -15,7 +15,7 @@ from . import guard, log, meshio, runtime
 
 TOOL_ID = "hindsight.morph_history"
 STROKE_LABEL = "Morph History"
-MSG_REMESH = "The mesh was remeshed since the morph target. Set a new one"
+MSG_REMESH = "The mesh was remeshed after the morph target was set. Set a new one."
 
 _SESSION: dict = {}          # object uid -> stroke data (see begin)
 _TARGETS: dict = {}          # R084: object uid -> (weakref to its History, key, its positions at the morph target)
@@ -89,13 +89,13 @@ def begin(obj) -> bool:
         return _refuse(reason)
     h = runtime.history_of(obj)
     if h is None or h.morph_target is None:
-        return _refuse("No morph target yet. Set one in the History Menu first")
+        return _refuse("No morph target yet. Set one in the History Menu first.")
     uid = runtime.obj_uid(obj)
     # Anything sculpted but not yet recorded becomes its own step first.
     runtime.commit(obj)
     h = runtime.history_of(obj)
     if h is None or h.morph_target is None:
-        return _refuse("No morph target yet. Set one in the History Menu first")
+        return _refuse("No morph target yet. Set one in the History Menu first.")
     st = runtime.ensure_state(obj)
     target = _target_positions(h, st, uid)
     me = obj.data

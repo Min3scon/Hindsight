@@ -16,21 +16,24 @@ ERROR = "ERROR"
 WARNING = "WARNING"
 INFO = "INFO"
 
-TXT_DYNTOPO = "Dyntopo is on: strokes aren't steps one by one here, the whole visit is one step when it ends"
-TXT_DYNTOPO_BIG = ("Dyntopo is on and this mesh has more than {n:,} faces: strokes aren't steps one by one, "
-                   "the whole visit is one step when it ends")
-TXT_MULTIRES = "Multires modifier: recording is paused on this object"
-TXT_GLOBAL_UNDO = "Global Undo is off. Turn it on in Preferences > System"
-TXT_LINKED = ("This mesh is shared with other objects (a linked duplicate), so they share one history. "
-              "Shift+D makes copies with their own history")
-TXT_SHAPE_KEYS = "Shape keys aren't part of the history"
-TXT_DEFORM = "Deform modifiers such as Armature and Displace can make older steps look different"
-TXT_MODIFIERS = "Modifiers aren't part of the history"
-TXT_ANIMATED = "This object is animated, so older steps can look different on other frames"
-TXT_VGROUPS = "Adding, removing and renaming vertex groups isn't part of the history (Weight Paint strokes are)"
-TXT_MATERIALS = "Materials aren't part of the history"
-TXT_LARGE = ("Large mesh ({verts:.1f}M vertices). Steps that change most of it use a lot of memory; "
-             "the memory limit is {limit} MB")
+TXT_DYNTOPO = ("Dyntopo is on, so your strokes are recorded together as one step when you turn it off or leave "
+               "Sculpt Mode.")
+TXT_DYNTOPO_BIG = ("Dyntopo is on and this mesh has more than {n:,} faces, so your strokes are recorded together "
+                   "as one step when you turn it off or leave Sculpt Mode.")
+TXT_MULTIRES = ("Recording is paused on this object because it has a Multires modifier. Turn on Record Multires "
+                "in the preferences to record it.")
+TXT_GLOBAL_UNDO = ("Global Undo is off, so Blender's undo can't take back a history jump. Turn it on in "
+                   "Preferences > System.")
+TXT_LINKED = ("This mesh is shared with other objects (a linked duplicate), so they share one history. Shift+D "
+              "makes copies with their own history.")
+TXT_SHAPE_KEYS = "Shape keys aren't part of the history."
+TXT_DEFORM = "Deform modifiers such as Armature and Displace can make older steps look different."
+TXT_MODIFIERS = "Modifiers aren't part of the history."
+TXT_ANIMATED = "This object is animated, so older steps can look different on other frames."
+TXT_VGROUPS = "Adding, removing and renaming vertex groups isn't part of the history (Weight Paint strokes are)."
+TXT_MATERIALS = "Materials aren't part of the history."
+TXT_LARGE = ("Large mesh ({verts:.1f}M vertices). Steps that change most of it use a lot of memory; the memory "
+             "limit is {limit} MB.")
 LARGE_VERTS = 1_500_000
 
 DEFORM_TYPES = frozenset({
@@ -168,26 +171,26 @@ def collect(context, obj) -> list:
 
 
 # What Record everything leaves out, said where it applies (COVERAGE.md lists the same limits).
-TXT_EV_LINKED = "Linked from another file: it can't be changed here, so Hindsight doesn't record it"
-TXT_EV_NOT_ON = ("Only adding and deleting this object is recorded. Switch on Record > Everything on this "
-                 "object to record its changes too")
+TXT_EV_LINKED = "Linked from another file: it can't be changed here, so Hindsight doesn't record it."
+TXT_EV_NOT_ON = ("Only adding and deleting this object is recorded. Switch on Record > Everything on this object "
+                 "to record its changes too.")
 TXT_EV_ANIMATED = "Animated or driven, so not recorded (they follow the animation): {names}"
-TXT_EV_LISTS = "Lists in constraint settings (such as Armature constraint targets) aren't recorded"
+TXT_EV_LISTS = "Lists in constraint settings (such as Armature constraint targets) aren't recorded."
 TXT_EV_EDIT_BIG = ("Edit Mode is recorded as one step per visit on this mesh: it has more than {n:,} vertices "
-                   "(Edit Mode steps up to, in the preferences)")
-TXT_EV_COMEBACK = ("A deleted {kind} comes back only while its data is still in this session "
-                   "(meshes, empties, lights, cameras, curves, text, lattices, metaballs and volumes always come back)")
+                   "(Edit Mode steps up to, in the preferences).")
+TXT_EV_COMEBACK = ("A deleted {kind} can come back only until you close the file or purge unused data. Meshes, "
+                   "empties, lights, cameras, curves, text, lattices, metaballs and volumes always can.")
 TXT_EV_NEW_COLLECTIONS = ("Collections you make or delete are undone only when the scene is recorded "
-                          "(Record > Objects added and deleted)")
+                          "(Record > Objects added and deleted).")
 TXT_EV_SHARED_MESH = ("Shares its mesh with {owner} (a linked duplicate): changes to the mesh are recorded "
-                      "in {owner}'s history")
-TXT_EV_WEIGHTS = ("Some vertex weights outside 0 to 1 (Blender's bevel and inset can leave tiny negative "
-                  "ones) came back as 0 to 1: Blender only takes weights from 0 to 1")
+                      "in {owner}'s history.")
+TXT_EV_WEIGHTS = ("Some vertex weights were outside 0 to 1 (Blender's bevel and inset can leave tiny negative "
+                  "ones). They came back as 0 or 1, the nearest value Blender takes.")
 TXT_EV_PHYSICS = ("If this object is deleted and brought back by the global history, its physics and particle "
-                  "settings come back, except Dynamic Paint surfaces and baked caches")
-TXT_EV_NAME_TAKEN = "At this step it is called {want}, but another object has that name, so it's {got}"
-TXT_EV_MISSING_REF = ("This step refers to {names}, which is deleted now. This object's own history can't "
-                      "bring it back; Bring back below or the global history can")
+                  "settings come back, except Dynamic Paint surfaces and baked caches.")
+TXT_EV_NAME_TAKEN = "At this step it is called {want}, but another object has that name, so it's {got}."
+TXT_EV_MISSING_REF = ("This step refers to {names}, which is deleted now. This object's own history can't bring "
+                      "it back; Bring back below or the global history can.")
 TXT_EV_PARENT_DEFORM = ("Parenting with deform added a modifier ({names}). Modifiers and vertex groups aren't "
                         "recorded yet, so going back past the parenting keeps them")
 _DEFORM_MODIFIERS = {"ARMATURE", "LATTICE", "CURVE"}
