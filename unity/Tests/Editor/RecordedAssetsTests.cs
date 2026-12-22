@@ -247,6 +247,7 @@ namespace Hindsight.Editor.Tests
         {
             string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), shown;
             var change = new AssetChange { guid = guid, path = path, before = Put("other"), after = Put("now"), metaBefore = named == "short" ? Put("fileFormatVersion: 2\nguid: " + guid + "\n") : named, metaAfter = Put(meta) };
+            foreach (string own in new[] { meta, "fileFormatVersion: 2\nguid: " + guid + "\n" }) HindsightRecordedAssets.Add(path, Encoding.UTF8.GetBytes("other"), Encoding.UTF8.GetBytes(own));
             try
             {
                 HindsightAssetHistory.Walk(new[] { change }, false, 1);
@@ -308,7 +309,7 @@ namespace Hindsight.Editor.Tests
             {
                 // Deleted and undone: only a step like this has a version without the file (a new asset's step has none before it).
                 Assert.IsTrue(AssetDatabase.DeleteAsset(path));
-                AssetChange step = HindsightAssetHistory.Collect().Find(c => c.guid == guid && c.after == "absent");
+                AssetChange step = HindsightAssetHistory.Collect().Find(c => c.path == path && c.after == "absent"); // not A.txt of the test before: the same GUID
                 Assert.IsNotNull(step, "the deletion is recorded");
                 Restore(To(guid, path, step.before, step.metaBefore));
                 Assert.AreEqual("two", File.ReadAllText(path));
@@ -318,6 +319,33 @@ namespace Hindsight.Editor.Tests
             Restore(deleted ? To(guid, path, "absent", "absent") : To(guid, path, one));
             Assert.AreEqual((0, !deleted), (asked.Count, File.Exists(path)));
             if (!deleted) Assert.AreEqual("one", File.ReadAllText(path));
+        }
+
+        [Test]
+        public void AJumpDoesNotStartWhileTheVersionOfNowIsStillBeingWritten()
+        {
+            string path = Folder + "/A.txt", now = "now " + NewGuid(), hash = AssetBlobStore.Hash(Encoding.UTF8.GetBytes(now)), folder = Path.Combine(HindsightAssetHistory.Store.Root, hash.Substring(0, 2));
+            TimeSpan most = HindsightAssetHistory.MostStoring;
+            answer = 2;
+            try
+            {
+                HindsightAssetHistory.MostStoring = TimeSpan.FromMilliseconds(50);
+                Directory.CreateDirectory(folder);
+                string guid;
+                using (new FileStream(Path.Combine(folder, hash + ".tmp"), FileMode.Create, FileAccess.Write, FileShare.None)) // it can't be written yet
+                {
+                    guid = Asset(path, now);
+                    LogAssert.Expect(LogType.Warning, new Regex("is still being written"));
+                    Restore(To(guid, path, Put("then")));
+                    Assert.AreEqual((0, now), (asked.Count, File.ReadAllText(path)), "the jump doesn't start");
+                }
+                HindsightAssetHistory.Store.Flush();
+                Assert.IsTrue(HindsightAssetHistory.Store.Holds(hash), "the writing went on");
+                HindsightAssetHistory.MostStoring = most;
+                Restore(To(guid, path, Put("then")));
+                Assert.AreEqual("then", File.ReadAllText(path), "the next jump");
+            }
+            finally { HindsightAssetHistory.MostStoring = most; }
         }
 
         [Test]
@@ -393,6 +421,7 @@ namespace Hindsight.Editor.Tests
             answer = reply;
             string path = Folder + "/A" + kind, guid = Asset(path, "now"), other = Folder + "/B" + kind, otherGuid = Asset(other, "now"), text = Folder + "/C.txt", textGuid = Asset(text, "now");
             AssetChange[] steps = { To(guid, path, Put("then")), To(otherGuid, other, Put("then")), To(textGuid, text, Put("then")) };
+            HindsightRecordedAssets.Add(text, Encoding.UTF8.GetBytes("then"), File.ReadAllBytes(text + ".meta")); // C is this computer's own
             Restore(steps);
             Assert.AreEqual(expected, File.ReadAllText(path));
             Assert.AreEqual(expected, File.ReadAllText(other));
@@ -505,6 +534,7 @@ namespace Hindsight.Editor.Tests
         public void ALockedHalfLeavesBothAndTheOthersGoOn(string locked)
         {
             string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), other = Folder + "/B.txt", otherGuid = Asset(other, "now");
+            answer = 2;
             using (new FileStream(path + locked, FileMode.Open, FileAccess.Read, FileShare.Read))
                 Assert.DoesNotThrow(() => Restore(To(guid, path, Put("then"), Put(meta + "# older\n")), To(otherGuid, other, Put("then"))));
             Assert.AreEqual(meta, File.ReadAllText(path + ".meta"), ".meta");
@@ -517,6 +547,7 @@ namespace Hindsight.Editor.Tests
         public void OneFailedAssetDoesNotStopTheRest(string name, string hash)
         {
             string path = Folder + "/B.txt", guid = Asset(path, "now");
+            answer = 2;
             Assert.DoesNotThrow(() => Restore(To(NewGuid(), Folder + "/" + name, hash ?? Put("text")), To(guid, path, Put("then"))));
             Assert.AreEqual("then", File.ReadAllText(path), "the other asset");
         }
@@ -740,6 +771,7 @@ namespace Hindsight.Editor.Tests
         {
             string inside = Path.Combine(HindsightAssetHistory.Store.Root, "live.json"), path = Folder + "/Closed.txt";
             string list = "{\"owner\":\"" + EditorPrefs.GetString("Hindsight.Owner") + "\",\"assets\":[{\"guid\":\"" + NewGuid() + "\",\"path\":\"" + path + "\",\"after\":\"" + Put("text") + "\",\"metaAfter\":\"\"}]}";
+            HindsightRecordedAssets.Add(path, Encoding.UTF8.GetBytes("text"), null); // as the preview did
             Assert.IsFalse(File.Exists(inside), "no preview is open");
             try
             {
@@ -760,6 +792,7 @@ namespace Hindsight.Editor.Tests
         {
             // Its own name: Unity gives a deleted asset's GUID to the next one at its path, and what was known of it.
             string path = Folder + "/" + NewGuid() + ".txt", guid = Asset(path, onDisk), meta = HindsightAssetHistory.Store.Put(File.ReadAllBytes(path + ".meta"));
+            HindsightRecordedAssets.Add(path, Encoding.UTF8.GetBytes("live"), File.ReadAllBytes(path + ".meta")); // as the preview did
             Directory.CreateDirectory(HindsightRecordedAssets.Folder);
             File.WriteAllText(HindsightAssetHistory.LivePath, "{\"assets\":[{\"guid\":\"" + guid + "\",\"path\":\"" + path + "\",\"before\":\"" + Put("shown") + "\",\"metaBefore\":\"" + meta
                 + "\",\"after\":\"" + Put("live") + "\",\"metaAfter\":\"" + meta + "\"}]}");

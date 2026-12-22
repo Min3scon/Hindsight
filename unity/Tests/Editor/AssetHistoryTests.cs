@@ -202,6 +202,8 @@ namespace Hindsight.Editor.Tests
                 hash = AssetBlobStore.Hash(now);
                 folder = Path.Combine(store.Root, hash.Substring(0, 2));
             } while (Directory.Exists(folder));
+            Func<string, int> ask = HindsightAssetHistory.Ask;
+            HindsightAssetHistory.Ask = files => 2;
             try
             {
                 if (how == "blocked") File.WriteAllBytes(block = folder, new byte[0]);
@@ -218,7 +220,11 @@ namespace Hindsight.Editor.Tests
                 CollectionAssert.AreEqual(how == "blocked" ? now : old, File.ReadAllBytes(path), "the asset in the project");
                 if (how != "blocked") CollectionAssert.AreEqual(now, store.Get(hash), "the version the jump wrote over");
             }
-            finally { if (block != null) File.Delete(block); }
+            finally
+            {
+                HindsightAssetHistory.Ask = ask;
+                if (block != null) File.Delete(block);
+            }
         }
 
         // The preview's side of #365. "empty": what a power cut leaves of the live version's copy. "blocked": the copy is gone
@@ -432,6 +438,8 @@ namespace Hindsight.Editor.Tests
         {
             string target = Path.Combine(Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N")), link = Path.GetFullPath(Folder + "/Link");
             Directory.CreateDirectory(target);
+            Func<string, int> ask = HindsightAssetHistory.Ask;
+            HindsightAssetHistory.Ask = files => 2;
             try
             {
                 using (var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true }))
@@ -444,6 +452,7 @@ namespace Hindsight.Editor.Tests
             }
             finally
             {
+                HindsightAssetHistory.Ask = ask;
                 if (Directory.Exists(link)) Directory.Delete(link);
                 Directory.Delete(target, true);
             }

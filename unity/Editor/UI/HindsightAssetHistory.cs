@@ -94,11 +94,14 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Waits for every write started so far.</summary>
-        public void Flush()
+        public void Flush() => Flush(Timeout.InfiniteTimeSpan);
+
+        // False: some are still being written, and that goes on.
+        internal bool Flush(TimeSpan most)
         {
             Task[] pending;
             lock (writing) pending = tasks.ToArray();
-            Task.WaitAll(pending);
+            return Task.WaitAll(pending, most);
         }
 
         private (long Size, long Date) Stamp(string hash)
@@ -517,11 +520,24 @@ namespace Hindsight.Editor
 
         // Before a jump or preview writes over an asset, its version on disk is read back from the store, and stored once
         // more if it isn't whole there. If that fails too, the asset is left as it is and this is said (#365).
+        // The writing holds the editor for so long at most, for a whole jump or preview step; it is never given up.
+        internal static TimeSpan MostStoring = TimeSpan.FromSeconds(30);
+        private static readonly System.Diagnostics.Stopwatch storing = new System.Diagnostics.Stopwatch();
+        private static bool stillStoring;
+
         private static bool Kept(string path, (string File, string Meta) now)
         {
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                Store.Flush();
+                TimeSpan left = MostStoring - storing.Elapsed;
+                storing.Start();
+                stillStoring = !Store.Flush(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+                storing.Stop();
+                if (stillStoring)
+                {
+                    Tell("Hindsight left " + path + " as it is: its version of now is still being written to " + Store.Root + ". That goes on; try again in a moment.");
+                    return false;
+                }
                 if ((now.File == Absent || Store.Holds(now.File)) && (now.Meta == Absent || now.Meta == "" || Store.Holds(now.Meta))) return true;
                 if (!TryRead(path, out (string, string) again) || again != now) break;
             }
@@ -759,7 +775,13 @@ namespace Hindsight.Editor
                     }
                     if (now != then)
                     {
-                        if (!Kept(path, now)) continue;
+                        if (!Kept(path, now))
+                        {
+                            if (!stillStoring) continue;
+                            foreach (var w in writes) known[w.Guid] = w.Now;
+                            Tell("Hindsight did not start this jump, so no asset was changed.");
+                            return false;
+                        }
                         writes.Add((version.guid, path, then.File, then.Meta, now));
                     }
                     known[version.guid] = then;
@@ -943,7 +965,7 @@ namespace Hindsight.Editor
         internal static TimeSpan MostReading = TimeSpan.FromSeconds(30);
         private static readonly System.Diagnostics.Stopwatch reading = new System.Diagnostics.Stopwatch();
         private static bool limited;
-        private static void Reading(bool withLimits) { limited = withLimits; reading.Reset(); HindsightRecordedAssets.NewWait(); }
+        private static void Reading(bool withLimits) { limited = withLimits; reading.Reset(); storing.Reset(); HindsightRecordedAssets.NewWait(); }
 
         // What Recorded read, until the jump or preview step has written it: read and hashed once. Above 1 GB in all it is read again.
         private static readonly Dictionary<string, byte[]> checkedBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
