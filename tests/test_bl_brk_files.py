@@ -301,7 +301,8 @@ def flip_result(q, d, hindsight):
     out = os.path.join(d, "out.json")
     if os.path.exists(out):
         os.remove(out)
-    child("flip", q, d, hindsight).wait(timeout=120)
+    with open(os.path.join(d, "err.txt"), "wb") as err:
+        child("flip", q, d, hindsight, err=err).wait(timeout=120)
     if not os.path.exists(out):
         return None
     with open(out, encoding="utf-8") as fh:
@@ -320,7 +321,9 @@ def run_flip(q, d, hindsight):
     if got["mesh"] and hindsight == "on":
         got["said"] = said
         try:
-            got["n"] = play(sh)
+            got["n"] = n = steps()
+            # steps dropped with a note are the oldest: what is left ends at the saved shape
+            play(sh[len(sh) - 1 - n:] if said else sh)
         except Exception as e:
             got["error"] = f"{type(e).__name__}: {e}"
     with open(os.path.join(d, "out.tmp"), "w", encoding="utf-8") as fh:
@@ -342,6 +345,10 @@ def test_flipped_bytes_never_change_a_step_silently():
     rng, bad, opened_n = random.Random(SEED), [], 0
     for i, a in enumerate(sh):
         np.save(os.path.join(d, f"{i:04d}.npy"), a)
+    with open(q, "wb") as fh:
+        fh.write(raw)
+    whole = flip_result(q, d, "on")
+    assert whole and whole["n"] == 6 and not whole["said"] and not whole["error"], f"not flipped at all: {whole}"
     for k in range(40):
         at = rng.randrange(at0, len(raw) - 200) if k % 3 else rng.randrange(200, len(raw))
         data = bytearray(raw)
@@ -350,12 +357,14 @@ def test_flipped_bytes_never_change_a_step_silently():
             fh.write(data)
         got = flip_result(q, d, "on")
         if got is None and flip_result(q, d, "off") is not None:
-            bad.append((at, "Blender crashes on it with Hindsight on, not with it off"))
+            flip_result(q, d, "on")
+            with open(os.path.join(d, "err.txt"), encoding="utf-8", errors="replace") as fh:
+                bad.append((at, "Blender crashes on it with Hindsight on, not with it off: " + fh.read()[:350]))
         if not got or not got["mesh"]:
             continue                            # Blender crashes or won't open it, or the flip hit the mesh itself
         opened_n += 1
         if got["error"]:
-            bad.append((at, f"{got['error']}; notes {got['said']}"))
+            bad.append((at, f"{got['n']} of 6 steps, {got['error']}; notes {got['said']}"))
         elif got["n"] != 6 and not got["said"]:
             bad.append((at, f"{got['n']} of 6 steps, nothing said"))
     print(f"  {opened_n} flipped files opened with their mesh intact")
@@ -380,7 +389,7 @@ def run_cut(p, q, log):
             crash()
             got["said"] = opened(p)
         got["n"] = play(sh)
-        got["back"] = len(sh) - 1
+        got["back"] = 1 if got["opened"] else len(sh) - 1       # the cut file itself was saved with one step
     except Exception as e:
         got["error"] = f"{type(e).__name__}: {e}"
     with open(os.path.join(log, "out.json"), "w", encoding="utf-8") as fh:
@@ -536,11 +545,12 @@ def test_journal_disk_full_then_a_save_and_a_crash():
 
 
 # ------------------------------------------------------------------------------- real processes
-def child(*args):
+def child(*args, err=subprocess.DEVNULL):
     exe = bpy.app.binary_path
     me = os.path.abspath(__file__)
     cmd = [exe, "-b", "--factory-startup", "--python", me, "--"] if exe else [sys.executable, me, "--"]
-    return subprocess.Popen(cmd + ["child", *map(str, args)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return subprocess.Popen(cmd + ["child", *map(str, args)], stdout=subprocess.DEVNULL, stderr=err,
+                            env=dict(os.environ, PYTHONFAULTHANDLER="1"))
 
 
 def wait_for(path, proc, secs=90):
