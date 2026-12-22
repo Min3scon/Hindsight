@@ -776,9 +776,16 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
 def _set_mode(ob, mode: str) -> None:
     """Change ob's mode; in a jump that fails, it goes back to the one it had."""
     def switch(to):
-        if ob.mode != to:
-            with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+        if ob.mode == to:
+            return
+        vl = bpy.context.view_layer
+        active = vl.objects.active
+        with suspended():
+            vl.objects.active = ob      # Edit Mode is switched for the view layer's active object, whatever an override says
+            try:
                 bpy.ops.object.mode_set(mode=to)
+            finally:
+                vl.objects.active = active
     was = ob.mode
     whole.keep(obj_uid(ob), lambda: switch(was))
     switch(mode)
@@ -1659,10 +1666,12 @@ def _scene_history(h) -> bool:
 
 
 def _after_mesh_write(ob) -> None:
+    if not guard.ok("uv_flags"):
+        return
     try:
         adapters.after_mesh_write(ob)      # D108: UV map flags, once the UV maps exist again
     except Exception as e:
-        log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
+        guard.fail("uv_flags", e, f"restoring {ob.name}")      # the next jump goes without it
         if whole.running():
             raise
 

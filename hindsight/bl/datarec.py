@@ -1366,9 +1366,14 @@ def _keep_values(idb, st: MeshState, a, aid: str, paths) -> None:
 
     def back():
         st.values = was
+        ob, old = rt._find_any(uid) or idb, {p: was.get((aid, p), MISSING) for p in paths}
         with rt.suspended():
-            a.write(rt._find_any(uid) or idb, {p: was.get((aid, p), MISSING) for p in paths},
-                    lambda path: _recorded(st, aid, path))
+            try:
+                a.write(ob, old, lambda path: _recorded(st, aid, path))
+            except Exception:       # an adapter that always fails: only what it did change is not put back
+                now = a.capture(ob)
+                if not all(_same_value(now.get(p, MISSING), v) for p, v in old.items()):
+                    raise
     whole.keep(uid, back)
 
 

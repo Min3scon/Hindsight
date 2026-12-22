@@ -26,6 +26,7 @@ LABELS = {
     "morph": "Morph History brush",
     "dupsep": "Duplicate and separate tracking",
     "datarec": "Recording other data (Record everything)",
+    "uv_flags": "Restoring which UV map is active",
     "adapter:rna": "Recording transforms, parenting, visibility and names",
     "adapter:object": "Recording collections, hiding and constraints",
     "adapter:scene": "Recording adding and deleting objects",
