@@ -450,7 +450,8 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                     idb.use_fake_user = True
                 if kind == "ng":
                     _REMADE_GROUPS.add(uid)
-                    write_interface(idb, v.get("iface"))    # before any tree is written: links to a group in it
+                    # before any tree is written: links to a group in it
+                    write_interface(idb, v.get("iface"), *(v.get("meta") or ())[4:5])
             except Exception as e:
                 log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)

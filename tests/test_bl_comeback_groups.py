@@ -1,19 +1,25 @@
 """#360: a deleted node group comes back whole, in the modifiers, materials and groups that used it, and goes again
-going forward. As in test_bl_comeback_data.py every position is visited back and forth and the whole scene compared."""
+going forward; the same for particle settings. As in test_bl_comeback_data.py every position is visited back and forth
+and the whole scene compared."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 import bpy
 import tests.harness as H
 from hindsight.bl import runtime
 from tests import t1_gate_lib as L
-from tests.test_bl_comeback_data import D, drive, move, ob, replay
+from tests.test_bl_comeback_data import D, drive, group_input, move, ob, replay
 
 
 def group(name="GN", kind="GeometryNodeTree", inside=None, amount=0.25):
-    """Amount in, Value out, through a Math node or the group inside; a value of its own with a driver."""
+    """Amount in, Value out, through a Math node or the group inside; a value of its own with a driver. A panel, and
+    a gap in Blender's numbers for the sockets: one was deleted."""
     g = D.node_groups.new(name, kind)
     g.interface.new_socket("Amount", in_out="INPUT", socket_type="NodeSocketFloat")
+    g.interface.remove(g.interface.new_socket("Gone", in_out="INPUT", socket_type="NodeSocketFloat"))
     g.interface.new_socket("Value", in_out="OUTPUT", socket_type="NodeSocketFloat")
+    panel = g.interface.new_panel("More", default_closed=True)
+    g.interface.new_socket("Extra", in_out="INPUT", socket_type="NodeSocketFloat", parent=panel)
+    g.interface.new_socket("Last", in_out="INPUT", socket_type="NodeSocketFloat", parent=panel)
     first, last = g.nodes.new("NodeGroupInput"), g.nodes.new("NodeGroupOutput")
     if inside is None:
         mid = g.nodes.new("ShaderNodeMath")
@@ -29,7 +35,17 @@ def group(name="GN", kind="GeometryNodeTree", inside=None, amount=0.25):
 
 
 def use(name, g):
-    ob(name).modifiers.new("GN", "NODES").node_group = g
+    m = ob(name).modifiers.new("GN", "NODES")
+    m.node_group = g
+    group_input(m, "Amount", 0.5), group_input(m, "Last", 0.125)
+
+
+def reopen():
+    """Save and open again: Blender drops what nothing uses, and Hindsight knows only what the file holds."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "saved.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
 
 
 def delete(*names):
@@ -52,17 +68,19 @@ def test_group_of_modifiers():
     after()
 
 
+def tinted():
+    m = D.materials.new("Red")
+    m.use_nodes = True
+    n = m.node_tree.nodes.new("ShaderNodeGroup")
+    n.node_tree = group("Tint", "ShaderNodeTree")
+    n.inputs[0].default_value = 0.75
+    shader = next(x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED")
+    m.node_tree.links.new(n.outputs[0], shader.inputs["Roughness"])
+    ob("A").data.materials.append(m)
+
+
 def test_group_of_a_material():
-    def setup():
-        m = D.materials.new("Red")
-        m.use_nodes = True
-        n = m.node_tree.nodes.new("ShaderNodeGroup")
-        n.node_tree = group("Tint", "ShaderNodeTree")
-        n.inputs[0].default_value = 0.75
-        shader = next(x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED")
-        m.node_tree.links.new(n.outputs[0], shader.inputs["Roughness"])
-        ob("A").data.materials.append(m)
-    replay(setup, move("A"), delete("Tint"), move("Z"))
+    replay(tinted, move("A"), delete("Tint"), move("Z"))
     after()
 
 
@@ -75,9 +93,43 @@ def test_group_in_a_group():
                 use("Z" if inner_too == "A" else "A", group("Out", inside=inner))
                 if inner_too:
                     use(inner_too, inner)
-            print("case", gone, inner_too, flush=True)
+            print("case", gone, inner_too, file=sys.stderr, flush=True)
             replay(setup, move("A"), delete(*gone), move("Z"))
             after(*left)
+
+
+def test_saved_and_reopened_before_every_jump():
+    nested = lambda: use("A", group("Out", inside=group("In")))
+    unused = "Remove the modifier", lambda: ob("A").modifiers.clear()
+    for name, setup, op in (("modifier", lambda: use("A", group()), delete("GN")), ("material", tinted, delete("Tint")),
+                            ("nested", nested, delete("In", "Out")), ("unused", lambda: use("A", group()), unused),
+                            ("nested, unused", nested, unused)):
+        print("case", name, file=sys.stderr, flush=True)
+        replay(setup, move("A"), op, move("Z"), between=reopen)
+        reopen()
+        after()
+
+
+def dust(*names):
+    """One particle system on each, all with the same settings."""
+    for n in names:
+        ob(n).modifiers.new("Dust", "PARTICLE_SYSTEM")
+        ob(n).particle_systems[0].settings = ob(names[0]).particle_systems[0].settings
+    st = ob(names[0]).particle_systems[0].settings
+    st.name, st.count, st.frame_end = "Dust", 37, 12.0
+    drive(st, "normal_factor")
+
+
+def test_particle_settings():
+    gone = "Delete the settings", lambda: D.batch_remove([D.particles["Dust"]])
+    unused = "Remove the modifier", lambda: ob("A").modifiers.clear()
+    for names, op, between in ((("A",), gone, None), (("A", "Z"), gone, None), (("A",), gone, reopen),
+                               (("A",), unused, None), (("A",), unused, reopen)):
+        print("case", names, op[0], between, file=sys.stderr, flush=True)
+        replay(lambda: dust(*names), move("A"), op, move("Z"), between=between or (lambda: None))
+        seq = L.max_seq()
+        L.tick_like("Nothing")
+        assert L.max_seq() == seq, "a step of its own after the jumps"
 
 
 def test_renaming_a_node_group_is_no_step():
@@ -101,18 +153,16 @@ def test_older_file():
             if path.startswith("@ng:"):
                 assert v.pop("meta")
     seq = L.max_seq()
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, "older.blend")
-        bpy.ops.wm.save_as_mainfile(filepath=path)
-        bpy.ops.wm.open_mainfile(filepath=path)
-        L.tick_like("Nothing")
-        assert L.max_seq() == seq, "opening it made a step"
-        D.batch_remove([D.node_groups["GN"]])
-        L.tick_like("Delete the group")
-        assert L.max_seq() > seq
-        L.goto_after(seq)
-        assert ob("A").modifiers["GN"].node_group.name == "GN"
-        assert len(ob("A").modifiers["GN"].node_group.links) == 2
+    reopen()
+    L.tick_like("Nothing")
+    new = [str(e.load())[:1500] for h in runtime.reg().histories.values() for e in h.entries if e.seq > seq]
+    assert not new, f"opening it made a step: {new}"
+    D.batch_remove([D.node_groups["GN"]])
+    L.tick_like("Delete the group")
+    assert L.max_seq() > seq
+    L.goto_after(seq)
+    assert ob("A").modifiers["GN"].node_group.name == "GN"
+    assert len(ob("A").modifiers["GN"].node_group.links) == 2
 
 
 if __name__ == "__main__":

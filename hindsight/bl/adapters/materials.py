@@ -129,6 +129,12 @@ def interface_items(ng) -> list:
     return rows
 
 
+def _parents(ng) -> list:
+    """For each item of a group's interface the number of the panel it is in (-1: none)."""
+    iface = getattr(ng, "interface", None)
+    return [it.parent.index if it.parent else -1 for it in iface.items_tree] if iface is not None else []
+
+
 def group_record(ng, owner=None) -> dict:
     k = ng.session_uid
     if owner is not None:
@@ -136,9 +142,9 @@ def group_record(ng, owner=None) -> dict:
     rec = _MAT_CACHE.get(k)
     meta = ["ng", ng.name, bool(ng.use_fake_user), ng.bl_idname]        # #360: to make it again with
     if rec is None:
-        rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng), "meta": meta}
-    elif rec.get("meta") != meta:
-        rec = _MAT_CACHE[k] = {**rec, "meta": meta}
+        rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng), "meta": meta + [_parents(ng)]}
+    elif (rec.get("meta") or [])[:4] != meta:
+        rec = _MAT_CACHE[k] = {**rec, "meta": meta + [_parents(ng)]}
     return rec
 
 
@@ -165,23 +171,48 @@ def owned_groups(ob) -> dict:
     return out
 
 
-def write_interface(ng, rows) -> None:
+def _number(identifier: str) -> int:
+    """7 for "Socket_7"; -1 for a name Blender no longer gives ("Input_7", files from before 4.0)."""
+    head, _sep, n = identifier.rpartition("_")
+    return int(n) if head == "Socket" and n.isdigit() else -1
+
+
+def write_interface(ng, rows, parents=None) -> None:
+    """parents (_parents): only for a group just made again, to make its panels too."""
     iface = getattr(ng, "interface", None)
     if iface is None or not isinstance(rows, list):
         return
-    want_ids = {r[4] for r in rows if r[0] == "SOCKET"}
-    for it in [x for x in iface.items_tree if x.item_type == "SOCKET" and x.identifier not in want_ids]:
-        iface.remove(it)
+    want = [r for r in rows if r[0] == "SOCKET"]
     have = {x.identifier: x for x in iface.items_tree if x.item_type == "SOCKET"}
-    for r in rows:
-        if r[0] != "SOCKET" or r[4] in have:
-            continue
+    want_ids = {r[4] for r in want}
+    spare = [have.pop(i) for i in list(have) if i not in want_ids]
+    for r in want:                       # one made again before, under a number of Blender's own, stays
+        it = None if r[4] in have else next((x for x in spare if [x.in_out, x.name, x.socket_type] == r[1:4]), None)
+        if it is not None:
+            spare.remove(it)
+            have[r[4]] = it
+    for it in spare:
+        iface.remove(it)
+    for r in sorted((r for r in want if r[4] not in have), key=lambda r: (_number(r[4]) < 0, _number(r[4]))):
         try:
             it = iface.new_socket(r[2], in_out=r[1], socket_type=r[3])
-            have[r[4]] = it              # (a socket made again gets a new identifier: Blender's)
+            # #426: a modifier's values go by the identifier, and Blender numbers sockets as they are made. In a
+            # group made again each gets its old number, past the gaps; in one that was there it can't.
+            # shortcut: gaps up to 1000, raise it when a real group has more
+            for _i in range(min(_number(r[4]) - _number(it.identifier), 1000)):
+                iface.remove(it)
+                it = iface.new_socket(r[2], in_out=r[1], socket_type=r[3])
+            have[r[4]] = it
         except Exception as e:
             log.error_once(("iface", str(e)), f"could not restore a group input or output: {e}", e)
-    order = [have[r[4]] for r in rows if r[0] == "SOCKET" and r[4] in have]
+    if parents and len(parents) == len(rows):
+        try:
+            _write_panels(iface, rows, parents, have)
+        except Exception as e:
+            log.error_once(("panels", str(e)), f"could not restore the panels of {ng.name}: {e}", e)
+    order = [have[r[4]] for r in want if r[4] in have]
+    if [x.identifier for x in iface.items_tree if x.item_type == "SOCKET"] == [x.identifier for x in order]:
+        order = []                       # (a position counts within the panel: never moved without need)
     for pos, it in enumerate(order):
         try:
             if it.position != pos:
@@ -198,6 +229,19 @@ def write_interface(ng, rows) -> None:
             set_struct_values(it, r[5] or {})
         except Exception:
             pass
+
+
+def _write_panels(iface, rows, parents, have) -> None:
+    items = [have.get(r[4]) if r[0] == "SOCKET" else iface.new_panel(r[2]) for r in rows]
+    root = iface.items_tree[0].parent
+    at: dict = {}
+    for r, it, p in zip(rows, items, parents):
+        if it is None:
+            continue
+        iface.move_to_parent(it, items[p] if p >= 0 else root, at.get(p, 0))
+        at[p] = at.get(p, 0) + 1
+        if r[0] == "PANEL":
+            set_struct_values(it, r[5] or {})
 
 
 def write_group(gu: str, rec) -> None:
