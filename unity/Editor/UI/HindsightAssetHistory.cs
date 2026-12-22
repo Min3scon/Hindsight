@@ -723,8 +723,11 @@ namespace Hindsight.Editor
                     {
                         // Closing puts back what was here, also where it was renamed to another kind since.
                         if (toLive) HindsightRecordedAssets.AddNow(new List<string> { LineOfYes(guid, path, version.File, version.Meta) });
-                        else if (warned.Add("asked:" + guid)) leaves.Add(ShownPath(path) + " (" + (version.File == Absent ? NotDeletedHere : "this computer didn't record the version walked to") + ")");
-                        if (!toLive) version = now;
+                        else
+                        {
+                            if (warned.Add("asked:" + guid)) leaves.Add(ShownPath(path) + " (" + (version.File == Absent ? NotDeletedHere : "this computer didn't record the version walked to") + ")");
+                            version = now;
+                        }
                     }
                     known[guid] = version;
                     if (version == now) continue;

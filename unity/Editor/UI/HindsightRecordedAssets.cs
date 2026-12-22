@@ -37,6 +37,9 @@ namespace Hindsight.Editor
             ".spriteatlas", ".spriteatlasv2", ".shadervariants", ".shader", ".hlsl", ".cginc", ".compute", ".fbx", ".obj", ".dae", ".ttf", ".otf", ".mp4", ".mov", ".webm"
         };
         private const string Wrapped = ".inputactions"; // its package's importer writes C#: each time
+        // Read as a part of the build, or not at all, by their name or folder (csc.rsp, mainTemplate.gradle, AndroidManifest.xml).
+        private static readonly string[] Named = { ".rsp", ".gradle", ".properties", ".xml" };
+        private static readonly string[] DataFolders = { "Assets/StreamingAssets/", "Assets/WebGLTemplates/" }; // Unity copies what is in them, also a script
         // What a line of a picture's or sound's .meta can start with. Any other importer is asked about.
         private static readonly Regex DataMeta = new Regex(@"^(-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|Texture|Audio)Importer):)", RegexOptions.CultureInvariant);
         private static readonly Regex PlainMeta = new Regex(@"^(-( |\z)|\w+:)", RegexOptions.CultureInvariant);
@@ -298,7 +301,8 @@ namespace Hindsight.Editor
         /// <summary>An asset renamed or moved here keeps its recorded versions. Not as another kind: a harmless text can be a program there.</summary>
         internal static void Moved(string from, string to)
         {
-            if (!string.Equals(Path.GetExtension(from), Path.GetExtension(to), StringComparison.OrdinalIgnoreCase)) return;
+            if (!string.Equals(Path.GetExtension(from), Path.GetExtension(to), StringComparison.OrdinalIgnoreCase) || Is(Named, to)
+                || Array.Exists(DataFolders, f => from.StartsWith(f, StringComparison.OrdinalIgnoreCase) != to.StartsWith(f, StringComparison.OrdinalIgnoreCase))) return;
             Flush();
             Read();
             string old = Hash(Place(from)) + " ", now = Hash(Place(to)) + " ";

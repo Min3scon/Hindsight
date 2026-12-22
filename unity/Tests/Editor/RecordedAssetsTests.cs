@@ -33,6 +33,7 @@ namespace Hindsight.Editor.Tests
     {
         private const string Folder = "Assets/HS_Recorded";
         private const string Missing = "0123456789abcdef0123456789abcdef";
+        private const string Yaml = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n";
         private readonly List<string> asked = new List<string>();
         private readonly List<string> outside = new List<string>();
         private string before;
@@ -303,12 +304,15 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void EverydayWorkOnThisComputerNeverAsks([Values("a.png", "a.wav", "a.mat", "a.prefab", "a.txt")] string name)
         {
-            LogAssert.ignoreFailingMessages = true; // Unity can't read these as a picture or a prefab
-            string path = Folder + "/" + name, renamed = Folder + "/renamed " + name, moved = Folder + "/Sub/" + name, guid = Asset(path, "one"), one = Put("one");
+            LogAssert.ignoreFailingMessages = true; // Unity can't read these as a picture or a sound
+            // Unity renames a material or prefab only if it can read it.
+            string Text(string value) => name.EndsWith(".mat") ? Yaml + "--- !u!21 &2100000\nMaterial:\n  m_Name: " + value + "\n"
+                : name.EndsWith(".prefab") ? Yaml + "--- !u!1 &1\nGameObject:\n  m_Component:\n  - component: {fileID: 4}\n  m_Name: " + value + "\n--- !u!4 &4\nTransform:\n  m_GameObject: {fileID: 1}\n" : value;
+            string path = Folder + "/" + name, renamed = Folder + "/renamed " + name, moved = Folder + "/Sub/" + name, guid = Asset(path, Text("one")), one = Put(Text("one"));
             Record(guid, path);
             string meta = File.ReadAllText(path + ".meta");
             File.WriteAllText(path + ".meta", meta.Replace("userData: ", "userData: mine"));
-            Asset(path, "two");
+            Asset(path, Text("two"));
             Record(guid, path);
             AssetDatabase.CreateFolder(Folder, "Sub");
             Assert.IsEmpty(AssetDatabase.MoveAsset(path, renamed));
@@ -316,7 +320,7 @@ namespace Hindsight.Editor.Tests
             HindsightRecordedAssets.Forget(); // a new session
             asked.Clear();
             Restore(To(guid, moved, one, Put(meta)));
-            Assert.AreEqual("one", File.ReadAllText(moved));
+            Assert.AreEqual(Text("one"), File.ReadAllText(moved));
             Record(guid, moved);
             Assert.IsTrue(AssetDatabase.DeleteAsset(moved));
             AssetChange step = HindsightAssetHistory.Collect().Find(c => c.guid == guid && c.after == "absent");
@@ -389,6 +393,17 @@ namespace Hindsight.Editor.Tests
             asked.Clear();
             Restore(To(guid, path, then));
             Assert.AreEqual((1, "now"), (asked.Count, File.ReadAllText(path)));
+        }
+
+        [TestCase("a.rsp", "csc.rsp", false)] [TestCase("a.gradle", "mainTemplate.gradle", false)] [TestCase("a.properties", "gradleTemplate.properties", false)]
+        [TestCase("a.xml", "AndroidManifest.XML", false)] [TestCase("StreamingAssets/a.cs", "a.cs", false)] [TestCase("a.js", "WebGLTemplates/Mine/a.js", false)]
+        [TestCase("a.cs", "Sub/b.CS", true)] [TestCase("StreamingAssets/a.json", "StreamingAssets/Sub/a.json", true)]
+        public void OnlyAFileUnityReadsAsBeforeKeepsItsVersions(string from, string to, bool keeps)
+        {
+            byte[] file = Encoding.UTF8.GetBytes("then"), meta = Encoding.UTF8.GetBytes("meta");
+            HindsightRecordedAssets.AddNow(new List<string> { HindsightRecordedAssets.Line("Assets/" + from, file, meta) });
+            HindsightRecordedAssets.Moved("Assets/" + from, "Assets/" + to);
+            Assert.AreEqual((true, keeps), (HindsightRecordedAssets.Has("Assets/" + from, file, meta), HindsightRecordedAssets.Has("Assets/" + to, file, meta)));
         }
 
         [Test]
