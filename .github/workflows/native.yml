@@ -61,3 +61,14 @@ jobs:
       - name: Rust tests of the core and the C ABI
         working-directory: native
         run: cargo test --locked --no-fail-fast -p hindsight_core -p hindsight_cabi   # the runners come with stable Rust; the binding needs a Python to link, so not --workspace
+
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39   # v2.91.6: holds the checksums of the tools it installs
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Known holes and licences of every crate
+        working-directory: native
+        run: cargo deny --locked check --config ../tools/ci/deny.toml advisories licenses
