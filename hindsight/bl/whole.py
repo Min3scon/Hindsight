@@ -4,6 +4,7 @@ opened the frame."""
 from __future__ import annotations
 
 import contextlib
+import time
 
 from . import log
 
@@ -18,6 +19,20 @@ class NotPutBack(RuntimeError):
     def __init__(self, uids):
         super().__init__(f"could not be put back: {sorted(map(str, uids))}")
         self.uids = set(uids)
+
+
+class Drag:
+    """The frame of a drag goes on from event to event as long as nothing else happens in between (mark, and at most a
+    second): what one event kept isn't read again by the next. If an event fails, all of it is as before the drag."""
+
+    def __init__(self):
+        self.drop()
+
+    def drop(self) -> None:
+        self.back, self.seen, self.mark, self.t = [], set(), None, 0.0
+
+    def goes_on(self, mark) -> bool:
+        return self.mark is not None and self.mark == mark and time.monotonic() - self.t < 1.0
 
 
 def keep(uid, back) -> None:
@@ -57,23 +72,27 @@ def said() -> list:
 
 
 @contextlib.contextmanager
-def frame(start=None):
-    """A frame inside another one is part of it. start() keeps what the whole frame may change."""
-    global _BACK
+def frame(start=None, drag=None, mark=None):
+    """A frame inside another one is part of it. start() keeps what the whole frame may change. With drag, this frame
+    goes on with that of the event before, if it may (Drag)."""
+    global _BACK, _SEEN
     if _BACK is not None:
         yield
         return
     # shortcut: the old meshes stay in memory until the jump ends, put them on disk when a jump over many big ones
     # runs out of it (until then: MemoryError, and the jump goes back)
-    _BACK = mine = []
-    _SEEN.clear()
+    goes_on = drag is not None and drag.goes_on(mark)
+    _BACK, _SEEN = (drag.back, drag.seen) if goes_on else ([], set())
+    mine, seen_now = _BACK, _SEEN
     _SAID.clear()
     try:
-        if start is not None:
+        if start is not None and not goes_on:
             start()
         yield
     except BaseException as e:
         _BACK = None        # the ways back use the same writers: those keep nothing now
+        if drag is not None:
+            drag.drop()
         bad = set()
         for uid, back in reversed(mine):
             if uid is not None and uid in bad:
@@ -88,6 +107,8 @@ def frame(start=None):
         raise
     else:
         _BACK = None
+        if drag is not None:
+            drag.back, drag.seen, drag.mark, drag.t = mine, seen_now, mark, time.monotonic()
         for text in said():
             log.warn(text)
     finally:

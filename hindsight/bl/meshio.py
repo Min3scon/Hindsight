@@ -571,6 +571,13 @@ def _uid(ob):
     return idmap.uid_of(ob) if ob is not None else None
 
 
+def _now(me, ob, uid):
+    """me and ob, for a way back: a jump, or the way back before this one, may have made them again."""
+    from . import idmap
+    ob = idmap.again(ob, uid)
+    return (me if idmap.alive(me) else ob.data), ob
+
+
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
     vertex group weights and shape keys are put back too (D43). If anything fails, the mesh is as it was
@@ -582,12 +589,13 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     kept = groups, active_group, _shape_settings(me) if ob is not None else None
     with whole.frame():
         if whole.first(("mesh", me.as_pointer())):
-            before, arrays, layers = counts(me), _read_all(me, ob), _layers(me)
+            before, arrays, layers, uid = counts(me), _read_all(me, ob), _layers(me), _uid(ob)
 
             def back():
-                _rebuild(me, before, arrays, ob, *kept)
-                _put_layers(me, layers)
-            whole.keep(_uid(ob), back)
+                m, o = _now(me, ob, uid)
+                _rebuild(m, before, arrays, o, *kept)
+                _put_layers(m, layers)
+            whole.keep(uid, back)
         _rebuild(me, snap.counts, snap.arrays, ob, *kept)
 
 
@@ -654,17 +662,20 @@ def _keep_channels(me, touched, ob) -> None:
     if ob is not None and any(split_key(k)[0].startswith(SK_PREFIX) for k in touched):
         extras.update(read_shapes(me))
 
+    uid = _uid(ob)
+
     def back():
+        m, o = _now(me, ob, uid)
         for name, (key, arr) in kept.items():
             if key is not None:
-                write_channel(me, key, arr)
-            elif name in me.attributes:
-                me.attributes.remove(me.attributes[name])
+                write_channel(m, key, arr)
+            elif name in m.attributes:
+                m.attributes.remove(m.attributes[name])
         if extras:
-            write_extras(ob, me, extras, settings=settings)
-        _put_layers(me, layers)
-        me.update()
-    whole.keep(_uid(ob), back)
+            write_extras(o, m, extras, settings=settings)
+        _put_layers(m, layers)
+        m.update()
+    whole.keep(uid, back)
 
 
 def _write_changes(me, arrays: dict, keys, removed, ob) -> None:

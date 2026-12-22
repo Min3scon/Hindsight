@@ -19,6 +19,7 @@ from ..core.history import DATA_MARK, MeshState
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from .ctx import view_objects
 from .prefs import value as _pref
 from . import whole
 from . import adapters, guard, idmap, log, rigmark
@@ -517,7 +518,7 @@ def _mesh_busy(ob) -> bool:
     if getattr(me, "is_editmode", False):
         return True
     try:
-        return any(o is not ob and o.data == me and o.mode != "OBJECT" for o in bpy.context.view_layer.objects)
+        return any(o is not ob and o.data == me and o.mode != "OBJECT" for o in view_objects())
     except Exception:
         return False
 
@@ -729,7 +730,7 @@ def _selected_uids() -> set:
     tracked = tracked_uids()
     try:
         vl = bpy.context.view_layer
-        obs = [o for o in vl.objects if o.select_get()]
+        obs = [o for o in view_objects() if o.select_get()]
         act = vl.objects.active
         if act is not None:
             obs.append(act)
@@ -843,7 +844,7 @@ def _edit_step(label: str, deep: bool = True) -> None:
     rt = _rt()
     active = rt._active()
     try:
-        editing = [o for o in bpy.context.view_layer.objects if o.mode == "EDIT" and o.type == "MESH"]
+        editing = [o for o in view_objects() if o.mode == "EDIT" and o.type == "MESH"]
     except Exception:
         editing = [active] if active is not None else []
     editing.sort(key=lambda o: o != active)          # the active object first
@@ -1366,13 +1367,14 @@ def _keep_values(idb, st: MeshState, a, aid: str, paths) -> None:
 
     def back():
         st.values = was
-        ob, old = rt._find_any(uid) or idb, {p: was.get((aid, p), MISSING) for p in paths}
+        ob, old = idmap.again(idb, uid), {p: was.get((aid, p), MISSING) for p in paths}
         with rt.suspended():
             try:
                 a.write(ob, old, lambda path: _recorded(st, aid, path))
             except Exception:       # an adapter that always fails: only what it did change is not put back
                 now = a.capture(ob)
-                if not all(_same_value(now.get(p, MISSING), v) for p, v in old.items()):
+                if not all(_same_value(now.get(p, MISSING), v) for p, v in old.items()
+                           if not p.startswith(("body:", "snapshot:"))):    # of a deleted object: never captured
                     raise
     whole.keep(uid, back)
 

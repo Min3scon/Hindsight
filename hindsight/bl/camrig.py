@@ -34,7 +34,7 @@ from mathutils import Matrix, Vector
 
 from ..core import framing
 from ..core.types import POSITION_KEY
-from . import guard, log, meshio, rigmark, runtime
+from . import guard, log, meshio, rigmark, runtime, whole
 
 NAMES = {"camera": "Hindsight Camera", "key": "Hindsight Key", "fill": "Hindsight Fill", "rim": "Hindsight Rim"}
 LIGHT_ROLES = ("key", "fill", "rim")
@@ -1160,7 +1160,13 @@ def frame(scene) -> bool:
                 e, b = _measure(ob, basis, tx, ty, depsgraph, scene, True)
                 here[ob.name] = (e, b, _BOUND_HIT[0])
 
-    walk = _at_every_step(lambda: measure(True))
+    try:
+        with whole.frame(runtime._keep_all):
+            walk = _at_every_step(lambda: measure(True))
+    except Exception as e:                  # everything went back: framed as it is now
+        runtime._jump_failed(e)
+        walked.clear()
+        walk = False
     if not walk:
         measure()
     # D181: an object without a history of its own counts when the history plays it back: a step makes

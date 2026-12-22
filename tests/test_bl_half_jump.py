@@ -109,7 +109,7 @@ def _look(obs) -> dict:
     return out
 
 
-def _jump(pos, at=None):
+def _jump(pos, at=None, final=True):
     """runtime.goto(pos). at (file, line, n): throw the nth time that line runs. Returns {(file, line): times run}."""
     seen = {}
 
@@ -126,7 +126,7 @@ def _jump(pos, at=None):
         return tracer
     sys.settrace(tracer)
     try:
-        runtime.goto(bpy.context, pos)
+        runtime.goto(bpy.context, pos, final)
     except Thrown:
         pass                        # before the jump itself began: the caller's error
     finally:
@@ -293,6 +293,61 @@ def test_what_always_fails_after_a_mesh_write_stops_one_jump_only():
         guard.reset()
 
 
+def _shapes(obs) -> dict:
+    look = _look(obs)
+    assert all(v for k, v in look.items() if k[1] == "state"), "a kept state isn't what the mesh is"
+    return {k: v for k, v in look.items() if k[1] != "state"}
+
+
+def test_a_drag_that_fails_goes_back_to_where_it_began():
+    obs = _scene()
+    end = runtime.scrub_info(bpy.context)["pos"]
+    before = _shapes(obs)
+    real, views = runtime._view, []
+    runtime._view = lambda: views.append(1) or real()
+    try:
+        def two_events():
+            runtime.goto(bpy.context, end - 1, final=False)
+            runtime.goto(bpy.context, end - 2, final=False)
+        two_events()
+        assert len(views) == 1, "the second event of a drag kept everything again"
+        middle = _shapes(obs)
+        lines = sorted(_jump(end - 3, final=False))
+        runtime.goto(bpy.context, end, final=True)
+        assert _shapes(obs) == before
+        began = 0
+        for name, line in lines[::5]:
+            two_events()
+            _jump(end - 3, (name, line, 1), final=False)
+            now = _shapes(obs)
+            assert now in (before, middle), f"half a drag after an error at {name}:{line}"    # middle: before its frame
+            began += now == before
+            runtime.goto(bpy.context, end, final=True)
+            assert _shapes(obs) == before, f"the way to the end after an error at {name}:{line}"
+        assert began > len(lines) // 10, began
+    finally:
+        runtime._view = real
+
+
+def test_a_step_recorded_between_two_events_stays():
+    obs = _scene()
+    end = runtime.scrub_info(bpy.context)["pos"]
+    runtime.goto(bpy.context, end - 1, final=False)
+    H.fake_stroke(obs[2], 21)
+    assert H.commit(obs[2]) is not None
+    before = _shapes(obs)
+    real = runtime._keep_position
+
+    def fails(*_a):
+        raise Thrown("in the jump")
+    runtime._keep_position = fails
+    try:
+        runtime.goto(bpy.context, end - 2, final=False)
+    finally:
+        runtime._keep_position = real
+    assert _shapes(obs) == before
+
+
 if __name__ == "__main__":
     for t in (test_error_at_every_line_of_a_jump_over_three_objects,
               test_the_next_edit_after_a_failed_jump_is_recorded_rightly,
@@ -300,6 +355,7 @@ if __name__ == "__main__":
               test_only_those_that_were_in_edit_mode_go_back_in,
               test_a_jump_puts_only_those_back_into_edit_mode,
               test_a_jump_over_an_object_in_edit_mode_that_is_not_active,
-              test_what_always_fails_after_a_mesh_write_stops_one_jump_only):
+              test_what_always_fails_after_a_mesh_write_stops_one_jump_only,
+              test_a_drag_that_fails_goes_back_to_where_it_began, test_a_step_recorded_between_two_events_stays):
         H.run(t)
     H.finish()

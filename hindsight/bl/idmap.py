@@ -285,6 +285,22 @@ def _all_with(uid: str):
                 continue
 
 
+def alive(idb) -> bool:
+    try:
+        idb.name
+    except ReferenceError:
+        return False
+    return True
+
+
+def again(idb, uid):
+    """idb, or the datablock that has its id now, if idb was removed and made again since."""
+    if idb is None or alive(idb):
+        return idb
+    forget()
+    return find(uid)
+
+
 def find(uid: str):
     """The local datablock with this id, or None (searches bpy.data; cached). Data linked from
     another file is never returned: it can't be changed, and a linked copy of an appended object

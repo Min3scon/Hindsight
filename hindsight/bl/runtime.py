@@ -25,7 +25,7 @@ from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires,
 from .prefs import value as _pref
 from . import warnings as _warn
 from .selfcheck import flash_status
-from .ctx import active_object as _ctx_active
+from .ctx import active_object as _ctx_active, view_objects
 
 UID_PROP = "_hindsight_uid"
 RECORD_MODES = ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT")
@@ -790,7 +790,7 @@ def _switch(ob, to: str, editing=()) -> None:
     with suspended():
         try:
             if to == "EDIT":
-                for o in vl.objects:
+                for o in view_objects():
                     sel, want = o.select_get(), o == ob or _mode_key(o) in editing
                     if sel != want:
                         selected.append((o, sel))
@@ -807,9 +807,9 @@ def _set_mode(ob, mode: str) -> None:
     """Change ob's mode; in a jump that fails, it goes back to the one it had."""
     was = ob.mode
     if was == "EDIT" and mode != "EDIT":
-        _EDITING[:] = [_mode_key(o) for o in bpy.context.view_layer.objects if o.mode == "EDIT"]
-    editing = list(_EDITING)
-    whole.keep(obj_uid(ob), lambda: _switch(ob, was, editing))
+        _EDITING[:] = [_mode_key(o) for o in view_objects() if o.mode == "EDIT"]
+    editing, uid = list(_EDITING), obj_uid(ob)
+    whole.keep(uid, lambda: _switch(idmap.again(ob, uid), was, editing))
     _switch(ob, mode, editing)
 
 
@@ -835,14 +835,14 @@ def _view():
         return None if o is None else o.name if o.library is None else (o.name, o.library.filepath)
     vl = bpy.context.view_layer
     active, modes, selected = key(vl.objects.active), {}, set()
-    for o in vl.objects:
+    for o in view_objects():
         if o.mode != "OBJECT":
             modes[key(o)] = o.mode
         if o.select_get():
             selected.add(key(o))
 
     def back():
-        obs = list(vl.objects)
+        obs = list(view_objects())
         editing = [_mode_key(o) for o in obs if modes.get(key(o)) == "EDIT"]
         for o in obs:                   # out first: leaving Edit Mode takes the others out too
             if o.mode != modes.get(key(o), "OBJECT"):
@@ -1603,6 +1603,7 @@ def on_redo(*_a) -> None:
 def _after_native_undo() -> None:
     """Compare the mesh with our state (commit() detects the match)."""
     _GEN[0] += 1
+    _DRAG.drop()            # Blender's undo made the datablocks again
     try:
         idmap.restore_after_undo()        # D42: ids set after Blender's undo push come back first
     except Exception as e:
@@ -1651,6 +1652,7 @@ def handlers_installed() -> dict:
 @persistent
 def on_load_post(*_a) -> None:
     _GEN[0] += 1
+    _DRAG.drop()
     added = ensure_handlers()
     if added:
         log.warn("recorder handlers were missing after loading a file and were re-installed: "
@@ -1928,9 +1930,17 @@ def stroke_running() -> bool:
     return False
 
 
+_DRAG = whole.Drag()     # the scrubber's drag: goto with final=False, up to and with the one with final=True
+
+
+def _drag_mark() -> tuple:
+    """Another one: a step was recorded or another file opened since, so the next event starts its own frame."""
+    return id(_REG), _REG.next_seq
+
+
 def _commit_edits() -> None:
     """What was done in Edit Mode so far, as a step."""
-    for ob in [o for o in bpy.context.view_layer.objects if o.mode == "EDIT" and history_of(o) is not None]:
+    for ob in [o for o in view_objects() if o.mode == "EDIT" and history_of(o) is not None]:
         try:
             _set_mode(ob, "OBJECT")
             commit(ob, label="Edit Mode", mode="EDIT", full=True)
@@ -1950,8 +1960,9 @@ def goto(context, pos: int, final: bool = True) -> None:
         _commit_dirty(0.0)                       # #107: a change still waiting to settle (a filter)
         datarec.flush_pending()
         multires.flush()
-        _commit_edits()
-        with whole.frame(_keep_all):
+        if not _DRAG.goes_on(_drag_mark()):      # nobody edits in the middle of a drag
+            _commit_edits()
+        with whole.frame(_keep_all, _DRAG, _drag_mark()):
             if use_global(context):
                 global_goto(context, pos, final)
             else:
@@ -1963,6 +1974,8 @@ def goto(context, pos: int, final: bool = True) -> None:
                 _reenter_edit(context, held)
     except Exception as e:
         _jump_failed(e)
+    if final:
+        _DRAG.drop()
     tag_redraw_all()
 
 
@@ -1971,7 +1984,7 @@ def _mesh_editor(ob):
     me = getattr(ob, "data", None)
     if me is None or not getattr(me, "is_editmode", False):
         return None
-    for o in bpy.context.view_layer.objects:
+    for o in view_objects():
         if o.data == me and o.mode == "EDIT":
             return o
     return None
@@ -1985,7 +1998,7 @@ def _leave_edit_for_push(context, final: bool):
     ob = _ctx_active(context)
     if not final or IN_HANDLER[0] or not datarec.can_push() or ob is None or ob.mode != "EDIT":
         return None
-    if not any(datarec.is_tracked(o) for o in context.view_layer.objects if o.mode == "EDIT"):
+    if not any(datarec.is_tracked(o) for o in view_objects() if o.mode == "EDIT"):
         return None
     _set_mode(ob, "OBJECT")
     commit(ob, label="Edit Mode", mode="EDIT", full=True)
