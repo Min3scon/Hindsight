@@ -190,7 +190,7 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
     let row = |s: usize, e: usize| (s, (e - s) as u64, crc(&b[s..e]));
     // forward: each step ends at the first later start (or the end) where its prefix CRC matches
     let (mut at, mut found) = (begin, 0);
-    while found < n && at + 8 <= end && &b[at..at + 4] == STEP {
+    while found < n && end.saturating_sub(at) >= 8 && &b[at..at + 4] == STEP {
         let want = u32_le(b, at + 4);
         let mut h = crc32fast::Hasher::new();
         let mut done = at + 8;
