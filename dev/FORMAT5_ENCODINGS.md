@@ -55,7 +55,9 @@ and predictor tag it may use. A build that knows encoding 3 can decode every enc
 coding or tag comes with a new encoding number, never inside an old one; so an unknown codec id inside a known encoding
 (today the engine's `unknown codec id`) can only mean damage, and is read as damage.
 
-Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
+**32** is a JOIN step played the other way round (`unjoin` in its header, #308): encoding 3 under another number,
+written and read by `hindsight/core/step.py`. A build without it keeps the step untouched and never crosses it.
+The other numbers from 5 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
 
 ## Today's steps are encodings 1, 3 and 4
 
