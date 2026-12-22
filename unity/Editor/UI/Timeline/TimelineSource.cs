@@ -44,12 +44,9 @@ namespace Hindsight.Editor.Timeline
         public readonly int Length;
         /// <summary>Why the history can't be moved right now (a time-lapse capture, say), or null.</summary>
         public readonly string LockReason;
-        /// <summary>Which history this is: two scenes can be at the same step of as many.</summary>
-        public readonly string HistoryId;
 
-        public TimelineSnapshot(int position, int length, string lockReason = null, string historyId = null)
+        public TimelineSnapshot(int position, int length, string lockReason = null)
         {
-            HistoryId = historyId;
             Length = Math.Max(0, length);
             Position = Math.Max(0, Math.Min(Length, position));
             LockReason = string.IsNullOrEmpty(lockReason) ? null : lockReason;

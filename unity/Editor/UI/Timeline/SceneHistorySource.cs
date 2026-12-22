@@ -24,10 +24,9 @@ namespace Hindsight.Editor.Timeline
         private readonly Dictionary<int, string> labels = new Dictionary<int, string>();
         // Per object: its restores (#270), as (the restore's step, the step it went back to).
         private readonly Dictionary<string, List<KeyValuePair<int, int>>> restores = new Dictionary<string, List<KeyValuePair<int, int>>>();
-        private string indexedHistory;  // the scene and its branch: another branch has other steps at the same numbers
+        private string indexedScene;
         private int indexed;
-        private (bool, int, int) last;
-        private double retry;
+        private (bool, int) last;
 
         public event Action Changed;
 
@@ -57,10 +56,10 @@ namespace Hindsight.Editor.Timeline
         {
             HindsightSceneHistory history = History(out int length, out int position);
             string lockReason = HindsightTimelapseExport.IsRunning ? CaptureLock : null;
-            if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason, indexedHistory);
+            if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason);
             List<int> steps = StepsOf(history, scope.ObjectId);
             int at = steps.BinarySearch(Shown(scope.ObjectId, steps, position));
-            return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason, indexedHistory);
+            return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason);
         }
 
         public string StepLabel(TimelineScope scope, int step)
@@ -151,7 +150,7 @@ namespace Hindsight.Editor.Timeline
             }
             finally
             {
-                indexedHistory = null;    // the steps are numbered from the new start: index them again
+                indexedScene = null;    // the steps are numbered from the new start: index them again
                 RaiseChanged();
             }
         }
@@ -185,14 +184,7 @@ namespace Hindsight.Editor.Timeline
                 case "object-deleted": verb = "Deleted"; break;
                 case "transform-changed": verb = "Moved"; break;
                 case "object-state-changed": verb = "Changed"; break;
-                case "scene-created": return "Created the scene";
-                case "scene-opened": return "Opened the scene";
-                case "scene-closed": return "Closed the scene";
-                case "scene-saved": return "Saved the scene";
-                case "scene-renamed": return "Renamed the scene";
-                case "asset-changed": return "Changed assets";
-                case "asset-deleted": return "Removed with its asset";
-                default: return "Changed the scene"; // a kind from a newer version
+                default: return record.Kind;
             }
             int count = payload?.objects != null && payload.objects.Length > 0 ? payload.objects.Length : 1;
             string name = payload == null ? null : NameOf(payload.after) ?? NameOf(payload.before);
@@ -209,10 +201,9 @@ namespace Hindsight.Editor.Timeline
                 length = history.Count;
                 position = HindsightTimelineReplay.IsPreviewing ? Math.Min(length, HindsightTimelineReplay.SelectedStep)
                     : HindsightTimelineReplay.Position(sceneId, length);
-                string id = sceneId + "/" + jumps.Branch(sceneId);
-                if (indexedHistory != id || indexed > length)
+                if (indexedScene != sceneId || indexed > length)
                 {
-                    indexedHistory = id;
+                    indexedScene = sceneId;
                     indexed = 0;
                     objectSteps.Clear();
                     restores.Clear();
@@ -233,9 +224,7 @@ namespace Hindsight.Editor.Timeline
             int length = history.Count;
             for (; indexed < length; indexed++)
             {
-                HistoryRecord record = ReadAt(history, indexed);
-                if (record == null) break;  // read it again next time: skipped, it would be missing from the object's steps for good
-                Payload payload = Parse(record);
+                Payload payload = Parse(ReadAt(history, indexed));
                 if (payload == null) continue;
                 // A restore (#270) is not one of the object's own steps: its view goes to the step the restore went back to.
                 if (HindsightRestore.RestoredStep(payload.name, out int to) && payload.objects != null)
@@ -288,12 +277,10 @@ namespace Hindsight.Editor.Timeline
         private void Poll()
         {
             if (Changed == null) return;
-            // New steps raise HistoryChanged; the preview opening, closing or catching up raises nothing, nor does another scene opening (#432), so watch them.
-            var now = (HindsightTimelineReplay.IsPreviewing, HindsightTimelineReplay.SelectedStep, scene().GetHashCode());
-            // Nothing tells when a locked file is free again, so after a failed read try once a second.
-            if (now.Equals(last) && (readProblem == null || EditorApplication.timeSinceStartup < retry)) return;
+            // New steps raise HistoryChanged; the preview opening, closing or catching up raises nothing, so watch it.
+            var now = (HindsightTimelineReplay.IsPreviewing, HindsightTimelineReplay.SelectedStep);
+            if (now.Equals(last)) return;
             last = now;
-            retry = EditorApplication.timeSinceStartup + 1;
             RaiseChanged();
         }
 

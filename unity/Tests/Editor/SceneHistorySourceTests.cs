@@ -11,7 +11,6 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
-using UnityEngine.UIElements;
 using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
 
@@ -59,104 +58,8 @@ namespace Hindsight.Editor.Tests
             var renamed = Step(("a", "HS_A", ObjectChangeType.Changed));
             renamed.Objects[0].After.name = "HS_Renamed";
             Assert.AreEqual("Changed HS_Renamed", SceneHistorySource.Label(Record(renamed)), "a rename is not a move");
-        }
-
-        [Test]
-        [TestCase("scene-created", "Created the scene")]
-        [TestCase("scene-opened", "Opened the scene")]
-        [TestCase("scene-closed", "Closed the scene")]
-        [TestCase("scene-saved", "Saved the scene")]
-        [TestCase("scene-renamed", "Renamed the scene")]
-        [TestCase("asset-changed", "Changed assets")]
-        [TestCase("asset-deleted", "Removed with its asset")]
-        [TestCase("kind-of-a-newer-version", "Changed the scene")]
-        public void Label_NeverShowsAnInternalName(string kind, string label)   // #433
-            => Assert.AreEqual(label, SceneHistorySource.Label(new HistoryRecord(Guid.NewGuid(), 1, "s", "main", kind, 1, Encoding.UTF8.GetBytes("{}"), null)));
-
-        [UnityTest]
-        public IEnumerator TheOtherOpenSceneAndBack_ShowsAndMovesThisScene([Values(false, true)] bool click)   // #432
-        {
-            const string a = "Assets/HS_BackA.unity", b = "Assets/HS_BackB.unity";
-            var active = new SceneHistorySource();
-            var vm = new TimelineViewModel(active) { UseGlobal = true };
-            try
-            {
-                using (var view = new TimelineView(vm))
-                {
-                    Assert.IsTrue(EditorSceneManager.SaveScene(scene, a));
-                    sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-                    yield return Frames();
-                    int start = Jumps.Length(sceneId);
-                    yield return MadeAndMoved(_ => { }, start);
-                    Assert.IsTrue(EditorSceneManager.SaveScene(scene));
-                    yield return Frames();
-                    Scene other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-                    Assert.IsTrue(EditorSceneManager.SaveScene(other, b));
-                    SceneManager.SetActiveScene(other);
-                    string otherId = HindsightSceneCapture.GetSceneIdForHistory(other);
-                    yield return Frames();
-                    Assert.AreEqual(Jumps.Length(otherId), vm.Length, "the counter is the active scene's");
-                    SceneManager.SetActiveScene(scene);     // records nothing, so only the scene itself tells
-                    yield return Frames();
-                    int length = Jumps.Length(sceneId), otherLength = Jumps.Length(otherId), shown = vm.Length;
-                    Debug.Log("HS432 A has " + length + " steps, B " + otherLength + ", the view shows " + vm.CounterText);
-                    if (!click)
-                    {
-                        Assert.AreEqual(length, shown, "the counter is this scene's");
-                        foreach (Button row in view.StepRows)
-                            if (row.userData is int step && step > 0 && row.style.display.value == DisplayStyle.Flex)
-                                StringAssert.EndsWith("  " + active.StepLabel(TimelineScope.Global, step), row.text);
-                        yield break;
-                    }
-                    vm.Goto(start + 1);     // the object is made, not yet moved
-                    yield return Frames();
-                    Debug.Log("HS432 after the click A is at " + Jumps.Position(sceneId) + " of " + Jumps.Length(sceneId) + ", B has " + Jumps.Length(otherId));
-                    Assert.AreEqual(otherLength, Jumps.Length(otherId), "the other scene's history is left alone");
-                    Assert.AreEqual(length, Jumps.Length(sceneId), "no step is lost");
-                    Assert.AreEqual(start + 1, Jumps.Position(sceneId), "the click goes to the step it names");
-                    Assert.AreEqual(Vector3.zero, GameObject.Find("HS_TlRestore").transform.localPosition);
-                    Jumps.JumpTo(sceneId, length);
-                    Assert.AreEqual(new Vector3(3, 0, 0), GameObject.Find("HS_TlRestore").transform.localPosition, "and the later work comes back");
-                }
-            }
-            finally
-            {
-                vm.Dispose();
-                active.Dispose();
-                scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);    // the two files go: nothing of theirs to clear
-                AssetDatabase.DeleteAsset(a);
-                AssetDatabase.DeleteAsset(b);
-            }
-        }
-
-        [UnityTest]
-        public IEnumerator AFailedReadIsOverWhenTheHistoryCanBeReadAgain()
-        {
-            bool locked = true;
-            var flaky = new SceneHistorySource(() => locked ? throw new System.IO.IOException("the journal is locked") : scene);
-            var vm = new TimelineViewModel(flaky) { UseGlobal = true };
-            try
-            {
-                vm.Refresh();
-                locked = false;
-                yield return WaitUntil(() => flaky.State == TimelineSourceState.Ready, "the timeline to read again by itself");
-                foreach (TimelineMessage message in vm.Messages) Assert.AreNotEqual(TimelineMessageKind.Error, message.Kind, message.Text);
-                locked = true;
-                vm.Refresh();
-                Assert.AreEqual("the journal is locked", vm.Messages[0].Detail, "a failure shows at once, not as an empty history");
-                locked = false;
-            }
-            finally
-            {
-                vm.Dispose();
-                flaky.Dispose();
-            }
-        }
-
-        private static IEnumerator Frames()
-        {
-            for (int i = 0; i < 20; i++) yield return null;
+            var other = new HistoryRecord(Guid.NewGuid(), 1, "s", "main", "scene-saved", 1, Encoding.UTF8.GetBytes("{}"), null);
+            Assert.AreEqual("scene-saved", SceneHistorySource.Label(other), "kinds it has no verb for show as they are");
         }
 
         [UnityTest]
@@ -240,34 +143,6 @@ namespace Hindsight.Editor.Tests
             source.Branches(out current);
             Assert.AreEqual(old, current);
             Assert.AreEqual(start + 2, source.Read(TimelineScope.Global).Position);
-        }
-
-        [UnityTest]
-        public IEnumerator AfterSwitchingBranch_TheRowsNameThatBranchsSteps()
-        {
-            int start = Jumps.Length(sceneId);
-            GameObject go = null;
-            yield return MadeAndMoved(g => go = g, start);
-            using (var vm = new TimelineViewModel(source) { UseGlobal = true })
-            using (var view = new TimelineView(vm))
-            {
-                string Row() => view.StepRows.First(r => r.userData is int step && step == start + 2).text;
-                StringAssert.EndsWith("Moved HS_TlRestore", Row());
-                source.Jump(TimelineScope.Global, start + 1, true);
-                Undo.IncrementCurrentGroup();
-                Undo.RecordObject(go, "Rename HS_TlRestore");
-                go.name = "HS_OtherBranch";     // both branches: the same step of as many
-                yield return WaitUntil(() => source.Branches(out _).Count == 2, "editing after a jump back to start a branch");
-                yield return Frames();
-                Assert.AreEqual(start + 2, vm.Length);
-                StringAssert.EndsWith("Changed HS_OtherBranch", Row(), "editing from the past");
-
-                string old = source.Branches(out string current).First(b => b != current);
-                source.JumpToBranch(old);
-                yield return Frames();
-                Assert.AreEqual(start + 2, vm.Length);
-                StringAssert.EndsWith("Moved HS_TlRestore", Row(), "back on the old branch");
-            }
         }
 
         [Test]
