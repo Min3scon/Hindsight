@@ -818,12 +818,11 @@ def _owner_moves(st, changes: dict) -> None:
 def _settle_driven(st, new: dict) -> None:
     """#295: a driver goes invalid while the add-on it reads from is off, and valid again with it. What it sets turns
     into a plain value or back, which nobody changed: it only becomes the new baseline, so an edit made by hand under
-    the invalid driver is a step. When the animation itself changed too, what _diff reports stays in its step."""
+    the invalid driver is a step. When the animation itself changed too, _diff decides as before."""
     old = st.values
     moved = {k: v for k, v in new.items() if k in old and old[k] != v}
     if any(k[1].endswith(adapters.ANIM_KEY) or k[1].startswith((adapters.ACT_PREFIX, adapters.NGA_PREFIX)) for k in moved):
-        step = _diff(old, new)
-        moved = {k: v for k, v in moved.items() if k not in step}
+        return
     for k, v in moved.items():
         old[k] = adapters.core.settle_animated(old[k], v)
 
