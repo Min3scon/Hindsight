@@ -26,7 +26,7 @@ def _steps(label, ob):
         if p: LAST.append(p)
         if p: calls.append(pstats.Stats(p).total_calls)
     st = sorted(((v[1], f"{os.path.basename(k[0])}:{k[2]}") for k, v in pstats.Stats(LAST[-1]).stats.items()), reverse=True)
-    for n, k in st[:70]: print("PROF", label.replace(" ", "_"), n, k)
+    print("PROF", label.replace(" ", "_"), "|".join(f"{n} {k}" for n, k in st[:160]))
     COST.append(f"{label}: calls {calls[-1]}, median {statistics.median(ms[4:]):.3f} ms, min {min(ms[4:]):.3f} ms")
 
 
