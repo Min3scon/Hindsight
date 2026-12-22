@@ -2399,6 +2399,45 @@ def turn_off(context, obj) -> None:
     tag_redraw_all()
 
 
+def commit_paused(obj) -> int:
+    """What was changed on obj while its recording was paused becomes one step (D46: values and mesh together).
+    #308: in the middle of the history nothing goes: the step leads from the last state to obj as it is now, so
+    the later steps stay before it. Returns the number of steps made."""
+    label = "Changes While Off"
+    uid = obj_uid(obj)
+    h = _REG.history_for(uid)
+    members = [uid]
+    if h.future_count() and not h.held() and _changed_while_paused(obj, uid):
+        members = list(h.members)
+        found = {m: find_object(m) for m in members}
+        h.goto(len(h.entries), {m: ensure_state(o) for m, o in found.items() if o is not None})
+        _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+    n = 0
+    for m in members:
+        o = obj if m == uid else find_object(m)
+        if o is None:
+            continue
+        _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
+        # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
+        if m in _STATES and o.mode != "EDIT" and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
+            n += commit(o, label=label, full=True) is not None
+        if datarec.is_tracked(o):
+            n += len(datarec.catch_up(o, label) or ())
+    return n
+
+
+def _changed_while_paused(obj, uid) -> bool:
+    st = _STATES.get(uid)
+    if st is None:
+        return False
+    if obj.type == "MESH" and st.counts and not multires.active(obj):
+        if dyntopo_active(obj):
+            _flush_dyntopo(obj)
+        if _observe(obj, st, True, "", obj.mode) is not None:
+            return True
+    return datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj)))
+
+
 def turn_on(context, obj) -> None:
     uid = obj_uid(obj, create=True)
     _REG.disabled.discard(uid)
@@ -2407,15 +2446,8 @@ def turn_on(context, obj) -> None:
         h.enabled = True
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": h.morph_target})
-        if datarec.is_tracked(obj) and obj.mode == "OBJECT":
-            # D46: values and mesh changed while off become one step together
-            datarec.catch_up(obj, "Changes While Off")
-        elif uid in _STATES and obj.mode != "EDIT":
-            # Changes made while off become the new starting point: one step bridging them.
-            # (#104: in Sculpt Mode the mesh is the sculpt history's even with Record everything)
-            commit(obj, label="Changes While Off", full=True)
-            if datarec.is_tracked(obj):
-                datarec.catch_up(obj, "Changes While Off")
+        if obj.mode == "OBJECT" and datarec.is_tracked(obj) or uid in _STATES and obj.mode != "EDIT":
+            commit_paused(obj)
         else:
             ensure_state(obj, refresh=obj.mode != "EDIT")
     else:

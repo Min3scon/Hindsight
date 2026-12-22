@@ -374,9 +374,7 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    from . import datarec
     n = 0
-    thr = SETTINGS.truncation_threshold
     for h in list(reg.histories.values()):
         if h.enabled or not h.entries:
             continue
@@ -385,15 +383,10 @@ def _bridge_paused(reg) -> int:
             if ob is None or ob.type != "MESH" or ob.mode == "EDIT":
                 continue
             h.enabled = True
-            SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back) while saving
             try:
-                if datarec.is_tracked(ob):
-                    n += len(datarec.catch_up(ob, "Changes While Off") or ())
-                elif m in runtime._STATES and runtime.commit(ob, label="Changes While Off", full=True):
-                    n += 1
+                n += runtime.commit_paused(ob)
             finally:
                 h.enabled = False
-                SETTINGS.truncation_threshold = thr
     return n
 
 
