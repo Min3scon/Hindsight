@@ -120,5 +120,20 @@ def run(d):
             bpy.ops.wm.open_mainfile(filepath=path)
         yield 1.5
         d.check("reopened: the settings are there", now()[:2] == (True, last), (now(), last))
+
+        yield from C.show_sidebar_tab(d, "HS first")
+        yield 0.5
+        held = bpy.context.scene.hindsight
+        with d.override():
+            bpy.ops.hindsight.remove_data("EXEC_DEFAULT")
+        yield 1.5
+        d.check("Remove Hindsight data leaves the settings a script holds, at their defaults",
+                props.stored(bpy.context.scene) and (held.use_global, held.frames_per_step) == (False, 2))
+        del held
+        yield 1.5
+        d.check("they go once it lets go", not props.stored(bpy.context.scene))
+        yield from click_checkbox()
+        yield 0.5
+        d.check("a click after the removal reached the scene", now()[:2] == (True, 2), now())
     finally:
         bpy.utils.unregister_class(HSTEST_PT_first)
