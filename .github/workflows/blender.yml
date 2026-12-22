@@ -225,8 +225,8 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run hands2,hands3,hands4,hands5,hands6 --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
+            python tests_ui/hs_ui.py run controls --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 1500
       - name: Weight, Vertex and Texture Paint strokes in a real window
         if: false
         env:
