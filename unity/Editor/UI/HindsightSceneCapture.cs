@@ -1155,11 +1155,12 @@ namespace Hindsight.Editor
                 var gone = new List<ObjectSnapshot>(carriedAway);
                 var visited = new HashSet<(int, string)>();
                 foreach (ObjectSnapshot snapshot in carriedAway) visited.Add((snapshot.SceneHandle, snapshot.ObjectId));
+                // These look below live objects, so they go first: the others mark a live object visited without going down.
+                foreach (int id in restructuredRoots) CollectDestroyedFrom(id, gone, visited, true);
+                foreach (int id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
                 foreach (int id in destroyedRoots) CollectDestroyedFrom(id, gone, visited, false);
                 foreach (int id in dirtyObjects) CollectDestroyedFrom(id, gone, visited, false); // moved to another scene
                 foreach (int id in createdRoots) CollectDestroyedFrom(id, gone, visited, false);
-                foreach (int id in restructuredRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (int id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
                 foreach (int handle in rootScenes)
                     if (loaded.ContainsKey(handle))
                         CollectDestroyed((handle, string.Empty), gone, visited, false);
