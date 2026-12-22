@@ -2697,10 +2697,10 @@ def _values_changed(old, now) -> bool:
     return len(changes) > len(list(datarec._moves_only(changes)))
 
 
-def _back_together(saved, changed, left) -> list | None:
+def _back_together(saved, changed, left, same) -> list | None:
     """#459: one position for all (global history) and it is back: a change made without Hindsight takes every history to
     its end, so the position is what is on screen. Those with steps ahead, [] when nothing changed or none is back,
-    None when one of them can't go there: then none does."""
+    None when one of them can't go there: then none does. same: gets the objects whose values are as they were saved."""
     vis = _visible_uids() if use_global() else set()
     back = [h for h in _REG.histories.values() if h.cursor < len(h.entries) and not vis.isdisjoint(h.members)]
     if not back:
@@ -2711,7 +2711,11 @@ def _back_together(saved, changed, left) -> list | None:
         if u in tracked and ob is not None and isinstance(rec, dict) and rec.get("values") and not (
                 isinstance(ob, bpy.types.Object) and is_excluded(ob)):
             old.add(u)
-            differs = differs or _values_changed(_saved_values(rec), datarec.capture(ob))
+            if not differs:
+                was, now = _saved_values(rec), datarec.capture(ob)
+                differs = _values_changed(was, now)
+                if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now):
+                    same.add(u)
     if not differs:
         return []
     for h in back:
@@ -2766,9 +2770,9 @@ def _mesh_history(ob, u):
     return h if h is not None and h.entries else None
 
 
-def _check_outside(ob, u, rec, left, changed, copy, back) -> bool:
+def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
     """check_outside_changes for one object. left: [bytes of steps that may still be unpacked]; changed: is its mesh
-    another one than its note says? copy: see _bridge_from_backup; back: _back_together. Was it changed?"""
+    another one than its note says? copy: see _bridge_from_backup; back, same: _back_together. Was it changed?"""
     h = _mesh_history(ob, u)
     fp = rec.get("mesh") if isinstance(rec, dict) else None
     if rec is None and _REG.unnoted.get(u):
@@ -2821,7 +2825,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back) -> bool:
                 return outside
             if back and isinstance(ob, bpy.types.Scene):
                 _take_back_missing(back, datarec._state(u))
-        if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
+        if (outside or u not in same) and datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
             outside = True
     return outside
 
@@ -2846,14 +2850,15 @@ def check_outside_changes(saved: dict) -> None:
         if not copies:                          # once per opening, for the first object that needs it
             copies.append(_copy_meshes([u for u, c in changed.items() if c]))
         return copies[0]
+    same: set = set()
     try:
-        back = _back_together(saved, changed, left)
+        back = _back_together(saved, changed, left, same)
     except Exception as e:
         back = None
         log.error_once(("outside_back", str(e)), f"could not compare the file with how it was saved: {e}", e)
     was, OP_GROUP[0] = OP_GROUP[0], [None]      # all that was changed is one global position
     try:
-        _check_each(saved, left, changed, copy, back, outside)
+        _check_each(saved, left, changed, copy, back, same, outside)
     finally:
         OP_GROUP[0] = was
     for h in back or ():
@@ -2871,14 +2876,14 @@ def check_outside_changes(saved: dict) -> None:
         _journal("META", {"saved": {u: prints[u] for u in sorted(outside) if u in prints}})
 
 
-def _check_each(saved, left, changed, copy, back, outside) -> None:
+def _check_each(saved, left, changed, copy, back, same, outside) -> None:
     # the scenes first: an object they bring back exists before its own step is played
     for u, rec in sorted(saved.items(), key=lambda x: not isinstance(idmap.find(x[0]), bpy.types.Scene)):
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
         if ob is None:
             continue
         try:
-            if _check_outside(ob, u, rec, left, changed.get(u, False), copy, back):
+            if _check_outside(ob, u, rec, left, changed.get(u, False), copy, back, same):
                 outside.add(u)
         except Exception as e:             # this object only: the others are still compared
             log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)

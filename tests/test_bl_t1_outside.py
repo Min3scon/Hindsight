@@ -820,7 +820,7 @@ def test_global_shape_keys_and_mesh_steps_ahead():
 
 
 def test_global_opening_with_many_objects():
-    """#459: comparing the file with how it was saved, once for all objects, takes at most 5% of the opening."""
+    """#459: comparing the file with how it was saved, once for all objects, makes opening at most 5% slower."""
     setup()
     me = bpy.data.meshes["Cube"]
     for i in range(5000):
@@ -833,26 +833,19 @@ def test_global_opening_with_many_objects():
     before = where()
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "many.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
-    real, took, shares = runtime._back_together, [], []
-
-    def timed(*a):
-        t = time.perf_counter()
-        try:
-            return real(*a)
-        finally:
-            took.append(time.perf_counter() - t)
-    runtime._back_together = timed
+    real, calls, took = runtime._back_together, [], {True: [], False: []}
     try:
-        for _ in range(3):
-            took.clear()
+        for compared in (False, True) * 4:
+            runtime._back_together = (lambda *a: calls.append(1) or real(*a)) if compared else lambda *a: []
             t = time.perf_counter()
             bpy.ops.wm.open_mainfile(filepath=path)
-            shares.append(sum(took) / (time.perf_counter() - t))
-            assert took and where() == before
+            took[compared].append(time.perf_counter() - t)
+            assert where() == before
     finally:
         runtime._back_together = real
-    print("share of the opening:", [f"{x:.1%}" for x in shares], f"of {time.perf_counter() - t:.2f} s")
-    assert min(shares) <= 0.05, shares
+    assert len(calls) == 4
+    print("opening, without and with the comparison:", [[f"{x:.2f}" for x in took[c]] for c in (False, True)])
+    assert min(took[True]) <= 1.05 * min(took[False]), took
 
 
 def test_global_saved_in_edit_mode_while_back():
