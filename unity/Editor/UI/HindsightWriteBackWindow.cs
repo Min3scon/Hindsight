@@ -21,6 +21,8 @@ namespace Hindsight.Editor
             window.names = names;
             window.about = about;
             window.minSize = new Vector2(620, 460);
+            Rect unity = EditorGUIUtility.GetMainWindowPosition();
+            window.position = new Rect(unity.center - window.minSize / 2, window.minSize);
             window.ShowModalUtility();
             return window.answer;
         }

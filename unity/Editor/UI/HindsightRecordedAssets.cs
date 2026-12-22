@@ -20,21 +20,26 @@ namespace Hindsight.Editor
     /// The list is outside every project, so none can bring its own.</summary>
     internal static class HindsightRecordedAssets
     {
-        // Their import or a build can run code or start another program: Unity's plug-in list, Gradle's files, wrappers
-        // that are written as C#, and scenes of 3D programs Unity opens to convert them.
-        private static readonly string[] Kinds =
+        // The only kinds written back without a question. Unity's own TextureImporter and AudioImporter turn them into pixels
+        // and samples: no object of a script's class can be in the file or its .meta, nothing is compiled, no other program is
+        // started, and a build ships only the result. Every other kind is asked about, also one nobody has heard of. A scene,
+        // prefab or .asset can hold any script's object, a text can be a template or a build's settings, a model can bring files.
+        private static readonly string[] Media =
         {
-            ".winmd", ".so", ".dylib", ".bundle", ".framework", ".a", ".lib", ".jar", ".aar", ".androidlib", ".java", ".kt", ".jslib", ".jspre",
-            ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".swift", ".bc", ".def", ".xib", ".plugin", ".xcframework", ".prx", ".sprx", ".suprx", ".rpl", ".xex", ".nro", ".storyboard",
-            ".xcprivacy", ".ruleset", ".inputactions", ".gradle", ".properties", ".config",
-            ".blend", ".ma", ".mb", ".max", ".c4d", ".jas", ".lxo"
+            ".png", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".gif", ".psd", ".exr", ".hdr", // pixels
+            ".wav", ".mp3", ".ogg", ".aif", ".aiff", ".flac" // samples
         };
-        private static readonly Regex NumberedLibrary = new Regex(@"\.so(\.\d+)+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); // libx.so.1
-        private const string BuildFolder = "Assets/WebGLTemplates/"; // a web build runs and ships what lies there
-        // A .meta line by line: Unity's own importers that only read data, and what else stands at the start of a line. Any other importer is guarded.
-        private static readonly Regex DataMeta = new Regex(@"^(\z| |-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|NativeFormat|Prefab|TextScript|Texture|IHVImageFormat|Model|SpeedTree|SketchUp"
-            + @"|Audio|VideoClip|TrueTypeFont|Shader|ShaderInclude|ComputeShader|RayTracingShader|VisualEffect|LibraryAsset|BuildArchive|PackageManifest|Substance)Importer):)", RegexOptions.CultureInvariant);
-        private static readonly Regex PlainMeta = new Regex(@"^(\z| |-( |\z)|\w+:)", RegexOptions.CultureInvariant);
+        // Asked about, but one answer is for all of them: everyday kinds of Unity's own importers. A kind that is missing here is asked about each time.
+        private static readonly string[] Everyday =
+        {
+            ".prefab", ".asset", ".mat", ".anim", ".controller", ".overrideController", ".mask", ".playable", ".signal", ".mixer", ".preset", ".lighting", ".giparams",
+            ".physicMaterial", ".physicsMaterial", ".physicsMaterial2D", ".terrainlayer", ".brush", ".guiskin", ".fontsettings", ".renderTexture", ".cubemap", ".flare",
+            ".spriteatlas", ".spriteatlasv2", ".shadervariants", ".shader", ".hlsl", ".cginc", ".compute", ".fbx", ".obj", ".dae", ".ttf", ".otf", ".mp4", ".mov", ".webm"
+        };
+        private const string Wrapped = ".inputactions"; // its package's importer writes C#: each time
+        // What a line of a picture's or sound's .meta can start with. Any other importer is asked about.
+        private static readonly Regex DataMeta = new Regex(@"^(-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|Texture|Audio)Importer):)", RegexOptions.CultureInvariant);
+        private static readonly Regex PlainMeta = new Regex(@"^(-( |\z)|\w+:)", RegexOptions.CultureInvariant);
         internal static readonly string UserFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Hindsight");
         // Tests put their own here (null: the user's again); it stays over a domain reload and ends with the editor.
         internal static string Folder
@@ -52,11 +57,14 @@ namespace Hindsight.Editor
         private static readonly HashSet<string> lines = new HashSet<string>(StringComparer.Ordinal);
         private static readonly List<Task> adding = new List<Task>();
 
-        internal static bool Guards(string path) => IsKind(path) || ThroughLink(path);
+        /// <summary>Asked about each time: any kind that is on none of the lists above and that no importer here claims.</summary>
+        internal static bool Guards(string path) => !(Is(Media, path) || Is(Everyday, path) || IsScriptRead(path)) || path.EndsWith(Wrapped, StringComparison.OrdinalIgnoreCase) || ThroughLink(path);
 
-        /// <summary>Also a version a project's or package's own importer would read: for its ending, or because its .meta
-        /// names one or anything else than Unity's importers of data. A backslash can spell the name.</summary>
-        internal static bool Guards(string path, byte[] meta) => Guards(path) || IsScriptRead(path) || IsScriptMeta(meta);
+        /// <summary>Asked about at all: everything but a picture or a sound that Unity itself reads. Not one an importer of
+        /// the project or a package claims, for its ending or in its .meta. A backslash can spell the name.</summary>
+        internal static bool Guards(string path, byte[] meta) => Guards(path) || !Is(Media, path) || IsScriptRead(path) || IsScriptMeta(meta);
+
+        private static bool Is(string[] kinds, string path) => Array.Exists(kinds, k => path.EndsWith(k, StringComparison.OrdinalIgnoreCase));
 
         private static string[] scriptEndings;
 
@@ -79,17 +87,32 @@ namespace Hindsight.Editor
             if (meta == null) return false;
             string text = Encoding.UTF8.GetString(meta);
             return text.IndexOf("ScriptedImporter", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("importerOverride", StringComparison.OrdinalIgnoreCase) >= 0
-                || text.IndexOf('\\') >= 0 || !Array.TrueForAll(Lines(text), DataMeta.IsMatch);
+                || text.IndexOf('\\') >= 0 || !(TopLines(text)?.TrueForAll(DataMeta.IsMatch) ?? false);
         }
 
         /// <summary>A .meta as Unity writes it, with this GUID and no other.</summary>
         internal static bool IsMetaOf(byte[] meta, string guid)
         {
-            string[] metaLines = Lines(Encoding.UTF8.GetString(meta)), guids = Array.FindAll(metaLines, line => line.StartsWith("guid:", StringComparison.Ordinal));
-            return guids.Length == 1 && string.Equals(guids[0].Substring(5).Trim(), guid, StringComparison.OrdinalIgnoreCase) && Array.TrueForAll(metaLines, PlainMeta.IsMatch);
+            List<string> top = TopLines(Encoding.UTF8.GetString(meta)), guids = top?.FindAll(line => line.StartsWith("guid:", StringComparison.Ordinal));
+            return top != null && guids.Count == 1 && guids[0].Substring(5).Trim() == guid && top.TrueForAll(PlainMeta.IsMatch);
         }
 
-        private static string[] Lines(string text) => text.TrimStart('\uFEFF').Split('\n', '\r', '\u0085', '\u2028', '\u2029');
+        private static readonly char[] Breaks = { '\n', '\r', '\u0085', '\u2028', '\u2029' };
+
+        // The lines that aren't empty and don't start with a space. Null: over 1,000, which no .meta of Unity's has, and which would take long to look at.
+        private static List<string> TopLines(string text)
+        {
+            var top = new List<string>();
+            for (int start = text.StartsWith("\uFEFF", StringComparison.Ordinal) ? 1 : 0, end; start < text.Length; start = end + 1)
+            {
+                end = text.IndexOfAny(Breaks, start);
+                if (end < 0) end = text.Length;
+                if (end == start || text[start] == ' ') continue;
+                if (top.Count == 1000) return null;
+                top.Add(text.Substring(start, end - start));
+            }
+            return top;
+        }
 
         /// <summary>This version was at this path on this computer, or its user said yes to it. Null: no file.</summary>
         internal static void Add(string path, byte[] file, byte[] meta)
@@ -124,7 +147,7 @@ namespace Hindsight.Editor
             if (reading == null) return;
             reading = null;
             try { whenRead(); }
-            catch (AggregateException e) { Debug.LogException(e); } // nothing is added: asked about
+            catch (Exception e) { Debug.LogException(e); } // nothing is added: asked about
         }
 
         // shortcut: 3 seconds of reading for one yes, since a jump right after it waits for this; what is left is asked about. Raise it if a big project is asked twice.
@@ -152,10 +175,10 @@ namespace Hindsight.Editor
                         if (!metas.TryGetValue(version.Meta, out (string Hash, bool Script) meta))
                         {
                             metas[version.Meta] = default;
-                            byte[] bytes = store.Get(version.Meta);
+                            byte[] bytes = store.Get(version.Meta, HindsightAssetHistory.MostMeta);
                             metas[version.Meta] = meta = (Hash(bytes), IsScriptMeta(bytes));
                         }
-                        if (meta.Hash == null || Guards(version.Path) || !(meta.Script || IsScriptRead(version.Path))) continue;
+                        if (meta.Hash == null || Guards(version.Path) || !(meta.Script || Guards(version.Path, null))) continue;
                         if (!files.TryGetValue(version.File, out string file))
                         {
                             files[version.File] = null;
@@ -163,7 +186,7 @@ namespace Hindsight.Editor
                         }
                         if (file != null) added.Add(Hash(Place(version.Path)) + " " + Hash(file + "\n" + meta.Hash));
                     }
-                    catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { } // not on the list: asked about
+                    catch (Exception) { } // not on the list: asked about
                 }
                 return added;
             }));
@@ -232,9 +255,6 @@ namespace Hindsight.Editor
         }
 
         private static bool IsListed(string line) { lock (lines) return lines.Contains(line); }
-
-        private static bool IsKind(string path) => Array.Exists(Kinds, k => path.EndsWith(k, StringComparison.OrdinalIgnoreCase)) || NumberedLibrary.IsMatch(path)
-            || path.StartsWith(BuildFolder, StringComparison.OrdinalIgnoreCase);
 
         private static string Version(byte[] file, byte[] meta) => Hash(Hash(file) + "\n" + Hash(meta));
 

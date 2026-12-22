@@ -66,7 +66,10 @@ namespace Hindsight.Editor
 
         /// <summary>The bytes stored under <paramref name="hash"/>; <see cref="InvalidDataException"/> when they are
         /// damaged and <see cref="FileNotFoundException"/> when they are missing.</summary>
-        public byte[] Get(string hash)
+        public byte[] Get(string hash) => Get(hash, long.MaxValue);
+
+        /// <summary>Also <see cref="InvalidDataException"/> when it is, or unpacks to, more than <paramref name="most"/> bytes.</summary>
+        internal byte[] Get(string hash, long most)
         {
             // A hash comes from a step, so from a file that can be crafted: 32 hex digits, never a path (#173 review, problem 8).
             if (hash == null || hash.Length != 32 || !System.Text.RegularExpressions.Regex.IsMatch(hash, "^[0-9a-f]{32}$"))
@@ -76,8 +79,9 @@ namespace Hindsight.Editor
             string file = PathOf(hash);
             // Also when its folder is missing (DirectoryNotFoundException otherwise), as this summary says.
             if (!File.Exists(file)) throw new FileNotFoundException("Hindsight has no stored asset version " + hash + ".", file);
-            (long, long) stamp = Stamp(hash); // before the read, as in Holds
-            byte[] bytes = Decode(File.ReadAllBytes(file));
+            (long Size, long) stamp = Stamp(hash); // before the read, as in Holds
+            if (stamp.Size - 1 > most) throw new InvalidDataException("Hindsight's stored asset version is larger than " + most + " bytes.");
+            byte[] bytes = Decode(File.ReadAllBytes(file), most);
             if (Hash(bytes) != hash) throw new InvalidDataException("Hindsight's stored asset version " + hash + " is damaged.");
             lock (writing) sound[hash] = stamp;
             return bytes;
@@ -186,8 +190,9 @@ namespace Hindsight.Editor
             return stored;
         }
 
-        internal static byte[] Decode(byte[] blob)
+        internal static byte[] Decode(byte[] blob, long most = long.MaxValue)
         {
+            most = Math.Min(most, MaxUnpacked);
             if (blob.Length > 0 && blob[0] == Stored)
             {
                 var raw = new byte[blob.Length - 1];
@@ -203,7 +208,7 @@ namespace Hindsight.Editor
                     var buffer = new byte[81920];
                     for (int n; (n = deflate.Read(buffer, 0, buffer.Length)) > 0;)
                     {
-                        if (output.Length + n > MaxUnpacked) throw new InvalidDataException("Hindsight's stored asset version unpacks to more than " + MaxUnpacked + " bytes.");
+                        if (output.Length + n > most) throw new InvalidDataException("Hindsight's stored asset version unpacks to more than " + most + " bytes.");
                         output.Write(buffer, 0, n);
                     }
                     return output.ToArray();
@@ -317,7 +322,7 @@ namespace Hindsight.Editor
 
         // Part of that question when it is about files a package or script of the project imports: older histories have many
         // versions of them, so one answer is for all. "Leave them" holds until Unity is started again.
-        internal const string ForAll = "\n\nSome of them (.shadergraph, for example) are read by a script of a package or of this project, not by Unity itself. For that kind you are asked "
+        internal const string ForAll = "\n\nSome of them are everyday files (.prefab, .mat or .shadergraph, for example) that can hold objects of a script or are read by one. For those you are asked "
             + "only once: \"Write them back\" also trusts every other version of such files in this project's history as it is now, and \"Leave them\" leaves them all until you start Unity again. "
             + "A history made on this computer with an older Hindsight is asked about too: then they are your own files.";
         private const string LeftScriptImported = "Hindsight.LeftScriptImported";
@@ -343,6 +348,7 @@ namespace Hindsight.Editor
             string folder = Path.GetDirectoryName(Application.dataPath);
             foreach (string part in path.Split('/'))
             {
+                if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false; // Path.Combine throws on them
                 if (part.Length == 0 || part[0] == '.' || part[part.Length - 1] == '.' || char.IsWhiteSpace(part[part.Length - 1])) return false;
                 if (Path.DirectorySeparatorChar == '\\' && (Device.IsMatch(part) || IsShortName(folder, part))) return false;
                 folder = Path.Combine(folder, part);
@@ -644,10 +650,12 @@ namespace Hindsight.Editor
         {
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
             if (wanted.Count == 0) return WriteVersions(writes);
+            var leaves = new List<string>();
             busy = true;
+            Reading(!toLive);
             try
             {
-                foreach (KeyValuePair<string, (string File, string Meta)> pair in wanted)
+                foreach (KeyValuePair<string, (string File, string Meta)> pair in wanted) try
                 {
                     string guid = pair.Key, path = AssetDatabase.GUIDToAssetPath(guid);
                     // A deleted asset is made again where a step last named it (#184).
@@ -676,7 +684,7 @@ namespace Hindsight.Editor
                     if (wrong == null && !exists && version.File != Absent && version.Meta == "") wrong = "its .meta is not in the history";
                     if (!ofNow && wrong != null)
                     {
-                        if (warned.Add("pair:" + guid)) Tell("Hindsight leaves " + path + " as it is in this preview: " + wrong + ".");
+                        if (warned.Add("pair:" + guid)) leaves.Add(ShownPath(path) + " (" + wrong + ")");
                         version = now;
                     }
                     if (!toLive && version != now && Held(guid, path, now.File, version.File)) version = now;
@@ -691,8 +699,7 @@ namespace Hindsight.Editor
                     else if (!exists) HindsightRecordedAssets.Add(path, null, null); // so it can be gone again when the preview closes
                     if (!toLive && version != now && !Recorded(path, version.File, version.Meta))
                     {
-                        if (warned.Add("asked:" + guid))
-                            Tell("Hindsight leaves " + path + " as it is in this preview: this computer didn't record the version walked to. A jump to a step asks whether to write it back.");
+                        if (warned.Add("asked:" + guid)) leaves.Add(ShownPath(path) + " (this computer didn't record the version walked to)");
                         version = now;
                     }
                     known[guid] = version;
@@ -700,6 +707,9 @@ namespace Hindsight.Editor
                     writes.Add((guid, path, version.File, version.Meta, now));
                     if (!toLive) NameUsersOutside(guid, path);
                 }
+                catch (Exception exception) when (!toLive) { leaves.Add(ShownPath(paths.TryGetValue(pair.Key, out string at) ? at : pair.Key) + " (" + exception.Message + ")"); } // the others go on
+                leaves.Sort(StringComparer.OrdinalIgnoreCase);
+                if (leaves.Count > 0) Tell("Hindsight leaves these assets as they are in this preview: " + Names(leaves) + ". A jump to a step asks whether to write back a version this computer didn't record.");
                 return WriteVersions(writes);
             }
             finally
@@ -722,14 +732,16 @@ namespace Hindsight.Editor
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
             var refused = new List<string>();
             busy = true;
+            Reading(true);
             try
             {
-                foreach (AssetChange version in versions.Values)
+                foreach (AssetChange version in versions.Values) try
                 {
                     if (string.IsNullOrEmpty(version.after)) continue; // not known before its first recorded version: kept
                     string path = AssetDatabase.GUIDToAssetPath(version.guid);
                     bool exists = !string.IsNullOrEmpty(path) && AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) == version.guid;
                     if (!exists) path = version.path;
+                    if (!exists && !string.IsNullOrEmpty(path) && !UnderAssets(path)) throw new InvalidDataException("this project can't have a file of that name");
                     if (!Recordable(path)) continue;
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
@@ -751,17 +763,28 @@ namespace Hindsight.Editor
                     }
                     known[version.guid] = then;
                 }
+                catch (Exception exception) { refused.Add(ShownPath(version.path ?? version.guid ?? "") + " (" + exception.Message + ")"); } // the others go on
                 var unknown = writes.FindAll(w => ask && !Recorded(w.Path, w.File, w.Meta));
+                unknown.Sort((a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
                 if (SessionState.GetBool(LeftScriptImported, false)) unknown.RemoveAll(w => !HindsightRecordedAssets.Guards(w.Path));
                 bool scriptImported = unknown.Exists(w => !HindsightRecordedAssets.Guards(w.Path)); // so guarded only for its .meta
-                int answer = unknown.Count == 0 ? 0 : Ask(string.Join("\n", unknown.ConvertAll(w => Shown(w.Path))) + (scriptImported ? ForAll : ""));
+                int answer = unknown.Count == 0 ? 0 : Ask(string.Join("\n", unknown.ConvertAll(w => ShownPath(w.Path))) + (scriptImported ? ForAll : ""));
                 if (answer == 1)
                 {
                     foreach (var w in writes) known[w.Guid] = w.Now;
                     return false;
                 }
-                if (answer == 2) HindsightRecordedAssets.AddNow(unknown.ConvertAll(w => HindsightRecordedAssets.Line(w.Path, Bytes(w.File), Bytes(w.Meta))));
-                if (scriptImported && answer == 2 && history != null) HindsightRecordedAssets.AddScriptImported(history(), Versions, Store);
+                if (answer == 2)
+                {
+                    var trusted = new List<string>();
+                    foreach (var w in unknown)
+                        try { trusted.Add(HindsightRecordedAssets.Line(w.Path, Bytes(w.File), Bytes(w.Meta, MostMeta))); }
+                        catch (Exception) { } // gone or damaged since the question: WriteVersions leaves it and names it
+                    HindsightRecordedAssets.AddNow(trusted);
+                }
+                if (scriptImported && answer == 2 && history != null)
+                    try { HindsightRecordedAssets.AddScriptImported(history(), Versions, Store); }
+                    catch (Exception exception) { Debug.LogWarning("Hindsight could not read the rest of the history, so it asks about it again: " + exception.Message); }
                 if (scriptImported && answer == 0) SessionState.SetBool(LeftScriptImported, true);
                 WriteVersions(writes);
                 if (refused.Count > 0) Tell("Hindsight left these assets as they are: " + Names(refused) + ".");
@@ -779,13 +802,14 @@ namespace Hindsight.Editor
         // none, and then nothing of it is written. A .meta that isn't known is the one there now.
         private static string Pair(string guid, string path, ref (string File, string Meta) version, (string File, string Meta) now)
         {
+            if (!Regex.IsMatch(guid, @"^[0-9a-f]{32}\z")) return "its id is not written as Unity writes one"; // Unity reads another spelling as the same id
             bool gone = version.File == Absent, known = !string.IsNullOrEmpty(version.Meta);
             if (known && gone != (version.Meta == Absent)) return "its file and its .meta are not from the same state";
             if (gone) version.Meta = Absent;
             else if (!known) version.Meta = now.Meta == Absent ? "" : now.Meta;
             else if (version.Meta != now.Meta)
-                try { if (!HindsightRecordedAssets.IsMetaOf(Bytes(version.Meta), guid)) return "its .meta belongs to another asset or is damaged"; }
-                catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { return "its .meta can't be read: " + e.Message; }
+                try { if (!HindsightRecordedAssets.IsMetaOf(Bytes(version.Meta, MostMeta), guid)) return "its .meta belongs to another asset or is damaged"; }
+                catch (Exception e) { return "its .meta can't be read: " + e.Message; }
             return !gone && version.Meta == "" && File.Exists(path + ".meta") ? "another .meta is at its path" : null;
         }
 
@@ -822,7 +846,7 @@ namespace Hindsight.Editor
                     try
                     {
                         // Both are read, and so checked, before either is written.
-                        byte[] file = Bytes(w.File), meta = Bytes(w.Meta);
+                        byte[] file = Bytes(w.File), meta = Bytes(w.Meta, MostMeta);
                         if ((deletes ? HindsightRecordedAssets.Guards(w.Path) : HindsightRecordedAssets.Guards(w.Path, meta)) && !HindsightRecordedAssets.Has(w.Path, file, meta))
                             throw new InvalidDataException("this computer didn't record that version");
                         CheckNotChanged(w.Path, w.Now, meta);
@@ -893,7 +917,7 @@ namespace Hindsight.Editor
         {
             try
             {
-                byte[] bytes = Bytes(hash);
+                byte[] bytes = string.IsNullOrEmpty(hash) || hash == Absent ? null : Store.Get(hash); // the user's own: no limit
                 if (bytes != null) File.WriteAllBytes(path, bytes);
                 else File.Delete(path);
             }
@@ -901,8 +925,24 @@ namespace Hindsight.Editor
         }
 
         // Null for no file: a deleted asset, or one that had no .meta.
-        private static byte[] Bytes(string hash)
-            => string.IsNullOrEmpty(hash) || hash == Absent ? null : checkedBytes.TryGetValue(hash, out byte[] bytes) ? bytes : Store.Get(hash);
+        private static byte[] Bytes(string hash, long most = long.MaxValue)
+        {
+            if (string.IsNullOrEmpty(hash) || hash == Absent) return null;
+            if (checkedBytes.TryGetValue(hash, out byte[] bytes)) return bytes;
+            if (!limited) return Store.Get(hash);
+            if (reading.Elapsed > MostReading) throw new InvalidDataException("reading the others took too long: go to that step again for the rest");
+            reading.Start();
+            try { return Store.Get(hash, most); }
+            finally { reading.Stop(); }
+        }
+
+        // A stored version can be small and unpack to very much. What a jump or preview reads has a limit in time, a .meta also in
+        // size (4,000 sprites take about 4 MB). Not what closing a preview puts back: those are the user's own versions of now.
+        internal const long MostMeta = 16 << 20;
+        internal static TimeSpan MostReading = TimeSpan.FromSeconds(30);
+        private static readonly System.Diagnostics.Stopwatch reading = new System.Diagnostics.Stopwatch();
+        private static bool limited;
+        private static void Reading(bool withLimits) { limited = withLimits; reading.Reset(); }
 
         // What Recorded read, until the jump or preview step has written it: read and hashed once. Above 1 GB in all it is read again.
         private static readonly Dictionary<string, byte[]> checkedBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -913,13 +953,13 @@ namespace Hindsight.Editor
         {
             try
             {
-                byte[] metaBytes = Bytes(meta);
+                byte[] metaBytes = Bytes(meta, MostMeta);
                 if (!(file == Absent ? HindsightRecordedAssets.Guards(path) : HindsightRecordedAssets.Guards(path, metaBytes))) return true; // no importer runs on a deletion
                 byte[] bytes = Bytes(file);
                 if (bytes != null && (checkedSize += bytes.Length) <= 1 << 30) checkedBytes[file] = bytes;
                 return HindsightRecordedAssets.Has(path, bytes, metaBytes);
             }
-            catch (Exception exception) when (exception is IOException || exception is InvalidDataException || exception is UnauthorizedAccessException) { return true; }
+            catch (Exception) { return true; }
         }
 
         // A change to a shared asset belongs to the history that recorded it; walking that history shows the asset's
@@ -1003,9 +1043,16 @@ namespace Hindsight.Editor
         private static string Names(List<string> names)
             => string.Join(", ", names.Count > 8 ? names.GetRange(0, 8) : names) + (names.Count > 8 ? " and " + (names.Count - 8) + " more" : "");
 
-        // Characters that can't be seen, or that turn the direction of a name, are written out. A line break stays: no path has one.
-        private static readonly Regex Unseen = new Regex(@"[\p{Cc}\p{Cf}\u2028\u2029-[\n]]|\uDB40[\uDC00-\uDC7F]");
-        internal static string Shown(string text) => Unseen.Replace(text, m => "<U+" + char.ConvertToUtf32(m.Value, 0).ToString("X4") + ">");
+        // Characters that can't be seen, or that turn the direction of a name, are written out, and so are spaces in a row. A line break stays.
+        private static readonly Regex Unseen = new Regex(@"[\p{Cc}\p{Cf}\p{Z}\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u2800\u3164\uFE00-\uFE0F\uFFA0-[\n ]]|\uDB40[\uDC00-\uDDEF]|  +");
+        internal static string Shown(string text) => Unseen.Replace(text, m => m.Value[0] == ' ' ? "<" + m.Length + " spaces>" : "<U+" + char.ConvertToUtf32(m.Value, 0).ToString("X4") + ">");
+
+        /// <summary>One name, on one line, whose end (so its kind) is always in sight.</summary>
+        internal static string ShownPath(string path)
+        {
+            string shown = Shown(path).Replace("\n", "<U+000A>");
+            return shown.Length <= 100 ? shown : shown.Substring(0, 40) + " ... " + shown.Substring(shown.Length - 55);
+        }
 
         private static void Tell(string message)
         {

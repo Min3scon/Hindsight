@@ -279,6 +279,103 @@ namespace Hindsight.Editor.Tests
         public void CharactersThatCantBeSeenAreWrittenOut()
             => Assert.AreEqual("a<U+202E>b<U+200B>c<U+E0041>\n<U+0009>d", HindsightAssetHistory.Shown("a\u202Eb\u200Bc\U000E0041\n\td"));
 
+        [Test]
+        public void OnlyPicturesAndSoundsAreWrittenBackUnasked()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            foreach (string name in new[] { "a.exe", "a.bat", "a.ps1", "a.sh", "a.py", "a.lnk", "noending", "a.srcaar", "AndroidManifest.xml", "a.txt", "a.json", "a.neverheardof", "a.shader" })
+            {
+                string path = Folder + "/" + name, guid = Asset(path, "now");
+                asked.Clear();
+                Restore(To(guid, path, Put("then " + name)));
+                Assert.AreEqual((1, "now"), (asked.Count, File.ReadAllText(path)), name);
+                SessionState.EraseBool("Hindsight.LeftScriptImported");
+            }
+            byte[] Meta(string importer) => Encoding.UTF8.GetBytes("fileFormatVersion: 2\nguid: " + NewGuid() + "\n" + importer + ":\n  userData: \n");
+            Assert.IsFalse(HindsightRecordedAssets.Guards(Folder + "/a.png", Meta("TextureImporter")) || HindsightRecordedAssets.Guards(Folder + "/a.WAV", Meta("AudioImporter")));
+            Assert.IsTrue(HindsightRecordedAssets.Guards(Folder + "/a.png", Meta("ModelImporter")) && HindsightRecordedAssets.Guards(Folder + "/a.png.x", Meta("TextureImporter")));
+        }
+
+        [Test]
+        public void WorkingAloneNeverAsks([Values("a.txt", "a.exe", "noending", "a.json", "a.neverheardof", "a.gradle")] string name, [Values(false, true)] bool deleted)
+        {
+            string path = Folder + "/" + name, guid = Asset(path, "one"), one = AssetBlobStore.Hash(File.ReadAllBytes(path));
+            Record(guid, path);
+            File.WriteAllText(path, "two");
+            AssetDatabase.ImportAsset(path);
+            Record(guid, path);
+            HindsightRecordedAssets.Forget();
+            asked.Clear();
+            Restore(deleted ? To(guid, path, "absent", "absent") : To(guid, path, one));
+            Assert.AreEqual((0, !deleted), (asked.Count, File.Exists(path)));
+            if (!deleted) Assert.AreEqual("one", File.ReadAllText(path));
+        }
+
+        [Test]
+        public void AnIdInCapitalsMakesNoSecondFile()
+        {
+            string a = Folder + "/A.txt", b = Folder + "/B.txt", guid = Asset(a, "mine"), meta = File.ReadAllText(a + ".meta");
+            answer = 2;
+            Restore(To(guid.ToUpperInvariant(), b, Put("theirs"), Put(meta)));
+            Assert.IsFalse(File.Exists(b));
+        }
+
+        [TestCase("a|b.txt")] [TestCase("a<b>.txt")] [TestCase("a\"b.txt")] [TestCase("../../a.txt")]
+        public void ANameThatCannotBeUsedLeavesTheOthersGoingOn(string name)
+        {
+            string good = Folder + "/Good.txt", guid = Asset(good, "now");
+            answer = 2;
+            Restore(To(NewGuid(), Folder + "/" + name, Put("x")), To(guid, good, Put("then")));
+            Assert.AreEqual("then", File.ReadAllText(good));
+        }
+
+        [Test]
+        public void AMetaThatUnpacksToVeryMuchIsLeftSoon()
+        {
+            string path = Folder + "/A.txt", good = Folder + "/Good.txt", guid = Asset(path, "now"), other = Asset(good, "now");
+            var text = new StringBuilder("fileFormatVersion: 2\nguid: " + guid + "\n");
+            for (int i = 0; i < 6000000; i++) text.Append("ab:\n");
+            string big = Put(text.ToString()), many = Put(text.ToString(0, 9000000));
+            HindsightAssetHistory.Store.Flush();
+            answer = 2;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Restore(To(guid, path, Put("then"), big), To(other, good, Put("then")));
+            Restore(To(guid, path, Put("then"), many));
+            Assert.Less(watch.ElapsedMilliseconds, 3000);
+            Assert.AreEqual(("now", "then"), (File.ReadAllText(path), File.ReadAllText(good)));
+        }
+
+        [Test]
+        public void WhatTheTimeLimitLeavesIsWrittenTheNextTime()
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), then = Put("then");
+            TimeSpan most = HindsightAssetHistory.MostReading;
+            answer = 2;
+            HindsightAssetHistory.MostReading = TimeSpan.FromTicks(-1);
+            try { Restore(To(guid, path, then)); }
+            finally { HindsightAssetHistory.MostReading = most; }
+            Assert.AreEqual("now", File.ReadAllText(path));
+            Restore(To(guid, path, then));
+            Assert.AreEqual("then", File.ReadAllText(path));
+        }
+
+        [TestCase(' ')] [TestCase('\u3164')] [TestCase('\u2800')] [TestCase('\u00a0')] [TestCase('x')]
+        public void TheEndOfALongNameIsInSight(char filler)
+        {
+            string shown = HindsightAssetHistory.ShownPath(Folder + "/stone.png" + new string(filler, 120) + "x\n.gradle");
+            Assert.IsTrue(shown.EndsWith(".gradle") && shown.Length <= 100 && (filler == 'x' || shown.IndexOf(new string(filler, 2), StringComparison.Ordinal) < 0) && shown.IndexOf('\n') < 0, shown);
+        }
+
+        [Test]
+        public void AVersionGoneDuringTheQuestionLeavesOnlyThatAsset()
+        {
+            string path = Folder + "/A.gradle", good = Folder + "/B.gradle", guid = Asset(path, "now"), other = Asset(good, "now"), meta = Put(File.ReadAllText(path + ".meta") + "\n");
+            HindsightAssetHistory.Store.Flush();
+            HindsightAssetHistory.Ask = files => { File.Delete(Path.Combine(HindsightAssetHistory.Store.Root, meta.Substring(0, 2), meta)); return 2; };
+            Restore(To(guid, path, Put("then"), meta), To(other, good, Put("then")));
+            Assert.AreEqual(("now", "then"), (File.ReadAllText(path), File.ReadAllText(good)));
+        }
+
         // ---- Versions this computer didn't record
 
         [TestCase(".gradle", 0, "now")] [TestCase(".gradle", 1, "now")] [TestCase(".gradle", 2, "then")] [TestCase(".xex", 0, "now")] [TestCase(".nro", 0, "now")] [TestCase(".storyboard", 0, "now")]
