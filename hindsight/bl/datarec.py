@@ -1137,9 +1137,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(old_set ^ new_set):
                 body = _body(ou)
                 if ou in new_set:
-                    by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
+                    was = st.values.get(("scene", f"body:{ou}"))
+                    was = was if isinstance(was, dict) and was.get("outside") else MISSING
+                    by_adapter["scene"][f"body:{ou}"] = (was, body if body is not None else MISSING)
                 else:
-                    by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
+                    by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, _outside(ou, body))
                 snap = _mesh_snapshot(body)
                 if snap is not None:
                     snaps[ou] = snap
@@ -1258,6 +1260,14 @@ def _scene_deleted(uid: str) -> bool:
     return st is not None and ("scene", adapters.SCENE_NAME) in st.values
 
 
+def _outside(uid: str, body):
+    """#385: the body of an object that left the scene but is still in the file, in collections no scene shows."""
+    ob = idmap.find(uid)
+    if not isinstance(body, dict) or not isinstance(ob, bpy.types.Object) or ob.users_scene or not ob.users_collection:
+        return MISSING
+    return {**body, "outside": True, "collections": sorted(adapters._coll_ref(c) for c in ob.users_collection)}
+
+
 def scene_here(uid: str, sc, st):
     """#110: a jump went over a scene's making, deletion or renaming: make it again with its id (the writers
     that follow put its values back), remove it, or give it its name back. Returns the scene, or None."""
@@ -1268,6 +1278,10 @@ def scene_here(uid: str, sc, st):
         if name is None:
             if sc is not None:
                 idmap.unnote(sc)
+                others = {o for s in bpy.data.scenes if s != sc for o in s.objects}
+                for ob in sc.objects:
+                    if ob not in others and not rigmark.is_rig(ob) and not adapters.can_remake(ob):
+                        adapters.keep_object(ob)
                 bpy.data.scenes.remove(sc)        # (the window shows another scene; what only it held stays)
             return None
         if sc is None:

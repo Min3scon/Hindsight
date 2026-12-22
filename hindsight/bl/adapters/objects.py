@@ -210,7 +210,7 @@ _SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM, "Greas
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
-                                 "FONT", "LIGHT", "VOLUME"})
+                                 "FONT", "LIGHT", "VOLUME", "ARMATURE", "CURVES", "POINTCLOUD", "GREASEPENCIL", "GPENCIL"})
 
 
 def _data_body(d) -> dict:
@@ -247,11 +247,52 @@ def _remake_data(body, uid):
     return d
 
 
+KEPT = "_hindsight_kept"       # on an object a jump left in the file, in no scene, with a fake user it didn't have
+
+
+def can_remake(ob) -> bool:
+    """#385: whether the history can make ob and its data again completely once they have left the file: the one
+    answer for removing it, for making it again (_remake_data) and for the note about it."""
+    from .. import runtime
+    d = ob.data
+    uses = [ob, d, *(s.material for s in ob.material_slots), *(getattr(m, "node_group", None) for m in ob.modifiers)]
+    if ob.instance_collection is not None or any(i is not None and (i.library or i.override_library) for i in uses):
+        return False
+    if d is None:
+        return ob.type == "EMPTY"
+    t = d.bl_rna.identifier
+    if t in _SHAPE_RECORDED:        # only the object that records the data has its shape
+        st = runtime._STATES.get(idmap.uid_of(ob))
+        return (st is not None and t in _REMAKE and ob.mode != "EDIT" and d.users - bool(d.use_fake_user) == 1
+                and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict))
+    return ob.type in OBJECT_TYPES_REMADE and (t == "Mesh" or t in _REMAKE)
+
+
+def keep_object(ob) -> None:
+    """ob stays in the file through a save, though no scene shows it."""
+    if ob.library is None and not ob.use_fake_user:
+        ob.use_fake_user = True
+        ob[KEPT] = True
+
+
+def release_objects(scene) -> None:
+    """The kept objects that are in the scene again lose the fake user keep_object gave them."""
+    for ob in scene.objects:
+        if ob.library is None and KEPT in ob:
+            del ob[KEPT]
+            ob.use_fake_user = False
+
+
 def _remove_object(ob) -> None:
     with contextlib.suppress(Exception):
         if bpy.context.view_layer.objects.active == ob and ob.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
-    bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
+    if can_remake(ob):
+        bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
+        return
+    keep_object(ob)
+    for c in ob.users_collection:
+        c.objects.unlink(ob)
 
 
 def _link_recorded(scene, ob, body) -> None:
