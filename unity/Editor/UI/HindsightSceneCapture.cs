@@ -696,6 +696,8 @@ namespace Hindsight.Editor
                 string sceneId = GetSceneId(scene);
                 if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
                 {
+                    // Undo of an older edit changes this scene now, not the one it was saved from: it is a step here.
+                    HindsightUndoSteps.instance.Forget(before.sceneId);
                     SceneStep step = HindsightSceneEvents.Step(HindsightSceneEvents.Saved, sceneId, scene);
                     step.Scene.previousSceneId = before.sceneId;
                     step.Scene.previousName = before.name;

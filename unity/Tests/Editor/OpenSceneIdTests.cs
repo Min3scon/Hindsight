@@ -88,6 +88,16 @@ namespace Hindsight.Editor.Tests
             yield return Settle();
             seen.Add("B " + a.transform.localPosition.x + " A " + other.transform.localPosition.x);
             Assert.AreEqual("B 2 A 0 | B 2 A 2 | B 2 A 3", string.Join(" | ", seen), "after the jump in B, the jump in A, and its Undo");
+            // The other scene's object was recorded last, so a table without scenes finds that one.
+            MoveTo(a, 4);
+            yield return Settle();
+            int four = Writer.Position(Id(scene));
+            MoveTo(a, 5);
+            yield return Settle();
+            MoveTo(other, 6);
+            yield return Settle();
+            HindsightRestore.Instance.JumpTo(Id(scene), four);
+            Assert.AreEqual("B 4 A 6", "B " + a.transform.localPosition.x + " A " + other.transform.localPosition.x, "after a jump in B, when A was edited last");
             Assert.AreNotEqual(HindsightSceneCapture.GetObjectIdForHistory(other), HindsightSceneCapture.GetObjectIdForHistory(a));
         }
 
@@ -118,15 +128,22 @@ namespace Hindsight.Editor.Tests
             string id = back == "A" ? idA : idB, closed = there.path;
             int before = back == "A" ? beforeA : beforeB, after = back == "A" ? afterA : afterB;
             if (otherClosed) { SceneManager.SetActiveScene(here); EditorSceneManager.CloseScene(there, true); }
+            string Look() => string.Join("; ", new[] { a, child }.Select(g => g == null ? "destroyed" : g.name + " " + g.GetInstanceID() + " in " + g.scene.name + " id "
+                + HindsightSceneCapture.GetObjectIdForHistory(g) + " live " + (HindsightSceneCapture.FindLive(g.scene, HindsightSceneCapture.GetObjectIdForHistory(g)) == g)));
+            string branch = Writer.BranchOf(id), facts = "\nwas " + Look() + "\nbetween " + string.Join(",", Writer.ObjectsBetween(id, branch, Writer.Position(id), branch, before))
+                + "\ntarget " + string.Join(",", Writer.StateAt(id, branch, before, out _).Objects.Keys);
             HindsightRestore.Instance.JumpTo(id, before);
+            facts += "\nafter the jump " + Look();
             yield return Settle();
+            facts += "\nsettled " + Look();
             string gone = otherClosed ? Count(here, "a") + " " + Count(here, "child") : Count(from, "a") + Count(to, "a") + " " + (Count(from, "child") + Count(to, "child"));
             HindsightRestore.Instance.JumpTo(id, after);
             yield return Settle();
             if (otherClosed) there = EditorSceneManager.OpenScene(closed, OpenSceneMode.Additive);
             string again = Count(here, "a") + Count(there, "a") + " " + (Count(here, "child") + Count(there, "child"));
-            // A closed scene can't be changed: the open one shows its own history.
-            Assert.AreEqual((otherClosed && back == "B" ? "0 0" : "1 1") + ", then 1 1", gone + ", then " + again);
+            // Decided: a closed scene can't be changed, so each scene follows its own history. Back in A brings the object back
+            // while B's file holds it too; back in B leaves none open, as it wasn't there yet.
+            Assert.AreEqual((otherClosed && back == "B" ? "0 0" : "1 1") + ", then 1 1", gone + ", then " + again, facts);
         }
 
         [UnityTest]
@@ -148,8 +165,10 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(position, Writer.Position(old), "the position of the scene that is no longer open");
         }
 
+        private static readonly List<PlayModeStateChange> changes = new List<PlayModeStateChange>();
         private static void Cancel(PlayModeStateChange change)
         {
+            changes.Add(change);
             if (change == PlayModeStateChange.ExitingEditMode) EditorApplication.isPlaying = false;
         }
 
@@ -157,6 +176,7 @@ namespace Hindsight.Editor.Tests
         public IEnumerator ACancelledPlayLeavesNoPlayModeFlag()
         {
             Assert.IsFalse(SessionState.GetBool(PlayKey, false), "setup");
+            changes.Clear();
             EditorApplication.playModeStateChanged += Cancel;
             EditorApplication.isPlaying = true;
             for (int i = 0; i < 10; i++) yield return null;
@@ -164,14 +184,19 @@ namespace Hindsight.Editor.Tests
             bool playing = EditorApplication.isPlayingOrWillChangePlaymode, stuck = SessionState.GetBool(PlayKey, false);
             SessionState.SetBool(PlayKey, false);
             Assert.IsFalse(playing, "setup: Play was not cancelled");
-            Assert.IsFalse(stuck, "the flag stays set, so scene steps are dropped until the next Play");
+            Assert.IsFalse(stuck, "the flag stays set, so scene steps are dropped until the next Play; Unity sent " + string.Join(", ", changes));
         }
 
-        [Test]
-        public void ACaseOnlyRenameTakesTheHistoryAlong()
+        [UnityTest]
+        public IEnumerator ACaseOnlyRenameTakesTheHistoryAlong()
         {
-            File.WriteAllText("Assets/hsidcase.unity", "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
-            File.WriteAllBytes("Assets/hsidcase.hindsight", new byte[8]);
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.SaveScene(scene, "Assets/hsidcase.unity");
+            Make("a");
+            yield return Settle();
+            EditorSceneManager.SaveScene(scene);
+            Assert.IsTrue(File.Exists("Assets/hsidcase.hindsight"), "setup: no history file");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.Refresh();
             Assert.That(AssetDatabase.RenameAsset("Assets/hsidcase.unity", "HsIdCase"), Is.Empty, "setup");
             string[] names = Directory.GetFiles("Assets").Select(Path.GetFileName).ToArray();
