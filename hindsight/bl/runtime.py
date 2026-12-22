@@ -139,8 +139,8 @@ _WROTE: set = set()
 NATIVE_UNDO_TEXT = ("Blender's own undo can't go back past a history jump in Sculpt or Vertex Paint "
                     "Mode, so it was reversed. Use Ctrl+Z or the slider")
 NATIVE_UNDO_EDIT_TEXT = "The slider can't follow this undo because Global Undo is off"
-# Object uid -> the mesh Blender's own undo left, somewhere the history can't place (D40). _STATES keeps the
-# state at the cursor, which the steps need: the next jump writes all of it, the next edit is a step from it.
+# uid -> the mesh and values Blender's own undo left, somewhere the history can't place (D40, #380). _STATES keeps
+# the state at the cursor, which the steps need: the next jump writes all of it, the next edit is a step from it.
 _OFF: dict = {}
 
 
@@ -1042,7 +1042,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 bpy.data.meshes.remove(src)
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
-    _OFF.pop(uid, None)
+    if off is not None and (step is not None or not datarec._data_diff(off.values, st.values)):
+        _OFF.pop(uid, None)
+        if datarec._data_diff(off.values, st.values):
+            datarec._DIRTY[uid] = datarec._now()     # its values are recorded with the timer
     if step is None:
         return None
     was = bool(_DYN_LAST.get(uid))
@@ -1066,6 +1069,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
+        if place(h, {uid: datarec.capture(obj)}, UNDO_DIRECTION[0]):
+            UNDO_MOVES[0] += 1
+            _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+            tag_redraw_all()
+            return None
         if uid in _WROTE and mode in RECORD_MODES:
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
@@ -1654,6 +1662,105 @@ def _crossings(h, pos: int, states: dict, movers=()):
     yield b, h.goto(pos, states, join_hook=_join_hook), w
 
 
+def place(h, values: dict, direction: str) -> bool:
+    """#380: Blender's undo or redo left the scene somewhere that isn't next to h's cursor (Undo History crosses
+    several steps at once). Find the position whose recorded state is exactly the scene, the nearest one first and
+    the way Blender went first, and put the cursor and the states there. values: uid -> the values read from Blender.
+    False, with nothing changed, if no position is."""
+    start, (lo, hi), made, copies = h.cursor, h.reach(), set(), {}
+
+    def join(step, forward, states):             # as joinsep.join_hook, without touching the scene
+        states[step.target].set_snapshot(step.after if forward else step.before)
+        for info in (step.extra or {}).get("members") or ():
+            u = info["uid"]
+            snap = (step.extra.get(SNAPSHOTS_KEY) or {}).get(u)
+            states.pop(u, None)
+            if not forward and snap is not None:
+                c = snap.copy()
+                states[u] = MeshState(c.counts, c.arrays, dict(values.get(u) or {}))
+                made.add(u)
+
+    def is_scene(states) -> bool:
+        compared = False
+        for m in h.members:
+            ob, st = _find_any(m), states.get(m)
+            if st is None or ob is None:
+                if ob is not None or (st is not None and m in made):
+                    return False                 # joined into another object there, or not joined yet
+                continue
+            if m in values:
+                if datarec._data_diff(st.values, values[m]):
+                    return False
+                compared = True
+            if isinstance(ob, bpy.types.Object) and ob.type == "MESH" and st.counts \
+                    and not datarec.mesh_owned_elsewhere(ob):
+                if ob.mode == "EDIT" and m not in copies:
+                    with suspended():
+                        copies[m] = ob.data.copy()
+                if _observe(ob, st, True, "Undo", ob.mode, me=copies.get(m), deep=True) is not None:
+                    return False
+                compared = True
+        return compared
+
+    if any(ob is not None and ob.type == "MESH" and (_blocking(ob) or dyntopo_active(ob))
+           for ob in map(find_object, h.members)):
+        return False
+    try:
+        for back in ((False, True) if direction == "redo" else (True, False)):
+            h.cursor = start
+            made.clear()
+            states = {}
+            for m in h.members:
+                if m in _STATES:
+                    s = _STATES[m].to_snapshot()
+                    states[m] = MeshState(s.counts, s.arrays, dict(_STATES[m].values))
+            for pos in (range(start - 1, lo - 1, -1) if back else range(start + 1, hi + 1)):
+                # shortcut: not past a step that changes which mesh the object uses (#157, #164), the next jump
+                # writes the cursor's state then; follow it as _crossings does if users meet it
+                if (h.entries[pos if back else pos - 1].meta.get("extra") or {}).get("mesh"):
+                    break
+                h.goto(pos, states, join_hook=join)
+                if is_scene(states):
+                    start = pos
+                    for m in h.members:
+                        _OFF.pop(m, None)
+                        if m not in states:
+                            _STATES.pop(m, None)
+                    _STATES.update(states)
+                    return True
+    except Exception as e:
+        log.error_once(("place", h.uid, str(e)), f"could not compare Blender's undo with the history: {e}", e)
+    finally:
+        h.cursor = start
+        with suspended():
+            for me in copies.values():
+                bpy.data.meshes.remove(me)
+    return False
+
+
+def _write_off(uid: str, ob, st) -> bool:
+    """The scene still shows what Blender's undo left (_OFF): write the state at the cursor, which the steps apply to."""
+    off = _OFF.pop(uid, None)
+    if off is None:
+        return False
+    keys: dict = {}
+    for a, p in datarec._data_diff(off.values, st.values):
+        keys.setdefault(a, set()).add(p)
+    if keys:
+        datarec.write(ob, st, keys)
+    if off.counts and st.counts:
+        editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
+        if editor is not None:
+            with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+                bpy.ops.object.mode_set(mode="OBJECT")
+        _write_state(ob, st, {"__TOPO__"})
+        _after_mesh_write(ob)
+        if editor is not None:
+            with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+                bpy.ops.object.mode_set(mode="EDIT")
+    return True
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1672,12 +1779,14 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             datarec.resolve_missing_refs()
         return changes
     states = {}
+    wrote_data = False
     for m in list(h.members):
         ob = find_object(m)
         if ob is None:
             other = _find_any(m)
             if other is not None:
                 states[m] = datarec.baseline(other, m)
+                wrote_data |= _write_off(m, other, states[m])
             elif _scene_history(h):
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
             continue
@@ -1689,8 +1798,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-            if _OFF.pop(m, None) is not None:
-                _write_state(ob, states[m], {"__TOPO__"})     # the steps apply to the state at the cursor
+            wrote_data |= _write_off(m, ob, states[m])
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
@@ -1698,7 +1806,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         log.warn(STOPPED_TEXT)
     before = h.cursor
     changes = {}
-    wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = final and not IN_HANDLER[0] and datarec.can_push()
@@ -2013,6 +2120,8 @@ def global_goto(context, g: int, final: bool = True) -> None:
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
+    for h in {h.uid: h for u in list(_OFF) if u in vis and (h := _REG.history_for(u)) is not None}.values():
+        _goto_history(h, h.cursor, final, acc)      # #380: also a history this jump doesn't move
     for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:
