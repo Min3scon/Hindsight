@@ -314,8 +314,11 @@ def _trace_steps():
     push, note, undo = H.push, H.note, rt._after_native_undo
 
     def w_push(self, step, *a, **k):
-        print("TRACE push", name(step.target), (step.meta if hasattr(step, "meta") else {}) and step.meta.get("label"), getattr(step, "label", ""),
-              "tracked", [name(u) for u in dr.tracked_uids()], "track", rt._TRACK, "<<", fr(), flush=True)
+        try:            # a trace that raises here would lose the step and switch recording off
+            print("TRACE push", name(getattr(step, "target", None)), repr(getattr(step, "label", None)), "tracked",
+                  [name(u) for u in dr.tracked_uids()], "track", rt._TRACK, "<<", fr(), flush=True)
+        except Exception as e:
+            print("TRACE FAILED", repr(e), flush=True)
         return push(self, step, *a, **k)
 
     def w_note(self, target, st):
