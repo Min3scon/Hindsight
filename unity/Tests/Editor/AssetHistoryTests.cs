@@ -305,6 +305,14 @@ namespace Hindsight.Editor.Tests
         [TestCase("Name.txt.meta", false)]
         [TestCase("Name.so", false)]
         [TestCase("Name.bundle/Contents/Name", false)]
+        [TestCase("Name.txt\u00a0", false)]
+        [TestCase("Name.xcframework/Info.plist", false)]
+        [TestCase("Name.inputactions", false)]
+        [TestCase("Name.gradle", false)]
+        [TestCase("Name.config", false)]
+        [TestCase("Name.blend", false)]
+        [TestCase("Name.ma", false)]
+        [TestCase("Name.max", false)]
         [TestCase("Name.v2.txt", true)]
         [TestCase("Name~1.txt", true)]
         [TestCase("Console.mat", true)]
@@ -326,6 +334,55 @@ namespace Hindsight.Editor.Tests
             HindsightAssetHistory.Restore(new Dictionary<string, AssetChange>
                 { [guid] = new AssetChange { guid = guid, path = Folder + "/Other.txt.", after = hash, metaAfter = "" } });
             Assert.IsFalse(File.Exists(Folder + "/Other.txt"));
+        }
+
+        [Test]
+        [Platform(Include = "Win")]
+        public void ARestoreMakesNoFileThroughALink()
+        {
+            string target = Path.Combine(Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N")), link = Path.GetFullPath(Folder + "/Link");
+            Directory.CreateDirectory(target);
+            try
+            {
+                using (var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+                    made.WaitForExit();
+                Assert.IsTrue(Directory.Exists(link), "the link was made");
+                RestoreText(Folder + "/Link/Name.txt");
+                Assert.IsEmpty(Directory.GetFileSystemEntries(target));
+                RestoreText(Folder + "/New/Name.txt");
+                Assert.IsTrue(File.Exists(Folder + "/New/Name.txt"), "a new folder is no link");
+            }
+            finally
+            {
+                if (Directory.Exists(link)) Directory.Delete(link);
+                Directory.Delete(target, true);
+            }
+        }
+
+        private static void RestoreText(string path)
+        {
+            string guid = Guid.NewGuid().ToString("N");
+            HindsightAssetHistory.Restore(new Dictionary<string, AssetChange>
+                { [guid] = new AssetChange { guid = guid, path = path, after = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text")), metaAfter = "" } });
+        }
+
+        // The list of a closed preview's assets is replayed only on the computer that wrote it.
+        [Test]
+        public void AnotherComputersClosedPreviewIsNotReplayed()
+        {
+            string list = Path.Combine(HindsightAssetHistory.Store.Root, "live.json"), text = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text"));
+            string Closed(string owner) => "{\"owner\":\"" + owner + "\",\"assets\":[{\"guid\":\"" + Guid.NewGuid().ToString("N") + "\",\"path\":\"" + Folder + "/Closed.txt\",\"after\":\"" + text + "\",\"metaAfter\":\"\"}]}";
+            Assert.IsFalse(File.Exists(list), "no preview is open");
+            try
+            {
+                File.WriteAllText(list, Closed("another"));
+                HindsightAssetHistory.RecoverLive();
+                Assert.IsFalse(File.Exists(Folder + "/Closed.txt"), "another computer's");
+                File.WriteAllText(list, Closed(EditorPrefs.GetString("Hindsight.Owner")));
+                HindsightAssetHistory.RecoverLive();
+                Assert.IsTrue(File.Exists(Folder + "/Closed.txt"), "this computer's own");
+            }
+            finally { File.Delete(list); }
         }
 
         [Test]

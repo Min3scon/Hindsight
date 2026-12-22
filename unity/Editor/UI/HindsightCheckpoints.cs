@@ -615,7 +615,7 @@ namespace Hindsight.Editor
         private static List<string> ParseObjectIds(byte[] payload)
         {
             StepView view;
-            try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
             var ids = new List<string>();
             if (view != null && view.objects != null)
@@ -689,7 +689,7 @@ namespace Hindsight.Editor
         {
             if (payload.Length == 0) return;
             ValuesView view;
-            try { view = JsonUtility.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException) { return; } // a damaged step adds nothing
             if (view == null || view.objects == null) return;
             foreach (ValuesEntryView entry in view.objects)
@@ -1069,7 +1069,7 @@ namespace Hindsight.Editor
         private static AssetChange[] AssetsOf(byte[] payload)
         {
             if (payload.Length == 0) return new AssetChange[0];
-            try { return JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
+            try { return HindsightJson.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
             catch (ArgumentException) { return new AssetChange[0]; } // a damaged step names no asset
         }
 

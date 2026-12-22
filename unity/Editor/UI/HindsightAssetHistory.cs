@@ -175,11 +175,14 @@ namespace Hindsight.Editor
         // Scenes have their own history; code would recompile on every walk, so it is left out.
         // A scene's .hindsight file is its history, not an asset change: walking it back would overwrite the history (#224).
         // A .meta is its asset's other half, never an asset. Native plugins are code like a .dll; some are folders (.bundle).
+        // The last two rows: their import writes code, or starts another program, which a walk would do at every step.
         private static readonly string[] Unrecorded =
         {
             ".unity", "." + HindsightFile.Extension, ".meta", ".cs", ".asmdef", ".asmref", ".dll", ".rsp", ".winmd",
             ".so", ".dylib", ".bundle", ".framework", ".a", ".lib", ".jar", ".aar", ".androidlib", ".java", ".kt", ".jslib", ".jspre",
-            ".c", ".cc", ".cpp", ".h", ".m", ".mm", ".swift"
+            ".c", ".cc", ".cpp", ".h", ".m", ".mm", ".swift", ".bc", ".def", ".xib", ".plugin", ".xcframework", ".prx", ".sprx", ".suprx", ".rpl",
+            ".inputactions", ".gradle", ".config",
+            ".blend", ".ma", ".mb", ".max", ".c4d", ".jas", ".lxo"
         };
         // Names Windows opens a device for, whatever follows the first dot.
         private static readonly System.Text.RegularExpressions.Regex Device = new System.Text.RegularExpressions.Regex(
@@ -252,7 +255,7 @@ namespace Hindsight.Editor
             string folder = Path.GetDirectoryName(Application.dataPath);
             foreach (string part in path.Split('/'))
             {
-                if (part.Length == 0 || part[0] == '.' || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return false;
+                if (part.Length == 0 || part[0] == '.' || part[part.Length - 1] == '.' || char.IsWhiteSpace(part[part.Length - 1])) return false;
                 if (Path.DirectorySeparatorChar == '\\' && (Device.IsMatch(part) || IsShortName(folder, part))) return false;
                 folder = Path.Combine(folder, part);
             }
@@ -262,11 +265,26 @@ namespace Hindsight.Editor
         }
 
         /// <summary>The name is there only as Windows' short name (LONGNA~1.TXT) of a file the folder lists under another.</summary>
-        private static bool IsShortName(string folder, string name)
+        internal static bool IsShortName(string folder, string name)
         {
             string path = Path.Combine(folder, name);
             return name.IndexOf('~') >= 0 && (File.Exists(path) || Directory.Exists(path))
                 && !Array.Exists(Directory.GetFileSystemEntries(folder), e => string.Equals(Path.GetFileName(e), name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The file, its .meta or a folder on its path under Assets is a link: a step makes no new file there, as
+        /// it would land where the link leads.</summary>
+        private static bool ThroughLink(string path)
+        {
+            if (IsLink(path + ".meta")) return true;
+            for (; !string.IsNullOrEmpty(path) && path != "Assets"; path = Path.GetDirectoryName(path)) if (IsLink(path)) return true;
+            return false;
+        }
+
+        private static bool IsLink(string path)
+        {
+            try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+            catch (IOException) { return false; } // nothing there yet
         }
 
         // ---- Recording
@@ -529,11 +547,11 @@ namespace Hindsight.Editor
                     }
                     (string File, string Meta) version = toLive || pair.Value.File == null ? live[guid] : pair.Value;
                     if (!toLive && version != now && Held(guid, path, now.File, version.File)) version = now;
-                    if (!exists && version.File != Absent && File.Exists(path))
+                    if (!exists && version.File != Absent && (File.Exists(path) || ThroughLink(path)))
                     {
                         // Another asset was made at the deleted one's path since: never written over (#183).
                         if (warned.Add("taken:" + guid))
-                            Tell("Hindsight can't make " + path + " again in this preview: another asset is at its path now, and it is left as it is.");
+                            Tell("Hindsight can't make " + path + " again in this preview: " + (File.Exists(path) ? "another asset is at its path now, and it is left as it is." : "its path goes through a link."));
                         version = now;
                     }
                     known[guid] = version;
@@ -572,7 +590,7 @@ namespace Hindsight.Editor
                         AssetDatabase.SaveAssetIfDirty(new GUID(version.guid));
                         if (!TryRead(path, out now)) continue;
                     }
-                    else if (version.after != Absent && File.Exists(path)) continue; // another asset is at its path now (#183)
+                    else if (version.after != Absent && (File.Exists(path) || ThroughLink(path))) continue; // another asset is at its path now (#183)
                     string meta = string.IsNullOrEmpty(version.metaAfter) ? now.Meta : version.metaAfter;
                     known[version.guid] = (version.after, meta);
                     if (now.File != version.after || now.Meta != meta) writes.Add((path, version.after, meta));
@@ -706,7 +724,7 @@ namespace Hindsight.Editor
         [Serializable]
         private sealed class LiveVersions
         {
-            public AssetChange[] assets;
+            public string owner; public AssetChange[] assets;
         }
 
         // Kept on disk while previewing, so a crash or domain reload mid-preview cannot leave old versions in the project.
@@ -715,15 +733,34 @@ namespace Hindsight.Editor
             var versions = new List<AssetChange>();
             foreach (KeyValuePair<string, (string File, string Meta)> pair in live)
                 versions.Add(new AssetChange { guid = pair.Key, path = paths.TryGetValue(pair.Key, out string path) ? path : "", after = pair.Value.File, metaAfter = pair.Value.Meta });
-            File.WriteAllText(LivePath, JsonUtility.ToJson(new LiveVersions { assets = versions.ToArray() }));
+            File.WriteAllText(LivePath, JsonUtility.ToJson(new LiveVersions { owner = Owner, assets = versions.ToArray() }));
         }
 
-        private static void RecoverLive()
+        // This computer's own mark in live.json: one that came with a copied or shared project is not replayed here.
+        private static string Owner
+        {
+            get
+            {
+                string owner = EditorPrefs.GetString("Hindsight.Owner", "");
+                if (owner == "") EditorPrefs.SetString("Hindsight.Owner", owner = Guid.NewGuid().ToString("N"));
+                return owner;
+            }
+        }
+
+        internal static void RecoverLive()
         {
             if (HindsightTimelineReplay.IsPreviewing || !File.Exists(LivePath)) return;
             try
             {
-                foreach (AssetChange asset in JsonUtility.FromJson<LiveVersions>(File.ReadAllText(LivePath)).assets)
+                LiveVersions closed = HindsightJson.FromJson<LiveVersions>(File.ReadAllText(LivePath));
+                if (closed.owner != Owner)
+                {
+                    if (!SessionState.GetBool("Hindsight.OtherLive", false))
+                        Debug.LogWarning("Hindsight left " + LivePath + " alone: it lists the assets a preview showed on another computer, or in an older version.");
+                    SessionState.SetBool("Hindsight.OtherLive", true);
+                    return;
+                }
+                foreach (AssetChange asset in closed.assets)
                 {
                     live[asset.guid] = (asset.after, asset.metaAfter);
                     if (!string.IsNullOrEmpty(asset.path)) paths[asset.guid] = asset.path;
