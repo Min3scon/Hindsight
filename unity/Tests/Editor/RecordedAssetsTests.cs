@@ -439,6 +439,17 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(HindsightRecordedAssets.IsMetaOf(Encoding.UTF8.GetBytes(sprites), guid), "many sprites");
         }
 
+        // This one ends, so it does Unity no harm.
+        [TestCase("&a [1]\n  hs2: *a", false)] [TestCase("[&a [1],*a]", false)] [TestCase("Tom &Jerry * 2 & 3 *4", true)]
+        public void AMetaWithAnAliasIsLeftAlsoAfterAYes(string value, bool written)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/a.png", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta").TrimEnd() + "\n  hs: " + value + "\n";
+            answer = 2;
+            Restore(To(guid, path, Put("then"), Put(meta)));
+            Assert.AreEqual((written ? "then" : "now", written), (File.ReadAllText(path), HindsightRecordedAssets.IsMetaOf(Encoding.UTF8.GetBytes(meta), guid)));
+        }
+
         [Test]
         public void WithoutAUserFolderNoListIsReadOrWritten()
         {
