@@ -617,9 +617,10 @@ def is_as(want, g, lost=()):
          for h in runtime.reg().histories.values()])
 
 
-def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
+def global_back_and_opened_again(make, p, change, new=True, lost=(), wrong=None, **k):
     """#459: global history on, the steps of make(), back to position p, saved, change() without Hindsight, opened. The
-    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was."""
+    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was.
+    wrong: a list, for an expected failure: the positions that aren't as they were go into it, with what is_as says."""
     setup()
     runtime.set_global(C, True)
     make()
@@ -645,7 +646,12 @@ def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
         assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}"
         for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
             runtime.global_goto(C, g)
-            is_as(saved if g == end[0] else states[g], g, lost)
+            try:
+                is_as(saved if g == end[0] else states[g], g, lost)
+            except AssertionError as e:
+                if wrong is None:
+                    raise
+                wrong.append((again, g, str(e)))
         if not again:
             path = path.replace("global", "again")
             bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -777,7 +783,11 @@ def test_global_an_object_with_steps_ahead_is_deleted():
 
 def test_global_the_copy_with_steps_ahead_is_deleted():
     """At position 3 the copy is in the file and has steps on both sides."""
-    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",))
+    wrong = []
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",), wrong=wrong)
+    for w in wrong:
+        print("WRONG", *w)
+    assert not wrong
 
 
 def test_global_two_scenes():
