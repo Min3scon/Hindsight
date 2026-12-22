@@ -5,7 +5,7 @@
     python tools/ci/install_blender.py 5.0.1 --dest ~/blender --cache ~/blender-dl --github-output
 
 The tarball is kept in --cache under its official file name (a CI cache step keys on that name).
-The SHA-256 from download.blender.org is checked when the site publishes one. Prints key=value lines:
+The SHA-256 the site publishes is checked; a tarball without one is refused. Prints key=value lines:
 version, exe (path of the blender binary), dir. With --github-output they also go to $GITHUB_OUTPUT.
 """
 import argparse
@@ -79,19 +79,18 @@ def main(argv=None):
     os.makedirs(a.dest, exist_ok=True)
     tarball = os.path.join(a.cache, info["filename"])
     want = expected_sha256(info)
-    if os.path.isfile(tarball) and want and sha256_of(tarball) != want:
+    if not want:
+        raise SystemExit(f"no published sha256 for {info['filename']}: refused")
+    if os.path.isfile(tarball) and sha256_of(tarball) != want:
         print("cached tarball does not match its checksum, downloading again", file=sys.stderr)
         os.remove(tarball)
     if not os.path.isfile(tarball):
         download(info, tarball)
-    if want:
-        got = sha256_of(tarball)
-        if got != want:
-            os.remove(tarball)
-            raise SystemExit(f"checksum mismatch for {info['filename']}: {got} != {want}")
-        print("sha256 ok", want, file=sys.stderr)
-    else:
-        print("no published sha256 found; skipped the check", file=sys.stderr)
+    got = sha256_of(tarball)
+    if got != want:
+        os.remove(tarball)
+        raise SystemExit(f"checksum mismatch for {info['filename']}: {got} != {want}")
+    print("sha256 ok", want, file=sys.stderr)
 
     folder = info["filename"][:-len(".tar.xz")]
     root = os.path.join(a.dest, folder)
