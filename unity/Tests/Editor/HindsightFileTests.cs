@@ -291,12 +291,15 @@ namespace Hindsight.Editor.Tests
         /// <summary>Puts back only what was deleted from exactly this path (and takes its .meta out); how many files came back.</summary>
         private static int PutBackFromTheRecycleBin(string path)
         {
-            string bin = Path.Combine(Path.GetPathRoot(path), "$Recycle.Bin", System.Security.Principal.WindowsIdentity.GetCurrent().User.Value);
             int back = 0;
-            foreach (string info in Directory.GetFiles(bin, "$I*"))
+            var infos = new List<string>();
+            foreach (string user in Directory.GetDirectories(Path.Combine(Path.GetPathRoot(path), "$Recycle.Bin")))
+                try { infos.AddRange(Directory.GetFiles(user, "$I*")); }
+                catch (UnauthorizedAccessException) { } // another user's
+            foreach (string info in infos)
             {
                 string from = System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(info)).TrimEnd('\0'); // its last field is the path
-                string data = Path.Combine(bin, "$R" + Path.GetFileName(info).Substring(2));
+                string data = Path.Combine(Path.GetDirectoryName(info), "$R" + Path.GetFileName(info).Substring(2));
                 if (!File.Exists(data)) continue;
                 if (from.EndsWith(path + ".meta", StringComparison.OrdinalIgnoreCase)) { File.Delete(data); File.Delete(info); }
                 if (!from.EndsWith(path, StringComparison.OrdinalIgnoreCase)) continue;
