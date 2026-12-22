@@ -420,7 +420,7 @@ namespace Hindsight.Editor
                 if (!Children.TryGetValue(pair.Key, out List<string> mine) || Order(mine) != Order(pair.Value)) reordered.UnionWith(pair.Value);
             var none = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, RecordedObject> pair in Objects)
-                if (pair.Key != HindsightSceneCapture.SceneSettingsId && !to.Objects.ContainsKey(pair.Key))
+                if (pair.Key != HindsightSceneCapture.SceneSettingsId && !to.Objects.ContainsKey(pair.Key) && (leftOut == null || !leftOut.Contains(pair.Key)))
                     step.Objects.Add(new ObjectChange { ObjectId = pair.Key, Type = ObjectChangeType.Deleted, Before = pair.Value.State });
             foreach (KeyValuePair<string, RecordedObject> pair in to.Objects)
             {
@@ -935,7 +935,8 @@ namespace Hindsight.Editor
             public long? Follows;                // the file the journal's last records come after (Base)
             public CheckpointHeader Other;       // while indexing: they came after another file than the one there
             public Branch Aside;                 // while indexing: the branch those records go on
-            public bool Away;                    // the scene is deleted: read again when it is back (#310)
+            public bool Away;                    // the scene is deleted: not shown, and read again when it is back (#310)
+            public bool Live;                    // Away, but still open and recording: shown, and never dropped
             public bool Made;                    // no file was there at open: this one was written then, from the journal
             public string OwnFile;               // where this history goes while another file is in its place, or null
             public SceneState Current;           // the state after the last step, when checkpoints are kept
@@ -1107,6 +1108,8 @@ namespace Hindsight.Editor
         private string Advance(string sceneId)
         {
             SceneHistory h = History(sceneId);
+            if (h.Other == null) h.Away = false; // deleted while open: its history is still whole here
+            h.Live = h.Away;
             NoteFile(sceneId);
             if (h.Cursor >= 0 && h.Cursor < h.Steps.Count)
             {
@@ -1163,7 +1166,11 @@ namespace Hindsight.Editor
             journal.Flush(false);
         }
 
-        public int StepCount(string sceneId) => History(sceneId).Steps.Count;
+        public int StepCount(string sceneId)
+        {
+            SceneHistory h = History(sceneId);
+            return h.Away && !h.Live ? 0 : h.Steps.Count;
+        }
 
         public int[] CheckpointSteps(string sceneId)
         {
@@ -1338,9 +1345,15 @@ namespace Hindsight.Editor
 
         private SceneHistory History(string sceneId)
         {
-            if (scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) && h.Away && fileOf(sceneId) != null)
+            if (scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) && h.Away && fileOf(sceneId) is string file)
             {
                 scenes.Remove(sceneId);
+                // Without its history file it is a new scene: Unity gives one made at a deleted scene's path the same GUID.
+                if (!h.Live && !File.Exists(file))
+                {
+                    Rewrite(new[] { sceneId });
+                    return History(sceneId);
+                }
                 journal.Flush(false);
                 Index(journal.Read().FindAll(r => SceneOf(r) == sceneId));
                 KeepAsides();

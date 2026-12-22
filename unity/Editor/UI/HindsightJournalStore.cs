@@ -463,6 +463,7 @@ namespace Hindsight.Editor
             {
                 string sceneId = pair.Key;
                 SceneHistory h = pair.Value;
+                if (gone.Contains(sceneId)) h.Away |= fileOf(sceneId) == null;
                 if (gone.Contains(sceneId) || h.Away) continue; // shortcut: a deleted scene's own steps keep other deleted assets' values; purge them when it comes back if that matters
                 bool changed = false;
                 // A branch shares its parent's payloads; each one's marker is shared the same way.
