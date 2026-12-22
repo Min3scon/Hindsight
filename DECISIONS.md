@@ -308,8 +308,10 @@ Checklist items that were checked and are NOT the cause:
 
 ### Step 3 UI decisions
 - Sidebar slider: `WindowManager.hindsight_step`, an IntProperty with get/set bound to the active object's
-  cursor (or the global position). Blender has no per-object range, so the property is redefined with a
-  new max from a 0.2 s timer whenever the history length changes (never from a draw callback). It needs
+  cursor (or the global position). Blender has no per-object range, so the panel draws
+  `hindsight_step_<last step>`: one property per number of steps, made by a 0.2 s timer (never from a draw callback)
+  and never made again or removed while Hindsight is on, because Blender crashes when a popover, a drag or
+  a text field still shows a property that was replaced. 5,000 of them take 5 to 6 MB. It needs
   no custom drawing and keeps working if the on-screen slider is switched off.
 - Sidebar back/forward buttons and the F3 menu entries never fall through to Blender's own undo
   (`native_fallback=False`); Ctrl+Z in Sculpt/Vertex Paint keeps the fallback.
