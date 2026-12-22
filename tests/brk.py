@@ -139,7 +139,7 @@ class Attack:
     def crash(self, phase, i):
         tb = traceback.format_exc().strip().splitlines()
         where = next((x.strip() for x in reversed(tb) if "hindsight" in x and x.strip().startswith("File")), "")
-        self.faults.setdefault((phase, tb[-1][:160]), [0, i, "raised at " + where[-140:]])[0] += 1
+        self.faults.setdefault((phase, tb[-1][:160]), [0, i, tb[-1][:110] + " AT " + where[-110:]])[0] += 1
 
     def timed(self, what, fn):
         t = time.perf_counter()
@@ -190,6 +190,7 @@ class Attack:
                 if now != s:
                     self.fault("REOPEN", label, s, now)
                     states[-1] = now
+        self.seqs = seqs
         n = len(states)
         order = random.Random(5).sample(range(n), n) + random.Random(6).sample(range(n), n) + [0, n - 1, 0, n - 1]
         prev = n - 1
