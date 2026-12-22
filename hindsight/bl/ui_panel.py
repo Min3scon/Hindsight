@@ -115,6 +115,8 @@ def wrap(layout, context, text, icon='NONE', units=None):
     else:
         region = getattr(context, "region", None)
         width = getattr(region, "width", None)
+        if getattr(region, "type", "") == 'UI' and isinstance(width, (int, float)):
+            width -= 40 * scale          # the sidebar's tabs and the margins of a box
     if not isinstance(width, (int, float)) or width <= 0:
         width = 260 * scale
     chars = max(18, int((width - (44 if icon != 'NONE' else 24) * scale) / (6.3 * scale)))

@@ -8,6 +8,7 @@ import time
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
+from tests.reference import persist as v1_persist
 from hindsight.bl import adapters, datarec, dupsep, guard, idmap, log, multires, persistence, runtime
 from hindsight.core import persist, step
 from hindsight.core.journal import Journal
@@ -355,6 +356,8 @@ def test_the_crash_journal_gets_every_step_when_it_works_again():
                 if attr == "flush":              # the journal's own flush, on a full disk
                     j._fh = FullDisk(j._fh)
                     return real(fsync=False)
+                if attr == "step_payload" and tried[0] >= persistence.TRIES:
+                    return real(*_a, **_k)       # a step that fails this often is given up (the test below)
                 raise OSError(28, "No space left on device")
 
             def work():
@@ -396,7 +399,7 @@ def replayed(j):
 
 def test_a_step_that_can_never_be_written_is_named_and_the_others_go_on():
     def go(begin):
-        for big in (False, True):
+        for big, error in ((False, ValueError), (True, ValueError), (False, OSError), (True, OSError)):
             j = begin()
             persistence.BIG_RECORD[0] = 1 if big else persistence.BIG_RECORD_DEFAULT
             move("A", 1.0)
@@ -406,7 +409,7 @@ def test_a_step_that_can_never_be_written_is_named_and_the_others_go_on():
             def never(st, *a, **k):
                 bad[:] = bad or [st]
                 if st is bad[0]:
-                    raise ValueError("planted")
+                    raise error("planted")          # (an encoder's OSError is no full disk)
                 return real(st, *a, **k)
 
             def work():
@@ -420,10 +423,13 @@ def test_a_step_that_can_never_be_written_is_named_and_the_others_go_on():
             with_fault(step, "step_to_bytes", work, never)
             assert not persistence._BACKLOG and "steps of A aren't" in guard.notice(), (big, guard.notice())
             assert not guard.waiting("journal", "write") and "B" not in guard.notice(), guard.notice()
-            a, b = (idmap.uid_of(bpy.data.objects[n]) for n in "AB")
+            a, b = hist("A").uid, hist("B").uid
             lens, stopped = replayed(j)
             assert lens[b] == 6 and b not in stopped, (big, lens, stopped)
             assert lens[a] == 1 and stopped[a] == 7, (big, lens, stopped)      # never a step on a wrong base
+            older = Registry()
+            v1_persist.replay(older, j.read())       # an older version reads as much
+            assert {uid: len(h.entries) for uid, h in older.histories.items()} == lens
             j.truncate(0)
             persistence._mark_saved(j, "")
             assert not guard.notice(), guard.notice()
@@ -459,7 +465,7 @@ def test_steps_that_wait_have_a_limit():
         for _ in range(80):
             persistence.retry_journal()
         lens, stopped = replayed(j)
-        a, b = (idmap.uid_of(bpy.data.objects[n]) for n in "AB")
+        a, b = hist("A").uid, hist("B").uid
         assert lens[b] == 6 and b not in stopped, (lens, stopped)
         assert 0 < lens[a] < 60 and lens[a] + stopped[a] == 60, (lens, stopped)
         assert "steps of A aren't" in guard.notice(), guard.notice()

@@ -131,7 +131,7 @@ _JLOCK = threading.Lock()        # one writer at a time into the journal file
 # until all can be written or a save starts the journal again.
 _BACKLOG: list = []
 BACKLOG_MAX = [512 << 20]        # bytes of steps that may wait; what comes then is marked as lost
-TRIES = 3                        # a record that raises this often, not for the disk's sake (OSError), is marked as lost
+TRIES = 3                        # a record that raises this often, not for the disk's sake, is marked as lost
 _TRIED = [0]                     # how often the first record that waits raised so
 _LOST: dict = {}                 # history uid -> [error, its object's name once it was said], until the next save
 
@@ -250,7 +250,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _LOST.setdefault(header["hist"], [MemoryError("too many steps wait for the disk"), None])
         if header["hist"] in _LOST:          # what follows a lost step can't be recovered either
             header.update(getattr(payload_fn, "lost", {"lost": True}))
-            payload_fn = None
+            rtype, payload_fn = "META", None
     item = (rtype, header, payload_fn)
     if _writer_busy():
         _writer_queue().put((_J["journal"], *item))
@@ -261,23 +261,25 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
 
 
 def _write(j, rtype, header, fn) -> None:
+    encoded = False
     try:
         payload = fn() if fn is not None else b""
+        encoded = True
         with _JLOCK:
             if j is None or j.closed:
                 raise OSError("the journal is closed")
             j.append(rtype, header, payload)
             j.flush(fsync=False)
-    except OSError:
-        raise
     except Exception as e:
+        if encoded and isinstance(e, OSError):       # the disk's error is waited out, an encoder's OSError isn't
+            raise
         _TRIED[0] += 1
         if _TRIED[0] < TRIES:
             raise
         uid = header.get("hist")
         if uid:
             _LOST.setdefault(uid, [e, None])
-            _write(j, "STEP", {"hist": uid, "s": header.get("s"), **getattr(fn, "lost", {"lost": True})}, None)
+            _write(j, "META", {"hist": uid, "s": header.get("s"), **getattr(fn, "lost", {"lost": True})}, None)
     _TRIED[0] = 0
 
 

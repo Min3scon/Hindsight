@@ -844,6 +844,8 @@ def replay(reg, records: list) -> int:
             owner = header.get("s", owner)          # a recovered session took the journal over
         elif owner is not None and header.get("s", owner) != owner:
             continue                                # written by another Blender with the file open
+        if rtype == "META" and header.get("lost"):
+            rtype = "STEP"          # one that couldn't be written (#489); a META, so that older versions pass over it
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
         if rtype == "STEP":
@@ -857,7 +859,7 @@ def replay(reg, records: list) -> int:
                 if absorbed[-1][0] != uid and not all(c for _u, c, _s in absorbed) and uid not in stopped:
                     stopped[uid] = 0
                 absorbed.clear()
-            if header.get("lost"):                   # it couldn't be written (#489): the later ones start from it
+            if header.get("lost"):                   # the later ones start from it
                 settle(get_hist(uid, header.get("target")))
                 stopped[uid] = stopped.get(uid, 0) + 1
                 left_ops.add(header.get("op"))

@@ -78,6 +78,8 @@ def run(d):
         bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
     yield 0.5
     d.shot("not_recorded_menu")
+    d.key("ESC")                           # an open popover takes the next click for itself (Blender 5)
+    yield 0.3
     rt._observe = real_obs
     yield guard.RETRY_MAX_S + 1.0          # no self-check, no new stroke: it is tried again by itself
     d.check("recorded and the message gone when it works again", not guard.notice() and C.info(d)["len"] == 3,
@@ -108,6 +110,8 @@ def run(d):
         bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
     yield 0.5
     d.shot("not_protected_menu")
+    d.key("ESC")
+    yield 0.3
     for n in ("recorder", "datarec", "undo_sync", "adapter:rna"):      # the longest text there can be, nearly
         guard.fail(n, RuntimeError("planted"), "x", "x")
     d.redraw()
