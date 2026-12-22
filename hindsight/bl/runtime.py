@@ -1544,6 +1544,8 @@ def _multires_stops(h, pos: int) -> list:
     """D221: where a jump to pos stops on its way: just past the last Multires step it crosses, if a delta
     step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to
     the mesh, not to zeros (the state held the snapshot alone); a snapshot before it is written over anyway."""
+    lo, hi = h.reach()
+    pos = max(lo, min(pos, hi))              # as History.goto: a position past the end is the end
     fwd = pos > h.cursor
     stop, delta = None, False
     for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
