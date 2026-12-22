@@ -697,6 +697,9 @@ if __name__ == "__main__":
                 traceback.print_exc()
                 print("FAIL", fn_name)
                 R.failures.append(fn_name)
-                summary.append(f"BRK BROKE {fn_name}: {type(e).__name__}: {e}"[:480])
-    print("\n".join(summary))
+                summary.append(f"BRK BROKE {fn_name}: {type(e).__name__}: {e}"[:900].replace("\n", " "))
+    # run_tests.py shows the last 30 lines, standard error after standard output: every result goes there
+    held = [x[9:] for x in summary if x.startswith("BRK held")]
+    print("BRK held:", " ".join(held), file=sys.stderr)
+    print("\n".join(x for x in summary if not x.startswith("BRK held")), file=sys.stderr)
     R.finish()
