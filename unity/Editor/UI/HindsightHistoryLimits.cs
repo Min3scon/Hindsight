@@ -126,7 +126,12 @@ namespace Hindsight.Editor
                 b.Checkpoints.Clear();
                 b.Checkpoints.AddRange(kept);
                 if (shares) b.At -= drop;
-                else if (line == null || drop > 0 || b.From == null || !h.Branches.TryGetValue(b.From, out Branch parent) || drops[parent] > 0) { b.From = null; b.At = 0; }
+                else if (line == null || drop > 0 || b.From == null || !h.Branches.TryGetValue(b.From, out Branch parent) || drops[parent] > 0)
+                {
+                    for (int i = 0; i < b.At - drop; i++) b.Metas[i] = Relabel(b.Metas[i], b.Id); // the steps it shared are its own now
+                    b.From = null;
+                    b.At = 0;
+                }
             }
             int active = drops[h.Active];
             h.Cursor = h.Cursor < 0 ? -1 : h.Cursor - active;

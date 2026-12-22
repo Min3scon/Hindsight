@@ -916,6 +916,7 @@ namespace Hindsight.Editor
             public CheckpointHeader Other;       // while indexing: they came after another file than the one there
             public Branch Aside;                 // while indexing: the branch those records go on
             public bool Away;                    // the scene is deleted: read again when it is back (#310)
+            public bool Made;                    // no file was there at open: this one was written then, from the journal
             public string OwnFile;               // where this history goes while another file is in its place, or null
             public SceneState Current;           // the state after the last step, when checkpoints are kept
             public SceneState Cached;            // the last jump's state, at CachedAt

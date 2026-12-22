@@ -165,7 +165,7 @@ namespace Hindsight.Editor
             Settle();
             SceneHistory h = History(sceneId);
             string file = fileOf(sceneId);
-            if (seen.HasValue && seen != FileSeen(sceneId))
+            if (seen.HasValue && seen != (h.Made ? 0 : FileSeen(sceneId)))
                 throw new InvalidOperationException("The history file " + file + " changed on disk since Hindsight read it (a teammate's version, or git's). Nothing was cleared. The timeline shows that file's steps from now on; clear again if they should go.");
             if (keepLast >= 0)
             {
@@ -301,8 +301,12 @@ namespace Hindsight.Editor
                 foreach (string scene in replace)
                     if (scenes.TryGetValue(scene, out SceneHistory h))
                     {
-                        if (fileOf(scene) != null || h.FileSteps > 0) AppendBase(output, scene, h);
-                        Append(output, scene, h);
+                        h.Follows = null; // said before the first record only: a scene that is all in its file leaves nothing here
+                        foreach (EngineRecord record in Outside(scene, h))
+                        {
+                            if (h.Follows == null && (fileOf(scene) != null || h.FileSteps > 0)) AppendBase(output, scene, h);
+                            output.Append(record.Type, record.Header, record.Payload);
+                        }
                     }
                 output.Flush(true);
             }
@@ -328,24 +332,24 @@ namespace Hindsight.Editor
 
         /// <summary>A scene's history outside its file, as records <see cref="Index"/> reads back the same: each branch
         /// (parents first) from where it left its parent, then where the scene is.</summary>
-        private static void Append(EngineJournal output, string scene, SceneHistory h)
+        private static IEnumerable<EngineRecord> Outside(string scene, SceneHistory h)
         {
             foreach (Branch b in h.Branches.Values)
             {
                 int first = b.From != null ? b.At : b.Id == MainBranch ? h.FileSteps : 0;
                 var inherited = b.From != null && h.Branches.TryGetValue(b.From, out Branch parent) ? new HashSet<Checkpoint>(parent.Checkpoints) : null;
-                if (b.From != null) output.Append(MetaRecord, Header(new CheckpointHeader { kind = BranchKind, scene = scene, branch = b.Id, from = b.From, step = b.At }), new byte[0]);
-                for (int i = first; i < b.Steps.Count; i++) output.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(b.Metas[i]), b.Steps[i]);
+                if (b.From != null) yield return new EngineRecord(MetaRecord, Header(new CheckpointHeader { kind = BranchKind, scene = scene, branch = b.Id, from = b.From, step = b.At }), new byte[0]);
+                for (int i = first; i < b.Steps.Count; i++) yield return new EngineRecord(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(b.Metas[i]), b.Steps[i]);
                 foreach (Checkpoint c in b.Checkpoints)
                     if (!c.InFile && (inherited == null || !inherited.Contains(c)))
-                        output.Append(MetaRecord, Header(new CheckpointHeader { kind = CheckpointKind, scene = scene, branch = b.Id, step = c.Step, crc = c.Crc, raw = c.Raw }), c.Blob);
+                        yield return new EngineRecord(MetaRecord, Header(new CheckpointHeader { kind = CheckpointKind, scene = scene, branch = b.Id, step = c.Step, crc = c.Crc, raw = c.Raw }), c.Blob);
             }
             if (h.Cursor >= 0 || h.Branches.Count > 1)
-                output.Append(MetaRecord, Header(new CheckpointHeader { kind = CursorKind, scene = scene, branch = h.Active.Id, step = h.Position }), new byte[0]);
+                yield return new EngineRecord(MetaRecord, Header(new CheckpointHeader { kind = CursorKind, scene = scene, branch = h.Active.Id, step = h.Position }), new byte[0]);
             // Where the scene was saved (#225), unless it is the end of the main branch its file holds (opening assumes that).
             // A kept fingerprint of the scene file (U032) is written either way.
             if (h.SavedStep >= 0 && (h.SavedFile != null || !(h.FileSteps > 0 && h.SavedBranch == MainBranch && h.SavedStep == h.FileSteps)))
-                output.Append(MetaRecord, Header(new CheckpointHeader { kind = SavedKind, scene = scene, branch = h.SavedBranch, step = h.SavedStep, file = h.SavedFile }), new byte[0]);
+                yield return new EngineRecord(MetaRecord, Header(new CheckpointHeader { kind = SavedKind, scene = scene, branch = h.SavedBranch, step = h.SavedStep, file = h.SavedFile }), new byte[0]);
         }
 
         private static byte[] Header(CheckpointHeader header) => Encoding.UTF8.GetBytes(JsonUtility.ToJson(header));
@@ -436,7 +440,7 @@ namespace Hindsight.Editor
             {
                 string path = fileOf(pair.Key);
                 if (path == null || File.Exists(path) || pair.Value.Steps.Count == 0) continue;
-                try { SaveFile(pair.Key, pair.Value); }
+                try { pair.Value.Made = SaveFile(pair.Key, pair.Value); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
                     Debug.LogWarning("Hindsight could not move the history of " + pair.Key + " into " + path + " (" + e.Message + "); it stays in the engine journal.");
