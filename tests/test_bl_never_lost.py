@@ -196,6 +196,30 @@ def test_a_mesh_with_no_points_comes_back():
     check([make])
 
 
+def test_opening_the_file_makes_no_step_of_a_shown_collection():
+    """A collection only an instance shows is recorded as a snapshot, its meshes in it. Blender sets a bit on a mesh
+    when it works out its texture space and clears it when the file is read: no change of the user's, so opening the
+    file makes no "changed without Hindsight" step (which dropped the steps ahead)."""
+    import os
+    import tempfile
+    S.setup()
+    L.track_all()
+    L.tick_like("baseline")
+    at0 = L.max_seq()
+    ob = instance()
+    ob.name = "T_instance"
+    S.one().collection.objects.link(ob)
+    L.tick_like("made")
+    S.move_y()
+    L.tick_like("moved")
+    L.goto_after(at0)
+    seq = L.max_seq()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_nl_"), "f.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert L.max_seq() == seq, f"opening the file made a step: {L.max_seq()} after {seq}"
+
+
 def test_kept_objects_are_in_no_scene_and_make_no_note():
     """What the history can't make again stays in the file when its making is undone: in no scene (so in no render
     and no time lapse), and the data only it uses is nothing to tell the user about."""
