@@ -90,7 +90,8 @@ jobs:
           B="${{ steps.blender.outputs.exe }}"
           git worktree add -q ../base 2cef445
           cp tests/test_bl_settings_held.py tests/test_bl_idprops_held.py ../base/tests/
-          for t in settings_held idprops_held; do
+          for m in 1 2 3; do echo "=== STALE $m"; "$B" --background --factory-startup --python stale.py > stale.txt 2>&1 && echo "exit 0" || echo "exit $?"; grep "STALE\|Writing\|egmentation" stale.txt || true; done
+          for t in settings_held idprops_held panels; do
             echo "=== BASE $t"; (cd ../base && python tools/ci/run_suite.py --blender "$B" test_bl_$t) || true
           done
           rc=0
@@ -177,6 +178,7 @@ jobs:
         run: |
           rc=0
           for n in 1 2 3 4 5; do echo "=== NEW hands3 round $n"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || rc=1; done
+          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-300 | head -24 || true
           exit $rc
       - name: hands3 two rounds without the fix
         if: success() || failure()
@@ -191,6 +193,12 @@ jobs:
           cp tests_ui/scenarios/hands.py tests_ui/scenarios/s_hands3.py ../base/tests_ui/scenarios/
           cd ../base && python tests_ui/hs_ui.py build
           for n in 1 2; do echo "=== BASE hands3 round $n"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || true; done
+          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-300 | head -24 || true
+          cd "$GITHUB_WORKSPACE" && git worktree add -q ../movie origin/v2/fix-movie-rig
+          cp tests_ui/scenarios/hands.py tests_ui/scenarios/s_hands3.py ../movie/tests_ui/scenarios/
+          cd ../movie && python tests_ui/hs_ui.py build
+          for n in 1 2 3; do echo "=== MOVIE hands3 round $n"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || true; done
+          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-300 | head -24 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

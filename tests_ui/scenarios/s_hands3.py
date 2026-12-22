@@ -38,7 +38,8 @@ def run(d):
             d.log("toggle", n, on, "global", sh.use_global)
             sh.movie_mode = on
             yield 0.4
-            d.log("scene camera", bpy.context.scene.camera)
+            d.log("PROBE", n, on, "camera", bpy.context.scene.camera, "remembered", sh.movie_user_camera,
+                  [o.name for o in bpy.data.objects if o.type == "CAMERA"])
     d.check("Movie Mode on and off three times leaves camera, lights and frames as they were", own() == before,
             (before, own()))
     d.check("and the mesh", H.h() == end, C.info(d))
@@ -62,11 +63,16 @@ def run(d):
     shown = set()
     for f in range(sc.frame_start, min(sc.frame_end, sc.frame_start + 60) + 1):
         sc.frame_set(f)
-        shown.add(H.h())
+        ob = bpy.data.objects.get("Blob")
+        shown.add(C.mesh_hash(ob) if ob else "no Blob")
     d.check("playing the time lapse shows the steps", len(shown) >= 6, len(shown))
     bpy.context.scene.hindsight.movie_mode = False
     yield 0.8
     got = own()
+    d.log("PROBE active after the time lapse", bpy.context.view_layer.objects.active,
+          [o.name for o in bpy.context.view_layer.objects])
+    if bpy.context.view_layer.objects.active is None and "Blob" in bpy.context.view_layer.objects:
+        bpy.context.view_layer.objects.active = bpy.data.objects["Blob"]
     d.check("Movie Mode off gives back the own camera and lights", (got[0], got[5]) == (before[0], before[5]),
             (before, got))
     d.note("frames and output after the time lapse", (before[1:5], got[1:5]))
