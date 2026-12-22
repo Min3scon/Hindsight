@@ -54,7 +54,8 @@ namespace Hindsight.Editor
         /// <summary>The full path of a saved scene's history file, or null for a scene not saved under Assets.</summary>
         public static string PathOfScene(string sceneId)
         {
-            if (!Guid.TryParseExact(sceneId ?? string.Empty, "N", out _)) return null;
+            // TryParseExact also takes capitals and spaces around: a second name for the same file.
+            if (!Guid.TryParseExact(sceneId ?? string.Empty, "N", out Guid id) || id.ToString("N") != sceneId) return null;
             string scene = AssetDatabase.GUIDToAssetPath(sceneId);
             if (!scene.StartsWith("Assets/", StringComparison.Ordinal) || !scene.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) return null;
             return Path.GetFullPath(SiblingOf(scene));

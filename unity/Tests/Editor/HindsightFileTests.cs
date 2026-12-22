@@ -347,6 +347,8 @@ namespace Hindsight.Editor.Tests
             }
             Assert.IsTrue(File.Exists(TestFolder + "/Level.hindsight"), "saving writes the history next to the scene");
             Assert.AreEqual(Path.GetFullPath(TestFolder + "/Level.hindsight"), HindsightFile.PathOfScene(guid));
+            foreach (string other in new[] { null, "", guid.ToUpperInvariant(), " " + guid, guid + " ", guid + "\n", "{" + guid + "}", "../" + guid, scenePath })
+                Assert.IsNull(HindsightFile.PathOfScene(other), "not a scene id as Unity writes it: '" + other + "'");
             var asset = AssetDatabase.LoadAssetAtPath<HindsightHistoryAsset>(TestFolder + "/Level.hindsight");
             Assert.IsNotNull(asset, "the importer shows the file as an asset");
             Assert.IsEmpty(asset.error);
