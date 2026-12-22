@@ -178,6 +178,9 @@ def set_registry(r: Registry) -> None:
     _NATIVE_PENDING.clear()
     WEIGHTS_CLAMPED.clear()
     _TRACK.update(name=None, uid=None, mode=None)
+    # what waited in the file before: this one can hold the same ids
+    for waiting in (_SHAPES_STALE, _PAUSED, _DYN_WANT, adapters._PENDING_UV, adapters._LOOSE_GONE):
+        waiting.clear()
     multires.forget()
     with contextlib.suppress(Exception):
         datarec.forget()

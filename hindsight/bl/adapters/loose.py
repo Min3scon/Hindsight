@@ -236,6 +236,7 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
             x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
             if x is None:
                 return False
+            x.use_fake_user = rec[4]        # loading clears it
             td.libraries.write(out, {x}, fake_user=False)
         with open(out, "rb") as fh:
             w = fh.read()
