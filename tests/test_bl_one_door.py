@@ -1,8 +1,10 @@
 """#309: a step that can't be crossed (locked, unknown, damaged) or read just now, met by everything that looks at steps."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import ast
+import copy
 import itertools
 import pathlib
+import re
 import bpy
 import numpy as np
 import tests.harness as H
@@ -10,7 +12,7 @@ from hindsight.bl import datarec, guard, runtime
 from hindsight.core.history import Entry, History
 from hindsight.core.native import ENGINE
 from hindsight.core.step import WALL, with_encoding
-from hindsight.core.types import DELTA
+from hindsight.core.types import DATA, DELTA
 from tests import t1_gate_lib as L, t1_ops as T, test_bl_join as J
 from tests.t1_real_undo import RealUndo
 from tests.test_bl_no_silent_loss_outside import change_outside, reopen, saved
@@ -311,13 +313,74 @@ def test_no_memory_for_the_switch_ahead_while_a_change_is_recorded():
 
 
 def test_a_switch_of_mesh_that_lacks_a_mesh_is_damaged():
-    """Q"""
+    """Q: one mesh gone, plain data where the two should be, or another kind of step: the jump stops beside it."""
     h = switched()
-    e = next(e for e in h.entries if datarec.is_switch(e.meta))
-    step = e.load()
-    del step.extra["_snapshots"]["after"]
-    e.step, e.sound = step, None
-    assert h.step(h.entries.index(e)) is None and e.sound is False
+    n, at = len(h.entries), next(i for i, e in enumerate(h.entries) if datarec.is_switch(e.meta))
+    e = h.entries[at]
+    whole = e.load()
+    snaps, bad = whole.extra["_snapshots"], []
+    for name, value, kind in (("no after", {"before": snaps["before"]}, DATA),
+                              ("no before", {"after": snaps["after"]}, DATA),
+                              ("empty", {}, DATA), ("none", None, DATA), ("numbers", {"before": 5, "after": 5}, DATA),
+                              ("a list", [1, 2], DATA), ("nothing in both", {"before": None, "after": None}, DATA),
+                              ("another kind", {}, DELTA)):
+        runtime._goto_history(h, n, True)
+        step = copy.copy(whole)
+        step.kind, step.extra = kind, {**whole.extra, "_snapshots": value}
+        e.step, e.sound, unknown = step, None, h.unknown
+        try:
+            runtime._goto_history(h, 0, True)
+            if (h.cursor, e.sound) != (at + 1, False) or "damaged" not in runtime._refused(h, 0):
+                bad.append((name, h.cursor, e.sound))
+        except Exception as x:
+            bad.append((name, repr(x)))
+        e.step, e.sound, h.unknown = whole, None, unknown
+    assert not bad, bad
+    runtime._goto_history(h, 0, True)
+    assert h.cursor == 0
+
+
+def test_values_after_a_failed_jump():
+    """The jump went back over two moves before it failed: the next move is one step, from where the object is."""
+    setup()
+    ob = H.make_mesh(300, name="A")
+    datarec.set_tracked(ob, True)
+    L.tick_like("start")
+    shift("A", 0.5)
+    runtime.commit(ob, full=True)
+    for x in (1.0, 2.0):
+        ob.location.x = x
+        L.tick_like("move")
+    h = runtime.history_of(ob)
+    n = len(h.entries)
+    assert [e.kind for e in h.entries[-2:]] == [DATA, DATA] and h.entries[n - 3].kind != DATA
+    assert failing(once(History, "_cross", MemoryError("planted"), lambda e, *x: e is h.entries[n - 3]),
+                   runtime._goto_history, h, 0, True) == "MemoryError"
+    assert (h.cursor, ob.location.x) == (n, 2.0)
+    ob.location.y = 7.0
+    L.tick_like("move")
+    assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
+    for p, want in ((n, (2.0, 0.0)), (n - 1, (1.0, 0.0)), (n + 1, (2.0, 7.0))):
+        runtime._goto_history(h, p, True)
+        assert tuple(ob.location[:2]) == want, (p, tuple(ob.location))
+
+
+def test_no_memory_and_damage_name_the_same_step():
+    _p, truth = saved("number", True)
+    h, n = runtime.history_of(obj()), len(truth) - 1
+    at = next(i for i, e in enumerate(h.entries) if i and e.kind != DELTA)      # the engine crosses the strokes
+    whole = h.entries[at]
+    for start, goal, beside in ((0, n, at), (n, 0, at + 1)):
+        runtime.goto(C, start)
+        for e in h.entries:
+            e.pack()
+        assert not failing(once(Entry, "load", MemoryError("planted"), lambda e: e is whole), runtime.goto, C, goal)
+        memory = runtime._TOLD[0]
+        assert h.cursor == beside and "memory" in memory, (h.cursor, memory)
+        whole.sound, h.unknown = False, h.unknown + 1
+        damaged = runtime._refused(h, goal)
+        whole.sound, h.unknown = None, h.unknown - 1
+        assert [re.findall(r"step (\d+)", x) for x in (memory, damaged)] == [[str(beside)]] * 2, (memory, damaged)
 
 
 def test_writing_fails_after_another_object_is_written():

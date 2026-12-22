@@ -284,7 +284,7 @@ def test_encoding_32_is_only_an_unjoin_step():
     b = S.step_to_bytes(S.Step(seq=1, label="x", mode="SCULPT", target="t", time=1.0, kind=S.DELTA))
     for read in (S.step_from_bytes, S.read_header):
         try:
-            read(S._numbered(b, S.UNJOIN_ENCODING))
+            read(S.with_encoding(b, S.UNJOIN_ENCODING))
         except S.CorruptStep:
             continue
         raise AssertionError(f"{read.__name__} accepted it")
