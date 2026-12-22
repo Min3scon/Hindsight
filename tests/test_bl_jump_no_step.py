@@ -5,7 +5,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.core import globaltl
-from hindsight.bl import idmap, runtime
+from hindsight.bl import adapters, datarec, idmap, runtime
 
 C = bpy.context
 D = bpy.data
@@ -60,8 +60,6 @@ def r_scene_camera():
 def r_second_scene_camera():
     other = D.scenes.new("Other")
     other.camera = D.objects["Target"] if "Target" in D.objects else add("Target", D.cameras.new("Target"))
-    from hindsight.bl import datarec
-    datarec.set_tracked(other, True)
     return lambda: D.scenes["Other"].camera
 
 
@@ -175,6 +173,8 @@ def start(ref, first="Target"):
     idmap.forget()
     C.view_layer.update()
     L.track_all()
+    for sc in D.scenes:
+        datarec.set_tracked(sc, True)
     L.tick_like("baseline")
     assert read() == D.objects["Target"], "the test's own reference isn't set"
     return read
@@ -195,10 +195,13 @@ def there_and_back(ref, gone, first):
         assert steps() == made, f"turn {turn}: a jump to the start made a step: {made} became {steps()}"
         assert sorted(o.name for o in D.objects) == names, f"turn {turn}, start: {sorted(o.name for o in D.objects)}"
         assert read() == D.objects["Target"], f"turn {turn}: the reference isn't back: {read()}"
+        # nothing waits any more: no "Bring back" button, no warning, nothing in the saved file
+        assert not adapters.MISSING_REFS, f"turn {turn}, start: still waiting {adapters.MISSING_REFS}"
         runtime.global_goto(C, n)
         L.tick_like("at the end")
         assert steps() == made, f"turn {turn}: a jump to the end made a step: {made} became {steps()}"
         assert sorted(o.name for o in D.objects) == after, f"turn {turn}, end: {sorted(o.name for o in D.objects)}"
+        assert not adapters.MISSING_REFS, f"turn {turn}, end: still waiting {adapters.MISSING_REFS}"
 
 
 def changed_after_a_jump(change, read):
