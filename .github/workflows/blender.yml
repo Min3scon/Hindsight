@@ -88,10 +88,9 @@ jobs:
       - name: Red without the fix, green with it
         run: |
           B="${{ steps.blender.outputs.exe }}"
-          git worktree add -q ../base 2cef445
-          cp tests/test_bl_settings_held.py tests/test_bl_idprops_held.py ../base/tests/
-          for m in 1 2 3; do echo "=== STALE $m"; "$B" --background --factory-startup --python stale.py > stale.txt 2>&1 && echo "exit 0" || echo "exit $?"; grep "STALE\|Writing\|egmentation" stale.txt || true; done
-          for t in settings_held idprops_held panels; do
+          git worktree add -q ../base 126cc57
+          cp tests/test_bl_settings_held.py ../base/tests/
+          for t in settings_held; do
             echo "=== BASE $t"; (cd ../base && python tools/ci/run_suite.py --blender "$B" test_bl_$t) || true
           done
           rc=0
@@ -167,7 +166,7 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run first_setting --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600
-      - name: hands3 five rounds with the fix
+      - name: First setting without the removal fix
         if: success() || failure()
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -176,29 +175,10 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
           HS_UI_XSHOT: "1"
         run: |
-          rc=0
-          for n in 1 2 3 4 5; do echo "=== NEW hands3 round $n"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || rc=1; done
-          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-300 | head -24 || true
-          exit $rc
-      - name: hands3 two rounds without the fix
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          git worktree add -q ../base 2cef445
-          cp tests_ui/scenarios/hands.py tests_ui/scenarios/s_hands3.py ../base/tests_ui/scenarios/
+          git worktree add -q ../base 126cc57
+          cp tests_ui/scenarios/s_first_setting.py ../base/tests_ui/scenarios/
           cd ../base && python tests_ui/hs_ui.py build
-          for n in 1 2; do echo "=== BASE hands3 round $n"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || true; done
-          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-300 | head -24 || true
-          cd "$GITHUB_WORKSPACE" && git worktree add -q ../movie origin/v2/fix-movie-rig
-          cp tests_ui/scenarios/hands.py tests_ui/scenarios/s_hands3.py ../movie/tests_ui/scenarios/
-          cd ../movie && python tests_ui/hs_ui.py build
-          for n in 1 2 3; do echo "=== MOVIE hands3 round $n"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || true; done
-          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-300 | head -24 || true
+          echo "=== BASE first_setting"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run first_setting --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 200 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

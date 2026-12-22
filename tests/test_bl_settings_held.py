@@ -70,7 +70,27 @@ def test_after_a_load_and_a_removal_the_settings_work():
     assert sc.hindsight.use_global
 
 
-for fn in (test_a_reference_held_across_a_save_still_works, test_drawing_and_reading_store_nothing_in_the_file,
-           test_a_setting_changed_in_the_sidebar_goes_to_the_scene, test_after_a_load_and_a_removal_the_settings_work):
+def test_a_reference_held_across_a_removal_still_works():
+    H.fresh()
+    sc = bpy.context.scene
+    sh = sc.hindsight
+    sh.frames_per_step = 7
+    sh.filter_mode = "BLACKLIST"
+    sh.filter_collections.add()
+    cleanup.remove()
+    assert props.stored(sc), "the removal freed the settings a script holds"
+    assert not props._group(sc).keys(), "a setting is still in the file"
+    assert sh.frames_per_step == 2 and sh.filter_mode == "NONE" and not sh.filter_collections
+    sh.frames_per_step = 5
+    assert sc.hindsight.frames_per_step == 5, "a write after the removal was lost"
+    del sh
+    cleanup.remove()
+    assert not props.stored(sc), "nobody holds the settings, and they are still in the file"
+
+
+for fn in (test_a_reference_held_across_a_save_still_works, test_a_reference_held_across_a_removal_still_works,
+           test_drawing_and_reading_store_nothing_in_the_file,
+           test_a_setting_changed_in_the_sidebar_goes_to_the_scene,
+           test_after_a_load_and_a_removal_the_settings_work):
     H.run(fn)
 H.finish()

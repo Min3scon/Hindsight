@@ -1,5 +1,6 @@
 """Scene-level Hindsight settings (saved in the .blend)."""
 import contextlib
+import sys
 import types
 
 import bpy
@@ -7,17 +8,23 @@ import bpy
 from . import reg
 
 
-def stored(scene) -> bool:
-    """True when the scene stores Hindsight's settings. Reading scene.hindsight would add them."""
+def _group(scene):
+    """The scene's settings as Blender stores them, or None. Reading scene.hindsight would add them."""
     get = getattr(scene, "bl_system_properties_get", None)       # Blender 5; Blender 4: custom properties
     sp = get() if get is not None else scene
-    return sp is not None and "hindsight" in sp.keys()
+    return sp.get("hindsight") if sp is not None else None
+
+
+def stored(scene) -> bool:
+    """True when the scene stores Hindsight's settings, also when every one is at its default."""
+    return _group(scene) is not None
 
 
 # Reading scene.hindsight makes Blender store the group, and taking it out again frees memory a button or a
 # script may still point at: its writes are lost on every version (#324, #325). So only a change makes it.
 _DEFAULTS = types.MappingProxyType({})      # every setting's default value, while registered
 _IN_HAND = [False]                          # a setting was just changed on the sidebar's stand-in
+_REFS = [0]                                 # references to the settings class while nobody holds any settings
 
 
 class _Defaults:
@@ -44,7 +51,25 @@ def ui_settings(context):
     scene = getattr(context, "scene", None)
     if scene is None or not _DEFAULTS:
         return getattr(scene, "hindsight", None)
-    return scene.hindsight if stored(scene) and not _IN_HAND[0] else bpy.context.window_manager.hindsight_unset
+    # an empty group may be on its way out (drop_empty): no button may point at it
+    return scene.hindsight if _group(scene) and not _IN_HAND[0] else bpy.context.window_manager.hindsight_unset
+
+
+def reset(scene):
+    """Every setting back to its default, in place: whoever holds the settings can still use them."""
+    for k in _DEFAULTS:
+        scene.hindsight.property_unset(k)
+
+
+def drop_empty():
+    """Take the empty groups out of the scenes, but not while a script holds one: every settings object in
+    Python holds its class. As a timer it runs after the panels were drawn again, and until it could."""
+    if sys.getrefcount(HINDSIGHT_PG_scene) > _REFS[0]:
+        return 1.0
+    for scene in bpy.data.scenes:
+        if scene.library is None and stored(scene) and not _group(scene):
+            scene.property_unset("hindsight")
+    return None
 
 
 def drop_stand_in():
@@ -192,14 +217,16 @@ def register():
     _DEFAULTS = types.MappingProxyType(
         {p.identifier: () if p.type == "COLLECTION" else getattr(p, "default", None)
          for p in HINDSIGHT_PG_scene.bl_rna.properties if p.identifier not in ("rna_type", "name")})
+    _REFS[0] = sys.getrefcount(HINDSIGHT_PG_scene)
 
 
 def unregister():
     global _DEFAULTS
     _DEFAULTS = types.MappingProxyType({})
     _IN_HAND[0] = False
-    if bpy.app.timers.is_registered(_let_go):
-        bpy.app.timers.unregister(_let_go)
+    for timer in (_let_go, drop_empty):
+        if bpy.app.timers.is_registered(timer):
+            bpy.app.timers.unregister(timer)
     for owner, name in ((bpy.types.Scene, "hindsight"), (bpy.types.WindowManager, "hindsight_unset")):
         with contextlib.suppress(AttributeError):
             delattr(owner, name)
