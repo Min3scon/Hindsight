@@ -26,10 +26,11 @@ namespace Hindsight.Editor
         {
             get
             {
-                if (preferences == null) preferences = FindLive();
                 if (preferences == null)
                 {
-                    preferences = HindsightSettingsStore.Load(StorePath, AssetDatabase.LoadAssetAtPath<HindsightPreferences>(PreferencesPath));
+                    preferences = FindLive();
+                    if (preferences != null) HindsightSettingsStore.Prepare(preferences);   // an older version may have made it, greyed out (#431)
+                    else preferences = HindsightSettingsStore.Load(StorePath, AssetDatabase.LoadAssetAtPath<HindsightPreferences>(PreferencesPath));
                     preferences.name = LiveName;
                 }
                 return preferences;
@@ -134,7 +135,7 @@ namespace Hindsight.Editor
             return prefs;
         }
 
-        private static void Prepare(HindsightPreferences prefs)
+        internal static void Prepare(HindsightPreferences prefs)
         {
             if (prefs.colours == null) prefs.colours = ScriptableObject.CreateInstance<HindsightColours>();
             prefs.name = "Hindsight Settings";

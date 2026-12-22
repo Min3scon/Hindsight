@@ -47,9 +47,26 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
-        public void EverySettingCanBeEdited()   // #431
+        public void EverySettingCanBeEdited() => AssertEditable(Load(path, null));   // #431
+
+        [UnityTest]
+        public IEnumerator SettingsMadeByAnOlderVersionCanBeEditedAfterTheReload()   // #431: an update in an open editor
         {
-            HindsightPreferences prefs = Load(path, null);
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            prefs.hideFlags = prefs.colours.hideFlags = HideFlags.HideAndDontSave;
+            SessionState.SetInt("HS_OldFrames", prefs.timelapseFrameCount);
+            prefs.timelapseFrameCount = 777;     // not saved, so only this same object has it
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            prefs = HindsightSettings.Preferences;
+            int frames = prefs.timelapseFrameCount;
+            prefs.timelapseFrameCount = SessionState.GetInt("HS_OldFrames", frames);
+            Assert.AreEqual(777, frames, "the same object is used again");
+            AssertEditable(prefs);
+        }
+
+        private static void AssertEditable(HindsightPreferences prefs)
+        {
             foreach (Object o in new Object[] { prefs, prefs.colours })
                 using (var serialized = new SerializedObject(o))
                 {

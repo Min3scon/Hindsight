@@ -83,6 +83,7 @@ Faster and lighter:
 
 Fixed:
 
+- Unity: Hindsight's settings can be changed and "Create time lapse" can be pressed; both were greyed out. Updating the package in an open editor is enough, without restarting Unity.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.
