@@ -132,6 +132,7 @@ def test_clear_history():
 
 
 def test_clear_history_in_edit_mode():
+    """Red until #337 is fixed."""
     H.fresh()
     ob, _ = cube(strokes=3)
     H.enter(ob, "EDIT")
@@ -204,6 +205,8 @@ def test_remove_data():
     H.enter(ob, "SCULPT")
     walk(ob, states)
     press("Remove Hindsight data from this file", delete_folder=True)
+    with_id = lambda: [(o.name, o.mode) for o in bpy.data.objects if o.get(idmap.UID_PROP)]
+    assert not with_id(), f"ids left on the objects: {with_id()}"
     assert step_line() is None
     ob, _ = save_and_reopen(path)
     assert step_line() is None, step_line()
@@ -211,7 +214,7 @@ def test_remove_data():
     assert persistence.TEXT_NAME not in bpy.data.texts, "the history in the file"
     beside = [f for f in os.listdir(os.path.dirname(path)) if not f.startswith("work.blend")]
     assert not beside, f"left beside the file: {beside}"
-    assert not [o.name for o in bpy.data.objects if o.get(idmap.UID_PROP)], "ids left on the objects"
+    assert not with_id(), f"ids are back after reopening: {with_id()}"
     H.assert_same(H.snapshot(ob), states[3], "Cube")
     H.assert_same(H.snapshot(bpy.data.objects["Other"]), other_states[2], "Other")
     assert tuple(bpy.data.objects["Other"].location) == (3, 0, 0)

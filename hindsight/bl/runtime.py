@@ -2169,6 +2169,12 @@ def reset_all(context) -> None:
     for ob in bpy.data.objects:
         if _REG.history_for(obj_uid(ob) or "") is not None:
             reset_history(context, ob)
+    for h in _REG.histories.values():        # #338: a deleted object's steps go too
+        if h.entries and not any(idmap.find(m) for m in h.members):
+            at = h.cursor
+            h.reset()
+            _journal("RESET", {"hist": h.uid, "at": at})
+    tag_redraw_all()
 
 
 OUTSIDE_LABEL = "Changes Outside Hindsight"
