@@ -208,10 +208,11 @@ def _interrupted_in_blender_5() -> tuple:
 
 
 def _open_as(path, which):
-    """Open what Blender 4.5 ("older") or Blender 5 ("newer") reads at this path; the session before ends as in a crash."""
+    """Open what Blender 4.5 ("older") or Blender 5 ("newer") reads at this path, or a save both read the same ("same").
+    The session before ends as in a crash."""
     shutil.copy(f"{path}.{which}", path)
     real = persistence._may_be_older_copy
-    persistence._may_be_older_copy = lambda *_a: which == "older"
+    persistence._may_be_older_copy = lambda _t, blender, _s: which == "older" or which == "newer" and blender == (4,)
     try:
         bpy.ops.wm.open_mainfile(filepath=path)
     finally:
@@ -280,7 +281,104 @@ def test_blender_45_brings_back_its_own_steps_in_an_older_copy():
     assert steps() == made, f"{len(steps())} of {len(made)} steps: the crash record is of this very save"
 
 
-for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
+def _record(path, beside) -> str:
+    was, persistence._J["beside"] = persistence._J["beside"], path if beside else None
+    try:
+        return persistence.journal_path(path)
+    finally:
+        persistence._J["beside"] = was
+
+
+# The file's own record and the one beside it: none (-), of the save that is read (t), of another save with steps (o) or
+# without (e). Then what each opening does. B: the steps come back. T: told, once, that steps belong to another save.
+# L: told that Blender 5 has steps. o, b: that record (own, beside) is another save's and stays as it was
+STATES = {        # 4.5 reads the older save, 5 the newer one, both read the same
+    "--": ("", "", ""),        "-t": ("B", "B", "B"),       "-o": ("T", "b", "T"),
+    "t-": ("B", "B", "B"),     "tt": ("B", "B", "B"),       "to": ("BT", "Bb", "BT"),
+    "o-": ("Lo", "T", "T"),    "ot": ("BLo", "BT", "BT"),   "oo": ("TLo", "Tb", "T"),
+    "e-": ("o", "", ""),       "et": ("Bo", "B", "B"),      "eo": ("To", "b", "T"),
+}
+
+
+def test_every_opening_finds_its_record_and_leaves_none_behind():
+    path, _made = _interrupted_in_blender_5()
+    shutil.copy(path + ".newer", path + ".same")
+    own, beside = _record(path, False), _record(path, True)
+    recs, saved = {}, {}
+    for which in ("older", "newer"):
+        persistence._close_journal()
+        for p in (own, beside):
+            if os.path.exists(p):
+                os.remove(p)
+        _open_as(path, which)
+        saved[which] = len(steps())
+        for kind in ("e", "o"):
+            if kind == "o":
+                _step(9.0)
+            persistence.drain_journal_writer()
+            persistence._J["journal"].flush()
+            with open(persistence._J["path"], "rb") as fh:
+                recs[which, kind] = fh.read()
+    wrong = []
+    for state, row in STATES.items():
+        for which, want in zip(("older", "newer", "same"), row, strict=True):
+            this, other = ("older", "newer") if which == "older" else ("newer", "older")
+            persistence._close_journal()
+            put = {}
+            for p, kind in zip((own, beside), state, strict=True):
+                if os.path.exists(p):
+                    os.remove(p)
+                if kind != "-":
+                    put[p] = recs[(this, "o") if kind == "t" else (other, kind)]
+                    with open(p, "wb") as fh:
+                        fh.write(put[p])
+            _open_as(path, which)
+            told = [t for _sev, t in runtime.load_notes]
+            got = "B" * (len(steps()) > saved[this]) + "T" * told.count(persistence.OTHER_SAVE_TEXT)
+            got += "L" * told.count(persistence.LEFT_IN_5_TEXT)
+            for p, kind, name in zip((own, beside), state, "ob", strict=True):
+                if kind in "oe" and os.path.exists(p):
+                    with open(p, "rb") as fh:
+                        got += name * (fh.read() == put[p])
+            if os.path.exists(beside) and "b" not in got and persistence._J["path"] != beside:
+                got += " (left behind)"
+            if got != want:
+                wrong.append((state, which, got, want))
+    assert not wrong, wrong
+
+
+def test_steps_come_back_after_a_save_with_hindsight_off():
+    """Blender 4.5 goes on beside Blender 5's record; the save made without Hindsight is one both Blenders read."""
+    path, _made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    _step(7.0)
+    sys.modules["hindsight"].unregister()
+    try:
+        bpy.ops.wm.save_mainfile()
+    finally:
+        sys.modules["hindsight"].register()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    shutil.copy(path, path + ".same")
+    _step(8.0)
+    _step(9.0)
+    made = steps()
+    for _again in range(2):
+        _open_as(path, "same")
+        assert steps() == made, f"{len(steps())} of {len(made)} steps"
+    bpy.ops.wm.save_mainfile()
+    assert not os.path.exists(_record(path, True)), "a record is left beside the file's own"
+
+
+def test_removing_the_data_removes_both_records():
+    path, _made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    _step(7.0)
+    cleanup.remove()
+    assert not [p for p in (_record(path, False), _record(path, True)) if os.path.exists(p)]
+
+
+for t in (test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
+          test_removing_the_data_removes_both_records, test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
           test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy,
           test_blender_45_reads_the_history_whatever_saved_in_holds, test_blender_45_leaves_the_crash_record_of_blender_5,
