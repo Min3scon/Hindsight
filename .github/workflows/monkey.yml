@@ -1,0 +1,117 @@
+# A monkey uses Blender with Hindsight in a real window (Xvfb): random actions from a seed, checks every 20
+# actions, and a shrunk list for each seed that fails (tools/ci/monkey.py, tests_ui/scenarios/s_monkey.py).
+# Every night with new seeds, and by hand (Actions tab, "Monkey", Run workflow). The seed is in the log.
+name: Monkey
+
+on:
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: 'Blender versions (JSON list)'
+        default: '["4.2","4.5","5.2","5.3"]'
+      first_seed:
+        description: 'First seed (empty = from the run number)'
+        default: ''
+      actions:
+        description: 'Actions per seed'
+        default: '200'
+      ban:
+        description: 'Actions to leave out, comma-separated (movie,scope,...)'
+        default: ''
+      long_minutes:
+        description: 'Minutes of the two long runs that watch memory, files, threads and timers'
+        default: '30'
+  push:
+    branches: [v2/monkey-ci, v2/monkey-join]
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  LIBGL_ALWAYS_SOFTWARE: "1"
+  GALLIUM_DRIVER: llvmpipe
+  MESA_GL_VERSION_OVERRIDE: "4.5"
+  MESA_GLSL_VERSION_OVERRIDE: "450"
+
+jobs:
+  monkey:
+    name: ${{ matrix.version }} ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.2","5.3"]') }}
+        part: ["diag"]
+        include:
+          - {version: "4.5", part: long}
+          - {version: "5.3", part: long}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries, Xvfb and Mesa software rendering
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
+            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0
+      - id: resolve
+        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-tarball-${{ steps.resolve.outputs.filename }}
+      - id: blender
+        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+      - run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Put a blender command on PATH that asks for the OpenGL backend
+        run: |
+          mkdir -p ~/shim
+          cat > ~/shim/blender <<EOF
+          #!/bin/sh
+          if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
+          exec "${{ steps.blender.outputs.exe }}" --gpu-backend opengl "\$@"
+          EOF
+          chmod +x ~/shim/blender
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+      - run: python tests_ui/hs_ui.py build
+      - name: Monkey
+        env:
+          VERSION: ${{ matrix.version }}
+          PART: ${{ matrix.part }}
+          FIRST: ${{ github.event.inputs.first_seed || github.run_number }}
+          ACTIONS: ${{ github.event.inputs.actions || '200' }}
+          BAN: ${{ github.event.inputs.ban }}
+          LONG: ${{ github.event.inputs.long_minutes || '30' }}
+        shell: bash
+        run: |
+          python tools/ci/monkey.py --self-test
+          if [ "$PART" = diag ]; then
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/diag.py "$VERSION" | tee monkey.txt
+            exit 0
+          fi
+          if [ "$PART" = off ]; then              # the control: the driver must pass without Hindsight
+            case "$VERSION" in 4.2) v=301-303;; 4.5) v=304-306;; 5.2) v=307-309;; *) v=310-312;; esac
+            MONKEY_OFF=1 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tools/ci/monkey.py --blender "$VERSION" --seeds "$v" --actions 100 --minutes 34 | tee monkey.txt
+            exit 0
+          fi
+          if [ "$PART" = long ]; then
+            set -- --seeds "$FIRST" --long "$LONG"
+          else
+            # three seeds a job; the versions and nights never share one
+            case "$VERSION" in 4.2) v=0;; 4.5) v=1;; 5.2) v=2;; 5.3) v=3;; *) v=4;; esac
+            s=$(( FIRST * 100 + v * 10 + PART * 3 ))
+            set -- --seeds "$s-$((s + 2))" --actions "$ACTIONS"
+          fi
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tools/ci/monkey.py --blender "$VERSION" "$@" --minutes 34 --ban "$BAN" | tee monkey.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: monkey-${{ matrix.version }}-${{ matrix.part }}
+          path: |
+            monkey.txt
+            ci-out/monkey
