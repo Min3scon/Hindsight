@@ -28,7 +28,10 @@ def _run(change="", before=""):
         site = os.path.join(tmp, "site")
         with zipfile.ZipFile(_wheel()) as z:
             z.extractall(site)
-        code = (f"import os, sys, glob\nSITE = {site!r}\nsys.path[:0] = [SITE, {os.path.dirname(os.path.dirname(os.path.dirname(pkg)))!r}]\n"
+        code = (f"import os, sys, glob\nSITE = {site!r}\n"
+                # an engine installed for this Python (CI does that) would be found instead
+                "sys.path[:] = [p for p in sys.path if not os.path.isdir(os.path.join(p, 'hindsight_native'))]\n"
+                f"sys.path[:0] = [SITE, {os.path.dirname(os.path.dirname(os.path.dirname(pkg)))!r}]\n"
                 f"ENGINE = os.path.join(SITE, 'hindsight_native')\n{change}\n{before}\n"
                 "try:\n    from bl_ext.user_default.hindsight.core import native\n    print('LOADED')\n"
                 "except ImportError as err:\n    print(type(err).__name__, err, 'IMPORTED', 'hindsight_native' in sys.modules)\n")

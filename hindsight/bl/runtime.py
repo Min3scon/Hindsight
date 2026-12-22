@@ -1770,7 +1770,7 @@ def _groups(vis) -> list:
     sidebar and Movie Mode ask for it on every redraw and every frame, and building it walks and sorts every step.
     A step recorded at the end of one history (the usual case) extends the kept groups; anything else
     (a history gains, loses or replaces steps or objects, what is visible changes) builds them again."""
-    return globaltl.kept_groups(_GROUPS, _GROUPS_VER, _REG, vis)
+    return globaltl.kept_groups(_GROUPS, _GROUPS_VER, reg(), vis)
 
 
 _GROUPS_VER = [0]
@@ -1778,7 +1778,7 @@ _GROUPS_VER = [0]
 
 def _extend_groups(vis, sigs):
     """The kept groups with the one step appended since they were built, or None to build again."""
-    return globaltl.extend_groups(_GROUPS, _REG, vis, sigs)
+    return globaltl.extend_groups(_GROUPS, reg(), vis, sigs)
 
 
 def _pos_index(groups):
@@ -1800,7 +1800,7 @@ def _plan_index(groups):
 
 
 def _gpos(vis, groups) -> int:
-    return globaltl.global_position(_REG, vis, groups, _pos_index(groups))
+    return globaltl.global_position(reg(), vis, groups, _pos_index(groups))
 
 
 def _position(vis, groups) -> int:
@@ -1824,7 +1824,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
+    for hid, cur in globaltl.transition(reg(), g, vis, groups, _plan_index(groups)):
         h = reg().histories.get(hid)
         if h is not None and h.cursor != cur:
             _goto_history(h, cur, final, acc)
@@ -1837,7 +1837,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
             datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
     _reenter_edit(context, held)
     if preserve and final and new_g != old:
-        piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
+        piv = globaltl.pivot_entry(reg(), old, new_g, vis, groups)
         if piv is not None:
             h = reg().histories.get(piv[0])
             e = h.entries[piv[1]] if h else None
@@ -1898,7 +1898,7 @@ def _scrub_key(context):
         tracked = None
     # rigmark.GEN: counts Movie Mode marks set or taken off, where rigmark has it (setting a custom
     # property sends no depsgraph update)
-    return (id(_REG), reg().next_seq, reg().use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
+    return (id(reg()), reg().next_seq, reg().use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
             filt, tracked, tuple(getattr(rigmark, "GEN", ())),
             histories_key(reg().histories))
 

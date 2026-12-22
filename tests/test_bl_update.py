@@ -28,6 +28,8 @@ if MODE == "history saved":
 H.fake_stroke(ob, 3)
 H.commit(ob)
 print("BEFORE", [len(h.entries) for h in runtime.reg().histories.values()])
+if MODE == "movie":
+    bpy.context.scene.hindsight.movie_mode = True
 
 import hindsight
 hindsight.unregister()
@@ -44,6 +46,12 @@ try:
     hindsight.register()
 finally:
     bpy.data = real
+if MODE == "movie":
+    from hindsight.bl import movie
+    if bpy.app.timers.is_registered(movie._on_load_post):       # background mode runs no timers
+        movie._on_load_post()
+    print("MOVIE", movie.on_frame_change in bpy.app.handlers.frame_change_post)
+    sys.exit()
 from hindsight.bl import runtime
 ob = bpy.context.view_layer.objects.active
 if ob.mode != "SCULPT":
@@ -55,7 +63,7 @@ print("AFTER", [len(h.entries) for h in runtime.reg().histories.values()])
 '''
 
 
-def _probe(mode, paused):
+def _probe(mode, paused, want="AFTER [4]"):
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     tmp = tempfile.mkdtemp(prefix="hs_update_")
     path = os.path.join(tempfile.mkdtemp(prefix="hs_update_probe_"), "probe.py")
@@ -66,7 +74,7 @@ def _probe(mode, paused):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     tail = (r.stdout[-1500:], r.stderr[-1500:])
     assert "BEFORE [3]" in r.stdout, tail
-    assert "AFTER [4]" in r.stdout, tail
+    assert want in r.stdout, tail
 
 
 def test_unsaved_steps_stay_in_a_file_whose_history_was_saved():
@@ -86,9 +94,15 @@ def test_unsaved_steps_stay_when_the_file_is_saved_before_the_restart():
         _probe(mode, True)
 
 
+def test_movie_mode_goes_on_after_the_update():
+    """Movie Mode was on: the frame handler must be back without opening the file again."""
+    _probe("movie", False, want="MOVIE True")
+
+
 if __name__ == "__main__":
     H.run(test_unsaved_steps_stay_in_a_file_whose_history_was_saved)
     H.run(test_unsaved_steps_stay_in_a_file_saved_without_history)
     H.run(test_unsaved_steps_stay_in_a_file_never_saved)
     H.run(test_unsaved_steps_stay_when_the_file_is_saved_before_the_restart)
+    H.run(test_movie_mode_goes_on_after_the_update)
     H.finish()
