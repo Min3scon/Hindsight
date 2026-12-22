@@ -812,8 +812,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 bpy.ops.object.mode_set(mode="OBJECT")
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
-        if is_paused(obj_uid(obj)):
-            multires.hold(obj)
+                if is_paused(obj_uid(obj)):
+                    multires.hold(obj)
                 me = obj.data
                 _read_back(obj, st)
             elif "__TOPO__" in keys:
