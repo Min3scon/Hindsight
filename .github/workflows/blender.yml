@@ -1,12 +1,15 @@
 # Runs the Hindsight test suite in real Blender binaries (Linux), with the bpy module (Windows, macOS)
-# and, as a probe that may fail, in a real Blender window under Xvfb. Nothing here deploys anything.
+# and in a real Blender window under Xvfb. Nothing here deploys anything.
 #
 # Manual run (Actions tab, "Blender tests", Run workflow) inputs:
 #   versions    JSON list of Blender versions for the binary job. "5.2" means the newest 5.2.x on
-#               download.blender.org, "5.1.2" exactly that one. Default: all six.
+#               download.blender.org, "5.1.2" exactly that one. Default: all seven.
 #   filter      substring of test file names (tests/run_tests.py): "core_codec", "t1_gate", ...; empty = all.
 #   bpy_version the bpy wheel the Windows and macOS jobs install (default 5.3.0).
-#   run_module / run_ui   switch the module job and the window probe off.
+#   run_module / run_ui   true or false: the module job, the window probe. auto (the default) runs them only
+#               without a filter; a job left out is listed as skipped, so a filtered run says nothing about it.
+# A run with a filter cancels an older one of the same branch with the same inputs, also on the same commit:
+# to repeat a small run, wait for the first. A run without a filter, or of a push, is never cancelled.
 name: Blender tests
 
 on:
@@ -14,7 +17,7 @@ on:
     inputs:
       versions:
         description: 'Blender versions for the binary job (JSON list)'
-        default: '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]'
+        default: '["4.2","4.5","5.0.1","5.1.1","5.1.2","5.2","5.3"]'
       filter:
         description: 'Only test files whose name contains this (empty = the whole suite)'
         default: ''
@@ -22,13 +25,19 @@ on:
         description: 'bpy wheel for the Windows and macOS jobs'
         default: '5.3.0'
       run_module:
-        description: 'Run the bpy module job (Windows, macOS)'
+        description: 'Run the bpy module job (Windows, macOS); auto = only without a filter'
+        type: choice
+        options: ['auto', 'true', 'false']
+        default: 'auto'
+      coverage:
+        description: 'List the error branches in saving and recovery that no test reaches'
         type: boolean
-        default: true
+        default: false
       run_ui:
-        description: 'Run the window probe (Xvfb, software OpenGL)'
-        type: boolean
-        default: true
+        description: 'Run the window probe (Xvfb, software OpenGL); auto = only without a filter'
+        type: choice
+        options: ['auto', 'true', 'false']
+        default: 'auto'
   push:
     paths:
       - "hindsight/**"
@@ -38,6 +47,12 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: >-
+    blender ${{ inputs.filter && format('{0} {1} {2} {3} {4} {5} {6}', github.ref, inputs.filter, inputs.versions,
+    inputs.bpy_version, inputs.run_module, inputs.run_ui, inputs.coverage) || github.run_id }}
+  cancel-in-progress: true
 
 env:
   HINDSIGHT_VERIFY: "1"
@@ -51,12 +66,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
+        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           fetch-depth: 0            # test_bl_t1_migrate builds two old commits from history
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
       - name: System libraries Blender needs
@@ -68,7 +83,7 @@ jobs:
         id: resolve
         run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
       - name: Cache the tarball
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
         with:
           path: ~/blender-dl
           key: blender-tarball-${{ steps.resolve.outputs.filename }}
@@ -89,14 +104,14 @@ jobs:
         env:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
-          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
+          python tools/ci/run_suite.py --jobs 4 --blender "${{ steps.blender.outputs.exe }}" \
             --log ci-out/suite.log "$FILTER"
       - name: Collect per-file results
         if: always()
         run: |
           mkdir -p ci-out
           cp -r .tmp/results ci-out/results || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: binary-${{ matrix.version }}-log
@@ -105,7 +120,7 @@ jobs:
 
   module:
     name: bpy module on ${{ matrix.os }}
-    if: github.event_name == 'push' || github.event.inputs.run_module != 'false'
+    if: github.event_name == 'push' || inputs.run_module == 'true' || (inputs.run_module == 'auto' && !inputs.filter)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
@@ -116,10 +131,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.13"
       - name: Install bpy, the test dependencies and the committed native wheel
@@ -155,7 +170,7 @@ jobs:
         env:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
-          python tools/ci/run_suite.py --python python \
+          python tools/ci/run_suite.py --jobs 3 --python python \
             --log ci-out/suite.log "$FILTER"
       # The case passes quietly when Grease Pencil renders nothing; here it must really render (no skip).
       - name: Grease Pencil really rendered (Windows, Mesa)
@@ -169,30 +184,73 @@ jobs:
         run: |
           mkdir -p ci-out
           cp -r .tmp/results ci-out/results || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: module-${{ matrix.os }}-log
           path: ci-out
           if-no-files-found: warn
 
-  # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
-  # Allowed to fail; the job log and the screenshots say what worked.
+  # Not a score: the list of except bodies and raise lines that never ran.
+  coverage:
+    if: github.event_name == 'workflow_dispatch' && inputs.coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: System libraries, bpy, the test dependencies and coverage
+        env:
+          BPY: ${{ github.event.inputs.bpy_version || '5.3.0' }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
+            libgl1 libegl1 libgl1-mesa-dri
+          python -m pip install "bpy==$BPY" coverage==7.11.0
+          python tools/ci/install_deps.py --python python
+      - name: Whole suite, every test process measured
+        continue-on-error: true      # the other jobs judge the tests, this one only needs what they reached
+        run: |
+          cat > "$RUNNER_TEMP/cov.ini" <<EOF
+          [run]
+          source = $PWD/hindsight
+          data_file = $RUNNER_TEMP/cov/data
+          parallel = true
+          patch = subprocess, _exit
+          EOF
+          mkdir -p "$RUNNER_TEMP/cov"
+          python -m coverage run --rcfile="$RUNNER_TEMP/cov.ini" tools/ci/run_suite.py --jobs 4 --python python --log ci-out/suite.log
+      - name: List what never ran
+        run: |
+          python -m coverage combine --rcfile="$RUNNER_TEMP/cov.ini" "$RUNNER_TEMP/cov"
+          python -m coverage json --rcfile="$RUNNER_TEMP/cov.ini" -o ci-out/coverage.json
+          python tools/ci/unreached_py.py ci-out/coverage.json > ci-out/unreached.tsv
+          wc -l ci-out/unreached.tsv
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: unreached-blender
+          path: ci-out
+
+  # A real Blender window on a virtual display with Mesa's software OpenGL.
+  # A failed scenario fails the run; the job log and the screenshots say what happened.
   ui:
     name: Window probe, Blender ${{ matrix.version }}
-    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
+    if: github.event_name == 'push' || inputs.run_ui == 'true' || (inputs.run_ui == 'auto' && !inputs.filter)
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
       - name: System libraries, Xvfb and Mesa software rendering
@@ -203,7 +261,7 @@ jobs:
       - name: Resolve, cache, install Blender
         id: resolve
         run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
         with:
           path: ~/blender-dl
           key: blender-tarball-${{ steps.resolve.outputs.filename }}
@@ -466,7 +524,7 @@ jobs:
         run: |
           mkdir -p ci-out
           cp -r .tmp/ui ci-out/ui || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: ui-${{ matrix.version }}
