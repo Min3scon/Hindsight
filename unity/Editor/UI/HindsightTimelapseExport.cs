@@ -154,8 +154,27 @@ namespace Hindsight.Editor
         private static string PackageFolder => string.IsNullOrEmpty(HindsightSettings.PreferencesPath) ? null
             : Path.GetDirectoryName(Path.GetDirectoryName(HindsightSettings.PreferencesPath))?.Replace('\\', '/');
 
-        public static bool TrySetOutputFolder(string path, out string projectRelativePath)
-            => HindsightTimelapseFolder.TryChoose(ProjectRoot, PackageFolder, path, out projectRelativePath);
+        private static string OutsideKey => "Hindsight.TimelapseFolder." + ProjectRoot;
+        /// <summary>The folder outside the project that this user chose for it, or null. Only in the user's own editor
+        /// preferences: from a project file, a project someone else made could make Hindsight write anywhere.</summary>
+        internal static string OutsideFolder
+        {
+            get => EditorPrefs.HasKey(OutsideKey) ? EditorPrefs.GetString(OutsideKey) : null;
+            set { if (value == null) EditorPrefs.DeleteKey(OutsideKey); else EditorPrefs.SetString(OutsideKey, value); }
+        }
+
+        /// <summary>The user chooses the folder: one in the project goes into the settings, one outside it into the user's own preferences.</summary>
+        internal static bool TrySetOutputFolder(HindsightPreferences prefs, string path)
+        {
+            if (!HindsightTimelapseFolder.TryChoose(ProjectRoot, PackageFolder, path, out string folder)) return false;
+            bool outside = Path.IsPathRooted(folder);
+            OutsideFolder = outside ? folder : null;
+            if (outside) return true;
+            Undo.RecordObject(prefs, "Set Hindsight Timelapse Folder");
+            prefs.timelapseOutputFolder = folder;
+            HindsightSettings.Save();
+            return true;
+        }
 
         public static void Start()
         {
@@ -215,7 +234,7 @@ namespace Hindsight.Editor
 
             try
             {
-                outputPath = HindsightTimelapseFolder.Create(ProjectRoot, PackageFolder, prefs.timelapseOutputFolder,
+                outputPath = HindsightTimelapseFolder.Create(ProjectRoot, PackageFolder, prefs.timelapseOutputFolder, OutsideFolder,
                     SanitizeFileName(sourceScene.name) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), out outputAssetPath, out folderNotice);
                 if (folderNotice != null) Debug.LogWarning("Hindsight: " + folderNotice);
                 videoPath = Path.Combine(outputPath, GetOutputFileName());
@@ -417,7 +436,7 @@ namespace Hindsight.Editor
                     File.Move(partialVideoPath, videoPath);
                     WriteManifest();
                     AssetDatabase.Refresh();
-                    LastOutputPath = outputAssetPath + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
+                    LastOutputPath = outputAssetPath.TrimEnd('/') + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
                     Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : "") + (folderNotice != null ? ". " + folderNotice : ""), true);
                     return;
                 }

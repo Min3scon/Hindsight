@@ -40,8 +40,9 @@ namespace Hindsight.Editor
             return true;
         }
 
-        /// <summary>The user picks a folder (absolute, or from the project). One that isn't there yet is made now, so that a
-        /// missing one later means it was removed; Timelapses itself waits for the first export.</summary>
+        /// <summary>The user picks a folder. In the project, one that isn't there yet is made now, so that a missing one later
+        /// means it was removed; Timelapses itself waits for the first export. Outside it, any folder that exists:
+        /// <paramref name="relative"/> is then absolute, and belongs in the user's own preferences, never in a project file.</summary>
         public static bool TryChoose(string projectRoot, string packageFolder, string chosen, out string relative)
         {
             relative = null;
@@ -50,8 +51,14 @@ namespace Hindsight.Editor
             {
                 string root = Path.GetFullPath(projectRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 string full = Path.GetFullPath(Path.Combine(root, chosen));
-                if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-                    || !TryNormalize(projectRoot, packageFolder, full.Substring(root.Length), out string found, out string folder)) return false;
+                string ended = full.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (!ended.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!Path.IsPathRooted(chosen) || !Directory.Exists(full)) return false;
+                    relative = full.Replace(Path.DirectorySeparatorChar, '/'); // a drive keeps its slash: "E:" alone is another folder
+                    return true;
+                }
+                if (!TryNormalize(projectRoot, packageFolder, ended.Substring(root.Length), out string found, out string folder)) return false;
                 if (!IsDefault(found)) Directory.CreateDirectory(folder);
                 relative = found;
                 return true;
@@ -60,15 +67,20 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Makes one export's own folder, always a new one, so no older video is overwritten: in the chosen folder,
-        /// or, when that is gone or can't be written, in Timelapses with the reason in <paramref name="notice"/>.</summary>
-        public static string Create(string projectRoot, string packageFolder, string configured, string name, out string relative, out string notice)
+        /// or, when that is gone or can't be written, in Timelapses with the reason in <paramref name="notice"/>.
+        /// <paramref name="configured"/> comes from a project file, so it stays in the project; <paramref name="outside"/>
+        /// (null for none) is the user's own choice and goes first.</summary>
+        public static string Create(string projectRoot, string packageFolder, string configured, string outside, string name, out string relative, out string notice)
         {
             notice = null;
             string reason = "is not a folder Hindsight can export to";
-            if (TryNormalize(projectRoot, packageFolder, configured, out relative, out string folder))
+            string folder = outside == null ? null : Path.GetFullPath(outside);
+            relative = outside;
+            if (outside != null) configured = outside;
+            if (outside != null || TryNormalize(projectRoot, packageFolder, configured, out relative, out folder))
             {
                 if (IsDefault(relative)) return CreateNew(folder, name);
-                reason = "is gone";
+                reason = "was not found";
                 if (Directory.Exists(folder))
                     try { return CreateNew(folder, name); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { reason = "can't be written (" + e.Message + ")"; }
@@ -85,6 +97,18 @@ namespace Hindsight.Editor
             do path = Path.Combine(folder, name + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             while (Directory.Exists(path) || File.Exists(path));
             Directory.CreateDirectory(path);
+            // Rights can allow a new folder and refuse the files in it, so try one before the export starts.
+            string probe = Path.Combine(path, "timelapse.json");
+            try
+            {
+                File.WriteAllText(probe, string.Empty);
+                File.Delete(probe);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                try { Directory.Delete(path, true); } catch (Exception d) when (d is IOException || d is UnauthorizedAccessException) { }
+                throw;
+            }
             return path;
         }
 

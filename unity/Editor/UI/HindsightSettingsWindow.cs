@@ -250,13 +250,14 @@ namespace Hindsight.Editor
             EditorGUILayout.BeginHorizontal();
             EditorGUILayout.PrefixLabel("Output Folder");
             EditorGUI.BeginChangeCheck();
-            string outputFolder = EditorGUILayout.DelayedTextField(prefs.timelapseOutputFolder);
+            string currentFolder = HindsightTimelapseExport.OutsideFolder ?? prefs.timelapseOutputFolder;
+            string outputFolder = EditorGUILayout.DelayedTextField(currentFolder);
             bool outputFolderEdited = EditorGUI.EndChangeCheck();
             if (outputFolderEdited) SetOutputFolder(prefs, outputFolder);
             if (GUILayout.Button("…", GUILayout.Width(28)))
             {
                 string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-                string initialFolder = Path.Combine(projectRoot, prefs.timelapseOutputFolder.Replace('/', Path.DirectorySeparatorChar));
+                string initialFolder = Path.Combine(projectRoot, currentFolder.Replace('/', Path.DirectorySeparatorChar));
                 if (!Directory.Exists(initialFolder)) initialFolder = Application.dataPath;
                 string selected = EditorUtility.OpenFolderPanel("Choose Hindsight Timelapse Folder", initialFolder, string.Empty);
                 if (!string.IsNullOrEmpty(selected)) SetOutputFolder(prefs, selected);
@@ -279,14 +280,10 @@ namespace Hindsight.Editor
 
         private static void SetOutputFolder(HindsightPreferences prefs, string folder)
         {
-            if (HindsightTimelapseExport.TrySetOutputFolder(folder, out string relativeFolder))
-            {
-                Undo.RecordObject(prefs, "Set Hindsight Timelapse Folder");
-                prefs.timelapseOutputFolder = relativeFolder;
-                HindsightSettings.Save();
-            }
-            else EditorUtility.DisplayDialog("Choose another folder", "Hindsight exports into this project's Assets or "
-                + HindsightTimelapseFolder.Default + " folder, but not into Hindsight's own folder: removing or updating Hindsight would delete the videos.", "OK");
+            if (!HindsightTimelapseExport.TrySetOutputFolder(prefs, folder))
+                EditorUtility.DisplayDialog("Choose another folder", "Time lapses can go in this project's Assets or "
+                    + HindsightTimelapseFolder.Default + " folder, or in any folder outside the project that already exists. Not in Hindsight's own folder: "
+                    + "removing or updating Hindsight would delete the videos.", "OK");
         }
 
         private void DrawClearTimeline()
