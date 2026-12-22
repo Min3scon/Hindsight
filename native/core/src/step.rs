@@ -175,14 +175,20 @@ pub fn plan_record(body: &[u8], off: usize) -> Result<(Plan<'_>, usize), String>
     Ok((p, stop))
 }
 
+impl Plan<'_> {
+    /// The bytes its decoded indices and values take.
+    fn out_len(&self) -> u64 {
+        (self.k as u128 * (4 + self.isz as u128 * self.w as u128)).min(u64::MAX as u128) as u64
+    }
+}
+
 pub fn decode_plan(p: &Plan<'_>) -> Result<DDelta, DErr> {
     let (k, isz, w) = (p.k, p.isz, p.w);
     let mut d = DDelta { key: p.key.clone(), exists: p.exists, add: p.add, isz, w, k, idx: Vec::new(), vals: Vec::new() };
     if k == 0 {
         return Ok(d);
     }
-    let nvals = (k as u128 * isz as u128 * w as u128).min(u64::MAX as u128) as u64;
-    if (k as u64 * 4).saturating_add(nvals) > MAX_OUT {
+    if p.out_len() > MAX_OUT {
         return Err(DErr::Msg("delta: implausible size".into()));
     }
     d.idx = vec_zeroed(k * 4)?;
@@ -425,6 +431,16 @@ pub fn sections(body: &[u8], off: &mut usize, n: usize, what: &str) -> Result<Ra
     Ok(r)
 }
 
+/// Counts a record of `n` decoded bytes into `out`, before it is decoded. The body is held meanwhile, so records and body
+/// share MAX_OUT; 64 bytes more for each byte of the blob, for a step that is really big.
+fn room(out: &mut u64, n: u64, body: u64, held: u64) -> Result<(), StepErr> {
+    *out = out.saturating_add(n);
+    if *out > MAX_OUT || !codec::plausible(out.saturating_add(body), held, 64, MAX_OUT) {
+        return corrupt("step blob: damaged (delta: implausible size)");
+    }
+    Ok(())
+}
+
 pub fn decode_v3(b: &[u8]) -> Result<Dec, StepErr> {
     let h = parse_head(b)?;
     let body = codec::decompress(h.payload, Some(h.raw as u64))?;
@@ -433,11 +449,8 @@ pub fn decode_v3(b: &[u8]) -> Result<Dec, StepErr> {
     let mut out_bytes = 0u64;
     for _ in 0..h.n_deltas {
         let (p, next) = plan_record(&body, off).map_err(|e| StepErr::Corrupt(format!("step blob: damaged ({e})")))?;
+        room(&mut out_bytes, p.out_len(), body.len() as u64, b.len() as u64)?;
         let d = decode_plan(&p).map_err(in_step)?;
-        out_bytes += (d.idx.len() + d.vals.len()) as u64;
-        if out_bytes > MAX_OUT {
-            return corrupt("step blob: damaged (delta: implausible size)");
-        }
         deltas.push(d);
         off = next;
     }
@@ -524,11 +537,8 @@ pub fn decode_v1(b: &[u8]) -> Result<Dec, StepErr> {
         // the record is read from the start of its slice; bytes of the slice after it are ignored
         let end = (off as u128 + dh.n as u128).min(body.len() as u128) as usize;
         let (p, _next) = plan_record(&body[..end], off).map_err(dam)?;
+        room(&mut out_bytes, p.out_len(), body.len() as u64, b.len() as u64)?;
         let d = decode_plan(&p).map_err(in_step)?;
-        out_bytes += (d.idx.len() + d.vals.len()) as u64;
-        if out_bytes > MAX_OUT {
-            return corrupt("step blob: damaged (delta: implausible size)");
-        }
         deltas.push(d);
         off = off.saturating_add(dh.n as usize).min(usize::MAX);
         if off > body.len() {
@@ -719,31 +729,31 @@ pub fn snap5(s: &[u8], refs: &Refs) -> Result<Option<(Vec<u8>, bool)>, StepErr> 
     Ok(Some((out, coded)))
 }
 
-/// An encoding 5 section back to the plain snapshot, appended to `out`.
-pub fn unsnap5(c: &[u8], refs: &Refs, out: &mut Vec<u8>) -> Result<(), StepErr> {
+/// An encoding 5 section back to the plain snapshot, into `out`, which has room for `c.len()` bytes; how many it wrote.
+pub fn unsnap5(c: &[u8], refs: &Refs, out: &mut [u8]) -> Result<usize, StepErr> {
     let bad = |e: String| StepErr::Corrupt(format!("step blob: damaged ({e})"));
     let d = parse_snap(c, true).map_err(bad)?;
     let head = 8 + u32le(c, 4).unwrap();
-    out.try_reserve(c.len()).map_err(|_| StepErr::Mem)?;
-    out.extend_from_slice(&c[..head]);
-    let mut end = head;
+    out[..head].copy_from_slice(&c[..head]);
+    let (mut at, mut end) = (head, head);
     for (key, dt, r) in &d.arrays {
         let (x, w, tag) = (&c[r.clone()], dtype_size(dt).unwrap(), c[r.start - 1]);
         if tag != 0 && tag != tag_for(dt) {
             return Err(bad(format!("snapshot section: tag {tag} for a {dt} array")));
         }
-        let at = out.len();
+        let to = &mut out[at..at + x.len()];
         if tag == 0 {
-            out.extend_from_slice(x);
+            to.copy_from_slice(x);
         } else {
-            out.resize(at + x.len(), 0);
             let rf = if tag == 2 { ref_for(refs, key, dt) } else { &[][..] };
-            uncode(tag, x, w, rf, &mut out[at..]);
+            uncode(tag, x, w, rf, to);
         }
+        at += x.len();
         end = r.end;
     }
-    out.extend_from_slice(&c[end..]);
-    Ok(())
+    let n = at + c.len() - end;
+    out[at..n].copy_from_slice(&c[end..]);
+    Ok(n)
 }
 
 /// The layout and body of a step in encoding 5, or None when a section isn't a snapshot or no array is coded (then
@@ -791,33 +801,22 @@ fn unsnap_body(body: &[u8], dl: usize, before: Option<Range>, after: Option<Rang
                records: Option<Range>) -> Result<Sects, StepErr> {
     let mut p = try_vec(body.len())?;
     p.extend_from_slice(&body[..dl]);
-    let none = Refs::new();
-    let b = match &before {
-        Some(r) => {
-            let at = p.len();
-            unsnap5(&body[r.clone()], &none, &mut p)?;
-            Some(at..p.len())
-        }
-        None => None,
+    // each section goes straight into p, reserved above: no third copy of a big snapshot
+    let unsnap = |p: &mut Vec<u8>, r: Range, before: Option<Range>| -> Result<Range, StepErr> {
+        let at = p.len();
+        p.resize(at + r.len(), 0);
+        let (done, out) = p.split_at_mut(at);
+        let n = unsnap5(&body[r], &refs_of(before.map(|b| &done[b])), out)?;
+        p.truncate(at + n);
+        Ok(at..at + n)
     };
-    let a = match &after {
-        Some(r) => {
-            let mut v = Vec::new();
-            unsnap5(&body[r.clone()], &refs_of(b.clone().map(|r| &p[r])), &mut v)?;
-            let at = p.len();
-            p.try_reserve(v.len()).map_err(|_| StepErr::Mem)?;
-            p.extend_from_slice(&v);
-            Some(at..p.len())
-        }
-        None => None,
-    };
+    let b = before.map(|r| unsnap(&mut p, r, None)).transpose()?;
+    let a = after.map(|r| unsnap(&mut p, r, b.clone())).transpose()?;
     let s = match snaps {
         Some(v) => {
             let mut o = Vec::with_capacity(v.len());
             for (uid, r) in v {
-                let at = p.len();
-                unsnap5(&body[r], &none, &mut p)?;
-                o.push((uid, at..p.len()));
+                o.push((uid, unsnap(&mut p, r, None)?));
             }
             Some(o)
         }
@@ -878,19 +877,36 @@ pub const BOTH_WAYS: usize = 1 << 18;
 /// The whole blob for a body (`raw`, uncompressed): header, codec, checksum. A step with snapshots that is not
 /// written quickly, nor stored as it is, goes out in encoding 5 (its snapshot sections coded by `snap5`; the
 /// smaller of the two up to BOTH_WAYS), any other in 3 or 4.
-pub fn assemble(l: &Layout, raw: &[u8], codec_id: u8, strong: bool) -> Result<Vec<u8>, StepErr> {
+pub fn assemble(l: &Layout, raw: Vec<u8>, codec_id: u8, strong: bool) -> Result<Vec<u8>, StepErr> {
     let ver = if l.records.is_some() { 4 } else { 3 };
     if !l.quick && codec_id != codec::NONE && (l.before.is_some() || l.after.is_some() || l.snaps.is_some()) {
-        if let Some((l5, raw5)) = to_enc5(l, raw)? {
-            let b5 = assemble_as(&l5, &raw5, codec_id, strong, ENC5)?;
+        if let Some((l5, raw5)) = to_enc5(l, &raw)? {
             if raw.len() > BOTH_WAYS {
-                return Ok(b5);
+                drop(raw); // a big body: not both copies while it is packed
+                return assemble_as(&l5, &raw5, codec_id, strong, ENC5);
             }
-            let b = assemble_as(l, raw, codec_id, strong, ver)?;
+            let b5 = assemble_as(&l5, &raw5, codec_id, strong, ENC5)?;
+            let b = assemble_as(l, &raw, codec_id, strong, ver)?;
             return Ok(if b5.len() < b.len() { b5 } else { b });
         }
     }
-    assemble_as(l, raw, codec_id, strong, ver)
+    assemble_as(l, &raw, codec_id, strong, ver)
+}
+
+/// Whether the reader takes this step with a payload of `held` bytes: its body's size, and its records (first in
+/// `raw`) decoded beside the body, by the reader's own rules.
+fn reads_back(l: &Layout, raw: &[u8], held: u64) -> bool {
+    let body = raw.len() as u64;
+    let (mut off, mut out) = (0, 0u64);
+    // an element of s bytes decodes to s + 4: records and body are never over 6 times the body
+    codec::fits(body, held)
+        && (body * 6 <= MAX_OUT
+            || (0..l.n_deltas).all(|_| {
+                plan_record(raw, off).is_ok_and(|(p, next)| {
+                    off = next;
+                    room(&mut out, p.out_len(), body, held).is_ok()
+                })
+            }))
 }
 
 /// assemble in encoding `ver` (3, 4, or 5 when `raw`'s snapshot sections are coded already).
@@ -942,7 +958,14 @@ pub fn assemble_as(l: &Layout, raw: &[u8], codec_id: u8, strong: bool, ver: u8) 
     head.extend_from_slice(&nd.to_le_bytes());
     head.extend_from_slice(&tail);
     let hl = u16::try_from(head.len()).map_err(|_| val("step header too long".into()))?;
-    let body = codec::compress(raw, codec_id, strong)?;
+    let mut body = codec::compress(raw, codec_id, strong)?;
+    if !reads_back(l, raw, body.len() as u64 - 1) {
+        drop(body);
+        if !reads_back(l, raw, raw.len() as u64) {
+            return Err(val("this step is too big to save: its changes take more than 2 GB".into()));
+        }
+        body = codec::compress(raw, codec::NONE, false)?; // packed so small that the reader would refuse its size
+    }
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&hl.to_le_bytes());
     hasher.update(&head);
@@ -1104,8 +1127,7 @@ fn reencode(b: &[u8], codec_id: Option<u8>, strong: bool) -> Result<Option<Vec<u
         kind: &d.kind, seq: d.seq, time: d.time, label: &d.label, mode: &d.mode, target: &d.target, extra: &d.extra,
         n_deltas: d.deltas.len(), before, after, snaps, records, quick: false,
     };
-    let new = assemble(&l, &raw, codec_id, strong)?;
-    drop(raw);
+    let new = assemble(&l, raw, codec_id, strong)?;
     if new.len() >= b.len() {
         return Ok(None);
     }
@@ -1166,7 +1188,7 @@ mod enc5_tests {
             before: b.map(|x| x.len()), after: a.map(|x| x.len()), snaps: s.map(|x| vec![("u1", x.len())]),
             records: rec.map(|x| x.len()), quick,
         };
-        assemble(&l, &raw, codec::ZSTD, false).ok().unwrap()
+        assemble(&l, raw, codec::ZSTD, false).ok().unwrap()
     }
     fn sections(d: &Dec) -> Vec<Option<Vec<u8>>> {
         let mut v = vec![sect(d, &d.before).map(|x| x.to_vec()), sect(d, &d.after).map(|x| x.to_vec())];
@@ -1327,5 +1349,93 @@ mod enc5_tests {
         x[10] = 6;
         reseal(&mut x);
         assert!(matches!(decode(&x), Err(StepErr::Unknown(6))));
+    }
+
+    #[test]
+    fn records_and_body_have_one_limit() {
+        let mib = 1u64 << 20;
+        let fits = |records: &[u64], body: u64, held: u64| {
+            let mut out = 0;
+            records.iter().all(|&n| room(&mut out, n, body, held).is_ok())
+        };
+        assert!(fits(&[1600 * mib], 400 * mib, 1000)); // a small blob: MAX_OUT for both together
+        assert!(!fits(&[1700 * mib], 400 * mib, 1000));
+        assert!(!fits(&[1000 * mib, 1000 * mib], 400 * mib, 1000)); // summed over the records
+        assert!(fits(&[1700 * mib], 1000 * mib, 100 * mib)); // a big step is big in its blob too
+        assert!(!fits(&[MAX_OUT + 1], 0, 100 * mib)); // the records' own limit stays
+    }
+
+    /// Over 1 GiB of body, once packed to almost nothing and once stored as is. Needs about 5 GiB of memory:
+    /// cargo test -p hindsight_core --release over_a_gib -- --ignored
+    #[test]
+    #[ignore = "needs about 5 GiB of memory"]
+    fn a_step_over_a_gib_reads_back() {
+        for codec_id in [codec::ZSTD, codec::NONE] {
+            let raw = vec![7u8; (1 << 30) + 4096];
+            let l = Layout {
+                kind: "TOPO", seq: 7, time: 1.5, label: "Join", mode: "EDIT", target: "o", extra: b"", n_deltas: 0,
+                before: None, after: None, snaps: None, records: Some(raw.len()), quick: false,
+            };
+            let b = assemble_as(&l, &raw, codec_id, false, 4).ok().unwrap();
+            let n = raw.len();
+            drop(raw);
+            let d = decode(&b).unwrap_or_else(|_| panic!("codec {codec_id}: the step just written is refused"));
+            let r = sect(&d, &d.records).unwrap();
+            assert!(r.len() == n && r.iter().all(|&x| x == 7));
+        }
+    }
+
+    /// Two big snapshots written and read; its peak memory is measured from outside (dev only).
+    #[test]
+    #[ignore = "needs about 3 GiB of memory"]
+    fn two_big_snapshots_read_back() {
+        let (b, a) = (grid(4_000_000, 0.0), grid(4_000_000, 0.25));
+        println!("body {} MiB", (b.len() + a.len()) >> 20);
+        let blob = step(Some(&b), Some(&a), None, None, false);
+        let d = decode(&blob).ok().unwrap();
+        assert!(sect(&d, &d.before) == Some(&b[..]) && sect(&d, &d.after) == Some(&a[..]));
+    }
+
+    /// One record of `k` changed elements, all by the same value.
+    fn flat_record(k: usize, isz: usize, w: usize) -> Vec<u8> {
+        let idx: Vec<u8> = (0..k as u32).flat_map(u32::to_le_bytes).collect();
+        let vals = vec![0u8; k * isz * w];
+        let mut raw = Vec::new();
+        pack_record(&RecRef { key: "co", exists: (true, true), add: false, isz, w, k, idx: &idx, vals: &vals }, false, &mut raw).ok().unwrap();
+        raw
+    }
+    fn delta_layout<'a>() -> Layout<'a> {
+        Layout {
+            kind: "DELTA", seq: 7, time: 1.5, label: "Draw", mode: "SCULPT", target: "o", extra: b"", n_deltas: 1,
+            before: None, after: None, snaps: None, records: None, quick: false,
+        }
+    }
+
+    /// Records and body over MAX_OUT together, packed to almost nothing. Needs about 4 GiB of memory.
+    #[test]
+    #[ignore = "needs about 4 GiB of memory"]
+    fn big_records_that_pack_small_read_back() {
+        let k = 78_000_000;
+        let raw = flat_record(k, 4, 3);
+        let b = assemble_as(&delta_layout(), &raw, codec::ZSTD, false, 3).ok().unwrap();
+        drop(raw);
+        let d = decode(&b).unwrap_or_else(|_| panic!("the step just written is refused"));
+        let r = &d.deltas[0];
+        assert!(r.k == k && r.vals.len() == k * 12 && r.vals.iter().all(|&x| x == 0));
+        assert!(r.idx.chunks_exact(4).enumerate().all(|(i, x)| x == (i as u32).to_le_bytes()));
+    }
+
+    /// Records over MAX_OUT: the reader refuses them however they are stored, so the writer says so instead.
+    #[test]
+    #[ignore = "needs about 3 GiB of memory"]
+    fn a_step_the_reader_refuses_is_not_written() {
+        let raw = flat_record(432_000_000, 1, 1);
+        for codec_id in [codec::ZSTD, codec::NONE] {
+            match assemble_as(&delta_layout(), &raw, codec_id, false, 3) {
+                Err(StepErr::Value(e)) => assert!(e.contains("too big"), "{e}"),
+                Err(_) => panic!("another error"),
+                Ok(_) => panic!("codec {codec_id}: written, and the reader refuses it"),
+            }
+        }
     }
 }

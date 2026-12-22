@@ -142,7 +142,7 @@ fn step(key: &str, idx: &[u8], vals: &[u8]) -> Vec<u8> {
         kind: "DELTA", seq: 1, time: 0.0, label: "move", mode: "OBJECT", target: "Cube", extra: b"",
         n_deltas: 1, before: None, after: None, snaps: None, records: None, quick: false,
     };
-    assemble(&l, &raw, 3, false).ok().expect("a step")
+    assemble(&l, raw, 3, false).ok().expect("a step")
 }
 
 #[test]

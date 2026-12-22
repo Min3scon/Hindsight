@@ -406,10 +406,33 @@ def test_lying_step_count_builds_no_slots():
         assert isinstance(r, MemoryError) and ("more than" in str(r)) == (k >= 2) and peak < 50 << 20, (
             k, r, peak >> 20)
 
+
+def test_step_counts_of_all_histories_have_one_limit():
+    """The steps an index part lists are limited over all its histories together, by the step parts really there and
+    MOST_STEPS more for lost ones: a file past that raises MemoryError on both sides; one whose step parts are lost
+    still opens and reports every lost step."""
+    plan = {"hists": [{"members": 1, "steps": [(False, 1), (True, 2), (False, 3)], "cursor": 2, "morph": None,
+                       "enabled": True}], "use_global": False, "preserve": True, "disabled": [], "sid": "z",
+            "chosen": False}
+    index, _parts = persist.registry_to_format5(build(ENG, plan), "auto")
+    doc = persist.index_doc(index, None)
+    c = (1 << 22) // 4
+    for k, ok in ((4, True), (5, False)):
+        lost = {"n": c, "len": 8 * c, "begin": 8 * c, "crc": 0}
+        d = dict(doc, histories=[dict(doc["histories"][0], uid=f"u{i}", cursor=0, parts=[lost]) for i in range(k)])
+        r = opened({"index": persist._N.index_build(json.dumps(d).encode()), "index_copy": None})
+        if ok:
+            assert not isinstance(r, Exception), r
+            reg = persist.registry_from_format5(persist._N.index_build(json.dumps(d).encode()), None, lambda u, i: None)
+            assert [x["lost"] for x in reg.load_report["damaged"]] == [c] * k
+        else:
+            assert isinstance(r, MemoryError) and "in all" in str(r), r
+
+
 def main():
     for t in (test_facades_name_the_engine, test_json_helpers, test_saves_write_the_same, test_threads_encode_the_same,
               test_writer_and_hist_doc, test_corpus_format5, test_damaged_saves_open_the_same, test_hostile_index_parts,
-              test_lying_step_count_builds_no_slots):
+              test_lying_step_count_builds_no_slots, test_step_counts_of_all_histories_have_one_limit):
         R.run(t)
     R.finish()
 

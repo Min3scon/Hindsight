@@ -194,7 +194,8 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
         let want = u32_le(b, at + 4);
         let mut h = crc32fast::Hasher::new();
         let mut done = at + 8;
-        let next = starts.iter().copied().filter(|&q| q >= at + 8).chain(std::iter::once(end)).find(|&q| {
+        let later = &starts[starts.partition_point(|&q| q < at + 8)..];     // never searched again from the first
+        let next = later.iter().copied().chain(std::iter::once(end)).find(|&q| {
             h.update(&b[done..q]);
             done = q;
             h.clone().finalize() == want
@@ -209,7 +210,8 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
     while back > found {
         let mut acc = crc32fast::Hasher::new();
         let mut from = hi;
-        let hit = starts.iter().rev().copied().filter(|&c| c >= lo && c + 8 <= hi).find(|&c| {
+        let left = &starts[..starts.partition_point(|&c| c + 8 <= hi)];
+        let hit = left.iter().rev().copied().take_while(|&c| c >= lo).find(|&c| {
             let mut piece = crc32fast::Hasher::new();
             piece.update(&b[c + 8..from]);
             piece.combine(&acc);
@@ -341,5 +343,25 @@ mod tests {
         rows.sort();
         assert_eq!(metas, Some(&b""[..])); // the metas have their own CRC-32
         assert_eq!(rows.iter().map(|r| (r.0, (r.1).0)).collect::<Vec<_>>(), vec![(0, begin), (2, begin + s[0].len() + s[1].len())]);
+    }
+
+    /// The search takes time in proportion to the part: many small steps, found forward, found backward after a
+    /// damaged first one, or not found at all.
+    #[test]
+    fn salvage_of_many_small_steps_is_linear() {
+        const N: usize = 1 << 16;
+        let good = step(b"").repeat(N);
+        let mut first = good.clone();
+        first[4] ^= 1;
+        let mut none = good.clone();
+        none.iter_mut().skip(4).step_by(8).for_each(|b| *b ^= 1);
+        let t = std::time::Instant::now();
+        for (part, want) in [(&good, N), (&first, N - 1), (&none, 0)] {
+            let mut rows = part_salvage(part, N, 0).1;
+            rows.sort();
+            assert_eq!(rows.len(), want);
+            assert!(rows.iter().all(|&(i, (o, l, _))| (o, l) == (8 * i, 8)));
+        }
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
     }
 }

@@ -113,7 +113,7 @@ def decompress(blob, expected: int | None = None) -> bytes:
         raise ValueError("empty blob")
     cid = mv[0]
     payload = mv[1:]
-    if expected is not None and (expected < 0 or expected > MAX_RAW
+    if expected is not None and (expected < 0 or expected > max(MAX_RAW, 64 * len(payload))
                                  or expected > 65536 * len(payload) + 65536):
         raise CorruptBlob("compressed data: implausible size")
     try:

@@ -254,7 +254,7 @@ fn zstd_decompress(data: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
         if size != e {
             return Err(blob("compressed data: zstd size doesn't match"));
         }
-    } else if size > MAX_RAW || size > 65536 * data.len() as u64 + 65536 {
+    } else if size > MAX_RAW || !plausible(size, data.len() as u64, 65536, 65536) {
         return Err(blob("compressed data: implausible size"));
     }
     let mut out = vec_with(size as usize)?;
@@ -370,11 +370,23 @@ fn lz4_decompress(data: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
     Ok(out)
 }
 
+/// Whether `asked` bytes can come of the `held` bytes really there: `each` for every one of them, and `spare` more.
+/// The one rule for sizes and counts a file states, checked before any memory is taken for them.
+pub fn plausible(asked: u64, held: u64, each: u64, spare: u64) -> bool {
+    asked <= held.saturating_mul(each).saturating_add(spare)
+}
+
+/// Whether a payload of `held` bytes may say it unpacks to `raw`. Up to MAX_RAW nearly anything; past it 64 bytes for
+/// each byte there. The step writer keeps to it too, so a step it wrote always reads back.
+pub fn fits(raw: u64, held: u64) -> bool {
+    plausible(raw, held, 65536, 65536) && (raw <= MAX_RAW || plausible(raw, held, 64, 0))
+}
+
 /// The payload of a blob (codec id first). With `expected`, the result is exactly that long.
 pub fn decompress(blob_: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
     let (&cid, payload) = blob_.split_first().ok_or(Err::Empty)?;
     if let Some(e) = expected {
-        if e > MAX_RAW || e > 65536 * payload.len() as u64 + 65536 {
+        if !fits(e, payload.len() as u64) {
             return Err(blob("compressed data: implausible size"));
         }
     }
@@ -410,6 +422,15 @@ pub fn resolve_name(name: &str) -> u8 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_size_past_max_raw_needs_the_bytes_for_it() {
+        assert!(fits(MAX_RAW, 16384) && !fits(MAX_RAW, 16382)); // up to MAX_RAW as before
+        assert!(!fits(MAX_RAW + 1, 16384) && !fits(MAX_RAW + 1, MAX_RAW / 64)); // past it a small blob is refused
+        assert!(fits(MAX_RAW + 64, MAX_RAW / 64 + 1));
+        for raw in [0, 1, 65536, MAX_RAW - 1, MAX_RAW, MAX_RAW + 1, 3 * MAX_RAW, u32::MAX as u64] {
+            assert!(fits(raw, raw)); // stored as is: any body a step can have
+        }
+    }
     #[test]
     fn a_name_resolves_as_the_binding_always_did() {
         assert_eq!([resolve_name(""), resolve_name("AUTO"), resolve_name("lz4"), resolve_name("brotli")], [ZSTD, ZSTD, LZ4, ZLIB]);
