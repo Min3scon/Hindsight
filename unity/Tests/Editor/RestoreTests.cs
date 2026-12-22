@@ -423,6 +423,26 @@ namespace Hindsight.Editor.Tests
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
         }
 
+        // The reason for the wait: no domain reload comes after a compile that fails, so nothing else would start recording.
+        [UnityTest]
+        public IEnumerator RecordTurnedOnWhileACompileFailsStartsWhenItIsDone()
+        {
+            const string broken = "Assets/HS_Broken.cs";
+            yield return RecordThreeCubes();
+            yield return SetRecord(false);
+            recorded.Add(broken);
+            File.WriteAllText(broken, "class HS_Broken {");
+            AssetDatabase.ImportAsset(broken);
+            Assert.IsTrue(EditorApplication.isCompiling, "a compile is waiting");
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSettings.Save();
+            LogAssert.ignoreFailingMessages = true; // the compiler's error
+            yield return new RecompileScripts(true, false);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            AssetDatabase.DeleteAsset(broken);
+            yield return new RecompileScripts();
+        }
+
         [UnityTest]
         public IEnumerator ChangesWhileRecordWasOffAreOneStepThatGoesBackToTheRecordedValues()
         {
