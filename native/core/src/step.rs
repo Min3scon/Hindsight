@@ -729,8 +729,7 @@ pub fn snap5(s: &[u8], refs: &Refs) -> Result<Option<(Vec<u8>, bool)>, StepErr> 
     Ok(Some((out, coded)))
 }
 
-/// An encoding 5 section back to the plain snapshot, appended to `out`.
-/// Into `out`, which has room for `c.len()` bytes; how many it wrote.
+/// An encoding 5 section back to the plain snapshot, into `out`, which has room for `c.len()` bytes; how many it wrote.
 pub fn unsnap5(c: &[u8], refs: &Refs, out: &mut [u8]) -> Result<usize, StepErr> {
     let bad = |e: String| StepErr::Corrupt(format!("step blob: damaged ({e})"));
     let d = parse_snap(c, true).map_err(bad)?;
@@ -894,6 +893,22 @@ pub fn assemble(l: &Layout, raw: Vec<u8>, codec_id: u8, strong: bool) -> Result<
     assemble_as(l, &raw, codec_id, strong, ver)
 }
 
+/// Whether the reader takes this step with a payload of `held` bytes: its body's size, and its records (first in
+/// `raw`) decoded beside the body, by the reader's own rules.
+fn reads_back(l: &Layout, raw: &[u8], held: u64) -> bool {
+    let body = raw.len() as u64;
+    let (mut off, mut out) = (0, 0u64);
+    // an element of s bytes decodes to s + 4: records and body are never over 6 times the body
+    codec::fits(body, held)
+        && (body * 6 <= MAX_OUT
+            || (0..l.n_deltas).all(|_| {
+                plan_record(raw, off).is_ok_and(|(p, next)| {
+                    off = next;
+                    room(&mut out, p.out_len(), body, held).is_ok()
+                })
+            }))
+}
+
 /// assemble in encoding `ver` (3, 4, or 5 when `raw`'s snapshot sections are coded already).
 pub fn assemble_as(l: &Layout, raw: &[u8], codec_id: u8, strong: bool, ver: u8) -> Result<Vec<u8>, StepErr> {
     let kind = KINDS.iter().position(|k| *k == l.kind).ok_or_else(|| val(format!("unknown step kind {:?}", l.kind)))?;
@@ -944,8 +959,11 @@ pub fn assemble_as(l: &Layout, raw: &[u8], codec_id: u8, strong: bool, ver: u8) 
     head.extend_from_slice(&tail);
     let hl = u16::try_from(head.len()).map_err(|_| val("step header too long".into()))?;
     let mut body = codec::compress(raw, codec_id, strong)?;
-    if !codec::fits(raw.len() as u64, body.len() as u64 - 1) {
+    if !reads_back(l, raw, body.len() as u64 - 1) {
         drop(body);
+        if !reads_back(l, raw, raw.len() as u64) {
+            return Err(val("this step is too big to save: its changes take more than 2 GB".into()));
+        }
         body = codec::compress(raw, codec::NONE, false)?; // packed so small that the reader would refuse its size
     }
     let mut hasher = crc32fast::Hasher::new();
