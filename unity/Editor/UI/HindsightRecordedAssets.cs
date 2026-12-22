@@ -125,6 +125,9 @@ namespace Hindsight.Editor
 
         internal static string Line(string path, byte[] file, byte[] meta) => Hash(Place(path)) + " " + Version(file, meta);
 
+        /// <summary>A yes is for the asset's own place, never for where a link leads, also one made while the question was open.</summary>
+        internal static string LineOfYes(string path, byte[] file, byte[] meta) => Hash(path) + " " + Version(file, meta);
+
         // A yes for the whole history, while that is read. Only the main thread knows where an asset is now, so the task
         // can't add the versions itself: the first update after it does, or Flush.
         private static Task<List<AssetChange>> reading;
@@ -209,7 +212,7 @@ namespace Hindsight.Editor
                             files[version.File] = null;
                             files[version.File] = file = Hash(store.Get(version.File));
                         }
-                        if (file != null) added.Add(Hash(Place(version.Path)) + " " + Hash(file + "\n" + meta.Hash));
+                        if (file != null) added.Add(Hash(version.Path) + " " + Hash(file + "\n" + meta.Hash)); // as LineOfYes
                     }
                     catch (Exception) { } // not on the list: asked about
                 }
@@ -410,7 +413,7 @@ namespace Hindsight.Editor
             path = Path.GetFullPath(path);
             while (!File.Exists(path) && !Directory.Exists(path) && !IsLink(path))
             {
-                gone = "/" + Path.GetFileName(path) + gone;
+                gone = Path.DirectorySeparatorChar + Path.GetFileName(path) + gone; // as Resolve writes it: a file is at the same place before and after it is made
                 path = Path.GetDirectoryName(path);
             }
             return (Resolve(path) ?? Guid.NewGuid().ToString()) + gone; // unknown: never the same place twice

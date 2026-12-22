@@ -713,7 +713,7 @@ namespace Hindsight.Editor
                             Tell("Hindsight can't make " + path + " again in this preview: another asset is at its path now, and it is left as it is.");
                         version = now;
                     }
-                    else if (!exists) HindsightRecordedAssets.Add(path, null, null); // so it can be gone again when the preview closes
+                    else if (!exists && version != now) HindsightRecordedAssets.Add(path, null, null); // so it can be gone again when the preview closes
                     if (!toLive && version != now && !Recorded(path, version.File, version.Meta))
                     {
                         if (warned.Add("asked:" + guid)) leaves.Add(ShownPath(path) + " (this computer didn't record the version walked to)");
@@ -801,7 +801,7 @@ namespace Hindsight.Editor
                 {
                     var trusted = new List<string>();
                     foreach (var w in unknown)
-                        try { trusted.Add(HindsightRecordedAssets.Line(w.Path, Bytes(w.File), Bytes(w.Meta, MostMeta))); }
+                        try { trusted.Add(HindsightRecordedAssets.LineOfYes(w.Path, Bytes(w.File), Bytes(w.Meta, MostMeta))); }
                         catch (Exception) { } // gone or damaged since the question: WriteVersions leaves it and names it
                     HindsightRecordedAssets.AddNow(trusted);
                 }
@@ -834,10 +834,11 @@ namespace Hindsight.Editor
                 try { if (!HindsightRecordedAssets.IsMetaOf(Bytes(version.Meta, MostMeta), guid)) return "its .meta belongs to another asset or is damaged"; }
                 catch (Exception e) { return "its .meta can't be read: " + e.Message; }
             if (!gone && version.Meta == "" && File.Exists(path + ".meta")) return "another .meta is at its path";
-            return version != now && HindsightRecordedAssets.ThroughLink(path) ? Linked : null;
+            return version != now && HindsightRecordedAssets.ThroughLink(path) && !Recorded(path, version.File, version.Meta) ? Linked : null;
         }
 
-        private const string Linked = "it is linked to another place, so writing it would change a file there";
+        // A folder linked into Assets on purpose takes back what this computer recorded at that same real place, and nothing else.
+        private const string Linked = "it is linked to another place, and this computer didn't record that version there";
 
         // Each version these changes name, once, where a jump would write it.
         private static List<(string Path, string File, string Meta)> Versions(IEnumerable<AssetChange> changes)
@@ -874,9 +875,8 @@ namespace Hindsight.Editor
                         // Both are read, and so checked, before either is written.
                         byte[] file = Bytes(w.File), meta = Bytes(w.Meta, MostMeta);
                         if ((deletes ? HindsightRecordedAssets.Guards(w.Path) : HindsightRecordedAssets.Guards(w.Path, meta)) && !HindsightRecordedAssets.Has(w.Path, file, meta))
-                            throw new InvalidDataException("this computer didn't record that version");
+                            throw new InvalidDataException(HindsightRecordedAssets.ThroughLink(w.Path) ? Linked : "this computer didn't record that version"); // a link can be made while the question is open
                         CheckNotChanged(w.Path, w.Now, meta);
-                        if (HindsightRecordedAssets.ThroughLink(w.Path)) throw new InvalidDataException(Linked); // again: a link can be made while the question is open
                         // Not a deletion of the asset's history (its history is kept).
                         if (!deletes) WriteBoth(w.Path, file, meta, w.Now, (w.File, w.Meta));
                         else if (!AssetDatabase.DeleteAsset(w.Path)) throw new IOException("Unity could not delete it");

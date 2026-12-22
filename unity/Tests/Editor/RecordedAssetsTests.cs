@@ -495,9 +495,9 @@ namespace Hindsight.Editor.Tests
         // ---- Links
 
         // Outside the project or onto another asset: a yes doesn't allow it, and there is no question about what is never written.
-        [Test]
+        [TestCase("theirs", true)] [TestCase("absent", true)] [TestCase("theirs", false)]
         [Platform(Include = "Win")]
-        public void AFileBehindALinkIsNeverWritten([Values("theirs", "mine", "absent")] string version, [Values(true, false)] bool outOfTheProject)
+        public void AFileBehindALinkIsNeverWritten(string version, bool outOfTheProject)
         {
             string target = outOfTheProject ? Outside() : Path.GetFullPath(Folder + "/Real"), path = Folder + "/Link/Name.txt", other = Folder + "/B.txt", otherGuid = Asset(other, "now");
             Directory.CreateDirectory(target);
@@ -505,16 +505,62 @@ namespace Hindsight.Editor.Tests
             Link(Folder + "/Link", target);
             string guid = outOfTheProject ? AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) : NewGuid();
             Assert.IsNotEmpty(guid, "Unity imports through the link");
-            if (version == "mine" && outOfTheProject) File.WriteAllText(path, "later");
             string[] files = Directory.GetFiles(target);
             string before = string.Join("|", Array.ConvertAll(files, File.ReadAllText));
             answer = 2;
-            if (outOfTheProject || version != "absent") LogAssert.Expect(LogType.Warning, new Regex(Regex.Escape(path) + ".*linked to another place"));
+            LogAssert.Expect(LogType.Warning, new Regex(Regex.Escape(path) + ".*linked to another place"));
             Restore(version == "absent" ? To(guid, path, "absent", "absent") : To(guid, path, Put(version)), To(otherGuid, other, Put("then")));
             CollectionAssert.AreEqual(files, Directory.GetFiles(target));
             Assert.AreEqual(before, string.Join("|", Array.ConvertAll(files, File.ReadAllText)));
             Assert.AreEqual("then", File.ReadAllText(other), "the jump goes on");
             Assert.IsFalse(asked.Exists(files_ => files_.Contains("Name.txt")), "no question about it");
+        }
+
+        // A folder shared between projects is linked into Assets on purpose: work there isn't lost.
+        [TestCase("the same place")] [TestCase("turned to another place")] [TestCase("another computer")]
+        [Platform(Include = "Win")]
+        public void AFolderLinkedOnPurposeTakesBackWhatWasRecordedThere(string now)
+        {
+            string target = Outside(), path = Folder + "/Link/Name.txt", made = Folder + "/Link/New.txt";
+            File.WriteAllText(target + "/Name.txt", "one");
+            Link(Folder + "/Link", target);
+            string guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+            Assert.IsNotEmpty(guid, "Unity imports through the link");
+            HindsightAssetHistory.Collect();
+            File.WriteAllText(path, "two");
+            AssetDatabase.ImportAsset(path);
+            HindsightAssetHistory.Collect();
+            string madeGuid = Asset(made, "new"), madeMeta = File.ReadAllText(made + ".meta");
+            HindsightAssetHistory.Collect();
+            HindsightRecordedAssets.Flush();
+            if (now == "turned to another place")
+            {
+                string elsewhere = Outside();
+                foreach (string file in Directory.GetFiles(target)) File.Copy(file, elsewhere + "/" + Path.GetFileName(file));
+                Directory.Delete(Path.GetFullPath(Folder + "/Link")); // the link only
+                Link(Folder + "/Link", target = elsewhere);
+            }
+            if (now == "another computer")
+            {
+                Directory.Delete(HindsightRecordedAssets.Folder, true);
+                HindsightRecordedAssets.Forget();
+            }
+            var named = new List<string>();
+            Application.LogCallback hear = (text, stack, type) => { if (text.Contains("linked to another place")) named.Add(text); };
+            Application.logMessageReceived += hear;
+            answer = 2;
+            try { Restore(To(guid, path, Put("one"))); }
+            finally { Application.logMessageReceived -= hear; }
+            bool same = now == "the same place";
+            Assert.AreEqual(same ? "one" : "two", File.ReadAllText(target + "/Name.txt"), "back");
+            Assert.AreEqual(same ? 0 : 1, named.Count, "named once");
+            Restore(To(guid, path, Put("two")));
+            Assert.AreEqual("two", File.ReadAllText(target + "/Name.txt"), "forward");
+            Restore(To(madeGuid, made, "absent", "absent"));
+            Assert.AreEqual(!same, File.Exists(target + "/New.txt"), "back to before it was made");
+            Restore(To(madeGuid, made, Put("new"), Put(madeMeta)));
+            Assert.AreEqual("new", File.ReadAllText(target + "/New.txt"), "and forward");
+            Assert.AreEqual(0, asked.Count, "no question");
         }
 
         [Test]
@@ -542,7 +588,7 @@ namespace Hindsight.Editor.Tests
             {
                 answer = 2;
                 LogAssert.Expect(LogType.Warning, new Regex("linked to another place"));
-                Restore(To(guid, path, Put("then"), Put(meta + "# older\n")));
+                Restore(To(guid, path, Put("then")));
                 Assert.AreEqual(half == "" ? "now" : meta, File.ReadAllText(second), "the other name");
                 Assert.AreEqual("now", File.ReadAllText(path));
                 Assert.AreEqual(0, asked.Count);
@@ -558,7 +604,7 @@ namespace Hindsight.Editor.Tests
         public void AMissingVersionLeavesTheMetaAsItIs()
         {
             string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta");
-            Restore(To(guid, path, Missing, Put(meta + "# older\n")));
+            Restore(To(guid, path, Missing, Put(meta + " # older\n")));
             Assert.AreEqual(meta, File.ReadAllText(path + ".meta"), ".meta");
             Assert.AreEqual("now", File.ReadAllText(path), "file");
         }
@@ -570,7 +616,7 @@ namespace Hindsight.Editor.Tests
             string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), other = Folder + "/B.txt", otherGuid = Asset(other, "now");
             answer = 2;
             using (new FileStream(path + locked, FileMode.Open, FileAccess.Read, FileShare.Read))
-                Assert.DoesNotThrow(() => Restore(To(guid, path, Put("then"), Put(meta + "# older\n")), To(otherGuid, other, Put("then"))));
+                Assert.DoesNotThrow(() => Restore(To(guid, path, Put("then"), Put(meta + " # older\n")), To(otherGuid, other, Put("then"))));
             Assert.AreEqual(meta, File.ReadAllText(path + ".meta"), ".meta");
             Assert.AreEqual("now", File.ReadAllText(path), "file");
             Assert.AreEqual("then", File.ReadAllText(other), "the other asset");
