@@ -1977,7 +1977,7 @@ def position_of(h, found: dict, direction: str) -> int | None:
     off = {u: _off(st, vals) for u, (st, vals, _m) in found.items()}
     # whose mesh isn't the one on screen: a step says so, or (read when it came back) not one it had here
     away = {u for u, (st, _v, m) in found.items()
-            if m is not None or st.at != (h.uid, h._id(h.cursor)) and h.sums.get(u) and u not in h.loose
+            if m is not None or st.at != (h.uid, h._id(h.cursor)) and h.seen(u) and u not in h.loose
             and not h.fits(u, h.cursor, st)}
     if not any(off.values()) and not away:
         return h.cursor
