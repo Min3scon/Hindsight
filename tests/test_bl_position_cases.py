@@ -350,7 +350,7 @@ def case(name, f, *a, **kw):
         note("RAISED " + type(e).__name__)
         FAILED.append(f"{type(e).__name__}: {str(e)[:120]}")
     ROWS.append((name, " ".join(f"{k}={v}" for k, v in sorted(SEEN.items())) or "ok",
-                 " ".join((FAILED[0] if FAILED else "").split())[:300]))
+                 " ".join(next((f for f in FAILED if f.startswith(HARM)), FAILED[0] if FAILED else "").split())[-300:]))
 
 
 ROWS = []
