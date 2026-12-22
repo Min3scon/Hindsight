@@ -59,7 +59,7 @@ are in `dev/reports/`; the measured optimisation rounds are in `OPTIMISATION_LOG
 - Tests: `HINDSIGHT_PY=<venv>/bin/python python3 tests/run_tests.py [substring]` (a substring picks
   matching test files). One file directly: `<venv>/bin/python tests/test_x.py`.
 - Failures that are known and not yours: `test_bl_metadata::test_opens_without_hindsight` (needs a
-  Blender binary) and `test_bl_t1_migrate` (needs `.tmp/old/b1.zip`), in the sandbox. On bpy42
+  Blender binary), in the sandbox. On bpy42
   `test_bl_t1_gate::test_gate_parenting` and most of `test_bl_t1_reload`. See DEVELOPMENT.md section e.
 - Sculpt brush operators crash headless. Tests simulate strokes: see `tests/harness.py`
   (`H.fresh()`, `H.make_mesh(n)`, `H.enter(ob, "SCULPT")`, `H.fake_stroke(ob, i)`,
@@ -100,8 +100,7 @@ are in `dev/reports/`; the measured optimisation rounds are in `OPTIMISATION_LOG
   `dev/reports/review.md` (hostile review), `dev/reports/ponytail_audit.md`, and the area reports
   `NATIVE.md`, `SAVELOAD.md`, `DRAW.md`, `DATAREC.md`.
 - Known failures that are not yours: on bpy42 `test_bl_t1_gate::test_gate_parenting` and most of
-  `test_bl_t1_reload`; everywhere `test_bl_metadata::test_opens_without_hindsight` and
-  `test_bl_t1_migrate`.
+  `test_bl_t1_reload`; everywhere `test_bl_metadata::test_opens_without_hindsight`.
 
 ## How the orchestrator runs agents (from the plan)
 - At most 4 agents at once, at most 3 of them on the strongest tier. Bursts of 10 hit the 5-hour usage
