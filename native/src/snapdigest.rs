@@ -18,6 +18,9 @@ use crate::{guard, Buf};
 
 // D156: an ID's fields Blender gives again when it reads the datablock
 const ID_RUNTIME: [&[u8]; 3] = [b"recalc", b"recalc_after_undo_push", b"session_uid"];
+/// #443: pointers a snapshot loaded into a separate main gets or loses while the datablock is the same: where it was
+/// appended from (4.2 notes that at every load), and whose an embedded node tree is (5.3: a light's, not set there).
+const PTR_RUNTIME: [&[u8]; 2] = [b"*library_weak_reference", b"*owner_id"];
 const TEXT_MIN: i128 = 32; // a char array at least this long is a name or path, read to its end
 const NOT_OWN: [&[u8]; 6] = [b"REND", b"TEST", b"GLOB", b"DNA1", b"ENDB", b"USER"]; // the file's blocks
 // shortcut: these stand in for Python's recursion limit and memory, which only hostile DNA reaches; the reference's
@@ -272,7 +275,11 @@ impl Dna<'_> {
             let dims = dims(nm)?;
             if nm.starts_with(b"*") || nm.starts_with(b"(*") {
                 let len = dims.checked_mul(8).ok_or_else(too_big)?;
-                span(&mut l.out, at, len, 8)?;
+                if PTR_RUNTIME.contains(&nm) {
+                    span(&mut l.run, at, 8, 1)?;
+                } else {
+                    span(&mut l.out, at, len, 8)?;
+                }
                 at = at.checked_add(len).ok_or_else(too_big)?;
                 continue;
             }
@@ -304,7 +311,8 @@ impl Dna<'_> {
         Ok(l)
     }
 
-    /// (the SDNA number of IDProperty or -1, {SDNA number: (struct size, pointers, runtime and padding, names)}).
+    /// (the SDNA number of IDProperty or -1, {SDNA number: (struct size, pointers, runtime and padding, names)}, the
+    /// SDNA number of LibraryWeakReference, when there is one: its blocks are left out).
     fn info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         let np = module(py, &NP, "numpy")?;
         let (fromb, int64) = (np.getattr(intern!(py, "frombuffer"))?, np.getattr(intern!(py, "int64"))?);
@@ -330,7 +338,9 @@ impl Dna<'_> {
             ptrs.set_item(k, (size, out, run, txt))?;
         }
         let idp = self.types.iter().position(|&x| x == b"IDProperty").and_then(|i| self.at.get(&i)).map_or(-1, |&x| self.strc[x].1 as i64);
-        Ok(PyTuple::new_bound(py, [idp.into_py(py), ptrs.into_any().unbind()]))
+        let mut info = vec![idp.into_py(py), ptrs.into_any().unbind()];
+        info.extend(self.strc.iter().filter(|x| self.types.get(x.0) == Some(&&b"LibraryWeakReference"[..])).map(|x| x.1.into_py(py)));
+        Ok(PyTuple::new_bound(py, info))
     }
 }
 
@@ -433,6 +443,7 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     }
     let (hs, so) = heads(raw)?;
     let idprop: i64 = info.get_item(0)?.extract()?;
+    let weak = (2..info.len()?).map(|i| info.get_item(i)?.extract()).collect::<PyResult<Vec<i64>>>()?;
     let bl = blocks.iter()?.map(block).collect::<PyResult<Vec<_>>>()?;
     let k = kind(raw);
     let py_slice = |a: i64, e: i64| raw.get_item(PySlice::new_bound(py, a as isize, e as isize, 1));
@@ -463,7 +474,7 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     let mut kept = 0u64;
     let num: Vec<u64> = bl.iter().zip(&sdna).zip(&addr).map(|((b, &s), a)| {
         let c = b.1.as_deref();
-        let left = c.is_some_and(|c| NOT_OWN.contains(&c)) || s == idprop || (c == Some(&b"DATA"[..]) && held.contains(a));
+        let left = c.is_some_and(|c| NOT_OWN.contains(&c)) || s == idprop || weak.contains(&s) || (c == Some(&b"DATA"[..]) && held.contains(a));
         if left { 0 } else { kept += 1; kept }
     }).collect();
     // numpy's order of the addresses, looked up at each call
