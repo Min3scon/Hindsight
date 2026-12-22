@@ -360,10 +360,10 @@ def hand_over(reg, parts, put) -> None:
                 held[i].bytes = None
 
 
-def take_back(reg, take) -> int:
+def take_back(reg, take, drop=lambda uid, i: None) -> int:
     """#125: after the save (or a failed one), each step part handed over comes back: take(history uid, number)
-    gives Blender's copy and lets go of it, or None when it is gone. A step part that is gone or isn't the bytes
-    handed over (length and CRC-32 as listed) takes its packed steps with it, and the history is cut as damage
+    gives Blender's copy, or None when it is gone, and drop(...) lets go of it once Hindsight holds it: if anything
+    fails here, calling it again goes on where it stopped. A step part that is gone or isn't the bytes handed over (length and CRC-32 as listed) takes its packed steps with it, and the history is cut as damage
     cuts it. Returns how many steps were lost."""
     from .step import is_unknown as _is_unknown
     lost = 0
@@ -374,6 +374,7 @@ def take_back(reg, take) -> int:
                 b = take(uid, i)
                 if b is not None and len(b) == p.listed["len"] and crc32(b) & 0xFFFFFFFF == p.listed["crc"]:
                     p.bytes = b
+                    drop(uid, i)
                 else:
                     gone.add(id(p))
         h = reg.histories.get(uid)
