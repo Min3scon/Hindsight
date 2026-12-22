@@ -13,10 +13,10 @@ from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
 from ..core.history import MeshState
 from ..core.registry import Registry, new_uid
-from ..core.step import SNAPSHOTS_KEY
+from ..core.step import SNAPSHOTS_KEY, WALL, is_wall, step_to_bytes, with_encoding
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -1642,7 +1642,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
-        log.warn(STOPPED_TEXT)
+        log.warn(WALL_TEXT if is_wall(h.entries[lo - 1 if pos < lo else hi]._bc[0]) else STOPPED_TEXT)
     before = h.cursor
     changes = {}
     wrote_data = False
@@ -2174,8 +2174,35 @@ def reset_all(context) -> None:
 OUTSIDE_LABEL = "Changes Outside Hindsight"
 OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the "
                         "change as one step, read from the backup copy Blender keeps of the file")
-OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so its history no longer matches its "
-                     "mesh and was left out")
+OUTSIDE_WALL_LABEL = "Changed outside Hindsight"
+OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so you can't go back to the {n} step{s} from "
+                     "before that; they stay in the file, and new steps are recorded after them")
+WALL_TEXT = ("The jump stopped at \"Changed outside Hindsight\": the mesh was changed there while Hindsight wasn't "
+             "running, so the steps on the other side don't fit it")
+
+
+def _append_outside(h, step) -> None:
+    """The outside change goes after every step, those after the cursor too: nothing is cut (#309)."""
+    at = h.cursor = len(h.entries)
+    h.push(step)
+    _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
+
+
+def _wall_off(h, uid) -> int:
+    """#309: the mesh the steps lead to can't be rebuilt, so they stay behind a step no jump crosses. Returns how
+    many steps that newly puts out of reach (0: h ends in such a step already, nothing was recorded since)."""
+    if is_wall(h.entries[-1]._bc[0]):
+        h.cursor = len(h.entries)
+        return 0
+    lo = h.reach()[0]
+    n = len(h.entries) - lo
+    step = Step(seq=_REG.new_seq(), label=OUTSIDE_WALL_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO)
+    _append_outside(h, Entry(blob=with_encoding(step_to_bytes(step, JOURNAL_CODEC, 0), WALL), meta=step.meta()))
+    h.unknown += 1
+    if h.morph_target is not None:         # it is behind the wall
+        h.morph_target = None
+        _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled, "morph_target": None})
+    return n
 
 
 def _override_key(idb):
@@ -2269,8 +2296,8 @@ def saved_prints() -> dict:
 def _bridge_from_backup(ob, uid, h, fp) -> bool:
     """D107: the mesh was changed in a session without Hindsight. Blender keeps the file as it was
     before that session's save in <file>.blend1 (Save Versions). When that copy's mesh is exactly the
-    one Hindsight saved, the change becomes one topology step from it to the mesh now, and the history
-    is kept. False when there is no such copy or it doesn't match (then the history is left out)."""
+    one Hindsight saved, the change becomes one topology step from it to the mesh now, and every step
+    can be reached. False when there is no such copy or it doesn't match (#309: _wall_off then)."""
     path = bpy.data.filepath
     if not path or ob.mode == "EDIT" or not os.path.isfile(path + "1"):
         return False
@@ -2296,12 +2323,7 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
         after = meshio.read_snapshot(ob.data, ob=ob, extras=with_extras)
         step = Step(seq=_REG.new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(),
                     kind=TOPO, before=before, after=after)
-        at = h.cursor
-        removed = h.push(step)
-        if removed:
-            _journal("TRUNC", {"hist": h.uid, "keep": at})
-        entry = h.entries[-1]
-        _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
+        _append_outside(h, step)
         return True
     except Exception as e:
         log.error_once(("blend1_bridge", str(e)), f"could not read the backup copy of the file: {e}", e)
@@ -2320,8 +2342,8 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
 
 def check_outside_changes(saved: dict) -> None:
     """D46: after opening a file, compare every recorded object with how Hindsight saved it. Values
-    changed in a session without Hindsight become one step; a changed mesh can't be rebuilt from
-    the history, so that object's history is left out with a message (never played back onto it)."""
+    changed in a session without Hindsight become one step, and so does a changed mesh when the saved one can be
+    had again; when it can't, the steps stay behind one that can't be crossed (#309), never played back onto it."""
     outside = set()
     for u, rec in (saved or {}).items():
         ob = idmap.find(u) or find_object(u)
@@ -2339,20 +2361,11 @@ def check_outside_changes(saved: dict) -> None:
                 ensure_state(ob, refresh=True)
                 outside.add(u)
             elif changed:
-                h.reset()
-                # with the meshes as they are now: steps recorded from here on belong to them, and
-                # crash recovery must not take this history for a stale one again (D82)
-                prints = {}
-                for m in h.members:
-                    o = ob if m == u else (idmap.find(m) or find_object(m))
-                    if isinstance(o, bpy.types.Object) and o.type == "MESH":
-                        prints[m] = mesh_fingerprint(o)
-                _journal("RESET", {"hist": h.uid, "mesh": prints})
-                for m in list(h.members):
-                    _REG.remove_object(m)
-                load_notes.append(("ERROR", OUTSIDE_MESH_TEXT.format(name=ob.name)))
+                n = _wall_off(h, u)
+                if n:
+                    load_notes.append(("WARNING", OUTSIDE_MESH_TEXT.format(name=ob.name, n=n, s="" if n == 1 else "s")))
                 ensure_state(ob, refresh=ob.mode != "EDIT")
-                continue
+                outside.add(u)
         vals = rec.get("values")
         if isinstance(vals, list) and u in datarec.tracked_uids():
             st = datarec._state(u)
