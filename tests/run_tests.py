@@ -46,9 +46,9 @@ def run_suite(cmd_for, env, files, label):
         ok = r.returncode == 0 and nfail == 0 and npass > 0
         print(f"{'ok  ' if ok else 'FAIL'} [{label}] {os.path.basename(f):32s} pass={npass} fail={nfail} "
               f"rc={r.returncode} {time.time() - t:.1f}s", flush=True)
-        if not ok:
-            failed.append(f)
-            print("\n".join("    " + line for line in out.strip().splitlines()[-30:]))
+        if True:
+            failed += [f] * (not ok)
+            print("\n".join("    " + line for line in out.strip().splitlines()[-400:]))
     print(f"[{label}] {len(files) - len(failed)}/{len(files)} files passed in {time.time() - t0:.1f}s")
     return failed
 
