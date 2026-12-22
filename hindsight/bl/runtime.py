@@ -849,16 +849,22 @@ def edit_steps_on(obj) -> bool:
 def _shared_owner(obj, uid):
     """D104: the object whose history records obj's mesh when obj shares it with others (a linked
     duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
-    no other user of it has a history yet."""
+    no other user of it has a history yet. With Record everything it is the object that records the mesh
+    there: with two rules the same stroke was recorded by both objects (#409)."""
     me = getattr(obj, "data", None)
     if me is None or me.users < 2 or getattr(obj, "library", None) is not None:
         return None
+    owner = datarec.mesh_owner_uid(obj) if datarec.is_tracked(obj) else None
+    if owner not in (None, uid) and owner not in _REG.disabled:
+        o = find_object(owner)
+        if o is not None and o.data == me:
+            return o, owner
     h = _REG.history_for(uid)
-    if h is not None and h.members and h.members[0] != uid:
+    if owner is None and h is not None and h.members and h.members[0] != uid:
         o = find_object(h.members[0])
         if o is not None and o.data == me:
             return o, h.members[0]
-    if h is not None and any(e.target == uid for e in h.entries):
+    if datarec.records_mesh(uid):
         return None                       # obj records this mesh itself
     best = None
     for o in bpy.data.objects:
@@ -868,6 +874,8 @@ def _shared_owner(obj, uid):
         ho = _REG.history_for(ou) if ou else None
         if ho is None or not ho.entries or ou in _REG.disabled:
             continue
+        if owner is not None and (datarec.is_tracked(o) or not datarec.records_mesh(ou)):
+            continue                      # obj is the owner: only an untracked object with steps of its own goes first
         key = (o.name,)
         if best is None or key < best[0]:
             best = (key, o, ou)
@@ -913,8 +921,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
-            ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
+            ho = _REG.history_for(ou) or _REG.create(ou)
+            h = _REG.history_for(uid)
+            if h is not ho and uid not in _REG.disabled and not (h is not None and h.entries):
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
