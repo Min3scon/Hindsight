@@ -2,7 +2,7 @@
 # Probe branch only: each case in its own Blender, on the old build (81e5b0f6) and this branch's.
 V="$1"; mkdir -p probe-out .tmp/zips
 python tests_ui/hs_ui.py build --out "$PWD/.tmp/zips/new.zip" >/dev/null
-python tests_ui/hs_ui.py build-ref 81e5b0f6a67dd904c254e59fd0694f77e8a61470 "$PWD/.tmp/zips/old.zip" >/dev/null || echo "NO ZIP old"
+[[ "$CASES" != *old:* ]] || python tests_ui/hs_ui.py build-ref 81e5b0f6a67dd904c254e59fd0694f77e8a61470 "$PWD/.tmp/zips/old.zip" >/dev/null || echo "NO ZIP old"
 one() { # zip tag args...
   z="$1"; t="$2"; shift 2
   [ -f ".tmp/zips/$z.zip" ] || { echo "NO ZIP $z"; return; }
@@ -15,10 +15,13 @@ one() { # zip tag args...
   grep -a -A8 -E '^(OK|FAIL)' "probe-out/$t.txt" | sed 1d | cut -c1-260 | head -6
   grep -a -E 'SAID: COUNT|Nothing was moved' "probe-out/$t.console.log" | sort | uniq -c | head -4
 }
-for z in old new; do
-  one $z "sculpt-$z" --arg case=sculpt
-  one $z "sculpt-slow-$z" --arg case=sculpt --arg pace=0.35
-  one $z "random-1-$z" --arg case=random --arg strokes=1 --arg seed=1
+# CASES: "seed=1;seed=2;seq=sculpt,stroke*1,undo*2;old:seed=3;case=sculpt", this machine's share of them
+n=0
+IFS=';' read -ra all <<< "$CASES"
+for c in "${all[@]}"; do
+  n=$((n + 1)); [ $((n % PARTS)) = "$PART" ] || continue
+  z=new; case "$c" in old:*) z=old; c="${c#old:}";; esac
+  t="$(echo "$n-$c-$z" | tr -c 'a-zA-Z0-9\n' '-' | cut -c1-60)"
+  case "$c" in case=*) one $z "$t" --arg "$c";; *) one $z "$t" --arg case=random --arg strokes=1 --arg "$c";; esac
 done
-for s in 2 3 4; do one new "random-$s-new" --arg case=random --arg strokes=1 --arg seed=$s; done
 true

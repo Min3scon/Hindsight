@@ -55,6 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(github.event.inputs.versions) }}
+        part: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,6 +105,9 @@ jobs:
         run: python tests_ui/hs_ui.py build
       - name: Cases
         env:
+          CASES: ${{ github.event.inputs.filter }}
+          PART: ${{ matrix.part }}
+          PARTS: "3"
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
           MESA_GL_VERSION_OVERRIDE: "4.5"
@@ -112,5 +116,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: probe-${{ matrix.version }}
+          name: probe-${{ matrix.version }}-${{ matrix.part }}
           path: probe-out
