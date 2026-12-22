@@ -350,11 +350,45 @@ def test_a_build_without_the_wall_keeps_every_step():
     assert len(before) == 4 and blobs() == before
 
 
+def test_blenders_undo_is_followed_beside_the_wall():
+    """Ctrl+Z and Ctrl+Shift+Z after the slider moved, to a position it gets to and to one it doesn't, let go of after
+    a drag or set at once: the position is always that of what Blender put back (else the next change cuts steps)."""
+    from hindsight.bl import datarec, guard
+    from tests.t1_real_undo import RealUndo
+    got = []
+    for to in (None, 5, 4, 2):
+        for drag in (True, False):
+            path, _s = saved("undo")
+            change_outside(path, 98, 97)
+            ob, h = reopen(path)
+            assert walls(h) == [3] and h.cursor == 4, (walls(h), h.cursor)
+            C.view_layer.objects.active = ob
+            datarec.set_tracked(ob, True)
+            guard.reset()
+            u = RealUndo()
+            try:
+                u.op("move", lambda: setattr(bpy.data.objects[NAME], "location", (0, 0, 2)))
+                u.op("rotate", lambda: setattr(bpy.data.objects[NAME], "rotation_euler", (0.785, 0, 0)))
+                assert len(h.entries) == 6 and h.cursor == 6, (len(h.entries), h.cursor)
+                if to is not None:
+                    for final in ((False, True) if drag else (True,)):      # moved while held, then let go of
+                        runtime.goto(C, to, final=final)
+                for way in ("undo", "undo", "redo", "redo"):
+                    label, wrong = u.move(way)
+                    if wrong or guard.failed():
+                        got.append((to, drag, way, label, h.cursor, wrong, [f[:3] for f in guard.failed()]))
+            finally:
+                u.close()
+                guard.reset()
+    assert not got, "\n".join(map(str, got))
+
+
 if __name__ == "__main__":
     for t in (test_open_and_save_keeps_the_steps, test_the_wall_is_said_once_and_not_crossed,
               test_a_refused_jump_says_why,
               test_a_whole_mesh_step_rebuilds_the_saved_mesh, test_saved_in_the_middle_the_later_steps_stay,
               test_a_crash_after_opening_keeps_the_wall, test_joined_objects_keep_their_steps,
-              test_multires_object_keeps_its_steps, test_a_build_without_the_wall_keeps_every_step):
+              test_multires_object_keeps_its_steps, test_a_build_without_the_wall_keeps_every_step,
+              test_blenders_undo_is_followed_beside_the_wall):
         H.run(t)
     H.finish()
