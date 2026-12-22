@@ -50,7 +50,7 @@ def test_backup_bridges_the_change():
     h = runtime.history_of(ob)
     assert h is not None and len(h.entries) == 4 and h.cursor == 4, (h and len(h.entries), h and h.cursor)
     assert h.entries[-1].load().label == runtime.OUTSIDE_LABEL
-    assert any("goes on" in t for _s, t in runtime.load_notes), runtime.load_notes
+    assert any("history is kept" in t.lower() for _s, t in runtime.load_notes), runtime.load_notes
     names = sorted(m.name for m in bpy.data.meshes)
     assert names == [ob.data.name], f"what loading the backup brought in is gone: {names}"
     H.enter(ob, "SCULPT")

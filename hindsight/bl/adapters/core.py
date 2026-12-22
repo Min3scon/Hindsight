@@ -38,8 +38,8 @@ KINDS = {
     "collections": "Collections",
     "constraints": "Constraints",
     "edit_steps": "Edit Mode step by step",
-    "objects": "Adding and deleting objects",
-    "scene_collections": "Making and deleting collections",
+    "objects": "Add/delete objects",
+    "scene_collections": "Add/delete collections",
 }
 
 

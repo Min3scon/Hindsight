@@ -55,14 +55,14 @@ class VIEW3D_MT_hindsight(bpy.types.Menu):
 
     def draw(self, context):
         layout = self.layout
-        op = layout.operator("hindsight.step_back", text="Step Back", icon='TRIA_LEFT')
+        op = layout.operator("hindsight.step_back", text="Step back", icon='TRIA_LEFT')
         op.native_fallback = False
-        op = layout.operator("hindsight.step_forward", text="Step Forward", icon='TRIA_RIGHT')
+        op = layout.operator("hindsight.step_forward", text="Step forward", icon='TRIA_RIGHT')
         op.native_fallback = False
         layout.operator("hindsight.open_history_menu", text="Open History Menu", icon='COLLAPSEMENU')
         layout.separator()
-        layout.operator("hindsight.self_check", text="Run Self-check", icon='CHECKMARK')
-        layout.operator("hindsight.copy_diagnostics", text="Copy Diagnostics", icon='COPYDOWN')
+        layout.operator("hindsight.self_check", text="Run self-check", icon='CHECKMARK')
+        layout.operator("hindsight.copy_diagnostics", text="Copy diagnostics", icon='COPYDOWN')
 
 
 def menu_entry(self, context):

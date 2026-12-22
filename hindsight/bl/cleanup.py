@@ -88,15 +88,12 @@ def report() -> dict:
     """What Remove Hindsight data would take out of this file."""
     from .persistence import TEXT_NAME
     ids = _ids_with_uid()
-    kinds = {}
-    for idb in ids:
-        kinds[type(idb).__name__] = kinds.get(type(idb).__name__, 0) + 1
     settings = [sc for sc in bpy.data.scenes if sc.library is None and _has_settings(sc)]
     keys = sum(len(_movie_fcurves(sc)) for sc in bpy.data.scenes if sc.library is None)
     files = folder_files()
     from . import rigmark
     movie_objects = sum(1 for ob in bpy.data.objects if ob.library is None and rigmark.is_rig(ob))
-    return {"ids": len(ids), "kinds": kinds, "settings": len(settings), "text": TEXT_NAME in bpy.data.texts,
+    return {"ids": len(ids), "settings": len(settings), "text": TEXT_NAME in bpy.data.texts,
             "keyframes": keys, "movie_objects": movie_objects, "folder": folder() if files else None,
             "folder_bytes": sum(os.path.getsize(f) for f in files),
             "steps": sum(len(h.entries) for h in runtime.reg().histories.values())}
@@ -106,14 +103,13 @@ def describe(r: dict) -> list:
     """Plain lines for the confirmation dialog."""
     lines = []
     if r["steps"]:
-        lines.append(f"The history in this session: {r['steps']} step{'s' if r['steps'] != 1 else ''}")
+        lines.append(f"All recorded history: {r['steps']} step{'s' if r['steps'] != 1 else ''}")
     if r["ids"]:
-        what = ", ".join(f"{n} {k.lower()}{'s' if n != 1 else ''}" for k, n in sorted(r["kinds"].items()))
-        lines.append(f"The Hindsight id on {what}")
+        lines.append(f"Hindsight's hidden ids on {r['ids']} item{'s' if r['ids'] != 1 else ''}")
     if r["settings"]:
-        lines.append("Hindsight's scene settings")
+        lines.append("Hindsight's settings and collection filter in each scene")
     if r["text"]:
-        lines.append("The history stored in this .blend (Text .hindsight_history)")
+        lines.append("The history saved in this .blend file (.hindsight_history)")
     if r["keyframes"]:
         lines.append("Movie Mode keyframes")
     if r.get("movie_objects"):
@@ -162,46 +158,47 @@ def remove(delete_folder: bool = False) -> dict:
         if os.path.isfile(jp):
             os.remove(jp)
     except Exception as e:
-        log.error_once(("cleanup_journal", str(e)), f"could not remove the crash journal: {e}", e)
+        log.error_once(("cleanup_journal", str(e)), f"could not delete the crash recovery file: {e}", e)
     runtime.tag_redraw_all()
     return dict(r, removed_files=removed_files)
 
 
 class HINDSIGHT_OT_remove_data(bpy.types.Operator):
     bl_idname = "hindsight.remove_data"
-    bl_label = "Remove Hindsight Data from This File"
-    bl_description = ("Take everything Hindsight added out of this file: its ids, settings, stored history and "
-                      "Movie Mode keyframes. Geometry and your other settings aren't touched")
+    bl_label = "Remove Hindsight data from this file"
+    bl_description = ("Delete all history in this file, and remove Hindsight's ids, settings and Movie Mode keyframes, "
+                      "camera and lighting. Your models and other settings stay as they are. Can't be undone")
     bl_options = {'REGISTER'}
 
     delete_folder: bpy.props.BoolProperty(
-        name="Also delete the history folder next to the file", default=False, options={'SKIP_SAVE'},
-        description="Delete the history files in the folder next to the .blend (only Hindsight's own files)")
+        name="Also delete Hindsight's history files next to this file", default=False, options={'SKIP_SAVE'},
+        description=("Delete the history files an earlier version saved in the folder next to the .blend file. They "
+                     "don't go to the recycle bin. Other files in the folder stay"))
 
     def invoke(self, context, event):
         self._report = report()
         if not describe(self._report) and not self._report["folder"]:
-            self.report({'INFO'}, "This file has no Hindsight data")
+            self.report({'INFO'}, "This file has no Hindsight data.")
             return {'CANCELLED'}
         return context.window_manager.invoke_props_dialog(self, width=420)
 
     def draw(self, context):
         r = getattr(self, "_report", None) or report()
         col = self.layout.column(align=True)
-        col.label(text="This takes out of the file:")
+        col.label(text="This can't be undone. It removes from this file:")
         for line in describe(r):
             col.label(text="  " + line)
         if r["folder"]:
             self.layout.prop(self, "delete_folder")
             mb = r["folder_bytes"] / 1e6
             self.layout.label(text=f"  {os.path.basename(r['folder'])} ({mb:.1f} MB)")
-        self.layout.label(text="Geometry and your other settings aren't touched.")
-        self.layout.label(text="Recording starts again the next time you sculpt or switch it on.")
+        self.layout.label(text="Your models and other settings stay as they are.")
+        self.layout.label(text="Save the file to finish. Your next stroke is recorded again.")
 
     def execute(self, context):
         done = remove(self.delete_folder)
         self.report({'INFO'}, f"Hindsight data removed ({done['ids']} ids"
-                              + (f", {len(done['removed_files'])} files" if done["removed_files"] else "") + ")")
+                              + (f", {len(done['removed_files'])} files" if done["removed_files"] else "") + "). Save the file to finish.")
         return {'FINISHED'}
 
 

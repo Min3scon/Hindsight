@@ -38,13 +38,13 @@ def _load():
         import hindsight_native as m
     except Exception as e:          # ImportError, or a broken binary (OSError and the like)
         raise EngineMissing(
-            f"Hindsight needs its Rust engine and could not load it ({type(e).__name__}: {e}). "
-            "Reinstall the add-on, and check that a wheel for this platform is in its wheels folder.") from e
+            f"Hindsight could not load its engine ({type(e).__name__}: {e}). "
+            "Reinstall the add-on.") from e
     api = getattr(m, "API", None)
     if api != API:
         raise EngineMissing(
-            f"Hindsight needs hindsight_native API {API}, found API {api} ({getattr(m, '__file__', '?')}). "
-            "Reinstall the add-on.")
+            f"Hindsight's engine doesn't match this version of the add-on (needs {API}, found {api}: {getattr(m, '__file__', '?')}). "
+            "Restart Blender. If this comes back, reinstall the add-on.")
     return m
 
 

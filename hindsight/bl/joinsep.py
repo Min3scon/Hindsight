@@ -331,7 +331,7 @@ def join_hook(step, forward, states) -> dict:
 class HINDSIGHT_OT_join(bpy.types.Operator):
     bl_idname = "hindsight.join"
     bl_label = "Join"
-    bl_description = "Join the selection into the active object and merge their histories. Scrubbing back past the join separates them again"
+    bl_description = "Join the selected objects into the active one and merge their histories. Going back past the join separates them again"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
