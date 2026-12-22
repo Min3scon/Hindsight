@@ -142,6 +142,11 @@ def plain(v):
 def test_every_property_is_one_step():
     setup()
     seen = wrong = 0
+    table, told = ["tab\tstruct\tproperty\ttype\tverdict\tlabels\tupdates"], set()
+
+    def note(_scene, dg):
+        told.update(type(u.id.original).__name__ for u in dg.updates)
+    bpy.app.handlers.depsgraph_update_post.append(note)
     for tab, get in places():
         try:
             props = list(get().bl_rna.properties)
@@ -162,7 +167,9 @@ def test_every_property_is_one_step():
                 old, new = plain(getattr(get(), k)), other(get(), p)
                 if new is None:
                     continue
+                told.clear()
                 made = ui(change)
+                updates = sorted(told)
                 now = plain(getattr(get(), k))
                 if same(now, old):
                     continue
@@ -182,10 +189,17 @@ def test_every_property_is_one_step():
             for b in bad:
                 rows.setdefault(b, []).append(k)
             wrong += bool(bad)
+            table.append("\t".join((tab, get().bl_rna.identifier, k, p.type, "; ".join(bad) or "good",
+                                    " | ".join(s.label for _h, s in made), " ".join(updates))))
             if not made:
                 setattr(get(), k, old)
             ui(lambda: None)
         print("; ".join(f"{b}: {' '.join(ks)}" for b, ks in rows.items()) or "good", flush=True)
+    bpy.app.handlers.depsgraph_update_post.remove(note)
+    path = os.path.join(os.path.dirname(__file__), "..", ".tmp", "results", f"what_counts-{bpy.app.version_string.split()[0]}.tsv")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:            # every row; CI keeps it as an artifact
+        f.write("\n".join(table) + "\n")
     print(f"WHAT-COUNTS {bpy.app.version_string}: {seen} properties, {wrong} wrong", flush=True)
     assert seen > 300, seen
     assert not wrong, f"{wrong} of {seen} wrong, listed above"
