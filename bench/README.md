@@ -40,6 +40,7 @@ loaded (`machine.rust_engine_loaded`).
 | file | what |
 |---|---|
 | `suite.py` | runs the scenario groups, writes `results/<label>.json` with machine facts (cores, load average at start and end, Python, Blender, engine version, Rust engine loaded) |
+| `graph.py` | the old-against-new graphs of the release: installs both versions of the Blender extension and the Unity package in private folders, measures them in turn, keeps every raw number in a CSV and draws one PNG per operation (`python bench/graph.py -h`). `graph_blender.py` and `graph_unity.cs` are its two sides |
 | `ab.py` | alternating A B A B runs of two roots, table of min, median, ratio and spread |
 | `scenarios/*.py` | one script per group, `script.py CODE_ROOT [--quick] [--only a,b] [--reps N]`, prints one JSON object (last line) |
 | `scenarios/_common.py` | timing, memory and option helpers |
