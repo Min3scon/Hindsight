@@ -1658,7 +1658,11 @@ def _crossings(h, pos: int, states: dict, movers=()):
         if kinds[i] != "switched":
             yield b, part, w
             ob = find_object(target)
-            if kinds[i] == datarec.READ and ob is not None:     # D230: its state is of the mesh it uses now
+            # D230: its state is of the mesh it uses now. #303: and going back onto a mesh no other object records: it
+            # records it from here on, and its state can be of another mesh (a later change of mesh read that one), so
+            # its steps before this one would be undone from the wrong shape. The mesh holds every step up to here
+            if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
+                                   and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
                 states[target] = ensure_state(ob, refresh=True)
                 datarec._MESH_OF[target] = ob.data.as_pointer()
             continue
