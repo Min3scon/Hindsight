@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import log, runtime
+from hindsight.bl import log, meshio, runtime
 
 FILES = {"runtime.py", "meshio.py", "datarec.py", "history.py", "globaltl.py"}
 
@@ -41,7 +41,7 @@ def _scene():
 def _look(obs) -> dict:
     out = {"timeline": runtime.scrub_info(bpy.context)}
     for ob in obs:
-        snap, uid = H.snapshot(ob), runtime.obj_uid(ob)
+        snap, uid = meshio.read_snapshot(ob.data, ob=ob, extras=True), runtime.obj_uid(ob)
         out[ob.name, "mode"] = ob.mode
         out[ob.name, "cursor"] = runtime.reg().history_for(uid).cursor
         out[ob.name, "counts"] = dict(snap.counts)

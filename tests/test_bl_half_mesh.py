@@ -19,6 +19,10 @@ def _rich():
     H.fresh()
     ob = H.make_mesh(60, name="Rich")
     me = ob.data
+    me.clear_geometry()         # Blender's sphere has its edges in another order each time: a grid of our own
+    co = [(x, y, x * y % 3) for y in range(8) for x in range(8)]
+    me.from_pydata(co, [], [(i, i + 1, i + 9, i + 8) for i in range(55) if i % 8 < 7])
+    me.uv_layers.new(name="UVMap")
     nv, nl = len(me.vertices), len(me.loops)
     for i, name in enumerate(("One", "Two")):
         g = ob.vertex_groups.new(name=name)
