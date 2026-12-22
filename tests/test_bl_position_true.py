@@ -321,6 +321,9 @@ def multires_visit(ob, d):
     C.view_layer.objects.active = ob
     ob.modifiers.new("Multires", "MULTIRES")
     bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+    bpy.ops.ed.undo_push(message="Subdivide")
+    datarec.finish_operation("Subdivide")
+    d.learn()
     H.enter(ob, "SCULPT")
     runtime._tick_once()
     H.enter(ob, "OBJECT")
@@ -411,8 +414,8 @@ def test_the_slider_while_a_deleted_object_is_gone():
                         continue
                     want = d.truth[("Ball", h._id(h.cursor))]
                     if h.away() or h.cursor != g or d.look("Ball") != want:
-                        d.fail(f"{kinds}, first {first}, slider {g}: cursor {h.cursor}, changed since {h.away()}, "
-                               f"right {d.look('Ball') == want}")
+                        got = [f"{i}: {a} not {b}" for i, (a, b) in enumerate(zip(d.look("Ball"), want)) if a != b]
+                        d.fail(f"{kinds}, first {first}, slider {g}: cursor {h.cursor}, changed since {h.away()}, {got}")
             finally:
                 d.close()
 
