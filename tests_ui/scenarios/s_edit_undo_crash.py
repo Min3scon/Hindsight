@@ -7,6 +7,7 @@ crash ends Blender: then there is no result.json and the runner says FAIL.
 
   drag     Alt+D, Tab, the slider dragged to the start, Ctrl+Z and Ctrl+Shift+Z in bursts
   both     the same with the original and the duplicate in Edit Mode together
+  sculpt   two strokes on the duplicate and a save before the Tabs: the drawing took a mesh of another size
   object   Tab out again before the drag
   single   drag, with the history of one object instead of the global one
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
@@ -47,6 +48,10 @@ def _drag(d, pos):
         yield from C.drag_slider_to(d, max(0, min(pos, i["len"])))
 
 
+def _seqs():
+    return {e.seq for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
+
+
 def _whole(d, what):
     """Every object is a real one, every mesh is sound, and the history still answers."""
     bad = [o.name for o in bpy.context.scene.objects if o.data is None or
@@ -84,6 +89,17 @@ def run(d):
             bpy.data.objects[name].select_set(True)
             bpy.ops.ed.undo_push(message="Select")
         yield 0.2
+    if case == "sculpt":
+        with d.override():
+            bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT")
+        yield 0.5
+        for k in range(2):
+            yield from C.real_stroke(d, k)
+        with d.override():
+            bpy.ops.wm.save_mainfile()
+        yield 0.5
+    steps = _seqs()
+    d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else 1), len(steps))
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
     d.note("before", {"mode": bpy.context.mode, "info": str(C.info(d))[:300]})
@@ -97,9 +113,11 @@ def run(d):
     yield from _key(d, "Z", n=7, ctrl=True)
     yield 0.3
     _whole(d, "after Ctrl+Z")
+    d.check("Ctrl+Z dropped no step", steps <= _seqs(), sorted(steps - _seqs()))
     yield from _key(d, "Z", n=12, ctrl=True, shift=True)
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
+    d.check("Ctrl+Shift+Z dropped no step", steps <= _seqs(), sorted(steps - _seqs()))
 
 
 def _random(d, seed):
