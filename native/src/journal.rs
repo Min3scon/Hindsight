@@ -383,7 +383,7 @@ impl Journal {
                     w.flush().map_err(Fail::Io)?;
                 }
                 set_len(&self.path, size).map_err(Fail::Io)?;
-                (g.size, g.good) = (size, size);
+                (g.size, g.good, g.torn) = (size, size, false);
                 g.reopen(&self.path)
             });
             done(py, r, &self.path)

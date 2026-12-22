@@ -125,6 +125,7 @@ pub fn set_len(path: &str, n: u64) -> io::Result<()> {
 pub struct Inner {
     pub size: u64,
     pub good: u64, // size up to which every record was written out whole
+    pub torn: bool, // part of a record is still in the file after `size`: it goes before the next append
     pub fh: Option<BufWriter<Out>>,
     pub closed: Arc<AtomicBool>, // fh is None; Journal.closed reads it without the lock the writer holds as it writes
 }
@@ -140,7 +141,7 @@ impl Inner {
             }
             drop(w.into_parts()); // closed without writing again
         }
-        let _ = set_len(path, size);
+        self.torn = set_len(path, size).is_err();
         self.size = size;
         self.good = self.good.min(size);
         self.reopen(path)
@@ -156,6 +157,10 @@ impl Inner {
 
     pub fn append(&mut self, path: &str, prefix: &[u8], payload: &[u8], crc: u32) -> Result<u64, Fail> {
         let start = self.size;
+        if self.torn && self.fh.is_some() {
+            set_len(path, start).map_err(Fail::Io)?; // a record written after the torn one could never be read back
+            self.torn = false;
+        }
         let w = self.fh.as_mut().ok_or(Fail::Closed)?;
         let r = w
             .write_all(prefix)
@@ -331,7 +336,7 @@ pub fn open<R: Records>(path: &str, discard: bool, recs: Option<&mut R>) -> Resu
     }
     Ok(open_append(path).map(|fh| {
         let closed = Arc::new(AtomicBool::new(false));
-        (Inner { size, good: size, fh: Some(fh), closed }, read)
+        (Inner { size, good: size, torn: false, fh: Some(fh), closed }, read)
     }))
 }
 
