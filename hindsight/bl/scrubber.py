@@ -146,6 +146,7 @@ def layout(region_w, region_h, ui_scale, prefs_like, insets=(0.0, 0.0, 0.0), dig
         "dot": (dot_cx, cy, r),
         "counter": (x1 + cap + gap, cy - font * 0.35),
         "extent": (gx0, gx0 + group),
+        "free": (left, region_w - right),
         "hint": ((x0 + x1) / 2.0, y1 + 7.0 * s),
         "global": (dot_cx - r * 0.45, cy + r + 4.0 * s),
         "font_size": font,
@@ -682,9 +683,11 @@ def _draw(context):
     if empty:
         tw, _ = blf.dimensions(font, HINT)
         hx, hy = lay["hint"]
-        blf.color(font, 1.0, 1.0, 1.0, 0.6)
-        blf.position(font, hx - tw / 2.0, hy, 0)
-        blf.draw(font, HINT)
+        lo, hi = lay["free"]
+        if tw <= hi - lo:               # #336: all of it or none, never under a panel
+            blf.color(font, 1.0, 1.0, 1.0, 0.6)
+            blf.position(font, max(lo, min(hx - tw / 2.0, hi - tw)), hy, 0)
+            blf.draw(font, HINT)
     elif show_counter:
         x, y = lay["counter"]
         blf.color(font, *(TEXT_COL_LOCKED if locked else TEXT_COL))

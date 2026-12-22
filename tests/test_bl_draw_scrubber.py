@@ -195,9 +195,11 @@ def _ref_draw(info, prefs, region_w, region_h, ui_scale, insets, hover):
         log.append(("blf.dimensions", font, hint))
         tw = len(hint) * 6.5
         hx, hy = lay["hint"]
-        log.append(("blf.color", font, 1.0, 1.0, 1.0, 0.6))
-        log.append(("blf.position", font, hx - tw / 2.0, hy, 0))
-        log.append(("blf.draw", font, hint))
+        lo, hi = insets[0], region_w - insets[1]
+        if tw <= hi - lo:                       # #336: drawn whole beside the panels, or not at all
+            log.append(("blf.color", font, 1.0, 1.0, 1.0, 0.6))
+            log.append(("blf.position", font, max(lo, min(hx - tw / 2.0, hi - tw)), hy, 0))
+            log.append(("blf.draw", font, hint))
     elif show_counter:
         x, y = lay["counter"]
         log.append(("blf.color", font) + tuple(text_col))

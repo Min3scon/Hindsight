@@ -138,9 +138,10 @@ _NATIVE_PENDING: set = set()
 _WROTE: set = set()
 NATIVE_UNDO_TEXT = ("Blender's own undo can't go back past a history jump in Sculpt or Vertex Paint "
                     "Mode, so it was reversed. Use Ctrl+Z or the slider")
-NATIVE_UNDO_EDIT_TEXT = ("Blender's own undo went to an Edit Mode state that isn't next to this object's "
-                         "place in its history (with Global Undo off a history jump isn't on Blender's "
-                         "undo), so it was reversed. Use the slider")
+NATIVE_UNDO_EDIT_TEXT = "The slider can't follow this undo because Global Undo is off"
+# Object uid -> the mesh Blender's own undo left, somewhere the history can't place (D40). _STATES keeps the
+# state at the cursor, which the steps need: the next jump writes all of it, the next edit is a step from it.
+_OFF: dict = {}
 
 
 def mark_written(obj) -> None:
@@ -174,6 +175,7 @@ def set_registry(r: Registry) -> None:
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
+    _OFF.clear()
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
     WEIGHTS_CLAMPED.clear()
@@ -558,6 +560,7 @@ def refresh_state_any_mode(obj) -> MeshState:
     snap = read_mesh_snapshot(obj)
     st = MeshState(snap.counts, snap.arrays, old.values if old is not None else None)
     _STATES[uid] = st
+    _OFF.pop(uid, None)
     return st
 
 
@@ -572,6 +575,7 @@ def ensure_state(obj, refresh: bool = False) -> MeshState:
         snap = read_mesh_snapshot(obj)
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
+        _OFF.pop(uid, None)
         _DYN_LAST[uid] = dyntopo_active(obj)
     return st
 
@@ -994,14 +998,20 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # read a plain copy of the mesh instead (update_from_editmode has made it current).
         with suspended():
             src = obj.data.copy()
+    off = _OFF.get(uid)
     try:
-        step = _mr_step if _mr_step is not None else _observe(obj, st, full, label, mode, me=src, deep=_deep)
+        if off is not None and uid not in _NATIVE_PENDING and \
+                _observe(obj, off, True, label, mode, me=src, deep=True) is None:
+            return None                      # still as Blender's undo left it: nothing the user did
+        step = _mr_step if _mr_step is not None else _observe(obj, st, full or off is not None, label, mode, me=src,
+                                                              deep=_deep or off is not None)
     finally:
         if src is not None:
             with suspended():
                 bpy.data.meshes.remove(src)
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
+    _OFF.pop(uid, None)
     if step is None:
         return None
     was = bool(_DYN_LAST.get(uid))
@@ -1032,9 +1042,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             return None
         if mode == "EDIT" and _edit:
             # D40: Blender's own Edit Mode undo landed somewhere that isn't next to the cursor (with
-            # Global Undo off a jump isn't on Blender's undo). Blender's undo never records a step
-            # or drops later ones: put the mesh back and say so.
-            _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
+            # Global Undo off a jump isn't on Blender's undo). It never records a step or drops
+            # later ones, and it is never reversed.
+            refresh_state_any_mode(obj)
+            _OFF[uid], _STATES[uid] = _STATES[uid], st
+            if not bpy.context.preferences.edit.use_global_undo:
+                with contextlib.suppress(Exception):
+                    flash_status("Hindsight: " + NATIVE_UNDO_EDIT_TEXT, 10.0)
             return None
     if h is not None:
         fut = h.future_count()
@@ -1076,10 +1090,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     return step
 
 
-def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
+def _put_back_after_native_undo(obj, st: MeshState, step: Step) -> None:
     keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
-    if obj.mode == "EDIT":
-        keys = {"__TOPO__"}       # in Edit Mode the edit mesh is written by leaving and entering it
     name = obj.name
 
     def _later():
@@ -1093,9 +1105,9 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         _later()                  # tests call the handler themselves, outside Blender's undo
     else:
         bpy.app.timers.register(_later, first_interval=0.0)
-    log.warn(text)
+    log.warn(NATIVE_UNDO_TEXT)
     with contextlib.suppress(Exception):
-        flash_status("Hindsight: " + text, 10.0)
+        flash_status("Hindsight: " + NATIVE_UNDO_TEXT, 10.0)
 
 
 def _revert(obj, st: MeshState, step: Step) -> None:
@@ -1638,6 +1650,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
+            if _OFF.pop(m, None) is not None:
+                _write_state(ob, states[m], {"__TOPO__"})     # the steps apply to the state at the cursor
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
