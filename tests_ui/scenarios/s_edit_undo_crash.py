@@ -17,6 +17,7 @@ crash ends Blender: then there is no result.json and the runner says FAIL.
 --arg type=CURVE or ARMATURE: that instead of a mesh. --arg undo=off: Global Undo off in Blender's preferences.
 --arg pace=0.35: seconds between two undos (a hand's pace lets the timers run in between).
 """
+import importlib
 import os
 import random
 
@@ -176,7 +177,7 @@ def _scene_now():
 def _watch_jumps(broken):
     """The rule, checked at every jump and not at the crash later: a jump that changed the scene ends in a full step
     on Blender's undo stack (Edit Mode and Texture Paint push a partial one), and nothing is written after it."""
-    from hindsight.bl import datarec, runtime
+    datarec, runtime = (importlib.import_module(C.PKG + ".bl." + m) for m in ("datarec", "runtime"))
     goto, push, was, pushed = runtime.goto, datarec.push_undo, [None], [None]
 
     def watched_push(*a, **k):
