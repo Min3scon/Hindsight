@@ -1,14 +1,16 @@
 """Data with a part missing (no points, no edges, no faces, no splines: #361) and collections linked from another file
 (#359): every direct jump between two steps must give the scene as it was there, read from Blender itself."""
+import hashlib
 import itertools
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil
 import tempfile
 
+import bmesh
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import idmap, log, runtime
+from hindsight.bl import idmap, log, meshio, runtime
 from hindsight.bl.adapters import colls
 from hindsight.core import globaltl
 
@@ -16,6 +18,12 @@ C, D = bpy.context, bpy.data
 TMP = tempfile.mkdtemp(prefix="hs_odd_")
 CUBE = ([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)],
         [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+
+
+# Edit Mode drops these when every value is zero, and doesn't list them: compared by value, below
+ZERO = [("sharp_face", "BOOLEAN", "FACE"), ("material_index", "INT", "FACE"), ("sharp_edge", "BOOLEAN", "EDGE"),
+        ("uv_seam", "BOOLEAN", "EDGE"), (".uv_seam", "BOOLEAN", "EDGE"), (".hide_vert", "BOOLEAN", "POINT"),
+        (".hide_edge", "BOOLEAN", "EDGE"), (".hide_poly", "BOOLEAN", "FACE")]
 
 
 def add(name, data):
@@ -56,7 +64,10 @@ def seen():
             row += [len(d.vertices), len(d.edges), len(d.polygons), len(d.loops), [tuple(v.co) for v in d.vertices],
                     [tuple(e.vertices) for e in d.edges], [tuple(p.vertices) for p in d.polygons],
                     sorted(g.name for g in o.vertex_groups),
-                    sorted((a.name, a.domain, a.data_type) for a in d.attributes if a.name[0] != "." and a.name != "position"),
+                    sorted((a.name, a.domain, a.data_type) for a in d.attributes
+                           if a.name[0] != "." and a.name not in ("position", *(z[0] for z in ZERO))),
+                    [(p.use_smooth, p.material_index, p.hide) for p in d.polygons], [v.hide for v in d.vertices],
+                    [(e.use_edge_sharp, e.use_seam, e.hide) for e in d.edges],
                     [(k.name, len(k.data)) for k in (d.shape_keys.key_blocks if d.shape_keys else ())]]
         elif o.type == "CURVE":
             row += [[tuple(p.co) for p in (s.bezier_points or s.points)] for s in d.splines]
@@ -87,7 +98,8 @@ def jumps(setup, ops, check=lambda: None):
             L.tick_like("tick")
             got = seen()
             bad = [k for k in sorted(set(want[p]) | set(got)) if want[p].get(k) != got.get(k)]
-            assert not bad, f"{a} -> {b}, at {p}: {[(k, str(want[p].get(k))[:90], str(got.get(k))[:90]) for k in bad[:2]]}"
+            parts = [(k, w, g) for k in bad for w, g in itertools.zip_longest(want[p].get(k, ()), got.get(k, ())) if w != g]
+            assert not bad, f"{a} -> {b}, at {p}: {[(k, str(w)[:90], str(g)[:90]) for k, w, g in parts[:3]]}"
             check()
             assert length() == end, f"{a} -> {b}: the jump added a step"
 
@@ -119,6 +131,45 @@ def only_faces_gone():
     jumps(lambda: (mesh("Odd", CUBE[0], (), CUBE[1]), mesh("Z", CUBE[0], (), CUBE[1])),
           [lambda: move("Odd"), lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="ONLY_FACE")), lambda: move("Z"),
            lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="EDGE_FACE")), lambda: move("Odd")])
+
+
+def edit_moves():
+    """#407: a jump leaves Edit Mode first, where Blender drops an attribute that is zero everywhere: no step."""
+    points = [(i, 0, 0) for i in range(20)]
+    kinds = {"points": (points,), "two points": (points[:2],), "one edge": (points, [(0, 1)]),
+             "chain": (points, [(i, i + 1) for i in range(19)]), **{z[0]: (CUBE[0], (), CUBE[1]) for z in ZERO}}
+
+    def up():
+        bm = bmesh.from_edit_mesh(D.objects["Odd"].data)
+        for v in bm.verts:
+            v.co.z += 1.0
+        bmesh.update_edit_mesh(D.objects["Odd"].data)
+    bad = []
+    for kind, parts in kinds.items():
+        def setup():
+            me = mesh("Odd", *parts).data
+            for name, dtype, domain in ZERO:
+                if name == kind:
+                    at = me.attributes.get(name) or me.attributes.new(name, dtype, domain)
+                    at.data.foreach_set("value", [0] * len(at.data))
+            mesh("Z", CUBE[0], (), CUBE[1])
+        try:
+            jumps(setup, [lambda: in_edit("Odd", up), lambda: move("Z")])
+        except AssertionError as e:
+            bad.append(f"{kind}: {e}")
+    assert not bad, "\n".join(bad)
+
+
+def print_without_points():
+    """The stored print of a mesh without points and without "position" stays what older builds wrote: another one
+    would count as a mesh changed without Hindsight, and leave its history out."""
+    me = D.meshes.new("NoPoints")
+    assert me.attributes.get("position") is None
+    h = hashlib.blake2b(digest_size=16)
+    h.update(repr(sorted(meshio.counts(me).items())).encode())
+    for key, a in sorted(meshio.read_topology(me).items()):
+        h.update(key.encode() + b"\0" + str(a.dtype).encode() + b"\0" + a.tobytes())
+    assert meshio.fingerprint(me, algo="blake2b") == h.hexdigest(), "an older file's print no longer compares"
 
 
 def curve_without_splines():
@@ -223,7 +274,7 @@ def linked_one_gone():
 
 
 try:
-    for fn in (no_points, starts_empty, only_faces_gone, curve_without_splines, linked_collection,
+    for fn in (no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
                linked_and_local_of_one_name, linked_rows_of_older_files,
                older_file_first_comparison, linked_one_gone):
         H.run(fn)
