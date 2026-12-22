@@ -18,7 +18,6 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import contextlib
 import re
 import tempfile
-from unittest import mock
 
 import bpy
 
@@ -28,8 +27,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from hindsight.core.types import SETTINGS
-from hindsight.bl import datarec, idmap, multires, runtime
-from hindsight.bl.adapters import loose
+from hindsight.bl import datarec, idmap, runtime
 from hindsight.bl import prefs
 
 C = bpy.context
@@ -333,48 +331,6 @@ def test_kept_datablocks_saved_normally_never_raise_the_alarm():
         assert bpy.data.particles["Kept"].count == (77 if changed else 1000)
 
 
-def test_kept_datablocks_opened_with_a_full_disk_claim_no_change():
-    """#443: comparing a kept datablock takes temporary files. When they can't be written nothing is known: no step
-    "Changes Outside Hindsight". A real change isn't lost: the next step holds it, going back brings the old value."""
-    def full(*_a, **_kw):
-        raise OSError(28, "No space left on device")
-    real = open
-    writes = lambda path, mode="r", *a, **kw: full() if "w" in mode else real(path, mode, *a, **kw)
-    for name, target, attr, fake in (("comparing", loose, "open", writes), ("everything", multires, "_tmp_path", full)):
-        for changed in (False, True):
-            setup()
-            bpy.data.particles.new("Kept").use_fake_user = True
-            op(T.translate("A", (0, 0, 1)))
-            bpy.data.particles["Kept"].count = 50
-            op(T.translate("A", (1, 0, 0)))
-            path = os.path.join(tempfile.mkdtemp(prefix="hs_full_"), "kept.blend")
-
-            def change():
-                bpy.data.particles["Kept"].count = 77
-            if not changed:
-                bpy.ops.wm.save_as_mainfile(filepath=path)
-            with mock.patch.object(target, attr, fake, create=True):
-                if changed:
-                    save_and_change_outside(path, change)
-                else:
-                    bpy.ops.wm.open_mainfile(filepath=path)
-                    prefs.FORCE["record_scope"] = "EVERYTHING"
-                labels = [e.meta.get("label") for uid in L.lengths()
-                          if (h := runtime.reg().history_for(uid)) is not None for e in h.entries]
-                assert runtime.OUTSIDE_LABEL not in labels, (name, changed, labels)
-            op(T.translate("A", (0, 1, 0)))
-            labels = [e.meta.get("label") for uid in L.lengths()
-                      if (h := runtime.reg().history_for(uid)) is not None for e in h.entries]
-            assert runtime.OUTSIDE_LABEL not in labels, (name, changed, labels)
-            assert bpy.data.particles["Kept"].count == (77 if changed else 50), (name, changed)
-            for uid in L.lengths():
-                if (h := runtime.reg().history_for(uid)) is not None and h.entries:
-                    runtime._goto_history(h, len(h.entries) - 1, True)
-            # unchanged, the last step that holds "Kept" is the one from 1000 to 50
-            assert bpy.data.particles["Kept"].count == (50 if changed else 1000), (
-                name, changed, bpy.data.particles["Kept"].count)
-
-
 def test_blake2b_prints_saved_normally_never_raise_the_alarm():
     """R060: a file saved by a build before R060 (fingerprints blake2b, no tag) in Object, Sculpt and Edit
     Mode, opened with this build: nothing is left out, no step is added. Saved again by this build, the
@@ -465,7 +421,6 @@ def test_an_unknown_tag_is_never_a_change():
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
            test_mesh_changed_without_hindsight, test_mesh_changed_without_hindsight_bridged_by_the_backup,
            test_saving_normally_never_raises_the_alarm, test_kept_datablocks_saved_normally_never_raise_the_alarm,
-           test_kept_datablocks_opened_with_a_full_disk_claim_no_change,
            test_excluded_by_collection_filtering, test_hidden_in_another_view_layer,
            test_blake2b_prints_saved_normally_never_raise_the_alarm, test_mesh_changed_without_hindsight_against_blake2b_prints,
            test_bridged_by_the_backup_against_blake2b_prints, test_an_unknown_tag_is_never_a_change):

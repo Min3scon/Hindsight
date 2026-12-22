@@ -159,31 +159,25 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
             with contextlib.suppress(Exception):
                 seen[u] = _take(name, idb, seen[u], False)
         _SNAP_TURN[0] = k + SNAP_READ_MAX
-    recs = {u: c[1] for u, c in seen.items()}
-    for u in list(_UNMATCHED.intersection((*seen, *failed))) if recorded is not None else ():
+    for u in list(_UNMATCHED.intersection(seen)) if recorded is not None else ():
         rec = recorded(SNAP_PREFIX + u)
-        if isinstance(rec, list) and len(rec) >= 5:
-            same = None if u not in seen else (
-                rec != seen[u][1] and _same_as_recorded(u, seen[u], rec, recorded))
-            if same is None:        # not to be compared now (a full disk): no change claimed, tried again next time
-                recs[u] = rec
-                continue
+        if isinstance(rec, list):
             _UNMATCHED.discard(u)
-            if same:
-                seen[u][1] = recs[u] = rec
+            if len(rec) >= 5 and rec != seen[u][1] and _same_as_recorded(u, seen[u], rec, recorded):
+                seen[u][1] = rec
     _SNAP_READ[0] = True
     _SNAPS.clear()
     _SNAPS.update(seen)
-    for u, rec in recs.items():
-        out[SNAP_PREFIX + u] = rec
-        did = rec[1]
+    for u, c in seen.items():
+        out[SNAP_PREFIX + u] = c[1]
+        did = c[1][1]
         if did and did not in _DNA and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
             _DNA[did] = dna             # a record kept as another Blender wrote it (D156)
         if did in _DNA:
             out[DNA_PREFIX + did] = _DNA[did]
         inv.append(u)
     # the kinds this inventory holds: a jump to one recorded before a kind was snapshotted removes none of it
-    inv += [u for u in failed if u not in recs] + ["@" + k for k in _SNAP_COLLS]
+    inv += failed + ["@" + k for k in _SNAP_COLLS]
 
 
 def forget_snapshots() -> None:
@@ -209,11 +203,10 @@ def _with_dna(rec, values, recorded):
     return raw
 
 
-def _same_as_recorded(uid, c, rec, recorded) -> bool | None:
+def _same_as_recorded(uid, c, rec, recorded) -> bool:
     """D156: after a file is opened, a datablock is unchanged when its digest is its recorded snapshot's, or
     that snapshot's once Blender reads it (4.2 gives a brush with no cavity curve one; another Blender's
-    snapshot is read with its own DNA): loaded into a separate main and written again from there. None: the
-    files that takes can't be written now."""
+    snapshot is read with its own DNA): loaded into a separate main and written again from there."""
     from .. import multires
     raw = _unb64(rec[2])
     if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], (-1, {}))) == c[2]:
@@ -221,11 +214,8 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool | None:
     raw = _with_dna(rec, {}, recorded)
     if raw is None or not hasattr(bpy.data, "temp_data"):
         return False
-    paths = []
+    src_path, out = multires._tmp_path(), multires._tmp_path()
     try:
-        for _ in range(2):
-            paths.append(multires._tmp_path())
-        src_path, out = paths
         with open(src_path, "wb") as fh:
             fh.write(raw)
         with bpy.data.temp_data() as td:
@@ -233,11 +223,8 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool | None:
             # from whatever object has that memory by then. Counted here on every version (where Blender counts
             # it too, an empty wrapper of about 100 bytes stays per datablock read: nothing can be damaged).
             ctypes.pythonapi.Py_IncRef(ctypes.py_object(td))
-            try:
-                with td.libraries.load(src_path, link=False) as (src, dst):
-                    setattr(dst, rec[0], list(getattr(src, rec[0])))
-            except OSError as e:
-                raise ValueError(f"the snapshot can't be read: {e}") from e      # damaged, not a full disk
+            with td.libraries.load(src_path, link=False) as (src, dst):
+                setattr(dst, rec[0], list(getattr(src, rec[0])))
             x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
             if x is None:
                 return False
@@ -245,11 +232,11 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool | None:
             td.libraries.write(out, {x}, fake_user=False)
         with open(out, "rb") as fh:
             w = fh.read()
-    except Exception as e:      # a damaged snapshot reads as changed: a step, never a lost change
+    except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
-        return None if isinstance(e, OSError) else False
+        return False
     finally:
-        for f in paths:
+        for f in (src_path, out):
             with contextlib.suppress(OSError):
                 os.remove(f)
     return _dna_digest(w, multires.blend_blocks(w))[2] == c[2]
