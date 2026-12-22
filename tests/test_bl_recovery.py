@@ -528,6 +528,93 @@ def test_last_saved_doesn_t_read_the_old_journal():
     assert recs and recs[0][0] == "SAVE" and not [r for r in recs if r[0] == "STEP"], [r[0] for r in recs]
 
 
+# #496: nobody is asked in the background, so a script that changes something there cuts none of the recovered steps
+def shapes_from(ob, after, seqs_):
+    """The recovered steps are the first ones of ob's history, each with its own shape."""
+    h = runtime.history_of(ob)
+    assert seqs(ob)[:len(seqs_)] == seqs_, (seqs(ob), seqs_)
+    for i in range(1, len(seqs_) + 1):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), after[seqs_[i - 1]], f"position {i}")
+    runtime.goto(C, len(h.entries))
+
+
+def crashed(tag, name=NAME):
+    ob, after, path = start(tag, 3, name)
+    save(ob, path)
+    for s in range(4):
+        stroke(ob, 50 + s, after)
+    return seqs(ob), after, path
+
+
+def test_a_change_by_a_script_goes_after_the_recovered_steps():
+    for how in ("stroke", "only saved", "saved unchanged first"):
+        setup()
+        live, after, path = crashed("script_" + how.replace(" ", "_"))
+        ob = interrupt(path)
+        h = runtime.history_of(ob)
+        assert (seqs(ob), h.cursor) == (live, 3), (how, seqs(ob), h.cursor)
+        if how == "saved unchanged first":
+            bpy.ops.wm.save_mainfile()
+            assert (seqs(ob), h.cursor) == (live, 3), (how, seqs(ob), h.cursor)
+        H.fake_stroke(ob, 90, n=80)
+        mine = H.snapshot(ob)
+        if how == "stroke":
+            assert H.commit(ob) is not None
+        bpy.ops.wm.save_mainfile()
+        H.assert_same(H.snapshot(ob), mine, f"{how}: the scene jumped")
+        ob = interrupt(path)
+        h = runtime.history_of(ob)
+        assert (len(h.entries), h.cursor) == (8, 8), (how, seqs(ob), h.cursor)
+        H.assert_same(H.snapshot(ob), mine, f"{how}: opened again")
+        H.enter(ob, "SCULPT")
+        shapes_from(ob, after, live)
+        H.assert_same(H.snapshot(ob), mine, f"{how}: the newest position")
+
+
+def test_a_change_by_a_script_with_global_history_and_two_objects():
+    setup()
+    C.scene.hindsight.use_global = True
+    a, after, path = start("script_global", 2, "A")
+    H.enter(a, "OBJECT")
+    b, more, _ = start("script_global", 2, "B")
+    save(b, path)
+    stroke(b, 60, more)
+    stroke(b, 61, more)
+    H.enter(b, "OBJECT")
+    H.enter(a, "SCULPT")
+    stroke(a, 62, after)
+    live = {"A": seqs(a), "B": seqs(b)}
+    a = interrupt(path, "A")
+    b = bpy.data.objects["B"]
+    kept = H.snapshot(b)
+    H.fake_stroke(a, 90, n=80)
+    mine = H.snapshot(a)
+    bpy.ops.wm.save_mainfile()
+    a = interrupt(path, "A")
+    b = bpy.data.objects["B"]
+    H.assert_same(H.snapshot(a), mine, "A")
+    H.assert_same(H.snapshot(b), kept, "B")
+    for ob, shapes in ((a, after), (b, more)):
+        h, was = runtime.history_of(ob), live[ob.name]
+        assert seqs(ob)[:len(was)] == was and h.cursor == len(h.entries) > len(was), (ob.name, was, seqs(ob), h.cursor)
+        for i in range(1, len(was) + 1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), shapes[was[i - 1]], f"{ob.name} at {i}")
+
+
+def test_a_join_by_a_script_goes_after_the_recovered_steps():
+    setup()
+    live, after, path = crashed("script_join")
+    ob = interrupt(path)
+    other = H.make_mesh(200, name="Other")
+    for o in (other, ob):
+        o.select_set(True)
+    C.view_layer.objects.active = ob
+    assert joinsep.join_with_history(C) is True
+    assert seqs(ob)[:7] == live, (seqs(ob), live)
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):
