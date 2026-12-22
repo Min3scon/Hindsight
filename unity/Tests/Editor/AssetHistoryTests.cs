@@ -220,6 +220,58 @@ namespace Hindsight.Editor.Tests
             finally { if (block != null) File.Delete(block); }
         }
 
+        // The preview's side of #365. "empty": what a power cut leaves of the live version's copy. "blocked": the copy is gone
+        // and can't be written again (a folder has its name).
+        [UnityTest]
+        public IEnumerator APreviewNeverLosesTheLiveVersion([Values("sound", "empty", "blocked")] string how)
+        {
+            string path = Folder + "/HS_Live.mat", block = null;
+            yield return Made(() => AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")), path));
+            byte[] old = File.ReadAllBytes(path);
+            var random = new System.Random();
+            yield return Step(() => Edit(Load<Material>(path), m => m.color = new Color((float)random.NextDouble(), (float)random.NextDouble(), 0.5f)));
+            byte[] now = File.ReadAllBytes(path), shown;
+            HindsightAssetHistory.Store.Flush();
+            string copy = Directory.GetFiles(HindsightAssetHistory.Store.Root, OnlyAsset(path).after, SearchOption.AllDirectories)[0];
+            int index = -1;
+            yield return StepIndex(captured[0].Id, i => index = i);
+            try
+            {
+                if (how == "empty") File.WriteAllBytes(copy, new byte[0]);
+                if (how == "blocked") { File.Delete(copy); Directory.CreateDirectory(block = copy); }
+                Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, index), "the preview should open");
+                yield return Settled();
+                shown = File.ReadAllBytes(path);
+                HindsightTimelineReplay.EndPreview();
+                yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+                yield return Quiet();
+            }
+            finally { if (block != null) Directory.Delete(block); }
+            CollectionAssert.AreEqual(now, File.ReadAllBytes(path), "the live version is back after the preview");
+            CollectionAssert.AreEqual(how == "blocked" ? now : old, shown, "the asset in the preview");
+        }
+
+        [Test]
+        public void AStoredVersionIsReadAgainOnlyWhenItsSizeOrDateChanged()
+        {
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            byte[] bytes = Encoding.UTF8.GetBytes("stamp " + Guid.NewGuid());
+            string hash = store.Put(bytes);
+            store.Flush();
+            string file = Directory.GetFiles(store.Root, hash, SearchOption.AllDirectories)[0];
+            DateTime written = File.GetLastWriteTimeUtc(file);
+            byte[] blob = File.ReadAllBytes(file);
+            blob[blob.Length - 1] ^= 0xFF; // damage that only reading it can show
+            File.WriteAllBytes(file, blob);
+            File.SetLastWriteTimeUtc(file, written);
+            Assert.IsTrue(store.Holds(hash), "the same size and date: not read again");
+            File.SetLastWriteTimeUtc(file, written.AddMinutes(1));
+            Assert.IsFalse(store.Holds(hash), "another date: read again");
+            store.Put(bytes);
+            store.Flush();
+            CollectionAssert.AreEqual(bytes, store.Get(hash), "and written again");
+        }
+
         // ---- Helpers
 
         private IEnumerator RecordAndWalk(string path, Action edit, Func<object> read)
