@@ -62,6 +62,9 @@ def trial(blender, actions, tag, minutes=0, first=False):
     log = (ui / "console.log").read_text(errors="replace") if (ui / "console.log").is_file() else ""
     (work / "console.log").write_text(log[-60000:])
     (work / "result.json").write_text(json.dumps(res, indent=1))
+    for name in re.findall(r"Writing: (\S+\.crash\.txt)", log):      # Blender crashed: keep its backtrace
+        if Path(name).is_file():
+            shutil.copy(name, work)
     done = [int(x) for x in re.findall(r"\] action (\d+) ", log)]
     last = max(done, default=0) or res.get("notes", {}).get("last", 0)
     bad = [c for c in res.get("checks", []) if not c["ok"]]
