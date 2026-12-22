@@ -2677,7 +2677,7 @@ def _to_the_end(ob, u, h, st, left) -> bool:
         return False
     if any(e.target == u and e.kind != DATA for e in h.entries[c:]):      # back from there to the mesh as it is now
         end = _bridge_from_backup(ob, u, h, mesh_fingerprint(ob), st.values, left,
-                                  lambda: {u: meshio.read_snapshot(ob.data, ob=ob)})
+                                  lambda: {u: meshio.read_snapshot(ob.data, ob=ob, extras=extras_on(ob))})
         if end is None:
             return False
         ensure_state(ob, refresh=True)
@@ -2686,6 +2686,9 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     if not _take(left, h.entries[c:]):
         return False
     h.goto(n, {u: st})
+    if h.cursor < n:                        # a step that can't be read (History.step)
+        h.goto(c, {u: st})
+        return False
     return True
 
 
@@ -2719,7 +2722,9 @@ def _back_together(saved, changed, left) -> list | None:
         if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
                                or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):
             return None
-    return back if _take([left[0]], [e for h in back for e in h.entries[h.cursor:]]) else None
+    if not _take([left[0]], [e for h in back for e in h.entries[h.cursor:]]):
+        return None
+    return None if any(h.step(i) is None for h in back for i in range(h.cursor, len(h.entries))) else back
 
 
 def _take_back_missing(back, st) -> None:
@@ -2728,6 +2733,8 @@ def _take_back_missing(back, st) -> None:
     for h in back:
         u, es = h.members[0], h.entries[h.cursor:]
         if not es or idmap.find(u) is not None or u not in st.values.get(("scene", "objects"), ()):
+            continue
+        if ("scene", f"body:{u}") not in st.values:       # deleted without Hindsight: nothing has it, its steps stay
             continue
         was, now = {}, {}
         for i in range(h.cursor, len(h.entries)):
@@ -2850,7 +2857,8 @@ def check_outside_changes(saved: dict) -> None:
     finally:
         OP_GROUP[0] = was
     for h in back or ():
-        h.cursor = len(h.entries)               # added and deleted ahead: not there at the end either
+        if idmap.find(h.members[0]) is None:
+            h.cursor = len(h.entries)           # added and deleted ahead: not there at the end either
         outside.update(h.members)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position
