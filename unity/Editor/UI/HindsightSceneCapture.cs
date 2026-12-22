@@ -132,7 +132,8 @@ namespace Hindsight.Editor
         /// <summary>An asset changed (#195): it joins the current operation's step. False when nothing is being recorded.</summary>
         internal static bool AssetChanged()
         {
-            if (!Active) return false;
+            // While an error keeps the recorder off, the asset is remembered for the catch-up step (#411).
+            if (!Active) return defaultWriter == null && retryAt > 0 && !Suspended && !PlayModeChanging && !EditorApplication.isPlayingOrWillChangePlaymode;
             Timed(Touch);
             return true;
         }
@@ -255,7 +256,7 @@ namespace Hindsight.Editor
 
         // Opening the journal can move steps into a scene's .hindsight file, whose import raises projectChanged and so the
         // settings' Changed: run inside this one, that started capture twice and hooked every event twice (#199).
-        private static void Configure()
+        internal static void Configure()
         {
             if (configuring) { configureAgain = true; return; }
             configuring = true;
@@ -289,10 +290,11 @@ namespace Hindsight.Editor
                 // Play Mode's scenes are no edits: adopted as before, with no step.
                 catchUpName = PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode ? null
                     : SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : missed ? ChangesAfterError : ChangesOutside;
+                unreadAtStart = false;
                 try { SeedLoadedScenes(); }
                 finally { catchUpName = ChangesOutside; }
                 SessionState.EraseBool(RecordOffKey);
-                SessionState.EraseBool(RecordErrorKey);
+                if (retryAt == 0) SessionState.EraseBool(RecordErrorKey); // else the catch-up could not read an asset again
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
@@ -309,10 +311,11 @@ namespace Hindsight.Editor
                 EditorApplication.update += CompactWhenIdle;
                 EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
                 captureError = null;
-                if (failures <= 1) Notice = null; // it came back before: only a step recorded since proves it is over
+                if (failures <= 1 && retryAt == 0) Notice = null; // it came back before: only a step recorded since proves it is over
                 NotifyStatusChanged();
                 Tell(() => CaptureSessionChanged?.Invoke());
                 Tell(() => HistoryChanged?.Invoke());
+                if (unreadAtStart) RetryLater("Hindsight could not read every object, so changes to those aren't recorded yet. Everything else is. The Console names them.");
             }
             catch (Exception exception)
             {
@@ -528,6 +531,7 @@ namespace Hindsight.Editor
                     sceneReads.TryGetValue(sceneId, out int reads);
                     sceneReads[sceneId] = reads + 1;
                     checkpoints.Baseline(sceneId, state = SceneState.Read(scene, GetObjectIdForHistory), catchUpName, catchUpName != null ? LeftOutIds(scene) : null);
+                    unreadAtStart |= state.Unread.Count > 0;
                     // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
                     if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
                 }
@@ -1272,7 +1276,11 @@ namespace Hindsight.Editor
                     writer?.Write(step);
                     if (!replay && writer is EngineStepWriter engine) HindsightUndoSteps.instance.Recorded(pendingGroup, step.SceneId, engine.Position(step.SceneId));
                 }
-                catch (Exception exception) { ReportCaptureError(exception); }
+                catch (Exception exception)
+                {
+                    HindsightAssetHistory.NotWritten(step.Assets);
+                    ReportCaptureError(exception);
+                }
             }
             try
             {
@@ -1971,6 +1979,7 @@ namespace Hindsight.Editor
         private static readonly HashSet<string> said = new HashSet<string>(StringComparer.Ordinal);
         private static int failures;
         private static double failedAt, retryAt;
+        private static bool unreadAtStart;
 
         /// <summary>What the Hindsight window says about the last error, until recording works again; null when it does.</summary>
         public static string Notice { get; private set; }
@@ -1990,6 +1999,9 @@ namespace Hindsight.Editor
             return text;
         }
 
+        internal static void AssetNotRead(string path, Exception exception)
+            => RetryLater("Hindsight could not read " + path + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")");
+
         /// <summary>A window or tool that listens fails: the recorder and its step are fine.</summary>
         private static void Tell(Action listeners)
         {
@@ -1998,7 +2010,7 @@ namespace Hindsight.Editor
         }
 
         /// <summary>One Console line per cause, and at most <see cref="SayLimit"/>. True when it was written now.</summary>
-        private static bool Say(string text, bool error)
+        internal static bool Say(string text, bool error)
         {
             if (said.Count >= SayLimit || !said.Add(text)) return false;
             if (error) Debug.LogError(text); else Debug.LogWarning(text);
@@ -2060,6 +2072,7 @@ namespace Hindsight.Editor
             EditorApplication.quitting -= Shutdown;
             AssemblyReloadEvents.beforeAssemblyReload -= Shutdown;
             HindsightSettings.Changed -= Configure;
+            RetryNow(); // after an error: what it missed is still known here, not after the reload
             StopCapture();
         }
 

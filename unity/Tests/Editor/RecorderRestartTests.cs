@@ -1,0 +1,293 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Hindsight.Data;
+using static Hindsight.Editor.Tests.CheckpointTests;
+
+namespace Hindsight.Editor.Tests
+{
+    /// <summary>After an error the recorder starts again by itself (#411): what changed meanwhile is one step, the steps before
+    /// it stay as they were, stepping back over it gives the scene from before, and the next edit is recorded.</summary>
+    public class RecorderRestartTests
+    {
+        private const string ScenePath = "Assets/HSRestart_Scene.unity", OtherPath = "Assets/HSRestart_Other.unity", AssetPath = "Assets/HSRestart_Mat.mat";
+        private static readonly double[] secondsWere = HindsightSceneCapture.RetrySeconds;
+        private static EngineStepWriter Writer => (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+        private static bool Works => HindsightSceneCapture.IsRecording && HindsightSceneCapture.LastError == null && Writer != null;
+        [SerializeField] private string sceneId; // serialized: kept through the domain reload
+        [SerializeField] private int before;
+        private SceneState good;
+        private Action<HistoryRecord> listener;
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            Heal();
+            if (listener != null) HindsightSceneCapture.RecordCaptured -= listener;
+            HindsightSceneCapture.RetrySeconds = secondsWere;
+            if (EditorApplication.isPlaying) yield return new ExitPlayMode();
+            HindsightSettings.Preferences.recordingEnabled = false; // Record off and on: no error is left for the next test
+            HindsightSceneCapture.Configure();
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSceneCapture.Configure();
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            foreach (string path in new[] { ScenePath, OtherPath, AssetPath }) AssetDatabase.DeleteAsset(path);
+        }
+
+        private static void Heal()
+        {
+            EngineStepWriter.Fault = null;
+            HindsightPropertyValues.Fault = null;
+        }
+
+        private static void FailAt(string place, int times = int.MaxValue)
+            => EngineStepWriter.Fault = at => { if (at == place && times-- > 0) throw new IOException("There is not enough space on the disk."); };
+
+        private static void Unreadable(string name)
+            => HindsightPropertyValues.Fault = target => { if (target is Component c && c.name == name || target is GameObject g && g.name == name) throw new InvalidOperationException("unreadable " + name); };
+
+        private static void Move(string name, float x)
+        {
+            Transform t = GameObject.Find(name).transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(t, "Move " + name);
+            t.localPosition = new Vector3(x, 0, 0);
+            Undo.FlushUndoRecordObjects();
+        }
+
+        private IEnumerator Begin()
+        {
+            LogAssert.ignoreFailingMessages = true; // the Console lines are counted where they matter
+            HindsightSceneCapture.RetrySeconds = new[] { .3, .6, 1.2 };
+            yield return WaitUntil(() => Works, "recording to start");
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("HS_a");
+            new GameObject("HS_b");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            yield return Quiet(Writer, sceneId);
+            Move("HS_a", 1);
+            yield return Quiet(Writer, sceneId);
+            before = Writer.StepCount(sceneId);
+            Assert.Greater(before, 0, "an edit is recorded before the error");
+            good = Live(scene);
+            AssertSame(good, Writer.StateAt(sceneId, before, out _), "the state before the error");
+        }
+
+        private List<string> Steps()
+        {
+            var texts = new List<string>();
+            using (var history = new HindsightSceneHistory(Writer, sceneId))
+                for (int i = 0; i < history.Count; i++) texts.Add(Encoding.UTF8.GetString(history.ReadAt(i).CopyPayload()));
+            return texts;
+        }
+
+        private IEnumerator Recovered(int gapSteps = 1)
+        {
+            yield return WaitUntil(() => Works && Writer.StepCount(sceneId) > before, "recording to start again by itself and write what it missed");
+            yield return Quiet(Writer, sceneId);
+            Scene scene = SceneManager.GetActiveScene();
+            int after = Writer.StepCount(sceneId);
+            SceneState now = Live(scene);
+            AssertSame(now, Writer.StateAt(sceneId, after, out _), "the state after the error");
+            Assert.AreEqual(gapSteps, Steps().Count(s => s.Contains(HindsightSceneCapture.ChangesAfterError)), "steps named " + HindsightSceneCapture.ChangesAfterError);
+            if (good != null) AssertSame(good, Writer.StateAt(sceneId, before, out _), "the last good step");
+
+            Move("HS_b", 5);
+            yield return WaitUntil(() => Writer.StepCount(sceneId) > after, "the next edit");
+            yield return Quiet(Writer, sceneId);
+            Assert.AreEqual(after + 1, Writer.StepCount(sceneId), "the next edit is one step");
+            SceneState end = Live(scene);
+            HindsightRestore.Instance.JumpTo(sceneId, before);
+            Assert.AreEqual(1, GameObject.Find("HS_a").transform.localPosition.x, "HS_a, stepped back over the gap");
+            if (good != null) AssertSame(good, Live(scene), "the scene, stepped back over the gap");
+            HindsightRestore.Instance.JumpTo(sceneId, after + 1);
+            AssertSame(end, Live(scene), "the scene, forward again");
+        }
+
+        /// <summary>The error, two edits while it lasts, <paramref name="between"/>, the end of the error, and the checks.</summary>
+        private IEnumerator Gap(Action fail, Action between = null)
+        {
+            yield return Begin();
+            fail();
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            Move("HS_a", 3);
+            between?.Invoke();
+            Heal();
+            yield return Recovered();
+            Assert.IsNull(HindsightSceneCapture.Notice, "nothing left to say");
+        }
+
+        [UnityTest] public IEnumerator ADiskThatIsFull() => Gap(() => FailAt("append"));
+
+        [UnityTest] public IEnumerator ADiskThatIsFull_ThenSaved()
+            => Gap(() => FailAt("append"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+
+        [UnityTest]
+        public IEnumerator AnObjectThatCannotBeRead()
+        {
+            yield return Begin();
+            Unreadable("HS_a");
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            Move("HS_b", 4);
+            yield return WaitUntil(() => Writer != null && Writer.StepCount(sceneId) > before, "the other object's edit");
+            Heal();
+            yield return WaitUntil(() => Works && Steps().Any(s => s.Contains(HindsightSceneCapture.ChangesAfterError)), "the catch-up step");
+            yield return Recovered();
+        }
+
+        [UnityTest]
+        public IEnumerator AnObjectThatCannotBeReadAtTheStart()
+        {
+            yield return Begin();
+            Unreadable("HS_a");
+            HindsightSceneCapture.WhileStopped(() => 0);
+            yield return WaitUntil(() => Works, "recording with one object unreadable");
+            Assert.IsNotNull(HindsightSceneCapture.Notice, "the window says so");
+            Move("HS_b", 4);
+            yield return WaitUntil(() => Writer != null && Writer.StepCount(sceneId) > before, "the other object's edit");
+            Heal();
+            Move("HS_a", 3);
+            yield return Quiet(Writer, sceneId);
+            yield return Recovered(Steps().Count(s => s.Contains(HindsightSceneCapture.ChangesAfterError)));
+        }
+
+        [UnityTest]
+        public IEnumerator AJournalThatIsLocked()
+        {
+            yield return Begin();
+            FileStream hold = null;
+            HindsightSceneCapture.WhileStopped(() => hold = new FileStream(HindsightSceneCapture.EngineJournalPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None));
+            try
+            {
+                Assert.IsFalse(Works, "a locked journal can't be recorded to");
+                Move("HS_a", 3);
+                yield return null;
+            }
+            finally { hold.Dispose(); }
+            yield return Recovered();
+        }
+
+        [UnityTest]
+        public IEnumerator AListenerThatThrows_DoesNotStopRecording()
+        {
+            yield return Begin();
+            HindsightSceneCapture.RecordCaptured += listener = _ => throw new InvalidOperationException("a window failed");
+            Move("HS_a", 2);
+            yield return WaitUntil(() => Writer != null && Writer.StepCount(sceneId) > before, "the edit");
+            Assert.IsTrue(Works, "it goes on recording");
+            yield return Recovered(0);
+        }
+
+        [UnityTest]
+        public IEnumerator AnErrorThatStays_IsTriedLessOftenAndSaidOnce()
+        {
+            yield return Begin();
+            int tries = 0, lines = 0;
+            EngineStepWriter.Fault = at => { if (at == "open") tries++; throw new IOException("There is not enough space on the disk."); };
+            void Count(string text, string stack, LogType type) { if (text.StartsWith("Hindsight")) lines++; }
+            Application.logMessageReceived += Count;
+            try
+            {
+                Move("HS_a", 2);
+                double end = EditorApplication.timeSinceStartup + 6;
+                while (EditorApplication.timeSinceStartup < end) yield return null;
+            }
+            finally { Application.logMessageReceived -= Count; }
+            Assert.That(tries, Is.InRange(3, 7), "tries in 6 s at 0.3, 0.6, then every 1.2 s");
+            Assert.That(lines, Is.InRange(1, 3), "Console lines");
+            Heal();
+            yield return Recovered();
+        }
+
+        [UnityTest]
+        public IEnumerator ClosingTheSceneBeforeTheNextTry_KeepsWhatWasMissed()
+        {
+            yield return Begin();
+            HindsightSceneCapture.RetrySeconds = new[] { 600.0 }; // only the closing scene can start it again
+            FailAt("append", 1);
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null, "the error");
+            Move("HS_a", 3);
+            EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            yield return Recovered();
+        }
+
+        [UnityTest]
+        public IEnumerator PlayModeWaits_AndItsChangesAreNoStep()
+        {
+            yield return Begin();
+            FailAt("append", 1);
+            HindsightSceneCapture.RetrySeconds = new[] { 2.0 };
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null, "the error");
+            bool optionsWere = EditorSettings.enterPlayModeOptionsEnabled;
+            EnterPlayModeOptions flagsWere = EditorSettings.enterPlayModeOptions;
+            EditorSettings.enterPlayModeOptionsEnabled = true;
+            EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload;
+            yield return new EnterPlayMode(false);
+            GameObject.Find("HS_a").transform.localPosition = new Vector3(9, 9, 9);
+            double end = EditorApplication.timeSinceStartup + 3;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+            yield return new ExitPlayMode();
+            EditorSettings.enterPlayModeOptions = flagsWere;
+            EditorSettings.enterPlayModeOptionsEnabled = optionsWere;
+            Assert.AreEqual(2, GameObject.Find("HS_a").transform.localPosition.x, "the edit from before Play Mode");
+            yield return Recovered();
+        }
+
+        [UnityTest]
+        public IEnumerator ADomainReloadBeforeTheNextTry_KeepsWhatWasMissed()
+        {
+            yield return Begin();
+            HindsightSceneCapture.RetrySeconds = new[] { 600.0 };
+            FailAt("append", 1);
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null, "the error");
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            LogAssert.ignoreFailingMessages = true;
+            yield return Recovered();
+        }
+
+        [UnityTest] public IEnumerator AnAssetInAStepThatWasNotWritten() => Asset(() => { FailAt("append", 1); return null; });
+
+        [UnityTest] public IEnumerator AnAssetThatCannotBeRead()
+            => Asset(() => new FileStream(AssetPath + ".meta", FileMode.Open, FileAccess.ReadWrite, FileShare.None));
+
+        private IEnumerator Asset(Func<IDisposable> fail)
+        {
+            yield return Begin();
+            var material = new Material(Shader.Find("Hidden/InternalErrorShader")) { renderQueue = 2001 };
+            AssetDatabase.CreateAsset(material, AssetPath);
+            yield return Quiet(Writer, sceneId);
+            before = Writer.StepCount(sceneId);
+            using (fail())
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(material, "Queue");
+                material.renderQueue = 2002;
+                Undo.FlushUndoRecordObjects();
+                yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            }
+            yield return WaitUntil(() => Works && Writer.StepCount(sceneId) > before, "the asset's change");
+            yield return Quiet(Writer, sceneId);
+            Assert.AreEqual(1, Steps().Skip(before).Count(s => s.Contains(AssetPath)), "steps with the asset's change");
+            yield return Recovered();
+        }
+    }
+}

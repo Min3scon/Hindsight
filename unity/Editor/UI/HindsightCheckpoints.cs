@@ -288,25 +288,25 @@ namespace Hindsight.Editor
             GameObject gameObject = transform.gameObject;
             Component[] components = gameObject.GetComponents<Component>();
             var types = new string[components.Length];
-            var values = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
-            {
-                [HindsightPropertyValues.GameObjectKey] = Recorded(HindsightPropertyValues.Read(gameObject), idOf)
-            };
+            var values = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
             string id = idOf(gameObject);
+            void ReadValues(UnityEngine.Object target, string key)
+            {
+                try { values[key] = Recorded(HindsightPropertyValues.Read(target), idOf); }
+                catch (Exception e)
+                {
+                    HindsightSceneCapture.CouldNotRead(target, e);
+                    Unread.Add((id, key));
+                }
+            }
+            ReadValues(gameObject, HindsightPropertyValues.GameObjectKey);
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < components.Length; i++)
             {
                 types[i] = components[i] == null ? "<missing>" : components[i].GetType().FullName;
                 seen.TryGetValue(types[i], out int index);
                 seen[types[i]] = index + 1;
-                if (components[i] == null) continue;
-                string key = types[i] + "#" + index;
-                try { values[key] = Recorded(HindsightPropertyValues.Read(components[i]), idOf); }
-                catch (Exception e)
-                {
-                    HindsightSceneCapture.CouldNotRead(components[i], e);
-                    Unread.Add((id, key));
-                }
+                if (components[i] != null) ReadValues(components[i], types[i] + "#" + index);
             }
             string parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
             Objects[id] = new RecordedObject
@@ -450,10 +450,14 @@ namespace Hindsight.Editor
                     Before = was?.State, After = pair.Value.State
                 };
                 Dictionary<string, Dictionary<string, string>> before = was?.Values ?? none, after = pair.Value.Values;
-                foreach (string key in before.Keys) if (!after.ContainsKey(key)) change.ComponentsRemoved.Add(key);
+                foreach (string key in before.Keys) if (!after.ContainsKey(key) && !Has(pair.Value.State, key)) change.ComponentsRemoved.Add(key);
                 foreach (KeyValuePair<string, Dictionary<string, string>> component in after)
                 {
-                    if (!before.TryGetValue(component.Key, out Dictionary<string, string> old) && was != null) change.ComponentsAdded.Add(component.Key);
+                    if (!before.TryGetValue(component.Key, out Dictionary<string, string> old) && was != null)
+                    {
+                        if (Has(was.State, component.Key)) continue; // it was there and could not be read (#411): not added, its old values unknown
+                        change.ComponentsAdded.Add(component.Key);
+                    }
                     foreach (KeyValuePair<string, string> value in component.Value)
                     {
                         string oldValue = old != null && old.TryGetValue(value.Key, out string v) ? v : string.Empty;
@@ -470,6 +474,15 @@ namespace Hindsight.Editor
                     step.Objects.Add(change);
             }
             return step;
+        }
+
+        /// <summary>True when the object has the component <paramref name="key"/> (type#index), whether its values were read or not.</summary>
+        private static bool Has(SceneObjectState state, string key)
+        {
+            if (key == HindsightPropertyValues.GameObjectKey) return true;
+            int hash = key.LastIndexOf('#');
+            string type = key.Substring(0, hash);
+            return Array.FindAll(state.componentTypes, t => t == type).Length > int.Parse(key.Substring(hash + 1), System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static void CompareValues(string id, Dictionary<string, Dictionary<string, string>> mine, Dictionary<string, Dictionary<string, string>> theirs,
@@ -1213,15 +1226,21 @@ namespace Hindsight.Editor
                 try { recorded = StateAt(sceneId, h.Position, out _); }
                 catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { recorded = null; } // adopted at the position, as before
                 // The scene is the state recorded there: a checkpoint of it would only be hidden by compaction.
-                if (recorded != null && recorded.Same(state))
+                // An asset change an error kept out of its step joins this one (#411).
+                List<AssetChange> assets = recorded != null && catchUp == HindsightSceneCapture.ChangesAfterError
+                    && HindsightSceneCapture.GetSceneIdForHistory(UnityEngine.SceneManagement.SceneManager.GetActiveScene()) == sceneId
+                    ? HindsightAssetHistory.Collect() : new List<AssetChange>();
+                if (recorded != null && assets.Count == 0 && recorded.Same(state))
                 {
                     if (h.Position == h.Steps.Count) h.Current = state.Clone();
                     return;
                 }
                 SceneStep step = recorded?.StepTo(state, sceneId, catchUp, leftOut);
-                if (step != null && step.Objects.Count > 0)
+                step?.Assets.AddRange(assets);
+                if (step != null && step.Objects.Count + step.Assets.Count > 0)
                 {
-                    Write(step);
+                    try { Write(step); }
+                    catch { HindsightAssetHistory.NotWritten(assets); throw; }
                     h.Current = state.Clone();
                     WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
                     return;

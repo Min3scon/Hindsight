@@ -399,42 +399,63 @@ namespace Hindsight.Editor
         {
             var result = new List<AssetChange>();
             if (changed.Count == 0) return result;
+            var left = new HashSet<string>(StringComparer.Ordinal); // could not be read: kept for the next try (#411)
             busy = true;
             try
             {
                 foreach (string path in changed)
                 {
-                    if (deleting.TryGetValue(path, out (string Guid, (string File, string Meta) Last) gone) && !File.Exists(path))
+                    try
                     {
-                        // Deleted: the step keeps its last version, so walking back makes it again (#184).
-                        known[gone.Guid] = (Absent, Absent);
-                        HindsightRecordedAssets.Add(path, null, null);
+                        if (deleting.TryGetValue(path, out (string Guid, (string File, string Meta) Last) gone) && !File.Exists(path))
+                        {
+                            // Deleted: the step keeps its last version, so walking back makes it again (#184).
+                            known[gone.Guid] = (Absent, Absent);
+                            HindsightRecordedAssets.Add(path, null, null);
+                            result.Add(new AssetChange
+                            {
+                                guid = gone.Guid, path = path, before = gone.Last.File, after = Absent, metaBefore = gone.Last.Meta, metaAfter = Absent
+                            });
+                            continue;
+                        }
+                        string guid = AssetDatabase.AssetPathToGUID(path);
+                        if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
+                        AssetDatabase.SaveAssetIfDirty(new GUID(guid));
+                        if (!TryRead(path, out (string File, string Meta) after)) throw new IOException("the file could not be read or stored");
+                        known.TryGetValue(guid, out (string File, string Meta) before);
+                        if (before == after) continue;
+                        known[guid] = after;
                         result.Add(new AssetChange
                         {
-                            guid = gone.Guid, path = path, before = gone.Last.File, after = Absent, metaBefore = gone.Last.Meta, metaAfter = Absent
+                            guid = guid, path = path, before = before.File ?? "", after = after.File, metaBefore = before.Meta ?? "", metaAfter = after.Meta
                         });
-                        continue;
                     }
-                    string guid = AssetDatabase.AssetPathToGUID(path);
-                    if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
-                    AssetDatabase.SaveAssetIfDirty(new GUID(guid));
-                    if (!TryRead(path, out (string File, string Meta) after)) continue;
-                    known.TryGetValue(guid, out (string File, string Meta) before);
-                    if (before == after) continue;
-                    known[guid] = after;
-                    result.Add(new AssetChange
+                    catch (Exception exception)
                     {
-                        guid = guid, path = path, before = before.File ?? "", after = after.File, metaBefore = before.Meta ?? "", metaAfter = after.Meta
-                    });
+                        left.Add(path);
+                        HindsightSceneCapture.AssetNotRead(path, exception);
+                    }
                 }
             }
             finally
             {
                 busy = false;
-                changed.Clear();
-                deleting.Clear();
+                changed.IntersectWith(left);
+                foreach (string path in new List<string>(deleting.Keys)) if (!left.Contains(path)) deleting.Remove(path);
             }
             return result;
+        }
+
+        /// <summary>The step with these could not be written (#411): they are changes since the last step again.</summary>
+        internal static void NotWritten(List<AssetChange> assets)
+        {
+            foreach (AssetChange asset in assets)
+            {
+                (string File, string Meta) before = (asset.before, asset.metaBefore);
+                if (before.File == "") known.Remove(asset.guid); else known[asset.guid] = before;
+                if (asset.after == Absent) deleting[asset.path] = (asset.guid, before);
+                changed.Add(asset.path);
+            }
         }
 
         // Guarded assets can be big (.blend): path -> size and date of the file and its .meta when last read, and the version then.
@@ -471,7 +492,7 @@ namespace Hindsight.Editor
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
             {
-                Debug.LogWarning("Hindsight could not read " + path + ", so this change to it is not in the history: " + exception.Message);
+                HindsightSceneCapture.Say("Hindsight could not read " + path + ", so this change to it is not in the history yet: " + exception.Message, false);
                 return false;
             }
         }
