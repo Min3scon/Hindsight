@@ -278,6 +278,51 @@ def test_damage_in_two_histories_each_loses_its_own():
     _saved_again(reg)
 
 
+def test_a_swapped_step_part_is_never_read_as_another():
+    """A block that is whole in itself but not the one the index part lists holds other steps: none are applied."""
+    index, parts, want = _saved()
+    a, b = parts[A], parts[B]
+    reg = _open(index, {A: [a[1], a[0], a[2]], B: b})               # two of one history
+    _check(reg, want, [6, 7, 8], 0, 1)
+    assert [(d["uid"], d["lost"]) for d in reg.load_report["damaged"]] == [(A, 6)]
+    assert reg.load_report["mended"] == []
+    reg = _open(index, {A: [a[0], a[1], b[0]], B: [a[2], b[1]]})    # two of two histories, of one size
+    assert [e.blob for e in reg.histories[A].entries] == want[A][:6]
+    assert [e.blob for e in reg.histories[B].entries] == want[B][3:]
+    for other in (b[1], b[1] + bytes(len(a[2]) - len(b[1]))):       # a shorter one, as it is and read too far
+        _check(_open(index, {A: [a[0], a[1], other], B: b}), want, list(range(6)), 6)
+    reg = _open(index, {A: a, B: [b[0], a[0][:len(b[1])]]})         # a longer one, cut at the listed length
+    assert [e.blob for e in reg.histories[B].entries] == want[B][:3]
+
+
+def test_a_swapped_step_part_that_is_damaged_too_is_never_read_as_another():
+    """Of the same sizes as the listed one, with a damaged step or a damaged step table: the index part lists a
+    checksum of each step table. A file without it (an older build's) opens as before."""
+    index, parts, want = _saved()
+    a, b = parts[A], parts[B]
+    off, _len = _step_at(a[1], 1)
+    for other in (_flip(a[1], off + 9), _flip(a[1], 24 + 3)):
+        reg = _open(index, {A: [a[0], a[1], other], B: b})
+        _check(reg, want, list(range(6)), 6)
+        assert [(d["uid"], d["lost"]) for d in reg.load_report["damaged"]] == [(A, 3)]
+    doc = P.index_doc(index, index)
+    for hd in doc["histories"]:
+        for pd in hd["parts"]:
+            assert pd.pop("steps") is not None
+    old = native.ENGINE.index_build(json.dumps(doc).encode())
+    _check(_open(old, {A: [a[0], a[1], _flip(a[2], 24 + 3)], B: b}), want, list(range(9)), 6, 7)
+
+
+def test_a_part_that_is_no_bytes_costs_only_itself():
+    """A damaged type byte makes Blender hand over text, a number or a list instead of bytes."""
+    index, parts, want = _saved()
+    for bad in ("text", 7, 0.5, [1, 2, 3], {}):
+        _check(_open(index, {A: parts[A][:2] + [bad], B: parts[B]}), want, list(range(6)), 6)
+        reg = _open(bad, parts, copy=index)
+        _check(reg, want, list(range(9)), 6, 7)
+        assert reg.load_report["mended"] == [{"index": 0}]
+
+
 def test_step_count_too_big_for_its_step_part_is_damage():
     """#127 review 5: an index part with a valid CRC-32 whose step count can't fit in its step part's length (each step
     takes at least 8 bytes) can't be read, as damage to both index copies (Blender keeps every part, unread); that
@@ -300,6 +345,7 @@ for fn in (test_damaged_metas_lose_nothing, test_damaged_step_table_loses_nothin
            test_one_index_copy_damaged_loses_nothing, test_damaged_step_after_the_cursor,
            test_damaged_step_and_step_table_before_the_cursor, test_step_part_cut_short_keeps_the_steps_before_the_cut,
            test_step_part_missing_loses_its_steps, test_damage_in_two_histories_each_loses_its_own,
-           test_step_count_too_big_for_its_step_part_is_damage):
+           test_a_swapped_step_part_is_never_read_as_another, test_a_swapped_step_part_that_is_damaged_too_is_never_read_as_another,
+           test_a_part_that_is_no_bytes_costs_only_itself, test_step_count_too_big_for_its_step_part_is_damage):
     R.run(fn)
 R.finish()
