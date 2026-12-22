@@ -68,7 +68,9 @@ def same_step(a: Step, b: Step) -> bool:
     form: XOR deltas only equal XOR deltas, ADD only ADD). Used by HINDSIGHT_VERIFY and tests."""
     if (a.seq, a.label, a.mode, a.target, a.kind) != (b.seq, b.label, b.mode, b.target, b.kind):
         return False
-    if float(a.time or 0.0) != float(b.time or 0.0) or len(a.deltas) != len(b.deltas):
+    # the bits: a NaN time is the same time
+    if (np.float64(float(a.time or 0.0)).tobytes() != np.float64(float(b.time or 0.0)).tobytes()
+            or len(a.deltas) != len(b.deltas)):
         return False
     for x, y in zip(a.deltas, b.deltas):
         if (x.key, x.op, tuple(x.exists)) != (y.key, y.op, tuple(y.exists)):
