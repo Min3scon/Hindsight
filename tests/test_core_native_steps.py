@@ -218,7 +218,9 @@ def outcome(fn):
 
 
 def run_twins(entries, start, cursor, plan, label):
-    """Runs the same gotos on one twin per engine; all must agree after every jump."""
+    """Runs the same gotos on one twin per engine; all must agree after every jump. #309 changed one thing on
+    purpose: at a step that can't be read the reference raises and keeps its cursor, so its states aren't those of the
+    cursor any more; goto now stops beside the step. The states must be the same, and from there the way back exact."""
     twins = []
     for name, cls in ENGINES:
         h, states = twin(entries, start, cursor, cls)
@@ -230,6 +232,13 @@ def run_twins(entries, start, cursor, plan, label):
             o = outcome(lambda: h.goto(pos, states))
             res.append((name, o, h.cursor, state_key(states)))
         ref = res[-1]
+        if ref[1][0] == "err" and all(r[1][0] == "ok" and r[2] != pos for r in res[:-1]):
+            for r, (name, cls, h, states) in zip(res[:-1], twins):
+                assert r[3] == ref[3], (label, step_no, pos, name, "state differs")
+                assert h.entries[r[2] if pos > r[2] else r[2] - 1].sound is False, (label, step_no, pos, name, r[2])
+                h.goto(cursor, states)
+                assert state_key(states) == state_key(twin(entries, start, cursor, cls)[1]), (label, name, "way back")
+            return twins
         for r in res[:-1]:
             assert r[1] == ref[1], (label, step_no, pos, r[0], r[1][:3], ref[1][:3])
             assert r[2] == ref[2], (label, step_no, pos, r[0], r[2], ref[2])

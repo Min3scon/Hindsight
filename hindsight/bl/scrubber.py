@@ -30,6 +30,7 @@ HIT_PAD = 10.0             # bar hit area extends this many px (x ui_scale) abov
 FONT_SIZE = 11.0           # counter font size in px (x ui_scale)
 MORPH_COLOR = (0.35, 0.85, 1.0, 1.0)
 LOCKED_COLOR = (0.55, 0.55, 0.55, 0.7)
+BLOCKED_COLOR = (0.38, 0.38, 0.38, 1.0)     # opaque: it covers the fill
 
 _clock = time.perf_counter  # patched by tests
 
@@ -286,6 +287,20 @@ def _geo_fill(lay, xp):
     return {"fill": _capsule(x0, y0, xp, y1), "fill_aa": _capsule_edge(x0, y0, xp, y1, aa)}
 
 
+def blocked_spans(lay, info) -> tuple:
+    """The parts of the bar no jump gets to, as (x from, x to)."""
+    n = int(info.get("len") or 0)
+    lo, hi = info.get("reach") or (0, n)
+    return tuple((x_from_pos(a, lay, n), x_from_pos(b, lay, n)) for a, b in ((0, lo), (hi, n)) if a < b)
+
+
+def _geo_blocked(lay, spans):
+    _x0, y0, _x1, y1 = lay["bar"]
+    aa = 0.9 * lay["scale"]
+    return {"blocked": [p for a, b in spans for p in _capsule(a, y0, b, y1)],
+            "blocked_aa": [p for a, b in spans for p in _capsule_edge(a, y0, b, y1, aa)]}
+
+
 def _geo_handle(lay, xp, hover):
     _x0, y0, _x1, y1 = lay["bar"]
     s = lay["scale"]
@@ -334,6 +349,7 @@ class _Drag:
         self.applied = self.start_pos     # last position sent to runtime.goto
         self.target = self.start_pos      # latest position under the mouse
         self.last_t = -1.0e9
+        self.compared = False            # paused objects are compared once a drag, at its first jump
         self.timer = None
 
     def begin(self, context, x):
@@ -356,7 +372,8 @@ class _Drag:
         if not force and now - self.last_t < THROTTLE:
             return
         rt = _runtime()
-        rt.goto(context, self.target, final=False)
+        rt.goto(context, self.target, final=False, compared=self.compared)
+        self.compared = True
         self.applied = self.target
         self.last_t = now
         rt.tag_redraw_all()
@@ -365,7 +382,7 @@ class _Drag:
         self._remove_timer(context)
         pos = self.start_pos if cancel else self.target
         rt = _runtime()
-        rt.goto(context, pos, final=True)
+        rt.goto(context, pos, final=True, compared=self.compared)
         self.applied = pos
         rt.tag_redraw_all()
         return pos
@@ -491,14 +508,17 @@ _hover = (0, None)   # (region pointer, "dot" | "bar" | None)
 
 # Draw order: (part, colour role). The colour roles are filled in by _colors.
 DRAW_ORDER = (("bg_aa", "bg_soft"), ("bg", "bg"), ("fill_aa", "color_soft"), ("fill", "color"),
+              ("blocked_aa", "blocked_soft"), ("blocked", "blocked"),
               ("tick", "morph"), ("handle_shadow", "shadow"), ("handle_aa", "handle_soft"),
               ("handle", "handle"), ("dot_bg", "dot_bg"), ("dot_aa", "dot_soft"), ("dot", "dot"),
               ("dot_core", "dot"))
 _GROUP_OF = {"bg": "track", "bg_aa": "track", "dot_bg": "track", "dot": "track", "dot_aa": "track",
              "dot_core": "core", "fill": "fill", "fill_aa": "fill", "handle_shadow": "handle",
+             "blocked": "blocked", "blocked_aa": "blocked",
              "handle": "handle", "handle_aa": "handle", "tick": "tick"}
 CACHE_MAX = 16       # entries per cache below; a full cache is emptied (a drag fills it quickly)
-_GROUPS = {"track": {}, "core": {}, "fill": {}, "handle": {}, "tick": {}}   # group -> key -> {part: batch}
+# group -> key -> {part: batch}
+_GROUPS = {"track": {}, "core": {}, "fill": {}, "blocked": {}, "handle": {}, "tick": {}}
 _PLANS = {}          # everything a draw depends on -> [(batch, colour)] in draw order
 
 
@@ -528,6 +548,7 @@ def _colors(color, bg, hover):
     handle_col = _lighten(color, 0.6 if hover == "bar" else 0.35)
     dot_col = _lighten(color, 0.4) if hover == "dot" else color
     return {"bg_soft": _soft(bg), "bg": bg, "color_soft": _soft(color), "color": color,
+            "blocked_soft": _soft(BLOCKED_COLOR), "blocked": BLOCKED_COLOR,
             "morph": MORPH_COLOR, "shadow": (0.0, 0.0, 0.0, 0.28), "handle_soft": _soft(handle_col),
             "handle": handle_col, "dot_bg": (0.06, 0.06, 0.06, 0.72), "dot_soft": _soft(dot_col),
             "dot": dot_col}
@@ -545,12 +566,12 @@ def _group_batches(name, key, make):
     return b
 
 
-def _plan(lay, xp, xm, hover, color, bg):
+def _plan(lay, xp, xm, hover, color, bg, blocked=()):
     """(shader, [(batch, colour)]) for one draw, built from the part groups and kept until
     something it depends on changes (layout, handle and tick place, hover, colours)."""
     global _shader
     lk = _layout_key(lay)
-    key = (lk, xp, xm, hover, color, bg)
+    key = (lk, xp, xm, hover, color, bg, blocked)
     steps = _PLANS.get(key)
     if steps is not None and _shader is not None:
         return _shader, steps
@@ -564,6 +585,7 @@ def _plan(lay, xp, xm, hover, color, bg):
         "track": _group_batches("track", lk, lambda: _geo_track(lay)),
         "core": _group_batches("core", (lk, hover == "dot"), lambda: _geo_core(lay, hover)),
         "fill": _group_batches("fill", (lk, xp), lambda: _geo_fill(lay, xp)),
+        "blocked": _group_batches("blocked", (lk, blocked), lambda: _geo_blocked(lay, blocked)),
         "handle": _group_batches("handle", (lk, xp, hover == "bar"), lambda: _geo_handle(lay, xp, hover)),
         "tick": _group_batches("tick", (lk, xm), lambda: _geo_tick(lay, xm)) if xm is not None else {},
     }
@@ -622,7 +644,7 @@ def _draw(context):
 
     import gpu
     shader, steps = _plan(lay, x_from_pos(pos, lay, length), _morph_x(lay, info.get("morph_target"), length),
-                          hover, color, bg)
+                          hover, color, bg, blocked_spans(lay, info))
     gpu.state.blend_set('ALPHA')
     shader.bind()
     uniform = shader.uniform_float

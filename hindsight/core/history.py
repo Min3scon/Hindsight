@@ -226,6 +226,7 @@ class History:
         self.off = {}           # target -> its values on screen, where Blender's undo left some no position has
         self.half = set()       # targets a jump that raised can have left half crossed: checked before anything else
         self.first = 0          # id of position 0: the seq of the last step dropped before it
+        self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
     def __len__(self) -> int:
@@ -244,14 +245,49 @@ class History:
     def reach(self) -> tuple:
         """(first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't
         cross a step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md)."""
-        lo, hi = 0, len(self.entries)
-        if self.unknown:
-            for i, e in enumerate(self.entries):
-                if e.step is None and _is_unknown(e._bc[0]):
-                    if i >= self.cursor:
-                        return lo, i
-                    lo = i + 1
+        es, n = self.entries, len(self.entries)
+        if not self.unknown:
+            return 0, n
+        if self._span is not None:          # asked at every redraw: looked through again only after a change
+            lo, hi, a, b, m, u = self._span
+            if (m == n and u == self.unknown and lo <= self.cursor <= hi and (not lo or es[lo - 1] is a)
+                    and (hi == n or es[hi] is b)):
+                return lo, hi
+
+        def stops(e):
+            return e.sound is False or e.step is None and _is_unknown(e._bc[0])
+        c = min(self.cursor, n)
+        lo = next((i + 1 for i in range(c - 1, -1, -1) if stops(es[i])), 0)
+        hi = next((i for i in range(c, n) if stops(es[i])), n)
+        self._span = (lo, hi, es[lo - 1] if lo else None, es[hi] if hi < n else None, n, self.unknown)
         return lo, hi
+
+    adds_up = staticmethod(lambda counts, arrays: True)     # does a whole mesh add up? (set by bl/runtime.py)
+
+    def step(self, i: int) -> Step | None:
+        """#309: the one door to a recorded step; nothing else calls Entry.load. None, never an error, when the cursor
+        can't get to it (saved by a newer Hindsight, a wall, damaged, or behind one of these) or it can't be read now.
+        Damage found here is remembered (reach() ends there); a short lack of memory is no damage."""
+        lo, hi = self.reach()
+        if not lo <= i < hi:
+            return None
+        e = self.entries[i]
+        try:
+            step = e.load()
+            switch = (e.meta.get("extra") or {}).get("mesh") == "switched"      # as runtime._crossings asks
+            if e.sound is None and (switch or step.kind != DELTA):
+                snaps = (step.extra or {}).get(SNAPSHOTS_KEY) or {}
+                e.sound = (not switch or all(isinstance(snaps.get(k), Snapshot) for k in ("before", "after"))) and all(
+                    self.adds_up(x.counts, x.arrays) for x in (step.before, step.after, *snaps.values())
+                    if isinstance(x, Snapshot))
+            if e.sound is not False:
+                return step
+        except MemoryError:
+            return None
+        except Exception:
+            e.sound = False
+        self.unknown += 1
+        return None
 
     def held(self) -> bool:
         """Is a step this build can't read after the cursor? Recording would cut it, so the history is held: kept
@@ -308,8 +344,7 @@ class History:
         pos = max(lo, min(int(pos), hi))
         changed: dict = {}
         cur = self.cursor
-        forward = pos > cur
-        order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
+        order = range(cur, pos) if pos > cur else range(cur - 1, pos - 1, -1)
         entries = [self.entries[i] for i in order]
         moving = {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states)
         for target in moving | (self.loose | self.half) & set(states):     # what is written whole is checked too
@@ -319,10 +354,11 @@ class History:
             changed[target] = {TOPO_MARK}        # the mesh holds something else: written whole
         if entries:
             try:
-                self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
+                n = self.cross(order, states, join_hook, changed)
             except Exception:
                 self.half |= {e.target for e in entries if self.sums.get(e.target)}
                 raise
+            pos = cur + n * order.step           # short of pos: beside a step that can't be read (step)
         self.loose -= whole                      # only now: a crossing that raises leaves the mark
         self.cursor = pos
         for target in changed.keys() & set(states):
@@ -384,17 +420,16 @@ class History:
         for _far, p, side in sorted(starts, key=lambda s: s[0]):
             tmp = st.copy()
             if side is not None:
-                snap = getattr(self.entries[p].load(), side)
+                snap = getattr(self.step(p), side, None)       # no step: it can't be read, or no jump gets to it
                 if snap is None:
                     continue
                 tmp.set_snapshot(snap)
                 p += side == "after"
-            path = [self.entries[i] for i in (range(p, cur) if p < cur else range(p - 1, cur - 1, -1))]
-            path = [e for e in path if e.target == target]
-            if any(e.meta.get("kind", DELTA) not in (DELTA, DATA, TOPO) for e in path):
+            path = range(p, cur) if p < cur else range(p - 1, cur - 1, -1)
+            if any(self.entries[i].target == target and self.entries[i].meta.get("kind", DELTA) not in (DELTA, DATA, TOPO)
+                   for i in path):
                 continue
-            self._cross_runs(_native.ENGINE.apply_steps, path, p < cur, {target: tmp}, None, {})
-            if self.fits(target, cur, tmp):
+            if self.cross(path, {target: tmp}, None, {}) == len(path) and self.fits(target, cur, tmp):
                 st.set_snapshot(Snapshot(dict(tmp.counts), tmp.arrays))
                 st.at = (self.uid, here)
                 self.half.discard(target)
@@ -402,15 +437,17 @@ class History:
                 return
         raise WrongBase(f"{target}: the data is not that of step {cur}")
 
-    @staticmethod
-    def _cross_runs(run, entries: list, forward: bool, states: dict, join_hook, changed: dict) -> None:
-        """The loop of goto: consecutive packed DELTA steps of one object are crossed by one engine
+    def cross(self, order: range, states: dict, join_hook, changed: dict) -> int:
+        """The loop of goto over the steps at these places; returns how many it crossed (it stops before one that
+        can't be read, the states are then those beside it). Consecutive packed DELTA steps of one object are crossed by one engine
         call (apply_steps), which stops before any step it doesn't take (other kinds and formats,
         extras, channels that appear or go, damage); that step is then crossed here, one at a time,
-        so results and exceptions are those of tests/reference/history.py. The engine call releases
+        so results are those of tests/reference/history.py. The engine call releases
         the GIL; its helper threads (decompressing ahead) run no Python, so they don't compete with
         Blender's main thread for the interpreter as Python threads did. Steps of an object that is
         not being moved are skipped without being decoded."""
+        run, forward = _native.ENGINE.apply_steps, order.step > 0
+        entries = [self.entries[i] for i in order]
         i, n = 0, len(entries)
         while i < n:
             e = entries[i]
@@ -442,9 +479,12 @@ class History:
                     e = entries[i]     # the step it stopped at, crossed below
                 else:
                     continue
-            step = e.load()
+            step = self.step(order[i])
+            if step is None:
+                break
             History._cross(e, step, forward, states, join_hook, changed)
             i += 1
+        return i
 
     @staticmethod
     def _cross(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict) -> None:

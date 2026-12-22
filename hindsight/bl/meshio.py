@@ -10,7 +10,7 @@ import numpy as np
 
 from ..core.types import (
     CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
-    Snapshot, make_key, split_key,
+    Snapshot, key_width, make_key, split_key,
 )
 
 TOPO_KEYS = (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY)
@@ -465,6 +465,11 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         readers[key] = lambda key=key: read_channel(me, key)
     if ob is not None:
         readers.update({k: (lambda a=a: a) for k, a in read_extras(ob, me).items()})
+    return digest(c, readers, algo)
+
+
+def digest(c: dict, readers: dict, algo: str) -> str:
+    """The fingerprint of a mesh with counts c whose arrays readers ({key: function}) give."""
     h = _hasher(algo)
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
@@ -476,6 +481,29 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         h.update(a.view(np.uint8))
         a = None                   # let it go before the next one is read
     return (X3 if algo == "x3" else "") + h.hexdigest()
+
+
+def adds_up(c: dict, arrays: dict) -> bool:
+    """Is this a mesh Blender can hold: every array as long as its domain, every index inside what it points into?"""
+    def inside(key, n):
+        a = arrays.get(key)
+        return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
+    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
+        return False
+    if any(c[d] and k not in arrays for d, k in (("EDGE", EDGE_VERTS_KEY), ("CORNER", CORNER_VERT_KEY),
+                                                 ("CORNER", CORNER_EDGE_KEY), ("FACE", FACE_OFFSETS_KEY))):
+        return False
+    for key, a in arrays.items():
+        if key.startswith(IMG_PREFIX):
+            continue
+        n = c.get(split_key(key)[1])
+        if n is None or a.size != (n + 1 if key == FACE_OFFSETS_KEY else n * key_width(key)):
+            return False
+    fo = arrays.get(FACE_OFFSETS_KEY)
+    if fo is not None and (int(fo[0]) != 0 or int(fo[-1]) != c["CORNER"] or bool((fo[1:] < fo[:-1]).any())):
+        return False
+    return (inside(EDGE_VERTS_KEY, c["POINT"]) and inside(CORNER_VERT_KEY, c["POINT"])
+            and inside(CORNER_EDGE_KEY, c["EDGE"]))
 
 
 def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=None) -> bool:
@@ -506,36 +534,10 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
 def check_snapshot(snap: Snapshot) -> None:
     """ValueError if the snapshot can't be written as a whole mesh. Blender crashes on a mesh with elements
     but no valid indices, so this comes before anything is cleared."""
-    c, a = snap.counts, snap.arrays
-    n = {d: c.get(d, -1) for d in ("POINT", "EDGE", "CORNER", "FACE")}
-    if min(n.values()) < 0:
-        raise ValueError(f"this recorded mesh is incomplete (counts {c}); the mesh was left as it is")
-    need = ((POSITION_KEY, n["POINT"] * 3, None), (EDGE_VERTS_KEY, n["EDGE"] * 2, n["POINT"]),
-            (CORNER_VERT_KEY, n["CORNER"], n["POINT"]), (CORNER_EDGE_KEY, n["CORNER"], n["EDGE"]),
-            (FACE_OFFSETS_KEY, n["FACE"] + 1 if n["FACE"] else 0, n["CORNER"] + 1))
-    bad = None
-    for key, size, limit in need:
-        arr = a.get(key)
-        if not size:
-            continue
-        if arr is None or arr.size != size:
-            bad = f"{key} has {'nothing' if arr is None else arr.size}, not {size} values"
-        elif limit is None:
-            bad = None if np.isfinite(arr).all() else f"{key} holds numbers that aren't finite"
-        elif arr.min() < 0 or arr.max() >= limit:
-            bad = f"{key} points outside the mesh"
-        elif key == FACE_OFFSETS_KEY and (arr[0] != 0 or arr[-1] != n["CORNER"] or (np.diff(arr) < 0).any()):
-            bad = f"{key} doesn't cover the corners"
-        if bad:
-            break
-    for key, arr in a.items():
-        if bad or key in TOPO_KEYS or key == POSITION_KEY or is_extra(key):
-            continue
-        _name, domain, dtype_name = split_key(key)
-        if domain in n and dtype_name in CHANNEL_TYPES and arr.size != n[domain] * CHANNEL_TYPES[dtype_name][1]:
-            bad = f"{key} has {arr.size} values for {n[domain]} elements"
-    if bad:
-        raise ValueError(f"this recorded mesh is incomplete ({bad}); the mesh was left as it is")
+    if not adds_up(snap.counts, snap.arrays):
+        raise ValueError(f"this recorded mesh is incomplete (counts {snap.counts}); the mesh was left as it is")
+    if not np.isfinite(snap.arrays[POSITION_KEY]).all():
+        raise ValueError("this recorded mesh holds positions that aren't finite; the mesh was left as it is")
 
 
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:

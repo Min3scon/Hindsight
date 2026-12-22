@@ -240,11 +240,12 @@ class Entry:
     doesn't read every packed step again. One tuple, replaced whole: the packer thread swaps it while
     the main thread may be saving, and a reader always gets bytes and the checksum of those bytes.
     """
-    __slots__ = ("meta", "step", "_bc", "_nbytes", "__weakref__")
+    __slots__ = ("meta", "step", "sound", "_bc", "_nbytes", "__weakref__")
 
     def __init__(self, step: Optional[Step] = None, blob: Optional[bytes] = None,
                  meta: Optional[dict] = None, crc: Optional[int] = None):
         self.step = step
+        self.sound = None       # do its whole meshes add up? None: not looked at yet
         if blob is None:
             self._bc = _NO_BLOB
         else:

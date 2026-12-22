@@ -187,9 +187,10 @@ def test_operator_plain_join_and_keymap():
     assert bpy.types.HINDSIGHT_OT_join.bl_label == "Join"
 
 
-H.run(test_join_unmerge_remerge)
-H.run(test_join_packed_entries)
-H.run(test_unmerged_object_active_remerge)
-H.run(test_join_materials_restored)
-H.run(test_operator_plain_join_and_keymap)
-H.finish()
+if __name__ == "__main__":
+    H.run(test_join_unmerge_remerge)
+    H.run(test_join_packed_entries)
+    H.run(test_unmerged_object_active_remerge)
+    H.run(test_join_materials_restored)
+    H.run(test_operator_plain_join_and_keymap)
+    H.finish()
