@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import guard
+from . import guard, slider_prop
 from .notice import ISSUES_URL
 from .prefs import draw_scrubber_props, get_prefs
 from .ctx import active_object as _ctx_active
