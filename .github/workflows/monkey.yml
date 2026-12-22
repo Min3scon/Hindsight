@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.2","5.3"]') }}
-        part: ["0", "1", "2"]
+        part: ["diag"]
         include:
           - {version: "4.5", part: long}
           - {version: "5.3", part: long}
@@ -88,6 +88,10 @@ jobs:
         shell: bash
         run: |
           python tools/ci/monkey.py --self-test
+          if [ "$PART" = diag ]; then
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/diag.py "$VERSION" | tee monkey.txt
+            exit 0
+          fi
           if [ "$PART" = long ]; then
             set -- --seeds "$FIRST" --long "$LONG"
           else

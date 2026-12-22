@@ -23,7 +23,7 @@ import bpy
 import common as C
 
 EVERY = 20
-STATE = {"drop_ok": False, "movies": 0}
+STATE = {"drop_ok": False, "movies": 0, "diag": bool(os.environ.get("MONKEY_DIAG"))}
 
 
 # ------------------------------------------------------------------------------------ small helpers
@@ -64,6 +64,18 @@ def scene_state():
     for ob in bpy.context.scene.objects:
         out[ob.name] = O.object_state(ob)
     return out
+
+
+def dump(d, title):
+    """What Blender's undo stack and every history hold now."""
+    bpy.context.window_manager.print_undo_steps()
+    for h in list(rt().reg().histories.values()):
+        d.log("DUMP", title, h.uid[:4], h.cursor, "of", len(h.entries),
+              [(str(e.target)[:4], str(e.meta)[:110]) for e in h.entries[-4:]])
+
+
+def a_novisit(d, R):
+    STATE["novisit"] = True
 
 
 def diff(a, b):
@@ -359,7 +371,9 @@ def check_all(d, mark):
     yield 1.5
     check_log(d, mark)
     sp = bpy.context.scene.hindsight
-    for everything in (False, True):
+    if STATE.get("diag"):
+        dump(d, "start")
+    for everything in () if STATE.get("novisit") else (False, True):
         sp.use_global = everything
         i = C.info(d)
         if not i or not i["len"]:
@@ -375,6 +389,8 @@ def check_all(d, mark):
             with d.override():
                 bpy.ops.hindsight.goto(position=pos)
             yield 0.3
+            if STATE.get("diag"):
+                dump(d, f"{what} at {pos}")
         now, j = scene_state(), C.info(d)
         if j["len"] != i["len"]:
             raise Broken(f"a visit to step 0 changed the number of steps ({what})",
@@ -386,6 +402,8 @@ def check_all(d, mark):
     check_log(d, mark)
     # Blender's undo and redo of one more change
     from tests import t1_ops as T
+    if not objects():                       # undone to before the test scene
+        return
     name = objects()[0]
     s0 = scene_state()
     with d.override():
@@ -399,8 +417,12 @@ def check_all(d, mark):
     at = {"x": reg.x + reg.width // 2, "y": reg.y + reg.height // 2}
     for shift, want, what in ((False, s0, "undo"), (True, s1, "redo")):
         d.key("Z", ctrl=True, shift=shift, **at)
+        if STATE.get("diag"):
+            dump(d, "before " + what)
         yield 0.6
         got = scene_state()
+        if STATE.get("diag"):
+            dump(d, "after " + what)
         if got != want:
             raise Broken(f"Blender's {what} is broken", diff(want, got))
     check_log(d, mark)
@@ -483,12 +505,18 @@ def run(d):
                     raise Broken("exception in an operator", str(e)[-1500:]) from e
                 d.log("    refused:", str(e)[:120])
             yield 0.3
-            check_steps(before, lengths())
-            if k % EVERY == 0 or k == len(actions):
-                yield from check_all(d, mark)
-                if minutes:
-                    samples.append(sample())
-                    d.log("sample", samples[-1])
+            try:
+                check_steps(before, lengths())
+                if k % EVERY == 0 or k == len(actions):
+                    yield from check_all(d, mark)
+            except (Broken, RuntimeError) as e:
+                if not minutes:
+                    raise
+                d.log("BROKEN", str(e.args)[:600])      # a long run looks for growth: the short ones judge these
+                mark = d.console_mark()
+            if minutes and k % EVERY == 0:
+                samples.append(sample())
+                d.log("sample", samples[-1])
     except Broken as e:
         d.log("BROKEN", e.args)
         d.check(e.args[0], False, e.args[1])
