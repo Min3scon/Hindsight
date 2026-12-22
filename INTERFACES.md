@@ -43,7 +43,7 @@ Read the file. Key points:
 - `Entry(step=None, blob=None, meta=None)`: slot in a History. `.meta` dict always present
   (`seq,label,mode,target,time,kind,extra`). `.load() -> Step`, `.pack(codec)`, `.to_bytes(codec)`,
   `.nbytes()`, `.is_packed()`.
-- `Settings` dataclass + module global `SETTINGS` (max_steps=10000, memory_limit_mb=4096, raw_steps=64,
+- `Settings` dataclass + module global `SETTINGS` (memory_limit_mb=4096, raw_steps=64,
   compression="auto", truncation_threshold=10, crash_recovery="INTERRUPTED").
 
 ## 2. Storage engine — `core/codec.py`, `core/delta.py`, `core/step.py`, `core/store.py`
@@ -101,12 +101,9 @@ class Packer:                                    # background thread that packs 
 def enforce_tiers(histories: list, settings: Settings, packer: Packer | None = None) -> None
     # for each history: entries older than the newest `settings.raw_steps` are packed (via packer if given,
     # else synchronously).
-def enforce_caps(histories: list, settings: Settings) -> int
-    # 1) per history: while len(h.entries) > settings.max_steps: h.drop_oldest(1)
-    # 2) global: while total bytes > memory_limit_mb*2**20: drop the entry with the smallest seq across all
-    #    histories (oldest first), never dropping the entry right before a history's cursor if that would
-    #    leave the history empty... (just drop oldest; history keeps working since deltas are relative).
-    # returns number of entries dropped
+def enforce(histories: list, settings: Settings, packer: Packer | None = None, stats: dict | None = None) -> None
+    # enforce_tiers, then stats["total"] and stats["over_limit"] (past memory_limit_mb the caller warns).
+    # Nothing is ever dropped (owner, 2026-12-22, #468).
 def total_bytes(histories: list) -> int
 ```
 
@@ -286,7 +283,7 @@ of the extension root (`base_package` passed from `__init__`), properties (each 
 `core.types.SETTINGS` via `bl.prefs.sync_settings(prefs)`):
 `crash_recovery` Enum LAST_SAVED/INTERRUPTED ("Crash Recovery",
 items "Last Saved", "Interrupted Session", default INTERRUPTED since #128), `truncation_threshold` Int 10 ("Truncation Warning Threshold"),
-`max_steps` Int 10000 ("Max Undo Steps", 1..10000), `memory_limit_mb` Int 4096 ("Memory Limit (MB)"),
+`memory_limit_mb` Int 4096 ("Memory Limit (MB)"),
 `raw_steps` Int 64 ("Uncompressed Recent Steps"), `compression` Enum AUTO/ZSTD/LZ4/ZLIB/NONE ("Compression"),
 scrubber appearance: `scrub_height` Int 6 px, `scrub_margin` Int 18 px, `scrub_color` FloatVector(4, COLOR_GAMMA)
 (1.0, 0.6, 0.24, 1.0), `scrub_bg_color` (0.1, 0.1, 0.1, 0.6), `scrub_show_counter` Bool True, `scrub_width_pct` Int 60.
