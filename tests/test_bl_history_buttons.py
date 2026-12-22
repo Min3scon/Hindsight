@@ -217,13 +217,37 @@ def test_remove_data():
     assert tuple(bpy.data.objects["Other"].location) == (3, 0, 0)
 
 
-def test_remove_data_leaves_no_id_in_sculpt_mode():
-    """Red until #339 is fixed."""
+def ids():
+    return [(o.name, o.mode) for o in bpy.data.objects if o.get(idmap.UID_PROP)]
+
+
+def test_remove_data_in_sculpt_mode():
+    """#339: Hindsight's timer runs on, and gives the object in Sculpt Mode an id for the next stroke. The file never
+    gets that id, and the next stroke is step 1."""
+    H.fresh()
+    ob, states = cube(strokes=3)
+    press("Remove Hindsight data from this file")
+    runtime.tick()
+    assert step_line() is None, step_line()
+    ob, _ = save_and_reopen()
+    assert not ids(), f"ids in the saved file: {ids()}"
+    H.enter(ob, "SCULPT")
+    press("Remove Hindsight data from this file")
+    runtime.tick()
+    walk(ob, [states[3]] + sculpt(ob, 20))
+
+
+def test_remove_data_then_hindsight_off():
+    """#339: taking the data out and then turning Hindsight off leaves nothing of it for the next save."""
     H.fresh()
     cube(strokes=3)
     press("Remove Hindsight data from this file")
-    left = [(o.name, o.mode) for o in bpy.data.objects if o.get(idmap.UID_PROP)]
-    assert not left, f"ids left on the objects: {left}"
+    runtime.tick()
+    persistence.unregister()
+    try:
+        assert not ids(), f"ids left on the objects: {ids()}"
+    finally:
+        persistence.register()
 
 
 # ---- 4. Clear all histories
