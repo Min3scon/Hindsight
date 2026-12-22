@@ -7,7 +7,7 @@ Assets/Plugins/Hindsight (the path the original package used) and runs the edito
 -exportPackage on it. Without --unity (release CI has no Unity licence) the same archive is written
 directly from the .meta GUIDs. Nothing is uploaded.
 """
-import argparse, io, os, pathlib, re, shutil, subprocess, tarfile, tempfile
+import argparse, io, os, pathlib, re, shutil, subprocess, tarfile, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNITY = os.path.join(ROOT, "unity")
@@ -51,10 +51,14 @@ def write_package(out):
     if orphans:
         raise SystemExit("no .meta file for:\n  " + "\n  ".join(orphans))
     with tarfile.open(out, "w:gz") as t:
-        def add(name, data):
+        def add(name, data=None):
             info = tarfile.TarInfo(name)
-            info.size = len(data)
-            t.addfile(info, io.BytesIO(data))
+            info.mode, info.mtime = 0o777, int(time.time())  # as Unity's exporter writes them
+            if data is None:
+                info.type = tarfile.DIRTYPE
+            else:
+                info.size = len(data)
+            t.addfile(info, io.BytesIO(data or b""))
 
         for r in files:
             if not r.endswith(".meta"):
@@ -62,6 +66,7 @@ def write_package(out):
             meta = pathlib.Path(UNITY, r).read_bytes()
             guid = re.search(rb"^guid: ([0-9a-f]{32})\s*$", meta, re.M).group(1).decode()
             asset = os.path.join(UNITY, r[:-5])
+            add(guid)
             if os.path.isfile(asset):
                 add(guid + "/asset", pathlib.Path(asset).read_bytes())
             add(guid + "/asset.meta", meta)
