@@ -253,6 +253,7 @@ namespace Hindsight.Editor.Tests
                     if (kept) written++;
                     if (!analyse) return;
                     NativeArray<uint> pixels = frame.GetRawTextureData<uint>();
+                    File.AppendAllText(Path.Combine(Out, name + "-" + run + ".frames.txt"), Hash128.Compute(pixels) + (kept ? " kept\n" : " dropped\n"));
                     if (drawn > 1)
                     {
                         double changed = ChangedBlocks(pixels, before);
