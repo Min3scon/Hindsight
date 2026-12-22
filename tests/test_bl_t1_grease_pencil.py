@@ -128,6 +128,41 @@ def test_drawings_come_back():
     assert state(ob) == states[-1], (state(ob), states[-1])
 
 
+def test_going_back_to_an_empty_drawing_leaves_nothing_behind():
+    """The brush gives a drawing many attributes. On 4.5 one stayed when a jump emptied the drawing, so the next
+    update took it for a change: a new step, and the strokes after the cursor were gone."""
+    L.fresh_scene()
+    bpy.ops.object.grease_pencil_add(type="EMPTY")
+    ob = C.active_object
+    L.track_all()
+    L.tick_like("baseline")
+
+    def names():
+        return sorted(a.name for a in first_frame(ob.data)[1].drawing.attributes if not a.name.startswith("."))
+    states = [(state(ob), names())]
+    for k in range(3):
+        d = first_frame(ob.data)[1].drawing
+        d.add_strokes([4])
+        for name, kind, domain in (("radius", "FLOAT", "POINT"), ("opacity", "FLOAT", "POINT"),
+                                   ("delta_time", "FLOAT", "POINT"), ("softness", "FLOAT", "CURVE"),
+                                   ("u_scale", "FLOAT", "CURVE"), ("aspect_ratio", "FLOAT", "CURVE"),
+                                   ("init_time", "FLOAT", "CURVE"), ("uv_rotation", "FLOAT", "CURVE")):
+            if d.attributes.get(name) is None:
+                d.attributes.new(name, kind, domain)
+        L.tick_like("draw")
+        states.append((state(ob), names()))
+    h = runtime.history_of(ob)
+    n = len(h.entries)
+    assert n == 3, n
+    for pos in (2, 0, 1, 3):
+        runtime._goto_history(h, pos, True)
+        assert (state(ob), names()) == states[pos], (pos, names(), states[pos][1])
+        L.tick_like("look")
+        assert (h.cursor, len(h.entries)) == (pos, n), (pos, h.cursor, len(h.entries))
+
+
 if __name__ == "__main__":
     H.run(test_drawings_come_back)
+    if V3:                                   # (4.2's strokes have no attributes)
+        H.run(test_going_back_to_an_empty_drawing_leaves_nothing_behind)
     H.finish()

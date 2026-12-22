@@ -511,7 +511,7 @@ def test_digest_leaves_out_what_is_after_the_end_of_a_string():
     info = loose._dna_info(bytes(raw), blocks)
     hs, _so = loose._heads(raw)
     p, n = next((p, n) for p, c, n in blocks if c == b"DATA" and raw[p + hs:p + hs + 6] == b"color\0")
-    assert n - hs == (8 if bpy.app.version < (5, 0) else 6), n - hs
+    assert n - hs == (8 if bpy.app.version < (4, 4) else 6), n - hs      # read on 4.2 to 5.3
     raw[p + hs + 6:p + n] = bytes(n - hs - 6)
     before = loose._digest(bytes(raw), blocks, info)
     if n - hs == 8:
