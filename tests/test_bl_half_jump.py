@@ -157,6 +157,7 @@ def test_error_at_every_line_of_a_jump_over_three_objects():
             d = [k for k in now if now[k] != (before if stopped else done).get(k)]
             # nothing thrown out of the jump (an error it is allowed to meet) or before it began: all old or all new
             if not stopped and d:
+                kinds.update(f"not as done: {k}" for k in d)
                 d = [k for k in now if now[k] != before.get(k)]
             if stopped:
                 d += [k for k in ours if ours[k] != then.get(k)]

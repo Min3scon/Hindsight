@@ -817,7 +817,8 @@ def _view():
         for o in obs:
             to = modes.get(key(o), "OBJECT")
             if o.mode != to:
-                with suspended(), bpy.context.temp_override(object=o, active_object=o):
+                with suspended():
+                    vl.objects.active = o       # the operator changes the active object's mode, whatever the override says
                     bpy.ops.object.mode_set(mode=to)
         for o in obs:
             if o.select_get() != (key(o) in selected):
