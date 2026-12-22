@@ -241,7 +241,7 @@ def test_mesh_changed_without_hindsight():
     a = bpy.data.objects["A"]
     h = runtime.history_of(a)
     assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
-    assert any(f"{"A"} was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
+    assert any("A was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
     assert state() == outside
 
 
@@ -352,7 +352,7 @@ def test_mesh_changed_without_hindsight_against_blake2b_prints():
     a = bpy.data.objects["A"]
     h = runtime.history_of(a)
     assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
-    assert any(f"{"A"} was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
+    assert any("A was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
     assert state() == outside
 
 

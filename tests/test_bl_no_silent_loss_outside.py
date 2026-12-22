@@ -2,8 +2,8 @@
 file must not drop the object's steps."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
-import bmesh
 import bpy
+import bmesh        # after bpy: the bpy module brings it
 import tests.harness as H
 from hindsight.bl import runtime
 from hindsight.core import step as step_mod
