@@ -29,6 +29,12 @@ on:
         description: 'Run the window probe (Xvfb, software OpenGL)'
         type: boolean
         default: true
+      addons:
+        description: 'Real add-ons beside Hindsight instead of the suites: "all" or ids (comma)'
+        default: ''
+      shards:
+        description: 'Machines per Blender for the add-ons (JSON list)'
+        default: '[0]'
   push:
     paths:
       - "hindsight/**"
@@ -46,6 +52,7 @@ env:
 jobs:
   binary:
     name: Blender ${{ matrix.version }} (Linux binary)
+    if: ${{ !github.event.inputs.addons }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -178,6 +185,70 @@ jobs:
 
   # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
   # Allowed to fail; the job log and the screenshots say what worked.
+  addons:
+    name: Add-ons, Blender ${{ matrix.version }}, part ${{ matrix.shard }}
+    if: ${{ github.event.inputs.addons }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","5.3"]') }}
+        shard: ${{ fromJSON(github.event.inputs.shards || '[0]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries, Xvfb and Mesa software rendering
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
+            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick
+      - name: Resolve, cache, install Blender
+        id: resolve
+        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-tarball-${{ steps.resolve.outputs.filename }}
+      - name: Unpack Blender
+        id: blender
+        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+      - name: Dependencies and native wheel
+        run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Put a blender command on PATH that asks for the OpenGL backend
+        run: |
+          mkdir -p ~/shim
+          cat > ~/shim/blender <<EOF
+          #!/bin/sh
+          # tests_ui/hs_ui.py finds Blender with "which blender"; --command (extension build/install) must stay first
+          if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
+          exec "${{ steps.blender.outputs.exe }}" --gpu-backend opengl "\$@"
+          EOF
+          chmod +x ~/shim/blender
+          echo "$HOME/shim" >> "$GITHUB_PATH"
+      - name: Build the add-on zip
+        run: python tests_ui/hs_ui.py build
+      - name: Every add-on of this part, first, second and without Hindsight
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          ONLY: ${{ github.event.inputs.addons == 'all' && ' ' || github.event.inputs.addons }}
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/addons_many.py run \
+            --exe "$HOME/shim/blender" --shard "${{ matrix.shard }}/${{ strategy.job-total }}" \
+            --versions "${{ github.event.inputs.versions }}" --only "$ONLY" --out "many/${{ matrix.version }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: addons-${{ matrix.version }}-${{ matrix.shard }}
+          path: many
+
   ui:
     name: Window probe, Blender ${{ matrix.version }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'

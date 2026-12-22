@@ -1,0 +1,412 @@
+[
+{
+"id": "looptools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "extra_mesh_objects",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "bool_tool",
+"group": "top",
+"blender": "4.5.0+"
+},
+{
+"id": "extra_curve_objectes",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "print3d_toolbox",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "mmd_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "antlandscape",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "f2",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "cell_fracture",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "vrm",
+"group": "top",
+"blender": "4.2.0 to <5.4.0"
+},
+{
+"id": "archimesh",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "ucupaint",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "boltfactory",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "mio3_uv",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "mpfb",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "auto_mirror",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "sapling_tree_gen",
+"group": "top",
+"blender": "5.2.0+"
+},
+{
+"id": "measureit",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "copy_attributes_menu",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "import_autocad_dxf_format_dxf",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "edit_mesh_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "node_arrange",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "modifier_tools",
+"group": "top",
+"blender": "4.3.0+"
+},
+{
+"id": "EdgeFlow",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "screencast_keys",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "curve_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "magic_uv",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "viewport_pie_menus",
+"group": "top",
+"blender": "5.0.0 to <6.0.0"
+},
+{
+"id": "align_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "autodesk_3ds_format",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "camera_shakify",
+"group": "top",
+"blender": "4.4.0+"
+},
+{
+"id": "PolyQuilt_Fork",
+"group": "top",
+"blender": "4.5.0+"
+},
+{
+"id": "tri_lighting",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "add_camera_rigs",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "export_autocad_dxf_format_dxf",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "grease_pencil_tools",
+"group": "top",
+"blender": "4.3.0+"
+},
+{
+"id": "sun_position",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "dynamic_sky",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "io_scene_psk_psa",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "bsurfaces_gpl_edition",
+"group": "top",
+"blender": "4.3.0+"
+},
+{
+"id": "brushstroke_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "material_library",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "ThreeMF_io",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "cloudrig",
+"group": "top",
+"blender": "5.0.0 to <6.0.0"
+},
+{
+"id": "booltron",
+"group": "top",
+"blender": "4.5.0+"
+},
+{
+"id": "node_presets",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "univ",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "nd",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "texel_density_checker",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "Bagapie",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "simple_deform_helper",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "scatter_objects",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "ivygen",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "tissue",
+"group": "top",
+"blender": "4.5.0+"
+},
+{
+"id": "material_utilities",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "NodePie",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "Modifier_List_Fork",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "jiggle_physics",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "MustardUI",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "mixamo_rig",
+"group": "top",
+"blender": "4.2.0 to <5.5.999"
+},
+{
+"id": "mesh_repair_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "tinycad_mesh_tools",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "real_snow",
+"group": "top",
+"blender": "4.2.0 to <4.3.0"
+},
+{
+"id": "modern_primitive",
+"group": "top",
+"blender": "4.3.0+"
+},
+{
+"id": "carver",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "animall",
+"group": "top",
+"blender": "5.0.0+"
+},
+{
+"id": "noise_nodes",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "simplify_curves_plus",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "measure_and_scale",
+"group": "top",
+"blender": "4.2.0+"
+},
+{
+"id": "molecularnodes",
+"group": "extra",
+"blender": "5.2.0+"
+},
+{
+"id": "auto_reload",
+"group": "extra",
+"blender": "4.2.0+"
+},
+{
+"id": "node_align",
+"group": "extra",
+"blender": "4.2.0+"
+},
+{
+"id": "damped_track_chain",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "edit_operator_source",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "dragengine_tools",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "mat_baker",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "YB_Animator_Tool",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "smart_mesh_cleaner_pro",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "curve_fillet_tool",
+"group": "random",
+"blender": "4.2.5+"
+},
+{
+"id": "scene_retimer",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "object_color_rules",
+"group": "random",
+"blender": "4.2.0+"
+},
+{
+"id": "matcolex",
+"group": "random",
+"blender": "4.2.0+"
+}
+]
