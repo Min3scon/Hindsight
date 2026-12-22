@@ -274,6 +274,93 @@ namespace Hindsight.Editor.Tests
 
         // ---- Helpers
 
+        private string Id => HindsightSceneCapture.GetSceneIdForHistory(scene);
+        private int Position => HindsightRestore.Instance.Position(Id);
+        private static void Write(string path, string text) { File.WriteAllText(path, text); AssetDatabase.ImportAsset(path); }
+
+        // Another program changed it and Unity has not imported that (#423): the change is a step before the jump goes on.
+        [UnityTest]
+        public IEnumerator AJumpKeepsAChangeFromOutsideAsAStep([Values("file", "meta", "deleted", "renamed")] string what)
+        {
+            string a = Folder + "/A.txt", b = Folder + "/B.txt", target = what == "meta" ? a + ".meta" : a;
+            yield return Made(() => Write(a, "a1"));
+            int first = Position;
+            yield return Step(() => Write(a, "a2"));
+            int last = Position;
+            captured.Clear();
+            string unseen = what == "meta" ? File.ReadAllText(target).Replace("userData:", "userData: outside") : "from another program";
+            if (what == "deleted") { File.Delete(a); File.Delete(a + ".meta"); }
+            else if (what == "renamed") { File.Move(a, b); File.Move(a + ".meta", b + ".meta"); }
+            else File.WriteAllText(target, unseen);
+            HindsightRestore.Instance.JumpTo(Id, first);
+            string at = what == "renamed" ? b : a;
+            Assert.AreEqual("a1", File.ReadAllText(at), "the jump goes on");
+            Assert.AreEqual(what != "renamed", File.Exists(a), "a renamed asset stays at its new path");
+            yield return Quiet();
+            if (what == "renamed") { Assert.AreEqual(first, Position); yield break; } // same bytes: no version to keep
+            Assert.AreEqual(1, captured.Count, "one step");
+            HindsightRestore.Instance.JumpTo(Id, last + 1);
+            if (what == "deleted") Assert.IsFalse(File.Exists(a), "deleted again at its step");
+            else Assert.AreEqual(unseen, File.ReadAllText(target), "the change from outside is back at its step");
+            HindsightRestore.Instance.JumpTo(Id, last);
+            Assert.AreEqual("a2", File.ReadAllText(a), "and the step before it");
+        }
+
+        // A git branch switch: many files at once are one step. Back in the history, that step starts a branch.
+        [UnityTest]
+        public IEnumerator ManyChangesFromOutsideAreOneStepAndTheJumpGoesOn()
+        {
+            string[] files = new string[40];
+            for (int i = 0; i < files.Length; i++) files[i] = Folder + "/F" + i + ".txt";
+            void All(string text) { foreach (string f in files) File.WriteAllText(f, text); }
+            yield return Made(() => { All("one"); AssetDatabase.Refresh(); });
+            int first = Position;
+            yield return Step(() => { All("two"); AssetDatabase.Refresh(); });
+            int last = Position;
+            string main = HindsightRestore.Instance.Branch(Id);
+            HindsightRestore.Instance.JumpTo(Id, first);
+            yield return Quiet();
+            captured.Clear();
+            All("from outside");
+            HindsightRestore.Instance.JumpTo(Id, last);
+            foreach (string f in files) Assert.AreEqual("two", File.ReadAllText(f), "the jump goes to the step asked for");
+            Assert.AreEqual(main, HindsightRestore.Instance.Branch(Id));
+            yield return Quiet();
+            Assert.AreEqual(1, captured.Count, "one step for all files");
+            string other = HindsightRestore.Instance.Branches(Id)[HindsightRestore.Instance.Branches(Id).Count - 1];
+            Assert.AreNotEqual(main, other, "the step is on a branch of its own");
+            HindsightRestore.Instance.JumpTo(Id, int.MaxValue, other);
+            foreach (string f in files) Assert.AreEqual("from outside", File.ReadAllText(f), "nothing is lost");
+        }
+
+        // Undo of a jump can't make a step, and a file that is being written can't be read: both are left and named.
+        [UnityTest]
+        public IEnumerator AChangeFromOutsideThatCannotBeAStepIsLeft([Values("undo", "being written")] string when)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string a = Folder + "/A.txt";
+            yield return Made(() => Write(a, "a1"));
+            int first = Position;
+            yield return Step(() => Write(a, "a2"));
+            if (when == "undo")
+            {
+                HindsightRestore.Instance.JumpTo(Id, first);
+                yield return Quiet();
+                File.WriteAllText(a, "from another program");
+                Undo.PerformUndo();
+            }
+            else
+                using (var writer = new FileStream(a, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                {
+                    byte[] half = Encoding.UTF8.GetBytes("from another program");
+                    writer.Write(half, 0, half.Length);
+                    writer.Flush();
+                    HindsightRestore.Instance.JumpTo(Id, first);
+                }
+            Assert.AreEqual("from another program", File.ReadAllText(a));
+            yield return Quiet();
+        }
+
         private IEnumerator RecordAndWalk(string path, Action edit, Func<object> read)
         {
             object valueBefore = read();

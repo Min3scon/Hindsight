@@ -252,6 +252,8 @@ namespace Hindsight.Editor
         private static readonly Dictionary<string, AssetChange> leftover = new Dictionary<string, AssetChange>(StringComparer.Ordinal);
         // Set while Hindsight saves, writes or imports: those are not the user's changes.
         private static bool busy;
+        // Set while Unity imports what changed outside it: all of that is one step (#423).
+        private static bool takingIn;
 
         static HindsightAssetHistory()
         {
@@ -410,7 +412,71 @@ namespace Hindsight.Editor
         private static void Changed(string path)
         {
             // The capture commits the operation before this one first, so the asset joins its own step.
-            if (HindsightSceneCapture.AssetChanged()) changed.Add(path);
+            if (takingIn || HindsightSceneCapture.AssetChanged()) changed.Add(path);
+        }
+
+        /// <summary>Before a jump (#423): an asset it would write can have been changed, deleted or renamed by another
+        /// program and not imported yet. Then Unity imports all such changes now, and they are one step. True when that
+        /// step was made. <paramref name="here"/>: each asset at the step the scene is at. With <paramref name="record"/>
+        /// false they are only noted, so <see cref="Restore"/> leaves them.</summary>
+        internal static bool TakeInOutside(Dictionary<string, AssetChange> versions, Dictionary<string, AssetChange> here, Func<IEnumerable<AssetChange>> history, bool record = true)
+        {
+            var found = new List<(string Guid, string Path, (string File, string Meta) Last)>();
+            HashSet<(string, string, string)> named = null;
+            foreach (AssetChange version in versions.Values)
+            {
+                string guid = version.guid, path = AssetDatabase.GUIDToAssetPath(guid);
+                if (string.IsNullOrEmpty(version.after) || string.IsNullOrEmpty(path) || !Recordable(path) || AssetDatabase.AssetPathToGUID(path) != guid) continue;
+                bool isKnown = known.TryGetValue(guid, out (string File, string Meta) last);
+                // Not read since Unity's last script reload: what the history says it is here.
+                if (!isKnown) last = here.TryGetValue(guid, out AssetChange at) ? (at.after ?? "", at.metaAfter ?? "") : ("", "");
+                if (!ChangedOutside(path, last, out (string File, string Meta) now)) continue;
+                if (!isKnown)
+                {
+                    if (now.File == Absent && last.File == "") continue; // no version of it to keep
+                    if (named == null)
+                    {
+                        named = new HashSet<(string, string, string)>();
+                        foreach (AssetChange change in history())
+                        {
+                            named.Add((change.guid, change.before, change.metaBefore));
+                            named.Add((change.guid, change.after, change.metaAfter));
+                        }
+                    }
+                    // Another scene's history can have left it at this version.
+                    if (now.File != Absent && named.Contains((guid, now.File, now.Meta))) { known[guid] = now; continue; }
+                    known[guid] = last;
+                }
+                found.Add((guid, path, last));
+            }
+            return found.Count > 0 && record && HindsightSceneCapture.RecordOutside(() =>
+            {
+                foreach (var f in found) if (!File.Exists(f.Path)) Hindsight.Data.AssetHistoryCleanup.KeepHistoryOf(f.Guid);
+                takingIn = true;
+                try { AssetDatabase.Refresh(); }
+                finally { takingIn = false; }
+                foreach (var f in found)
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(f.Guid); // renamed outside: its new path
+                    if (File.Exists(path)) changed.Add(path);
+                    else
+                    {
+                        deleting[f.Path] = (f.Guid, f.Last);
+                        changed.Add(f.Path);
+                    }
+                }
+            });
+        }
+
+        // Size and date first: only an asset where they differ from the last read is read and hashed. One that can't be read
+        // now (still being written) is not changed yet: a jump leaves it and says so.
+        // shortcut: a .meta changed outside while its asset was deleted there is not kept; read it here if that is ever seen.
+        private static bool ChangedOutside(string path, (string File, string Meta) last, out (string File, string Meta) now)
+        {
+            now = (Absent, Absent);
+            if (!File.Exists(path)) return last.File != Absent;
+            if (lastRead.TryGetValue(path, out (string Stamp, (string File, string Meta) Version) read) && read.Version == last && read.Stamp == Stamp(path)) return false;
+            return TryRead(path, out now) && now != last;
         }
 
         /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits.</summary>
@@ -456,7 +522,7 @@ namespace Hindsight.Editor
             return result;
         }
 
-        // Guarded assets can be big (.blend): path -> size and date of the file and its .meta when last read, and the version then.
+        // Guarded assets can be big (.blend), so they are not read again while these are the same: path -> size and date of the file and its .meta when last read, and the version then.
         private static readonly Dictionary<string, (string Stamp, (string File, string Meta) Version)> lastRead = new Dictionary<string, (string, (string, string))>(StringComparer.Ordinal);
 
         private static string Stamp(string path)
@@ -472,10 +538,10 @@ namespace Hindsight.Editor
             {
                 string meta = path + ".meta", stamp = null;
                 // Not through a link: its size and date can be the link's own. Before the read: a change during it is read next time.
-                if (HindsightRecordedAssets.Guards(path) && !HindsightRecordedAssets.ThroughLink(path))
+                if (!HindsightRecordedAssets.ThroughLink(path))
                 {
                     stamp = Stamp(path);
-                    if (lastRead.TryGetValue(path, out (string Stamp, (string File, string Meta) Version) last) && last.Stamp == stamp
+                    if (HindsightRecordedAssets.Guards(path) && lastRead.TryGetValue(path, out (string Stamp, (string File, string Meta) Version) last) && last.Stamp == stamp
                         && Store.Has(last.Version.File) && (last.Version.Meta == "" || Store.Has(last.Version.Meta)))
                     {
                         version = last.Version;
@@ -697,6 +763,7 @@ namespace Hindsight.Editor
         {
             if (versions.Count == 0) return true;
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
+            var outside = new List<string>();
             busy = true;
             try
             {
@@ -707,6 +774,13 @@ namespace Hindsight.Editor
                     bool exists = !string.IsNullOrEmpty(path) && AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) == version.guid;
                     if (!exists) path = version.path;
                     if (!Recordable(path)) continue;
+                    // Before Unity saves its own version over it: a change from outside that no step holds is never written over (#423).
+                    if (exists && known.TryGetValue(version.guid, out (string, string) last) && ChangedOutside(path, last, out _))
+                    {
+                        outside.Add(path);
+                        continue;
+                    }
+                    exists = exists && File.Exists(path);
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
                     {
@@ -722,6 +796,9 @@ namespace Hindsight.Editor
                     }
                     known[version.guid] = (version.after, meta);
                 }
+                if (outside.Count > 0)
+                    Tell("Hindsight left these assets as they are, because another program changed or deleted them and no step holds that yet: " + Names(outside)
+                        + ". Let Unity import them (Assets > Refresh), then try again.");
                 var unknown = writes.FindAll(w => ask && !Recorded(w.Path, w.File, w.Meta));
                 if (SessionState.GetBool(LeftScriptImported, false)) unknown.RemoveAll(w => !HindsightRecordedAssets.Guards(w.Path));
                 bool scriptImported = unknown.Exists(w => !HindsightRecordedAssets.Guards(w.Path)); // so guarded only for its .meta
@@ -799,6 +876,13 @@ namespace Hindsight.Editor
             AssetDatabase.StartAssetEditing();
             try { Each(false); }
             finally { AssetDatabase.StopAssetEditing(); }
+            foreach (var w in writes)
+            {
+                // An import can write the .meta anew (one of an older Unity, or none): that is no change from outside.
+                if (w.File == Absent || !known.TryGetValue(w.Guid, out (string, string) shown) || shown != (w.File, w.Meta)) continue;
+                try { known[w.Guid] = (w.File, Store.Put(File.ReadAllBytes(w.Path + ".meta"))); }
+                catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException) { }
+            }
             if (left.Count > 0) Tell("Hindsight left these assets as they are, because their recorded versions could not be written back: " + Names(left) + ".");
             return again;
         }
