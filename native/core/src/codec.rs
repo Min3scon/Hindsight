@@ -254,7 +254,7 @@ fn zstd_decompress(data: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
         if size != e {
             return Err(blob("compressed data: zstd size doesn't match"));
         }
-    } else if size > MAX_RAW || size > 65536 * data.len() as u64 + 65536 {
+    } else if size > MAX_RAW || !plausible(size, data.len() as u64, 65536, 65536) {
         return Err(blob("compressed data: implausible size"));
     }
     let mut out = vec_with(size as usize)?;
@@ -370,11 +370,17 @@ fn lz4_decompress(data: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
     Ok(out)
 }
 
+/// Whether `asked` bytes can come of the `held` bytes really there: `each` for every one of them, and `spare` more.
+/// The one rule for sizes and counts a file states, checked before any memory is taken for them.
+pub fn plausible(asked: u64, held: u64, each: u64, spare: u64) -> bool {
+    asked <= held.saturating_mul(each).saturating_add(spare)
+}
+
 /// The payload of a blob (codec id first). With `expected`, the result is exactly that long.
 pub fn decompress(blob_: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
     let (&cid, payload) = blob_.split_first().ok_or(Err::Empty)?;
     if let Some(e) = expected {
-        if e > MAX_RAW || e > 65536 * payload.len() as u64 + 65536 {
+        if e > MAX_RAW || !plausible(e, payload.len() as u64, 65536, 65536) {
             return Err(blob("compressed data: implausible size"));
         }
     }

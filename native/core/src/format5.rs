@@ -194,7 +194,8 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
         let want = u32_le(b, at + 4);
         let mut h = crc32fast::Hasher::new();
         let mut done = at + 8;
-        let next = starts.iter().copied().filter(|&q| q >= at + 8).chain(std::iter::once(end)).find(|&q| {
+        let later = &starts[starts.partition_point(|&q| q < at + 8)..];     // never searched again from the first
+        let next = later.iter().copied().chain(std::iter::once(end)).find(|&q| {
             h.update(&b[done..q]);
             done = q;
             h.clone().finalize() == want
@@ -209,7 +210,8 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
     while back > found {
         let mut acc = crc32fast::Hasher::new();
         let mut from = hi;
-        let hit = starts.iter().rev().copied().filter(|&c| c >= lo && c + 8 <= hi).find(|&c| {
+        let left = &starts[..starts.partition_point(|&c| c + 8 <= hi)];
+        let hit = left.iter().rev().copied().take_while(|&c| c >= lo).find(|&c| {
             let mut piece = crc32fast::Hasher::new();
             piece.update(&b[c + 8..from]);
             piece.combine(&acc);
