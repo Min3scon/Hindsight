@@ -177,6 +177,7 @@ def topology_changed_while_paused_middle():
 def two_objects():
     for how in ("resume one", "save"):
         a, sa = paused(5, 2, "A")
+        H.enter(a, "OBJECT")
         b = H.make_mesh(1200, name="B", location=(3, 0, 0))
         H.enter(b, "SCULPT")
         b, sb = paused(5, 1, "B", b)
@@ -669,6 +670,36 @@ def multires_detail():
         was = M["top_hash"](ob)
         runtime.goto(C, end)
         say(f"multires detail, paused at {pos}/4", False, f"steps 4 -> {n1} on resume -> {n2} after one more visit; one back shows the paused work {was == want}; forward right {M['top_hash'](ob) == last}; notes {notes()}")
+
+
+@check
+def one_function_fails():
+    for owner, name in ((runtime, "saved_prints"), (persistence, "_writes_anything"), (persist, "take_back")):
+        p = at("one.blend")
+        ob, st = two_steps(p)
+        real = getattr(owner, name)
+
+        def boom(*_a, **_k):
+            raise MemoryError("injected")
+        setattr(owner, name, boom)
+        try:
+            save(p)
+        finally:
+            setattr(owner, name, real)
+        said, off = notes(), [f[1] for f in guard.failed()]
+        crash(p, "one_1.blend")
+        n1 = nsteps()
+        ob, st = two_steps(p)
+        setattr(owner, name, boom)
+        try:
+            save(p)
+        finally:
+            setattr(owner, name, real)
+        stroke(ob, 3)
+        save(p)
+        said2 = notes()
+        crash(p, "one_2.blend")
+        say(f"ONE {name} fails once", n1 == 2 and nsteps() == 3, f"that file {n1}/2, notes {said}, failed features {off}; the next good save {nsteps()}/3, notes {said2}")
 
 
 try:
