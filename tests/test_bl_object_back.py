@@ -7,6 +7,7 @@ Run: blender -b --factory-startup --python tests/test_bl_object_back.py (or test
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import bpy
+import numpy as np
 
 import tests.harness as H
 from tests import oracle as O
@@ -193,6 +194,22 @@ def check(o, at, later):
     for k, v in bad.items():
         print("NOT BACK", k, v)
     assert not bad, "; ".join(f"{k} {str(v)[:260]}" for k, v in sorted(bad.items()))
+
+
+def test_the_step_keeps_what_the_state_changes_later():
+    """The step refers to the recorded arrays: a later change of the state must not reach them."""
+    from hindsight.core.delta import diff
+    from hindsight.core.history import MeshState
+    k = "vg:Arm|POINT|FLOAT"
+    for change in ("delta", "clamp"):
+        held = np.array([0, .5, 2], np.float32)
+        held.flags.writeable = False
+        st = MeshState({"POINT": 3}, {k: held})
+        if change == "delta":
+            st.apply_delta(diff(k, held, np.array([1, .5, 2], np.float32)), True)
+        else:
+            runtime._clamp_state_weights(None, st)
+        assert held.tolist() == [0, .5, 2] and st.light[k].tolist() == ([1, .5, 2] if change == "delta" else [0, .5, 1])
 
 
 def test_a_deleted_object_comes_back_whole():
