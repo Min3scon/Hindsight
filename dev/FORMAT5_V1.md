@@ -199,19 +199,13 @@ These exist and keep passing with their checks unchanged:
   and a damaged copy kept aside.
 - `tests/test_core_reference.py` with `step_corpus_base.zip`: encodings decode bit for bit.
 
-`tests/test_bl_t1_migrate.py` is not among them. It is meant to open .blend files saved by the format 3 build (git
-fc2b6d3) and by the first V1 build (format 1), made fresh by those builds' own code, but its first-build case needs the release zip
-`.tmp/old/b1.zip`, which is in neither the repo nor its GitHub releases (that build has no git tag either). So the file
-fails on every checkout and is one of the two known failures: nothing runs that proof today. Format 1's bytes are
-still proven by `test_core_migration.py` (`beta1_format1.hsr`), but no running test opens a .blend that the first V1 build or the
-format 3 build saved. The build ticket replaces it (below).
+`tests/test_bl_t1_migrate.py` opens .blend files saved by the format 3 build (git fc2b6d3) and by the first V1 build
+(format 1, git e683e01), made fresh by those builds' own code from the git history, in a Blender binary or the bpy
+module. Until 2026-12-21 it asked for a zip of the first V1 build that is not in the repo, so it failed everywhere and
+proved nothing. That zip was Round F's build of e683e01.
 
 New ones the build ticket adds, each also on the files above:
 
-- **Older .blend files as fixtures**: a .blend saved by the first V1 build and one saved by the format 3 build, made once and
-  committed under `tests/fixtures` with an `expect.json`, the way `tests/fixtures/beta2/make_beta2_files.py` makes
-  V1's (the first-build one from the zip, by whoever holds it). `test_bl_t1_migrate.py` then opens those instead of
-  building them at test time, so its proof runs everywhere; its save in the folder mode becomes a format 5 save.
 - **Move-in byte for byte**: after the first save, every step part holds the V1 steps' bytes in order, with the same
   CRC-32s and metas. The index part has V1's settings, cursors and members. Reopened from the .blend alone, every
   position is exact both ways.
@@ -240,9 +234,8 @@ New ones the build ticket adds, each also on the files above:
 - **The folder note** shows once, after the save that moves a folder's history in.
 - **Not built here**: the missing-folder note keeps #8's wording and rule (a save made while the folder is missing
   still points at it, and the folder is read again once it is back, #120 review), not the one above. The round trip
-  (a format 5 file V1 saved again) is #68's. The mixed-encodings fixture and the old builds' own .blend files for
-  `test_bl_t1_migrate.py` need the old builds run to make them, and are not made (the bpy module is enough for that,
-  as "What #68 built" found).
+  (a format 5 file V1 saved again) is #68's. The mixed-encodings fixture needs an old build run to make it, and is not
+  made (the bpy module is enough for that, as "What #68 built" found).
 
 ### What #68 built
 
@@ -257,9 +250,8 @@ New ones the build ticket adds, each also on the files above:
   file opened alone holds all of it.
 - **Fixed**: next to the parts, the main-branch build's folder was skipped because it has a save id, so the
   histories it recorded on new objects were lost; they now come in as V1's do.
-- **Not built here**: the mixed-encodings fixture and the old builds' .blend files for `test_bl_t1_migrate.py`. They
-  need no Blender binary: the older builds run in the bpy module, as this fixture maker does. The first V1 build's
-  file still needs the beta 1 release zip.
+- **Not built here**: the mixed-encodings fixture. It needs no Blender binary: the older builds run in the bpy
+  module, as this fixture maker does.
 
 ## For the owner to check
 

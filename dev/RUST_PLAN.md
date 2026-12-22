@@ -238,7 +238,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/adapters/core.py` `drop_changed_refs`: the references waiting for a deleted object (D60), kept in a dict.
 - `bl/adapters/extparts.py` `_part`, `_put`, `_upd`: call one reader and log its failure.
 - `bl/adapters/geometry.py` `_curve_sizes`, `_geom_print`, `_stroke_sizes`, `_write_attrs`, `_write_drawing`,
-  `_write_hair`, `_write_points`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
+  `_write_hair`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
   and `owner` (`foreach_get`, `attributes.remove`, `resize`).
 - `bl/adapters/idprops.py` `_own_prop`, `assignment_path`, `owned_path`: prefix tests on a property name or a
   recorded path (owner point 7).
@@ -282,6 +282,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/persistence.py` `_remove_later`, `wait_removals`: move the untitled journal out of the way and delete it on a thread (#19, R119): neither Blender nor the engine, a file deleted through the OS.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
+- `bl/runtime.py` `ids_in_use`: which ids a save may not take off, from the registry's sets and `_TRACK` (#321).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
 - `bl/runtime.py` `_shared`, `settings`, `suspended.__enter__`, `suspended.__exit__`: one kept copy of an equal
   string Blender gives, the settings, recording paused.

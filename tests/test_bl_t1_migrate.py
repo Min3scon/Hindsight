@@ -1,20 +1,20 @@
 """Tier 1 gate, older files (gate item RELOAD.MIGRATE), headless.
 
 Files saved by earlier builds, written by those builds' own code (format 3: the compression build,
-git fc2b6d3; format 1: beta 1, the release zip in .tmp/old/b1.zip) with a sculpt history, are
+git fc2b6d3; format 1: beta 1, git e683e01, the commit Round F builds too) with a sculpt history, are
 opened with this build: the old history loads and plays back exactly, Tier 1 recording works on top
 (the full set of gate checks), and after saving in the current format and reopening everything still
-plays back exactly. The old files are made fresh in .tmp by a separate Blender run of the old build
-(never committed: a .blend keeps the path it was saved to).
+plays back exactly. The old files are made fresh in .tmp by a separate run of the old build, in the
+Blender binary or the bpy module (never committed: a .blend keeps the path it was saved to).
 
 Run: blender -b --factory-startup --python tests/test_bl_t1_migrate.py (or tests/run_tests.py).
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import io
 import json
 import subprocess
 import tarfile
-import zipfile
 
 import bpy
 
@@ -22,14 +22,16 @@ import tests.harness as H
 from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
+from hindsight.bl import persistence
 from hindsight.bl import runtime
 from hindsight.bl import prefs
 
 C = bpy.context
 ROOT = H.ROOT
-WORK = os.path.join(ROOT, ".tmp", "migrate")
+# per version: an older Blender can't open a file a newer one made
+WORK = os.path.join(ROOT, ".tmp", "migrate", bpy.app.version_string.split()[0])
 ROWS = ("obj.transforms", "obj.parenting", "obj.constraints", "obj.collections", "obj.addremove", "obj.editsteps")
-OLD = {"format3": ("git", "fc2b6d3"), "beta1": ("zip", os.path.join(ROOT, ".tmp", "old", "b1.zip"))}
+OLD = {"format3": "fc2b6d3", "beta1": "e683e01"}      # the commit of each old build
 
 GEN = r'''
 import sys, json
@@ -69,21 +71,12 @@ print("GENERATED")
 
 
 def old_build(tag) -> str:
-    """The old build's package folder in .tmp/old_builds/<tag>/ (made once)."""
-    kind, src = OLD[tag]
-    base = os.path.join(ROOT, ".tmp", "old_builds", tag)
-    pkg = os.path.join(base, "hindsight")
-    if os.path.isfile(os.path.join(pkg, "__init__.py")):
-        return base
-    os.makedirs(pkg, exist_ok=True)
-    if kind == "git":
-        tar = subprocess.run(["git", "-C", ROOT, "archive", src, "hindsight"], capture_output=True, check=True).stdout
-        with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+    """The old build's package folder in WORK/builds/<tag>/ (made once)."""
+    base = os.path.join(WORK, "builds", tag)
+    if not os.path.isfile(os.path.join(base, "hindsight", "__init__.py")):
+        tar = subprocess.run(["git", "-C", ROOT, "archive", OLD[tag], "hindsight"], capture_output=True, check=True)
+        with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
             t.extractall(base)
-    else:
-        assert os.path.isfile(src), f"{src} is missing (the beta 1 release zip, used by Round F too)"
-        with zipfile.ZipFile(src) as z:
-            z.extractall(pkg)
     return base
 
 
@@ -96,10 +89,10 @@ def old_file(tag) -> tuple:
         script = os.path.join(d, "gen.py")
         with open(script, "w", encoding="utf-8") as fh:
             fh.write(GEN.format(build=old_build(tag), root=ROOT, blend=blend))
-        env = dict(os.environ)
-        r = subprocess.run([bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "1",
-                            "--python", script], capture_output=True, text=True, env=env,
-                           encoding="utf-8", errors="replace", timeout=600)
+        exe = bpy.app.binary_path       # empty in the bpy module
+        cmd = [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", script] if exe \
+            else [sys.executable, script]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
         assert "GENERATED" in r.stdout, f"the {tag} build couldn't make its file:\n{r.stdout[-1500:]}\n{r.stderr[-1500:]}"
     with open(blend[:-6] + ".json", encoding="utf-8") as fh:
         return blend, json.load(fh)["states"]
@@ -108,6 +101,9 @@ def old_file(tag) -> tuple:
 def open_old(blend):
     def setup():
         H.fresh()
+        # a first open: the row before left unsaved steps in the file's crash journal, and they come back (#128)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(persistence.journal_path(blend))
         bpy.ops.wm.open_mainfile(filepath=blend)
     return setup
 
