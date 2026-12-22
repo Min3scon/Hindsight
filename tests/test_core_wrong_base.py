@@ -102,7 +102,7 @@ def half_way():
         for i in range(3):
             h.push(Step(seq=i + 1, label="Stroke", mode="SCULPT", target="u", deltas=[D.diff(key, at[i], at[i + 1])]))
         h.cursor = 0
-        h.note("u", st)
+        h.sums["u"] = {i: [MeshState({"POINT": N}, {key: at[i].copy()}).checksums()] for i in range(4)}     # as recorded in this session
         h.goto(1, states)
         for e in h.entries:
             e.pack()
