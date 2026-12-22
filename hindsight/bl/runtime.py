@@ -659,9 +659,11 @@ def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool
             if s1.counts != s2.counts:
                 return False
             for k in set(s1.arrays) | set(s2.arrays):
-                if k not in s1.arrays or k not in s2.arrays:
+                a, b = s1.arrays.get(k), s2.arrays.get(k)      # bit for bit, without a bytes copy of each mesh
+                if a is None or b is None:
+                    if tuple(split_key(k)) in meshio.ZERO_IF_ABSENT and not np.any(b if a is None else a):
+                        continue        # Edit Mode dropped it: the same mesh (_observe makes no step of it either)
                     return False
-                a, b = s1.arrays[k], s2.arrays[k]      # bit for bit, without a bytes copy of each mesh
                 if a.dtype != b.dtype or not np.array_equal(view_bits(a), view_bits(b)):
                     return False
             return True
