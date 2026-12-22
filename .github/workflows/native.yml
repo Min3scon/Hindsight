@@ -2,6 +2,7 @@
 # machines: each runner installs the wheel for its platform from that folder only, then runs every
 # core test (a missing or broken module is an error: there is no Python path).
 # tests/test_core_native.py compares native and Python results bit for bit.
+# cargo-tests runs the crates' own Rust tests (the engine core and its C ABI, #203), which no wheel reaches.
 name: Native engine
 
 on:
@@ -48,3 +49,15 @@ jobs:
             echo "::endgroup::"
           done
           exit $failed
+
+  cargo-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust tests of the core and the C ABI
+        working-directory: native
+        run: cargo test --locked --no-fail-fast -p hindsight_core -p hindsight_cabi   # the runners come with stable Rust; the binding needs a Python to link, so not --workspace
