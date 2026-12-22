@@ -7,7 +7,7 @@ None of these operators carries 'UNDO': they must never create native undo steps
 
 import bpy
 
-from . import reg
+from . import props, reg
 from .ctx import active_object as _ctx_active
 
 MORPH_TOOL_ID = "hindsight.morph_history"
@@ -20,7 +20,7 @@ def _rt():
 
 def _settings(context):
     scene = getattr(context, "scene", None)
-    return getattr(scene, "hindsight", None) if scene is not None else None
+    return props.settings(scene)
 
 
 def _active_mesh(context):

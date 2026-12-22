@@ -18,7 +18,7 @@ from ..core.store import Packer
 from ..core.types import (
     JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
 )
-from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
+from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, props, rigmark
 from .prefs import value as _pref
 from . import warnings as _warn
 from .selfcheck import flash_status
@@ -365,7 +365,7 @@ def can_record(obj) -> bool:
 
 def _scene_props(context=None):
     sc = (context or bpy.context).scene
-    return getattr(sc, "hindsight", None)
+    return props.settings(sc)
 
 
 def use_global(context=None) -> bool:
@@ -1430,6 +1430,7 @@ UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movi
 @guard.guarded("undo_sync")
 def on_undo(*_a) -> None:
     """After Blender's undo."""
+    props.drop_stand_in()
     UNDO_DIRECTION[0] = "undo"
     _after_native_undo()
 
@@ -2031,7 +2032,7 @@ def _scrub_key(context):
     counts depsgraph updates (objects added, deleted, renamed, moved between collections, marked),
     undo and file loads."""
     sc = context.scene
-    p = getattr(sc, "hindsight", None)
+    p = props.settings(sc)
     filt = None
     if p is not None:
         filt = (p.filter_mode, tuple(it.collection.as_pointer() if it.collection is not None else 0
@@ -2130,7 +2131,7 @@ def step(context, delta: int) -> bool:
 
 # ----------------------------------------------------------------------------- menu actions
 def set_global(context, on: bool) -> None:
-    p = _scene_props(context)
+    p = getattr(context.scene, "hindsight", None)
     if p is not None:
         p.use_global = on
     _REG.use_global = on
@@ -2138,7 +2139,7 @@ def set_global(context, on: bool) -> None:
 
 
 def set_preserve_modes(context, on: bool) -> None:
-    p = _scene_props(context)
+    p = getattr(context.scene, "hindsight", None)
     if p is not None:
         p.preserve_modes = on
     _REG.preserve_modes = on
