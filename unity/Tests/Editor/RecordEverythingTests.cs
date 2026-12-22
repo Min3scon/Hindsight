@@ -188,6 +188,33 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual("3", Find(OnlyObject(go), Box, "m_Center.y").after);
         }
 
+        [UnityTest]
+        public IEnumerator AChildDestroyedUnderAChangedParentIsRecorded([Values] bool hierarchyUndo)
+        {
+            GameObject go = null, child = null, grandchild = null;
+            yield return Existing("HS_Parent", g => go = g);
+            yield return Step(() =>
+            {
+                child = new GameObject("HS_Child");
+                child.transform.SetParent(go.transform, false);
+                grandchild = new GameObject("HS_Grandchild");
+                grandchild.transform.SetParent(child.transform, false);
+            });
+            string parentId = Id(go);
+            string[] ids = { Id(child), Id(grandchild) };
+            yield return Step(() =>
+            {
+                if (hierarchyUndo) Undo.RegisterFullObjectHierarchyUndo(go, "Rebuild");
+                else Edit(go.transform, () => go.transform.localPosition = Vector3.one);
+                UnityEngine.Object.DestroyImmediate(child);
+            });
+            var deleted = new List<string>();
+            var others = new List<string>();
+            foreach (Change change in Read(captured[0]).objects) (change.change == "deleted" ? deleted : others).Add(change.objectId);
+            CollectionAssert.AreEquivalent(ids, deleted, "the destroyed objects are deleted in the step");
+            if (!hierarchyUndo) CollectionAssert.AreEqual(new[] { parentId }, others, "the parent's edit is in the same step");
+        }
+
         // ---- Prefab instance overrides (#184 owns the prefab itself)
 
         [UnityTest]
