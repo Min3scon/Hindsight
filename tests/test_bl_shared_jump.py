@@ -41,7 +41,25 @@ def length() -> int:
     return globaltl.global_length(runtime.reg(), runtime._visible_uids())
 
 
-def build(script: str):
+def sel(*names) -> None:
+    for o in C.view_layer.objects:
+        o.select_set(o.name in names)
+    C.view_layer.objects.active = bpy.data.objects[names[-1]]
+
+
+def do_menu(op: str, i: int) -> None:
+    """As do, with Blender's own commands and no fake user: the copy E leaves has no user until a jump brings it back"""
+    if op == "L":
+        sel("E")
+        bpy.ops.object.make_single_user(type="SELECTED_OBJECTS", object=True, obdata=True)
+    elif op == "B":
+        sel("E", "F")
+        bpy.ops.object.make_links_data(type="OBDATA")
+    else:
+        do(op, i)
+
+
+def build(script: str, do=do):
     L.fresh_scene()
     C.scene.collection.objects.link(bpy.data.objects.new("F", bpy.data.objects["E"].data))
     L.track_all()
@@ -86,6 +104,23 @@ def test_every_jump_gives_both_objects_their_shape():
     assert not bad, f"{len(bad)} orders leave a wrong shape (from, to, objects): {list(bad.items())[:6]}"
 
 
+def test_back_and_then_forward_past_the_copy_without_a_fake_user():
+    """Make Single User and Link Object Data, the copy without a fake user: from the end to 1, then forward to 4, past
+    the step where E got its own mesh. Both have the shape of each position and no jump records or drops a step"""
+    bad = []
+    for script in ("eLfe", "fLfe", "eLef", "fLef", "eLefBe"):
+        shapes, pos = build(script, do_menu)
+        seqs = lambda: sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+        first = seqs()
+        for p in (1, 4):
+            runtime.global_goto(C, p)
+            L.tick_like("tick")
+            wrong = sorted({d.split("/")[1].split(":")[0] for d in shapes.wrong(p)})
+            if wrong or seqs() != first:
+                bad.append((script, p, wrong, len(set(seqs()) - set(first)), len(set(first) - set(seqs()))))
+    assert not bad, f"(order, jump to, wrong objects, steps recorded, steps dropped): {bad}"
+
+
 def test_an_open_edit_is_kept_before_the_jump_is_planned():
     """#386: an edit in Edit Mode not recorded yet drops the undone steps when a jump records it: planned before that,
     the jump went past the end of the history (IndexError)"""
@@ -106,5 +141,6 @@ def test_an_open_edit_is_kept_before_the_jump_is_planned():
 
 if __name__ == "__main__":
     H.run(test_every_jump_gives_both_objects_their_shape)
+    H.run(test_back_and_then_forward_past_the_copy_without_a_fake_user)
     H.run(test_an_open_edit_is_kept_before_the_jump_is_planned)
     H.finish()
