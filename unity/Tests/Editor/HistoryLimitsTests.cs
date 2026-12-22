@@ -135,6 +135,35 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // A checkpoint still packing (#199, U031) when the oldest steps go moves with the steps (it kept its old number:
+        // past the last step the save failed, before it that position came back as another one's state).
+        [TestCase(30, 10)]
+        [TestCase(15, 14)]
+        public void ACheckpointStillPackingMovesWithTheStepsTheCapKeeps(int steps, int cap)
+        {
+            ICheckpointCodec saved = EngineStepWriter.Codec;
+            EngineStepWriter.Codec = new CheckpointTests.SlowCodec();
+            try
+            {
+                using (EngineStepWriter writer = Open())
+                {
+                    SceneState state = HindsightFileTests.Grid(5);
+                    writer.Baseline(Scene, state.Clone());
+                    var states = new List<SceneState> { state.Clone() };
+                    for (int i = 1; i <= steps; i++)
+                    {
+                        SceneStep step = JournalTests.Move(Scene, "o" + (i % 5), i);
+                        writer.Write(step);
+                        state.Apply(step);
+                        states.Add(state.Clone());
+                    }
+                    Assert.AreEqual(steps - cap, writer.EnforceCap(cap));
+                    for (int k = 0; k <= cap; k++) AssertSame(states[steps - cap + k], writer.StateAt(Scene, k, out _), "position " + k);
+                }
+            }
+            finally { EngineStepWriter.Codec = saved; }
+        }
+
         [Test]
         public void TheLimitsDropOnlyTheAssetVersionsOldStepsAloneUsed()
         {
