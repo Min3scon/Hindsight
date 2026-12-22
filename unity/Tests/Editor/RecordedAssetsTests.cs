@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace Hindsight.Editor.Tests
 {
@@ -43,6 +47,17 @@ namespace Hindsight.Editor.Tests
             var versions = new Dictionary<string, AssetChange>();
             foreach (AssetChange step in steps) versions[step.guid] = step;
             HindsightAssetHistory.Restore(versions);
+        }
+
+        private static void Restore(Func<IEnumerable<AssetChange>> history, AssetChange step)
+            => HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { [step.guid] = step }, true, history);
+
+        // Guarded only for its .meta, as a .shadergraph is. The name is in a value Unity ignores, so the import stays its own.
+        private static AssetChange ScriptImported(string guid, string path, string text)
+        {
+            string meta = File.ReadAllText(path + ".meta");
+            Assert.IsTrue(meta.Contains("userData: "), meta);
+            return To(guid, path, Put(text), Put(meta.Contains("ScriptedImporter") ? meta : meta.Replace("userData: ", "userData: ScriptedImporter")));
         }
 
         private static string Asset(string path, string text)
@@ -224,6 +239,114 @@ namespace Hindsight.Editor.Tests
             Restore(To(guid, path, Put("then"), Put("fileFormatVersion: 2\nguid: " + guid + "\n" + importer)));
             Assert.AreEqual(1, asked.Count, "asked");
             Assert.AreEqual(("now", meta), (File.ReadAllText(path), File.ReadAllText(path + ".meta")), "left");
+        }
+
+        // ---- One question for all versions of the assets that a script's importer reads
+
+        [Test]
+        public void AYesIsForEveryVersionOfScriptImportedAssetsInTheHistory()
+        {
+            answer = 2;
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two"), later = ScriptImported(guid, path, "later"), other = To(gradleGuid, gradle, Put("then"));
+            Restore(() => new[] { one, two, other }, one);
+            Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count), "asked once");
+            answer = 0;
+            Restore(two);
+            Assert.AreEqual(("two", 1), (File.ReadAllText(path), asked.Count), "the yes was for this version too");
+            Restore(other);
+            Assert.AreEqual(("now", 2), (File.ReadAllText(gradle), asked.Count), "a .gradle is always asked about");
+            HindsightRecordedAssets.Forget(); // a new session
+            Restore(one);
+            Assert.AreEqual(("one", 2), (File.ReadAllText(path), asked.Count), "the yes stays");
+            Restore(later);
+            Assert.AreEqual(("one", 3), (File.ReadAllText(path), asked.Count), "a version that came into the history after the yes");
+        }
+
+        [Test]
+        public void AYesIsAlsoForTheFilesOfScenesNotOpenedYet()
+        {
+            answer = 2;
+            string scene = NewGuid(), journals = Outside(), path = Folder + "/A.txt", guid = Asset(path, "now"), file = Path.GetFullPath(Folder + "/Other.hindsight");
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
+            using (var writer = new EngineStepWriter(Path.Combine(journals, "a.journal"), null, null, id => file))
+            {
+                writer.Baseline(scene, HindsightFileTests.Grid(1));
+                SceneStep step = JournalTests.Move(scene, "o0", 1);
+                step.Assets.Add(two);
+                writer.Write(step);
+                writer.Saved(scene);
+            }
+            Assert.IsTrue(File.Exists(file), "the scene's history file");
+            using (var writer = new EngineStepWriter(Path.Combine(journals, "b.journal"), null, null, id => null)) Restore(writer.AllAssets, one);
+            answer = 0;
+            Restore(two);
+            Assert.AreEqual(("two", 1), (File.ReadAllText(path), asked.Count));
+        }
+
+        [Test]
+        public void LeaveHoldsForScriptImportedAssetsUntilUnityStartsAgain()
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two"), other = To(gradleGuid, gradle, Put("then"));
+            Restore(() => new[] { one, two }, one);
+            Assert.AreEqual(("now", 1), (File.ReadAllText(path), asked.Count), "left");
+            LogAssert.Expect(LogType.Warning, new Regex(Regex.Escape(path)));
+            Restore(() => new[] { one, two }, two);
+            Assert.AreEqual(("now", 1), (File.ReadAllText(path), asked.Count), "left and named, with no second question");
+            Restore(two, other);
+            Assert.AreEqual(("now", "now", 2), (File.ReadAllText(path), File.ReadAllText(gradle), asked.Count), "a .gradle is always asked about");
+            StringAssert.Contains(gradle, asked[1]);
+            StringAssert.DoesNotContain(path, asked[1]);
+            HindsightRecordedAssets.Forget(); // a new session
+            Restore(one);
+            Assert.AreEqual(("now", 3), (File.ReadAllText(path), asked.Count), "asked again");
+        }
+
+        // ---- The hash of a version
+
+        [Test]
+        public void ABigFilesHashIsOfEveryByteAndNoOtherFileHasIt()
+        {
+            if (Path.DirectorySeparatorChar == '\\') Assert.IsTrue(HindsightRecordedAssets.SystemSha.Value, "Windows' own SHA-256");
+            const int piece = 1 << 20;
+            using (var sha = SHA256.Create())
+                foreach (int length in new[] { 0, 1, piece - 1, piece, piece + 1, 3 * piece, 3 * piece + 5 })
+                {
+                    var bytes = new byte[length];
+                    new System.Random(length).NextBytes(bytes);
+                    var pieces = new List<byte>();
+                    for (int i = 0; i < length; i += piece) pieces.AddRange(sha.ComputeHash(bytes, i, Math.Min(piece, length - i)));
+                    string digest = HindsightRecordedAssets.Digest(bytes), plain = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
+                    Assert.AreEqual(length <= piece ? plain : "pieces " + BitConverter.ToString(sha.ComputeHash(pieces.ToArray())).Replace("-", ""), digest, "SHA-256 of " + length);
+                    if (length > piece) Assert.AreNotEqual(digest, HindsightRecordedAssets.Digest(pieces.ToArray()), "the file of the pieces' hashes");
+                    foreach (int at in new[] { 0, piece - 1, piece, 2 * piece, length - 1 })
+                    {
+                        if (at < 0 || at >= length) continue;
+                        bytes[at] ^= 1;
+                        Assert.AreNotEqual(digest, HindsightRecordedAssets.Digest(bytes), "byte " + at + " of " + length);
+                        bytes[at] ^= 1;
+                    }
+                }
+        }
+
+        // Its hash is made off the main thread: a question about it waits for that, and so do a rename and a reload.
+        [Test]
+        public void ABigVersionIsOnTheListOnlyOnceItsHashIsKnown()
+        {
+            string path = Folder + "/A.gradle", moved = Folder + "/B.gradle";
+            byte[] big = new byte[64 << 20], other = new byte[64 << 20], third = new byte[64 << 20];
+            other[other.Length - 1] = 1;
+            third[0] = 1;
+            HindsightRecordedAssets.Add(path, big, null);
+            Assert.IsFalse(HindsightRecordedAssets.Has(path, other, null), "one byte differs");
+            Assert.IsTrue(HindsightRecordedAssets.Has(path, (byte[])big.Clone(), null), "added just now");
+            HindsightRecordedAssets.Add(path, other, null);
+            HindsightRecordedAssets.Moved(path, moved);
+            Assert.IsTrue(HindsightRecordedAssets.Has(moved, (byte[])other.Clone(), null), "renamed while it was added");
+            HindsightRecordedAssets.Add(path, third, null);
+            HindsightRecordedAssets.Flush(); // before a reload or quit
+            Assert.AreEqual(5, File.ReadAllLines(Path.Combine(HindsightRecordedAssets.Folder, "recorded-assets.txt")).Length, "two versions at two paths and the third");
         }
 
         // ---- The list of a closed preview's assets
