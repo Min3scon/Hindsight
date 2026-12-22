@@ -327,6 +327,35 @@ namespace Hindsight.Editor.Tests
         private readonly List<KeyValuePair<string, int>> catchUps = new List<KeyValuePair<string, int>>();
 
         /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
+        // c under b under a, then a under c: b stays under a, and each way one object goes below its own child (#366).
+        [UnityTest]
+        public IEnumerator AJumpAcrossSwappedParentsRestoresBothWays()
+        {
+            yield return RecordThreeCubes();
+            Transform a = GameObject.Find("HS269_0").transform, b = GameObject.Find("HS269_1").transform, c = GameObject.Find("HS269_2").transform;
+            string Parents() => string.Join(" ", Array.ConvertAll(new[] { a, b, c }, t => (t.parent != null ? t.parent.name : "-") + t.localPosition));
+            IEnumerator Under(Transform child, Transform parent)
+            {
+                int before = writer.StepCount(sceneId);
+                Undo.IncrementCurrentGroup();
+                Undo.SetTransformParent(child, parent, "Parent");
+                yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the step of a new parent");
+                yield return Quiet(writer, sceneId);
+            }
+            yield return Under(b, a);
+            yield return Under(c, b);
+            int first = writer.Position(sceneId);
+            string wasFirst = Parents();
+            yield return Under(c, null);
+            yield return Under(a, c);
+            int last = writer.Position(sceneId);
+            string wasLast = Parents();
+            Jumps.JumpTo(sceneId, first);
+            string back = Parents();
+            Jumps.JumpTo(sceneId, last);
+            Assert.AreEqual(wasFirst + " | " + wasLast, back + " | " + Parents());
+        }
+
         private void NoteCatchUp(Hindsight.Data.HistoryRecord record)
         {
             string payload = System.Text.Encoding.UTF8.GetString(record.CopyPayload());

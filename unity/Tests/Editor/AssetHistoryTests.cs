@@ -188,6 +188,38 @@ namespace Hindsight.Editor.Tests
             Assert.Throws<InvalidDataException>(() => store.Get(hash));
         }
 
+        // "empty", "zeros": what a power cut leaves under the right name. "blocked": it can't be written (full disk, no rights).
+        [TestCase("sound")] [TestCase("empty")] [TestCase("zeros")] [TestCase("blocked")]
+        public void AJumpNeverLosesTheVersionItWritesOver(string how)
+        {
+            string path = Folder + "/kept.txt", hash, folder, block = null;
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            byte[] old = Encoding.UTF8.GetBytes("old " + Guid.NewGuid()), now;
+            do
+            {
+                now = Encoding.UTF8.GetBytes("now " + Guid.NewGuid());
+                hash = AssetBlobStore.Hash(now);
+                folder = Path.Combine(store.Root, hash.Substring(0, 2));
+            } while (Directory.Exists(folder));
+            try
+            {
+                if (how == "blocked") File.WriteAllBytes(block = folder, new byte[0]);
+                else if (how != "sound")
+                {
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllBytes(Path.Combine(folder, hash), new byte[how == "zeros" ? 64 : 0]);
+                }
+                File.WriteAllBytes(path, now);
+                AssetDatabase.ImportAsset(path);
+                string guid = AssetDatabase.AssetPathToGUID(path), before = store.Put(old);
+                HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { { guid, new AssetChange { guid = guid, path = path, after = before, metaAfter = "" } } });
+                store.Flush();
+                CollectionAssert.AreEqual(how == "blocked" ? now : old, File.ReadAllBytes(path), "the asset in the project");
+                if (how != "blocked") CollectionAssert.AreEqual(now, store.Get(hash), "the version the jump wrote over");
+            }
+            finally { if (block != null) File.Delete(block); }
+        }
+
         // ---- Helpers
 
         private IEnumerator RecordAndWalk(string path, Action edit, Func<object> read)
