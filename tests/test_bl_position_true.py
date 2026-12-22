@@ -75,7 +75,12 @@ class Desk:
             fit, away = self.on_screen(name), h.away()
             self.log.append(f"{what} {name[0]} {h.cursor}/{len(h.entries)}{fit}{'!' * away}")
             if not (h.cursor in fit and not away or not fit and away):
-                self.fail(f"{name} at {h.cursor} of {len(h.entries)}, on screen {fit}, changed since: {away}")
+                ob = bpy.data.objects[name]
+                uid = runtime.obj_uid(ob)
+                st = runtime._STATES.get(uid)
+                self.fail(f"{name} at {h.cursor} of {len(h.entries)}, on screen {fit}, changed since: {away}, tracked: "
+                          f"{uid in datarec.tracked_uids()}, own mesh: {not datarec.mesh_owned_elsewhere(ob)}, mesh state: "
+                          f"{bool(st and st.counts)}, found: {datarec.idmap.find(uid) == ob}")
 
     def change(self, kind, name=None):
         name = name or self.names[0]
@@ -227,7 +232,7 @@ def test_a_change_where_no_step_fits_goes_last():
                 d.jump(0.25)
                 ob = bpy.data.objects["Ball"]
                 if left == "mesh":
-                    ob.data.vertices[7].co.z += 5
+                    ob.data.vertices[0].co.z += 5
                     ob.data.update()
                 else:
                     ob.location.x += 5
