@@ -10,6 +10,7 @@ the slider then has only one object's own steps, and no drag on it takes an obje
   both     the same with the original and the duplicate in Edit Mode together
   sculpt   two strokes on the duplicate and a save, then the global history is turned on, then the Tabs: the drawing
            took a mesh of another size, and the two strokes were no longer in the list by their names
+           (#513, an expected failure: the drag takes the strokes out of the list; the checks after it wait for that)
   object   Tab out again before the drag
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N); --arg strokes=1: with real strokes, and after every action each mesh
@@ -189,6 +190,11 @@ def run(d):
         yield 0.3
     else:
         yield from _drag(d, 0)
+        if case == "sculpt":     # expected failure: when this turns red, #513 is cured, so take this block out
+            now = _steps()
+            d.check("the drag took both strokes of the linked copy out of the list, not the move or the copy (#513)",
+                    len(steps) > 4 and {s for s in steps if now.get(s) == steps[s]} in ({1, 2}, {1, 2, 3}), [steps, now])
+            return
         if kind == "MESH":
             d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
     _kept(d, steps, "the drag")

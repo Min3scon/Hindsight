@@ -600,12 +600,12 @@ def test_the_cost_at_10000_steps():
             h.push(Entry(s))
             st.apply_record(s.records[0], True)
         took = []
-        for x, want in ((9998.0, len(h.entries) - 1), (-7.0, None)):
+        for x, want in ((9998.0, len(h.entries) - 1), (-7.0, None), (9998.0, len(h.entries) - 1)):
             vals = {**st.values, key: type(old)((x, *old[1:]))}
             t = min(timed(lambda: datarec.position_of(h, {uid: (st, vals, None)}, "undo"), want) for _ in range(3))
             took.append(t * 1000)
-        FAILED.append("cost: a neighbour %.3f ms, none of 10,000 %.1f ms" % tuple(took))
-        assert took[0] < 5 and took[1] < 2000, took
+        FAILED.append("cost: a neighbour %.3f ms, none of 10,000 %.1f ms, then a neighbour %.3f ms" % tuple(took))
+        assert took[0] < 5 and took[1] < 2000 and took[2] < 5, took
     finally:
         d.close()
 
