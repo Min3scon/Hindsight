@@ -1,0 +1,27 @@
+   Random listing order was used
+   List reduced from 174 to 1 due to restriction <'datarec.py:1528\\(prime\\)'>
+
+Function                                               called...
+                                                           ncalls  tottime  cumtime
+~/wt/w21/hindsight/bl/datarec.py:1528(prime)  ->       8    0.000    0.000  ~/wt/w21/hindsight/bl/datarec.py:254(tracked_uids)
+                                                                8    0.021    0.060  ~/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+                                                             4008    0.030    2.392  ~/wt/w21/hindsight/bl/datarec.py:414(baseline)
+                                                                8    0.000    0.000  ~/wt/w21/hindsight/bl/idmap.py:62(__enter__)
+                                                                8    0.001    0.001  ~/wt/w21/hindsight/bl/idmap.py:69(__exit__)
+                                                             4008    0.014    0.034  ~/wt/w21/hindsight/bl/idmap.py:288(find)
+
+
+   Random listing order was used
+   List reduced from 174 to 1 due to restriction <'datarec.py:414\\(baseline\\)'>
+
+Function                                                 called...
+                                                             ncalls  tottime  cumtime
+~/wt/w21/hindsight/bl/datarec.py:414(baseline)  ->    8000    0.010    0.025  ~/wt/w21/hindsight/bl/datarec.py:74(_rt)
+                                                               4008    0.003    0.018  ~/wt/w21/hindsight/bl/datarec.py:274(_state)
+                                                               4008    0.069    0.840  ~/wt/w21/hindsight/bl/datarec.py:289(capture)
+                                                                  8    0.022    0.789  ~/wt/w21/hindsight/bl/datarec.py:511(refresh_bodies)
+                                                               4000    0.028    0.685  ~/wt/w21/hindsight/bl/runtime.py:562(ensure_state)
+                                                               8016    0.002    0.002  {built-in method builtins.isinstance}
+                                                               4000    0.003    0.003  {method 'get' of 'dict' objects}
+
+

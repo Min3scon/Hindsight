@@ -109,7 +109,7 @@ def test_packed_and_saved():
     d = tempfile.mkdtemp(prefix="hs_adapt_")
     path = os.path.join(d, "a.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
-    assert H.stored_registry(path).load_report["format"] == 5           # #48: in the .blend; #64: format 5
+    assert H.stored_registry(path).load_report["format"] == 6           # #48, #64: format 5 (number 6, #175)
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     ob = bpy.data.objects["A"]

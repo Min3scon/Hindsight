@@ -41,7 +41,6 @@ def _stroke(co, rng, nv):
 
 def test_stress_10k_steps():
     H.fresh()
-    SETTINGS.max_steps = 10000
     SETTINGS.memory_limit_mb = 4096
     SETTINGS.truncation_threshold = 10
     ob = H.make_mesh(100_000)
@@ -82,16 +81,16 @@ def test_stress_10k_steps():
         jt.append((time.perf_counter() - tj) * 1000)
         assert h.cursor == pos, (h.cursor, pos)
         assert _read_pos(me).tobytes() == truth[pos], f"positions differ after goto {pos}"
-    # ---- step 10,001 evicts the oldest step
+    # ---- step 10,001 is kept too: nothing is dropped (decision 3, #283)
     _stroke(co, rng, nv)
     _write_pos(me, co)
     assert runtime.commit(ob) is not None
-    assert len(h.entries) == STEPS, f"len after step 10001 = {len(h.entries)}"
-    assert h.cursor == STEPS
+    assert len(h.entries) == STEPS + 1, f"len after step 10001 = {len(h.entries)}"
+    assert h.cursor == STEPS + 1
     runtime.goto(C, 0)
-    assert _read_pos(me).tobytes() == truth[1], "after eviction position 0 must be the state after stroke 1"
-    runtime.goto(C, STEPS)
-    assert _read_pos(me).tobytes() == co.tobytes(), "newest state after eviction"
+    assert _read_pos(me).tobytes() == truth[0], "position 0 is still the state before stroke 1"
+    runtime.goto(C, STEPS + 1)
+    assert _read_pos(me).tobytes() == co.tobytes(), "newest state"
     total = time.perf_counter() - t0
     print(f"record {STEPS} strokes: {t_record:.1f}s (commit {t_commit:.1f}s, "
           f"{t_commit / STEPS * 1000:.2f} ms/commit)")

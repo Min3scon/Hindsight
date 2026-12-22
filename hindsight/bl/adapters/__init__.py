@@ -28,7 +28,8 @@ from .core import (  # noqa: F401
     ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, REF_NAMES, RNAAdapter,
     WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
     _note_ref, _props, _split, _without_animated, animated_paths, animated_slots, drop_changed_refs,
-    kind_on, missing_refs, name_taken, normalise, note_name, same, set_struct_values, struct_values, to_rna)
+    kind_on, missing_refs, name_taken, normalise, note_name, rna_batch, same, set_struct_values, struct_values,
+    to_rna)
 from .extparts import (  # noqa: F401
     _FAILED, _ext_part, _part, _put, _upd)
 from .geometry import (  # noqa: F401

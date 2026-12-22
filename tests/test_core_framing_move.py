@@ -35,9 +35,9 @@ CONSTS = ("KEY_AZIMUTH", "KEY_ELEVATION", "KEY_STRENGTH", "KEY_ANGLE", "KEY_COLO
           "RIM_COLOR", "LIGHT_DISTANCE", "MAX_MARGIN", "MAX_GROUPS", "MAX_OFFSETS", "_START", "_LIGHTS")
 SET = settings(max_examples=300, deadline=None, suppress_health_check=list(HealthCheck))
 
-num = hs.one_of(hs.floats(), hs.floats(-10, 10), hs.integers(-4, 4), hs.just(None), hs.just("0.5"), hs.just("x"),
+num = hs.one_of(equiv.floats(hs), equiv.floats(hs, -10, 10), hs.integers(-4, 4), hs.just(None), hs.just("0.5"), hs.just("x"),
                 hs.just(np.float32(0.25)))
-real = hs.one_of(hs.floats(-10, 10), hs.floats(allow_nan=False, width=32), hs.sampled_from([0.0, -0.0, 1e-300]))
+real = hs.one_of(equiv.floats(hs, -10, 10), equiv.floats(hs, allow_nan=False, width=32), hs.sampled_from([0.0, -0.0, 1e-300]))
 odd = hs.sampled_from([None, "abc", 3, [1, 2], b"xy", np.zeros(0), np.zeros((2, 2), np.int8)])
 
 
@@ -45,7 +45,7 @@ odd = hs.sampled_from([None, "abc", 3, [1, 2], b"xy", np.zeros(0), np.zeros((2, 
 def arr(draw, n=None, shape=None):
     """An array of floats (any width, NaN and infinities among them), ints or bools, or a list, or junk."""
     k = draw(hs.integers(0, 15)) if n is None else n
-    vals = draw(hs.lists(hs.one_of(real, hs.floats()), min_size=k, max_size=k))
+    vals = draw(hs.lists(hs.one_of(real, equiv.floats(hs)), min_size=k, max_size=k))
     dt = draw(hs.sampled_from([np.float64, np.float32, np.float16, np.int32, np.bool_, "list"]))
     with np.errstate(all="ignore"):
         a = list(vals) if dt == "list" else np.array(vals, np.float64).astype(dt)

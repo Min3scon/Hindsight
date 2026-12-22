@@ -238,6 +238,8 @@ out = {{n: {{k: v for k, v in s.items() if k != "custom"}} for n, s in out.items
 json.dump(repr(sorted(out.items())), open({script + '.json'!r}, "w"))
 print("LOADED", len(bpy.data.objects))
 """)
+    if not bpy.app.binary_path:
+        raise H.runner.Skip("the bpy module has no Blender binary to open the file in")
     r = subprocess.run([bpy.app.binary_path, "-b", "--factory-startup", path, "--python-exit-code", "1",
                         "--python", script], capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=300)

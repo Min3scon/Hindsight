@@ -92,7 +92,7 @@ def _check_opened(taken):
     assert text[persistence.DATA_PROP] == persist.STUB and not text.get(persistence.SIDECAR_PROP)
     assert taken and len(taken) == len(set(taken)), taken
     reg = runtime.reg()
-    assert reg.load_report["format"] == 5, reg.load_report
+    assert reg.load_report["format"] == 6, reg.load_report     # #175: format 5's layout, number 6
     assert reg.load_report["damaged"] == [], reg.load_report
     for uid, want in SAVED.items():
         assert [e.blob for e in reg.histories[uid].entries] == want, f"{uid}: a step isn't bit-exact"

@@ -13,9 +13,8 @@
 //! pinning their buffers; the thread encodes and writes it; the pins go back to the main thread, which releases them
 //! at its next call. A write error is kept for the next `journal_drain`, as the Python writer kept it.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::mem::ManuallyDrop;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -29,65 +28,8 @@ use pyo3::types::{PyBytes, PyDict, PyList, PyString};
 
 use crate::step::{self, Enc, StepErr};
 use crate::{guard, stepjson, Buf};
-
-const MAGIC: &[u8; 4] = b"HSJ1";
-const NAMES: [&str; 8] = ["STEP", "CURSOR", "TRUNC", "DROP", "RESET", "META", "SAVE", "META_EVERYTHING"];
-const HEAD: usize = 17;
-const MAX_HEADER: u64 = 64 << 20; // sanity bound for header JSON length
-const CHUNK: usize = 4 << 20;
-const READ_BUF: usize = 1 << 20; // R065: a record's parts come from memory, not one read of the file each
-const WRITE_BUF: usize = 8192; // io.DEFAULT_BUFFER_SIZE, what open(path, "ab") buffered
-
-// ------------------------------------------------------------------------------------ fault hook
-struct Fault {
-    op: Option<usize>, // 0 write, 1 flush, 2 fsync
-    n: u64,
-    errno: i32,
-    short: bool,
-    calls: [u64; 3],
-    scans: Vec<u64>,
-    encoded: u64, // steps the writer thread encoded
-}
-
-static ON: AtomicBool = AtomicBool::new(false);
-static FAULT: Mutex<Fault> = Mutex::new(Fault { op: None, n: 0, errno: 0, short: false, calls: [0; 3], scans: Vec::new(), encoded: 0 });
-const OPS: [&str; 3] = ["write", "flush", "fsync"];
-
-fn hook() -> MutexGuard<'static, Fault> {
-    FAULT.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The armed fault, if this is its call of `op`; counts the call while the hook is on.
-fn fault(op: usize) -> Option<(i32, bool)> {
-    if !ON.load(Ordering::Relaxed) {
-        return None;
-    }
-    let mut f = hook();
-    f.calls[op] += 1;
-    if f.op == Some(op) {
-        f.n -= 1;
-        if f.n == 0 {
-            f.op = None;
-            return Some((f.errno, f.short));
-        }
-    }
-    None
-}
-
-#[derive(Debug)]
-struct Hooked(i32);
-
-impl std::fmt::Display for Hooked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "test fault, errno {}", self.0)
-    }
-}
-
-impl std::error::Error for Hooked {}
-
-fn hooked(e: i32) -> io::Error {
-    io::Error::new(io::ErrorKind::Other, Hooked(e))
-}
+// the file, its records and the fault hook (#203)
+use hindsight_core::journal::*;
 
 /// journal_fault(op=None, n=1, errno=0, short=False): test only. The nth `op` ("write", "flush" or "fsync") from now
 /// fails with OSError(errno); a short write writes half its bytes and the write after it fails, as a full disk does (a
@@ -102,16 +44,8 @@ fn journal_fault(op: Option<&str>, n: u64, errno: i32, short: bool) -> PyResult<
     if at.is_some() && n == 0 {
         return Err(PyValueError::new_err("n counts from 1"));
     }
-    let mut f = hook();
-    (f.op, f.n, f.errno, f.short) = (at, n, errno, short);
-    ON.store(at.is_some(), Ordering::Relaxed);
+    set_fault(at, n, errno, short);
     Ok(())
-}
-
-/// The next call of `op` fails with `errno` (the hook is on).
-fn arm(op: usize, errno: i32) {
-    let mut f = hook();
-    (f.op, f.n, f.errno, f.short) = (Some(op), 1, errno, false);
 }
 
 /// journal_calls() -> dict: test only. The writes, flushes and fsyncs, the limit of each scan and the steps the writer
@@ -170,11 +104,6 @@ fn no_sync(py: Python<'_>, err: &PyErr) -> PyResult<bool> {
     Ok(false)
 }
 
-enum Fail {
-    Closed,
-    Io(io::Error),
-    Sync(io::Error),
-}
 
 fn done(py: Python<'_>, r: Result<(), Fail>, path: &str) -> PyResult<()> {
     match r {
@@ -192,196 +121,55 @@ fn done(py: Python<'_>, r: Result<(), Fail>, path: &str) -> PyResult<()> {
     }
 }
 
-// ------------------------------------------------------------------------------------ the file
-/// The file a journal appends to; a write goes through the fault hook.
-struct Out(File);
+// ------------------------------------------------------------------------------------ the records read back
+/// _scan and _records' list: (name, header, payload) of each record, the payload read straight into a bytes object,
+/// up to the first header that isn't JSON.
+struct PyRecords<'a, 'py> {
+    py: Python<'py>,
+    out: &'a Bound<'py, PyList>,
+    ok: bool,
+}
 
-impl Write for Out {
-    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        if let Some((e, short)) = fault(0) {
-            if short && b.len() > 1 {
-                // a full disk: this write is short (and says so, or the buffer writes its bytes again), the next fails
-                arm(0, e);
-                return self.0.write(&b[..b.len() / 2]);
-            }
-            return Err(hooked(e));
-        }
-        self.0.write(b)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+impl<'a, 'py> PyRecords<'a, 'py> {
+    fn new(py: Python<'py>, out: &'a Bound<'py, PyList>) -> Self {
+        PyRecords { py, out, ok: true }
     }
 }
 
-fn open_append(path: &str) -> io::Result<BufWriter<Out>> {
-    Ok(BufWriter::with_capacity(WRITE_BUF, Out(OpenOptions::new().append(true).create(true).open(path)?)))
-}
+impl<'py> Records for PyRecords<'_, 'py> {
+    type Payload = Bound<'py, PyBytes>;
+    type Err = PyErr;
 
-fn set_len(path: &str, n: u64) -> io::Result<()> {
-    OpenOptions::new().write(true).open(path)?.set_len(n)
-}
-
-struct Inner {
-    size: u64,
-    good: u64, // size up to which every record was written out whole
-    fh: Option<BufWriter<Out>>,
-    closed: Arc<AtomicBool>, // fh is None; Journal.closed reads it without the lock the writer holds as it writes
-}
-
-impl Inner {
-    /// After a failed write (disk full, I/O error): drop whatever part of a record reached the file. `size` is where
-    /// the failed record started; if what was buffered before it can't be written out either, the file goes back
-    /// to the last good flush.
-    fn cut_back(&mut self, path: &str, mut size: u64) -> Result<(), Fail> {
-        if let Some(mut w) = self.fh.take() {
-            if w.flush().is_err() {
-                size = self.good;
-            }
-            drop(w.into_parts()); // closed without writing again
-        }
-        let _ = set_len(path, size);
-        self.size = size;
-        self.good = self.good.min(size);
-        self.reopen(path)
+    fn payload(&mut self, n: usize, fill: &mut dyn FnMut(&mut [u8])) -> PyResult<Bound<'py, PyBytes>> {
+        PyBytes::new_bound_with(self.py, n, |b| {
+            fill(b);
+            Ok(())
+        })
     }
 
-    /// Open the file again to append to it; if that fails the journal is closed.
-    fn reopen(&mut self, path: &str) -> Result<(), Fail> {
-        let r = open_append(path).map_err(Fail::Io);
-        self.closed.store(r.is_err(), Ordering::Relaxed);
-        self.fh = Some(r?);
-        Ok(())
+    fn bytes<'b>(p: &'b Bound<'py, PyBytes>) -> &'b [u8] {
+        p.as_bytes()
     }
 
-    fn append(&mut self, path: &str, prefix: &[u8], payload: &[u8], crc: u32) -> Result<u64, Fail> {
-        let start = self.size;
-        let w = self.fh.as_mut().ok_or(Fail::Closed)?;
-        let r = w
-            .write_all(prefix)
-            .and_then(|_| if payload.is_empty() { Ok(()) } else { w.write_all(payload) })
-            .and_then(|_| w.write_all(&crc.to_le_bytes()));
-        if let Err(e) = r {
-            self.cut_back(path, start)?;
-            return Err(Fail::Io(e));
+    fn record(&mut self, code: u8, hb: &[u8], payload: Bound<'py, PyBytes>) -> PyResult<()> {
+        if !self.ok {
+            return Ok(());
         }
-        self.size = start + (prefix.len() + payload.len() + 4) as u64;
-        Ok(start)
-    }
-
-    fn flush(&mut self, path: &str, fsync: bool) -> Result<(), Fail> {
-        let Some(w) = self.fh.as_mut() else { return Ok(()) };
-        let r = match fault(1) {
-            Some((e, short)) => {
-                if short {
-                    let half = w.buffer()[..w.buffer().len() / 2].to_vec();
-                    let _ = w.get_mut().0.write_all(&half);
-                }
-                Err(hooked(e))
-            }
-            None => w.flush(),
-        };
-        if let Err(e) = r {
-            let good = self.good;
-            self.cut_back(path, good)?;
-            return Err(Fail::Io(e));
-        }
-        self.good = self.size;
-        if fsync {
-            let f = &self.fh.as_ref().expect("flushed above").get_ref().0;
-            match fault(2) {
-                Some((e, _)) => return Err(Fail::Sync(hooked(e))),
-                None => f.sync_all().map_err(Fail::Sync)?,
-            }
-        }
-        Ok(())
-    }
-}
-
-/// _scan and _records: the records of `f` up to `limit`, stopping at the first short or broken one; with `out`,
-/// (name, header, payload) of each goes into it up to the first header that isn't JSON. Where the last good record
-/// ends, and the read error that stopped it, if one did.
-fn scan(py: Python<'_>, f: File, limit: u64, want: bool, out: Option<&Bound<'_, PyList>>) -> PyResult<(u64, Option<io::Error>)> {
-    if ON.load(Ordering::Relaxed) {
-        hook().scans.push(limit);
-    }
-    let mut r = BufReader::with_capacity(READ_BUF, f);
-    let mut pos = 0u64;
-    let mut ok = true;
-    let mut chunk = Vec::new();
-    macro_rules! get {
-        ($e:expr) => {
-            match $e {
-                Ok(v) => v,
-                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok((pos, None)),
-                Err(e) => return Ok((pos, Some(e))),
-            }
-        };
-    }
-    loop {
-        if pos + HEAD as u64 > limit {
-            return Ok((pos, None));
-        }
-        let mut head = [0u8; HEAD];
-        get!(r.read_exact(&mut head));
-        let code = head[4];
-        let hlen = u32::from_le_bytes(head[5..9].try_into().unwrap()) as u64;
-        let plen = u64::from_le_bytes(head[9..17].try_into().unwrap());
-        if &head[..4] != MAGIC || !(1..=8).contains(&code) || hlen > MAX_HEADER {
-            return Ok((pos, None));
-        }
-        let end = pos as u128 + HEAD as u128 + hlen as u128 + plen as u128 + 4;
-        if end > limit as u128 {
-            return Ok((pos, None)); // so every length below is within the file
-        }
-        let mut hb = vec![0u8; hlen as usize];
-        get!(r.read_exact(&mut hb));
-        let mut h = crc32fast::Hasher::new();
-        h.update(&head);
-        h.update(&hb);
-        let payload = if want {
-            let mut failed = None;
-            let p = PyBytes::new_bound_with(py, plen as usize, |b| {
-                failed = r.read_exact(b).err();
-                Ok(())
-            })?;
-            if let Some(e) = failed {
-                get!(Err::<(), _>(e));
-            }
-            h.update(p.as_bytes());
-            Some(p)
+        let py = self.py;
+        let header = if hb.is_empty() {
+            Some(PyDict::new_bound(py).into_any())
         } else {
-            let mut left = plen;
-            while left > 0 {
-                let n = (left as usize).min(CHUNK);
-                chunk.resize(n, 0);
-                get!(r.read_exact(&mut chunk));
-                h.update(&chunk);
-                left -= n as u64;
+            match stepjson::json_loads(py, PyBytes::new_bound(py, hb).as_any()) {
+                Ok(v) => Some(v),
+                Err(e) if e.is_instance_of::<PyValueError>(py) => None, // UnicodeDecodeError too
+                Err(e) => return Err(e),
             }
-            None
         };
-        let mut tail = [0u8; 4];
-        get!(r.read_exact(&mut tail));
-        if u32::from_le_bytes(tail) != h.finalize() {
-            return Ok((pos, None));
+        match header {
+            Some(hd) => self.out.append((NAMES[code as usize - 1], hd, payload))?,
+            None => self.ok = false,
         }
-        if let (Some(out), true) = (out, ok) {
-            let header = if hb.is_empty() {
-                Some(PyDict::new_bound(py).into_any())
-            } else {
-                match stepjson::json_loads(py, PyBytes::new_bound(py, &hb).as_any()) {
-                    Ok(v) => Some(v),
-                    Err(e) if e.is_instance_of::<PyValueError>(py) => None, // UnicodeDecodeError too
-                    Err(e) => return Err(e),
-                }
-            };
-            match header {
-                Some(hd) => out.append((NAMES[code as usize - 1], hd, payload))?,
-                None => ok = false,
-            }
-        }
-        pos = end as u64;
+        Ok(())
     }
 }
 
@@ -394,17 +182,6 @@ fn as_size(py: Python<'_>, v: &Bound<'_, PyAny>) -> PyResult<u64> {
     Ok(n.extract::<u64>().unwrap_or(u64::MAX))
 }
 
-/// MAGIC | type | header length | payload length | header JSON: what a record's checksum starts with.
-fn record_prefix(code: u8, hb: &[u8], n: usize) -> Vec<u8> {
-    let mut prefix = Vec::with_capacity(HEAD + hb.len());
-    prefix.extend_from_slice(MAGIC);
-    prefix.push(code);
-    prefix.extend_from_slice(&(hb.len() as u32).to_le_bytes());
-    prefix.extend_from_slice(&(n as u64).to_le_bytes());
-    prefix.extend_from_slice(hb);
-    prefix
-}
-
 /// A record's header JSON. Owner point (review of #144, problem 7): one longer than scan reads back is refused, since
 /// opening the file would cut it off and every record after it; the reference writes it.
 fn header_json(py: Python<'_>, header: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
@@ -413,13 +190,6 @@ fn header_json(py: Python<'_>, header: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
         return Err(PyValueError::new_err(format!("journal header too long ({} bytes, at most {MAX_HEADER})", hb.len())));
     }
     Ok(hb)
-}
-
-fn record_crc(prefix: &[u8], data: &[u8]) -> u32 {
-    let mut h = crc32fast::Hasher::new();
-    h.update(prefix);
-    h.update(data);
-    h.finalize()
 }
 
 /// A payload as append writes it: an exact bytes object as it is, anything else through bytes().
@@ -486,28 +256,12 @@ impl Journal {
                 fs::create_dir_all(&parent).map_err(|e| os_error(py, &e, Some(&parent)))?;
             }
             let oserr = |e: io::Error| os_error(py, &e, Some(&p));
-            let mut size = 0u64;
-            let mut kept = None;
-            let exists = Path::new(&p).exists();
-            if discard && !keep && exists {
-                set_len(&p, 0).map_err(oserr)?;
-            } else if exists {
-                let file_size = fs::metadata(&p).map_err(oserr)?.len();
-                let recs = if keep { Some(PyList::empty_bound(py)) } else { None };
-                let (end, err) = scan(py, File::open(&p).map_err(oserr)?, file_size, keep, recs.as_ref())?;
-                if let Some(e) = err {
-                    return Err(oserr(e));
-                }
-                size = end;
-                if file_size > size {
-                    set_len(&p, size).map_err(oserr)?;
-                }
-                kept = recs.map(|r| (size, r.unbind()));
-            }
-            let fh = open_append(&p).map_err(oserr)?;
-            let closed = Arc::new(AtomicBool::new(false));
-            let inner = Arc::new(Mutex::new(Inner { size, good: size, fh: Some(fh), closed: closed.clone() }));
-            Ok(Journal { path: p, inner, closed, kept: Mutex::new(kept) })
+            let recs = if keep { Some(PyList::empty_bound(py)) } else { None };
+            let mut sink = recs.as_ref().map(|r| PyRecords::new(py, r));
+            let (inner, read) = open(&p, discard && !keep, sink.as_mut())?.map_err(oserr)?;
+            let kept = recs.filter(|_| read).map(|r| (inner.size, r.unbind()));
+            let closed = inner.closed.clone();
+            Ok(Journal { path: p, inner: Arc::new(Mutex::new(inner)), closed, kept: Mutex::new(kept) })
         })
     }
 
@@ -611,7 +365,7 @@ impl Journal {
             };
             let out = PyList::empty_bound(py);
             if let Ok(f) = File::open(&self.path) {
-                scan(py, f, limit, true, Some(&out))?; // a read error ends it with what was read (OSError suppressed)
+                scan(f, limit, Some(&mut PyRecords::new(py, &out)))?; // a read error ends it with what was read (OSError suppressed)
             }
             Ok(out.unbind())
         })

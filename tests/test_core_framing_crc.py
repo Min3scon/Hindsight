@@ -258,13 +258,16 @@ def parse(mod, data):
         return ("err", type(exc).__name__, str(exc))
 
 
+# One file rewritten for every case: a fresh open() costs ~5 ms on Windows (virus scan), which took the ~80,000 cases
+# below past the runner's hour on a loaded machine. Unbuffered, so a read never sees the previous case's bytes.
+FILE = open(os.path.join(SCRATCH, "f.hsr"), "w+b", buffering=0)
+atexit.register(FILE.close)                          # before the rmtree registered above (atexit runs last-in first)
+
+
 def parse_file(mod, data):
-    p = os.path.join(SCRATCH, "f.hsr")
-    with open(p, "wb") as fh:
-        fh.write(data)
+    FILE.seek(0); FILE.truncate(); FILE.write(data)
     try:
-        with open(p, "rb") as fh:
-            return ("ok", canon(mod.registry_from_bytes(mod._FileBytes(fh))))
+        return ("ok", canon(mod.registry_from_bytes(mod._FileBytes(FILE))))
     except Exception as exc:
         return ("err", type(exc).__name__, str(exc))
 
@@ -442,6 +445,7 @@ def main():
              test_loaded_metas_share_their_strings]
     for t in tests:
         R.run(t)
+    FILE.close()
     shutil.rmtree(SCRATCH, ignore_errors=True)
     R.finish()
 

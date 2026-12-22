@@ -1,0 +1,3 @@
+PASS test_offsets_equal_loop_start
+PASS test_offsets_fall_back_when_the_count_disagrees
+PASS test_offsets_either_side_of_the_rna_threshold

@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import uuid
 
 import bpy
@@ -155,8 +156,34 @@ def _close_journal(remove_untitled: bool = False) -> None:
         except Exception as e:
             guard.fail("saving", e, "journal close error")
         if remove_untitled and path == journal_path(""):
-            with contextlib.suppress(OSError):
-                os.remove(path)
+            _remove_later(path)
+
+
+_REMOVING: list = []
+
+
+def _remove_later(path: str) -> None:
+    """#19 R119: the untitled journal holds every step since the session began, and unlinking it took 0.65 s of
+    the first save at 100,000 steps. It is renamed out of the way here (recovery only looks for its own name) and
+    a thread deletes it; the name is fixed, so at most one copy is ever left if Blender dies before that."""
+    gone = path + ".del"
+    try:
+        os.replace(path, gone)
+    except OSError:
+        return
+
+    def remove():
+        with contextlib.suppress(OSError):
+            os.remove(gone)
+    t = threading.Thread(target=remove, name="hindsight-journal-remove")   # not a daemon: quitting finishes it
+    _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
+    t.start()
+
+
+def wait_removals() -> None:
+    """The journals _remove_later is deleting, deleted (tests)."""
+    for t in list(_REMOVING):
+        t.join()
 
 
 def _open_journal(blend_path: str, keep: bool = False, discard: bool = False) -> Journal:
@@ -282,17 +309,23 @@ _UNSAVED: list = []      # (datablock, id) left out of one save, put back after 
 
 
 def _default_ids_off() -> list:
-    """D29: in a file where nothing is recorded and only the default switched everything on (#10),
-    the ids it gave out are left out of the save; _default_ids_back puts them back after it."""
-    if not getattr(runtime.reg(), "file_default", False):
-        return []
+    """D29: in a file where nothing is recorded (this runs only when _writes_anything is False), every id is
+    left out of the save. The ones the default (#10) gave out are put back after it by _default_ids_back (the
+    default goes on recording); any other id is a leftover that nothing refers to (a mode visit, a reset
+    registry), so it is taken off for good, as drop_unused_uids does."""
+    keep = getattr(runtime.reg(), "file_default", False)
     out = []
     for c in idmap.COLLECTIONS:
         for idb in getattr(bpy.data, c, ()):
             u = idb.get(idmap.UID_PROP) if idb.library is None else None
             if u is not None:
-                out.append((idb, u))
+                if keep:
+                    out.append((idb, u))
+                else:
+                    idmap.unnote(idb)
                 del idb[idmap.UID_PROP]
+    if not keep:
+        idmap.forget()
     return out
 
 
@@ -937,7 +970,7 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
         if runtime.packer is not None:
-            # steps from older files and steps saved in the quick form get re-packed when idle
+            # steps from older files and steps saved raw (not at the strong setting) get re-packed when idle
             runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
     try:
         from . import datarec

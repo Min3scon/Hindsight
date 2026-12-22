@@ -1019,13 +1019,14 @@ fn same_step<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>)
             return Ok(false);
         }
         let float = builtin(py, "float")?;
-        let time = |s: &Bound<'_, PyAny>| -> PyResult<PyObject> {
+        // the bits: a NaN time is the same time
+        let time = |s: &Bound<'_, PyAny>| -> PyResult<u64> {
             let t = s.getattr(intern!(py, "time"))?;
             let t = if t.is_truthy()? { t } else { 0.0f64.into_py(py).into_bound(py) };
-            Ok(float.call1((t,))?.unbind())
+            Ok(float.call1((t,))?.extract::<f64>()?.to_bits())
         };
         let deltas = intern!(py, "deltas");
-        if time(a)?.bind(py).ne(time(b)?)? || a.getattr(deltas)?.len()? != b.getattr(deltas)?.len()? {
+        if time(a)? != time(b)? || a.getattr(deltas)?.len()? != b.getattr(deltas)?.len()? {
             return Ok(false);
         }
         let numpy = np(py)?;

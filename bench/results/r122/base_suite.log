@@ -1,0 +1,78 @@
+[r122-base] commit ...
+    commit_100k                              min 0.4679 med 0.5656 ms
+    commit_1m                                min 4.835 med 6.434 ms
+    goto_bl_1_100k                           min 0.3229 med 0.341 ms
+    goto_bl_300_100k                         min 7.954 med 8.042 ms
+[r122-base] jumps ...
+    jump_1_fwd_100k                          min 0.0495 med 0.0518 ms
+    jump_1_back_100k                         min 0.0491 med 0.0512 ms
+    jump_30_fwd_100k                         min 0.7576 med 0.793 ms
+    jump_30_back_100k                        min 0.7323 med 0.7802 ms
+    jump_300_fwd_100k                        min 7.334 med 8.046 ms
+    jump_300_back_100k                       min 7.665 med 8.195 ms
+    jump_3000_fwd_100k                       min 72.96 med 83.16 ms
+    jump_3000_back_100k                      min 55.58 med 83.07 ms
+    drag_5000_fwd_100k                       min 94.01 med 104.7 ms
+    drag_5000_back_100k                      min 93.65 med 98.89 ms
+    jump_1_fwd_1m                            min 0.1839 med 0.1964 ms
+    jump_1_back_1m                           min 0.1741 med 0.1919 ms
+    jump_30_fwd_1m                           min 6.652 med 6.853 ms
+    jump_30_back_1m                          min 6.531 med 6.904 ms
+    jump_300_fwd_1m                          min 84.39 med 109.7 ms
+    jump_300_back_1m                         min 91.61 med 113.4 ms
+    jump_3000_fwd_1m                         min 524.2 med 704.3 ms
+    jump_3000_back_1m                        min 592.2 med 688.9 ms
+    drag_5000_fwd_1m                         min 796.2 med 1017 ms
+    drag_5000_back_1m                        min 876.4 med 915.9 ms
+[r122-base] saveload ...
+    save_embed_100k_1000                     min 72.7 med 82.2 ms
+    open_embed_100k_1000                     min 112.7 med 117.1 ms
+    save_embed_100k_6000                     min 183.8 med 266.9 ms
+    open_embed_100k_6000                     min 366.5 med 379.2 ms
+    save_folder_100k_1000                    not available: no result reported
+    open_folder_100k_1000                    not available: no result reported
+    save_folder_100k_6000                    not available: no result reported
+    open_folder_100k_6000                    not available: no result reported
+[r122-base] editmode ...
+    edit_step_100k                           min 26.27 med 29.56 ms
+    edit_step_300k                           min 57.21 med 58.52 ms
+[r122-base] stepjson ...
+    stepjson_write_corpus                    min 8.064 med 8.664 ms
+    stepjson_read_corpus                     min 5.022 med 5.166 ms
+    stepjson_header_corpus                   min 13.25 med 13.92 ms
+[r122-base] datarec ...
+    dr_tick_idle_500                         min 0.004 med 0.0059 ms
+    dr_finish_nochange_500                   min 72.35 med 91.59 ms
+    dr_on_update_500                         min 0.2188 med 0.3281 ms
+    dr_finish_move_500                       min 59.89 med 80.75 ms
+    dr_prime_500                             min 200.9 med 210.8 ms
+[r122-base] draw ...
+    redraw_viewport_1obj_object              min 0.0391 med 0.0417 ms
+    redraw_panel_1obj_object                 min 0.1112 med 0.1186 ms
+    redraw_viewport_1obj_global              min 0.0538 med 0.0559 ms
+    redraw_panel_1obj_global                 min 0.0876 med 0.1103 ms
+    redraw_viewport_50obj_object             min 0.0283 med 0.0306 ms
+    redraw_panel_50obj_object                min 0.0766 med 0.0805 ms
+    redraw_viewport_50obj_global             min 0.0595 med 0.0657 ms
+    redraw_panel_50obj_global                min 0.105 med 0.1098 ms
+    redraw_viewport_50obj_object_filtered    min 0.0421 med 0.0434 ms
+    redraw_panel_50obj_object_filtered       min 0.0971 med 0.0999 ms
+    redraw_viewport_50obj_global_filtered    min 0.0622 med 0.0712 ms
+    redraw_panel_50obj_global_filtered       min 0.1147 med 0.116 ms
+    drag_5000                                min 0.0909 med 0.1091 ms
+[r122-base] movie ...
+    movie_addon_ms_per_frame_100k            min 0.8209 med 0.854 ms
+    movie_frame_set_ms_per_frame_100k        min 12.46 med 13.06 ms
+[r122-base] addon ...
+    addon_import                             min 17.6 med 19.99 ms
+    addon_register_cold                      min 27.33 med 30.61 ms
+    addon_unregister_cold                    min 0.5638 med 0.6971 ms
+    addon_register_warm                      min 1.53 med 2.041 ms
+    addon_unregister_warm                    min 0.379 med 0.434 ms
+[r122-base] idle ...
+    idle_60s_1obj                            min 7.333 med 7.493 ms
+    depsgraph_handler_1obj                   min 5.079 med 5.093 ms
+    idle_60s_50obj                           min 7.405 med 7.996 ms
+    depsgraph_handler_50obj                  min 5.137 med 5.21 ms
+wrote bench/results/r122/base_suite.json
+done

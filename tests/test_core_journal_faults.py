@@ -201,7 +201,8 @@ class Session:
             self.rec("DROP", {"hist": h.uid, "n": n})
 
     def memory_drop(self, m, n):
-        """store.enforce_caps: never a step at or past the cursor."""
+        """A DROP as the memory limit wrote it before decision 3 (#283; old journals still hold them): never a step
+        at or past the cursor."""
         h = self.hist(m)
         if h is None:
             return

@@ -32,7 +32,9 @@ ROOT = hs_ui.ROOT
 GEOM = [0, 0, 1600, 900] if os.environ.get("HS_UI_XSHOT") else [40, 40, 1600, 900]
 
 ROUNDS = {
-    "A": [("install_gui", {}, "fresh-gui"), ("audit_register", {}, ""), ("lifecycle", {}, "fresh")],
+    # "keep": the profile as the scenario before left it (no wipe, no install)
+    "A": [("install_gui", {}, "fresh-gui"), ("audit_register", {}, ""), ("lifecycle", {}, "fresh"),
+          ("lifecycle_next", {}, "keep")],
     "B": [("ui_tour", {}, "fresh-gui"), ("round_b", {}, ""), ("round_b_features", {}, ""), ("regress_slider_visible", {}, "")],
     "C": [("round_c", {"model": "size_10k.blend", "obj": "Blob_10k", "jumps": "80"}, "", "10k"),
           ("round_c", {"model": "size_10k.blend", "obj": "Blob_10k", "ops": "0", "mouse": "4", "jumps": "20",
@@ -125,7 +127,7 @@ def main():
                 for tag, exe in blenders:
                     if "fresh" in mode:
                         hs_ui.wipe_profile(tag)
-                    if "gui" not in mode:
+                    if "gui" not in mode and mode != "keep":
                         hs_ui.cli_install(tag, exe, hs_ui.DEFAULT_ZIP)
                     out_tag = f"{tag}{'-' + label if label else ''}"
                     res, out = hs_ui.run_one(tag, exe, scen, dict(args), hs_ui.DEFAULT_ZIP, 3600, False, GEOM,

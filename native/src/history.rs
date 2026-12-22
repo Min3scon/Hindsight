@@ -849,7 +849,7 @@ impl History {
                 };
                 let entries = match fast {
                     Some((l, c, p)) => {
-                        let order: Vec<usize> = if forward { (c..p).collect() } else { (p..c).rev().collect() };
+                        let order = hindsight_core::history::crossing(c, p); // the core's order (#203)
                         order.into_iter().map(|i| l.get_item(i)).collect::<PyResult<Vec<_>>>()?
                     }
                     None => {

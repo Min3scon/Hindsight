@@ -66,50 +66,6 @@ def test_a_callback_into_the_packer_never_hangs():
     assert out["seen"] == [["take_in", None], ["pending", 0], ["packed", "RuntimeError"]] * 2, out["seen"]
 
 
-class _E:
-    meta = {"seq": 1}
-
-    def nbytes(self):
-        return 1000
-
-
-class _H:
-    def __init__(self):
-        self.entries, self.cursor = [_E(), _E()], 2
-
-    def drop_oldest(self, n):
-        del self.entries[:n]
-        self.cursor -= n
-        return n
-
-
-class _Lying(list):
-    """Iterates over more histories than its len() says: enforce_caps' plan, sized by len(), is indexed past its end
-    (a panic in store.rs)."""
-
-    def __len__(self):
-        return 0
-
-
-def test_a_panic_in_the_engine_ends_up_in_the_feature_guard():
-    guard.reset()
-
-    @guard.guarded("saving")
-    def save():
-        store.enforce_caps(_Lying([_H()]), type("Settings", (), {"max_steps": 100, "memory_limit_mb": 0})())
-        return "done"
-
-    try:
-        r = save()
-    except BaseException as e:      # noqa: B036 - the bug: pyo3's PanicException is not an Exception
-        raise AssertionError(f"{type(e).__name__} went past the feature guard: {e}")
-    try:
-        assert r is None and [n for n, *_ in guard.failed()] == ["saving"], (r, guard.failed())
-        assert guard.failed()[0][2] == "RuntimeError: hindsight_native: internal error", guard.failed()
-    finally:
-        guard.reset()
-
-
 def _ends_up_in_the_feature_guard(name, call):
     guard.reset()
     try:
@@ -283,7 +239,7 @@ if __name__ == "__main__":
     if "--reentry" in sys.argv:
         _reentry_child()
         sys.exit(0)
-    for t in (test_a_callback_into_the_packer_never_hangs, test_a_panic_in_the_engine_ends_up_in_the_feature_guard,
+    for t in (test_a_callback_into_the_packer_never_hangs,
               test_a_panic_in_globaltl_ends_up_in_the_feature_guard, test_a_panic_in_datarec_ends_up_in_the_feature_guard,
               test_a_panic_in_registry_ends_up_in_the_feature_guard, test_a_panic_in_persist5_ends_up_in_the_feature_guard,
               test_a_panic_in_movie_ends_up_in_the_feature_guard, test_a_panic_in_snapdigest_ends_up_in_the_feature_guard,

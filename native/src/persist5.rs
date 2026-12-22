@@ -21,22 +21,24 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use crate::guard;
 
-const FORMAT5: i64 = 5;
-/// #144: steps an index part may list for one history, 42 times the most any keeps (prefs max_steps, at most
-/// 100,000); more is MemoryError, needing no part data. tests/reference/format5.py's MOST_STEPS.
+/// The index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd),
+/// so a build before it says "saved by a newer Hindsight" and keeps the history untouched (decision 7, #283).
+const INDEX_FORMAT: i64 = 6;
+/// #144: steps an index part may list for one history, 42 times the old step cap's most (100,000; no cap since
+/// decision 3, #283) and past any real history; more is MemoryError, needing no part data.
+/// tests/reference/format5.py's MOST_STEPS.
 const MOST_STEPS: usize = 1 << 22;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
-static MODS: [GILOnceCell<Py<PyModule>>; 6] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
-                                               GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new()];
-const NAMES: [&str; 6] = ["builtins", "json", "numpy", "weakref", "concurrent.futures", "itertools"];
+static MODS: [GILOnceCell<Py<PyModule>>; 5] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
+                                               GILOnceCell::new(), GILOnceCell::new()];
+const NAMES: [&str; 5] = ["builtins", "numpy", "weakref", "concurrent.futures", "itertools"];
 const BUILTINS: usize = 0;
-const JSON: usize = 1;
-const NUMPY: usize = 2;
-const WEAKREF: usize = 3;
-const FUTURES: usize = 4;
-const ITERTOOLS: usize = 5;
+const NUMPY: usize = 1;
+const WEAKREF: usize = 2;
+const FUTURES: usize = 3;
+const ITERTOOLS: usize = 4;
 
 fn imp(py: Python<'_>, k: usize) -> PyResult<&Bound<'_, PyModule>> {
     Ok(MODS[k].get_or_try_init(py, || py.import_bound(NAMES[k]).map(Bound::unbind))?.bind(py))
@@ -108,12 +110,12 @@ fn dumps<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, P
     let kw = PyDict::new_bound(py);
     kw.set_item(intern!(py, "separators"), (",", ":"))?;
     kw.set_item(intern!(py, "default"), engine(py)?.getattr(intern!(py, "meta_json_default"))?)?;
-    imp(py, JSON)?.getattr(intern!(py, "dumps"))?.call((obj,), Some(&kw))?.call_method1(intern!(py, "encode"), ("utf-8",))
+    crate::stepjson::exact(py)?.getattr(intern!(py, "dumps"))?.call((obj,), Some(&kw))?.call_method1(intern!(py, "encode"), ("utf-8",))
 }
 
 fn loads<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let s = builtin(py, intern!(py, "bytes"))?.call1((b,))?.call_method1(intern!(py, "decode"), ("utf-8",))?;
-    imp(py, JSON)?.getattr(intern!(py, "loads"))?.call1((s,))
+    crate::stepjson::exact(py)?.getattr(intern!(py, "loads"))?.call1((s,))
 }
 
 /// meta_for_json(meta): a copy of a step's meta for the JSON, its extra without "_snapshots".
@@ -194,7 +196,7 @@ fn registry_doc<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, fmt: &Bound<'py, 
 }
 
 // ------------------------------------------------------------------------------------------- the step parts
-const PA: &[&str] = &["bytes", "first", "listed", "keys", "offs", "lens", "crcs", "size"];
+const PA: &[&str] = &["bytes", "first", "listed", "keys", "offs", "lens", "crcs", "size", "stale"];
 
 /// A step part as Hindsight last built or read it (#65). A save hands the same bytes over again while its steps are
 /// the same Entry objects with the same bytes, and copies a raw step's bytes out of it, by offset. #125: its packed
@@ -210,6 +212,8 @@ pub struct Part {
     #[pyo3(get, set)] lens: PyObject,
     #[pyo3(get, set)] crcs: PyObject,
     #[pyo3(get, set)] size: PyObject,
+    /// #175 phase 3: read from a file and not yet looked at by a save (`stale_old`).
+    #[pyo3(get, set)] stale: bool,
 }
 
 fn new_part<'py>(py: Python<'py>, part: &Bound<'py, PyAny>, first: &Bound<'py, PyAny>, listed: &Bound<'py, PyAny>,
@@ -221,7 +225,32 @@ fn new_part<'py>(py: Python<'py>, part: &Bound<'py, PyAny>, first: &Bound<'py, P
     let size = builtin(py, intern!(py, "sum"))?.call1((&lens,))?;
     Bound::new(py, Part { bytes: part.clone().unbind(), first: first.unbind(), listed: listed.clone().unbind(),
                           keys: PyList::empty_bound(py).into_any().unbind(), offs: offs.unbind(), lens: lens.unbind(),
-                          crcs: crcs.unbind(), size: size.unbind() })
+                          crcs: crcs.unbind(), size: size.unbind(), stale: false })
+}
+
+/// #175 phase 3: whether a step part read from a file holds a step a save re-packs (`old_strong`: what the packer
+/// left strong before encoding 5, never re-packed by it; phase 4: `old_quick`, a raw step written quick before #175),
+/// looked at once: the first save after the file is opened
+/// rebuilds such a step part, re-packing those steps, and keeps any other as it is.
+fn stale_old(p: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let Ok(part) = p.downcast::<Part>() else { return Ok(false) };
+    if !part.borrow().stale {
+        return Ok(false);
+    }
+    part.borrow_mut().stale = false;
+    let py = p.py();
+    let b = field(p, intern!(py, "bytes"))?;
+    let Ok(b) = b.downcast::<PyBytes>() else { return Ok(false) };
+    let b = b.as_bytes();
+    let (offs, lens) = (field(p, intern!(py, "offs"))?, field(p, intern!(py, "lens"))?);
+    for k in 0..offs.len()? {
+        let (o, n): (usize, usize) = (offs.get_item(k)?.extract()?, lens.get_item(k)?.extract()?);
+        if b.get(o..o.saturating_add(n)).is_some_and(|s| hindsight_core::step::old_strong(s) || hindsight_core::step::old_quick(s)) {
+            part.borrow_mut().stale = true;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn field<'py>(p: &Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
@@ -266,7 +295,7 @@ impl Part {
             let b = p.borrow();
             Ok(Part { bytes: b.bytes.clone_ref(py), first: b.first.clone_ref(py), listed: b.listed.clone_ref(py),
                       keys: b.keys.clone_ref(py), offs: b.offs.clone_ref(py), lens: b.lens.clone_ref(py),
-                      crcs: b.crcs.clone_ref(py), size: b.size.clone_ref(py) })
+                      crcs: b.crcs.clone_ref(py), size: b.size.clone_ref(py), stale: false })
         })
     }
 
@@ -365,7 +394,7 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
     while i < n_ents {
         if let Some((p, 0)) = at(loc, &ents[i]) {
             let n = field(&p, intern!(py, "keys"))?.len()?;
-            if first_of(&p)? == base + i as i64 && i + n <= n_ents
+            if !stale_old(&p)? && first_of(&p)? == base + i as i64 && i + n <= n_ents
                 && (0..n).all(|j| matches!(loc.get(&id(&ents[i + j])), Some((q, k)) if q.is(&p) && *k == j))
                 && (i + n == n_ents || place(loc, &ents[i + n]) == 0      // a build stops there too
                     || field(&p, intern!(py, "size"))?.extract::<i64>()? + step_bytes(&ents[i + n])?.0.len()? as i64
@@ -443,11 +472,14 @@ fn history_parts<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<'py
     })
 }
 
-/// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, quick (on a thread of encode_raw's).
+/// The effort a save writes raw steps at: normal (#175: smaller than quick, and no slower to write).
+const RAW_EFFORT: u8 = 1;
+
+/// encode_one(e, codec) -> (bytes, crc): a raw step's bytes, at normal effort (on a thread of encode_raw's).
 #[pyfunction]
 fn encode_one<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, codec: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
-        let b = e.call_method1(intern!(py, "to_bytes"), (codec, 0))?;
+        let b = e.call_method1(intern!(py, "to_bytes"), (codec, RAW_EFFORT))?;
         let c = crc(py, &b)?;
         Ok(PyTuple::new_bound(py, [b, c]))
     })
@@ -561,7 +593,27 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 let bc = e.getattr(intern!(py, "_bc"))?;      // R046: packed steps carry their CRC-32
                 let (b, c) = (bc.get_item(0)?, bc.get_item(1)?);
                 if !b.is_none() {
-                    return Ok((if b.get_type().is(&slice_t) { b.call_method0(intern!(py, "view"))? } else { b }, c));
+                    let b = if b.get_type().is(&slice_t) { b.call_method0(intern!(py, "view"))? } else { b };
+                    if loc.get(&id(e)).is_some_and(|(p, _)| p.downcast::<Part>().is_ok_and(|p| p.borrow().stale)) {
+                        // #175 phase 3: re-packed; phase 4: a step a save before #175 wrote quick goes out as a save
+                        // writes a raw step today (a step it can't write smaller, or damaged, stays as it is)
+                        let inp = crate::step::input(&b)?;
+                        let bs = inp.get();
+                        let new = if hindsight_core::step::old_strong(bs) {
+                            py.allow_threads(|| hindsight_core::step::repack_core(bs)).ok().flatten()
+                        } else if hindsight_core::step::old_quick(bs) {
+                            let id = hindsight_core::codec::resolve_name(&codec.extract::<String>().unwrap_or_default());
+                            py.allow_threads(|| hindsight_core::step::refresh_core(bs, id)).ok().flatten()
+                        } else {
+                            None
+                        };
+                        if let Some(v) = new {
+                            let nb = PyBytes::new_bound(py, &v).into_any();
+                            let nc = crc(py, &nb)?;
+                            return Ok((nb, nc));
+                        }
+                    }
+                    return Ok((b, c));
                 }
                 if let Some((p, k)) = loc.get(&id(e)) {      // saved before: copied out of its step part
                     let off: isize = field(p, intern!(py, "offs"))?.get_item(*k)?.extract()?;
@@ -573,7 +625,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 if let Some((b, c)) = done.get(&id(e)) {
                     return Ok((b.clone(), c.clone()));
                 }
-                let b = e.call_method1(intern!(py, "to_bytes"), (&codec, 0))?;   // raw steps: the quick form
+                let b = e.call_method1(intern!(py, "to_bytes"), (&codec, RAW_EFFORT))?;
                 let c = crc(py, &b)?;
                 done.insert(id(e), (b.clone(), c.clone()));
                 Ok((b, c))
@@ -592,7 +644,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
             d.set_item(intern!(py, "parts"), listed)?;
             hjson.append(d)?;
         }
-        let doc = registry_doc(py, reg, &FORMAT5.into_py(py).into_bound(py), hjson.as_any())?;
+        let doc = registry_doc(py, reg, &INDEX_FORMAT.into_py(py).into_bound(py), hjson.as_any())?;
         let index = engine(py)?.getattr(intern!(py, "index_build"))?.call1((doc,))?;
         drop(locs);
         drop(done);
@@ -794,7 +846,9 @@ fn read_part<'py>(py: Python<'py>, eng: &Bound<'py, PyAny>, p: &Bound<'py, PyAny
             None
         };
         let listed = builtin(py, intern!(py, "dict"))?.call1((pd,))?;
-        let part = new_part(py, p, &first, &listed, &offs, &lens, &crcs)?.into_any();   // #125: steps read out of it
+        let part = new_part(py, p, &first, &listed, &offs, &lens, &crcs)?;   // #125: steps read out of it
+        part.borrow_mut().stale = true;
+        let part = part.into_any();
         (metas, rows, Some(part))
     } else {            // #69: checked finer; its steps found from the step table or by prefix
         let begin = int(py, &pd.call_method1(intern!(py, "get"), (intern!(py, "begin"), 0))?)?;
@@ -864,7 +918,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         };
         let f = doc.call_method1(intern!(py, "get"), (intern!(py, "format"), 0))?;
         let found = int(py, &if f.is_truthy()? { f } else { 0i64.into_py(py).into_bound(py) })?;
-        if found.gt(FORMAT5)? {
+        if found.gt(INDEX_FORMAT)? {
             return Err(PyErr::from_value_bound(m.getattr(intern!(py, "NewerFormatError"))?.call1((&found,))?));
         }
         let reg = eng.getattr(intern!(py, "Registry"))?.call0()?;

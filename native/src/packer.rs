@@ -1,5 +1,5 @@
 //! store.Packer (24.5b, #155): the packer is a Rust thread. It packs the raw steps handed to it, in order, once no new
-//! one has come for QUIET_S (or right away while a drain waits), and when it and the user have been idle (IDLE_S,
+//! one has come for QUIET_S (or right away while a drain waits or more than QUIET_MAX_STEPS wait, #19), and when it and the user have been idle (IDLE_S,
 //! USER_IDLE_S) it recompresses packed steps with the strong setting, oldest first, using at most DUTY of one core.
 //! The thread holds no Python object (dev/RUST_DESIGN.md, GIL rule 3): a step comes as its parts' bytes and pinned
 //! arrays (made on the main thread at `submit`, owner point 1), a blob to recompress as its pinned bytes, handed over
@@ -169,6 +169,7 @@ struct Times {
     idle: f64,
     user_idle: f64,
     duty: f64,
+    max_waiting: usize, // store.QUIET_MAX_STEPS: steps that keep coming back to back are packed past this many (#19)
 }
 
 // ------------------------------------------------------------------------------------------- the thread
@@ -176,7 +177,7 @@ fn run(sh: Arc<Shared>, t: Times) {
     let mut g = sh.lock();
     loop {
         if let Some(w) = g.work.pop_front() {
-            while !g.stopped && g.hurry == 0 && now() - g.last_submit < t.quiet {
+            while !g.stopped && g.hurry == 0 && g.work.len() < t.max_waiting && now() - g.last_submit < t.quiet {
                 g = sh.cv.wait_timeout(g, Duration::from_millis(50)).unwrap_or_else(|e| e.into_inner()).0;
             }
             drop(g);
@@ -415,7 +416,8 @@ impl Packer {
         let f = |k: &str| store.getattr(k)?.extract::<f64>();
         let (quiet, idle, user_idle, duty) = (f("QUIET_S")?, f("IDLE_S")?, f("USER_IDLE_S")?, f("DUTY")?);
         let strong_max: u64 = store.getattr("STRONG_MAX_BYTES")?.extract()?;
-        let t = Times { quiet, idle, user_idle, duty };
+        let max_waiting: usize = store.getattr("QUIET_MAX_STEPS")?.extract()?;
+        let t = Times { quiet, idle, user_idle, duty, max_waiting };
         let sh = Arc::new(Shared {
             st: Mutex::new(St {
                 work: VecDeque::new(),

@@ -55,7 +55,7 @@ def _registry(m=12, raw=True):
 
 
 def _bytes(e):
-    return e.blob if e.step is None else Entry(step=e.step).to_bytes("auto", 0)
+    return e.blob if e.step is None else Entry(step=e.step).to_bytes("auto", 1)     # normal effort (#175)
 
 
 def _held(reg) -> int:
@@ -230,7 +230,7 @@ def test_packer_recompresses_a_step_read_out_of_its_step_part():
                                                   kind=DELTA, deltas=[D.diff(POSITION_KEY, old, old + 1, (True, True))]))
     index, parts, _ = _save(reg)
     back = _reopen(index, parts)
-    e = back.histories[A].entries[2]                  # saved raw: in the quick form, which recompression shrinks
+    e = back.histories[A].entries[2]                  # saved raw: normal, not strong, which recompression shrinks
     before = e.blob
     pk = Packer(recompress_idle=True)
     try:

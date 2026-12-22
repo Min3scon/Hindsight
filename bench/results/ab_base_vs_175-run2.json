@@ -1,0 +1,729 @@
+{
+ "a": {
+  "label": "base",
+  "root": "D:\\hs-wt\\p175b-a",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 24,
+   "native_module": "D:\\hs-wt\\p175b-base\\hindsight_native\\__init__.py",
+   "native_api": 24,
+   "native_version": null
+  }
+ },
+ "b": {
+  "label": "175-run2",
+  "root": "D:\\hs-wt\\p175b",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 24,
+   "native_module": "D:\\hs-wt\\p175b-engine3\\hindsight_native\\__init__.py",
+   "native_api": 24,
+   "native_version": null
+  }
+ },
+ "rounds": 5,
+ "quick": false,
+ "only": [
+  "saveload"
+ ],
+ "started": "2026-12-01 21:04:26",
+ "cores": 12,
+ "load_average_per_round": [
+  {
+   "round": 1,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 2,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 3,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 4,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 5,
+   "start": null,
+   "end": null
+  }
+ ],
+ "elapsed_s_after_round": [
+  100,
+  202,
+  305,
+  421,
+  524
+ ],
+ "summary": {
+  "A": {
+   "save_embed_100k_1000": {
+    "min": 1074.8,
+    "median": 1150.1,
+    "spread": 0.15033148181329506,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 9.87,
+    "hwm_mb": 0.0
+   },
+   "open_embed_100k_1000": {
+    "min": 3768.4,
+    "median": 4135.1,
+    "spread": 0.24809773307706479,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 23.82,
+    "hwm_mb": 0.0
+   },
+   "save_embed_100k_6000": {
+    "min": 1189.7,
+    "median": 1302.5,
+    "spread": 0.49416921677280623,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 55.32,
+    "hwm_mb": 0.0
+   },
+   "open_embed_100k_6000": {
+    "min": 4123.9,
+    "median": 4440.1,
+    "spread": 0.4610733182161753,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 72.28,
+    "hwm_mb": 0.0
+   },
+   "save_folder_100k_1000": {
+    "error": "no result reported",
+    "rounds": 5
+   },
+   "open_folder_100k_1000": {
+    "error": "no result reported",
+    "rounds": 5
+   },
+   "save_folder_100k_6000": {
+    "error": "no result reported",
+    "rounds": 5
+   },
+   "open_folder_100k_6000": {
+    "error": "no result reported",
+    "rounds": 5
+   }
+  },
+  "B": {
+   "save_embed_100k_1000": {
+    "min": 1060.7,
+    "median": 1140.2,
+    "spread": 0.1389356238377757,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 9.6,
+    "hwm_mb": 0.0
+   },
+   "open_embed_100k_1000": {
+    "min": 3660.7,
+    "median": 3996.9,
+    "spread": 0.17276417300610206,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 23.62,
+    "hwm_mb": 0.0
+   },
+   "save_embed_100k_6000": {
+    "min": 1188.0,
+    "median": 1302.0,
+    "spread": 0.5522471910112359,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 54.43,
+    "hwm_mb": 0.0
+   },
+   "open_embed_100k_6000": {
+    "min": 4317.6,
+    "median": 4734.6,
+    "spread": 0.2095039809645831,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 71.48,
+    "hwm_mb": 0.0
+   },
+   "save_folder_100k_1000": {
+    "error": "no result reported",
+    "rounds": 5
+   },
+   "open_folder_100k_1000": {
+    "error": "no result reported",
+    "rounds": 5
+   },
+   "save_folder_100k_6000": {
+    "error": "no result reported",
+    "rounds": 5
+   },
+   "open_folder_100k_6000": {
+    "error": "no result reported",
+    "rounds": 5
+   }
+  }
+ },
+ "per_round": {
+  "A": [
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1244.0,
+     "median_ms": 1284.0,
+     "n": 3,
+     "tracemalloc_mb": 9.87,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 3799.7,
+     "median_ms": 3856.2,
+     "n": 3,
+     "tracemalloc_mb": 23.83,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1235.1,
+     "median_ms": 1242.9,
+     "n": 3,
+     "tracemalloc_mb": 55.32,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4123.9,
+     "median_ms": 4290.1,
+     "n": 3,
+     "tracemalloc_mb": 72.3,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1115.9,
+     "median_ms": 1128.0,
+     "n": 3,
+     "tracemalloc_mb": 9.87,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 3816.2,
+     "median_ms": 4135.1,
+     "n": 3,
+     "tracemalloc_mb": 23.83,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1202.6,
+     "median_ms": 1302.5,
+     "n": 3,
+     "tracemalloc_mb": 55.33,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4217.7,
+     "median_ms": 4440.1,
+     "n": 3,
+     "tracemalloc_mb": 72.3,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1074.8,
+     "median_ms": 1116.2,
+     "n": 3,
+     "tracemalloc_mb": 9.87,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 3768.4,
+     "median_ms": 3798.1,
+     "n": 3,
+     "tracemalloc_mb": 23.83,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1189.7,
+     "median_ms": 1209.1,
+     "n": 3,
+     "tracemalloc_mb": 55.32,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4212.9,
+     "median_ms": 4233.6,
+     "n": 3,
+     "tracemalloc_mb": 72.3,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1244.3,
+     "median_ms": 1268.0,
+     "n": 3,
+     "tracemalloc_mb": 9.87,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 4382.0,
+     "median_ms": 4740.4,
+     "n": 3,
+     "tracemalloc_mb": 23.83,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1460.7,
+     "median_ms": 1806.6,
+     "n": 3,
+     "tracemalloc_mb": 55.32,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 5691.0,
+     "median_ms": 6185.6,
+     "n": 3,
+     "tracemalloc_mb": 72.28,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1104.7,
+     "median_ms": 1150.1,
+     "n": 3,
+     "tracemalloc_mb": 9.87,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 4254.6,
+     "median_ms": 4458.8,
+     "n": 3,
+     "tracemalloc_mb": 23.82,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1348.6,
+     "median_ms": 1414.5,
+     "n": 3,
+     "tracemalloc_mb": 55.32,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4540.1,
+     "median_ms": 5093.0,
+     "n": 3,
+     "tracemalloc_mb": 72.3,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   }
+  ],
+  "B": [
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1060.7,
+     "median_ms": 1129.3,
+     "n": 3,
+     "tracemalloc_mb": 9.6,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 3660.7,
+     "median_ms": 3720.1,
+     "n": 3,
+     "tracemalloc_mb": 23.63,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1216.0,
+     "median_ms": 1246.0,
+     "n": 3,
+     "tracemalloc_mb": 54.43,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4347.7,
+     "median_ms": 4370.8,
+     "n": 3,
+     "tracemalloc_mb": 71.48,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1106.7,
+     "median_ms": 1140.2,
+     "n": 3,
+     "tracemalloc_mb": 9.6,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 3748.3,
+     "median_ms": 3996.9,
+     "n": 3,
+     "tracemalloc_mb": 23.62,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1285.0,
+     "median_ms": 1608.4,
+     "n": 3,
+     "tracemalloc_mb": 54.43,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4607.7,
+     "median_ms": 4983.1,
+     "n": 3,
+     "tracemalloc_mb": 71.48,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1188.0,
+     "median_ms": 1190.0,
+     "n": 3,
+     "tracemalloc_mb": 9.6,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 4351.8,
+     "median_ms": 4362.8,
+     "n": 3,
+     "tracemalloc_mb": 23.63,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1298.8,
+     "median_ms": 1302.0,
+     "n": 3,
+     "tracemalloc_mb": 54.43,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4389.4,
+     "median_ms": 4536.0,
+     "n": 3,
+     "tracemalloc_mb": 71.48,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1130.7,
+     "median_ms": 1286.2,
+     "n": 3,
+     "tracemalloc_mb": 9.6,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 3931.7,
+     "median_ms": 3956.3,
+     "n": 3,
+     "tracemalloc_mb": 23.63,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1262.5,
+     "median_ms": 1934.1,
+     "n": 3,
+     "tracemalloc_mb": 54.43,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4407.8,
+     "median_ms": 5286.5,
+     "n": 3,
+     "tracemalloc_mb": 71.48,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   },
+   {
+    "save_embed_100k_1000": {
+     "min_ms": 1110.5,
+     "median_ms": 1130.4,
+     "n": 3,
+     "tracemalloc_mb": 9.6,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "open_embed_100k_1000": {
+     "min_ms": 4004.2,
+     "median_ms": 4166.5,
+     "n": 3,
+     "tracemalloc_mb": 23.62,
+     "hwm_mb": 0.0,
+     "steps": 1001,
+     "history_mb": 10.27,
+     "vertices": 100000
+    },
+    "save_embed_100k_6000": {
+     "min_ms": 1188.0,
+     "median_ms": 1251.0,
+     "n": 3,
+     "tracemalloc_mb": 54.43,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "open_embed_100k_6000": {
+     "min_ms": 4317.6,
+     "median_ms": 4734.6,
+     "n": 3,
+     "tracemalloc_mb": 71.48,
+     "hwm_mb": 0.0,
+     "steps": 6001,
+     "history_mb": 54.43,
+     "vertices": 100000
+    },
+    "save_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_1000": {
+     "error": "no result reported"
+    },
+    "save_folder_100k_6000": {
+     "error": "no result reported"
+    },
+    "open_folder_100k_6000": {
+     "error": "no result reported"
+    }
+   }
+  ]
+ }
+}

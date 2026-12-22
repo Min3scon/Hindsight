@@ -1,0 +1,97 @@
+times_ms [328.9268530024856, 317.79418400037684, 314.24962100209086, 252.40910099819303, 301.32764500012854, 364.71864999839454, 324.10006200007047, 327.7589680001256]
+         2937592 function calls (2921568 primitive calls) in 2.530 seconds
+
+   Ordered by: cumulative time
+   List reduced from 174 to 50 due to restriction <50>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        8    0.059    0.007    2.531    0.316 ~/wt/w21/hindsight/bl/datarec.py:1528(prime)
+     4008    0.032    0.000    2.377    0.001 ~/wt/w21/hindsight/bl/datarec.py:414(baseline)
+     4008    0.073    0.000    0.880    0.000 ~/wt/w21/hindsight/bl/datarec.py:289(capture)
+        8    0.022    0.003    0.736    0.092 ~/wt/w21/hindsight/bl/datarec.py:511(refresh_bodies)
+     4000    0.028    0.000    0.681    0.000 ~/wt/w21/hindsight/bl/runtime.py:562(ensure_state)
+     4000    0.092    0.000    0.647    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:177(object_body)
+     4000    0.009    0.000    0.610    0.000 ~/wt/w21/hindsight/bl/runtime.py:534(read_mesh_snapshot)
+     4000    0.023    0.000    0.547    0.000 ~/wt/w21/hindsight/bl/meshio.py:197(read_snapshot)
+     6768    0.178    0.000    0.461    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+     4000    0.074    0.000    0.363    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+     4000    0.094    0.000    0.337    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:280(capture)
+447696/431696    0.221    0.000    0.317    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+     4000    0.016    0.000    0.287    0.000 ~/wt/w21/hindsight/bl/meshio.py:193(read_topology)
+   609880    0.205    0.000    0.205    0.000 {built-in method builtins.getattr}
+     4000    0.004    0.000    0.149    0.000 ~/wt/w21/hindsight/bl/meshio.py:185(fo)
+    24000    0.045    0.000    0.147    0.000 ~/wt/w21/hindsight/bl/idmap.py:173(claim)
+     4000    0.058    0.000    0.146    0.000 ~/wt/w21/hindsight/bl/meshio.py:150(_face_offsets)
+     4000    0.046    0.000    0.124    0.000 ~/wt/w21/hindsight/bl/meshio.py:60(channel_keys)
+     8032    0.011    0.000    0.115    0.000 {built-in method builtins.sorted}
+   450880    0.103    0.000    0.103    0.000 {method 'get' of 'dict' objects}
+    12000    0.039    0.000    0.087    0.000 ~/wt/w21/hindsight/bl/meshio.py:68(read_channel)
+     8016    0.004    0.000    0.074    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:16(_part)
+    16032    0.059    0.000    0.072    0.000 ~/wt/w21/hindsight/bl/idmap.py:34(note)
+    12032    0.011    0.000    0.071    0.000 ~/wt/w21/hindsight/bl/idmap.py:150(uid_of)
+     2672    0.007    0.000    0.071    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:51(constraint_row)
+        8    0.000    0.000    0.067    0.008 ~/wt/w21/hindsight/bl/adapters/scene.py:26(capture)
+    48000    0.057    0.000    0.067    0.000 ~/wt/w21/hindsight/bl/meshio.py:45(_recordable)
+     8008    0.007    0.000    0.067    0.000 ~/wt/w21/hindsight/bl/idmap.py:201(_claim)
+     8016    0.016    0.000    0.065    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:266(id_props)
+     8016    0.022    0.000    0.063    0.000 ~/wt/w21/hindsight/bl/idmap.py:288(find)
+        8    0.021    0.003    0.060    0.007 ~/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+     4000    0.003    0.000    0.057    0.000 ~/wt/w21/hindsight/bl/idmap.py:234(ref_of)
+     4016    0.006    0.000    0.054    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:29(_upd)
+     4000    0.002    0.000    0.054    0.000 ~/wt/w21/hindsight/bl/runtime.py:378(extras_on)
+     4016    0.014    0.000    0.052    0.000 ~/wt/w21/hindsight/bl/datarec.py:89(is_tracked)
+    52040    0.051    0.000    0.051    0.000 {method 'get' of 'bpy_struct' objects}
+     4008    0.007    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/adapters/scene.py:34(<genexpr>)
+     4000    0.003    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/meshio.py:182(ev)
+    16048    0.021    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/datarec.py:74(_rt)
+     8000    0.050    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:411(_hidden)
+    24032    0.030    0.000    0.048    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:138(_group_json)
+     8000    0.010    0.000    0.048    0.000 ~/wt/w21/hindsight/bl/meshio.py:118(_corner_ints)
+     4000    0.011    0.000    0.048    0.000 ~/wt/w21/hindsight/bl/meshio.py:130(_edge_verts)
+    28032    0.047    0.000    0.047    0.000 {method 'foreach_get' of 'bpy_prop_collection' objects}
+     8000    0.020    0.000    0.046    0.000 ~/wt/w21/hindsight/bl/adapters/membership.py:36(_coll_ref)
+    12000    0.027    0.000    0.045    0.000 ~/wt/w21/hindsight/bl/meshio.py:107(_int_attr)
+     4000    0.002    0.000    0.041    0.000 ~/wt/w21/hindsight/bl/datarec.py:524(_pack_body)
+     4000    0.004    0.000    0.041    0.000 ~/venvs/bpy53/lib/python3.13/site-packages/numpy/_core/fromnumeric.py:2876(cumsum)
+     4000    0.039    0.000    0.039    0.000 {built-in method marshal.dumps}
+     4016    0.004    0.000    0.037    0.000 ~/venvs/bpy53/lib/python3.13/site-packages/numpy/_core/fromnumeric.py:48(_wrapfunc)
+
+
+         2937592 function calls (2921568 primitive calls) in 2.530 seconds
+
+   Ordered by: internal time
+   List reduced from 174 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+447696/431696    0.221    0.000    0.317    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+   609880    0.205    0.000    0.205    0.000 {built-in method builtins.getattr}
+     6768    0.178    0.000    0.461    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+   450880    0.103    0.000    0.103    0.000 {method 'get' of 'dict' objects}
+     4000    0.094    0.000    0.337    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:280(capture)
+     4000    0.092    0.000    0.647    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:177(object_body)
+     4000    0.074    0.000    0.363    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+     4008    0.073    0.000    0.880    0.000 ~/wt/w21/hindsight/bl/datarec.py:289(capture)
+        8    0.059    0.007    2.531    0.316 ~/wt/w21/hindsight/bl/datarec.py:1528(prime)
+    16032    0.059    0.000    0.072    0.000 ~/wt/w21/hindsight/bl/idmap.py:34(note)
+     4000    0.058    0.000    0.146    0.000 ~/wt/w21/hindsight/bl/meshio.py:150(_face_offsets)
+    48000    0.057    0.000    0.067    0.000 ~/wt/w21/hindsight/bl/meshio.py:45(_recordable)
+    52040    0.051    0.000    0.051    0.000 {method 'get' of 'bpy_struct' objects}
+     8000    0.050    0.000    0.050    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:411(_hidden)
+    28032    0.047    0.000    0.047    0.000 {method 'foreach_get' of 'bpy_prop_collection' objects}
+     4000    0.046    0.000    0.124    0.000 ~/wt/w21/hindsight/bl/meshio.py:60(channel_keys)
+    24000    0.045    0.000    0.147    0.000 ~/wt/w21/hindsight/bl/idmap.py:173(claim)
+    12000    0.039    0.000    0.087    0.000 ~/wt/w21/hindsight/bl/meshio.py:68(read_channel)
+     4000    0.039    0.000    0.039    0.000 {built-in method marshal.dumps}
+     4008    0.032    0.000    2.377    0.001 ~/wt/w21/hindsight/bl/datarec.py:414(baseline)
+     4000    0.032    0.000    0.032    0.000 {method 'cumsum' of 'numpy.ndarray' objects}
+    24032    0.030    0.000    0.048    0.000 ~/wt/w21/hindsight/bl/adapters/idprops.py:138(_group_json)
+    72128    0.030    0.000    0.030    0.000 {built-in method builtins.hasattr}
+     4000    0.028    0.000    0.681    0.000 ~/wt/w21/hindsight/bl/runtime.py:562(ensure_state)
+     4000    0.028    0.000    0.028    0.000 ~/wt/w21/hindsight/bl/adapters/meshlists.py:16(mesh_lists)
+   120376    0.027    0.000    0.027    0.000 {built-in method builtins.isinstance}
+    12000    0.027    0.000    0.045    0.000 ~/wt/w21/hindsight/bl/meshio.py:107(_int_attr)
+    24088    0.025    0.000    0.025    0.000 {method 'get' of 'bpy_prop_collection' objects}
+     4000    0.023    0.000    0.547    0.000 ~/wt/w21/hindsight/bl/meshio.py:197(read_snapshot)
+        8    0.022    0.003    0.736    0.092 ~/wt/w21/hindsight/bl/datarec.py:511(refresh_bodies)
+
+

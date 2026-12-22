@@ -1,7 +1,7 @@
 //! Byte compression: the twin of hindsight/core/codec.py (now in tests/reference).
 //!
 //! Blob = one codec id byte, then the payload. Ids: 0 none, 1 zlib level 1, 2 lz4 frame, 3 zstd
-//! level 3, 4 zstd strong (level 15 for data up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4 and 5
+//! level 9 (level 3 before R116; any level decodes the same), 4 zstd strong (level 15 for data up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4 and 5
 //! ("strong", written by background recompression) decode exactly like 3 and 1.
 //!
 //! All three libraries are C, built from source (zstd-sys, libz-sys, lz4-sys), so the bytes written
@@ -16,6 +16,10 @@ pub const ZLIB: u8 = 1;
 pub const LZ4: u8 = 2;
 pub const ZSTD: u8 = 3;
 pub const ZSTD_MAX: u8 = 4;
+/// R116 (#17): the zstd level of a quick (not strong) blob, a stroke's step as first recorded. Level 9
+/// instead of 3: stroke steps 1.6% smaller at 100k and 1.9% at 1M. The level is not stored; a frame
+/// written at level 3 decodes the same way.
+pub const QUICK_LEVEL: i32 = 9;
 pub const ZLIB_MAX: u8 = 5;
 /// The strong zstd level for data over 1 MB (compressed with a window as large as the data and long
 /// distance matching): a topology step's two meshes. R072 measured level 15 there at 0.15 of level
@@ -29,6 +33,19 @@ const SMALL: usize = 1 << 20;
 /// 0: the rule above. Any level decodes the same way: this changes only the size and the time of new
 /// strong blobs.
 pub static STRONG_NOW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// A level for every quick zstd blob instead of QUICK_LEVEL, set by a test or a measurement
+/// (`_quick_level`, as `_strong_level` is for strong blobs); 0: QUICK_LEVEL. The level is not stored,
+/// so this changes only the size and the time of new quick blobs.
+pub static QUICK_NOW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The zstd level of a quick blob.
+pub fn quick_level() -> i32 {
+    match QUICK_NOW.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => QUICK_LEVEL,
+        lv => lv,
+    }
+}
 
 /// The zstd level of a strong blob of `n` bytes of data.
 pub fn strong_level(n: usize) -> i32 {
@@ -104,14 +121,12 @@ fn zstd_compress(data: &[u8], strong: bool) -> Result<Vec<u8>, Err> {
                     .map_err(|_| blob("zstd: bad level"))?;
                 Ok(x)
             };
-            *g = Some((mk(3)?, mk(STRONG_LEVEL)?));
+            *g = Some((mk(QUICK_LEVEL)?, mk(STRONG_LEVEL)?));
         }
         let (n, s) = g.as_mut().unwrap();
         let ctx = if strong { s } else { n };
-        if strong {
-            ctx.set_parameter(zstd_safe::CParameter::CompressionLevel(strong_level(data.len())))
-                .map_err(|_| blob("zstd: bad level"))?;
-        }
+        let level = if strong { strong_level(data.len()) } else { quick_level() };
+        ctx.set_parameter(zstd_safe::CParameter::CompressionLevel(level)).map_err(|_| blob("zstd: bad level"))?;
         // A body over 1 MB gets a window as large as itself (up to 128 MB, zstd's default decoder limit) and long
         // distance matching:
         // the two meshes of a TOPO step are alike, and the default window (2 MB at level 3) never sees the
@@ -380,4 +395,28 @@ pub fn decompress(blob_: &[u8], expected: Option<u64>) -> Result<Vec<u8>, Err> {
         }
     }
     Ok(out)
+}
+
+/// The codec a name asks for: "auto" (or none) is zstd, an unknown name zlib.
+pub fn resolve_name(name: &str) -> u8 {
+    let n = if name.is_empty() { "auto".to_string() } else { name.to_lowercase() };
+    if n == "auto" {
+        return ZSTD;
+    }
+    id_of(&n).unwrap_or(ZLIB)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_resolves_as_the_binding_always_did() {
+        assert_eq!([resolve_name(""), resolve_name("AUTO"), resolve_name("lz4"), resolve_name("brotli")], [ZSTD, ZSTD, LZ4, ZLIB]);
+        let data = vec![5u8; 4096];
+        for id in [NONE, ZLIB, LZ4, ZSTD, ZSTD_MAX, ZLIB_MAX] {
+            let z = compress(&data, id, false).ok().expect("compressed");
+            assert_eq!(decompress(&z, Some(4096)).ok(), Some(data.clone()), "{}", name_of(id));
+        }
+    }
 }

@@ -225,7 +225,7 @@ def _deep(n, leaf, kind=list):
 def _strategies():
     from hypothesis import strategies as st
     nan = st.builds(_nan, st.integers(1, 2 ** 52 - 1), st.booleans())
-    leaf = st.one_of(st.floats(), nan, st.sampled_from([0.0, -0.0, float("inf"), -float("inf")]),
+    leaf = st.one_of(equiv.floats(st), nan, st.sampled_from([0.0, -0.0, float("inf"), -float("inf")]),
                      st.integers(), st.integers(2 ** 64, 2 ** 70), st.booleans(), st.none(),
                      st.text(max_size=4), st.text(max_size=4).map(_built), st.just(ANIMATED),
                      st.just(_built(ANIMATED)))
