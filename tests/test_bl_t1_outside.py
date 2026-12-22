@@ -883,6 +883,90 @@ def test_global_saved_in_edit_mode_while_back():
     assert any("no step for the change" in text for _level, text in runtime.load_notes), runtime.load_notes
 
 
+def a_and_b_then_pause_b():
+    for o in (T.translate("A", (1, 0, 0)), T.translate("B", (0, 1, 0)), T.translate("A", (0, 0, 1)),
+              T.translate("B", (0, 0, 2))):
+        op(o)
+    runtime.history_of(bpy.data.objects["B"]).enabled = False
+
+
+def test_global_one_paused():
+    """#459: each history on its own: B is paused, and what was changed on A is still a step."""
+    global_back_and_opened_again(a_and_b_then_pause_b, 2, move_outside)
+    assert not runtime.history_of(bpy.data.objects["B"]).enabled, "the pause stays"
+
+
+def test_global_appended_and_linked_ahead():
+    def make():
+        lib = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "lib.blend")
+        o = bpy.data.objects.new("Lib", bpy.data.objects["B"].data.copy())
+        bpy.data.libraries.write(lib, {o})
+        bpy.data.objects.remove(o)
+        op(T.translate("A", (1, 0, 0)))
+        for link in (False, True):
+            with bpy.data.libraries.load(lib, link=link) as (_src, dst):
+                dst.objects = ["Lib"]
+            C.scene.collection.objects.link(dst.objects[0])
+            L.tick_like("lib")
+        op(T.translate("A", (0, 1, 0)))
+    global_back_and_opened_again(make, 1, move_outside)
+
+
+def opened_with_a_fault(fault):
+    """copy_with_steps_and_b_deleted, back to 1, A moved without Hindsight, opened inside fault(). Every step is still
+    there, and what was changed on A is a step at its end."""
+    setup()
+    runtime.set_global(C, True)
+    copy_with_steps_and_b_deleted()
+    runtime.global_goto(C, 1)
+    before = {h.uid: [e.seq for e in h.entries] for h in runtime.reg().histories.values()}
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "fault.blend")
+    with fault():
+        outside = save_and_change_outside(path, move_outside)
+    assert state() == outside, "opening the file changes nothing in it"
+    for h in runtime.reg().histories.values():
+        was = before.get(h.uid, [])
+        assert [e.seq for e in h.entries][:len(was)] == was, "no step is gone"
+    h = runtime.history_of(bpy.data.objects["A"])
+    assert len(h.entries) > len(before[h.uid]) and h.cursor == len(h.entries), (h, runtime.load_notes)
+    at = bpy.data.objects["A"].location.copy()
+    runtime.global_goto(C, 0)
+    runtime.global_goto(C, where()[1])
+    assert bpy.data.objects["A"].location == at, f"the change on A is at the end; {runtime.load_notes}"
+
+
+@contextlib.contextmanager
+def swapped(name, value):
+    real = getattr(runtime, name)
+    setattr(runtime, name, value(real))
+    try:
+        yield
+    finally:
+        setattr(runtime, name, real)
+
+
+def test_global_steps_ahead_over_the_budget():
+    for n in (300, 1000, 3000, 8000, 20000):
+        opened_with_a_fault(lambda n=n: swapped("OPENING_MAX", lambda _real: n))
+
+
+def test_global_a_fault_while_opening_stops_no_other_history():
+    def broken(nth):
+        def wrap(real):
+            seen = [0]
+
+            def bad(*a, **k):
+                seen[0] += 1
+                if seen[0] == nth:
+                    raise ValueError("planted")
+                return real(*a, **k)
+            return bad
+        return wrap
+    for name in ("_plays_alone", "_to_the_end", "_append_outside", "_take_back_missing"):
+        for nth in (1, 2):
+            opened_with_a_fault(lambda name=name, nth=nth: swapped(name, broken(nth)))
+
+
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
            test_mesh_changed_without_hindsight, test_mesh_changed_without_hindsight_bridged_by_the_backup,
            test_saving_normally_never_raises_the_alarm,
@@ -916,6 +1000,8 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_joined_ahead_and_values_changed_while_back,
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
            test_global_shape_keys_nothing_changed,
-           test_global_saved_in_edit_mode_while_back):
+           test_global_saved_in_edit_mode_while_back, test_global_one_paused,
+           test_global_appended_and_linked_ahead, test_global_steps_ahead_over_the_budget,
+           test_global_a_fault_while_opening_stops_no_other_history):
     H.run(fn)
 H.finish()
