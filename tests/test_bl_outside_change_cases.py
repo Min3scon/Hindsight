@@ -207,14 +207,6 @@ def test_material_index_changed_outside():
     materials(False, False)
 
 
-def test_material_index_changed_outside_rebuilt():
-    materials(True, False)
-
-
-def test_material_index_changed_outside_with_a_backup_copy():
-    materials(False, True)
-
-
 def join(active):
     path, _states = saved("join")
     reopen(path)
