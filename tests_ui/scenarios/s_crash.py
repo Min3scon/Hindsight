@@ -3,7 +3,7 @@
 phase=make: three real strokes, File > Save, four more strokes (in the crash journal only), then Blender
 is killed (SIGKILL: no handler, no save, no quit). The mesh after each stroke goes to <dir>/expected.json.
 phase=check: Crash Recovery set to Interrupted, the file opened again: the history has the seven steps,
-it stands at the saved one with the file's mesh, and the slider puts back the mesh after every stroke,
+it stands at the newest one (#496), one more stroke replaces none of them, and the slider puts back the mesh after every stroke,
 the four recovered ones included. A second open with Last saved (the default) has the three saved steps
 and an empty journal (R067).
 
@@ -109,8 +109,14 @@ def check(d, folder):
     C.set_mode(d, "SCULPT")
     yield 0.6
     i = C.info(d)
-    d.check("after the crash: seven steps, at the saved one, with the file's mesh",
-            i is not None and i["len"] == 7 and i["pos"] == saved and _state(d) == states[saved], (i, _state(d), states[saved]))
+    said = [t for _sev, t in C.mod("runtime").load_notes]
+    d.check("after the crash (#496): the newest work is on screen, and a message says so",
+            i is not None and i["len"] == 7 and i["pos"] == 7 and _state(d) == states[7]
+            and any("4 unsaved steps were brought back" in t for t in said), (i, _state(d), states[7], said))
+    yield from C.real_stroke(d, 1)          # what everybody does next: just go on working
+    i = C.info(d)
+    d.check("a stroke right after opening replaces nothing that was brought back",
+            i is not None and i["len"] == 8 and i["pos"] == 8, i)
     for pos in (7, 0, 5, saved, 1, 7):
         yield from C.drag_slider_to(d, pos)
         yield 0.5
