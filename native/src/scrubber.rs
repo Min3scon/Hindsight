@@ -4,14 +4,15 @@
 //! floats `float()` gave, everything else through Python's number protocol, so the points are the same values and the
 //! same types, and a wrong input raises what the Python raised. The arcs' cosines and sines are Python's own
 //! `math.cos` and `math.sin` (the libm Python was built with; Rust's may be another), kept per arc as the Python did.
+use crate::{IntoPy, PyObject};
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 
 use pyo3::exceptions::{PyAttributeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyDict, PyFloat, PyList, PyLong, PyModule, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyFloat, PyList, PyInt, PyModule, PyTuple};
 use crate::guard;
 
 // scrubber.py's HIT_PAD, FONT_SIZE and WIDE_PANEL
@@ -21,7 +22,7 @@ const WIDE_PANEL: f64 = 96.0;
 const LAYOUT_PREFS: [&str; 4] = ["scrub_height", "scrub_margin", "scrub_width_pct", "scrub_show_counter"];
 
 // Python's own unpacking of anything but a tuple of the right length: its errors differ between Python versions.
-const UNPACK: &str = "def unpack(v, n):\n    if n == 3:\n        a, b, c = v\n        return a, b, c\n    \
+const UNPACK: &std::ffi::CStr = c"def unpack(v, n):\n    if n == 3:\n        a, b, c = v\n        return a, b, c\n    \
                       a, b, c, d = v\n    return a, b, c, d\n";
 
 struct Cache {
@@ -31,12 +32,12 @@ struct Cache {
     unpack: PyObject,
 }
 
-static PYS: GILOnceCell<Cache> = GILOnceCell::new();
+static PYS: PyOnceLock<Cache> = PyOnceLock::new();
 
 fn pys(py: Python<'_>) -> PyResult<&Cache> {
     PYS.get_or_try_init(py, || {
-        let math = py.import_bound("math")?;
-        let m = PyModule::from_code_bound(py, UNPACK, "hindsight_native_scrubber.py", "hindsight_native_scrubber")?;
+        let math = py.import("math")?;
+        let m = PyModule::from_code(py, UNPACK, c"hindsight_native_scrubber.py", c"hindsight_native_scrubber")?;
         Ok(Cache {
             cos: math.getattr("cos")?.unbind(),
             sin: math.getattr("sin")?.unbind(),
@@ -48,25 +49,25 @@ fn pys(py: Python<'_>) -> PyResult<&Cache> {
 
 /// `a, b, ... = v` for N names.
 fn unpack<'py, const N: usize>(v: &Bound<'py, PyAny>) -> PyResult<[Bound<'py, PyAny>; N]> {
-    let t = match v.downcast_exact::<PyTuple>() {
+    let t = match v.cast_exact::<PyTuple>() {
         Ok(t) if t.len() == N => t.clone(),
-        _ => pys(v.py())?.unpack.bind(v.py()).call1((v, N))?.downcast_into::<PyTuple>()?,
+        _ => pys(v.py())?.unpack.bind(v.py()).call1((v, N))?.cast_into::<PyTuple>()?,
     };
     Ok(std::array::from_fn(|i| t.get_item(i).expect("N items")))
 }
 
 fn fl(py: Python<'_>, v: f64) -> Bound<'_, PyAny> {
-    PyFloat::new_bound(py, v).into_any()
+    PyFloat::new(py, v).into_any()
 }
 
 /// float(v)
 fn to_float(v: &Bound<'_, PyAny>) -> PyResult<f64> {
-    v.py().get_type_bound::<PyFloat>().call1((v,))?.extract()
+    v.py().get_type::<PyFloat>().call1((v,))?.extract()
 }
 
 /// int(v)
 fn to_int<'py>(v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    v.py().get_type_bound::<PyLong>().call1((v,))
+    v.py().get_type::<PyInt>().call1((v,))
 }
 
 /// Python's max(a, b) and min(a, b): the second only when it compares greater (less).
@@ -114,15 +115,16 @@ pub enum Opt<'py> {
     Given(Bound<'py, PyAny>),
 }
 
-impl<'py> FromPyObject<'py> for Opt<'py> {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
-        Ok(Opt::Given(ob.clone()))
+impl<'py> FromPyObject<'_, 'py> for Opt<'py> {
+    type Error = PyErr;
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        Ok(Opt::Given(ob.to_owned()))
     }
 }
 
 /// `left, right, bottom = (max(0.0, float(v)) for v in insets)`
 fn insets3(v: &Bound<'_, PyAny>) -> PyResult<[f64; 3]> {
-    let mut it = v.iter()?;
+    let mut it = v.try_iter()?;
     let mut out = [0.0; 3];
     for (i, o) in out.iter_mut().enumerate() {
         match it.next() {
@@ -178,9 +180,9 @@ fn layout<'py>(defaults: &Bound<'py, PyAny>, region_w: &Bound<'py, PyAny>, regio
     let y1 = y0 + round_f(py, h)?;
     let cy = (y0 + y1) / 2.0;
     let dot_cx = x0 - cap - gap - r;
-    let t = |v: &[f64]| PyTuple::new_bound(py, v.iter().map(|x| PyFloat::new_bound(py, *x)));
+    let t = |v: &[f64]| PyTuple::new(py, v.iter().map(|x| PyFloat::new(py, *x)));
     let region = (to_int(&fl(py, region_wf))?, to_int(region_h)?);
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(intern!(py, "bar"), t(&[x0, y0, x1, y1]))?;
     d.set_item(intern!(py, "dot"), t(&[dot_cx, cy, r]))?;
     d.set_item(intern!(py, "counter"), t(&[x1 + cap + gap, cy - font * 0.35]))?;
@@ -226,7 +228,7 @@ fn scrub_layout_cached<'py>(defaults: &Bound<'py, PyAny>, cache: &Bound<'py, PyD
         for n in LAYOUT_PREFS {
             key.push(pref(defaults, prefs_like, n)?);
         }
-        let key = PyTuple::new_bound(py, key);
+        let key = PyTuple::new(py, key);
         if let Some(lay) = cache.get_item(&key)? {
             if !lay.is_none() {
                 return Ok(lay);
@@ -260,11 +262,11 @@ fn scrub_pos_from_x<'py>(x: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length:
 
 /// An exact int that fits an i64 (not bool or another subclass, which may have their own float()).
 fn exact_i64(v: &Bound<'_, PyAny>) -> Option<i64> {
-    v.downcast_exact::<PyLong>().ok().and_then(|i| i.extract::<i64>().ok())
+    v.cast_exact::<PyInt>().ok().and_then(|i| i.extract::<i64>().ok())
 }
 
 fn exact_f64(v: &Bound<'_, PyAny>) -> Option<f64> {
-    v.downcast_exact::<PyFloat>().ok().map(|f| f.value())
+    v.cast_exact::<PyFloat>().ok().map(|f| f.value())
 }
 
 fn x_from_pos<'py>(pos: &Bound<'py, PyAny>, lay: &Bound<'py, PyAny>, length: &Bound<'py, PyAny>)
@@ -347,7 +349,7 @@ fn arc(py: Python<'_>, seg: usize, a0: f64, a1: f64) -> PyResult<Arc4> {
 type Pts<'py> = Vec<Bound<'py, PyAny>>;
 
 fn pt<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> Bound<'py, PyAny> {
-    PyTuple::new_bound(a.py(), [a, b]).into_any()
+    PyTuple::new(a.py(), [a, b]).into_any()
 }
 
 fn rect<'py>(out: &mut Pts<'py>, x0: &Bound<'py, PyAny>, y0: &Bound<'py, PyAny>, x1: &Bound<'py, PyAny>,
@@ -404,7 +406,7 @@ fn capsule_edge<'py>(out: &mut Pts<'py>, x0: &Bound<'py, PyAny>, y0: &Bound<'py,
 fn shape<'py>(py: Python<'py>, f: impl FnOnce(&mut Pts<'py>) -> PyResult<()>) -> PyResult<Bound<'py, PyList>> {
     let mut v = Vec::new();
     f(&mut v)?;
-    Ok(PyList::new_bound(py, v))
+    Ok(PyList::new(py, v))
 }
 
 fn geo_track<'py>(lay: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
@@ -414,7 +416,7 @@ fn geo_track<'py>(lay: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     let aa = fl(py, 0.9).mul(&s)?;
     let [cx, dcy, r] = unpack::<3>(&lay.get_item(intern!(py, "dot"))?)?;
     let ring = max2(fl(py, 1.5), fl(py, 1.6).mul(&s)?)?;
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(intern!(py, "bg"), shape(py, |o| capsule(o, &x0, &y0, &x1, &y1))?)?;
     d.set_item(intern!(py, "bg_aa"), shape(py, |o| capsule_edge(o, &x0, &y0, &x1, &y1, &aa))?)?;
     d.set_item(intern!(py, "dot_bg"), shape(py, |o| disc(o, &cx, &dcy, &r, 24, 0.0, 2.0 * PI))?)?;
@@ -427,7 +429,7 @@ fn geo_core<'py>(lay: &Bound<'py, PyAny>, hover: &Bound<'py, PyAny>) -> PyResult
     let py = lay.py();
     let [cx, dcy, r] = unpack::<3>(&lay.get_item(intern!(py, "dot"))?)?;
     let k = if hover.eq(intern!(py, "dot"))? { 0.55 } else { 0.32 };
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(intern!(py, "dot_core"), shape(py, |o| disc(o, &cx, &dcy, &r.mul(k)?, 24, 0.0, 2.0 * PI))?)?;
     Ok(d)
 }
@@ -436,7 +438,7 @@ fn geo_fill<'py>(lay: &Bound<'py, PyAny>, xp: &Bound<'py, PyAny>) -> PyResult<Bo
     let py = lay.py();
     let [x0, y0, _, y1] = unpack::<4>(&lay.get_item(intern!(py, "bar"))?)?;
     let aa = fl(py, 0.9).mul(lay.get_item(intern!(py, "scale"))?)?;
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(intern!(py, "fill"), shape(py, |o| capsule(o, &x0, &y0, xp, &y1))?)?;
     d.set_item(intern!(py, "fill_aa"), shape(py, |o| capsule_edge(o, &x0, &y0, xp, &y1, &aa))?)?;
     Ok(d)
@@ -451,7 +453,7 @@ fn geo_handle<'py>(lay: &Bound<'py, PyAny>, xp: &Bound<'py, PyAny>, hover: &Boun
     let cy = y0.add(&y1)?.div(2.0)?;
     let hr0 = lay.get_item(intern!(py, "handle_r"))?;
     let hr = hr0.add(if hover.eq(intern!(py, "bar"))? { fl(py, 1.5).mul(&s)? } else { fl(py, 0.0) })?;
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(intern!(py, "handle_shadow"), shape(py, |o| {
         disc(o, xp, &cy.sub(fl(py, 0.8).mul(&s)?)?, &hr.add(fl(py, 1.6).mul(&s)?)?, 24, 0.0, 2.0 * PI)
     })?)?;
@@ -466,7 +468,7 @@ fn geo_tick<'py>(lay: &Bound<'py, PyAny>, xm: &Bound<'py, PyAny>) -> PyResult<Bo
     let s = lay.get_item(intern!(py, "scale"))?;
     let k = |v: f64| fl(py, v).mul(&s);
     let (a, b, c, e) = (xm.sub(k(1.0)?)?, y0.sub(k(5.0)?)?, xm.add(k(1.0)?)?, y1.add(k(5.0)?)?);
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(intern!(py, "tick"), shape(py, |o| {
         rect(o, &a, &b, &c, &e);
         Ok(())

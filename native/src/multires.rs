@@ -3,16 +3,17 @@
 //! `hashlib.blake2b(digest_size=16)`, fed the same bytes (the mesh's blocks in one `update`, which gives the same
 //! digest as one per run of them); D223's structs go through snapdigest.rs's `digest`.
 //! Also bl/runtime.py's `_multires_stops` (D221, #141 owner point 7); its Python is tests/reference/multires_stops.py.
+use crate::IntoPy;
 use pyo3::exceptions::PyException;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyLong, PyModule, PySlice, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyInt, PyModule, PySlice, PyString, PyTuple};
 use crate::{guard, snapdigest};
 
 const OWN_IDS: [&[u8; 4]; 2] = [b"ME\0\0", b"KE\0\0"]; // the mesh and its shape keys; DATA blocks follow their owner
-static DINFO: GILOnceCell<Py<PyDict>> = GILOnceCell::new(); // DNA id -> _dna_info, as snapdigest's _DINFO
+static DINFO: PyOnceLock<Py<PyDict>> = PyOnceLock::new(); // DNA id -> _dna_info, as snapdigest's _DINFO
 
 /// (offset, code, length) of each block, or empty if the bytes aren't read that way.
 fn blocks(raw: &[u8]) -> Vec<(usize, [u8; 4], usize)> {
@@ -58,10 +59,10 @@ fn source<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
     }
     let py = raw.py();
     let r = (|| -> PyResult<Option<Bound<'py, PyAny>>> {
-        if raw.get_item(PySlice::new_bound(py, 0, 7, 1))?.ne(PyBytes::new_bound(py, b"BLENDER"))? {
+        if raw.get_item(PySlice::new(py, 0, 7, 1))?.ne(PyBytes::new(py, b"BLENDER"))? {
             return Ok(None);
         }
-        Ok(Some(py.get_type_bound::<PyBytes>().call1((raw,))?))
+        Ok(Some(py.get_type::<PyBytes>().call1((raw,))?))
     })();
     match r {
         Err(e) if e.is_instance_of::<PyException>(py) => Ok(None),
@@ -70,10 +71,10 @@ fn source<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
 }
 
 fn bytes_of<'a>(b: &'a Bound<'_, PyAny>) -> &'a [u8] {
-    match b.downcast::<PyBytes>() {
+    match b.cast::<PyBytes>() {
         Ok(x) => x.as_bytes(),
         // SAFETY: the GIL is held and nothing runs Python code while the slice is read
-        Err(_) => unsafe { b.downcast_unchecked::<PyByteArray>().as_bytes() },
+        Err(_) => unsafe { b.cast_unchecked::<PyByteArray>().as_bytes() },
     }
 }
 
@@ -88,7 +89,7 @@ fn multires_blend_blocks<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, Py
     guard(|| {
         let py = raw.py();
         let (_, found) = read(raw)?;
-        Ok(PyList::new_bound(py, found.iter().map(|(p, c, n)| PyTuple::new_bound(py, [p.into_py(py), PyBytes::new_bound(py, c).into_any().unbind(), n.into_py(py)]))))
+        Ok(PyList::new(py, found.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)]))))
     })
 }
 
@@ -96,9 +97,9 @@ fn multires_blend_blocks<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, Py
 fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     guard(|| {
         let py = raw.py();
-        let kw = pyo3::types::PyDict::new_bound(py);
+        let kw = pyo3::types::PyDict::new(py);
         kw.set_item("digest_size", 16)?;
-        let h = py.import_bound(intern!(py, "hashlib"))?.getattr(intern!(py, "blake2b"))?.call((), Some(&kw))?;
+        let h = py.import(intern!(py, "hashlib"))?.getattr(intern!(py, "blake2b"))?.call((), Some(&kw))?;
         let update = h.getattr(intern!(py, "update"))?;
         let (src, found) = read(raw)?;
         if found.is_empty() {
@@ -137,12 +138,12 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
             return h.call_method0(intern!(py, "digest"));
         }
         let list = |v: &[(usize, [u8; 4], usize)]| {
-            PyList::new_bound(py, v.iter().map(|(p, c, n)| PyTuple::new_bound(py, [p.into_py(py), PyBytes::new_bound(py, c).into_any().unbind(), n.into_py(py)])))
+            PyList::new(py, v.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)])))
         };
         // the DNA blocks alone: _dna_of gives the same _dna_info as from every block, without a list of every block
-        let (_, _, info) = snapdigest::dna_of(raw, &list(&dna), DINFO.get_or_init(py, || PyDict::new_bound(py).unbind()).bind(py))?;
+        let (_, _, info) = snapdigest::dna_of(raw, &list(&dna), DINFO.get_or_init(py, || PyDict::new(py).unbind()).bind(py))?;
         let d = snapdigest::digest(raw, &list(&structs), &info)?;
-        update.call1((PyBytes::new_bound(py, &msg),))?;
+        update.call1((PyBytes::new(py, &msg),))?;
         update.call1((d,))?;
         h.call_method0(intern!(py, "digest"))
     })
@@ -151,7 +152,7 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
 /// `m.get(k)`: an exact dict's is its own lookup (the same hash and == calls, no bound method or argument tuple);
 /// anything else's through its own get.
 fn get_of<'py>(m: &Bound<'py, PyAny>, k: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
-    match m.downcast_exact::<PyDict>() {
+    match m.cast_exact::<PyDict>() {
         Ok(d) => Ok(d.get_item(k)?.unwrap_or_else(|| m.py().None().into_bound(m.py()))),
         Err(_) => m.call_method1(intern!(m.py(), "get"), (k,)),
     }
@@ -171,17 +172,17 @@ fn multires_stops<'py>(h: &Bound<'py, PyAny>, pos: &Bound<'py, PyAny>) -> PyResu
         let fwd_now = fwd.is_truthy()?;
         let c = h.getattr(cursor)?;
         let exact =
-            |o: &Bound<'py, PyAny>| o.is_exact_instance_of::<PyLong>().then(|| o.extract::<isize>().ok()).flatten();
+            |o: &Bound<'py, PyAny>| o.is_exact_instance_of::<PyInt>().then(|| o.extract::<isize>().ok()).flatten();
         let walk: Box<dyn Iterator<Item = PyResult<Bound<'py, PyAny>>>> = match (exact(&c), exact(pos)) {
             (Some(a), Some(b)) if fwd_now => Box::new((a..b).map(move |i| Ok(i.into_py(py).into_bound(py)))),
             (Some(a), Some(b)) => Box::new((b..a).rev().map(move |i| Ok(i.into_py(py).into_bound(py)))),
             _ => {
-                let range = py.import_bound(intern!(py, "builtins"))?.getattr(intern!(py, "range"))?;
+                let range = py.import(intern!(py, "builtins"))?.getattr(intern!(py, "range"))?;
                 let r = if fwd_now { range.call1((c, pos))? } else { range.call1((c.sub(1)?, pos.sub(1)?, -1))? };
-                Box::new(r.iter()?)
+                Box::new(r.try_iter()?)
             }
         };
-        let dict = py.get_type_bound::<PyDict>();
+        let dict = py.get_type::<PyDict>();
         let (mut stop, mut delta): (Option<Bound<'py, PyAny>>, bool) = (None, false);
         for i in walk {
             let i = i?;
@@ -200,8 +201,8 @@ fn multires_stops<'py>(h: &Bound<'py, PyAny>, pos: &Bound<'py, PyAny>) -> PyResu
             }
         }
         Ok(match stop {
-            Some(s) if delta => PyList::new_bound(py, [s]),
-            _ => PyList::empty_bound(py),
+            Some(s) if delta => PyList::new(py, [s]),
+            _ => PyList::empty(py),
         })
     })
 }

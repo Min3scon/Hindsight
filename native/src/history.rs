@@ -6,11 +6,12 @@
 //! so results and exceptions are the reference's. `goto` hands runs of packed DELTA steps of one object to
 //! `apply_steps` in one call (the GIL released there), as history.py's `_cross_runs` did; any other step is crossed
 //! one at a time.
+use crate::{IntoPy, PyObject};
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyBytes, PyDict, PyList, PyLong, PyModule, PySet, PySlice, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBytes, PyDict, PyList, PyInt, PyModule, PySet, PySlice, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use std::sync::Mutex;
@@ -53,13 +54,13 @@ fn topo<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py
 }
 
 // The modules, imported once: an import per call was most of the 2.5 us a one-step jump lost against the Python.
-static ENG: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static NP: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static BUILTINS: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static OPERATOR: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static ENG: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static NP: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static BUILTINS: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static OPERATOR: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 
-fn module<'py>(py: Python<'py>, cell: &'static GILOnceCell<Py<PyModule>>, name: &str) -> PyResult<&'py Bound<'py, PyModule>> {
-    Ok(cell.get_or_try_init(py, || py.import_bound(name).map(Bound::unbind))?.bind(py))
+fn module<'py>(py: Python<'py>, cell: &'static PyOnceLock<Py<PyModule>>, name: &str) -> PyResult<&'py Bound<'py, PyModule>> {
+    Ok(cell.get_or_try_init(py, || py.import(name).map(Bound::unbind))?.bind(py))
 }
 
 fn eng(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
@@ -75,19 +76,19 @@ fn builtin<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<
 }
 
 fn dict_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    py.get_type_bound::<PyDict>().call1((v,))
+    py.get_type::<PyDict>().call1((v,))
 }
 
 fn set_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    py.get_type_bound::<PySet>().call1((v,))
+    py.get_type::<PySet>().call1((v,))
 }
 
 fn int_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    py.get_type_bound::<PyLong>().call1((v,))
+    py.get_type::<PyInt>().call1((v,))
 }
 
 fn slice<'py>(py: Python<'py>, a: PyObject, b: PyObject) -> PyResult<Bound<'py, PyAny>> {
-    py.get_type_bound::<PySlice>().call1((a, b))
+    py.get_type::<PySlice>().call1((a, b))
 }
 
 /// `changed.setdefault(key, set())` (changed is goto's own dict, so read and set directly, #141)
@@ -95,7 +96,7 @@ fn keys_of<'py>(changed: &Bound<'py, PyDict>, key: &Bound<'py, PyAny>) -> PyResu
     if let Some(s) = changed.get_item(key)? {
         return Ok(s);
     }
-    let s = PySet::empty_bound(changed.py())?.into_any();
+    let s = PySet::empty(changed.py())?.into_any();
     changed.set_item(key, &s)?;
     Ok(s)
 }
@@ -125,7 +126,7 @@ impl MeshState {
         slf.borrow_mut().topo = py.None();
         let arr = g!(slf, arr);
         let unpack = topo(py, intern!(py, "unpack_array"))?;
-        for item in t.call_method0(intern!(py, "items"))?.iter()? {
+        for item in t.call_method0(intern!(py, "items"))?.try_iter()? {
             let (k, p) = unpack2(py, &item?)?;
             arr.set_item(k, unpack.call1((p,))?)?;
         }
@@ -141,7 +142,7 @@ impl MeshState {
             let domain = e.getattr(intern!(py, "split_key"))?.call1((key,))?.get_item(1)?;
             let n = int_of(py, &g!(slf, counts).get_item(domain)?)?;
             let n = n.mul(e.getattr(intern!(py, "key_width"))?.call1((key,))?)?;
-            let kw = PyDict::new_bound(py);
+            let kw = PyDict::new(py);
             kw.set_item(intern!(py, "dtype"), e.getattr(intern!(py, "key_dtype"))?.call1((key,))?)?;
             arr = np(py)?.getattr(intern!(py, "zeros"))?.call((n,), Some(&kw))?;
             arrays.set_item(key, &arr)?;
@@ -164,11 +165,11 @@ impl MeshState {
             let arr = a[1].clone().unwrap();
             let values = match &a[2] {
                 Some(v) if v.is_truthy()? => v.clone(),
-                _ => PyDict::new_bound(py).into_any(),
+                _ => PyDict::new(py).into_any(),
             };
             let values = dict_of(py, &values)?;
-            Ok(MeshState { counts: counts.unbind(), arr: arr.unbind(), removed: PySet::empty_bound(py)?.into_any().unbind(),
-                           values: values.unbind(), snaps: PyDict::new_bound(py).into_any().unbind(), topo: py.None() })
+            Ok(MeshState { counts: counts.unbind(), arr: arr.unbind(), removed: PySet::empty(py)?.into_any().unbind(),
+                           values: values.unbind(), snaps: PyDict::new(py).into_any().unbind(), topo: py.None() })
         })
     }
 
@@ -213,8 +214,8 @@ impl MeshState {
             if t.is_none() {
                 return Ok(py.None());
             }
-            let out = PyDict::new_bound(py);
-            for item in t.call_method0(intern!(py, "items"))?.iter()? {
+            let out = PyDict::new(py);
+            for item in t.call_method0(intern!(py, "items"))?.try_iter()? {
                 let (k, p) = unpack2(py, &item?)?;
                 out.set_item(k, p.get_item(3)?)?;
             }
@@ -227,7 +228,7 @@ impl MeshState {
             let py = slf.py();
             let a = set_of(py, &g!(slf, arr))?;
             let t = g!(slf, topo);
-            let t = if t.is_truthy()? { t } else { PyTuple::empty_bound(py).into_any() };
+            let t = if t.is_truthy()? { t } else { PyTuple::empty(py).into_any() };
             Ok(a.bitor(set_of(py, &t)?)?.unbind())
         })
     }
@@ -240,8 +241,8 @@ impl MeshState {
                 return Ok(py.None());
             }
             let keys = topo(py, intern!(py, "TOPO_KEYS"))?;
-            let job = PyDict::new_bound(py);
-            for k in keys.iter()? {
+            let job = PyDict::new(py);
+            for k in keys.try_iter()? {
                 let k = k?;
                 let arr = g!(slf, arr);
                 if arr.contains(&k)? {
@@ -260,13 +261,13 @@ impl MeshState {
             if !g!(slf, topo).is_none() || set_of(py, job)?.ne(set_of(py, packed)?)? {
                 return Ok(false);
             }
-            for item in job.call_method0(intern!(py, "items"))?.iter()? {
+            for item in job.call_method0(intern!(py, "items"))?.try_iter()? {
                 let (k, a) = unpack2(py, &item?)?;
                 if !g!(slf, arr).call_method1(intern!(py, "get"), (k,))?.is(&a) {
                     return Ok(false);
                 }
             }
-            for k in job.iter()? {
+            for k in job.try_iter()? {
                 g!(slf, arr).del_item(k?)?;
             }
             slf.borrow_mut().topo = packed.clone().unbind();
@@ -285,7 +286,7 @@ impl MeshState {
             let py = slf.py();
             let packed_bytes = topo(py, intern!(py, "packed_bytes"))?;
             let mut total = 0i64.into_py(py).into_bound(py);
-            for a in g!(slf, arr).call_method0(intern!(py, "values"))?.iter()? {
+            for a in g!(slf, arr).call_method0(intern!(py, "values"))?.try_iter()? {
                 total = total.add(a?.getattr(intern!(py, "nbytes"))?)?;
             }
             let total = int_of(py, &total)?;
@@ -299,21 +300,21 @@ impl MeshState {
     fn apply_record(slf: &Bound<'_, Self>, rec: &Bound<'_, PyAny>, forward: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         guard(|| {
             let py = slf.py();
-            let out = PySet::empty_bound(py)?;
+            let out = PySet::empty(py)?;
             let a = rec.getattr(intern!(py, "adapter"))?;
             let missing = eng(py)?.getattr(intern!(py, "MISSING"))?;
-            for item in rec.getattr(intern!(py, "changes"))?.call_method0(intern!(py, "items"))?.iter()? {
+            for item in rec.getattr(intern!(py, "changes"))?.call_method0(intern!(py, "items"))?.try_iter()? {
                 let (path, pair) = unpack2(py, &item?)?;
                 let (old, new) = unpack2(py, &pair)?;
                 let v = if forward.is_truthy()? { new } else { old };
-                let k = PyTuple::new_bound(py, [&a, &path]);
+                let k = PyTuple::new(py, [&a, &path]);
                 let values = g!(slf, values);
                 if v.is(&missing) {
                     values.call_method1(intern!(py, "pop"), (k, py.None()))?;
                 } else {
                     values.set_item(k, v)?;
                 }
-                out.add(PyTuple::new_bound(py, [intern!(py, DATA_MARK).clone().into_any(), a.clone(), path]))?;
+                out.add(PyTuple::new(py, [intern!(py, DATA_MARK).clone().into_any(), a.clone(), path]))?;
             }
             Ok(out.into_any().unbind())
         })
@@ -353,9 +354,9 @@ impl MeshState {
             let old_keys = Self::all_keys(slf)?.into_bound(py);   // no unpacking only to be replaced
             let counts = dict_of(py, &snap.getattr(intern!(py, "counts"))?)?;
             slf.borrow_mut().counts = counts.unbind();
-            let arrays = PyDict::new_bound(py);
+            let arrays = PyDict::new(py);
             let n = np(py)?;
-            for item in snap.getattr(intern!(py, "arrays"))?.call_method0(intern!(py, "items"))?.iter()? {
+            for item in snap.getattr(intern!(py, "arrays"))?.call_method0(intern!(py, "items"))?.try_iter()? {
                 let (k, v) = unpack2(py, &item?)?;
                 if topo_keys.contains(&k)? {
                     // R080: nothing writes topology in place (a change of it is a new snapshot), so the baseline holds
@@ -368,7 +369,7 @@ impl MeshState {
                     }
                     arrays.set_item(k, a)?;
                 } else {
-                    let kw = PyDict::new_bound(py);
+                    let kw = PyDict::new(py);
                     kw.set_item(intern!(py, "copy"), true)?;
                     arrays.set_item(k, n.getattr(intern!(py, "array"))?.call((v,), Some(&kw))?)?;
                 }
@@ -388,8 +389,8 @@ impl MeshState {
         guard(|| {
             let py = slf.py();
             let counts = dict_of(py, &g!(slf, counts))?;
-            let arrays = PyDict::new_bound(py);
-            for item in Self::get_arrays(slf)?.into_bound(py).call_method0(intern!(py, "items"))?.iter()? {
+            let arrays = PyDict::new(py);
+            for item in Self::get_arrays(slf)?.into_bound(py).call_method0(intern!(py, "items"))?.try_iter()? {
                 let (k, v) = unpack2(py, &item?)?;
                 arrays.set_item(k, v.call_method0(intern!(py, "copy"))?)?;
             }
@@ -399,7 +400,7 @@ impl MeshState {
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject {
-        PyTuple::new_bound(py, MS).into_py(py)
+        PyTuple::new(py, MS).into_py(py)
     }
 
     /// A copy (copy.deepcopy, pickle): rebuilt by the constructor, then every slot set as the reference's are.
@@ -408,7 +409,7 @@ impl MeshState {
             let py = slf.py();
             let m = slf.borrow();
             let args = (m.counts.clone_ref(py), m.arr.clone_ref(py), m.values.clone_ref(py));
-            let state = PyTuple::new_bound(py, [&m.counts, &m.arr, &m.removed, &m.values, &m.snaps, &m.topo]);
+            let state = PyTuple::new(py, [&m.counts, &m.arr, &m.removed, &m.values, &m.snaps, &m.topo]);
             Ok((slf.get_type(), args, state).into_py(py))
         })
     }
@@ -434,7 +435,7 @@ impl MeshState {
     }
 
     fn __clear__(&mut self) {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             for f in [&mut self.counts, &mut self.arr, &mut self.removed, &mut self.values, &mut self.snaps,
                       &mut self.topo] {
                 *f = py.None();
@@ -474,7 +475,7 @@ fn share_chain<'py>(py: Python<'py>, prev: &Bound<'py, PyAny>, step: &Bound<'py,
     let items = step.getattr(before)?.getattr(arrays)?.call_method0(intern!(py, "items"))?;
     let view_bits = delta_fn(py, intern!(py, "view_bits"))?;
     let equal = np(py)?.getattr(intern!(py, "array_equal"))?;
-    for item in py.get_type_bound::<PyList>().call1((items,))?.iter()? {
+    for item in py.get_type::<PyList>().call1((items,))?.try_iter()? {
         let (key, a) = unpack2(py, &item?)?;
         let b = ps.getattr(after)?.getattr(arrays)?.call_method1(intern!(py, "get"), (&key,))?;
         let (dtype, shape) = (intern!(py, "dtype"), intern!(py, "shape"));
@@ -499,7 +500,7 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
         None => e.getattr(target_s),
     };
     let kind_of = |meta: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
-        match meta.downcast_exact::<PyDict>() {
+        match meta.cast_exact::<PyDict>() {
             Ok(d) => Ok(d.get_item(intern!(py, "kind"))?.unwrap_or_else(|| delta_s.clone().into_any())),
             Err(_) => meta.call_method1(intern!(py, "get"), (intern!(py, "kind"), delta_s)),
         }
@@ -539,12 +540,12 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
         }
         if !blobs.is_empty() {
             let st = states.get_item(&target)?;
-            let ms = st.downcast_exact::<MeshState>().ok();
+            let ms = st.cast_exact::<MeshState>().ok();
             let light = match ms {
                 Some(m) => g!(m, arr),
                 None => st.getattr(intern!(py, "light"))?,
             };
-            let r = run.call1((PyList::new_bound(py, &blobs), light, forward))?;
+            let r = run.call1((PyList::new(py, &blobs), light, forward))?;
             let (done, keys) = unpack2(py, &r)?;     // deltas: channels only (R069)
             if keys.is_truthy()? {
                 keys_of(changed, &target)?.call_method1(intern!(py, "update"), (&keys,))?;
@@ -590,14 +591,14 @@ fn records<'py>(py: Python<'py>, step: &Bound<'py, PyAny>, forward: bool, states
                 changed: &Bound<'py, PyDict>) -> PyResult<()> {
     let snaps = if step.getattr(intern!(py, "kind"))?.eq(intern!(py, "DATA"))? {
         let extra = step.getattr(intern!(py, "extra"))?;
-        let extra = if extra.is_truthy()? { extra } else { PyDict::new_bound(py).into_any() };
+        let extra = if extra.is_truthy()? { extra } else { PyDict::new(py).into_any() };
         extra.call_method1(intern!(py, "get"), (intern!(py, SNAPSHOTS_KEY),))?
     } else {
         py.None().into_bound(py)
     };
     let recs = step.getattr(intern!(py, "records"))?;
     let recs = if forward { recs } else { builtin(py, intern!(py, "reversed"))?.call1((recs,))? };
-    for rec in recs.iter()? {
+    for rec in recs.try_iter()? {
         let rec = rec?;
         let rs = states.call_method1(intern!(py, "get"), (rec.getattr(intern!(py, "target"))?,))?;
         if !rs.is_none() {
@@ -624,7 +625,7 @@ fn mesh<'py>(py: Python<'py>, entry: &Bound<'py, PyAny>, step: &Bound<'py, PyAny
         let deltas = step.getattr(intern!(py, "deltas"))?;
         if deltas.is_truthy()? {
             let keys = keys_of(changed, &target)?;
-            for d in deltas.iter()? {
+            for d in deltas.try_iter()? {
                 let d = d?;
                 st.call_method1(intern!(py, "apply_delta"), (&d, forward))?;
                 keys.call_method1(intern!(py, "add"), (d.getattr(intern!(py, "key"))?,))?;
@@ -636,12 +637,12 @@ fn mesh<'py>(py: Python<'py>, entry: &Bound<'py, PyAny>, step: &Bound<'py, PyAny
         let res = join_hook.call1((step, forward, states))?;
         keys_of(changed, &target)?.call_method1(intern!(py, "add"), (intern!(py, TOPO_MARK),))?;
         if res.is_instance_of::<PyDict>() {
-            for item in res.call_method0(intern!(py, "items"))?.iter()? {
+            for item in res.call_method0(intern!(py, "items"))?.try_iter()? {
                 let (uid, keys) = unpack2(py, &item?)?;
                 keys_of(changed, &uid)?.call_method1(intern!(py, "update"), (keys,))?;
             }
         } else if !res.is_none() {
-            for uid in res.iter()? {
+            for uid in res.try_iter()? {
                 keys_of(changed, &uid?)?.call_method1(intern!(py, "add"), (intern!(py, TOPO_MARK),))?;
             }
         }
@@ -674,10 +675,10 @@ impl History {
             let a = bind(py, "History", &["uid", "members"], 1, args, kwargs)?;
             let uid = a[0].clone().unwrap();
             let members = match &a[1] {
-                Some(m) if m.is_truthy()? => py.get_type_bound::<PyList>().call1((m,))?,
-                _ => PyList::new_bound(py, [&uid]).into_any(),
+                Some(m) if m.is_truthy()? => py.get_type::<PyList>().call1((m,))?,
+                _ => PyList::new(py, [&uid]).into_any(),
             };
-            Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty_bound(py).into_any().unbind(),
+            Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty(py).into_any().unbind(),
                          cursor: 0i64.into_py(py), enabled: true.into_py(py), morph_target: py.None(),
                          unknown: 0i64.into_py(py), recovered_cursor: py.None() })
         })
@@ -713,7 +714,7 @@ impl History {
             let hi = g!(slf, entries).len()?;
             if g!(slf, unknown).is_truthy()? {
                 let is_unknown = facade(py, STEP, intern!(py, "is_unknown"))?;
-                for (i, e) in g!(slf, entries).iter()?.enumerate() {
+                for (i, e) in g!(slf, entries).try_iter()?.enumerate() {
                     let e = e?;
                     if e.getattr(intern!(py, "step"))?.is_none()
                         && is_unknown.call1((e.getattr(intern!(py, "_bc"))?.get_item(0)?,))?.is_truthy()? {
@@ -798,7 +799,7 @@ impl History {
         guard(|| {
             let py = slf.py();
             let mut m = slf.borrow_mut();
-            m.entries = PyList::empty_bound(py).into_any().unbind();
+            m.entries = PyList::empty(py).into_any().unbind();
             m.cursor = 0i64.into_py(py);
             m.morph_target = py.None();
             Ok(())
@@ -808,8 +809,8 @@ impl History {
     fn positions_of(slf: &Bound<'_, Self>, target: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         guard(|| {
             let py = slf.py();
-            let out = PyList::empty_bound(py);
-            for (i, e) in g!(slf, entries).iter()?.enumerate() {
+            let out = PyList::empty(py);
+            for (i, e) in g!(slf, entries).try_iter()?.enumerate() {
                 if e?.getattr(intern!(py, "target"))?.eq(target)? {
                     out.append(i)?;
                 }
@@ -831,15 +832,15 @@ impl History {
             } else {
                 unpack2(py, &slf.call_method0(intern!(py, "reach"))?)?
             };
-            let pos = if pos.is_exact_instance_of::<PyLong>() { pos.clone() } else { int_of(py, pos)? };
+            let pos = if pos.is_exact_instance_of::<PyInt>() { pos.clone() } else { int_of(py, pos)? };
             let pos = py_max(lo, py_min(pos, hi)?)?;
-            let changed = PyDict::new_bound(py);
+            let changed = PyDict::new(py);
             let cur = g!(slf, cursor);
             if pos.ne(&cur)? {
                 let forward = pos.gt(&cur)?;
                 let all = g!(slf, entries);
-                let fast = match all.downcast_exact::<PyList>() {
-                    Ok(l) if cur.is_exact_instance_of::<PyLong>() && pos.is_exact_instance_of::<PyLong>() => {
+                let fast = match all.cast_exact::<PyList>() {
+                    Ok(l) if cur.is_exact_instance_of::<PyInt>() && pos.is_exact_instance_of::<PyInt>() => {
                         match (cur.extract::<usize>(), pos.extract::<usize>()) {
                             (Ok(c), Ok(p)) => Some((l, c, p)),
                             _ => None,     // negative or huge: Python's indexing
@@ -859,7 +860,7 @@ impl History {
                         } else {
                             range.call1((cur.sub(1)?, pos.sub(1)?, -1))?
                         };
-                        order.iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?
+                        order.try_iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?
                     }
                 };
                 let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
@@ -876,9 +877,9 @@ impl History {
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
         guard(|| {
             let py = slf.py();
-            let state = PyDict::new_bound(py);
+            let state = PyDict::new(py);
             if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {
-                state.update(d.downcast::<PyDict>()?.as_mapping())?;
+                state.update(d.cast::<PyDict>()?.as_mapping())?;
             }
             for name in HS {
                 state.set_item(name, slf.getattr(*name)?)?;
@@ -890,7 +891,7 @@ impl History {
     fn __setstate__(slf: &Bound<'_, Self>, state: &Bound<'_, PyDict>) -> PyResult<()> {
         guard(|| {
             for (k, v) in state.iter() {
-                slf.setattr(k.downcast_into::<PyString>()?, v)?;
+                slf.setattr(k.cast_into::<PyString>()?, v)?;
             }
             Ok(())
         })
@@ -905,7 +906,7 @@ impl History {
     }
 
     fn __clear__(&mut self) {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             for f in [&mut self.uid, &mut self.members, &mut self.entries, &mut self.cursor, &mut self.enabled,
                       &mut self.morph_target, &mut self.unknown, &mut self.recovered_cursor] {
                 *f = py.None();
@@ -922,15 +923,15 @@ fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTu
     guard(|| {
         let py = histories.py();
         let tuple = |o: &Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
-            match o.downcast_exact::<PyList>() {
+            match o.cast_exact::<PyList>() {
                 Ok(l) => Ok(l.to_tuple().into_any()),
-                Err(_) => py.get_type_bound::<PyTuple>().call1((o,)),
+                Err(_) => py.get_type::<PyTuple>().call1((o,)),
             }
         };
         let mut out = Vec::new();
-        for h in histories.call_method0(intern!(py, "values"))?.iter()? {
+        for h in histories.call_method0(intern!(py, "values"))?.try_iter()? {
             let h = h?;
-            let t = match h.downcast_exact::<History>() {
+            let t = match h.cast_exact::<History>() {
                 Ok(c) => {  // fields cloned out before len and tuple, which may run Python that sets them
                     let (uid, cursor, entries) = {
                         let b = c.borrow();
@@ -946,9 +947,9 @@ fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTu
                     [uid, cursor, n, tuple(&h.getattr(intern!(py, "members"))?)?]
                 }
             };
-            out.push(PyTuple::new_bound(py, t));
+            out.push(PyTuple::new(py, t));
         }
-        Ok(PyTuple::new_bound(py, out))
+        Ok(PyTuple::new(py, out))
     })
 }
 
@@ -959,7 +960,7 @@ fn scrub_fields<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
         let py = h.py();
         let n = |entries: Bound<'py, PyAny>| entries.len().map(|n| n.into_py(py).into_bound(py));
-        let t = match h.downcast_exact::<History>() {
+        let t = match h.cast_exact::<History>() {
             Ok(c) => {  // cursor and entries cloned out before len, which may run Python that sets them
                 let (cursor, entries) = {
                     let b = c.borrow();
@@ -974,7 +975,7 @@ fn scrub_fields<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
                 [cursor, n, h.getattr(intern!(py, "morph_target"))?]
             }
         };
-        Ok(PyTuple::new_bound(py, t))
+        Ok(PyTuple::new(py, t))
     })
 }
 

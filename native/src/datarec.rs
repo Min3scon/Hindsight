@@ -18,11 +18,12 @@
 //! So the reference's marshal compare would `continue` too, and `changed` is not asked either way (the equivalence
 //! tests log every call to an adapter's own `changed`).
 
+use crate::{IntoPy, PyObject};
 use pyo3::exceptions::{PyAttributeError, PyException};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyList, PyModule, PySet, PyString, PyTuple};
 use std::ptr::addr_of_mut;
 
@@ -30,7 +31,7 @@ use crate::guard;
 
 const MAX_DEPTH: u32 = 64;
 
-const FALLBACK: &str = r#"
+const FALLBACK: &std::ffi::CStr = cr#"
 import marshal
 
 
@@ -88,14 +89,14 @@ def moves_only(DR, changes):
             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
 "#;
 
-static FB: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static MARSHAL: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static METHOD_TYPE: GILOnceCell<PyObject> = GILOnceCell::new();
-static STRICT: GILOnceCell<PyObject> = GILOnceCell::new(); // this module's same_values (R070)
+static FB: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static MARSHAL: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static METHOD_TYPE: PyOnceLock<PyObject> = PyOnceLock::new();
+static STRICT: PyOnceLock<PyObject> = PyOnceLock::new(); // this module's same_values (R070)
 
 /// A global of the datarec module: its dict first (what LOAD_GLOBAL reads), else an attribute lookup.
 fn global<'py>(dr: &Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(m) = dr.downcast::<PyModule>() {
+    if let Ok(m) = dr.cast::<PyModule>() {
         if let Some(v) = m.dict().get_item(name)? {
             return Ok(v);
         }
@@ -106,14 +107,14 @@ fn global<'py>(dr: &Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<
 fn fallback(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     Ok(FB
         .get_or_try_init(py, || {
-            PyModule::from_code_bound(py, FALLBACK, "hindsight_native/datarec.py", "hindsight_native._datarec")
+            PyModule::from_code(py, FALLBACK, c"hindsight_native/datarec.py", c"hindsight_native._datarec")
                 .map(Bound::unbind)
         })?
         .bind(py))
 }
 
 fn marshal_dumps(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    MARSHAL.get_or_try_init(py, || py.import_bound("marshal").map(Bound::unbind))?.bind(py).getattr(intern!(py, "dumps"))
+    MARSHAL.get_or_try_init(py, || py.import("marshal").map(Bound::unbind))?.bind(py).getattr(intern!(py, "dumps"))
 }
 
 fn owned<'py>(py: Python<'py>, p: *mut ffi::PyObject) -> PyResult<Bound<'py, PyAny>> {
@@ -150,9 +151,9 @@ impl Truth<'_> {
 
 fn truth(o: Bound<'_, PyAny>) -> Truth<'_> {
     let py = o.py();
-    if o.is(&*pyo3::types::PyBool::new_bound(py, true)) {
+    if o.is(&*pyo3::types::PyBool::new(py, true)) {
         Truth::Known(true)
-    } else if o.is(&*pyo3::types::PyBool::new_bound(py, false)) {
+    } else if o.is(&*pyo3::types::PyBool::new(py, false)) {
         Truth::Known(false)
     } else {
         Truth::Obj(o)
@@ -305,8 +306,8 @@ fn same_values_body(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny
     }
     // ks = [k for k, v in new.items() if old[k] is not v]
     let mut ks = Vec::new();
-    for item in new.call_method0(intern!(py, "items"))?.iter()? {
-        let mut it = item?.iter()?;
+    for item in new.call_method0(intern!(py, "items"))?.try_iter()? {
+        let mut it = item?.try_iter()?;
         let k = it.next().ok_or_else(|| PyException::new_err("unpack"))??;
         let v = it.next().ok_or_else(|| PyException::new_err("unpack"))??;
         if it.next().is_some() {
@@ -319,7 +320,7 @@ fn same_values_body(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny
     let dumps = marshal_dumps(py)?;
     let side = |d: &Bound<'_, PyAny>| -> PyResult<PyObject> {
         let vals = ks.iter().map(|k| d.get_item(k)).collect::<PyResult<Vec<_>>>()?;
-        Ok(dumps.call1((PyList::new_bound(py, vals), 2))?.unbind())
+        Ok(dumps.call1((PyList::new(py, vals), 2))?.unbind())
     };
     let a = side(old)?;
     let b = side(new)?;
@@ -333,10 +334,10 @@ fn datarec_fast_diff_ok(py: Python<'_>, dr: &Bound<'_, PyAny>) -> PyResult<bool>
     guard(|| {
         let ad = global(dr, intern!(py, "adapters"))?;
         let base = ad.getattr(intern!(py, "Adapter"))?.getattr(intern!(py, "changed"))?;
-        for a in ad.getattr(intern!(py, "ADAPTERS"))?.call_method0(intern!(py, "values"))?.iter()? {
+        for a in ad.getattr(intern!(py, "ADAPTERS"))?.call_method0(intern!(py, "values"))?.try_iter()? {
             let f = getattr_or(&a?.getattr(intern!(py, "changed"))?, intern!(py, "__func__"), py.None().into_bound(py))?;
             if !f.is(&base)
-                && !getattr_or(&f, intern!(py, "equal_means_unchanged"), pyo3::types::PyBool::new_bound(py, false).to_owned().into_any())?
+                && !getattr_or(&f, intern!(py, "equal_means_unchanged"), pyo3::types::PyBool::new(py, false).to_owned().into_any())?
                     .is_truthy()?
             {
                 return Ok(false);
@@ -349,7 +350,7 @@ fn datarec_fast_diff_ok(py: Python<'_>, dr: &Bound<'_, PyAny>) -> PyResult<bool>
 // ------------------------------------------------------------------------------------------------ _diff
 /// An exact dict whose keys are all exact 2-tuples of exact str.
 fn plain_keys(d: &Bound<'_, PyDict>) -> bool {
-    d.iter().all(|(k, _)| match k.downcast_exact::<PyTuple>() {
+    d.iter().all(|(k, _)| match k.cast_exact::<PyTuple>() {
         Ok(t) => {
             t.len() == 2
                 && t.get_item(0).map_or(false, |x| x.is_exact_instance_of::<PyString>())
@@ -363,7 +364,7 @@ fn plain_keys(d: &Bound<'_, PyDict>) -> bool {
 #[pyfunction]
 fn datarec_diff(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, new: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
-        if let (Ok(o), Ok(n)) = (old.downcast_exact::<PyDict>(), new.downcast_exact::<PyDict>()) {
+        if let (Ok(o), Ok(n)) = (old.cast_exact::<PyDict>(), new.cast_exact::<PyDict>()) {
             if plain_keys(o) && plain_keys(n) {
                 return diff_fast(py, dr, o, n);
             }
@@ -375,8 +376,8 @@ fn datarec_diff(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, n
 fn diff_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyDict>, new: &Bound<'_, PyDict>) -> PyResult<PyObject> {
     let adapters = global(dr, intern!(py, "adapters"))?;
     let missing = global(dr, intern!(py, "MISSING"))?;
-    let out = PyDict::new_bound(py);
-    let failed = PySet::empty_bound(py)?;
+    let out = PyDict::new(py);
+    let failed = PySet::empty(py)?;
     let exact = truth(global(dr, intern!(py, "_fast_diff_ok"))?.call0()?);
     let dumps = marshal_dumps(py)?;
     let keys = owned(py, unsafe {
@@ -387,9 +388,9 @@ fn diff_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyDict>, new
     let adapter_ok = global(dr, intern!(py, "adapter_ok"))?;
     let body = intern!(py, "body:");
     let mut base: Option<Option<Bound<'_, PyAny>>> = None; // adapters.Adapter.changed, read once when first needed
-    for k in keys.iter()? {
+    for k in keys.try_iter()? {
         let k = k?;
-        let kt = k.downcast::<PyTuple>()?;
+        let kt = k.cast::<PyTuple>()?;
         let (aid, path) = (kt.get_item(0)?, kt.get_item(1)?);
         if failed.contains(&aid)? || !adapter_ok.call1((&aid,))?.is_truthy()? {
             continue;
@@ -457,7 +458,7 @@ fn diff_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyDict>, new
     if failed.len() == 0 {
         return Ok(out.into_any().unbind());
     }
-    let kept = PyDict::new_bound(py);
+    let kept = PyDict::new(py);
     for (k, v) in out.items().iter().map(|it| it.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()).collect::<PyResult<Vec<_>>>()? {
         if !failed.contains(k.get_item(0)?)? {
             kept.set_item(k, v)?;
@@ -467,7 +468,7 @@ fn diff_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyDict>, new
 }
 
 fn method_type(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
-    Ok(METHOD_TYPE.get_or_try_init(py, || py.import_bound("types")?.getattr("MethodType").map(Bound::unbind))?.bind(py))
+    Ok(METHOD_TYPE.get_or_try_init(py, || py.import("types")?.getattr("MethodType").map(Bound::unbind))?.bind(py))
 }
 
 // ------------------------------------------------------------------------------------------------ _data_diff
@@ -476,7 +477,7 @@ fn method_type(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
 fn datarec_data_diff(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny>, new: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
         let out = global(dr, intern!(py, "_diff"))?.call1((old, new))?;
-        for k in global(dr, intern!(py, "_moves_only"))?.call1((&out,))?.iter()? {
+        for k in global(dr, intern!(py, "_moves_only"))?.call1((&out,))?.try_iter()? {
             out.del_item(k?)?;
         }
         Ok(out.unbind())
@@ -488,8 +489,8 @@ fn datarec_data_diff(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAn
 #[pyfunction]
 fn datarec_moves_only(py: Python<'_>, dr: &Bound<'_, PyAny>, changes: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
-        if let Ok(ch) = changes.downcast_exact::<PyDict>() {
-            if ch.iter().all(|(_, v)| v.downcast_exact::<PyTuple>().map_or(false, |t| t.len() == 2)) {
+        if let Ok(ch) = changes.cast_exact::<PyDict>() {
+            if ch.iter().all(|(_, v)| v.cast_exact::<PyTuple>().map_or(false, |t| t.len() == 2)) {
                 return moves_fast(py, dr, ch);
             }
         }
@@ -530,16 +531,16 @@ fn moves_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, ch: &Bound<'_, PyDict>) -> 
         }
     }
     // old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set() for v in the slots pair)
-    let slots = match ch.get_item(PyTuple::new_bound(py, [object.as_any(), intern!(py, "slots").as_any()]))? {
-        Some(v) => v.downcast_into::<PyTuple>()?, // a 2-tuple (moves_only)
-        None => PyTuple::new_bound(py, [&missing, &missing]),
+    let slots = match ch.get_item(PyTuple::new(py, [object.as_any(), intern!(py, "slots").as_any()]))? {
+        Some(v) => v.cast_into::<PyTuple>()?, // a 2-tuple (moves_only)
+        None => PyTuple::new(py, [&missing, &missing]),
     };
     let mut sets = Vec::with_capacity(2);
     for v in slots.iter() {
-        let s = PySet::empty_bound(py)?;
+        let s = PySet::empty(py)?;
         if !v.is(&missing) {
-            for row in slice(&v, None, Some(-1))?.iter()? {
-                for m in slice(&row?, Some(1), None)?.iter()? {
+            for row in slice(&v, None, Some(-1))?.try_iter()? {
+                for m in slice(&row?, Some(1), None)?.try_iter()? {
                     let m = m?;
                     if m.is_truthy()? {
                         s.add(m)?;
@@ -550,7 +551,7 @@ fn moves_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, ch: &Bound<'_, PyDict>) -> 
         sets.push(s);
     }
     let slotted = owned(py, unsafe { ffi::PyNumber_Xor(sets[0].as_ptr(), sets[1].as_ptr()) })?;
-    let out = PyList::empty_bound(py);
+    let out = PyList::empty(py);
     for (k, a, b) in &items {
         if !(a.is(&missing) || b.is(&missing)) {
             continue;

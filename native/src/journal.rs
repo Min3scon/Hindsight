@@ -13,6 +13,7 @@
 //! pinning their buffers; the thread encodes and writes it; the pins go back to the main thread, which releases them
 //! at its next call. A write error is kept for the next `journal_drain`, as the Python writer kept it.
 
+use crate::PyObject;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::mem::ManuallyDrop;
@@ -54,7 +55,7 @@ fn journal_fault(op: Option<&str>, n: u64, errno: i32, short: bool) -> PyResult<
 fn journal_calls(py: Python<'_>) -> PyResult<PyObject> {
     let mut f = hook();
     ON.store(true, Ordering::Relaxed);
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     for (i, k) in OPS.iter().enumerate() {
         d.set_item(k, f.calls[i])?;
     }
@@ -69,8 +70,8 @@ fn journal_calls(py: Python<'_>) -> PyResult<PyObject> {
 /// does), the file name.
 fn os_error(py: Python<'_>, e: &io::Error, name: Option<&str>) -> PyErr {
     let r = (|| -> PyResult<PyErr> {
-        let os = py.import_bound("os")?;
-        let ty = py.get_type_bound::<PyOSError>();
+        let os = py.import("os")?;
+        let ty = py.get_type::<PyOSError>();
         let v = if let Some(h) = e.get_ref().and_then(|x| x.downcast_ref::<Hooked>()) {
             ty.call1((h.0, os.call_method1("strerror", (h.0,))?))?
         } else if let Some(code) = e.raw_os_error() {
@@ -84,7 +85,7 @@ fn os_error(py: Python<'_>, e: &io::Error, name: Option<&str>) -> PyErr {
         } else {
             ty.call1((e.to_string(),))?
         };
-        Ok(PyErr::from_value_bound(v))
+        Ok(PyErr::from_value(v))
     })();
     r.unwrap_or_else(|x| x)
 }
@@ -92,8 +93,8 @@ fn os_error(py: Python<'_>, e: &io::Error, name: Option<&str>) -> PyErr {
 /// An fsync error that means "this file system has nothing to sync" (some network and FUSE ones), not "the data
 /// didn't reach the disk".
 fn no_sync(py: Python<'_>, err: &PyErr) -> PyResult<bool> {
-    let n = err.value_bound(py).getattr("errno")?;
-    let m = py.import_bound("errno")?;
+    let n = err.value(py).getattr("errno")?;
+    let m = py.import("errno")?;
     for k in ["EINVAL", "ENOTSUP", "EOPNOTSUPP"] {
         if let Ok(v) = m.getattr(k) {
             if n.eq(v)? {
@@ -141,7 +142,7 @@ impl<'py> Records for PyRecords<'_, 'py> {
     type Err = PyErr;
 
     fn payload(&mut self, n: usize, fill: &mut dyn FnMut(&mut [u8])) -> PyResult<Bound<'py, PyBytes>> {
-        PyBytes::new_bound_with(self.py, n, |b| {
+        PyBytes::new_with(self.py, n, |b| {
             fill(b);
             Ok(())
         })
@@ -157,9 +158,9 @@ impl<'py> Records for PyRecords<'_, 'py> {
         }
         let py = self.py;
         let header = if hb.is_empty() {
-            Some(PyDict::new_bound(py).into_any())
+            Some(PyDict::new(py).into_any())
         } else {
-            match stepjson::json_loads(py, PyBytes::new_bound(py, hb).as_any()) {
+            match stepjson::json_loads(py, PyBytes::new(py, hb).as_any()) {
                 Ok(v) => Some(v),
                 Err(e) if e.is_instance_of::<PyValueError>(py) => None, // UnicodeDecodeError too
                 Err(e) => return Err(e),
@@ -175,7 +176,7 @@ impl<'py> Records for PyRecords<'_, 'py> {
 
 /// int(v) clamped to 0..=u64::MAX, as min and max of the reference clamp it.
 fn as_size(py: Python<'_>, v: &Bound<'_, PyAny>) -> PyResult<u64> {
-    let n = py.get_type_bound::<pyo3::types::PyLong>().call1((v,))?;
+    let n = py.get_type::<pyo3::types::PyInt>().call1((v,))?;
     if n.lt(0)? {
         return Ok(0);
     }
@@ -194,14 +195,14 @@ fn header_json(py: Python<'_>, header: &Bound<'_, PyAny>) -> PyResult<Vec<u8>> {
 
 /// A payload as append writes it: an exact bytes object as it is, anything else through bytes().
 fn exact_bytes<'py>(py: Python<'py>, p: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
-    match p.downcast_exact::<PyBytes>() {
+    match p.cast_exact::<PyBytes>() {
         Ok(b) => Ok(b.clone()),
-        Err(_) => Ok(py.get_type_bound::<PyBytes>().call1((p,))?.downcast_into::<PyBytes>()?),
+        Err(_) => Ok(py.get_type::<PyBytes>().call1((p,))?.cast_into::<PyBytes>()?),
     }
 }
 
 fn rtype_code(r: &Bound<'_, PyAny>) -> PyResult<u8> {
-    if let Ok(s) = r.downcast::<PyString>() {
+    if let Ok(s) = r.cast::<PyString>() {
         if let Ok(s) = s.to_cow() {
             if let Some(i) = NAMES.iter().position(|n| *n == s) {
                 return Ok(i as u8 + 1);
@@ -249,14 +250,14 @@ impl Journal {
         guard(|| {
             let truthy = |v: Option<&Bound<'_, PyAny>>| v.map_or(Ok(false), |v| v.is_truthy());
             let (keep, discard) = (truthy(keep)?, truthy(discard)?);
-            let osp = py.import_bound("os")?.getattr("path")?;
+            let osp = py.import("os")?.getattr("path")?;
             let p: String = osp.call_method1("abspath", (path,))?.extract()?;
             let parent: String = osp.call_method1("dirname", (&p,))?.extract()?;
             if !parent.is_empty() {
                 fs::create_dir_all(&parent).map_err(|e| os_error(py, &e, Some(&parent)))?;
             }
             let oserr = |e: io::Error| os_error(py, &e, Some(&p));
-            let recs = if keep { Some(PyList::empty_bound(py)) } else { None };
+            let recs = if keep { Some(PyList::empty(py)) } else { None };
             let mut sink = recs.as_ref().map(|r| PyRecords::new(py, r));
             let (inner, read) = open(&p, discard && !keep, sink.as_mut())?.map_err(oserr)?;
             let kept = recs.filter(|_| read).map(|r| (inner.size, r.unbind()));
@@ -274,20 +275,20 @@ impl Journal {
         #[pyo3(from_py_with = "given")] payload: Option<Bound<'_, PyAny>>,
     ) -> PyResult<u64> {
         guard(|| {
-            if py.allow_threads(|| self.inner().fh.is_none()) {
+            if py.detach(|| self.inner().fh.is_none()) {
                 return Err(PyValueError::new_err("journal is closed"));
             }
             *self.kept() = None;
             let code = rtype_code(rtype)?;
             let hb = header_json(py, header)?;
             let payload = match payload {
-                None => PyBytes::new_bound(py, b""),
+                None => PyBytes::new(py, b""),
                 Some(p) => exact_bytes(py, &p)?,
             };
             let data = payload.as_bytes();
             let prefix = record_prefix(code, &hb, data.len());
             let (at, n) = (data.as_ptr() as usize, data.len());
-            let r = py.allow_threads(|| {
+            let r = py.detach(|| {
                 // SAFETY: an exact bytes object (immutable), kept alive by `payload` until this returns
                 let data = unsafe { std::slice::from_raw_parts(at as *const u8, n) };
                 self.inner().append(&self.path, &prefix, data, record_crc(&prefix, data))
@@ -335,26 +336,26 @@ impl Journal {
                 None => true,
                 Some(v) => v.is_truthy()?,
             };
-            let r = py.allow_threads(|| self.inner().flush(&self.path, fsync));
+            let r = py.detach(|| self.inner().flush(&self.path, fsync));
             done(py, r, &self.path)
         })
     }
 
     fn size(&self, py: Python<'_>) -> u64 {
-        py.allow_threads(|| self.inner().size)
+        py.detach(|| self.inner().size)
     }
 
     #[pyo3(signature = (upto=None))]
     fn read(&self, py: Python<'_>, upto: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyList>> {
         guard(|| {
             let kept = self.kept().take();
-            let size = py.allow_threads(|| self.inner().size);
+            let size = py.detach(|| self.inner().size);
             if let (Some((at, recs)), None) = (kept, upto) {
                 if at == size {
                     return Ok(recs);
                 }
             }
-            let r = py.allow_threads(|| match self.inner().fh.as_mut() {
+            let r = py.detach(|| match self.inner().fh.as_mut() {
                 Some(w) => w.flush(),
                 None => Ok(()),
             });
@@ -363,7 +364,7 @@ impl Journal {
                 None => size,
                 Some(u) => as_size(py, u)?.min(size),
             };
-            let out = PyList::empty_bound(py);
+            let out = PyList::empty(py);
             if let Ok(f) = File::open(&self.path) {
                 scan(f, limit, Some(&mut PyRecords::new(py, &out)))?; // a read error ends it with what was read (OSError suppressed)
             }
@@ -375,7 +376,7 @@ impl Journal {
         guard(|| {
             *self.kept() = None;
             let want = as_size(py, size)?;
-            let r = py.allow_threads(|| {
+            let r = py.detach(|| {
                 let mut g = self.inner();
                 let size = want.min(g.size);
                 if let Some(mut w) = g.fh.take() {
@@ -392,7 +393,7 @@ impl Journal {
 
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         guard(|| {
-            let r = py.allow_threads(|| {
+            let r = py.detach(|| {
                 let mut g = self.inner();
                 if g.fh.is_none() {
                     return Ok(());
@@ -409,7 +410,7 @@ impl Journal {
     /// Test only: the process dies. What is buffered is written out (as the reference's file object closing), with
     /// no fsync and no close of the journal's own.
     fn _drop(&self, py: Python<'_>) -> PyResult<()> {
-        let r = py.allow_threads(|| match self.inner().fh.take() {
+        let r = py.detach(|| match self.inner().fh.take() {
             Some(mut w) => w.flush().map_err(Fail::Io),
             None => Ok(()),
         });
@@ -563,7 +564,7 @@ fn journal_pending(py: Python<'_>) -> usize {
 /// last write error since the last drain, as the Python writer's drain reported it.
 #[pyfunction]
 fn journal_drain(py: Python<'_>) -> PyResult<()> {
-    py.allow_threads(|| {
+    py.detach(|| {
         let mut w = writer();
         while w.pending > 0 {
             w = IDLE.wait(w).unwrap_or_else(|e| e.into_inner());
@@ -589,7 +590,7 @@ fn journal_stop(py: Python<'_>) {
     };
     drop(tx);
     if let Some(t) = t {
-        py.allow_threads(|| {
+        py.detach(|| {
             let _ = t.join();
         });
     }

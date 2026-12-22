@@ -28,6 +28,16 @@ use hindsight_core::by_size;
 use hindsight_core::delta::*;
 pub(crate) use hindsight_core::codec;
 
+/// pyo3 0.22's names for what 0.29 calls `Py<PyAny>` and `into_pyobject`. A conversion fails only without memory,
+/// and panics then, as 0.22's did.
+pub(crate) type PyObject = Py<PyAny>;
+pub(crate) trait IntoPy<'py>: IntoPyObject<'py> + Sized {
+    fn into_py(self, py: Python<'py>) -> PyObject {
+        pyo3::IntoPyObjectExt::into_py_any(self, py).expect("a Python object from a Rust value")
+    }
+}
+impl<'py, T: IntoPyObject<'py>> IntoPy<'py> for T {}
+
 pyo3::create_exception!(hindsight_native, CorruptStep, PyValueError, "A step blob is damaged or not a step at all.");
 pyo3::create_exception!(hindsight_native, UnknownEncoding, PyValueError, "A step in an encoding this build has no decoder for (a newer Hindsight's).");
 pyo3::create_exception!(hindsight_native, CorruptBlob, PyValueError, "Compressed data is damaged.");
@@ -166,7 +176,7 @@ fn diff<'py>(
         }
         let t = threads.unwrap_or_else(|| diff_auto_threads(a.len())).clamp(1, DIFF_MAX_THREADS);
         let parts = if t > 1 || a.len() >= DIFF_MIN_BYTES {
-            py.allow_threads(|| diff_parts(a, b, isz, w, t))
+            py.detach(|| diff_parts(a, b, isz, w, t))
         } else {
             diff_parts(a, b, isz, w, 1)
         };
@@ -174,7 +184,7 @@ fn diff<'py>(
         if k == 0 {
             return Ok(None);
         }
-        let ib = PyByteArray::new_bound_with(py, k * 4, |o| {
+        let ib = PyByteArray::new_with(py, k * 4, |o| {
             let mut j = 0;
             for (idx, _) in &parts {
                 for &i in idx {
@@ -184,7 +194,7 @@ fn diff<'py>(
             }
             Ok(())
         })?;
-        let vb = PyByteArray::new_bound_with(py, k * row, |o| {
+        let vb = PyByteArray::new_with(py, k * row, |o| {
             let mut at = 0;
             for (_, v) in &parts {
                 o[at..at + v.len()].copy_from_slice(v);
@@ -256,11 +266,11 @@ fn pack<'py>(
             None => return Ok(None),
         };
         let v = vb.bytes();
-        let tv = PyBytes::new_bound_with(py, w + k * row, |o| {
+        let tv = PyBytes::new_with(py, w + k * row, |o| {
             by_size!(isz, pack_vals(v, k, w, predict, o));
             Ok(())
         })?;
-        Ok(Some((code, PyBytes::new_bound(py, &ibytes), tv)))
+        Ok(Some((code, PyBytes::new(py, &ibytes), tv)))
     })
 }
 
@@ -301,7 +311,7 @@ fn dict_arrays(arrays: &Bound<'_, PyDict>) -> (Vec<Buf>, Vec<Arr>, Vec<Py<PyAny>
     // a list of the items first: nothing run below can change what is iterated
     for item in arrays.items().iter() {
         let Ok((k, v)) = item.extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>() else { continue };
-        let Ok(ks) = k.downcast::<PyString>() else { continue };
+        let Ok(ks) = k.cast::<PyString>() else { continue };
         let Ok(kb) = ks.to_str() else { continue };
         let Ok(isz) = v.getattr("itemsize").and_then(|x| x.extract::<usize>()) else { continue };
         if !matches!(isz, 1 | 2 | 4 | 8) {
@@ -342,12 +352,12 @@ fn apply_steps(
 ) -> PyResult<(usize, Vec<Py<PyAny>>)> {
     guard(|| {
         // the blobs: bytes objects (immutable), kept alive by these references
-        let owned: Vec<Bound<'_, PyBytes>> = blobs.iter().map_while(|b| b.downcast_into::<PyBytes>().ok()).collect();
+        let owned: Vec<Bound<'_, PyBytes>> = blobs.iter().map_while(|b| b.cast_into::<PyBytes>().ok()).collect();
         let slices: Vec<&[u8]> = owned.iter().map(|b| b.as_bytes()).collect();
         let (bufs, arrs, keys) = dict_arrays(arrays);
         let mut touched = vec![false; arrs.len()];
         let nt = threads.unwrap_or_else(|| auto_threads(&slices)).min(MAX_THREADS);
-        let done = py.allow_threads(|| run_steps(&slices, &arrs, &mut touched, forward, nt));
+        let done = py.detach(|| run_steps(&slices, &arrs, &mut touched, forward, nt));
         drop(bufs);
         let changed = touched.iter().zip(keys).filter(|(t, _)| **t).map(|(_, k)| k).collect();
         Ok((done, changed))
