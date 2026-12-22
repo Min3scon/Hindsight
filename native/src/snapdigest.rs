@@ -329,8 +329,8 @@ impl Dna<'_> {
             let txt = arr(&mut l.txt.iter().flat_map(|&(a, m)| [a, m]).collect::<Vec<_>>().into_iter(), true)?;
             ptrs.set_item(k, (size, out, run, txt))?;
         }
-        let idp = self.types.iter().position(|&x| x == b"IDProperty").and_then(|i| self.at.get(&i)).map_or(-1, |&x| self.strc[x].1 as i64);
-        Ok(PyTuple::new_bound(py, [idp.into_py(py), ptrs.into_any().unbind()]))
+        let sdna = |name: &[u8]| self.types.iter().position(|&x| x == name).and_then(|i| self.at.get(&i)).map_or(-1, |&x| self.strc[x].1 as i64);
+        Ok(PyTuple::new_bound(py, [sdna(b"IDProperty").into_py(py), ptrs.into_any().unbind(), sdna(b"LibraryWeakReference").into_py(py)]))
     }
 }
 
@@ -433,6 +433,8 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     }
     let (hs, so) = heads(raw)?;
     let idprop: i64 = info.get_item(0)?.extract()?;
+    // 4.2 gives what it appends a note of the file it came from: not the datablock's own
+    let weak: Option<i64> = if info.len()? > 2 { Some(info.get_item(2)?.extract()?) } else { None };
     let bl = blocks.iter()?.map(block).collect::<PyResult<Vec<_>>>()?;
     let k = kind(raw);
     let py_slice = |a: i64, e: i64| raw.get_item(PySlice::new_bound(py, a as isize, e as isize, 1));
@@ -463,7 +465,7 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     let mut kept = 0u64;
     let num: Vec<u64> = bl.iter().zip(&sdna).zip(&addr).map(|((b, &s), a)| {
         let c = b.1.as_deref();
-        let left = c.is_some_and(|c| NOT_OWN.contains(&c)) || s == idprop || (c == Some(&b"DATA"[..]) && held.contains(a));
+        let left = c.is_some_and(|c| NOT_OWN.contains(&c)) || s == idprop || weak == Some(s) || (c == Some(&b"DATA"[..]) && held.contains(a));
         if left { 0 } else { kept += 1; kept }
     }).collect();
     // numpy's order of the addresses, looked up at each call

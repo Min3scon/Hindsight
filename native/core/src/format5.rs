@@ -194,7 +194,8 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
         let want = u32_le(b, at + 4);
         let mut h = crc32fast::Hasher::new();
         let mut done = at + 8;
-        let next = starts.iter().copied().filter(|&q| q >= at + 8).chain(std::iter::once(end)).find(|&q| {
+        let later = &starts[starts.partition_point(|&q| q < at + 8)..];     // never searched again from the first
+        let next = later.iter().copied().chain(std::iter::once(end)).find(|&q| {
             h.update(&b[done..q]);
             done = q;
             h.clone().finalize() == want
@@ -209,7 +210,8 @@ pub fn part_salvage(b: &[u8], n: usize, begin: usize) -> (Option<&[u8]>, Vec<Fou
     while back > found {
         let mut acc = crc32fast::Hasher::new();
         let mut from = hi;
-        let hit = starts.iter().rev().copied().filter(|&c| c >= lo && c + 8 <= hi).find(|&c| {
+        let left = &starts[..starts.partition_point(|&c| c + 8 <= hi)];
+        let hit = left.iter().rev().copied().take_while(|&c| c >= lo).find(|&c| {
             let mut piece = crc32fast::Hasher::new();
             piece.update(&b[c + 8..from]);
             piece.combine(&acc);
@@ -237,16 +239,27 @@ pub fn part_build(first: u64, steps: &[&[u8]], crcs: &[u32], metas: &[u8]) -> Re
     Ok((out, lay.begin, whole))
 }
 
+/// The most `json_unpack` makes of what is stored: 1024 bytes for each and this many more. `json_pack` stores plain what
+/// would pass it.
+const JSON_SPARE: u64 = 64 << 20;
+
 /// A step part's metas as stored: through zstd level 3 when that is smaller (#175). The index part's JSON stays plain:
 /// older builds must read its format number.
 pub fn json_pack(json: &[u8]) -> Result<Vec<u8>, String> {
     let z = crate::codec::compress(json, crate::codec::ZSTD, false).map_err(|_| "format 5: JSON too large to compress".to_string())?;
-    Ok(if z.len() < json.len() { z } else { json.to_vec() })
+    let fits = crate::codec::plausible(json.len() as u64, z.len() as u64, 1024, JSON_SPARE);
+    Ok(if z.len() < json.len() && fits { z } else { json.to_vec() })
 }
 
 /// `json_pack` undone: the JSON, or None when the stored bytes start as a codec blob that doesn't decode.
 pub fn json_unpack(b: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
     match b.first() {
+        // zlib and LZ4 can't make more than 1032 and 255 bytes of one
+        Some(&crate::codec::ZSTD)
+            if !matches!(zstd_safe::get_frame_content_size(&b[1..]), Ok(Some(n)) if crate::codec::plausible(n, b.len() as u64, 1024, JSON_SPARE)) =>
+        {
+            None
+        }
         Some(&id) if id <= crate::codec::ZLIB_MAX => crate::codec::decompress(b, None).ok().map(std::borrow::Cow::Owned),
         _ => Some(std::borrow::Cow::Borrowed(b)),
     }
@@ -262,6 +275,16 @@ pub fn index_build(doc: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_unpack_has_a_limit_json_pack_keeps_to() {
+        let doc = vec![b' '; (JSON_SPARE + (8 << 20)) as usize];
+        let z = crate::codec::compress(&doc, crate::codec::ZSTD, false).unwrap_or_default();
+        assert!(z.len() < 8192);
+        assert_eq!(json_unpack(&z), None);
+        let stored = json_pack(&doc).unwrap();
+        assert!(stored == doc && json_unpack(&stored).as_deref() == Some(&doc[..]));
+    }
 
     /// A step with the prefix part_salvage finds: "HSS3" | CRC-32 of the bytes after the prefix | the bytes.
     fn step(body: &[u8]) -> Vec<u8> {
@@ -341,5 +364,25 @@ mod tests {
         rows.sort();
         assert_eq!(metas, Some(&b""[..])); // the metas have their own CRC-32
         assert_eq!(rows.iter().map(|r| (r.0, (r.1).0)).collect::<Vec<_>>(), vec![(0, begin), (2, begin + s[0].len() + s[1].len())]);
+    }
+
+    /// The search takes time in proportion to the part: many small steps, found forward, found backward after a
+    /// damaged first one, or not found at all.
+    #[test]
+    fn salvage_of_many_small_steps_is_linear() {
+        const N: usize = 1 << 16;
+        let good = step(b"").repeat(N);
+        let mut first = good.clone();
+        first[4] ^= 1;
+        let mut none = good.clone();
+        none.iter_mut().skip(4).step_by(8).for_each(|b| *b ^= 1);
+        let t = std::time::Instant::now();
+        for (part, want) in [(&good, N), (&first, N - 1), (&none, 0)] {
+            let mut rows = part_salvage(part, N, 0).1;
+            rows.sort();
+            assert_eq!(rows.len(), want);
+            assert!(rows.iter().all(|&(i, (o, l, _))| (o, l) == (8 * i, 8)));
+        }
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
     }
 }
