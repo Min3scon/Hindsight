@@ -85,7 +85,7 @@ Faster and lighter:
 
 Fixed:
 
-- Pausing a recording in the middle of the history and changing the object no longer loses anything: when you resume, or save, what you changed while paused becomes one step at the end, and the later steps stay.
+- Pausing a recording and changing the object no longer loses anything: when you resume, save or move the slider, what you changed while paused becomes one step at the end, and the later steps stay. This also holds for every object of a joined history, for Edit Mode and Multires, and after Blender's own undo.
 - Clear history and Delete earlier steps ask first, with the number of steps and the object's name.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
