@@ -77,10 +77,11 @@ def test_both_sliders_at_the_start_give_the_start():
         for order in (("E", "F"), ("F", "E")):
             shapes, pos = J.build(script, J.do_menu)
             for where, p in (("start", pos[0]), ("end", pos[-1])):
-                for n in order:
+                for k, n in enumerate(order):
                     go(n, 0 if where == "start" else slider(n)[1])
-                if w := shapes.wrong(p):
-                    bad.append((script, order, where, sorted({d.split("/")[1].split(":")[0] for d in w})))
+                    # one mesh at both ends (the script has a B): the first slider alone moves it there
+                    if (k or "B" in script) and (w := shapes.wrong(p)):
+                        bad.append((script, order[:k + 1], where, sorted({d.split("/")[1].split(":")[0] for d in w})))
     assert not bad, bad
 
 
