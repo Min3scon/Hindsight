@@ -83,6 +83,7 @@ Faster and lighter:
 
 Fixed:
 
+- Unity: going to a step asks before it writes back a file that can run code when this computer didn't record it. A file another program changed in the meantime is left as it is.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.
