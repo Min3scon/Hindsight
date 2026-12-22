@@ -5,12 +5,27 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using Hindsight.Data;
+using Hindsight.Tests.Fixtures;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
 namespace Hindsight.Editor.Tests
 {
+    public class ReferenceHolder : ScriptableObject
+    {
+        public static int Made;
+        [SerializeReference] public HindsightFieldFixture.Shape shape;
+        [SerializeReference] public object any;
+        [SerializeReference] public IOf<int> generic;
+
+        public interface IOf<T> { }
+        [Serializable] public class OfInt : IOf<int> { public int value; }
+        [Serializable] public class Counted { public int value; public Counted() => Made++; }
+        public class Plain { public int value; public Plain() => Made++; }
+        [Serializable] public class Failing { public Failing() => throw new InvalidOperationException(); }
+    }
+
     /// <summary>Hand-crafted hostile inputs, a few per reader (#182): each gives a clear error and a safe state, never
     /// another exception, a hang or memory sized by what the input claims. <see cref="FuzzTests"/> mutates real files.</summary>
     public class HostileInputTests
@@ -34,6 +49,44 @@ namespace Hindsight.Editor.Tests
         /// <summary>The clear errors a reader may give: damaged data, or no checkpoint to jump from.</summary>
         internal static bool Clear(Exception e) =>
             e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no checkpoint", StringComparison.Ordinal));
+
+        // A step's payload nested deeper than Hindsight writes is refused before Unity parses it.
+        [Test]
+        public void ADeeplyNestedPayloadIsRefused()
+        {
+            byte[] payload = System.Text.Encoding.UTF8.GetBytes("{\"objects\":[{\"objectId\":\"a\",\"change\":\"added\"}],\"x\":" + new string('[', 80) + new string(']', 80) + "}");
+            Assert.Throws<System.IO.InvalidDataException>(() => SceneState.ObjectIds(payload));
+            var structural = new System.Collections.Generic.HashSet<string>();
+            SceneState.ValuesOf(payload, true, new System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<string, string>>>(), structural);
+            Assert.IsEmpty(structural);
+        }
+
+        // A managed reference is made only when its field can hold the stored type, and before anything of that type runs.
+        [Test]
+        public void AManagedReferenceIsMadeOnlyOfATypeItsFieldHolds()
+        {
+            var holder = ScriptableObject.CreateInstance<ReferenceHolder>();
+            try
+            {
+                var data = new SerializedObject(holder);
+                bool Write(string field, Type type) => HindsightPropertyValues.TryWrite(data, field, "type:" + type.Assembly.GetName().Name + " " + type.FullName.Replace('+', '/'), null, out _);
+                ReferenceHolder.Made = 0;
+                Assert.IsFalse(Write("shape", typeof(ReferenceHolder.Counted)), "not a Shape");
+                Assert.IsFalse(Write("any", typeof(HindsightFieldFixture.Shape)), "abstract");
+                foreach (Type type in new[] { typeof(int), typeof(int[]), typeof(string), typeof(Action), typeof(System.Collections.Generic.List<>), typeof(ReferenceHolder.Failing) })
+                    Assert.IsFalse(Write("any", type), type.Name);
+                Assert.AreEqual(0, ReferenceHolder.Made, "no constructor ran");
+                Assert.IsTrue(Write("shape", typeof(HindsightFieldFixture.Circle)));
+                Assert.IsTrue(Write("any", typeof(ReferenceHolder.Plain)), "Unity takes a type without [Serializable] too");
+                Assert.IsTrue(Write("any", typeof(ReferenceHolder.Counted)));
+                Assert.IsTrue(Write("generic", typeof(ReferenceHolder.OfInt)));
+                data.ApplyModifiedPropertiesWithoutUndo();
+                Assert.IsInstanceOf<HindsightFieldFixture.Circle>(holder.shape);
+                Assert.IsInstanceOf<ReferenceHolder.Counted>(holder.any);
+                Assert.IsInstanceOf<ReferenceHolder.OfInt>(holder.generic);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(holder); }
+        }
 
         // The review on #173, problem 8: a stored asset version is read back with a cap, as the engine's codec reads.
         [Test]

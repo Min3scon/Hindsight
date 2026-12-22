@@ -635,7 +635,7 @@ namespace Hindsight.Editor
         private static List<string> ParseObjectIds(byte[] payload)
         {
             StepView view;
-            try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
             var ids = new List<string>();
             if (view != null && view.objects != null)
@@ -709,7 +709,7 @@ namespace Hindsight.Editor
         {
             if (payload.Length == 0) return;
             ValuesView view;
-            try { view = JsonUtility.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException) { return; } // a damaged step adds nothing
             if (view == null || view.objects == null) return;
             foreach (ValuesEntryView entry in view.objects)
@@ -1098,7 +1098,7 @@ namespace Hindsight.Editor
         private static AssetChange[] AssetsOf(byte[] payload)
         {
             if (payload.Length == 0) return new AssetChange[0];
-            try { return JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
+            try { return HindsightJson.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
             catch (ArgumentException) { return new AssetChange[0]; } // a damaged step names no asset
         }
 
@@ -1560,6 +1560,11 @@ namespace Hindsight.Editor
                 }
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
+            void SetParent(Transform child, Transform to)
+            {
+                if (live) Undo.SetTransformParent(child, to, UndoName);
+                else child.SetParent(to, false);
+            }
             var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
             // object ID -> the keys of its components made again: only theirs are written whole (#187)
             var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -1573,8 +1578,14 @@ namespace Hindsight.Editor
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
                 {
-                    if (live) Undo.SetTransformParent(gameObject.transform, parentTransform, UndoName);
-                    else gameObject.transform.SetParent(parentTransform, false);
+                    // Unity refuses a parent that is still below the object: every link that changes is cut first (#366).
+                    if (parentTransform != null && parentTransform.IsChildOf(gameObject.transform))
+                        foreach (KeyValuePair<string, RecordedObject> other in changed)
+                        {
+                            GameObject child = Find(other.Key), its = Find(other.Value.State.parentId);
+                            if (child.transform.parent != null && child.transform.parent != (its != null ? its.transform : null)) SetParent(child.transform, null);
+                        }
+                    SetParent(gameObject.transform, parentTransform);
                 }
                 moved.Add(pair.Value.State.parentId ?? string.Empty);
                 if (old != null) moved.Add(old.State.parentId ?? string.Empty);
