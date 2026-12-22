@@ -16,7 +16,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::mem::ManuallyDrop;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
@@ -610,29 +610,61 @@ fn removing() -> MutexGuard<'static, Vec<thread::JoinHandle<()>>> {
     REMOVING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// journal_remove_later(path): delete the file on a thread of its own (deleting a big one takes most of a second,
-/// #19 R119). It never holds the GIL. A file that can't be deleted is left.
-#[pyfunction]
-fn journal_remove_later(path: PathBuf) {
-    let p = path.clone();
-    let mut v = removing();
-    v.retain(|t| !t.is_finished());
-    match thread::Builder::new().name("hindsight-journal-remove".into()).spawn(move || drop(std::fs::remove_file(p))) {
-        Ok(t) => v.push(t),
-        Err(_) => drop(std::fs::remove_file(path)),
+/// The file, and its name in its folder, are on the disk and not only in the system's memory.
+fn to_disk(path: &Path) -> io::Result<()> {
+    File::options().read(true).write(true).open(path)?.sync_all()?;
+    #[cfg(unix)]
+    File::open(std::path::absolute(path)?.parent().unwrap_or(Path::new("/")))?.sync_all()?;
+    Ok(())
+}
+
+fn remove_files(saved: Option<&Path>, mut paths: Vec<PathBuf>) {
+    if saved.is_some_and(|s| to_disk(s).is_err()) {
+        paths.pop();
+    }
+    for p in paths {
+        let _ = fs::remove_file(p);
     }
 }
 
-/// journal_removals_wait(): the files journal_remove_later was given are deleted.
+/// On a thread of its own, which never holds the GIL; here and now if none can be started.
+fn remove_beside(saved: Option<PathBuf>, paths: Vec<PathBuf>) {
+    let (s, p) = (saved.clone(), paths.clone());
+    let mut v = removing();
+    v.retain(|t| !t.is_finished());
+    match thread::Builder::new().name("hindsight-journal-remove".into()).spawn(move || remove_files(s.as_deref(), p)) {
+        Ok(t) => v.push(t),
+        Err(_) => remove_files(saved.as_deref(), paths),
+    }
+}
+
+/// journal_remove_later(path): delete the file beside the main thread (deleting a big one takes most of a second,
+/// #19 R119). A file that can't be deleted is left.
 #[pyfunction]
-fn journal_removals_wait(py: Python<'_>) {
+fn journal_remove_later(path: PathBuf) {
+    remove_beside(None, vec![path]);
+}
+
+/// journal_remove_when_saved(saved, paths): wait beside the main thread until the file `saved` is on the disk, then
+/// delete `paths`, oldest first. If the drive can't say that it is, the last one stays.
+#[pyfunction]
+fn journal_remove_when_saved(saved: PathBuf, paths: Vec<PathBuf>) {
+    remove_beside(Some(saved), paths);
+}
+
+/// journal_removals_wait() -> int: every file handed over above is dealt with; how many threads were waited for.
+#[pyfunction]
+fn journal_removals_wait(py: Python<'_>) -> usize {
     let v = std::mem::take(&mut *removing());
+    let n = v.len();
     py.allow_threads(|| v.into_iter().for_each(|t| drop(t.join())));
+    n
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Journal>()?;
     m.add_function(wrap_pyfunction!(journal_remove_later, m)?)?;
+    m.add_function(wrap_pyfunction!(journal_remove_when_saved, m)?)?;
     m.add_function(wrap_pyfunction!(journal_removals_wait, m)?)?;
     m.add_function(wrap_pyfunction!(journal_fault, m)?)?;
     m.add_function(wrap_pyfunction!(journal_calls, m)?)?;

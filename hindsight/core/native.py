@@ -38,7 +38,8 @@ API = 26                    # the module's API number (native/src/lib.rs) this c
 # API 18: + Journal.append_later, journal_pending, journal_drain, journal_stop, journal_writer_delay: the journal's
 #   writer thread (#153); journal_calls counts what it encoded.
 # API 19: + MeshState, History, history_setup: the history and its mesh state (history.py, #132).
-# API 26: + topo_pack_start, TopoJob, journal_remove_later, journal_removals_wait: no Python thread is left.
+# API 26: + topo_pack_start, TopoJob, journal_remove_later, journal_remove_when_saved, journal_removals_wait: no
+#   Python thread is left.
 # API 20: + enforce, enforce_caps, enforce_tiers, total_bytes, CapsMemo, caps_sig, packer_key, store_can_gain: the
 # caps, the tiers and the caps memo (store.py, #154).
 # API 21: + Packer, packer_setup, packer_hook: the packer's thread (store.py, #155); step_parts taken unquick for it.

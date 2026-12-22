@@ -30,4 +30,5 @@ if _N is not None:
     writer_drain = _N.journal_drain
     writer_stop = _N.journal_stop
     remove_later = _N.journal_remove_later      # deletes a file on a thread of the engine's
+    remove_when_saved = _N.journal_remove_when_saved    # the same, once the saved file is on the disk
     removals_wait = _N.journal_removals_wait

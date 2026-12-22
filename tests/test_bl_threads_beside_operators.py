@@ -7,6 +7,7 @@ engine never hold the lock, so they don't count (threading.enumerate does not kn
 """
 import os
 import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import tempfile
 import threading
 import time
