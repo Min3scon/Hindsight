@@ -119,7 +119,7 @@ namespace Hindsight.Editor
         internal static bool TrySetCenterPoint(HindsightPreferences prefs, GameObject target, out string error)
         {
             error = null;
-            if (prefs == null) { error = "Hindsight preferences are missing."; return false; }
+            if (prefs == null) { error = "Hindsight's settings are missing."; return false; }
             if (target != null && (EditorUtility.IsPersistent(target) || !target.scene.IsValid()
                 || !target.scene.isLoaded || EditorSceneManager.IsPreviewScene(target.scene)))
             {
@@ -168,12 +168,12 @@ namespace Hindsight.Editor
         {
             if (IsRunning) return;
             HindsightPreferences prefs = HindsightSettings.Preferences;
-            if (prefs == null) { Fail("The Hindsight preferences asset is missing."); return; }
-            if (EditorApplication.isPlayingOrWillChangePlaymode) { Fail("Timelapse capture is available in Edit Mode only."); return; }
+            if (prefs == null) { Fail("Hindsight's settings are missing."); return; }
+            if (EditorApplication.isPlayingOrWillChangePlaymode) { Fail("A time lapse can only be made in Edit Mode."); return; }
 
             Scene sourceScene = HindsightTimelineReplay.IsPreviewing
                 ? HindsightTimelineReplay.SourceScene : EditorSceneManager.GetActiveScene();
-            if (!sourceScene.IsValid() || !sourceScene.isLoaded) { Fail("There is no loaded active Scene to capture."); return; }
+            if (!sourceScene.IsValid() || !sourceScene.isLoaded) { Fail("There is no open scene to make a time lapse of."); return; }
             string sourceSceneId = HindsightSceneCapture.GetSceneIdForHistory(sourceScene);
             centerPointId = prefs.timelapseCenterPointId ?? string.Empty;
             GameObject selectedCenterPoint = ResolveCenterPoint(centerPointId);
@@ -188,12 +188,12 @@ namespace Hindsight.Editor
             if (wasPreviewing)
             {
                 if (!string.Equals(sourceSceneId, HindsightTimelineReplay.PreviewSceneId, StringComparison.Ordinal))
-                { Fail("Exit the current preview before capturing a different Scene."); return; }
+                { Fail("Close the current preview before making a time lapse of another scene."); return; }
             }
 
             string relativeFolder;
             if (!TryNormalizeProjectFolder(prefs.timelapseOutputFolder, out relativeFolder, out outputPath))
-            { Fail("Choose an output folder inside this Unity project's Assets folder."); return; }
+            { Fail("Choose an output folder inside this project's Assets folder."); return; }
             outputAssetPath = relativeFolder;
 
             try
@@ -203,10 +203,10 @@ namespace Hindsight.Editor
             }
             catch (Exception exception)
             {
-                Fail("Could not read scene history: " + exception.Message);
+                Fail("Hindsight could not read the scene's history: " + exception.Message);
                 return;
             }
-            if (totalSteps < 1) { Fail("There are no recorded scene changes to capture yet."); return; }
+            if (totalSteps < 1) { Fail("This scene has no steps yet, so there is nothing to make a time lapse of."); return; }
 
             frameCount = FrameCount(prefs.timelapseFrameCount, totalSteps);
             GetResolution(prefs.timelapseResolution, out frameWidth, out frameHeight);
@@ -220,7 +220,7 @@ namespace Hindsight.Editor
             if (!wasPreviewing)
             {
                 if (!HindsightTimelineReplay.BeginPreview(sourceScene, totalSteps))
-                { Fail("Hindsight could not open the recorded Scene preview."); return; }
+                { Fail("Hindsight could not open the scene preview that the time lapse is made from."); return; }
                 startedPreview = true;
             }
             else HindsightTimelineReplay.SetSelectedStep(totalSteps);
@@ -248,19 +248,19 @@ namespace Hindsight.Editor
                 frameIndex = 0;
                 currentStep = -1;
                 IsRunning = true;
-                Status = "Preparing timelapse...";
+                Status = "Preparing the time lapse.";
                 EditorApplication.update += Update;
                 NotifyStatusChanged();
             }
             catch (Exception exception)
             {
-                Finish("Timelapse capture failed: " + exception.Message, false);
+                Finish("The time lapse failed: " + exception.Message, false);
             }
         }
 
         public static void Cancel()
         {
-            if (IsRunning) Finish("Timelapse capture cancelled.", false);
+            if (IsRunning) Finish("Time lapse cancelled.", false);
         }
 
         private static bool TryNormalizeProjectFolder(string configuredPath, out string relativePath, out string absolutePath)
@@ -295,7 +295,7 @@ namespace Hindsight.Editor
             if (view != null && view.camera == null) view = null;
 
             Scene previewScene = HindsightTimelineReplay.PreviewScene;
-            if (!previewScene.IsValid()) throw new InvalidOperationException("The replay Preview Scene is not ready.");
+            if (!previewScene.IsValid()) throw new InvalidOperationException("The scene preview is not ready.");
 
             exportCamera = HindsightCamrig.Create("Camera", previewScene, typeof(Camera)).GetComponent<Camera>();
             if (view != null)
@@ -422,10 +422,10 @@ namespace Hindsight.Editor
             if (!IsRunning) { EditorApplication.update -= Update; return; }
             if (!HindsightTimelineReplay.IsPreviewing)
             {
-                Finish("Timelapse capture stopped because its replay preview was closed.", false);
+                Finish("The time lapse stopped because its preview was closed.", false);
                 return;
             }
-            if (EditorUtility.DisplayCancelableProgressBar("Hindsight Timelapse",
+            if (EditorUtility.DisplayCancelableProgressBar("Hindsight time lapse",
                     "Capturing frame " + (frameIndex + 1) + " of " + frameCount,
                     frameIndex / (float)frameCount))
             { Cancel(); return; }
@@ -446,13 +446,13 @@ namespace Hindsight.Editor
                         video.Complete();
                     if (!File.Exists(partialVideoPath) || new FileInfo(partialVideoPath).Length == 0)
                         throw new IOException(captureFormat == HindsightTimelapseFormat.GIF
-                            ? "The GIF encoder did not produce an output file."
-                            : "Unity did not produce an MP4 file.");
+                            ? "The GIF file was not written."
+                            : "The MP4 file was not written.");
                     File.Move(partialVideoPath, videoPath);
                     WriteManifest();
                     AssetDatabase.Refresh();
                     LastOutputPath = outputAssetPath + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
-                    Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : ""), true);
+                    Finish("Time lapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : ""), true);
                     return;
                 }
 
@@ -474,7 +474,7 @@ namespace Hindsight.Editor
             }
             catch (Exception exception)
             {
-                Finish("Timelapse capture failed: " + exception.Message, false);
+                Finish("The time lapse failed: " + exception.Message, false);
             }
         }
 
@@ -557,10 +557,10 @@ namespace Hindsight.Editor
                 if (success)
                 {
                     success = false;
-                    status = "Timelapse capture failed while finalizing the "
+                    status = "The time lapse failed while finishing the "
                         + (captureFormat == HindsightTimelapseFormat.GIF ? "GIF: " : "MP4: ") + exception.Message;
                 }
-                else Debug.LogWarning("Hindsight could not close the cancelled timelapse cleanly: " + exception.Message);
+                else Debug.LogWarning("Hindsight could not close the unfinished time lapse properly: " + exception.Message);
             }
             try { gifEncoder?.Dispose(); }
             catch (Exception exception)
@@ -568,9 +568,9 @@ namespace Hindsight.Editor
                 if (success)
                 {
                     success = false;
-                    status = "Timelapse capture failed while finalizing the GIF: " + exception.Message;
+                    status = "The time lapse failed while finishing the GIF: " + exception.Message;
                 }
-                else Debug.LogWarning("Hindsight could not close the cancelled GIF cleanly: " + exception.Message);
+                else Debug.LogWarning("Hindsight could not close the unfinished GIF properly: " + exception.Message);
             }
             gifEncoder = null;
             video = null;
@@ -595,7 +595,7 @@ namespace Hindsight.Editor
                         if (File.Exists(outputPath + ".meta")) File.Delete(outputPath + ".meta");
                     }
                 }
-                catch (Exception exception) { Debug.LogWarning("Hindsight could not remove the incomplete timelapse: " + exception.Message); }
+                catch (Exception exception) { Debug.LogWarning("Hindsight could not remove the unfinished time lapse: " + exception.Message); }
             }
 
             IsRunning = false;
@@ -702,11 +702,11 @@ namespace Hindsight.Editor
                 if (disposed) throw new ObjectDisposedException(nameof(GifAnimationEncoder));
                 if (completed) throw new InvalidOperationException("The GIF is already complete.");
                 if (texture == null || texture.width != width || texture.height != height)
-                    throw new ArgumentException("GIF frame dimensions do not match the encoder.", nameof(texture));
+                    throw new ArgumentException("The GIF's frames are not all the same size.", nameof(texture));
 
                 pixels = texture.GetPixels32(0);
                 if (pixels == null || pixels.Length != checked(width * height))
-                    throw new IOException("Unity returned an invalid GIF frame buffer.");
+                    throw new IOException("Unity returned a damaged GIF frame.");
                 writer.Write((byte)0x21);
                 writer.Write((byte)0xF9);
                 writer.Write((byte)4);
@@ -730,7 +730,7 @@ namespace Hindsight.Editor
             {
                 if (disposed) throw new ObjectDisposedException(nameof(GifAnimationEncoder));
                 if (completed) return;
-                if (writtenFrames == 0) throw new InvalidOperationException("The GIF contains no frames.");
+                if (writtenFrames == 0) throw new InvalidOperationException("The GIF has no frames.");
                 writer.Write((byte)0x3B);
                 writer.Flush();
                 stream.Flush(true);

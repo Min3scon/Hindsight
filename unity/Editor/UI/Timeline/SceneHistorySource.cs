@@ -14,7 +14,7 @@ namespace Hindsight.Editor.Timeline
     /// restores only that object (#270).</summary>
     public sealed class SceneHistorySource : ITimelineSource, IDisposable
     {
-        public const string CaptureLock = "a time-lapse is captured";
+        public const string CaptureLock = "a time lapse is being made";
 
         private readonly Func<Scene> scene;
         private readonly string engineProblem;

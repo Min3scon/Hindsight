@@ -176,7 +176,7 @@ namespace Hindsight.Editor
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
             {
-                Debug.LogError("Hindsight could not remove deleted assets from the history (" + e.Message + "). It is removed the next time an asset is deleted.");
+                Debug.LogError("Hindsight could not remove deleted assets from the history (" + e.Message + "). Their steps stay in the history.");
             }
             finally
             {
@@ -191,7 +191,7 @@ namespace Hindsight.Editor
             if (string.IsNullOrWhiteSpace(sceneId)) throw new ArgumentException("Scene ID is required.", nameof(sceneId));
             if (keepLastSteps < -1) throw new ArgumentOutOfRangeException(nameof(keepLastSteps));
             if (defaultWriter != null && LastError != null)
-                throw new InvalidOperationException("Resolve the capture error before clearing history so pending changes in other Scenes are not discarded.", LastError);
+                throw new InvalidOperationException("Hindsight stopped recording after an error. Turn recording off and on again, then clear the history, so that no other scene loses its latest changes.", LastError);
 
             long? seen = (defaultWriter ?? snapshot)?.FileSeen(sceneId); // the file whose steps the user was asked about
             return WhileStopped(() =>
@@ -300,7 +300,7 @@ namespace Hindsight.Editor
             {
                 StopCapture();
                 captureError = exception;
-                Debug.LogError("Hindsight could not start scene capture: " + exception.Message);
+                Debug.LogError("Hindsight could not start recording: " + exception.Message);
                 NotifyStatusChanged();
             }
         }
@@ -744,7 +744,7 @@ namespace Hindsight.Editor
             try { defaultWriter?.CompactIfWorthwhile(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                Debug.LogWarning("Hindsight could not compact " + EngineJournalPath + " (" + e.Message + "); the journal is as it was.");
+                Debug.LogWarning("Hindsight could not make its history file smaller: " + EngineJournalPath + " (" + e.Message + "); the file is unchanged.");
             }
             if (HindsightHistoryLimits.Apply(defaultWriter) > 0) HistoryChanged?.Invoke();   // #273: the step cap and the disk budget
         }
@@ -1907,7 +1907,7 @@ namespace Hindsight.Editor
         private static void ReportCaptureError(Exception exception)
         {
             captureError = exception;
-            Debug.LogError("Hindsight scene capture failed: " + exception.Message);
+            Debug.LogError("Hindsight stopped recording after an error: " + exception.Message);
             NotifyStatusChanged();
         }
 

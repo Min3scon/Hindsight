@@ -26,7 +26,7 @@ namespace Hindsight.Editor
             "Side (Orthographic)"
         };
         private static readonly string[] TimelapseFormatLabels = { "MP4", "GIF" };
-        private static readonly string[] TimelapseCodecLabels = { "H.265 (smaller)", "AV1 (smallest; not every player)", "H.264 (plays everywhere; default)" };
+        private static readonly string[] TimelapseCodecLabels = { "H.265 (smaller)", "AV1 (smallest; not every player can play it)", "H.264 (plays everywhere; default)" };
 
         private Vector2 scroll;
         private bool showPreferencesSetup = true;
@@ -66,21 +66,21 @@ namespace Hindsight.Editor
             var prefs = HindsightSettings.Preferences;
             if (prefs == null)
             {
-                EditorGUILayout.HelpBox("Missing Hindsight/Prefs/DefaultPreferences.asset. Restore the supplied preference asset.", MessageType.Warning);
+                EditorGUILayout.HelpBox("Hindsight's default settings are missing (Hindsight/Prefs/DefaultPreferences.asset). Reinstall the package.", MessageType.Warning);
                 return;
             }
 
             scroll = EditorGUILayout.BeginScrollView(scroll);
             EditorGUILayout.Space(6);
-            showPreferencesSetup = DrawSectionFoldout(showPreferencesSetup, "Preferences Setup");
+            showPreferencesSetup = DrawSectionFoldout(showPreferencesSetup, "General");
             if (showPreferencesSetup) DrawPreferences(prefs);
 
             EditorGUILayout.Space(4);
-            showTimelineExport = DrawSectionFoldout(showTimelineExport, "Timeline Export");
+            showTimelineExport = DrawSectionFoldout(showTimelineExport, "Time lapse");
             if (showTimelineExport) DrawTimelineExport(prefs);
 
             EditorGUILayout.Space(4);
-            showClearTimeline = DrawSectionFoldout(showClearTimeline, "Clear Timeline");
+            showClearTimeline = DrawSectionFoldout(showClearTimeline, "Clear history");
             if (showClearTimeline) DrawClearTimeline();
             EditorGUILayout.EndScrollView();
         }
@@ -103,14 +103,14 @@ namespace Hindsight.Editor
         private void DrawPreferences(HindsightPreferences prefs)
         {
             if (!prefs.recordingEnabled)
-                EditorGUILayout.LabelField("Capture", "Paused");
+                EditorGUILayout.LabelField("Recording", "Paused");
             else if (HindsightSceneCapture.LastError != null)
-                EditorGUILayout.HelpBox("Capture stopped: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
+                EditorGUILayout.HelpBox("Recording stopped after an error, so new changes aren't recorded: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
             else
-                EditorGUILayout.LabelField("Capture", HindsightSceneCapture.IsRecording
-                    ? "Recording Edit Mode scene changes" : "Starting capture...");
+                EditorGUILayout.LabelField("Recording", HindsightSceneCapture.IsRecording
+                    ? "On" : "Starts when a scene is open in Edit Mode");
             if (HindsightSceneCapture.IsRecording)
-                EditorGUILayout.LabelField("Captured Changes", HindsightSceneCapture.RecordCount.ToString("N0"));
+                EditorGUILayout.LabelField("Steps, all scenes", HindsightSceneCapture.RecordCount.ToString("N0"));
 
             using (var serialized = new SerializedObject(prefs))
             {
@@ -118,8 +118,8 @@ namespace Hindsight.Editor
                 EditorGUILayout.PropertyField(serialized.FindProperty("recordingEnabled"), HindsightSettings.RecordLabel);
                 foreach (string filter in new[] { "leaveOutTags", "leaveOutLayers", "leaveOutNames", "leaveOutComponents", "leaveOutFolders" })
                     EditorGUILayout.PropertyField(serialized.FindProperty(filter)); // #271
-                EditorGUILayout.PropertyField(serialized.FindProperty("showTimeline"), new GUIContent("Show Timeline"));
-                EditorGUILayout.PropertyField(serialized.FindProperty("showPosition"), new GUIContent("Show Position"));
+                EditorGUILayout.PropertyField(serialized.FindProperty("showTimeline"), new GUIContent("Show timeline"));
+                EditorGUILayout.PropertyField(serialized.FindProperty("showPosition"), new GUIContent("Show current step"));
                 if (serialized.ApplyModifiedProperties()) HindsightSettings.Save();
             }
 
@@ -128,23 +128,23 @@ namespace Hindsight.Editor
             if (showPerformance)
             {
                 EditorGUI.BeginChangeCheck();
-                int batchSize = EditorGUILayout.IntSlider(new GUIContent("Preview Batch Size",
-                    "History operations applied per Editor update while scrubbing. Larger values finish faster; smaller values keep the Editor more responsive."),
+                int batchSize = EditorGUILayout.IntSlider(new GUIContent("Drag speed",
+                    "How much history is applied in each Editor update while you drag. Higher gets there sooner; lower keeps the Editor smoother."),
                     Mathf.Clamp(prefs.previewOperationsPerUpdate, 16, 4096), 16, 4096);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(prefs, "Change Hindsight Preview Batch Size");
+                    Undo.RecordObject(prefs, "Change Hindsight drag speed");
                     prefs.previewOperationsPerUpdate = batchSize;
                     HindsightSettings.Save();
                 }
 
                 EditorGUI.BeginChangeCheck();
-                int rootsPerUpdate = EditorGUILayout.IntSlider(new GUIContent("Preview Roots Per Update",
-                    "Maximum root objects cloned per Editor update when preparing a scene preview."),
+                int rootsPerUpdate = EditorGUILayout.IntSlider(new GUIContent("Preview loading speed",
+                    "How many top-level objects are copied in each Editor update when a preview opens. Higher opens sooner; lower keeps the Editor smoother."),
                     Mathf.Clamp(prefs.previewRootsPerUpdate, 1, 128), 1, 128);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(prefs, "Change Hindsight Preview Clone Batch Size");
+                    Undo.RecordObject(prefs, "Change Hindsight preview loading speed");
                     prefs.previewRootsPerUpdate = rootsPerUpdate;
                     HindsightSettings.Save();
                 }
@@ -154,7 +154,7 @@ namespace Hindsight.Editor
             showColours = EditorGUILayout.Foldout(showColours, "Colours", true);
             if (showColours)
             {
-                if (prefs.colours == null) EditorGUILayout.HelpBox("Assign the Colours asset on DefaultPreferences.", MessageType.Warning);
+                if (prefs.colours == null) EditorGUILayout.HelpBox("Hindsight's colours are missing, so the timeline uses its built-in ones. Reinstall the package.", MessageType.Warning);
                 else
                 {
                     using (var serialized = new SerializedObject(prefs.colours))
@@ -177,43 +177,43 @@ namespace Hindsight.Editor
                 formatIndex, TimelapseFormatLabels);
             if (EditorGUI.EndChangeCheck())
             {
-                Undo.RecordObject(prefs, "Change Hindsight Timelapse Format");
+                Undo.RecordObject(prefs, "Change Hindsight time lapse format");
                 prefs.timelapseFormat = (HindsightTimelapseFormat)formatIndex;
                 HindsightSettings.Save();
             }
             if (prefs.timelapseFormat == HindsightTimelapseFormat.MP4)
             {
                 EditorGUI.BeginChangeCheck();
-                int codec = EditorGUILayout.Popup(new GUIContent("Codec", "Through an ffmpeg on PATH; without one Unity writes H.264."),
+                int codec = EditorGUILayout.Popup(new GUIContent("Codec", "H.265 and AV1 need ffmpeg on PATH. Without it the video is H.264."),
                     (int)prefs.timelapseCodec, TimelapseCodecLabels);
                 if (EditorGUI.EndChangeCheck())
                 {
-                    Undo.RecordObject(prefs, "Change Hindsight Timelapse Codec");
+                    Undo.RecordObject(prefs, "Change Hindsight time lapse codec");
                     prefs.timelapseCodec = (HindsightVideoCodec)codec;
                     HindsightSettings.Save();
                 }
             }
             if (prefs.timelapseFormat == HindsightTimelapseFormat.GIF)
-                EditorGUILayout.HelpBox("GIF exports use 256 colours, loop continuously, and can be much larger and slower to export than MP4.", MessageType.Info);
+                EditorGUILayout.HelpBox("A GIF has 256 colours and loops. It can be much larger and slower to make than an MP4.", MessageType.Info);
 
             EditorGUI.BeginChangeCheck();
-            int frameCount = EditorGUILayout.IntSlider(new GUIContent("Timelapse Frames",
-                "Every step is a frame up to this limit; past it, steps are sampled evenly across the scene history."),
+            int frameCount = EditorGUILayout.IntSlider(new GUIContent("Most frames",
+                "Every step gets a frame up to this number. A longer history uses evenly spaced steps, so some steps aren't shown."),
                 Mathf.Clamp(prefs.timelapseFrameCount, 2, HindsightPreferences.MaxTimelapseFrames), 2, HindsightPreferences.MaxTimelapseFrames);
             if (EditorGUI.EndChangeCheck())
             {
-                Undo.RecordObject(prefs, "Change Hindsight Timelapse Frame Limit");
+                Undo.RecordObject(prefs, "Change Hindsight time lapse frames");
                 prefs.timelapseFrameCount = frameCount;
                 HindsightSettings.Save();
             }
 
             int resolutionIndex = Mathf.Clamp((int)prefs.timelapseResolution, 0, TimelapseResolutionLabels.Length - 1);
             EditorGUI.BeginChangeCheck();
-            resolutionIndex = EditorGUILayout.Popup(new GUIContent("Resolution", "Resolution used for the exported MP4 or GIF."),
+            resolutionIndex = EditorGUILayout.Popup(new GUIContent("Resolution", "The picture size of the MP4 or GIF."),
                 resolutionIndex, TimelapseResolutionLabels);
             if (EditorGUI.EndChangeCheck())
             {
-                Undo.RecordObject(prefs, "Change Hindsight Timelapse Resolution");
+                Undo.RecordObject(prefs, "Change Hindsight time lapse resolution");
                 prefs.timelapseResolution = (HindsightTimelapseResolution)resolutionIndex;
                 HindsightSettings.Save();
             }
@@ -248,13 +248,13 @@ namespace Hindsight.Editor
                 EditorGUILayout.HelpBox("This Scene is unsaved. Reassign Center Point after saving the Scene because its ID is session-scoped.", MessageType.Info);
 
             EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.PrefixLabel("Output Folder");
+            EditorGUILayout.PrefixLabel("Output folder");
             EditorGUI.BeginChangeCheck();
             string outputFolder = EditorGUILayout.DelayedTextField(prefs.timelapseOutputFolder);
             bool outputFolderEdited = EditorGUI.EndChangeCheck();
             if (outputFolderEdited)
             {
-                Undo.RecordObject(prefs, "Change Hindsight Timelapse Folder");
+                Undo.RecordObject(prefs, "Change Hindsight time lapse folder");
                 prefs.timelapseOutputFolder = outputFolder;
                 HindsightSettings.Save();
             }
@@ -263,16 +263,16 @@ namespace Hindsight.Editor
                 string projectRoot = Directory.GetParent(Application.dataPath).FullName;
                 string initialFolder = Path.Combine(projectRoot, prefs.timelapseOutputFolder.Replace('/', Path.DirectorySeparatorChar));
                 if (!Directory.Exists(initialFolder)) initialFolder = Application.dataPath;
-                string selected = EditorUtility.OpenFolderPanel("Choose Hindsight Timelapse Folder", initialFolder, string.Empty);
+                string selected = EditorUtility.OpenFolderPanel("Choose the time lapse folder", initialFolder, string.Empty);
                 if (!string.IsNullOrEmpty(selected))
                 {
                     if (HindsightTimelapseExport.TrySetOutputFolder(selected, out string relativeFolder))
                     {
-                        Undo.RecordObject(prefs, "Set Hindsight Timelapse Folder");
+                        Undo.RecordObject(prefs, "Change Hindsight time lapse folder");
                         prefs.timelapseOutputFolder = relativeFolder;
                         HindsightSettings.Save();
                     }
-                    else EditorUtility.DisplayDialog("Choose a folder in Assets", "Hindsight exports into this Unity project's Assets folder so the output is easy to find and remains project-contained.", "OK");
+                    else EditorUtility.DisplayDialog("Choose a folder in Assets", "Time lapses are saved inside this project's Assets folder. Choose a folder there.", "OK");
                 }
             }
             EditorGUILayout.EndHorizontal();
@@ -284,7 +284,7 @@ namespace Hindsight.Editor
                 EditorGUILayout.LabelField(HindsightTimelapseExport.Status ?? "Capturing...", EditorStyles.miniLabel);
                 if (GUILayout.Button("Cancel", GUILayout.Width(72), GUILayout.Height(24))) HindsightTimelapseExport.Cancel();
             }
-            else if (GUILayout.Button("Capture Timelapse", GUILayout.Width(150), GUILayout.Height(26)))
+            else if (GUILayout.Button("Create time lapse", GUILayout.Width(150), GUILayout.Height(26)))
                 HindsightTimelapseExport.Start();
             EditorGUILayout.EndHorizontal();
             if (!HindsightTimelapseExport.IsRunning && !string.IsNullOrEmpty(HindsightTimelapseExport.Status))
@@ -296,7 +296,7 @@ namespace Hindsight.Editor
             Scene scene = EditorSceneManager.GetActiveScene();
             if (!scene.IsValid() || !scene.isLoaded)
             {
-                EditorGUILayout.HelpBox("Open a Scene to view or clear its timeline.", MessageType.Info);
+                EditorGUILayout.HelpBox("Open a scene to clear its history.", MessageType.Info);
                 return;
             }
 
@@ -309,19 +309,19 @@ namespace Hindsight.Editor
             }
             catch (Exception exception)
             {
-                EditorGUILayout.HelpBox("Could not read this Scene's history: " + exception.Message, MessageType.Error);
+                EditorGUILayout.HelpBox("This scene's history can't be read: " + exception.Message, MessageType.Error);
                 return;
             }
 
-            EditorGUILayout.LabelField("Active Scene", scene.name);
-            EditorGUILayout.LabelField("Captured Changes", recordCount.ToString("N0"));
+            EditorGUILayout.LabelField("Active scene", scene.name);
+            EditorGUILayout.LabelField("Steps", recordCount.ToString("N0"));
             HindsightPreferences prefs = HindsightSettings.Preferences;
             int keepLastSteps = prefs.keepLastTimelineSteps;
             if (keepLastSteps <= 0)
             {
                 if (keepLastSteps != -1)
                 {
-                    Undo.RecordObject(prefs, "Set Hindsight Timeline Retention Default");
+                    Undo.RecordObject(prefs, "Change Hindsight steps to keep");
                     prefs.keepLastTimelineSteps = -1;
                     HindsightSettings.Save();
                 }
@@ -329,12 +329,12 @@ namespace Hindsight.Editor
             }
             EditorGUI.BeginChangeCheck();
             int requestedKeepLastSteps = EditorGUILayout.IntField(
-                new GUIContent("Keep Last Steps (optional)", "-1 clears the complete timeline. A positive number keeps that many newest steps."),
+                new GUIContent("Newest steps to keep", "-1 deletes the whole history. A higher number keeps that many of the newest steps and deletes the older ones."),
                 keepLastSteps);
             if (EditorGUI.EndChangeCheck())
             {
                 keepLastSteps = requestedKeepLastSteps > 0 ? requestedKeepLastSteps : -1;
-                Undo.RecordObject(prefs, "Change Hindsight Timeline Retention");
+                Undo.RecordObject(prefs, "Change Hindsight steps to keep");
                 prefs.keepLastTimelineSteps = keepLastSteps;
                 HindsightSettings.Save();
             }
@@ -342,41 +342,41 @@ namespace Hindsight.Editor
             int retainedSteps = keepLastSteps > 0 ? Mathf.Min(keepLastSteps, recordCount) : 0;
             int stepsToClear = recordCount - retainedSteps;
             string retentionText = keepLastSteps > 0
-                ? "The newest " + FormatStepCount(retainedSteps) + " will be kept, and so will every step from where the Scene is now and every other branch; older Hindsight timeline steps of this branch will be cleared."
-                : "All Hindsight timeline steps for this Scene, on every branch, will be cleared.";
-            EditorGUILayout.HelpBox(retentionText + " The Scene, its objects, edits, and current progress will not be changed. Other Scenes' timelines are kept.", MessageType.Info);
+                ? "This deletes the older steps of this branch. The newest " + FormatStepCount(retainedSteps) + " stay, and so do every step from where the scene is now and the other branches."
+                : "This deletes this scene's whole history, with every branch.";
+            EditorGUILayout.HelpBox(retentionText + " The scene stays as it is now, and other scenes keep their history. This can't be undone.", MessageType.Info);
 
             bool captureError = prefs.recordingEnabled && HindsightSceneCapture.LastError != null;
             string buttonLabel = keepLastSteps > 0
-                ? "Clear Recorded Timeline (" + FormatStepCount(retainedSteps) + ")"
-                : "Clear Recorded Timeline";
+                ? "Clear history (keep " + FormatStepCount(retainedSteps) + ")"
+                : "Clear history";
             string buttonTooltip = keepLastSteps > 0
-                ? "Clear older timeline steps and keep the newest " + FormatStepCount(retainedSteps) + "."
-                : "Clear all Hindsight timeline steps for the active Scene.";
+                ? "Delete the older steps and keep the newest " + FormatStepCount(retainedSteps) + "."
+                : "Delete the active scene's whole history.";
             using (new EditorGUI.DisabledScope(stepsToClear == 0 || captureError))
             {
                 if (GUILayout.Button(new GUIContent(buttonLabel, buttonTooltip), GUILayout.Height(26))
-                    && EditorUtility.DisplayDialog("Clear Scene Timeline?",
-                        retentionText + " This affects only Hindsight's timeline data for '" + scene.name
-                        + "'. The Scene itself and its current progress will not be changed.",
-                        "Clear Timeline", "Cancel"))
+                    && EditorUtility.DisplayDialog("Clear history?",
+                        retentionText + " The scene '" + scene.name
+                        + "' stays as it is now, and other scenes keep their history. This can't be undone.",
+                        "Clear history", "Cancel"))
                 {
                     try
                     {
                         int cleared = HindsightSceneCapture.ClearSceneHistory(sceneId, keepLastSteps);
                         string result = keepLastSteps > 0
-                            ? FormatStepCount(cleared) + " cleared from this branch."
-                            : "All Hindsight timeline steps were cleared.";
-                        EditorUtility.DisplayDialog("Timeline Cleared", result + " The Scene and its current progress were not changed.", "OK");
+                            ? FormatStepCount(cleared) + " deleted from this branch."
+                            : "This scene's history was deleted.";
+                        EditorUtility.DisplayDialog("History cleared", result + " The scene wasn't changed.", "OK");
                     }
                     catch (Exception exception)
                     {
-                        EditorUtility.DisplayDialog("Could Not Clear Timeline", exception.Message, "OK");
+                        EditorUtility.DisplayDialog("Couldn't clear the history", exception.Message, "OK");
                     }
                 }
             }
             if (captureError)
-                EditorGUILayout.HelpBox("Resolve the capture error before clearing history: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
+                EditorGUILayout.HelpBox("Recording stopped after an error, so the history can't be cleared yet: " + HindsightSceneCapture.LastError.Message, MessageType.Error);
         }
 
         private static string FormatStepCount(int count) => count.ToString("N0") + (count == 1 ? " step" : " steps");

@@ -105,7 +105,7 @@ namespace Hindsight.Editor
             try { foreach (Branch b in h.Branches.Values) Plan(sceneId, h, b, d, drops, starts, line); }
             catch (InvalidDataException e)
             {
-                Debug.LogWarning("Hindsight kept the oldest steps of " + sceneId + ": " + e.Message);
+                Debug.LogWarning("Hindsight couldn't delete the oldest steps of scene " + sceneId + ", so its history stays over the limit: " + e.Message);
                 return 0;
             }
 
@@ -247,14 +247,14 @@ namespace Hindsight.Editor
         private static string Bytes(long n) => EditorUtility.FormatBytes(n);
 
         public static string Readout(HistorySize s, long budget)
-            => "History on disk: " + Bytes(s.Total) + " of " + Bytes(budget) + " (journal " + Bytes(s.Journal) + ", scene files "
-               + Bytes(s.Files) + ", " + s.AssetVersions.ToString("N0") + " asset versions " + Bytes(s.Assets) + ")";
+            => "History on disk: " + Bytes(s.Total) + " of " + Bytes(budget) + " (steps " + Bytes(s.Journal) + ", scene history files "
+               + Bytes(s.Files) + ", " + s.AssetVersions.ToString("N0") + " stored asset copies " + Bytes(s.Assets) + ")";
 
         /// <summary>The warning before the budget is reached, or null under <see cref="WarnShare"/> of it.</summary>
         public static string Warning(HistorySize s, long budget, bool limited)
             => s.Total < WarnShare * budget ? null
-                : "Hindsight's history is at " + (int)(100.0 * s.Total / budget) + "% of its " + (limited ? "disk budget (" : "size warning (") + Bytes(budget) + "): "
-                  + (limited ? "past it, the oldest steps go." : "no step is dropped; clear history or turn on the limits (Preferences > Hindsight > History) to free space.");
+                : "Hindsight's history is at " + (int)(100.0 * s.Total / budget) + "% of its " + (limited ? "disk budget (" : "warning size (") + Bytes(budget) + "). "
+                  + (limited ? "When it is full, the oldest steps are deleted." : "Nothing is deleted by itself. To free space, clear history or turn on Limit History (Preferences > Hindsight > History).");
 
         public static string SceneReadout(EngineStepWriter writer, string sceneId)
         {
@@ -321,7 +321,7 @@ namespace Hindsight.Editor
                 }
                 catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
                 {
-                    Debug.LogWarning("Hindsight kept every stored asset version: it could not read " + file + " (" + e.Message + ").");
+                    Debug.LogWarning("Hindsight kept every stored asset copy, because it couldn't read " + file + " (" + e.Message + ").");
                     return 0;
                 }
             }
@@ -369,18 +369,18 @@ namespace Hindsight.Editor
                 {
                     Collect(writer, store, root, dropped, held);
                     Tell(ref toldCap, "Hindsight keeps the newest " + cap.ToString("N0") + " steps of each scene (Preferences > Hindsight > History): the oldest "
-                        + capped.ToString("N0") + " went. Every step kept still restores.");
+                        + capped.ToString("N0") + " were deleted. You can still jump to every step that is left.");
                 }
                 int fitted = FitBudget(writer, store, root, budget, out HistorySize size, held, shift);
                 if (fitted > 0)
                     Tell(ref toldBudget, "Hindsight's history reached its disk budget of " + Bytes(budget) + " (Preferences > Hindsight > History): its oldest "
-                        + fitted.ToString("N0") + " steps went, with the asset versions only they used.");
+                        + fitted.ToString("N0") + " steps were deleted, with the stored asset copies only they used.");
                 else if (!warned && Warning(size, budget, true) is string warning) { warned = true; Debug.LogWarning(warning); }
                 n = capped + fitted;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                Debug.LogWarning("Hindsight could not keep its history inside its limits (" + e.Message + "); it tries again after the next change.");
+                Debug.LogWarning("Hindsight couldn't bring its history under its limits (" + e.Message + "). It tries again after the next change.");
             }
             applied = (limited, writer.TotalSteps, cap, budget);
             return n;

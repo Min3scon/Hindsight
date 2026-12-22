@@ -63,26 +63,26 @@ namespace Hindsight.Editor
             {
                 (probePlugin ?? (() => HindsightEngine.CheckPlugin()))();
                 engine = true;
-                results.Add(new Check(true, "Engine plugin", HindsightEngine.PluginFile + " loads and has every function this package calls"));
+                results.Add(new Check(true, "Engine", HindsightEngine.PluginFile + " loads and matches this version of Hindsight"));
             }
             catch (EntryPointNotFoundException e)
             {
-                results.Add(new Check(false, "Engine plugin", e.Message + " Reinstall the package."));
+                results.Add(new Check(false, "Engine", "the engine doesn't match this version of Hindsight (" + e.Message + "). Reinstall the package."));
             }
             catch (Exception e) when (e is DllNotFoundException || e is BadImageFormatException)
             {
-                results.Add(new Check(false, "Engine plugin", HindsightEngine.PluginFile + " is missing or doesn't load on this machine. Reinstall the package."));
+                results.Add(new Check(false, "Engine", HindsightEngine.PluginFile + " is missing or doesn't load on this computer. Reinstall the package."));
             }
             results.Add(Recording());
             if (!engine)
             {
-                foreach (string name in new[] { "Journal", "Checkpoints", "History files" })
+                foreach (string name in new[] { "Scene history", "Full scene copies", "History files" })
                     results.Add(new Check(null, name, "not checked without the engine"));
             }
             else
             {
                 HindsightSceneHistory history = null;
-                results.Add(Guarded("Journal", () =>
+                results.Add(Guarded("Scene history", () =>
                 {
                     if (!File.Exists(HindsightSceneCapture.EngineJournalPath) && !File.Exists(HindsightSceneCapture.OldJournalPath))
                         return (null, "nothing recorded in this project yet");
@@ -93,17 +93,17 @@ namespace Hindsight.Editor
                         history.ReadAt(0);
                         history.ReadAt(n - 1);
                     }
-                    return (true, Steps(n) + " of this scene read back");
+                    return (true, Steps(n) + (n > 0 ? " in this scene; the first and last can be read" : " in this scene"));
                 }));
-                results.Add(Guarded("Checkpoints", () =>
+                results.Add(Guarded("Full scene copies", () =>
                 {
                     if (history == null) return (null, "nothing recorded yet");
                     List<int> damaged = history.DamagedCheckpoints(out int count);
                     if (damaged.Count > 0)
-                        return (false, (damaged.Count == 1 ? "the checkpoint at step " : "the checkpoints at steps ") + string.Join(", ", damaged)
-                            + (damaged.Count == 1 ? " is" : " are") + " damaged, so jumps rebuild from an earlier one. Copy diagnostics and report a bug.");
-                    if (count == 0) return (null, history.Count == 0 ? "none yet" : "none: this scene was recorded before checkpoints");
-                    return (true, TimelineTexts.Number(count) + (count == 1 ? " checkpoint" : " checkpoints") + " of this scene, none damaged");
+                        return (false, (damaged.Count == 1 ? "the full scene copy at step " : "the full scene copies at steps ") + string.Join(", ", damaged)
+                            + (damaged.Count == 1 ? " is" : " are") + " damaged, so jumps near there start from an earlier one. Copy diagnostics and report a bug.");
+                    if (count == 0) return (null, history.Count == 0 ? "none yet" : "none: this history is from an older version of Hindsight");
+                    return (true, TimelineTexts.Number(count) + (count == 1 ? " full scene copy" : " full scene copies") + " in this scene, none damaged");
                 }));
                 results.Add(Guarded("History files", () =>
                 {
@@ -113,7 +113,7 @@ namespace Hindsight.Editor
                         try { HindsightFile.Read(file); }
                         catch (Exception e) { return (false, "\"" + Path.GetFileName(file) + "\" can't be read (" + e.Message + "). Copy diagnostics and report a bug."); }
                     }
-                    return files.Count == 0 ? ((bool?)null, "no saved scene has one yet") : (true, TimelineTexts.Number(files.Count) + " read back");
+                    return files.Count == 0 ? ((bool?)null, "no saved scene has one yet") : (true, TimelineTexts.Number(files.Count) + " read without errors");
                 }));
             }
             last.Clear();
@@ -141,7 +141,7 @@ namespace Hindsight.Editor
         private static Check Recording()
         {
             HindsightPreferences prefs = HindsightSettings.Preferences;
-            if (prefs == null) return new Check(false, "Recording", "the preferences asset is missing. Reinstall the package.");
+            if (prefs == null) return new Check(false, "Recording", "Hindsight's default settings are missing. Reinstall the package.");
             if (HindsightSceneCapture.LastError != null)
                 return new Check(false, "Recording", "stopped after an error: " + HindsightSceneCapture.LastError.Message);
             if (!prefs.recordingEnabled) return new Check(null, "Recording", "paused in the preferences");
@@ -181,7 +181,7 @@ namespace Hindsight.Editor
             }
             catch (Exception e) { sb.AppendLine("Engine: not loaded (" + e.Message + ")"); }
             HindsightPreferences prefs = HindsightSettings.Preferences;
-            sb.AppendLine("Settings: " + (prefs != null ? JsonUtility.ToJson(prefs) : "the preferences asset is missing"));
+            sb.AppendLine("Settings: " + (prefs != null ? JsonUtility.ToJson(prefs) : "Hindsight's default settings are missing"));
             sb.AppendLine("History:");
             try
             {
@@ -190,8 +190,8 @@ namespace Hindsight.Editor
                 foreach (string file in files) bytes += new FileInfo(file).Length;
                 sb.AppendLine("  Hindsight's files: " + files.Count + " (" + EditorUtility.FormatBytes(bytes) + ")");
                 string journal = HindsightSceneCapture.EngineJournalPath;
-                sb.AppendLine("  journal: " + (File.Exists(journal) ? EditorUtility.FormatBytes(new FileInfo(journal).Length) : "none"));
-                sb.AppendLine("  steps written in this session: " + HindsightSceneCapture.RecordCount);
+                sb.AppendLine("  recorded steps file: " + (File.Exists(journal) ? EditorUtility.FormatBytes(new FileInfo(journal).Length) : "none"));
+                sb.AppendLine("  steps, all scenes: " + HindsightSceneCapture.RecordCount);
                 sb.AppendLine("  this scene: " + Steps(HindsightSceneCapture.GetSceneHistory(
                     HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene())).Count));
             }

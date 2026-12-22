@@ -171,7 +171,7 @@ namespace Hindsight.Editor
             JsonParses++;
             StepView view;
             try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
-            catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
+            catch (ArgumentException e) { throw new InvalidDataException("a step's data is damaged", e); }
             if (view == null || view.objects == null) return;
             ApplyEntries(view.objects);
         }
@@ -515,7 +515,7 @@ namespace Hindsight.Editor
             {
                 using (var reader = new BinaryReader(new MemoryStream(bytes, false), Encoding.UTF8))
                 {
-                    if (reader.ReadInt32() != Magic) throw new InvalidDataException("not a scene checkpoint");
+                    if (reader.ReadInt32() != Magic) throw new InvalidDataException("it is not a copy of a scene");
                     int objects = Count(reader);
                     for (int o = 0; o < objects; o++)
                     {
@@ -537,10 +537,10 @@ namespace Hindsight.Editor
                         int count = Count(reader);
                         for (int c = 0; c < count; c++) children.Add(Text(reader));
                     }
-                    if (reader.BaseStream.Position != bytes.Length) throw new InvalidDataException("bytes left after the scene checkpoint");
+                    if (reader.BaseStream.Position != bytes.Length) throw new InvalidDataException("it has extra data at the end");
                 }
             }
-            catch (EndOfStreamException e) { throw new InvalidDataException("the scene checkpoint is cut short", e); }
+            catch (EndOfStreamException e) { throw new InvalidDataException("it is cut short", e); }
             return state;
         }
 
@@ -551,7 +551,7 @@ namespace Hindsight.Editor
             int length = 0;
             for (int shift = 0; ; shift += 7)
             {
-                if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
+                if (shift > 28) throw new InvalidDataException("a text in it has an impossible length");
                 byte b = reader.ReadByte();
                 length |= (b & 0x7F) << shift;
                 if ((b & 0x80) == 0) break;
@@ -569,7 +569,7 @@ namespace Hindsight.Editor
                 if (i + 4 > bytes.Length) throw new EndOfStreamException();
                 int value = BitConverter.ToInt32(bytes, i);
                 i += 4;
-                if (value < 0 || value > bytes.Length) throw new InvalidDataException("a count in the scene checkpoint is out of range");
+                if (value < 0 || value > bytes.Length) throw new InvalidDataException("a count in it is out of range");
                 return value;
             }
             void Skip(ref int i)
@@ -577,7 +577,7 @@ namespace Hindsight.Editor
                 int length = 0;
                 for (int shift = 0; ; shift += 7)
                 {
-                    if (shift > 28) throw new InvalidDataException("a string length in the scene checkpoint is damaged");
+                    if (shift > 28) throw new InvalidDataException("a text in it has an impossible length");
                     if (i >= bytes.Length) throw new EndOfStreamException();
                     byte b = bytes[i++];
                     length |= (b & 0x7F) << shift;
@@ -636,7 +636,7 @@ namespace Hindsight.Editor
         {
             StepView view;
             try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
-            catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
+            catch (ArgumentException e) { throw new InvalidDataException("a step's data is damaged", e); }
             var ids = new List<string>();
             if (view != null && view.objects != null)
                 foreach (EntryView entry in view.objects)
@@ -686,7 +686,7 @@ namespace Hindsight.Editor
         private static int Count(BinaryReader reader)
         {
             int count = reader.ReadInt32();
-            if (count < 0 || count > reader.BaseStream.Length - reader.BaseStream.Position) throw new InvalidDataException("a count in the scene checkpoint is out of range");
+            if (count < 0 || count > reader.BaseStream.Length - reader.BaseStream.Position) throw new InvalidDataException("a count in it is out of range");
             return count;
         }
 
@@ -811,9 +811,9 @@ namespace Hindsight.Editor
         public byte[] Decompress(byte[] blob, int rawLength)
         {
             if (blob == null || blob.Length < 7 || blob[0] != Id || (blob[1] & 0x0F) != 8 || ((blob[1] << 8) | blob[2]) % 31 != 0)
-                throw new InvalidDataException("not a codec 1 (zlib) blob");
+                throw new InvalidDataException("it is packed in an unknown way");
             if (rawLength < 0 || rawLength > MostRaw || rawLength > (long)blob.Length * 1032 + 64)
-                throw new InvalidDataException("the blob claims an impossible size (" + rawLength + " bytes from " + blob.Length + ")");
+                throw new InvalidDataException("it claims an impossible size (" + rawLength + " bytes from " + blob.Length + ")");
             var raw = new byte[rawLength + 1]; // one more, to see a stream longer than told
             int read = 0;
             try
@@ -821,10 +821,10 @@ namespace Hindsight.Editor
                 using (var deflate = new DeflateStream(new MemoryStream(blob, 3, blob.Length - 7, false), CompressionMode.Decompress))
                     for (int n; read < raw.Length && (n = deflate.Read(raw, read, raw.Length - read)) > 0;) read += n;
             }
-            catch (Exception e) when (!(e is InvalidDataException)) { throw new InvalidDataException("the zlib stream is damaged: " + e.Message, e); }
+            catch (Exception e) when (!(e is InvalidDataException)) { throw new InvalidDataException("its packed data is damaged: " + e.Message, e); }
             int t = blob.Length - 4;
             uint stored = (uint)(blob[t] << 24 | blob[t + 1] << 16 | blob[t + 2] << 8 | blob[t + 3]);
-            if (read != rawLength || Adler32(raw, rawLength) != stored) throw new InvalidDataException("the zlib stream is damaged (length or Adler-32)");
+            if (read != rawLength || Adler32(raw, rawLength) != stored) throw new InvalidDataException("its packed data is damaged (wrong length or checksum)");
             Array.Resize(ref raw, rawLength);
             return raw;
         }
@@ -854,9 +854,9 @@ namespace Hindsight.Editor
         public byte[] Decompress(byte[] blob, int rawLength)
         {
             if (rawLength < 0 || rawLength > ZlibCheckpointCodec.MostRaw)
-                throw new InvalidDataException("the blob claims an impossible size (" + rawLength + " bytes)");
+                throw new InvalidDataException("it claims an impossible size (" + rawLength + " bytes)");
             try { return HindsightEngine.Decompress(blob, rawLength); }
-            catch (ArgumentException e) { throw new InvalidDataException("the checkpoint blob is empty", e); }
+            catch (ArgumentException e) { throw new InvalidDataException("it is empty", e); }
         }
     }
 
@@ -1294,7 +1294,7 @@ namespace Hindsight.Editor
             foreach (PendingCheckpoint p in pending)
                 if (p.Branch == h.Active && p.Checkpoint.Step <= step && (packing == null || p.Checkpoint.Step >= packing.Checkpoint.Step)) packing = p;
             if (h.Checkpoints.Count == 0 && packing == null)
-                throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
+                throw new InvalidOperationException("Hindsight has no full copy of the scene " + sceneId + ": it was recorded by an older Hindsight or not at all.");
             SceneState state = null;
             int from = 0;
             // A short step forward from the last jump beats decoding the checkpoint between (#179).
@@ -1314,7 +1314,7 @@ namespace Hindsight.Editor
                 if (ReferenceEquals(h.DecodedFrom, checkpoint)) { state = h.Decoded.Clone(); from = checkpoint.Step; break; }
                 try
                 {
-                    if (HindsightEngine.Crc32(checkpoint.Blob) != (uint)checkpoint.Crc) throw new InvalidDataException("its CRC-32 does not match");
+                    if (HindsightEngine.Crc32(checkpoint.Blob) != (uint)checkpoint.Crc) throw new InvalidDataException("its checksum does not match");
                     h.Decoded = SceneState.FromBytes(Codec.Decompress(checkpoint.Blob, checkpoint.Raw));
                     h.DecodedFrom = checkpoint;
                     state = h.Decoded.Clone();
@@ -1324,11 +1324,11 @@ namespace Hindsight.Editor
                 {
                     checkpoint.Damaged = true;
                     Checkpoint previous = h.Checkpoints.FindLast(c => c.Step <= checkpoint.Step && !c.Damaged && !ReferenceEquals(c, checkpoint));
-                    Debug.LogWarning("Hindsight: the checkpoint at step " + checkpoint.Step + " of " + sceneId + " is damaged (" + e.Message + "); "
-                        + (previous != null ? "rebuilding from the checkpoint at step " + previous.Step + " instead." : "no earlier checkpoint is left."));
+                    Debug.LogWarning("Hindsight: the full copy of the scene at step " + checkpoint.Step + " of " + sceneId + " is damaged (" + e.Message + "); "
+                        + (previous != null ? "Hindsight uses the one at step " + previous.Step + " instead." : "there is no earlier one to use."));
                 }
             }
-            if (state == null) throw new InvalidDataException("Hindsight has no undamaged checkpoint of " + sceneId + " at or before step " + step + ".");
+            if (state == null) throw new InvalidDataException("Hindsight can't go to this step: every full copy of the scene " + sceneId + " at or before step " + step + " is damaged or missing.");
             for (int s = from; s < step; s++) state.Apply(h.Steps[s]);
             h.Cached = state;
             h.CachedAt = step;
@@ -1416,7 +1416,7 @@ namespace Hindsight.Editor
                 try { p.Work.Wait(); }
                 catch (AggregateException e)
                 {
-                    Debug.LogWarning("Hindsight could not write the checkpoint at step " + p.Checkpoint.Step + " of " + p.Scene + " (" + e.InnerException?.Message + "); jumps there start from the one before it.");
+                    Debug.LogWarning("Hindsight could not save a full copy of the scene at step " + p.Checkpoint.Step + " of " + p.Scene + " (" + e.InnerException?.Message + "); steps near it take longer to open.");
                     continue;
                 }
                 Checkpoint c = p.Checkpoint;

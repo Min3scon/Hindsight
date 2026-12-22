@@ -13,8 +13,8 @@ namespace Hindsight.Editor.Timeline
     {
         public const string OpenTimeline = "Timeline";
         public static readonly GUIContent RecordThis = new GUIContent("Record this object",
-            "Off: this object and everything below it make no steps, and jumps leave them alone. Its history is kept; on again records what changed meanwhile as one step.");
-        public const string LeftOutByFilter = "Not recorded: it or an object above it is switched off or matches a filter in Hindsight Settings.";
+            "Turn off to stop recording this object and everything below it. Jumps then leave them alone, and their history is kept. Turned on again, what changed in between is recorded as one step.");
+        public const string LeftOutByFilter = "Not recorded: this object or one above it is switched off, or matches a filter in Hindsight Settings.";
         private static TimelineViewModel vm;
         private static UnityEditor.Editor shownIn;
         private static SessionId shownId;

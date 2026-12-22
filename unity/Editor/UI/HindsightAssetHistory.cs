@@ -68,7 +68,7 @@ namespace Hindsight.Editor
         {
             // A hash comes from a step, so from a file that can be crafted: 32 hex digits, never a path (#173 review, problem 8).
             if (hash == null || hash.Length != 32 || !System.Text.RegularExpressions.Regex.IsMatch(hash, "^[0-9a-f]{32}$"))
-                throw new InvalidDataException("Hindsight's stored asset version " + hash + " is not named by a hash.");
+                throw new InvalidDataException("Hindsight's stored asset version " + hash + " has a damaged name.");
             lock (writing)
                 if (writing.TryGetValue(hash, out byte[] pending)) return pending;
             string file = PathOf(hash);
@@ -150,7 +150,7 @@ namespace Hindsight.Editor
                 catch (Exception exception) { why = exception.Message; }
             }
             if (!held && !Holds(hash))
-                Debug.LogWarning("Hindsight could not store a version of an asset, so the history can't go back to that version: " + why);
+                Debug.LogWarning("Hindsight could not store a version of an asset, so no step can bring that version back: " + why);
             lock (writing) writing.Remove(hash);
         }
 
@@ -180,7 +180,7 @@ namespace Hindsight.Editor
                 Buffer.BlockCopy(blob, 1, raw, 0, raw.Length);
                 return raw;
             }
-            if (blob.Length < 7 || (blob[0] != Zlib && blob[0] != 1)) throw new InvalidDataException("Hindsight cannot read a stored asset version: codec " + (blob.Length > 0 ? blob[0] : -1) + ".");
+            if (blob.Length < 7 || (blob[0] != Zlib && blob[0] != 1)) throw new InvalidDataException("Hindsight can't read a stored asset version: unknown format " + (blob.Length > 0 ? blob[0] : -1) + ".");
             try
             {
                 using (var deflate = new DeflateStream(new MemoryStream(blob, 3, blob.Length - 7), CompressionMode.Decompress))
@@ -631,7 +631,7 @@ namespace Hindsight.Editor
                     {
                         // Another asset was made at the deleted one's path since: never written over (#183).
                         if (warned.Add("taken:" + guid))
-                            Tell("Hindsight can't make " + path + " again in this preview: another asset is at its path now, and it is left as it is.");
+                            Tell("Hindsight can't show " + path + " in this preview: another asset now has its path, and that asset is left as it is.");
                         version = now;
                     }
                     else if (!exists) HindsightRecordedAssets.Add(path, null, null); // so it can be gone again when the preview closes
@@ -806,8 +806,8 @@ namespace Hindsight.Editor
                 if (prefab != path && Array.IndexOf(AssetDatabase.GetDependencies(prefab, true), path) >= 0) users.Add(prefab);
             }
             if (users.Count == 0) return;
-            Tell("Hindsight is showing " + path + " as it was at this step. Outside this scene's history, " + Names(users)
-                + " also use it and show this version until the preview closes; their own changes are kept.");
+            Tell("Hindsight is showing " + path + " as it was at this step. " + Names(users)
+                + " also use it, so they show this version until the preview closes. Their own changes are kept.");
         }
 
         // Unity rebuilds every loaded instance of a prefab or model written back: an object the version walked to lacks is
@@ -818,8 +818,8 @@ namespace Hindsight.Editor
             if (AssetDatabase.GetMainAssetTypeAtPath(path) != typeof(GameObject) || !Removes(from, to)) return false;
             if (!instancesOf.TryGetValue(guid, out List<string> instances)) instancesOf[guid] = instances = LoadedInstances(path);
             if (instances.Count > 0 && warned.Add("held:" + guid))
-                Tell("Hindsight leaves " + path + " as it is in this preview: the version walked to lacks objects that " + Names(instances)
-                    + " use, and writing it back would destroy them there. The preview still shows the scene's instances as recorded.");
+                Tell("Hindsight leaves " + path + " as it is in this preview: this step's version lacks objects that " + Names(instances)
+                    + " use, and putting it back would destroy them there. The scene's own copies still look as they did at this step.");
             return instances.Count > 0;
         }
 

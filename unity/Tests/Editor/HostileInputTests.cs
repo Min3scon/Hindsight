@@ -48,7 +48,7 @@ namespace Hindsight.Editor.Tests
 
         /// <summary>The clear errors a reader may give: damaged data, or no checkpoint to jump from.</summary>
         internal static bool Clear(Exception e) =>
-            e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no checkpoint", StringComparison.Ordinal));
+            e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no full copy", StringComparison.Ordinal));
 
         // A step's payload nested deeper than Hindsight writes is refused before Unity parses it.
         [Test]

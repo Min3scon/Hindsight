@@ -264,7 +264,7 @@ namespace Hindsight.Editor.Tests
                     Assert.Greater(new FileInfo(path).Length, HindsightTimelapseVideo.BudgetBytes(1280, 720) / HindsightTimelapseVideo.FramesPerSecond / SecondsPerBudget,
                         "one noisy frame is over its share of the budget");
                     StringAssert.Contains("ffmpeg", video.SizeNotice, "it names the missing ffmpeg");
-                    StringAssert.Contains("size budget", video.SizeNotice);
+                    StringAssert.Contains("target size", video.SizeNotice);
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(frame); }
