@@ -6,7 +6,7 @@
 //! so results and exceptions are the reference's. `goto` hands runs of packed DELTA steps of one object to
 //! `apply_steps` in one call (the GIL released there), as history.py's `_cross_runs` did; any other step is crossed
 //! one at a time.
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyException, PyTypeError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
@@ -116,9 +116,31 @@ pub struct MeshState {
     #[pyo3(get, set)] values: PyObject,                     // (adapter, path) -> value; absent = MISSING
     #[pyo3(get, set)] snaps: PyObject,                      // uid -> Snapshot carried by crossed data steps
     #[pyo3(get, set, name = "_topo")] topo: PyObject,       // R069: {topology key: packed} while packed
+    #[pyo3(get, set)] sums: PyObject,    // key -> (array, its checksum): what writes into an array takes its entry out
+    #[pyo3(get, set)] at: PyObject,      // (history uid, position id) whose recorded data this is known to be, or None
 }
 
 impl MeshState {
+    /// {key: xxh3-128} of every array; only those written or replaced since the last call are read.
+    fn sums_now<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyDict>> {
+        let py = slf.py();
+        let t = Self::topo_hashes(slf)?.into_bound(py);
+        let out = if t.is_none() { PyDict::new_bound(py) } else { t.downcast_into::<PyDict>()? };
+        let (old, kept) = (g!(slf, sums), PyDict::new_bound(py));
+        let hash_of = topo(py, intern!(py, "hash_of"))?;
+        for item in dict_of(py, &g!(slf, arr))?.call_method0(intern!(py, "items"))?.iter()? {
+            let (k, a) = unpack2(py, &item?)?;
+            let mut s = old.call_method1(intern!(py, "get"), (&k,))?;
+            if s.is_none() || !s.get_item(0)?.is(&a) {
+                s = PyTuple::new_bound(py, [a.clone(), hash_of.call1((&a,))?]).into_any();
+            }
+            out.set_item(&k, s.get_item(1)?)?;
+            kept.set_item(k, s)?;
+        }
+        slf.borrow_mut().sums = kept.into_any().unbind();
+        Ok(out)
+    }
+
     fn unpack(slf: &Bound<'_, Self>) -> PyResult<()> {
         let py = slf.py();
         let t = g!(slf, topo);
@@ -168,7 +190,8 @@ impl MeshState {
             };
             let values = dict_of(py, &values)?;
             Ok(MeshState { counts: counts.unbind(), arr: arr.unbind(), removed: PySet::empty_bound(py)?.into_any().unbind(),
-                           values: values.unbind(), snaps: PyDict::new_bound(py).into_any().unbind(), topo: py.None() })
+                           values: values.unbind(), snaps: PyDict::new_bound(py).into_any().unbind(), topo: py.None(),
+                           sums: PyDict::new_bound(py).into_any().unbind(), at: py.None() })
         })
     }
 
@@ -191,6 +214,8 @@ impl MeshState {
             let mut m = slf.borrow_mut();
             m.arr = value;
             m.topo = py.None();
+            m.sums = PyDict::new_bound(py).into_any().unbind();
+            m.at = py.None();
             Ok(())
         })
     }
@@ -267,10 +292,31 @@ impl MeshState {
                 }
             }
             for k in job.iter()? {
-                g!(slf, arr).del_item(k?)?;
+                let k = k?;
+                g!(slf, arr).del_item(&k)?;
+                g!(slf, sums).call_method1(intern!(py, "pop"), (k, py.None()))?;
             }
             slf.borrow_mut().topo = packed.clone().unbind();
             Ok(true)
+        })
+    }
+
+    fn checksums(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
+        guard(|| Ok(Self::sums_now(slf)?.into_any().unbind()))
+    }
+
+    /// Its own channels; the topology, which nothing writes in place, is shared.
+    fn copy(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
+        guard(|| {
+            let py = slf.py();
+            let topo_keys = topo(py, intern!(py, "TOPO_KEYS"))?;
+            let arrays = PyDict::new_bound(py);
+            for item in Self::get_arrays(slf)?.into_bound(py).call_method0(intern!(py, "items"))?.iter()? {
+                let (k, a) = unpack2(py, &item?)?;
+                let a = if topo_keys.contains(&k)? { a } else { a.call_method0(intern!(py, "copy"))? };
+                arrays.set_item(k, a)?;
+            }
+            Ok(slf.get_type().call1((g!(slf, counts), arrays, g!(slf, values)))?.unbind())
         })
     }
 
@@ -330,6 +376,8 @@ impl MeshState {
             let py = slf.py();
             let key = d.getattr(intern!(py, "key"))?;
             let arr = Self::ensure(slf, &key)?;
+            g!(slf, sums).call_method1(intern!(py, "pop"), (&key, py.None()))?;
+            slf.borrow_mut().at = py.None();
             if d.getattr(intern!(py, "idx"))?.len()? != 0 {
                 // idx is unique, so the fancy-index read/modify/write is exact
                 delta_fn(py, intern!(py, "apply"))?.call1((arr, d, forward))?;
@@ -427,7 +475,7 @@ impl MeshState {
     }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for f in [&self.counts, &self.arr, &self.removed, &self.values, &self.snaps, &self.topo] {
+        for f in [&self.counts, &self.arr, &self.removed, &self.values, &self.snaps, &self.topo, &self.sums, &self.at] {
             v.call(f)?;
         }
         Ok(())
@@ -436,7 +484,7 @@ impl MeshState {
     fn __clear__(&mut self) {
         Python::with_gil(|py| {
             for f in [&mut self.counts, &mut self.arr, &mut self.removed, &mut self.values, &mut self.snaps,
-                      &mut self.topo] {
+                      &mut self.topo, &mut self.sums, &mut self.at] {
                 *f = py.None();
             }
         })
@@ -457,6 +505,97 @@ pub struct History {
     #[pyo3(get, set)] morph_target: PyObject,
     #[pyo3(get, set)] unknown: PyObject,       // steps read at open in an encoding this build doesn't know (#66)
     #[pyo3(get, set)] recovered_cursor: PyObject, // the last journaled cursor, set by core/persist.py's replay
+    #[pyo3(get, set)] sums: PyObject,    // target -> {position id: {channel: checksum}} of the positions seen, in memory only
+    #[pyo3(get, set)] loose: PyObject,   // targets whose mesh isn't what their state says: the next jump writes them whole
+    #[pyo3(get, set)] first: PyObject,   // id of position 0: the seq of the last step dropped before it
+}
+
+/// Does the data with checksums `now` hold every channel of `want`?
+fn holds(want: &Bound<'_, PyAny>, now: &Bound<'_, PyDict>) -> PyResult<bool> {
+    for item in want.call_method0(intern!(want.py(), "items"))?.iter()? {
+        let (k, s) = unpack2(want.py(), &item?)?;
+        match now.get_item(k)? {
+            Some(n) if n.eq(&s)? => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn kind_is(e: &Bound<'_, PyAny>, kinds: &[&str]) -> PyResult<bool> {
+    let py = e.py();
+    let k = e.getattr(intern!(py, "meta"))?.call_method1(intern!(py, "get"), (intern!(py, "kind"), intern!(py, "DELTA")))?;
+    for x in kinds {
+        if k.eq(*x)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+impl History {
+    fn id_of<'py>(slf: &Bound<'py, Self>, pos: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        let py = slf.py();
+        if !pos.is_truthy()? {
+            return Ok(g!(slf, first));
+        }
+        g!(slf, entries).get_item(pos.sub(1)?)?.getattr(intern!(py, "seq"))
+    }
+
+    /// What a state known to hold the data of position `pos` has in `at`.
+    fn mark<'py>(slf: &Bound<'py, Self>, pos: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(PyTuple::new_bound(slf.py(), [g!(slf, uid), Self::id_of(slf, pos)?]).into_any())
+    }
+
+    /// The mesh of a loose target holds something else than its state: it counts as changed whole.
+    fn take_loose(slf: &Bound<'_, Self>, states: &Bound<'_, PyAny>, changed: &Bound<'_, PyDict>) -> PyResult<()> {
+        let py = slf.py();
+        let loose = g!(slf, loose);
+        if !loose.is_truthy()? {
+            return Ok(());
+        }
+        for t in py.get_type_bound::<PyList>().call1((&loose,))?.iter()? {
+            let t = t?;
+            if states.contains(&t)? {
+                keys_of(changed, &t)?.call_method1(intern!(py, "add"), (intern!(py, TOPO_MARK),))?;
+                loose.call_method1(intern!(py, "discard"), (t,))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The data of the cursor's position made again from one whole state: `side` of the step at `p`, or `st` itself,
+    /// which holds position `p`. None if the steps between can't be crossed or it doesn't come out as `want`.
+    fn remake<'py>(slf: &Bound<'py, Self>, target: &Bound<'py, PyAny>, st: &Bound<'py, MeshState>, want: &Bound<'py, PyAny>,
+                   p: usize, side: Option<&str>) -> PyResult<Option<Bound<'py, MeshState>>> {
+        let py = slf.py();
+        let (entries, cur) = (g!(slf, entries), g!(slf, cursor).extract::<usize>()?);
+        let tmp = MeshState::copy(st)?.into_bound(py).downcast_into::<MeshState>()?;
+        let mut from = p;
+        if let Some(side) = side {
+            let snap = entries.get_item(p)?.call_method0(intern!(py, "load"))?.getattr(side)?;
+            if snap.is_none() {
+                return Ok(None);
+            }
+            MeshState::set_snapshot(&tmp, &snap)?;
+            from += usize::from(side == "after");
+        }
+        let mut path = Vec::new();
+        for i in hindsight_core::history::crossing(from, cur) {
+            let e = entries.get_item(i)?;
+            if e.getattr(intern!(py, "target"))?.eq(target)? {
+                if !kind_is(&e, &["DELTA", "DATA", "TOPO"])? {
+                    return Ok(None);
+                }
+                path.push(e);
+            }
+        }
+        let states = PyDict::new_bound(py);
+        states.set_item(target, &tmp)?;
+        let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
+        cross_runs(py, &run, &path, from < cur, &states, &py.None().into_bound(py), &PyDict::new_bound(py))?;
+        Ok(if holds(want, &MeshState::sums_now(&tmp)?)? { Some(tmp) } else { None })
+    }
 }
 
 /// A TOPO step's `before` is the mesh the TOPO step before it left (its `after`): where the two are bit for bit the
@@ -544,8 +683,20 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
                 Some(m) => g!(m, arr),
                 None => st.getattr(intern!(py, "light"))?,
             };
+            let kept = ms.map(|m| g!(m, sums));
+            if let Some(m) = ms {               // none kept if it raises half way
+                let mut m = m.borrow_mut();
+                m.sums = PyDict::new_bound(py).into_any().unbind();
+                m.at = py.None();
+            }
             let r = run.call1((PyList::new_bound(py, &blobs), light, forward))?;
             let (done, keys) = unpack2(py, &r)?;     // deltas: channels only (R069)
+            if let (Some(m), Some(kept)) = (ms, kept) {
+                for k in keys.iter()? {
+                    kept.call_method1(intern!(py, "pop"), (k?, py.None()))?;
+                }
+                m.borrow_mut().sums = kept.unbind();
+            }
             if keys.is_truthy()? {
                 keys_of(changed, &target)?.call_method1(intern!(py, "update"), (&keys,))?;
                 let removed = match ms {
@@ -679,7 +830,9 @@ impl History {
             };
             Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty_bound(py).into_any().unbind(),
                          cursor: 0i64.into_py(py), enabled: true.into_py(py), morph_target: py.None(),
-                         unknown: 0i64.into_py(py), recovered_cursor: py.None() })
+                         unknown: 0i64.into_py(py), recovered_cursor: py.None(),
+                         sums: PyDict::new_bound(py).into_any().unbind(), loose: PySet::empty_bound(py)?.into_any().unbind(),
+                         first: 0i64.into_py(py) })
         })
     }
 
@@ -747,6 +900,12 @@ impl History {
             if !mt.is_none() && mt.gt(g!(slf, cursor))? {
                 slf.borrow_mut().morph_target = py.None();
             }
+            for seen in g!(slf, sums).call_method0(intern!(py, "values"))?.iter()? {
+                let seen = seen?;
+                for e in dropped.iter()? {
+                    seen.call_method1(intern!(py, "pop"), (e?.getattr(intern!(py, "seq"))?, py.None()))?;
+                }
+            }
             Ok(dropped.unbind())
         })
     }
@@ -776,6 +935,8 @@ impl History {
             if n.eq(0)? {
                 return Ok(0i64.into_py(py));
             }
+            let first = g!(slf, entries).get_item(n.sub(1)?)?.getattr(intern!(py, "seq"))?;
+            slf.borrow_mut().first = first.unbind();
             g!(slf, entries).del_item(slice(py, py.None(), n.clone().unbind())?)?;
             let c = py_max(0i64.into_py(py).into_bound(py), g!(slf, cursor).sub(&n)?)?;
             slf.borrow_mut().cursor = c.unbind();
@@ -801,6 +962,8 @@ impl History {
             m.entries = PyList::empty_bound(py).into_any().unbind();
             m.cursor = 0i64.into_py(py);
             m.morph_target = py.None();
+            m.sums = PyDict::new_bound(py).into_any().unbind();
+            m.loose = PySet::empty_bound(py)?.into_any().unbind();
             Ok(())
         })
     }
@@ -818,9 +981,101 @@ impl History {
         })
     }
 
-    #[pyo3(signature = (pos, states, join_hook=None))]
+    fn _id(slf: &Bound<'_, Self>, pos: &Bound<'_, PyAny>) -> PyResult<PyObject> {
+        guard(|| Ok(Self::id_of(slf, pos)?.unbind()))
+    }
+
+    /// `st` and the mesh both hold target's data as recorded at the cursor: remember what that looks like.
+    fn note(slf: &Bound<'_, Self>, target: &Bound<'_, PyAny>, st: &Bound<'_, MeshState>) -> PyResult<()> {
+        guard(|| {
+            let (py, cur) = (slf.py(), g!(slf, cursor));
+            let seen = g!(slf, sums).call_method1(intern!(py, "setdefault"), (target, PyDict::new_bound(py)))?;
+            seen.set_item(Self::id_of(slf, &cur)?, MeshState::sums_now(st)?)?;
+            st.borrow_mut().at = Self::mark(slf, &cur)?.unbind();
+            g!(slf, loose).call_method1(intern!(py, "discard"), (target,))?;
+            Ok(())
+        })
+    }
+
+    /// The position nearest the cursor whose recorded data `st` holds, or None.
+    fn find(slf: &Bound<'_, Self>, target: &Bound<'_, PyAny>, st: &Bound<'_, MeshState>) -> PyResult<Option<usize>> {
+        guard(|| {
+            let py = slf.py();
+            let seen = g!(slf, sums).call_method1(intern!(py, "get"), (target,))?;
+            if seen.is_none() {
+                return Ok(None);
+            }
+            let (cur, now) = (g!(slf, cursor).extract::<usize>()?, MeshState::sums_now(st)?);
+            let mut ps: Vec<usize> = (0..=g!(slf, entries).len()?).collect();
+            ps.sort_by_key(|p| p.abs_diff(cur));
+            for p in ps {
+                let id = Self::id_of(slf, &p.into_py(py).into_bound(py))?;
+                let s = seen.call_method1(intern!(py, "get"), (id,))?;
+                if s.is_truthy()? && holds(&s, &now)? {
+                    return Ok(Some(p));
+                }
+            }
+            Ok(None)
+        })
+    }
+
+    /// The one check before differences are applied (#446): is `st` the data of the cursor's position? If it isn't,
+    /// that data is made again in `st`, from the nearest position whose whole data is at hand (`st` itself when it is
+    /// another position's, or a step's snapshot), and target is loose. WrongBase, with `st` as it was, if it can't be.
+    /// A position never seen in this session is trusted.
+    fn check(slf: &Bound<'_, Self>, target: &Bound<'_, PyAny>, st: &Bound<'_, MeshState>) -> PyResult<()> {
+        guard(|| {
+            let (py, cursor) = (slf.py(), g!(slf, cursor));
+            let mark = Self::mark(slf, &cursor)?;
+            if g!(st, at).eq(&mark)? {
+                return Ok(());
+            }
+            let seen = g!(slf, sums).call_method1(intern!(py, "get"), (target,))?;
+            if seen.is_none() {
+                return Ok(());
+            }
+            let want = seen.call_method1(intern!(py, "get"), (Self::id_of(slf, &cursor)?,))?;
+            if want.is_none() {
+                return Ok(());
+            }
+            if holds(&want, &MeshState::sums_now(st)?)? {
+                st.borrow_mut().at = mark.unbind();
+                return Ok(());
+            }
+            let cur = cursor.extract::<usize>()?;
+            let mut starts: Vec<(usize, usize, Option<&str>)> = Vec::new();
+            if let Some(p) = Self::find(slf, target, st)? {
+                starts.push((p.abs_diff(cur), p, None));
+            }
+            for (i, e) in g!(slf, entries).iter()?.enumerate() {
+                let e = e?;
+                if e.getattr(intern!(py, "target"))?.eq(target)? && kind_is(&e, &["TOPO"])? {
+                    starts.push((i.abs_diff(cur), i, Some("before")));
+                    starts.push(((i + 1).abs_diff(cur), i, Some("after")));
+                }
+            }
+            starts.sort_by_key(|s| s.0);
+            for (_, p, side) in starts {
+                let tmp = match Self::remake(slf, target, st, &want, p, side) {
+                    Ok(Some(tmp)) => tmp,
+                    Ok(None) => continue,
+                    Err(e) if e.is_instance_of::<PyException>(py) => continue,    // a damaged step on this way
+                    Err(e) => return Err(e),
+                };
+                let snap = eng(py)?.getattr(intern!(py, "Snapshot"))?.call1((g!(tmp, counts), MeshState::get_arrays(&tmp)?))?;
+                MeshState::set_snapshot(st, &snap)?;
+                st.borrow_mut().at = mark.unbind();
+                g!(slf, loose).call_method1(intern!(py, "add"), (target,))?;
+                return Ok(());
+            }
+            Err(crate::WrongBase::new_err("the data isn't what the steps to cross were made from"))
+        })
+    }
+
+    /// `final` false: a move of a drag, whose position isn't remembered (that hashes what changed).
+    #[pyo3(signature = (pos, states, join_hook=None, r#final=true))]
     fn goto(slf: &Bound<'_, Self>, pos: &Bound<'_, PyAny>, states: &Bound<'_, PyAny>,
-            join_hook: Option<&Bound<'_, PyAny>>) -> PyResult<PyObject> {
+            join_hook: Option<&Bound<'_, PyAny>>, r#final: bool) -> PyResult<PyObject> {
         guard(|| {
             let py = slf.py();
             // An exact History's reach called directly and its list of entries indexed in Rust; a subclass (which may
@@ -862,11 +1117,36 @@ impl History {
                         order.iter()?.map(|i| all.get_item(i?)).collect::<PyResult<Vec<_>>>()?
                     }
                 };
+                let checked = PySet::empty_bound(py)?;
+                for e in &entries {              // every base first: a refusal comes before anything is written
+                    let t = e.getattr(intern!(py, "target"))?;
+                    if checked.contains(&t)? || !states.contains(&t)? || !kind_is(e, &["DELTA"])? {
+                        continue;
+                    }
+                    if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {
+                        Self::check(slf, &t, st)?;
+                    }
+                    checked.add(t)?;
+                }
+                Self::take_loose(slf, states, &changed)?;
                 let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
                 let none = py.None().into_bound(py);
                 cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed)?;
+            } else {
+                Self::take_loose(slf, states, &changed)?;
             }
-            slf.borrow_mut().cursor = pos.unbind();
+            slf.borrow_mut().cursor = pos.clone().unbind();
+            let mark = Self::mark(slf, &pos)?;
+            for t in changed.keys() {
+                if states.contains(&t)? {
+                    if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {
+                        st.borrow_mut().at = mark.clone().unbind();
+                        if r#final {
+                            Self::note(slf, &t, st)?;
+                        }
+                    }
+                }
+            }
             Ok(changed.into_any().unbind())
         })
     }
@@ -898,7 +1178,7 @@ impl History {
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
         for f in [&self.uid, &self.members, &self.entries, &self.cursor, &self.enabled, &self.morph_target,
-                  &self.unknown, &self.recovered_cursor] {
+                  &self.unknown, &self.recovered_cursor, &self.sums, &self.loose, &self.first] {
             v.call(f)?;
         }
         Ok(())
@@ -907,7 +1187,8 @@ impl History {
     fn __clear__(&mut self) {
         Python::with_gil(|py| {
             for f in [&mut self.uid, &mut self.members, &mut self.entries, &mut self.cursor, &mut self.enabled,
-                      &mut self.morph_target, &mut self.unknown, &mut self.recovered_cursor] {
+                      &mut self.morph_target, &mut self.unknown, &mut self.recovered_cursor, &mut self.sums,
+                      &mut self.loose, &mut self.first] {
                 *f = py.None();
             }
         })
@@ -983,6 +1264,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scrub_fields, m)?)?;
     m.add_class::<MeshState>()?;
     m.add_class::<History>()?;
+    m.add("WrongBase", m.py().get_type_bound::<crate::WrongBase>())?;
     for name in ["MeshState", "History"] {
         m.getattr(name)?.setattr("__module__", "hindsight_native")?;
     }

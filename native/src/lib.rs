@@ -31,6 +31,7 @@ pub(crate) use hindsight_core::codec;
 pyo3::create_exception!(hindsight_native, CorruptStep, PyValueError, "A step blob is damaged or not a step at all.");
 pyo3::create_exception!(hindsight_native, UnknownEncoding, PyValueError, "A step in an encoding this build has no decoder for (a newer Hindsight's).");
 pyo3::create_exception!(hindsight_native, CorruptBlob, PyValueError, "Compressed data is damaged.");
+pyo3::create_exception!(hindsight_native, WrongBase, PyValueError, "The data isn't what the steps to cross were made from, and that can't be made again. Nothing was changed.");
 pyo3::create_exception!(hindsight_native, CorruptDelta, PyValueError, "A packed delta is damaged or not a delta at all.");
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyString};
 
