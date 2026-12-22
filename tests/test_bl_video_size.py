@@ -1,6 +1,6 @@
 """#174: Create time lapse sets a compact video output, so the movie is small enough not to worry about.
 
-The owner's budgets for a ~3 minute time lapse: at most 10 MB at 720p, 50 MB at 1080p and 100 MB at 4K
+The owner's budgets for a ~3 minute time lapse: at most 10 MB at 720p, 50 MB at 1080p and 20 MB at 4K
 (bench/bench_video_size.py measures the real 3 minutes: 9.7 and 1.4 MB at 1080p, 30.7 and 4.2 MB at 4K, Blender default and
 ours, R109). Here: the settings
 Create time lapse leaves on the scene, and short time lapses rendered with them at 720p, 1080p and 4K, which must
@@ -21,7 +21,7 @@ from hindsight.bl import runtime
 C = bpy.context
 BUDGET_720P = 10e6 / 180         # bytes per second: 10 MB for 3 minutes
 BUDGET_1080P = 50e6 / 180
-BUDGET_4K = 100e6 / 180
+BUDGET_4K = 20e6 / 180
 SSIM_FLOOR = 0.99                # luma SSIM against the lossless render (0.9955 measured with CRF 26)
 # Blender's own FFmpeg Video output (4.2 to 5.3): the "before" of R097
 BLENDER_DEFAULT = {"format": "MKV", "codec": "H264", "constant_rate_factor": "MEDIUM", "ffmpeg_preset": "GOOD",
@@ -144,9 +144,83 @@ def test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right():
         _check_clip(*_render_clip(steps, w, h, False)[:3], budget)
 
 
+def _scene_at(w, h, frames, fps=30):
+    sc = C.scene
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = w, h, 100
+    sc.render.fps, sc.render.fps_base = fps, 1.0
+    sc.frame_start, sc.frame_end = 1, frames
+    return sc
+
+
+def test_the_budget_follows_the_resolution_and_the_length():
+    """#174 (decision 28, as for Unity): a miss is told, so the budget is known per resolution tier and per second."""
+    from hindsight.bl import movie
+    H.fresh()
+    for (w, h), mb in (((1280, 720), 10), ((1920, 1080), 50), ((3840, 2160), 20), ((854, 480), 10)):
+        assert movie.video_budget(_scene_at(w, h, 5400)) == mb * 1e6, (w, h)
+    assert movie.video_budget(_scene_at(1280, 720, 2700)) == 5e6      # half the frames, half the bytes
+    sc = _scene_at(1920, 1080, 5400)
+    sc.render.resolution_percentage = 50                              # 960x540: the 720p budget
+    assert movie.video_budget(sc) == 10e6
+    assert movie.video_budget(_scene_at(1080, 1920, 5400)) == 50e6    # a phone's 1080p is 1080p
+    sc = _scene_at(1280, 720, 5400)
+    sc.frame_step = 2                                                 # every other frame: half the movie
+    assert movie.video_budget(sc) == 5e6
+
+
+def _render_and_read_the_log(sc, **kw):
+    """Render through Blender's own operator; return the lines Hindsight put in the console meanwhile."""
+    from hindsight.bl import log, movie
+    if bpy.app.timers.is_registered(movie._tell):
+        bpy.app.timers.unregister(movie._tell)
+    before = len(log._LINES)
+    bpy.ops.render.render(**kw)
+    return list(log._LINES)[before:], bpy.app.timers.is_registered(movie._tell)
+
+
+def test_every_render_of_a_time_lapse_over_its_budget_tells_the_user():
+    """#174: a miss is never silent. Only a movie just rendered, of a time lapse, is measured."""
+    sc = time_lapse(3)
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 160, 90, 100
+    sc.render.filepath = os.path.join(TMP, "budget") + os.sep       # Blender names the file, as by default
+    assert _render_and_read_the_log(sc, animation=True) == ([], False), "a tiny clip is within its budget"
+    [name] = os.listdir(sc.render.filepath)
+    sc.render.fps = 4000            # 4 frames in a millisecond: 10 MB for 3 minutes is 56 bytes for these
+    for _ in range(2):              # every time, not only the first
+        lines, popup = _render_and_read_the_log(sc, animation=True)
+        size = os.path.getsize(os.path.join(sc.render.filepath, name))
+        assert len(lines) == 1 and popup, (lines, popup)
+        assert f"{size / 1e6:.2f} MB" in lines[0] and "over its budget" in lines[0] and "90p" in lines[0], lines
+    assert _render_and_read_the_log(sc) == ([], False), "a still wrote no movie: the old file isn't measured again"
+    sc.hindsight.movie_mode = False
+    sc.camera = bpy.data.objects.new("Mine", bpy.data.cameras.new("Mine"))      # the time lapse's went with Movie Mode
+    sc.collection.objects.link(sc.camera)
+    assert _render_and_read_the_log(sc, animation=True) == ([], False), "the user's own animation has no budget"
+
+
+def test_a_movie_that_cannot_be_measured_is_reported_too():
+    sc = time_lapse(3)
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 160, 90, 100
+    sc.render.filepath = os.path.join(TMP, "moved") + os.sep
+
+    def rename(scene, *_a):         # the output path changes under the render, so the movie isn't where it says
+        scene.render.filepath = os.path.join(TMP, "elsewhere") + os.sep
+    bpy.app.handlers.render_complete.insert(0, rename)
+    try:
+        lines, _popup = _render_and_read_the_log(sc, animation=True)
+    finally:
+        bpy.app.handlers.render_complete.remove(rename)
+    assert len(lines) == 1 and "could not be checked" in lines[0], lines
+
+
 if __name__ == "__main__":
     H.run(test_create_time_lapse_sets_the_compact_video)
     H.run(test_a_720p_time_lapse_stays_within_the_budget_and_looks_right)
     H.run(test_a_1080p_and_a_4k_time_lapse_stay_within_their_budgets_and_look_right)
+    H.run(test_the_budget_follows_the_resolution_and_the_length)
+    H.run(test_every_render_of_a_time_lapse_over_its_budget_tells_the_user)
+    H.run(test_a_movie_that_cannot_be_measured_is_reported_too)
     shutil.rmtree(TMP, ignore_errors=True)
     H.finish()
