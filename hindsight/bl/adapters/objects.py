@@ -3,26 +3,28 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import json
 from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
+    Adapter, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
     _gn_inputs, _group_json, _hidden, _nested_values, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
 from .keys import (
-    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
+    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, KEPT, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
     NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
-from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
+from .membership import (
+    _coll_from_ref, _coll_ref, _write_constraints, recorded_collections, refs_in, users_collection, write_collections)
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
@@ -80,6 +82,12 @@ class ObjectAdapter(Adapter):
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
                 out[DATA_PREFIX + k] = v      # the mesh's (curve's, light's, ...) own, with its owner
+            key = getattr(d, "shape_keys", None)
+            if key is not None:             # #360: they go with the mesh
+                props = _part("the shape keys' custom properties", id_props, key,
+                              animated_paths(key) if key.animation_data is not None else None)
+                for k, v in (props if props is not _FAILED else {}).items():
+                    out[SK_PREFIX + k] = v
         return out
 
     def write(self, idb, values: dict, recorded=None) -> None:
@@ -98,28 +106,7 @@ class ObjectAdapter(Adapter):
                 if ng is not None:
                     write_anim_of(ng, v)
         if "collections" in values and values["collections"] is not MISSING:
-            want = set(values["collections"])
-            have = {_coll_ref(c): c for c in idb.users_collection}
-            missing = []
-            for ref in sorted(want - set(have)):
-                c = _coll_from_ref(ref)
-                if c is None:
-                    if not ref.startswith("scene:"):
-                        missing.append(ref)
-                    continue
-                try:
-                    c.objects.link(idb)
-                except Exception as e:
-                    log.error_once(("coll_link", str(e)), f"could not put the object back in a collection: {e}", e)
-            # D55: a collection that's deleted now: the object goes in when it's back (the global
-            # history brings collections back before it puts objects in them)
-            _note_ref(idb, "collections", missing[0] if missing else None, None, "object", "collections")
-            for ref in set(have) - want:
-                if len(idb.users_collection) > 1:      # never take an object out of its last collection
-                    try:
-                        have[ref].objects.unlink(idb)
-                    except Exception:
-                        pass
+            write_collections(idb, values["collections"])
         if "hide" in values and values["hide"] is not MISSING:
             _set_hidden(idb, values["hide"])
         if "constraints" in values and values["constraints"] is not MISSING:
@@ -147,8 +134,18 @@ class ObjectAdapter(Adapter):
                 write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
+        kv = {k[len(SK_PREFIX):]: v for k, v in values.items() if k.startswith(SK_PREFIX)}
+        key = getattr(idb.data, "shape_keys", None) if kv else None
+        if key is not None and idb.data.library is None:
+            write_id_props(key, kv)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
             write_settings(idb, values[SETTINGS_KEY], owner=idb)
+        b = values.get(DATA_PREFIX + BONES, MISSING)
+        if b is not MISSING and idb.type == "ARMATURE":
+            write_bones(idb, b)                 # D129: the bones before their pose; both before
+                                                # the drivers on them (#360: a bone's constraint)
+        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
+            write_pose(idb, values[POSE_KEY])
         for path, v in values.items():          # D120: the actions, then which one it plays
             if path.startswith(ACT_PREFIX) and v is not MISSING:
                 write_action(path, v)
@@ -166,11 +163,6 @@ class ObjectAdapter(Adapter):
                 m = idmap.find(mu)
                 if m is not None and getattr(m, "node_tree", None) is not None and k == ANIM_KEY:
                     write_anim(m.node_tree, v)
-        b = values.get(DATA_PREFIX + BONES, MISSING)
-        if b is not MISSING and idb.type == "ARMATURE":
-            write_bones(idb, b)                 # D129: the bones before their pose
-        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
-            write_pose(idb, values[POSE_KEY])
 
 
 def object_body(ob) -> dict:
@@ -219,11 +211,25 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "Volume": lambda n, v: bpy.data.volumes.new(n),
            "Curve": lambda n, v: bpy.data.curves.new(n, type="CURVE"),
            "SurfaceCurve": lambda n, v: bpy.data.curves.new(n, type="SURFACE"),
-           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT")}
+           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT"),
+           "Armature": lambda n, v: bpy.data.armatures.new(n),
+           "Curves": lambda n, v: bpy.data.hair_curves.new(n),
+           "PointCloud": lambda n, v: bpy.data.pointclouds.new(n)}
+_REMAKE["GreasePencil"] = _REMAKE["GreasePencilv3"] = (     # Blender 4.3 to 4.5 have both kinds
+    lambda n, v: getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils).new(n))
+# their shape is only in what their object records: a second copy in each body would double big hair and drawings
+_SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM, "GreasePencil": GEOM, "GreasePencilv3": GEOM}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
-                                 "FONT", "LIGHT", "VOLUME"})
+                                 "FONT", "LIGHT", "VOLUME", "ARMATURE", "CURVES", "POINTCLOUD", "GREASEPENCIL", "GPENCIL"})
+
+
+def _shape_recorded(t, uid) -> bool:
+    """The record of the object uid holds the shape of its data of type t (bones, points, strokes)."""
+    from .. import runtime
+    st = runtime._STATES.get(uid)
+    return st is not None and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict)
 
 
 def _data_body(d) -> dict:
@@ -232,17 +238,19 @@ def _data_body(d) -> dict:
     t = d.bl_rna.identifier
     out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
            "data_props": id_props(d)}
-    geo = geometry_of(d)
+    geo = geometry_of(d) if t not in _SHAPE_RECORDED else None
     if geo is not None:
         out["data_geom"] = geo
     return out
 
 
-def _remake_data(body):
+def _remake_data(body, uid):
     t = body.get("data_type")
     make = _REMAKE.get(t)
     if make is None:
         return None
+    if t in _SHAPE_RECORDED and not _shape_recorded(t, uid):
+        return None                 # finish_remade writes it; without it the object would come back empty, unsaid
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):
@@ -255,24 +263,130 @@ def _remake_data(body):
     return d
 
 
+def can_remake(ob) -> bool:
+    """#385: whether the history can make ob and its data again completely once they have left the file: the one
+    answer for removing it."""
+    d = ob.data
+    uses = [ob, d, *(s.material for s in ob.material_slots), *(getattr(m, "node_group", None) for m in ob.modifiers)]
+    if ob.instance_collection is not None or any(i is not None and (i.library or i.override_library) for i in uses):
+        return False
+    if d is None:
+        return ob.type == "EMPTY"
+    if any(s.material is not None for s in ob.material_slots):      # a save drops one only ob used; the body has its id
+        return False
+    t = d.bl_rna.identifier
+    # their shape, vertex groups and shape keys' own values are only in a running session's state: a file saved while
+    # the object is gone doesn't have them
+    if t in _SHAPE_RECORDED or getattr(d, "shape_keys", None) is not None or len(ob.vertex_groups):
+        return False
+    return ob.type in OBJECT_TYPES_REMADE and (t == "Mesh" or t in _REMAKE)
+
+
+def keep_object(ob) -> None:
+    """ob stays in the file through a save, though no scene shows it."""
+    if ob.library is None and not ob.use_fake_user:
+        ob.use_fake_user = True
+        ob[KEPT] = True
+
+
+def release_objects(scene) -> None:
+    """The kept objects that are in the scene again lose the fake user keep_object gave them."""
+    for ob in scene.objects:
+        if ob.library is None and KEPT in ob:
+            del ob[KEPT]
+            ob.use_fake_user = False
+
+
+def clear_kept() -> int:
+    """The history that could bring them back is gone: the objects jumps left in the file, in no scene, and the
+    collections that hold a removed scene's linked objects, leave it. Returns how many objects went."""
+    obs = [ob for ob in bpy.data.objects if ob.library is None and KEPT in ob and not ob.users_collection]
+    for ob in obs:
+        bpy.data.objects.remove(ob)
+    for c in [c for c in bpy.data.collections if c.library is None and KEPT in c]:
+        bpy.data.collections.remove(c)
+    return len(obs)
+
+
+def keep_linked(scene, uid, obs) -> None:
+    """Linked objects aren't recorded: those only this scene holds wait, while it is gone, in a collection of their
+    own that notes the scene's id (uid) and the collections they were in."""
+    at = {ob.name_full: [_coll_ref(c) for c in ob.users_collection] for ob in obs}
+    c = bpy.data.collections.new(f"Hindsight: {scene.name}")
+    c.use_fake_user = True
+    c[KEPT], c[KEPT + "_in"] = uid, json.dumps(at)
+    for ob in obs:
+        c.objects.link(ob)
+
+
+def relink_kept(scene) -> None:
+    """The scene is there again: its linked objects go back where keep_linked found them."""
+    uid = idmap.uid_of(scene)
+    for kept in [c for c in bpy.data.collections if c.library is None and c.get(KEPT) == uid]:
+        at = json.loads(kept[KEPT + "_in"])
+        for ob in kept.objects:
+            colls = [c for r in at.get(ob.name_full, ()) if (c := _coll_from_ref(r)) is not None]
+            for c in [c for c in colls if c.library is None] or [scene.collection]:
+                with contextlib.suppress(RuntimeError):     # it is in there already
+                    c.objects.link(ob)
+        bpy.data.collections.remove(kept)
+
+
 def _remove_object(ob) -> None:
     with contextlib.suppress(Exception):
         if bpy.context.view_layer.objects.active == ob and ob.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
-    bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
+    if can_remake(ob):
+        bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
+        return
+    keep_object(ob)
+    for c in ob.users_collection:
+        c.objects.unlink(ob)
 
 
 def _link_recorded(scene, ob, body) -> None:
     """Link ob into the collections it was recorded in, or the scene's own one if none of them is here."""
-    linked = False
-    for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
-        c = _coll_from_ref(ref)
-        if c is not None:
-            if c.objects.get(ob.name) != ob:
+    from .. import runtime
+    refs = recorded_collections(idmap.uid_of(ob))
+    if refs is not None and not refs_in(scene).isdisjoint(refs):
+        write_collections(ob, refs)              # #385: exactly those (a body's can be of an earlier step)
+    else:
+        for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
+            c = _coll_from_ref(ref)
+            if c is not None and c.objects.get(ob.name) != ob:
                 c.objects.link(ob)
-            linked = True
-    if not linked and scene.objects.get(ob.name) != ob:
+    st = runtime._STATES.get(idmap.uid_of(ob))
+    if st is not None and isinstance(st.values.get(("object", "hide")), dict):
+        _set_hidden(ob, st.values[("object", "hide")])      # linking it again shows it in every view layer
+    if scene.objects.get(ob.name) != ob:
         scene.collection.objects.link(ob)
+
+
+_REMADE: dict = {}         # uid of object data _recreate_object made again -> its mesh snapshot (None: no mesh)
+
+
+def finish_remade(obs) -> None:
+    """#360: the data of these objects, just made again, may be new too: a body holds its settings and shape only.
+    The rest (shape keys, vertex groups, custom properties, drivers and animation) is what the object that records
+    the data holds. After every object is there: drivers and modifiers point to others. A material, node group,
+    action or particle settings still in the file stay as they are: they may have been changed since."""
+    from .. import datarec, meshio, runtime
+    remade = dict(_REMADE)
+    _REMADE.clear()
+    for ob in obs:
+        du = idmap.uid_of(ob.data) if ob.data is not None else None
+        st = runtime._STATES.get(idmap.uid_of(ob))
+        if du not in remade or st is None or st.values.get(("rna", "data")) != du:
+            continue
+        paths: dict = {}
+        for aid, path in st.values:
+            if aid != "rna" and not (path.startswith("@") and
+                                     idmap.find(path.partition(":")[2].partition("|")[0]) is not None):
+                paths.setdefault(aid, set()).add(path)
+        datarec.write(ob, st, paths)
+        if remade[du] is not None:
+            meshio.write_extras(ob, ob.data, {k: a for k, a in remade[du].arrays.items()
+                                              if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))})
 
 
 def _recreate_object(scene, uid, body, snap):
@@ -291,9 +405,12 @@ def _recreate_object(scene, uid, body, snap):
         if body.get("data"):
             data[idmap.UID_PROP] = body["data"]
             idmap.note(data, body["data"])
+            _REMADE[body["data"]] = snap
     if data is None and body.get("data_type"):
         try:
-            data = _remake_data(body)                # D122: its data left the file: made again
+            data = _remake_data(body, uid)                # D122: its data left the file: made again
+            if data is not None and body.get("data"):
+                _REMADE[body["data"]] = None
         except Exception as e:
             log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None

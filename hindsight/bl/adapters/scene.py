@@ -5,7 +5,7 @@ import bpy
 from ...core.types import MISSING
 from .. import idmap, log, rigmark
 from . import materials
-from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
+from .colls import _write_collection_tree, collection_settings, collection_tree, layers_again, write_collection_settings
 from .core import Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
 from .extparts import _upd
 from .idprops import anim_of, id_props, write_anim_of, write_id_props
@@ -13,8 +13,28 @@ from .keys import (
     ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
+from .membership import _coll_ref, recorded_collections, refs_in, scenes_there, write_collections
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object
+from .objects import _recreate_object, _remove_object, finish_remade, release_objects, relink_kept
+
+
+def _take_out(scene, ob, recorded, there) -> None:
+    """ob isn't in this scene where the jump goes. #385: that is its deletion only if it is in no other scene
+    there, nor in a collection no scene shows; otherwise it leaves this scene's collections and nothing else."""
+    body = recorded(f"body:{idmap.uid_of(ob)}")
+    outside = body["collections"] if isinstance(body, dict) and body.get("outside") else None
+    uid, (held, shown) = idmap.uid_of(ob), there
+    refs = outside or recorded_collections(uid)
+    if uid not in held and not outside and (refs is None or not shown.isdisjoint(refs)):
+        _queue_left_action(ob, recorded)
+        _remove_object(ob)
+        return
+    here = refs_in(scene)
+    for c in ob.users_collection:
+        if _coll_ref(c) in here:
+            c.objects.unlink(ob)
+    if refs is not None and here.isdisjoint(refs):
+        write_collections(ob, refs)
 
 
 class SceneAdapter(Adapter):
@@ -83,17 +103,28 @@ class SceneAdapter(Adapter):
         if "settings" in values and values["settings"] is not MISSING and not _movie_playing():
             write_scene_settings(idb, values["settings"])
         if "collections" in values and values["collections"] is not MISSING:
+            before = collection_tree(idb)
             _write_collection_tree(idb, values["collections"])
+            if collection_tree(idb) != before:
+                layers_again()
         if COLL_SETTINGS in values and values[COLL_SETTINGS] is not MISSING:
             write_collection_settings(idb, values[COLL_SETTINGS])
         if "objects" not in values or values["objects"] is MISSING or recorded is None:
             _snapshots_back(values, recorded, colls=True)
             return
         want = set(values["objects"])
-        have = {idmap.uid_of(o): o for o in idb.objects if not rigmark.is_rig(o)}   # never removes those
+        have = {idmap.uid_of(o): o for o in idb.objects
+                if o.library is None and not rigmark.is_rig(o)}   # never removes those (nor linked ones: not recorded)
+        for path, body in values.items():       # #385: in the file there, though in no scene
+            if path.startswith("body:") and isinstance(body, dict) and body.get("outside"):
+                u = path[5:]
+                if u not in want and idmap.find(u) is None:
+                    ob = _recreate_object(idb, u, body, recorded(f"snapshot:{u}"))
+                    if ob is not None:
+                        have[u] = ob
+        there = scenes_there() if set(have) - want else None
         for uid in sorted(set(have) - want):
-            _queue_left_action(have[uid], recorded)
-            _remove_object(have[uid])
+            _take_out(idb, have[uid], recorded, there)
         made = []
         for uid in sorted(want - set(have)):
             ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
@@ -105,7 +136,13 @@ class SceneAdapter(Adapter):
                 if par is not None:
                     ob.parent = par
                     ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
+        finish_remade([ob for ob, _body in made])
+        release_objects(idb)
+        rec = values.get("settings")
+        if made and isinstance(rec, dict) and not _movie_playing() and "camera" in (rec.get("scene") or {}):
+            set_struct_values(idb, {"camera": rec["scene"]["camera"]})    # written above before it was there again
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
+        relink_kept(idb)
 
 
 _SCENE_SKIP = frozenset(_UI_PROPS | {

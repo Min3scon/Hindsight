@@ -654,7 +654,15 @@ def _mesh_snapshot(body):
         return None
     me = idmap.find(body["data"])
     if me is None:
-        return None
+        # #360: the mesh was deleted, and its objects with it: as the object that records it last read it. Only an
+        # owner has a _MESH_OF; of two (one deleted before, and its successor) the one with the newest step of a mesh
+        def newest(u):
+            h = _rt().reg().history_for(u)
+            return next((e.meta.get("seq") or 0 for e in reversed(h.entries[:h.cursor])
+                         if e.target == u and e.meta.get("kind") != DATA), -1) if h is not None else -1
+        have = [(u in _MESH_OF, newest(u), u) for u, s in _rt()._STATES.items()
+                if s.counts and s.values.get(("rna", "data")) == body["data"]]
+        return _state(max(have)[2]).to_snapshot() if have else None
     from . import meshio
     return meshio.read_snapshot(me)
 
@@ -1133,9 +1141,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(old_set ^ new_set):
                 body = _body(ou)
                 if ou in new_set:
-                    by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
+                    was = st.values.get(("scene", f"body:{ou}"))
+                    was = was if isinstance(was, dict) and was.get("outside") else MISSING
+                    by_adapter["scene"][f"body:{ou}"] = (was, body if body is not None else MISSING)
                 else:
-                    by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
+                    by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, _outside(ou, body))
                 snap = _mesh_snapshot(body)
                 if snap is not None:
                     snaps[ou] = snap
@@ -1254,6 +1264,14 @@ def _scene_deleted(uid: str) -> bool:
     return st is not None and ("scene", adapters.SCENE_NAME) in st.values
 
 
+def _outside(uid: str, body):
+    """#385: the body of an object that left the scene but is still in the file, in collections no scene shows."""
+    ob = idmap.find(uid)
+    if not isinstance(body, dict) or not isinstance(ob, bpy.types.Object) or ob.users_scene or not ob.users_collection:
+        return MISSING
+    return {**body, "outside": True, "collections": sorted(adapters._coll_ref(c) for c in ob.users_collection)}
+
+
 def scene_here(uid: str, sc, st):
     """#110: a jump went over a scene's making, deletion or renaming: make it again with its id (the writers
     that follow put its values back), remove it, or give it its name back. Returns the scene, or None."""
@@ -1263,6 +1281,13 @@ def scene_here(uid: str, sc, st):
     try:
         if name is None:
             if sc is not None:
+                others = {o for s in bpy.data.scenes if s != sc for o in s.objects}
+                alone = [ob for ob in sc.objects if ob not in others and not rigmark.is_rig(ob)]
+                for ob in alone:
+                    if ob.library is None and not adapters.can_remake(ob):
+                        adapters.keep_object(ob)
+                if linked := [ob for ob in alone if ob.library is not None]:
+                    adapters.keep_linked(sc, uid, linked)
                 idmap.unnote(sc)
                 bpy.data.scenes.remove(sc)        # (the window shows another scene; what only it held stays)
             return None
@@ -1425,6 +1450,7 @@ def bring_back(uid: str):
         if par is not None:
             ob.parent = par
             ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
+    adapters.finish_remade([ob])
     idmap.forget()
     finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
     resolve_missing_refs()
