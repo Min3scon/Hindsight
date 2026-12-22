@@ -23,6 +23,28 @@ def by_hand(d):
         yield 1.0
 
 
+def by_hand_part(d, setup):
+    """delete_all, delete_cube, add: one operator only"""
+    with d.override():
+        if setup == "delete_cube":
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.data.objects["Cube"].select_set(True)
+        if setup == "add":
+            bpy.ops.mesh.primitive_uv_sphere_add("EXEC_DEFAULT", True)
+        else:
+            if setup == "delete_all":
+                bpy.ops.object.select_all(action="SELECT")
+            bpy.ops.object.delete("EXEC_DEFAULT", True)
+    yield 1.5
+    with d.override():                                           # and one step after it
+        bpy.ops.object.empty_add("EXEC_DEFAULT", True)
+    yield 1.5
+
+
+def kept(d):
+    return [f"{e.seq}:{e.load().label}" for h in C.mod("runtime").reg().histories.values() for e in h.entries]
+
+
 def by_script(d):
     with d.override():
         bpy.ops.object.select_all(action="SELECT")
@@ -48,7 +70,7 @@ def run(d):
     C.dismiss_splash(d)
     yield 0.3
     d.log("ENDS", setup, via, bpy.app.version_string, "recording before:", C.mod("datarec").file_tracked())
-    make = by_script if setup.startswith("script") else by_hand
+    make = by_script if setup.startswith("script") else by_hand if setup.startswith("user") else lambda d: by_hand_part(d, setup)
     if setup.endswith("late"):
         yield from make(d)
     touch = d.args.get("touch", "global,scope,file").split(",")
@@ -62,13 +84,8 @@ def run(d):
         with d.override():
             bpy.ops.hindsight.record_file(on=True)
     yield 1.5
-    if setup.endswith("early"):
+    if not setup.endswith("late"):
         yield from make(d)
-    ob = next(o for o in bpy.data.objects if o.type == "MESH")
-    with d.override():
-        ob.location.x = 2.0
-        bpy.ops.ed.undo_push(message="Move")
-    yield 1.5
     want = names()
     with d.override():
         steps = C.mod("runtime").step_list(bpy.context, 60)
@@ -81,7 +98,9 @@ def run(d):
         for k in range(n - 1, -1, -1):
             with d.override():
                 bpy.ops.hindsight.goto(position=k)
+            d.log("ENDS right after the jump to", k, "steps", kept(d))
             yield 0.5
+            d.log("ENDS half a second later", kept(d))
             stop(d, "on the way down")
     else:
         goto(d, 0)
