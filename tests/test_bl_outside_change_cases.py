@@ -1,6 +1,7 @@
 """#309, the independent check of #344: a mesh changed in a session without Hindsight, and what the step or the wall
 made for it does to other objects, linked duplicates, weights and shape keys, material slots, Join and the file size."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tempfile
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, prefs, runtime
@@ -135,7 +136,7 @@ def big(backup):
         g.add(list(range(100, 200)), 0.25, "REPLACE")
         ob.data.shape_keys.key_blocks["K"].data[5].co.z += 3
         stroke(ob, 2)
-        path = os.path.join(bpy.app.tempdir, f"big{int(backup)}.blend")
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), f"big{int(backup)}.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
         without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60), backup)
         ob, h = reopen(path)
@@ -173,7 +174,7 @@ def materials(topo, backup):
         stroke(ob, 1)
         if topo:
             topo_step(ob)
-        path = os.path.join(bpy.app.tempdir, f"mat{int(topo)}{int(backup)}.blend")
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), f"mat{int(topo)}{int(backup)}.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
 
         def change(o):
@@ -256,7 +257,7 @@ def test_the_file_does_not_grow_by_a_mesh_at_every_change():
     stroke(ob, 1, states)
     topo_step(ob)
     states.append(H.snapshot(ob))
-    path = os.path.join(bpy.app.tempdir, "grow.blend")
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), "grow.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     sizes = [os.path.getsize(path)]
     for r in range(5):
