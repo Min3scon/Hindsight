@@ -306,6 +306,8 @@ def _recreate_object(scene, uid, body, snap):
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
     ob.matrix_basis = to_rna(body["matrix"])
+    if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
+        ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
     for slot_mat, mu in zip(range(len(body.get("materials") or ())), body.get("materials") or ()):
         if data is not None and len(ob.material_slots) <= slot_mat and hasattr(data, "materials"):
             data.materials.append(idmap.find(mu) if mu else None)
