@@ -208,6 +208,9 @@ def test_kept_objects_are_in_no_scene_and_make_no_note():
     assert kept, "nothing was kept: this test needs an object the history can't make again"
     assert not [o.name for o in kept if o.users_scene or o.users_collection], "a kept object is still in a scene"
     assert not [t for t in said if "can't be taken away" in t], said
+    from hindsight.bl import cleanup
+    cleanup.remove()                    # Remove Hindsight data: nothing can bring them back, so they go
+    assert not [o.name for o in D.objects if o.name.startswith("T_")], "a kept object outlived the history"
 
 
 def test_duplicated():

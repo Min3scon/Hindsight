@@ -133,6 +133,8 @@ def remove(delete_folder: bool = False) -> dict:
     for ob in list(bpy.data.objects):      # marked objects that are in no scene
         if ob.library is None and rigmark.is_rig(ob):
             camrig._delete(ob)
+    from .adapters.objects import clear_kept
+    clear_kept()                           # #385: what jumps left in the file, in no scene
     for idb in _ids_with_uid():
         del idb[idmap.UID_PROP]
     for sc in bpy.data.scenes:

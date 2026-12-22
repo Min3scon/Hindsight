@@ -297,6 +297,17 @@ def release_objects(scene) -> None:
             ob.use_fake_user = False
 
 
+def clear_kept() -> int:
+    """The history that could bring them back is gone: the objects jumps left in the file, in no scene, and the
+    collections that hold a removed scene's linked objects, leave it. Returns how many objects went."""
+    obs = [ob for ob in bpy.data.objects if ob.library is None and KEPT in ob and not ob.users_collection]
+    for ob in obs:
+        bpy.data.objects.remove(ob)
+    for c in [c for c in bpy.data.collections if c.library is None and KEPT in c]:
+        bpy.data.collections.remove(c)
+    return len(obs)
+
+
 def keep_linked(scene, uid, obs) -> None:
     """Linked objects aren't recorded: those only this scene holds wait, while it is gone, in a collection of their
     own that notes the scene's id (uid) and the collections they were in."""
