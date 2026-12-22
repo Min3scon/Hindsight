@@ -513,8 +513,9 @@ def on_save_pre(*args, turning_off=False) -> None:
 
             def put(uid, i, b):
                 group[uid][str(i)] = b
-                # read back while Hindsight still holds it, so the last save's history can still go in instead
-                if binascii.crc32(group[uid][str(i)]) & 0xFFFFFFFF != reg.parts[uid][i].listed["crc"]:
+                # read back while Hindsight still holds it, so the last save's history can still go in instead. Not
+                # compared with the index: a step part damaged earlier goes in as it is, opening cuts it finer
+                if group[uid][str(i)] != parts[uid][i]:
                     raise RuntimeError("Blender's copy of a step part isn't what was stored")
             if turning_off:
                 # #127 review 1: nothing takes the parts back while Hindsight is off, and the Text can lose them
@@ -539,9 +540,9 @@ def on_save_pre(*args, turning_off=False) -> None:
         # #48 (option A), no folder: the .blend keeps the last save's history (put back if it was taken
         # out), its save id and where it pointed, and on_save_post keeps the crash journal that goes with it
         _FALLBACK["kept"] = True
-        if text is None:
-            text = bpy.data.texts.get(TEXT_NAME)        # it failed before the Text was reached
         try:
+            if text is None:
+                text = bpy.data.texts.get(TEXT_NAME)        # it failed before the Text was reached
             if old is not None:
                 _take_parts_back()         # #125: the step parts handed over so far come back first
                 for key in _STORED:            # this save's, as far as it got

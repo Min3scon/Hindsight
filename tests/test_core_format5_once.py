@@ -196,6 +196,30 @@ def test_step_part_that_does_not_come_back_is_cut_as_damage():
 
 
 @_with_limit
+def test_step_part_damaged_before_the_save_loses_only_the_damaged_step():
+    """One byte of a step part went bad in the session: the save goes on, and only the step the byte is in is lost
+    (the history is cut there), not every step of its step part. The next save builds the step part again, whole."""
+    for where in ("step", "metas"):
+        reg = _registry()
+        a = reg.histories[A]
+        _save(reg)
+        p = reg.parts[A][0]
+        packed = [k for k, (ref, _b) in enumerate(p.keys) if ref().step is None]
+        assert len(packed) > 1 and packed[0] == 0, packed
+        at = p.offs[0] + (p.lens[0] // 2 if where == "step" else -2)
+        p.bytes = p.bytes[:at] + bytes([p.bytes[at] ^ 255]) + p.bytes[at + 1:]
+        n = len(a.entries)
+        index, parts, _ = _save(reg)
+        group = _hand_over(reg, parts)
+        del parts
+        lost = P.take_back(reg, lambda uid, i: group.get(uid, {}).pop(str(i), None))
+        want = 1 if where == "step" else 0
+        assert lost == want and len(a.entries) == n - want, (where, lost, n, len(a.entries))
+        index, parts, _ = _save(reg)
+        _check_bit_exact(reg, index, parts)
+
+
+@_with_limit
 def test_packer_step_cap_and_cut_give_own_bytes_where_needed():
     """The packer swapping a step's bytes gives that step its own bytes until the next save; the step cap and a
     cut (going back and recording) drop steps; after each save the history is held once again, bit-exact."""
@@ -245,6 +269,7 @@ def test_packer_recompresses_a_step_read_out_of_its_step_part():
 
 for fn in (test_open_holds_each_saved_step_once, test_save_holds_each_saved_step_once,
            test_hand_over_leaves_blender_the_only_copy, test_step_part_that_does_not_come_back_is_cut_as_damage,
+           test_step_part_damaged_before_the_save_loses_only_the_damaged_step,
            test_packer_step_cap_and_cut_give_own_bytes_where_needed,
            test_packer_recompresses_a_step_read_out_of_its_step_part):
     R.run(fn)
