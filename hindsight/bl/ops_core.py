@@ -80,7 +80,7 @@ class HINDSIGHT_OT_drag_end(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, _context, event):
-        if event.type not in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER', 'ESC'}:
+        if event.type not in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER'}:
             return {'PASS_THROUGH'}
         self.cancel(_context)
         return {'FINISHED', 'PASS_THROUGH'}

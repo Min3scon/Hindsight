@@ -142,10 +142,10 @@ def _run(d, rt, said, tips, asked):
 
     rt.goto(bpy.context, 5)
     yield 0.4
-    yield from _over(d, at)
-    for turn, start in (("a short drag", at), ("pressed again where it was let go of", (at[0] - 60, at[1]))):
+    for turn, dx in (("a short drag", 60), ("pressed again where it was let go of", -30)):       # 40 px are a step
         asked.clear()
-        yield from _sidebar_drag(d, start, by=6, steps=10)
+        yield from _over(d, (at[0] + dx, at[1]))
+        yield from _sidebar_drag(d, (at[0] + dx, at[1]), by=9, steps=10)
         d.check(f"sidebar, {turn}: moves and says why", asked and len(said) == 1, (asked, said))
         said.clear()
 
@@ -156,16 +156,20 @@ def _run(d, rt, said, tips, asked):
     d.check("Esc in the middle of a drag: back where it began", h.cursor == 5 and len(said) == 1, (h.cursor, said))
     said.clear()
 
-    for name, char in (("TWO", "2"), ("ONE", "1")):
+    # each number twice in a row without the mouse: the next refusal is said only if the key ended the last wait
+    for enter, name, char, goes in (("RET", "TWO", "2", 4), ("RET", "ONE", "1", 4), ("RET", "FIVE", "5", 5),
+                                    ("NUMPAD_ENTER", "TWO", "2", 4), ("NUMPAD_ENTER", "ONE", "1", 4),
+                                    ("RET", "FIVE", "5", 5)):
         yield from _over(d, at)
-        for key, text in (("RET", ""), (name, char), ("RET", "")):
+        for key, text in ((enter, ""), (name, char), (enter, "")):
             d.ev(key, "PRESS", **({"unicode": text} if text else {}))
             yield 0.15
             d.ev(key, "RELEASE")
             yield 0.15
-        d.check(f"{char} typed into the slider: says why", h.cursor == 4 and len(said) == 1, (h.cursor, said))
+        d.check(f"{char} typed into the slider with {enter}: goes there or says why",
+                h.cursor == goes and len(said) == (goes == 4), (h.cursor, said))
+        d.check("nothing is left waiting for a key", getattr(rt, "_HELD", [None])[0] is None)
         said.clear()
-    d.check("nothing is left waiting for a key", getattr(rt, "_HELD", [None])[0] is None)
 
     sh = bpy.context.scene.hindsight
     sh.movie_mode = True
@@ -188,6 +192,18 @@ def _run(d, rt, said, tips, asked):
     d.shot("refused_tooltip")
     if bpy.app.version >= (5, 0, 0):        # 4.2 shows no tooltip on a greyed row: the sentence stands above the list
         d.check("a greyed row shows why", got is not None and any(p < 4 and WHY in t for p, t in tips), tips)
+    is_wall, rt.is_wall = rt.is_wall, lambda _b: False       # as if a newer Hindsight had saved the step there
+    try:
+        said.clear()
+        rt.goto(bpy.context, 5)
+        yield 0.4
+        yield from _over(d, at)
+        yield from _sidebar_drag(d, at)
+        d.shot("refused_newer")
+        d.check("a step from a newer Hindsight: said once, in its own words",
+                h.cursor == 4 and len(said) == 1 and "a newer Hindsight saved a step there" in said[0], (h.cursor, said))
+    finally:
+        rt.is_wall = is_wall
     widths = [d.view3d()[3].width]
     for want in (420, 220, 180, 150, 120, 90):
         yield from _edge_drag(d, widths[-1] - want)
