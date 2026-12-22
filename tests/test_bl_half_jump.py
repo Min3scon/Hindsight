@@ -207,6 +207,50 @@ def test_the_mode_of_an_object_that_is_not_active():
         assert got == (mode, "OBJECT", "A"), (mode, got)
 
 
+def _edit_two_of_three():
+    """A and B in Edit Mode together, C only selected."""
+    obs = _scene()
+    before = _look(obs)
+    vl = bpy.context.view_layer
+    obs[2].select_set(False)
+    for o in obs[:2]:
+        o.select_set(True)
+    vl.objects.active = obs[0]
+    bpy.ops.object.mode_set(mode="EDIT")
+    obs[2].select_set(True)
+    return obs, before["timeline"]["pos"]
+
+
+def _modes(obs):
+    return [(o.mode, o.select_get()) for o in obs], bpy.context.view_layer.objects.active.name
+
+
+def test_only_those_that_were_in_edit_mode_go_back_in():
+    obs, _pos = _edit_two_of_three()
+    was = _modes(obs)
+    assert was == ([("EDIT", True), ("EDIT", True), ("OBJECT", True)], "A"), was
+    for ob in obs[:2]:
+        runtime._set_mode(ob, "OBJECT")
+        assert [o.mode for o in obs] == ["OBJECT"] * 3
+        runtime._set_mode(ob, "EDIT")
+        assert _modes(obs) == was, (ob.name, _modes(obs))
+    runtime._commit_edits()
+    assert _modes(obs) == was, ("commit", _modes(obs))
+    back = runtime._view()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    obs[1].select_set(False)
+    back()
+    assert _modes(obs) == was, ("view", _modes(obs))
+
+
+def test_a_jump_puts_only_those_back_into_edit_mode():
+    obs, pos = _edit_two_of_three()
+    was = _modes(obs)
+    runtime.goto(bpy.context, pos - 1)
+    assert runtime.scrub_info(bpy.context)["pos"] == pos - 1
+    assert _modes(obs) == was, _modes(obs)
+
+
 def test_a_jump_over_an_object_in_edit_mode_that_is_not_active():
     obs = _scene()
     before = _look(obs)
@@ -250,6 +294,8 @@ if __name__ == "__main__":
     for t in (test_error_at_every_line_of_a_jump_over_three_objects,
               test_the_next_edit_after_a_failed_jump_is_recorded_rightly,
               test_the_mode_of_an_object_that_is_not_active,
+              test_only_those_that_were_in_edit_mode_go_back_in,
+              test_a_jump_puts_only_those_back_into_edit_mode,
               test_a_jump_over_an_object_in_edit_mode_that_is_not_active,
               test_what_always_fails_after_a_mesh_write_stops_one_jump_only):
         H.run(t)
