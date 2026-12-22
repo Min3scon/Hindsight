@@ -473,6 +473,52 @@ def test_an_object_not_read_since_the_file_was_opened():
         d.close()
 
 
+def moved_then_undone(move, let_go=lambda: None, **kw):
+    """a slider that isn't the on-screen one, dragged back over four steps, Blender's undo and redo, on to the end"""
+    d = Desk(**kw)
+    try:
+        for i, kind in enumerate(("mesh", "location", "mesh", "mesh", "rotation_euler")):
+            d.change(kind, d.names[i % len(d.names)])
+        for p in (4, 3, 2, 1):
+            move(p)
+            d.check(f"moved to {p}")
+        let_go()
+        d.native("undo", 3)
+        d.native("redo", 2)
+        for p in (3, 5):
+            move(p)
+            d.check(f"moved to {p}")
+        let_go()
+        n = {name: len(d.hist(name).entries) for name in d.names}
+        assert sum(n.values()) == 5 and all(d.hist(k).cursor == v for k, v in n.items()), (n, d.log[-6:])
+        C.scene.hindsight.use_global = False
+        d.every_position()
+    finally:
+        C.scene.hindsight.use_global = C.scene.hindsight.movie_mode = False
+        d.close()
+
+
+def test_undo_after_the_sidebar_slider():
+    """The sidebar's and the header popover's slider: one property, each value a finished jump on Blender's undo"""
+    moved_then_undone(lambda p: setattr(C.window_manager, "hindsight_step", p))
+
+
+def test_undo_after_the_step_picked_in_the_list():
+    moved_then_undone(lambda p: bpy.ops.hindsight.goto(position=p))
+
+
+def test_undo_after_movie_modes_step():
+    """The Step value is the scene's own: Blender pushes one undo step for the whole drag, Hindsight none"""
+    def move(p):
+        sh = C.scene.hindsight
+        if not sh.movie_mode:
+            sh.use_global = sh.movie_mode = True
+            sh.movie_step = 5
+            bpy.ops.ed.undo_push(message="Movie Mode")
+        sh.movie_step = p
+    moved_then_undone(move, lambda: bpy.ops.ed.undo_push(message="Step"), names=("Ball", "Cup"))
+
+
 def test_a_near_miss_is_no_position():
     """What Blender's undo put back differs from the step in one value: the position stays, and the panel says so."""
     for kinds in (("location", "scale"), ("mesh", "mesh")):
