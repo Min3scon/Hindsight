@@ -54,7 +54,7 @@ def run(d):
         d.log("DO", what, seen[-1], said)
 
     with d.override():
-        bpy.ops.object.duplicate_move()
+        bpy.ops.object.duplicate_move('EXEC_DEFAULT', True)      # True: on Blender's undo, as by hand
     yield 0.8
     note("duplicate")
     for what, keys in (("move", "G Y 4 RET"), ("scale", "S 2 RET"), ("rotate", "R Z 3 0 RET"), ("enter", "TAB"),
