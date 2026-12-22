@@ -132,7 +132,7 @@ def test_clear_history():
 
 
 def test_clear_history_in_edit_mode():
-    """Red until #337 is fixed."""
+    """#337"""
     H.fresh()
     ob, _ = cube(strokes=3)
     H.enter(ob, "EDIT")
@@ -229,12 +229,14 @@ def test_remove_data_in_sculpt_mode():
     press("Remove Hindsight data from this file")
     runtime.tick()
     assert step_line() is None, step_line()
-    ob, _ = save_and_reopen()
-    assert not ids(), f"ids in the saved file: {ids()}"
-    H.enter(ob, "SCULPT")
-    press("Remove Hindsight data from this file")
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_buttons_"), "copy.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
     runtime.tick()
     walk(ob, [states[3]] + sculpt(ob, 20))
+    with bpy.data.libraries.load(path, link=True) as (src, dst):     # as stored: Hindsight leaves linked data alone
+        dst.objects = list(src.objects)
+    stored = {o.name: o.get(idmap.UID_PROP) for o in dst.objects}
+    assert stored == {"Cube": None}, f"ids in the saved file: {stored}"
 
 
 def test_remove_data_then_hindsight_off():

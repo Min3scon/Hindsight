@@ -2159,9 +2159,7 @@ def reset_history(context, obj) -> None:
     at = h.cursor
     h.reset()
     _journal("RESET", {"hist": h.uid, "at": at})
-    if obj.mode == "EDIT":
-        return
-    ensure_state(obj, refresh=True)
+    refresh_state_any_mode(obj)      # #337: in Edit Mode too, or this visit's changes become step 1
     tag_redraw_all()
 
 
