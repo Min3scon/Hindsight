@@ -1838,6 +1838,8 @@ def goto(context, pos: int, final: bool = True) -> None:
     datarec.flush_pending()
     try:
         with whole.frame():
+            paused = _SUSPEND[0]        # an error in suspended() itself would leave recording off for good
+            whole.keep(None, lambda: _SUSPEND.__setitem__(0, paused))
             if use_global(context):
                 global_goto(context, pos, final)
             else:

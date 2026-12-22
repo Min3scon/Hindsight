@@ -19,6 +19,7 @@ class Thrown(Exception):
 def _scene():
     H.fresh()
     guard.reset()       # what an error of the test before switched off
+    runtime._SUSPEND[0] = 0
     obs = [H.make_mesh(60, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC")]
     bpy.context.scene.hindsight.use_global = True
     for i, ob in enumerate(obs):
@@ -40,7 +41,7 @@ def _scene():
 
 
 def _look(obs) -> dict:
-    out = {"timeline": runtime.scrub_info(bpy.context)}
+    out = {"timeline": runtime.scrub_info(bpy.context), "paused": runtime._SUSPEND[0]}
     for ob in obs:
         snap, uid = meshio.read_snapshot(ob.data, ob=ob, extras=True), runtime.obj_uid(ob)
         out[ob.name, "mode"] = ob.mode
