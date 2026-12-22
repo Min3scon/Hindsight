@@ -7,11 +7,15 @@ crash ends Blender: then there is no result.json and the runner says FAIL.
 
   drag     Alt+D, Tab, the slider dragged to the start, Ctrl+Z and Ctrl+Shift+Z in bursts
   both     the same with the original and the duplicate in Edit Mode together
-  sculpt   two strokes on the duplicate and a save before the Tabs: the drawing took a mesh of another size
+  sculpt   two strokes on the duplicate and a save, then the global history is turned on, then the Tabs: the drawing
+           took a mesh of another size, and the two strokes were no longer in the list by their names
   object   Tab out again before the drag
   single   drag, with the history of one object instead of the global one
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N)
+
+--arg type=CURVE or ARMATURE: that instead of a mesh. --arg undo=off: Global Undo off in Blender's preferences.
+--arg pace=0.35: seconds between two undos (a hand's pace lets the timers run in between).
 """
 import os
 import random
@@ -48,8 +52,19 @@ def _drag(d, pos):
         yield from C.drag_slider_to(d, max(0, min(pos, i["len"])))
 
 
-def _seqs():
-    return {e.seq for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
+def _steps():
+    return {e.seq: e.label for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
+
+
+def _kept(d, steps, what):
+    now = _steps()
+    d.check(f"{what} kept every step and its name", all(now.get(s) == n for s, n in steps.items()), [steps, now])
+
+
+def _undos(d, n, pace, **mods):
+    for k in range(n):
+        yield from _key(d, "Z", ctrl=True, wait=pace, **mods)
+        print(f"SAID: undo {k} {mods} {bpy.context.mode} {C.info(d)} {_steps()}", flush=True)
 
 
 def _whole(d, what):
@@ -66,11 +81,27 @@ def run(d):
     yield 0.3
     _open_saved(d)
     yield 1.0
+    yield from C.warm_up(d)
+    win, area, reg, ui, space = d.view3d()
+    yield from d.click(reg, 8, 8)         # a fresh window can eat its first press: this one, not the slider's or a stroke's
+    yield 0.3
+    if d.args.get("undo") == "off":
+        bpy.context.preferences.edit.use_global_undo = False
+    if d.args.get("type"):
+        with d.override():
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.data.objects.remove(next(o for o in bpy.context.scene.objects if o.type == "MESH"))
+            if d.args["type"] == "CURVE":
+                bpy.ops.curve.primitive_bezier_circle_add("EXEC_DEFAULT", True)
+            else:
+                bpy.ops.object.armature_add("EXEC_DEFAULT", True)
+        yield 0.5
+    kind = d.args.get("type", "MESH")
     with d.override():
-        ob = next(o for o in bpy.context.scene.objects if o.type == "MESH")
+        ob = next(o for o in bpy.context.scene.objects if o.type == kind)
         bpy.context.view_layer.objects.active = ob
         ob.select_set(True)
-        if case != "single":
+        if case not in ("single", "sculpt"):
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
     name = ob.name
     yield 0.5
@@ -82,7 +113,7 @@ def run(d):
     yield from _key(d, "ONE", wait=0.1)
     yield from _key(d, "RET", wait=0.6)
     yield from _duplicate(d)
-    made = [o.name for o in bpy.context.scene.objects if o.type == "MESH" and o.name != name]
+    made = [o.name for o in bpy.context.scene.objects if o.type == kind and o.name != name]
     d.check("Alt+D made a linked duplicate", len(made) == 1, made)
     if case == "both":
         with d.override():
@@ -94,12 +125,16 @@ def run(d):
             bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT")
         yield 0.5
         for k in range(2):
+            was = [v.co[:] for v in bpy.context.object.data.vertices]
             yield from C.real_stroke(d, k)
+            d.check(f"stroke {k} changed the mesh", was != [v.co[:] for v in bpy.context.object.data.vertices])
+            print("SAID: stroke", k, _steps(), flush=True)
         with d.override():
             bpy.ops.wm.save_mainfile()
+            bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
         yield 0.5
-    steps = _seqs()
-    d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else 1), len(steps))
+    steps = _steps()
+    d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else kind == "MESH"), steps)
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
     d.note("before", {"mode": bpy.context.mode, "info": str(C.info(d))[:300]})
@@ -108,16 +143,18 @@ def run(d):
         yield 0.3
     else:
         yield from _drag(d, 0)
-        d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
-    print("SAID: undo burst begins", flush=True)
-    yield from _key(d, "Z", n=7, ctrl=True)
+        if kind == "MESH":
+            d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
+    _kept(d, steps, "the drag")
+    pace = float(d.args.get("pace", 0.05))
+    yield from _undos(d, 7, pace)
     yield 0.3
     _whole(d, "after Ctrl+Z")
-    d.check("Ctrl+Z dropped no step", steps <= _seqs(), sorted(steps - _seqs()))
-    yield from _key(d, "Z", n=12, ctrl=True, shift=True)
+    _kept(d, steps, "Ctrl+Z")
+    yield from _undos(d, 12, pace, shift=True)
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
-    d.check("Ctrl+Shift+Z dropped no step", steps <= _seqs(), sorted(steps - _seqs()))
+    _kept(d, steps, "Ctrl+Shift+Z")
 
 
 def _random(d, seed):
