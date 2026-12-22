@@ -166,16 +166,17 @@ def test_opening_wakes_no_thread():
     setup()
     path = os.path.join(TMP, "threads.blend")
     sculpt_and_save(path)
-    q, put, woken = runtime.packer._q, runtime.packer._q.put, []
-    q.put = lambda item, *a, **k: (woken.append(item), put(item, *a, **k))
+    pk = runtime.packer
+    q, pk._q = pk._q, type(pk._q)()       # the thread waits on q: what would have woken it stays in the new one
+    pk._strong.clear()
     try:
         ob = reopen(path)
-        assert runtime.history_of(ob).entries and not woken, woken
+        assert runtime.history_of(ob).entries and pk._q.empty(), "the packer was woken while the file was opening"
         assert bpy.app.timers.is_registered(persistence._offer_idle_work)      # the re-packing comes after it
         persistence._offer_idle_work()
-        assert woken, "nothing left to re-pack: this test proves nothing"
+        assert not pk._q.empty(), "nothing left to re-pack: this test proves nothing"
     finally:
-        del q.put
+        pk._q = q
 
 
 def test_journal_location_and_hook():
