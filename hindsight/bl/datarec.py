@@ -654,7 +654,11 @@ def _mesh_snapshot(body):
         return None
     me = idmap.find(body["data"])
     if me is None:
-        return None
+        # #360: the mesh was deleted, and its objects with it: as the object that records it last read it
+        owners = set(_MESH_OWNER.values())
+        have = [(u in owners, u) for u, s in _rt()._STATES.items()
+                if s.counts and s.values.get(("rna", "data")) == body["data"]]
+        return _state(max(have)[1]).to_snapshot() if have else None
     from . import meshio
     return meshio.read_snapshot(me)
 
@@ -1433,6 +1437,7 @@ def bring_back(uid: str):
         if par is not None:
             ob.parent = par
             ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
+    adapters.finish_remade([ob])
     idmap.forget()
     finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
     resolve_missing_refs()

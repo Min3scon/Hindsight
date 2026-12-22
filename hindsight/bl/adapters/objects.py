@@ -260,6 +260,31 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+_REMADE: dict = {}         # uid of object data _recreate_object made again -> its mesh snapshot (None: no mesh)
+
+
+def finish_remade(obs) -> None:
+    """#360: the data of these objects, just made again, may be new too: a body holds its settings and shape only.
+    The rest (shape keys, vertex groups, custom properties, drivers and animation) is what the object that records
+    the data holds. After every object is there: drivers and modifiers point to others."""
+    from .. import datarec, meshio, runtime
+    remade = dict(_REMADE)
+    _REMADE.clear()
+    for ob in obs:
+        du = idmap.uid_of(ob.data) if ob.data is not None else None
+        st = runtime._STATES.get(idmap.uid_of(ob))
+        if du not in remade or st is None or st.values.get(("rna", "data")) != du:
+            continue
+        paths: dict = {}
+        for aid, path in st.values:
+            if aid != "rna":
+                paths.setdefault(aid, set()).add(path)
+        datarec.write(ob, st, paths)
+        if remade[du] is not None:
+            meshio.write_extras(ob, ob.data, {k: a for k, a in remade[du].arrays.items()
+                                              if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))})
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
@@ -276,9 +301,12 @@ def _recreate_object(scene, uid, body, snap):
         if body.get("data"):
             data[idmap.UID_PROP] = body["data"]
             idmap.note(data, body["data"])
+            _REMADE[body["data"]] = snap
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
+            if data is not None and body.get("data"):
+                _REMADE[body["data"]] = None
         except Exception as e:
             log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
