@@ -54,6 +54,8 @@ namespace Hindsight.Packages.Tests
         [OneTimeSetUp]
         public void ThePackagesScriptsAreBound()
         {
+            // Not the user's own list of recorded assets (HindsightRecordedAssets.Folder); until the editor closes.
+            SessionState.SetString("Hindsight.RecordedAssets.Folder", Path.Combine(Path.GetTempPath(), "hs-recorded-" + System.Guid.NewGuid().ToString("N")));
 #if HS_TIMELINE
             var probe = ScriptableObject.CreateInstance<TimelineAsset>();
             try { Assert.IsNotNull(MonoScript.FromScriptableObject(probe), "the packages' scripts are unbound: run this project from a copy outside unity/ with a real Library folder (unity/README.md, Package harness)"); }

@@ -88,7 +88,7 @@ namespace Hindsight.Editor
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
 
             // The assets first: a scene reference to a sub-asset a step between added (a Timeline track) resolves only then.
-            if (!HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step))) return; // canceled
+            if (!HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step), true, writer.AllAssets)) return; // canceled
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             string name = "Hindsight: go to step " + step;
