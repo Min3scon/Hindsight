@@ -3,7 +3,7 @@
 #
 # Manual run (Actions tab, "Blender tests", Run workflow) inputs:
 #   versions    JSON list of Blender versions for the binary job. "5.2" means the newest 5.2.x on
-#               download.blender.org, "5.1.2" exactly that one. Default: all six.
+#               download.blender.org, "5.1.2" exactly that one. Default: all seven.
 #   filter      substring of test file names (tests/run_tests.py): "core_codec", "t1_gate", ...; empty = all.
 #   bpy_version the bpy wheel the Windows and macOS jobs install (default 5.3.0).
 #   run_module / run_ui   switch the module job and the window probe off.
@@ -14,7 +14,7 @@ on:
     inputs:
       versions:
         description: 'Blender versions for the binary job (JSON list)'
-        default: '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]'
+        default: '["4.2","4.5","5.0.1","5.1.1","5.1.2","5.2","5.3"]'
       filter:
         description: 'Only test files whose name contains this (empty = the whole suite)'
         default: ''
@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
+        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
