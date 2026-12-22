@@ -1151,7 +1151,9 @@ impl History {
                 if states.contains(&t)? {
                     if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {
                         st.borrow_mut().at = mark.clone().unbind();
-                        if r#final {
+                        // a position seen before keeps its checksums: crossing recorded steps gives the same data
+                        let seen = g!(slf, sums).call_method1(intern!(py, "get"), (&t,))?;
+                        if r#final && (seen.is_none() || !seen.contains(mark.get_item(1)?)?) {
                             Self::note(slf, &t, st)?;
                         }
                     }
