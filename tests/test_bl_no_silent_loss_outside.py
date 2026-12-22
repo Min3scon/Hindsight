@@ -178,7 +178,8 @@ def test_a_crash_after_opening_keeps_the_wall():
     SETTINGS.crash_recovery = "INTERRUPTED"
     ob, h = reopen(path)                           # never saved: the file has 3 steps, the journal the rest
     assert len(h.entries) == 5 and walls(h) == [3] and h.cursor == 4 and h.reach() == (4, 5), (len(h.entries), h.cursor)
-    assert h.entries[3].meta["label"] == runtime.OUTSIDE_WALL_LABEL and not told(), runtime.load_notes
+    assert h.entries[3].meta["label"] == runtime.OUTSIDE_WALL_LABEL
+    assert told() == [runtime.OUTSIDE_MESH_TEXT.format(name=NAME, n=3, s="s")], runtime.load_notes      # #355
     runtime.goto(C, 0)
     H.assert_same(H.snapshot(ob), now, "the wall holds after the crash")
     runtime.goto(C, 5)
