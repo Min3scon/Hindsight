@@ -2718,6 +2718,7 @@ def _back_together(saved, changed, left, same) -> list | None:
                     same.add(u)
     if not differs:
         return []
+    same.clear()        # those with steps ahead go to their end: as saved is no longer as their history has them
     for h in back:
         u, es, ob = h.members[0], h.entries[h.cursor:], idmap.find(h.members[0]) or find_object(h.members[0])
         if (len(h.members) > 1 or not h.enabled or h.held() or h.reach()[1] < len(h.entries)

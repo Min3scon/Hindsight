@@ -613,7 +613,7 @@ def is_as(want, g, lost=()):
     want = {o: v for o, v in want.items() if o in got or o not in lost}
     assert got.keys() == want.keys(), f"global position {g}: {sorted(got)}, not {sorted(want)}"
     assert got == want, f"global position {g}: {O.diff(want, got)[:12]}; {runtime.load_notes}; " + str(
-        [(h.uid[:4], h.members[0][:4], h.cursor, [(e.seq, e.meta.get("op"), e.kind, e.meta.get("label")) for e in h.entries])
+        [(h.uid[:4], h.members[0][:4], h.cursor, [(e.seq, (e.meta.get("extra") or {}).get("op"), e.kind, e.meta.get("label")) for e in h.entries])
          for h in runtime.reg().histories.values()])
 
 
