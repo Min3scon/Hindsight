@@ -533,9 +533,9 @@ def on_save_pre(*args, turning_off=False) -> None:
         # #48 (option A), no folder: the .blend keeps the last save's history (put back if it was taken
         # out), its save id and where it pointed, and on_save_post keeps the crash journal that goes with it
         _FALLBACK["kept"] = True
-        if text is None:
-            text = bpy.data.texts.get(TEXT_NAME)        # it failed before the Text was reached
         try:
+            if text is None:
+                text = bpy.data.texts.get(TEXT_NAME)        # it failed before the Text was reached
             if old is not None:
                 _take_parts_back()         # #125: the step parts handed over so far come back first
                 for key in _STORED:            # this save's, as far as it got

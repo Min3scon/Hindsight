@@ -5,6 +5,7 @@ import ast
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil
 import tempfile
+import threading
 
 import bpy
 import bmesh          # after bpy: the module brings it
@@ -332,6 +333,77 @@ def test_every_call_fails_once_when_blender_cannot_write_the_file():
 
 def test_every_assignment_fails_once_when_blender_cannot_write_the_file():
     _each_fails(assigns, not_written, 4)
+
+
+def two_calls(fn, first, second=None):
+    """As calls(), after `first` has failed: what is called from there on, or `second` failing too. An error raised in
+    a profile function turns it off; the first thing the handlers do with one is guard.fail, which turns it on again."""
+    seen, fired, real = {}, [], guard.fail
+
+    def profile(frame, event, arg):
+        if event == "c_call":
+            caller, name = frame, getattr(arg, "__name__", "?")
+        elif event == "call" and frame.f_back is not None:
+            caller, name = frame.f_back, frame.f_code.co_name
+        else:
+            return
+        if not caller.f_code.co_filename.endswith("persistence.py") or (
+                name == "__exit__" and isinstance(getattr(arg, "__self__", None), type(threading.Lock()))):
+            return              # a lock's release can't fail, and one that never came would stop the session for good
+        key = (caller.f_code.co_name, caller.f_lineno, name)
+        if fired:
+            seen[key] = True
+        if key == (second if fired else first) and len(fired) < 2:
+            fired.append(key)
+            raise RuntimeError("injected")
+
+    def fail(*args, **kw):
+        sys.setprofile(None)
+        try:
+            return real(*args, **kw)
+        finally:
+            if len(fired) < 2:
+                sys.setprofile(profile)
+    guard.fail = fail
+    sys.setprofile(profile)
+    try:
+        fn()
+    finally:
+        sys.setprofile(None)
+        guard.fail = real
+    return list(seen), len(fired)
+
+
+# What gives the message: list and string work of our own, with nothing after it that could still tell
+TELLING = {("on_save_pre", "_holds_history"), ("on_save_pre", "_drop_save_notes"), ("on_save_pre", "_note"),
+           ("_note", "append")}
+
+
+def test_two_faults_in_the_same_save():
+    """What only runs once something has failed fails too: each such call, after the first and the last fault that
+    lead to it. The session keeps every step, the next save stores them all, and a file left without its history is
+    never silent (that file, its journal and an autosave can be without it: the last save's couldn't go back in)."""
+    path, pairs = at("two.blend"), {}
+    two_steps(path)
+    normal = calls(lambda: save(path))
+    for first in normal:
+        two_steps(path)
+        for second in two_calls(lambda: save(path), first)[0]:
+            if second not in normal:
+                pairs.setdefault(second, []).append(first)
+    todo, bad = [(f, s) for s, fs in pairs.items() for f in dict.fromkeys((fs[0], fs[-1]))], []
+    assert len(todo) >= 10, f"only {len(todo)} pairs seen: is the way back still traced?"
+    for first, second in todo:
+        states = two_steps(path)
+        n = two_calls(lambda: save(path), first, second)[1]
+        wrongs = after_the_fault(path, states) if n == 2 else ["never reached"]
+        wrongs = [w for w in wrongs if not w.startswith(("with its journal", "autosave"))
+                  and not (w.startswith("file") and ("told []" not in w or second[::2] in TELLING))]
+        if wrongs:
+            bad.append(f"BAD {first} then {second}: {wrongs}")
+    print(f"two faults: {len(todo)} pairs, bad {len(bad)}")
+    print("\n".join(bad))
+    assert not bad, f"{len(bad)} of {len(todo)}"
 
 
 if __name__ == "__main__":
