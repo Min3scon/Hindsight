@@ -117,6 +117,14 @@ def light():
     return out
 
 
+def say(line):
+    """run_suite prints only the end of a file's output: keep every line in the folder CI uploads."""
+    print(line)
+    os.makedirs("ci-out", exist_ok=True)
+    with open("ci-out/brk.log", "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
 # ---- driver ---------------------------------------------------------------------------------
 class Attack:
     def __init__(self, name, snap=deep, reopen=True):
@@ -194,18 +202,18 @@ class Attack:
             if got != states[i]:
                 self.fault("JUMP", f"{prev}->{i} ({labels[i]})", states[i], got)
             prev = i
-        print(f"CASE {self.name} steps={n - 1} jumps={len(order)} v={bpy.app.version_string}")
+        say(f"CASE {self.name} steps={n - 1} jumps={len(order)} v={bpy.app.version_string}")
         for s in self.skipped:
-            print(f"OPSKIP {self.name} | {s}")
+            say(f"OPSKIP {self.name} | {s}")
         for dt, w in sorted(self.slow, reverse=True)[:8]:
-            print(f"SLOW {self.name} | {dt}s | {w}")
-        print(f"SLOWCOUNT {self.name} {len(self.slow)}")
+            say(f"SLOW {self.name} | {dt}s | {w}")
+        say(f"SLOWCOUNT {self.name} {len(self.slow)}")
         for (phase, path), (k, i, d) in list(self.faults.items())[:14]:
-            print(f"BROKE {self.name} | {phase} x{k} | first at {i} | {d[:260]}")
+            say(f"BROKE {self.name} | {phase} x{k} | first at {i} | {d[:260]}")
         if len(self.faults) > 14:
-            print(f"BROKE {self.name} | ... {len(self.faults) - 14} more kinds")
+            say(f"BROKE {self.name} | ... {len(self.faults) - 14} more kinds")
         assert not self.faults, f"{self.name}: {len(self.faults)} kinds of difference"
-        print(f"HELD {self.name}")
+        say(f"HELD {self.name}")
 
 
 # ---- small helpers for the cases ------------------------------------------------------------
