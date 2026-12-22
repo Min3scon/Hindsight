@@ -1839,7 +1839,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     changes = {}
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
-    pushing = (final or _DRAG is not None) and not IN_HANDLER[0] and datarec.can_push()
+    pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
@@ -1945,12 +1945,12 @@ def stroke_running() -> bool:
 
 # A drag of the slider: {"acc", "pre"} of the jump its moves have made so far, so that letting go puts the whole of it
 # onto Blender's undo stack. Without that step Blender's Edit Mode undo steps name objects the drag took away: a crash
-_DRAG: dict | None = None
+_DRAGGED: dict | None = None
 
 
 def begin_drag() -> None:
-    global _DRAG
-    _DRAG = {}
+    global _DRAGGED
+    _DRAGGED = {}
 
 
 def _new_acc(**kw) -> dict:
@@ -1984,12 +1984,12 @@ def _push_jump(acc: dict, before: dict, after: dict) -> None:
 
 
 def goto(context, pos: int, final: bool = True) -> None:
-    global _DRAG
+    global _DRAGGED
     try:
         _goto(context, pos, final)
     finally:
         if final:
-            _DRAG = None
+            _DRAGGED = None
 
 
 def _goto(context, pos: int, final: bool) -> None:
@@ -2008,7 +2008,7 @@ def _goto(context, pos: int, final: bool) -> None:
         h = history_of(_ctx_active(context))
         if h is None:
             return
-        acc = None if _DRAG is None else _DRAG.setdefault("acc", _new_acc())
+        acc = None if _DRAGGED is None else _DRAGGED.setdefault("acc", _new_acc())
         held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
         if acc is not None and _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))
@@ -2197,16 +2197,16 @@ def global_goto(context, g: int, final: bool = True) -> None:
     vis = _visible_uids()
     groups = _groups(vis)
     old = _gpos(vis, groups)
-    drag = _DRAG if _DRAG is not None else {}
+    drag = _DRAGGED if _DRAGGED is not None else {}
     acc = drag.get("acc") or _new_acc(ordered=True)
     held = _leave_edit_for_push(context, final, keep=not acc["wrote"]) if g != old or acc["wrote"] else None
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event, only at its first
     pre = drag.get("pre")
-    if pre is None and (final or _DRAG is not None) and not IN_HANDLER[0]:
+    if pre is None and (final or _DRAGGED is not None) and not IN_HANDLER[0]:
         pre = _recorded_values()
-    if _DRAG is not None:
-        _DRAG.update(acc=acc, pre=pre)
+    if _DRAGGED is not None:
+        _DRAGGED.update(acc=acc, pre=pre)
     moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
     if _keep_open_edits({m for hid, _cur in moves for m in _REG.histories[hid].members}):
         groups = _groups(vis)

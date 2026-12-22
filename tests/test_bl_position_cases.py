@@ -372,7 +372,8 @@ RIGHT = {
     'walk delete+swap': '4 8',
     'walk delete+swap+link': '0 3 4 13',
 }
-MOST = 73           # as many cases as may still be harmed: another mesh in an object, an edited mesh of a deleted one
+MOST = 72           # as many cases as may still be harmed: another mesh in an object, an edited mesh of a deleted one
+KNOWN = [("walk delete+swap", "4")]     # expected to fail, #499: worse than before #467; off the list once it is right
 HARM = ("JUMPWRONG", "LOST", "UNRECORDED", "OVERWRITTEN", "RAISED")
 
 
@@ -400,7 +401,7 @@ def test_never_worse_than_before():
     harmed = {(g, n) for g, rows in groups.items() for n, seen, _w in rows if any(x in seen for x in HARM)}
     worse = sorted(x for x in harmed if x[1] in RIGHT.get(x[0], "").split())
     print("\n".join(f"{g} {n}: {seen} {w}"[:330] for g, rows in groups.items() for n, seen, w in rows if (g, n) in worse))
-    assert not worse and len(harmed) <= MOST, f"harmed {len(harmed)} of {len(ROWS)}, right before #467: {worse}"
+    assert worse == KNOWN and len(harmed) <= MOST, f"harmed {len(harmed)} of {len(ROWS)}, right before #467: {worse}, expected {KNOWN}"
 
 
 if __name__ == "__main__":

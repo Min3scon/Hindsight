@@ -393,6 +393,7 @@ def test_a_jump_over_the_step_that_added_multires():
     try:
         d.change("location")
         multires_visit(bpy.data.objects["Ball"], d)
+        d.learn()
         d.change("scale")
         h = d.hist("Ball")
         ids = [e.seq for e in h.entries]
