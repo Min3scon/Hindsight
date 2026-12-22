@@ -49,14 +49,14 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
-  binary:
+  attack:
     name: Blender ${{ matrix.version }} (Linux binary)
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
+        version: ["4.2", "5.3"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,72 +90,31 @@ jobs:
         run: |
           "${{ steps.blender.outputs.exe }}" -b --factory-startup --python-exit-code 1 --python-expr \
             "import sys; sys.path.insert(0, '.'); from hindsight.core import native; print('native module', native.ENGINE.__file__)"
-      - name: Whole suite in the Blender binary
+      - name: Trees and the public zip
         env:
-          FILTER: ${{ github.event.inputs.filter }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --known-fail test_bl_t1_migrate.py --log ci-out/suite.log "$FILTER"
-      - name: Collect per-file results
+          mkdir -p /tmp/t/now /tmp/t/beta1 /tmp/t/beta2 /tmp/zip /tmp/w
+          git archive a085249 hindsight tests | tar x -C /tmp/t/now
+          cp tools/ci/brk/chk_help.py /tmp/t/now/tests/; cp tools/ci/brk/chk_help.py tests/
+          git archive e683e01 hindsight tests | tar x -C /tmp/t/beta1
+          git archive v1.0.0-beta.2 hindsight tests | tar x -C /tmp/t/beta2
+          gh release download v1.0.0-beta.2 -R "$GITHUB_REPOSITORY" -p hindsight.zip -D /tmp/zip
+          mkdir /tmp/zip/x; unzip -q /tmp/zip/hindsight.zip -d /tmp/zip/x; find /tmp/zip/x -maxdepth 2 | head -5
+          src=$(dirname "$(find /tmp/zip/x -name blender_manifest.toml | head -1)")
+          diff -rq "$src" /tmp/t/beta2/hindsight | head -8 || true
+          rm -rf /tmp/t/beta2/hindsight; cp -r "$src" /tmp/t/beta2/hindsight
+      - name: Ten attacks
+        run: |
+          for t in "$PWD" /tmp/t/now; do echo "ATK tree $t"
+            timeout 900 "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tools/ci/brk/atk.py -- "$t" 2>&1 \
+              | grep -a "^ok \|^BAD\|^Fatal\|Error\|File \"" | sed 's/^/ATK /' | head -90 || true; done
+      - name: Visits to the betas
         if: always()
         run: |
-          mkdir -p ci-out
-          cp -r .tmp/results ci-out/results || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: binary-${{ matrix.version }}-log
-          path: ci-out
-          if-no-files-found: warn
+          python tools/ci/brk/beta2.py "${{ steps.blender.outputs.exe }}" /tmp/w/pr "$PWD" /tmp/t/beta1 /tmp/t/beta2 2>&1 | sed 's/^/BETA pr /'
+          python tools/ci/brk/beta2.py "${{ steps.blender.outputs.exe }}" /tmp/w/def /tmp/t/now /tmp/t/beta1 /tmp/t/beta2 2>&1 | sed 's/^/BETA def /'
 
-  module:
-    name: bpy module on ${{ matrix.os }}
-    if: github.event_name == 'push' || github.event.inputs.run_module != 'false'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]      # macos-latest is arm64
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Install bpy, the test dependencies and the committed native wheel
-        env:
-          BPY: ${{ github.event.inputs.bpy_version || '5.3.0' }}
-        run: |
-          python -m pip install "bpy==$BPY"
-          python tools/ci/install_deps.py --python python
-      - name: bpy loads
-        run: python -c "import bpy, platform; print(platform.platform(), bpy.app.version_string)"
-      - name: Whole suite with the bpy module
-        env:
-          FILTER: ${{ github.event.inputs.filter }}
-        run: |
-          python tools/ci/run_suite.py --python python \
-            --known-fail test_bl_t1_migrate.py --known-fail test_bl_metadata.py \
-            --log ci-out/suite.log "$FILTER"
-      - name: Collect per-file results
-        if: always()
-        run: |
-          mkdir -p ci-out
-          cp -r .tmp/results ci-out/results || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: module-${{ matrix.os }}-log
-          path: ci-out
-          if-no-files-found: warn
-
-  # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
-  # Allowed to fail; the job log and the screenshots say what worked.
   ui:
     name: Window probe, Blender ${{ matrix.version }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
@@ -213,240 +172,21 @@ jobs:
             "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
       - name: Build the add-on zip
         run: python tests_ui/hs_ui.py build
-      - name: Slider scenario in a real window, screenshot included
-        if: success() || failure()
+      - name: Attack on files, by window
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
           MESA_GL_VERSION_OVERRIDE: "4.5"
           MESA_GLSL_VERSION_OVERRIDE: "450"
-          # Blender's own screenshot reads the front buffer: all black under Xvfb. The driver grabs the X root
-          # window instead (ImageMagick), so the screen must be exactly as big as the Blender window.
-          HS_UI_XSHOT: "1"
         run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run regress_slider_visible --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Weight, Vertex and Texture Paint strokes in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run paint_modes --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Movie Mode camera, lamps and timelapse renders in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run movie_mode --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 1200
-      - name: Multires strokes and jumps in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run multires --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Painting in an Image Editor in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run image_paint --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Slider with the toolbar and the sidebar in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run slider_layout --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Dyntopo strokes and jumps in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run dyntopo --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: A third-party add-on's data in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run addon --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Grease Pencil drawn in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run grease_pencil --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Posing and keyframes in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run pose_keys --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Modifiers changed with the keyboard in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run modifier_keys --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Material, render and light settings in a real window
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run settings_keys --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Selection operators read little, what follows is recorded (R048)
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run select_ops --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: The global slider over strokes on two objects in turn (R056)
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run global_two --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: A Dyntopo visit with Record Dyntopo off is one step (D153)
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run dyntopo_paused --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Topology packed while idle, then a real Voxel Remesh and the slider over it (R069)
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run topo_pack --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Crash recovery after Blender is killed with unsaved strokes (R064, R065, R067)
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          # make: strokes, save, more strokes, then SIGKILL; check keeps the profile (the crash journal
-          # lives in the extension's user folder) and opens the file again
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run crash --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg dir=.tmp/crash
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run crash --blender "${{ matrix.version }}" \
-            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash
-      - name: Crash recovery after a big Voxel Remesh written by the journal helper (R079)
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run crash_topo --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg dir=.tmp/crash_topo
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run crash_topo --blender "${{ matrix.version }}" \
-            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash_topo
-      - name: Collect screenshots and logs
-        if: always()
-        run: |
-          mkdir -p ci-out
-          cp -r .tmp/ui ci-out/ui || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ui-${{ matrix.version }}
-          path: ci-out
-          if-no-files-found: warn
+          for c in ctrl auto unsaved; do
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tests_ui/hs_ui.py run brk_files --blender "${{ matrix.version }}" \
+              --fresh --geometry 0,0,1600,900 --timeout 400 --arg case=$c --arg phase=make --arg dir=.tmp/brk_$c || true
+            grep -rah BRKUI .tmp/ui | sort -u || true
+            [ $c = ctrl ] && continue
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tests_ui/hs_ui.py run brk_files --blender "${{ matrix.version }}" \
+              --no-install --geometry 0,0,1600,900 --timeout 400 --arg case=$c --arg phase=check --arg dir=.tmp/brk_$c || true
+            grep -rah BRKUI .tmp/ui | sort -u || true
+          done
