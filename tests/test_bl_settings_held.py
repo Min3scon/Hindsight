@@ -88,7 +88,56 @@ def test_a_reference_held_across_a_removal_still_works():
     assert not props.stored(sc), "nobody holds the settings, and they are still in the file"
 
 
+def test_a_filter_row_held_across_a_removal_still_works():
+    H.fresh()
+    sc = bpy.context.scene
+    coll = bpy.data.collections.new("held row")
+    row = sc.hindsight.filter_collections.add()
+    row.collection = coll
+    cleanup.remove()
+    rows = props._group(sc) and props._group(sc).get("filter_collections")
+    assert rows is not None and len(rows) == 1, "the removal freed the filter row a script holds"
+    assert not rows[0].keys(), "the row's collection is still in the file"
+    assert ui_panel._scene_props(bpy.context) != sc.hindsight, "the sidebar draws settings that are on their way out"
+    assert row.collection is None
+    row.collection = coll
+    assert sc.hindsight.filter_collections[0].collection == coll, "a write after the removal was lost"
+    del row, rows
+    cleanup.remove()
+    assert not props.stored(sc), "nobody holds the row, and it is still in the file"
+
+
+def test_the_reference_count_rises_only_while_the_settings_are_held():
+    """What drop_empty relies on, on every Blender version."""
+    H.fresh()
+    sc = bpy.context.scene
+    seen = {"start": props._REFS[0], "fresh": props._refs()}
+    sc.hindsight.filter_collections.add().collection = bpy.data.collections.new("counted")
+    sc.hindsight.use_global = True
+    seen["written"] = props._refs()
+    ui_panel._scene_props(bpy.context).frames_per_step
+    seen["drawn"] = props._refs()
+    path = _save("counted")
+    seen["saved"] = props._refs()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    seen["loaded"] = props._refs()
+    sc = bpy.context.scene
+    held = sc.hindsight
+    seen["settings held"] = props._refs()
+    del held
+    row = sc.hindsight.filter_collections[0]
+    seen["row held"] = props._refs()
+    del row
+    cleanup.remove()
+    seen["removed"] = props._refs()
+    print("  reference counts", seen)
+    for k, n in seen.items():
+        assert n == seen["start"] + k.endswith("held"), (k, seen)
+
+
 for fn in (test_a_reference_held_across_a_save_still_works, test_a_reference_held_across_a_removal_still_works,
+           test_a_filter_row_held_across_a_removal_still_works,
+           test_the_reference_count_rises_only_while_the_settings_are_held,
            test_drawing_and_reading_store_nothing_in_the_file,
            test_a_setting_changed_in_the_sidebar_goes_to_the_scene,
            test_after_a_load_and_a_removal_the_settings_work):
