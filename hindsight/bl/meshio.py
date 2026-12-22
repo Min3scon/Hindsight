@@ -8,6 +8,7 @@ import bpy
 
 import numpy as np
 
+from . import whole
 from ..core.types import (
     CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
     Snapshot, make_key, split_key,
@@ -565,22 +566,29 @@ def _read_all(me, ob) -> dict:
     return arrays
 
 
+def _uid(ob):
+    from . import idmap
+    return idmap.uid_of(ob) if ob is not None else None
+
+
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
     vertex group weights and shape keys are put back too (D43). If anything fails, the mesh is as it was
     before the call and the error goes on to the caller."""
     check_mesh(snap.counts, snap.arrays)
-    before, arrays, layers = counts(me), _read_all(me, ob), _layers(me)
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0
     kept = groups, active_group, _shape_settings(me) if ob is not None else None
-    try:
+    with whole.frame():
+        if whole.first(("mesh", me.as_pointer())):
+            before, arrays, layers = counts(me), _read_all(me, ob), _layers(me)
+
+            def back():
+                _rebuild(me, before, arrays, ob, *kept)
+                _put_layers(me, layers)
+            whole.keep(_uid(ob), back)
         _rebuild(me, snap.counts, snap.arrays, ob, *kept)
-    except BaseException:
-        _rebuild(me, before, arrays, ob, *kept)
-        _put_layers(me, layers)
-        raise
 
 
 def _rebuild(me, c: dict, a: dict, ob, groups, active_group, settings) -> None:
@@ -623,7 +631,18 @@ def write_changes(me, arrays: dict, keys, removed=(), ob=None) -> None:
     """Write the channels in keys and take away those in removed. If anything fails, the mesh is as it was before
     the call and the error goes on to the caller."""
     check_arrays(counts(me), {k: arrays[k] for k in keys if k in arrays and k not in removed})
-    touched = {k for k in (*keys, *removed) if k not in TOPO_KEYS and k != "__TOPO__"}
+    with whole.frame():
+        _keep_channels(me, {k for k in (*keys, *removed) if k not in TOPO_KEYS and k != "__TOPO__"}, ob)
+        _write_changes(me, arrays, keys, removed, ob)
+
+
+def _keep_channels(me, touched, ob) -> None:
+    ptr = me.as_pointer()
+    if whole.seen(("mesh", ptr)):
+        return                      # the whole mesh goes back already
+    touched = {k for k in touched if whole.first((ptr, k))}
+    if not touched:
+        return
     kept, layers = {}, _layers(me)
     for name in {split_key(k)[0] for k in touched if not is_extra(k)}:
         attr = me.attributes.get(name)
@@ -634,9 +653,8 @@ def write_changes(me, arrays: dict, keys, removed=(), ob=None) -> None:
         extras = read_weights(ob, me)
     if ob is not None and any(split_key(k)[0].startswith(SK_PREFIX) for k in touched):
         extras.update(read_shapes(me))
-    try:
-        _write_changes(me, arrays, keys, removed, ob)
-    except BaseException:
+
+    def back():
         for name, (key, arr) in kept.items():
             if key is not None:
                 write_channel(me, key, arr)
@@ -646,7 +664,7 @@ def write_changes(me, arrays: dict, keys, removed=(), ob=None) -> None:
             write_extras(ob, me, extras, settings=settings)
         _put_layers(me, layers)
         me.update()
-        raise
+    whole.keep(_uid(ob), back)
 
 
 def _write_changes(me, arrays: dict, keys, removed, ob) -> None:

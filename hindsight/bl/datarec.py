@@ -20,6 +20,7 @@ from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
+from . import whole
 from . import adapters, guard, idmap, log, rigmark
 
 SETTLE = 0.3
@@ -1356,6 +1357,21 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+def _keep_values(idb, st: MeshState, a, aid: str, paths) -> None:
+    """In a jump: the values these paths had before it go back through the same adapter."""
+    uid, was, rt = idmap.uid_of(idb), st.was, _rt()
+    paths = [p for p in paths if was is not None and whole.first((uid, aid, p))]
+    if not paths:
+        return
+
+    def back():
+        st.values = was
+        with rt.suspended():
+            a.write(rt._find_any(uid) or idb, {p: was.get((aid, p), MISSING) for p in paths},
+                    lambda path: _recorded(st, aid, path))
+    whole.keep(uid, back)
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1367,11 +1383,14 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
             a = adapters.ADAPTERS.get(aid)
             if a is None or not adapter_ok(aid):
                 continue
+            _keep_values(idb, st, a, aid, paths)
             try:
                 a.write(idb, {p: st.values.get((aid, p), MISSING) for p in paths},
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+                if st.was is not None and whole.running():
+                    raise           # a jump: all of it goes back, the next one goes without this adapter
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()

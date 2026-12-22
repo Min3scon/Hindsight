@@ -18,7 +18,7 @@ from ..core.store import Packer
 from ..core.types import (
     JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
 )
-from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
+from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark, whole
 from .prefs import value as _pref
 from . import warnings as _warn
 from .selfcheck import flash_status
@@ -760,14 +760,73 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
     """D43: Blender only takes weights from 0 to 1: the state keeps what Blender now holds, so the
     clamping is never recorded as a change."""
     clamped = False
-    for k, arr in st.light.items():
-        if k.startswith(meshio.VG_PREFIX):
-            clamped |= meshio.clamp_weights(arr)
+    for k, arr in list(st.light.items()):
+        if k.startswith(meshio.VG_PREFIX) and ((arr < 0) | (arr > 1)).any():
+            clamped |= meshio.clamp_weights(st._ensure(k))
     uid = obj_uid(obj)
     if clamped:
         WEIGHTS_CLAMPED.add(uid)
     else:
         WEIGHTS_CLAMPED.discard(uid)       # the note goes when a later restore needed no clamping
+
+
+def _set_mode(ob, mode: str) -> None:
+    """Change ob's mode; in a jump that fails, it goes back to the one it had."""
+    def switch(to):
+        if ob.mode != to:
+            with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+                bpy.ops.object.mode_set(mode=to)
+    was = ob.mode
+    whole.keep(obj_uid(ob), lambda: switch(was))
+    switch(mode)
+
+
+def _keep_state(st: MeshState) -> None:
+    if whole.first(("state", id(st))):
+        whole.keep(None, st.keep())
+
+
+def _keep_position(h, states: dict) -> None:
+    """In a jump that fails: the cursor, the kept states and the maps of who records which mesh go back."""
+    if whole.first("maps"):
+        for d in (_STATES, _DYN_WANT, _DYN_LAST, datarec._MESH_OF, datarec._MESH_OWNER):
+            def back(d=d, was=dict(d)):
+                d.clear()
+                d.update(was)
+            whole.keep(None, back)
+        clamped = set(WEIGHTS_CLAMPED)
+        whole.keep(None, lambda: (WEIGHTS_CLAMPED.clear(), WEIGHTS_CLAMPED.update(clamped)))
+    if whole.first(("cursor", h.uid)):
+        cursor = h.cursor
+
+        def back():
+            h.cursor = cursor
+            _journal("CURSOR", {"hist": h.uid, "cursor": cursor})
+        whole.keep(None, back)
+    for st in states.values():
+        _keep_state(st)
+
+
+JUMP_FAILED_TEXT = "The jump didn't work, so nothing was changed: everything is as it was before it"
+JUMP_STUCK_TEXT = ("The jump didn't work and {names} couldn't be put back. Hindsight stopped recording it and leaves "
+                   "it as it is; everything else is as it was before the jump")
+
+
+def _jump_failed(e: BaseException) -> None:
+    """The jump went back: say so, once. What could not go back is not recorded any more, so that no step says
+    something false about it."""
+    text, names = JUMP_FAILED_TEXT, []
+    for uid in getattr(e, "uids", ()):
+        if uid is not None:
+            ob = _find_any(uid)
+            names.append(repr(ob.name) if ob is not None else "an object")
+            _REG.disabled.add(uid)
+            _STATES.pop(uid, None)
+    if names:
+        text = JUMP_STUCK_TEXT.format(names=", ".join(sorted(names)))
+    log.warn(f"{text} ({type(e).__name__}: {e})")
+    with contextlib.suppress(Exception):
+        flash_status("Hindsight: " + text, 10.0)
 
 
 def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
@@ -809,7 +868,7 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 st.removed.clear()
                 return
             if mode != "OBJECT" and is_active:
-                bpy.ops.object.mode_set(mode="OBJECT")
+                _set_mode(obj, "OBJECT")
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
                 me = obj.data
@@ -820,7 +879,7 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys,
                                      st.removed, ob=obj)
             if mode != "OBJECT" and is_active:
-                bpy.ops.object.mode_set(mode=mode)
+                _set_mode(obj, mode)
                 d = obj.data
                 if (want and obj.mode == "SCULPT" and not obj.use_dynamic_topology_sculpting
                         and len(d.loops) == 3 * len(d.polygons)):
@@ -1576,15 +1635,17 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     if not st.removed and ost.counts == st.counts == was.counts and not any(
             k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
+        _keep_state(ost)
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
-            theirs[k][i] = now[k][i]
+            ost._ensure(k)[i] = now[k][i]
         return ost
     h = _REG.history_for(owner)
     mine = ost.arrays
     if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
             or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
         return False
+    _keep_state(ost)
     ost.set_snapshot(st.to_snapshot())
     return ost
 
@@ -1615,6 +1676,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
     yield b, h.goto(pos, states, join_hook=_join_hook), w
 
 
+@whole.frame()
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1644,12 +1706,11 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             continue
         if ob is not None:
             if ob.mode == "EDIT":
-                with suspended():
-                    bpy.ops.object.mode_set(mode="OBJECT")
+                _set_mode(ob, "OBJECT")
                 commit(ob, label="Edit Mode", mode="EDIT", full=True)
-                with suspended():
-                    bpy.ops.object.mode_set(mode="EDIT")
+                _set_mode(ob, "EDIT")
             states[m] = ensure_state(ob)
+    _keep_position(h, states)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
@@ -1695,8 +1756,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
                 relink_last = (h.cursor < b) == (mine and datarec.next_switch(h, target, max(b, h.cursor)) is None)
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
-                    with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
-                        bpy.ops.object.mode_set(mode="OBJECT")
+                    _set_mode(ob, "OBJECT")
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
@@ -1709,8 +1769,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
             editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
             if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="OBJECT")
+                _set_mode(editor, "OBJECT")
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
@@ -1725,8 +1784,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob)
             if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="EDIT")
+                _set_mode(editor, "EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
@@ -1778,15 +1836,19 @@ def goto(context, pos: int, final: bool = True) -> None:
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
     _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
     datarec.flush_pending()
-    if use_global(context):
-        global_goto(context, pos, final)
-    else:
-        h = history_of(_ctx_active(context))
-        if h is None:
-            return
-        held = _leave_edit_for_push(context, final)
-        _goto_history(h, pos, final)
-        _reenter_edit(context, held)
+    try:
+        with whole.frame():
+            if use_global(context):
+                global_goto(context, pos, final)
+            else:
+                h = history_of(_ctx_active(context))
+                if h is None:
+                    return
+                held = _leave_edit_for_push(context, final)
+                _goto_history(h, pos, final)
+                _reenter_edit(context, held)
+    except Exception as e:
+        _jump_failed(e)
     tag_redraw_all()
 
 
@@ -1811,8 +1873,7 @@ def _leave_edit_for_push(context, final: bool):
         return None
     if not any(datarec.is_tracked(o) for o in context.view_layer.objects if o.mode == "EDIT"):
         return None
-    with suspended():
-        bpy.ops.object.mode_set(mode="OBJECT")
+    _set_mode(ob, "OBJECT")
     commit(ob, label="Edit Mode", mode="EDIT", full=True)
     return ob.name
 
@@ -1955,6 +2016,7 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
+@whole.frame()
 def global_goto(context, g: int, final: bool = True) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""

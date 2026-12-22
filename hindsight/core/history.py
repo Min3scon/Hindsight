@@ -30,7 +30,7 @@ class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo")
+    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "_shared", "was")
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
         self.counts = dict(counts)
@@ -38,6 +38,8 @@ class MeshState:
         self._topo = None             # R069: {topology key: topopack.pack_array(...)} while packed
         self.removed = set()          # keys whose attribute must be deleted from the mesh
         self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
+        self._shared = set()          # keys whose array a way back holds too: copied before it's written (keep)
+        self.was = None               # values when keep was called
         self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
 
     # ------------------------------------------------------------------ arrays (R069)
@@ -124,10 +126,26 @@ class MeshState:
             domain = split_key(key)[1]
             arr = np.zeros(int(self.counts[domain]) * key_width(key), dtype=key_dtype(key))
             arrays[key] = arr
+        elif key in self._shared:
+            arr = arrays[key] = arr.copy()
         elif not arr.flags.c_contiguous:
             arr = np.ascontiguousarray(arr)
             arrays[key] = arr
+        self._shared.discard(key)
         return arr
+
+    def keep(self):
+        """A function that puts this state back as it is now. Costs a copy only of the arrays written until then
+        (all in-place writes must take the array from _ensure)."""
+        counts, arrays, topo, removed, snaps = (dict(self.counts), dict(self._arrays), self._topo, set(self.removed),
+                                                dict(self.snaps))
+        self.was = was = dict(self.values)
+        self._shared = set(arrays)
+
+        def back():
+            self.counts, self._arrays, self._topo, self.removed, self.snaps = counts, arrays, topo, removed, snaps
+            self.values, self._shared = was, set()
+        return back
 
     def apply_delta(self, d: ChannelDelta, forward: bool) -> None:
         key = d.key
@@ -160,6 +178,7 @@ class MeshState:
             else:
                 arrays[k] = np.array(v, copy=True)
         self.arrays = arrays
+        self._shared = set()
         new_keys = set(self._arrays)
         self.removed |= old_keys - new_keys
         self.removed -= new_keys
