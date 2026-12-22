@@ -1286,6 +1286,27 @@ def test_an_object_deleted_before_saving_comes_back_whole():
     _whole_after_opening(T.delete(["A"]), 0)
 
 
+def test_a_vertex_group_made_by_a_step_goes_with_it_after_opening():
+    """Saved right after the step that made the group; opened again, the position before it has no group."""
+    setup()
+    runtime.set_global(C, True)
+    T.translate("A", (1, 0, 0)).run()
+    L.tick_like("move")
+    before = everything()
+    bpy.data.objects["A"].vertex_groups.new(name="Arm").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    n, after = glen(), everything()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_group_"), "group.blend")
+    for opened in (False, True):
+        if opened:
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        for g, want in ((n - 1, before), (n, after), (n - 1, before), (n, after)):
+            runtime.global_goto(C, g)
+            got = everything()
+            assert got == want, (opened, g, n, O.diff(want, got)[:6])
+
+
 def test_deleted_object_comes_back_as_last_seen():
     """D149 (found by test_bl_t1_prop in the Blender 5.3 binary on CI): hidden, shown again, then deleted, an
     object came back hidden: its kept body (what brings it back) was read again only when the depsgraph
@@ -1581,6 +1602,7 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_references_to_linked_objects, test_deleted_objects_come_back_complete,
            test_an_object_added_ahead_of_the_saved_position_comes_whole,
            test_an_object_deleted_before_saving_comes_back_whole,
+           test_a_vertex_group_made_by_a_step_goes_with_it_after_opening,
            test_deleted_object_comes_back_as_last_seen,
            test_several_objects_in_edit_mode, test_separate_is_one_operation,
            test_a_deleted_collection_comes_back, test_the_next_operation_while_a_reference_waits,
