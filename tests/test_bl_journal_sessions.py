@@ -1,8 +1,10 @@
 """Whose journal is it? Two Blenders with one file open, an older copy opened in between, a file renamed or moved, or
 opened with other upper and lower case: after a crash every unsaved step comes back, or the user is told where it is."""
+import errno
 import glob
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import persistence, runtime
+from hindsight.core.native import ENGINE as _N
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
@@ -99,6 +102,8 @@ def child(path, name, seeds):
     for seed in seeds.split(","):
         stroke(ob, int(seed), shapes)
     persistence.drain_journal_writer()
+    with open(path + ".pid", "w") as f:
+        f.write(str(os.getpid()))
     np.save(path + ".tmp.npy", np.array(shapes))
     os.replace(path + ".tmp.npy", path + ".npy")
     time.sleep(600)
@@ -121,12 +126,15 @@ class OtherBlender:
             time.sleep(0.05)
         self.shapes = shapes[name] + list(np.load(path + ".npy"))
         os.remove(path + ".npy")
+        with open(path + ".pid") as f:
+            self.pid = int(f.read())
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_a):
-        self.proc.kill()
+        # a venv's python.exe only starts the real one, which would outlive it for a moment, holding its journal
+        os.kill(self.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         self.proc.wait()
 
 
@@ -261,6 +269,86 @@ def test_a_copy_opened_first_leaves_the_steps_of_the_original():
     said = opened(path)
     n = play(shapes["A"])
     assert n == 2, f"{n} of 2 steps in the original; said {said}"
+
+
+def copies():
+    """Two copies of one file, each with a step of its own that was never saved: (b, c, shapes of b, shapes of c)."""
+    path, shapes = start()
+    crash()
+    b, c = (os.path.join(os.path.dirname(path), n) for n in ("b.blend", "c.blend"))
+    for p in (b, c):
+        shutil.copyfile(path, p)
+        opened(p)
+        crash()
+    out = []
+    for p, seed in ((b, 11), (c, 12)):
+        opened(p)
+        s = list(shapes["A"])
+        stroke(bpy.data.objects["A"], seed, s)
+        crash()
+        out.append(s)
+    return b, c, *out
+
+
+def test_renamed_with_two_journals_takes_its_own():
+    b, _c, sb, _sc = copies()
+    os.replace(b, b + "d.blend")
+    said = opened(b + "d.blend")
+    assert play(sb) == 2 and not said, said
+
+
+def test_renamed_with_two_journals_that_fit_says_so():
+    b, c, _sb, sc = copies()
+    os.replace(b, b + "d.blend")
+    os.remove(c)
+    said = opened(b + "d.blend")
+    assert play(sc) == 2
+    assert [t for t in said if "more than one session" in t] == said and len(said) == 1, said
+
+
+def test_a_full_disk_is_said_once_and_the_steps_before_it_come_back():
+    path, shapes = start()
+    for after in ("a crash", "a save and a crash"):
+        ob, a = bpy.data.objects["A"], shapes["A"]
+        stroke(ob, 11, a)
+        _N.journal_fault("write", 1, errno.ENOSPC)      # one record; the disk has room again after it
+        try:
+            for seed in (12, 13, 14):
+                stroke(ob, seed, a)
+            persistence.drain_journal_writer()
+        finally:
+            _N.journal_fault(None)
+        told = [t for _s, t in runtime.load_notes if "not protected" in t]
+        assert len(told) == 1, f"told {told} while the disk was full"
+        if after == "a crash":
+            crash()
+            said = opened(path)
+            assert play(a) == 2 and len([t for t in said if "disk full" in t]) == 1, said
+            crash()
+            assert not opened(path), "said again at the next opening"
+            assert play(a) == 2
+            del a[3:]
+        else:
+            save(path)
+            assert not [t for _s, t in runtime.load_notes if "not protected" in t], "still told after the save"
+            stroke(bpy.data.objects["A"], 15, a)
+            crash()
+            said = opened(path)
+            assert play(a) == len(a) - 1 == 7 and not said, said
+
+
+def test_killed_at_the_end_of_a_save_says_nothing():
+    path, shapes = start()
+    stroke(bpy.data.objects["A"], 11, shapes["A"])
+    post = bpy.app.handlers.save_post
+    post.remove(persistence.on_save_post)               # the file is in place, Blender ends before this
+    try:
+        save(path)
+    finally:
+        post.append(persistence.on_save_post)
+    crash()
+    said = opened(path)
+    assert play(shapes["A"]) == 2 and not said, said
 
 
 def test_path_in_other_case_after_a_crash():

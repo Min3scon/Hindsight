@@ -72,7 +72,7 @@ def test_the_earlier_journal_goes_once_the_save_is_on_the_disk():
         print(f"save {1000 * (time.perf_counter() - t):.1f} ms")
     persistence.wait_removals()
     stem = os.path.basename(persistence.journal_path(path))[:-4]
-    left = [f for f in os.listdir(persistence.journal_dir()) if f.startswith(stem)]
+    left = [f for f in os.listdir(persistence.journal_dir()) if f.startswith(stem) and f.endswith(".hsj")]
     assert left == [stem + ".hsj"], left
 
 

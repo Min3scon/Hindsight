@@ -70,12 +70,18 @@ KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the
                        "memory and save again to keep your history")
 NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some memory and save again to keep "
                    "your history")
-_SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
+FULL_TEXT = ("The crash recovery file could not be written (is the disk full?). New steps are not protected against a "
+             "crash until you save")
+SHORT_TEXT = ("The last steps could not be written before the crash (was the disk full?). The steps before them came "
+              "back")
+_SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT, FULL_TEXT)      # the next save replaces them
 KEPT_DAYS = 90
 OTHER_SAVE_TEXT = ("Unsaved steps were found, but they belong to another save of this file. They are kept for "
                    f"{KEPT_DAYS} days and come back when you open that save (it may be the .blend1)")
 BOTH_TEXT = ("Two Blenders had unsaved steps on the same object. The newest ones came back. The others are kept for "
              f"{KEPT_DAYS} days: save, then open the .blend1 to see them")
+SEVERAL_TEXT = ("Unsaved steps from more than one session belong to this file. The newest ones came back. The others "
+                f"are kept for {KEPT_DAYS} days")
 CUT_TEXT = "The last steps before the power went could not be brought back"
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
@@ -98,7 +104,7 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # "key": journal_path of the .blend the journal is for; "path": its own file; "lock": says that this Blender runs;
 # "mine": (session, key, path) of the last one, which goes on after Hindsight was off
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "key": None, "lock": None,
-      "mine": None}
+      "mine": None, "short": False}         # "short": a write failed, nothing more goes in until the next save (#340)
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
@@ -245,6 +251,25 @@ def drain_journal_writer() -> None:
         J.writer_drain()
     except Exception as e:
         log.error_once(("journal_writer", str(e)), f"crash-recovery journal error: {e}", e)
+        if isinstance(e, OSError):
+            _cut_short()
+
+
+def _cut_short() -> None:
+    """#340: the journal could not be written. Say so once, and mark its lock file with the time 0, which needs no room
+    on a full disk, so the next opening says it too.
+    shortcut: nothing more is written until the next save, as replay would put a later step on the wrong shape; when
+    room comes back without a save, write the missed steps first."""
+    if _J["short"]:
+        return
+    _J["short"] = True
+    if _J["path"]:
+        with contextlib.suppress(OSError):
+            os.utime(_J["path"][:-len(".hsj")] + ".lock", (0, 0))
+    _note("ERROR", FULL_TEXT)
+    with contextlib.suppress(Exception):
+        from .selfcheck import flash_status
+        flash_status("Hindsight: " + FULL_TEXT, 15.0)
 
 
 def _stop_journal_writer() -> None:
@@ -332,10 +357,17 @@ def _start_again(blend_path: str, save_id) -> None:
         try:
             os.replace(path, f"{path[:-len('.hsj')]}-{time.time_ns():020d}.hsj")
         except OSError:
-            with contextlib.suppress(OSError):      # it can't be kept: the saved file goes to the disk before it is emptied
+            with contextlib.suppress(OSError):      # can't be kept: the saved file is on the disk before it is emptied
                 _to_disk(blend_path)
-    j = _J["journal"] = Journal(path, discard=True)
-    _mark_saved(j, blend_path, save_id, after)
+    _J["short"] = False
+    try:
+        with contextlib.suppress(OSError):
+            os.utime(path[:-len(".hsj")] + ".lock")
+        j = _J["journal"] = Journal(path, discard=True)
+        _mark_saved(j, blend_path, save_id, after)
+    except OSError as e:
+        log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+        _cut_short()
     _prove_saved(path[:-len(".hsj")], blend_path, old)
 
 
@@ -420,31 +452,66 @@ def _first(path: str) -> dict:
     return {}
 
 
+def _has_steps(stem: str, save_id) -> bool:
+    """Whether the journal at stem holds steps made since save `save_id`."""
+    on = False
+    for p in _files(stem):
+        on = on or _first(p).get("save_id") == save_id
+        if on:
+            with Journal(p, keep=True) as j:
+                if _since_save(j.read()):
+                    return True
+    return False
+
+
+def _bytes(stem: str) -> bytes:
+    out = b""
+    for p in _files(stem):
+        with open(p, "rb") as f:
+            out += f.read()
+    return out
+
+
 def _fetch(reg, path: str) -> list:
     """#332, #334: the journal of the save that was opened isn't at its path (the file was renamed or moved, or another
     copy was opened since): copy it here. Returns its stem in a list, [] when there is none. The .blend it was written
     for keeps its own; if that is gone, it is kept for a time in case it comes back.
-    shortcut: finds a journal by its first record and takes the newest, when a user needs the others: join them too."""
+    shortcut: finds a journal by its first record and takes one, when a user needs the others: join them too."""
     save_id = getattr(reg, "save_id", None)
-    found = {re.sub(r"-\d{20}$", "", p[:-len(".hsj")]) for p in
-             glob.glob(os.path.join(glob.escape(journal_dir()), "*.hsj")) if save_id and _first(p).get("save_id") == save_id}
-    for stem in sorted(found, key=lambda s: os.path.getmtime(_files(s)[-1]), reverse=True):
-        lock = _lock(stem)
-        if lock is None:
-            continue
-        blend, new = _first(_files(stem)[0]).get("blend") or "", f"{journal_path(path)[:-len('.hsj')]}.{uuid.uuid4().hex[:12]}"
-        here = _same_path(blend, path)
+    found = {re.sub(r"-\d{20}$", "", p[:-len(".hsj")])
+             for p in glob.glob(os.path.join(glob.escape(journal_dir()), "*.hsj"))
+             if save_id and _first(p).get("save_id") == save_id}
+    held = [(s, lock) for s, lock in ((s, _lock(s)) for s in sorted(found)) if lock is not None]
+    try:
+        left = []
+        for stem, _l in held:
+            if _has_steps(stem, save_id):
+                blend = _first(_files(stem)[0]).get("blend") or ""
+                here = _same_path(blend, path)
+                # a journal whose own .blend is still there belongs to that one first
+                left.append((here or not os.path.isfile(blend), os.path.getmtime(_files(stem)[-1]), stem, here))
+        if not left:
+            return []
+        left.sort(reverse=True)
+        free, _t, stem, here = left[0]
+        rest = [p[2] for p in left[1:] if p[0]]
+        if rest:
+            taken = _bytes(stem)
+            if any(not taken.startswith(_bytes(s)) for s in rest):      # not just what this one was copied from
+                _note("WARNING", SEVERAL_TEXT)
+        new = f"{journal_path(path)[:-len('.hsj')]}.{uuid.uuid4().hex[:12]}"
         _move(stem, new, copy=not here)
-        if not here and not os.path.isfile(blend) and not os.path.basename(stem).startswith("kept"):
+        if free and not here and not os.path.basename(stem).startswith("kept"):
             _keep(stem)
-        _unlock(stem, lock)
         return [new]
-    return []
+    finally:
+        for stem, lock in held:
+            _unlock(stem, lock)
 
 
 def _read_left(reg, path: str, stems: list) -> list:
-    """Those of the journals `stems` that no running Blender holds, held by this one from here: [stem, lock, open Journal,
-    records, whether they go on from the save that was opened]."""
+    """Those of the journals `stems` that no running Blender holds, held by this one from here: [stem, lock, open
+    Journal, records, whether they go on from the save that was opened]."""
     out = []
     for stem in stems:
         lock = _lock(stem)
@@ -472,6 +539,9 @@ def _recover(reg, path: str, recover: bool) -> bool:
     """Bring the unsaved steps of the opened save back into reg. Several Blenders' are joined when they are about
     different objects. Steps that can't come back are kept and named. True: this session goes on in the journal they
     came from. False: it has none yet, and its path's name is free (or _claim takes another)."""
+    if _recovery() != "INTERRUPTED":
+        forget_journals(path)           # R067: Last saved doesn't read them first
+        return False
     save_id = getattr(reg, "save_id", None)
     left = _read_left(reg, path, _stems(path))
     if recover and not any(p[4] for p in left):
@@ -492,6 +562,10 @@ def _recover(reg, path: str, recover: bool) -> bool:
             seen |= _touched(since)
             persist.replay(reg, recs)
             _report_replay(reg)
+            with contextlib.suppress(OSError):
+                if os.path.getmtime(stem + ".lock") < 1:        # _cut_short
+                    _note("WARNING", SHORT_TEXT)
+                    os.utime(stem + ".lock")
             if n == 0:
                 key = journal_path(path)
                 _J.update(journal=j, path=stem + ".hsj", key=key, lock=lock, mine=(_J["sid"], key, stem + ".hsj"))
@@ -515,8 +589,8 @@ def _recover(reg, path: str, recover: bool) -> bool:
                 continue
             j.close()
             wanted = belongs and recover and not done                         # the recovery failed
-            other = not belongs and _recovery() == "INTERRUPTED" and any(
-                r[0] == "SAVE" and r[1].get("save_id") for r in recs) and (set_aside(stem) or _since_save(recs))
+            other = not belongs and any(r[0] == "SAVE" and r[1].get("save_id") for r in recs) and (
+                set_aside(stem) or _since_save(recs))
             if wanted or other:
                 _keep(stem)
             else:
@@ -544,10 +618,21 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         note = getattr(p, "note_activity", None)
         if note is not None:
             note()
+    if not J.writer_pending():
+        drain_journal_writer()          # doesn't wait: it says whether the helper's last record failed
+    if _J["short"]:
+        return
+    try:
+        _write(rtype, dict(header, s=_J["sid"]), payload_fn)
+    except OSError as e:
+        log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+        _cut_short()
+
+
+def _write(rtype, header, payload_fn) -> None:
     j = _J["journal"]
     if j is None or j.closed:
         j = _open_journal("" if _J["unsaved"] else _current_blend())
-    header = dict(header, s=_J["sid"])
     if J.writer_pending() or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         later = getattr(payload_fn, "later", None) or ((payload_fn(),) if payload_fn is not None else ())
         j.append_later(rtype, header, *later)       # R079: encoded and written by the helper
@@ -561,7 +646,7 @@ def _new_session() -> None:
     """A new id for the records this Blender writes from now on (a file was opened). The journal is
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
-    _J["sid"] = uuid.uuid4().hex[:12]
+    _J.update(sid=uuid.uuid4().hex[:12], short=False)
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None, after=None) -> None:
@@ -779,6 +864,9 @@ def on_save_pre(*args, turning_off=False) -> None:
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
         text[ADDONS_PROP] = json.dumps(adapters.addons.ADDON_OF, sort_keys=True)
         old = None
+        if _J["journal"] is not None and not turning_off:
+            # #342: this save holds every step journaled so far, if Blender ends before on_save_post
+            runtime._journal("META", {"parts": reg.save_id})
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
         # #48 (option A), no folder: the .blend keeps the last save's history (put back if it was taken
