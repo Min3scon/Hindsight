@@ -26,6 +26,7 @@ class Registry:
         self.load_report = None        # set by persist.registry_from_bytes
         self.saved: dict = {}          # uid -> {"mesh": fingerprint, "values": [[adapter, path, value]]}
                                        # as last saved (D46: changes made without Hindsight)
+        self.unnoted: set = set()      # uids read from a file from before `saved` existed (before beta 2)
         self.parts: dict = {}          # history uid -> its step parts as last saved or read (persist._Part, #65)
 
     def new_seq(self) -> int:

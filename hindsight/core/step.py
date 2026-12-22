@@ -286,6 +286,20 @@ def unpacked_size(b) -> tuple[int, int] | None:
     return None if r[0] == 1 else (r[12], r[12] * (5 if r[8] else 1))
 
 
+def old_size(b, most: int) -> int | None:
+    """unpacked_size for formats 1 and 2: the bytes the header says the body holds, or None when that is more than `most`.
+    The body is unpacked once to see that it is true: one that holds more raises."""
+    b = bytes(b[:])
+    end = 8 + _U32.unpack_from(b, 4)[0]
+    head = json.loads(b[8:end])
+    size = (sum(d["n"] for d in head["deltas"]) + (head.get("before") or 0) + (head.get("after") or 0)
+            + sum(n for _uid, n in head.get("snaps") or ()))
+    if size > most:
+        return None
+    _N.codec_decompress(b[end:], size)
+    return size
+
+
 def is_wall(b) -> bool:
     p = bytes(b[:11]) if b is not None else b""
     return len(p) == 11 and p[:4] == STEP_MAGIC and p[10] == WALL

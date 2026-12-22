@@ -16,7 +16,7 @@ from ..core.delta import view_bits
 from ..core.history import History, MeshState
 from ..core.native import ENGINE
 from ..core.registry import Registry, new_uid
-from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, step_to_bytes, unpacked_size, with_encoding
+from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
     JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
@@ -2585,6 +2585,39 @@ def _as_recorded(ob, uid, h, left) -> bool:
         return False
 
 
+def _fits_steps(ob, uid, h, left) -> bool:
+    """For a file from before there were notes: do the counts and the topology of ob's mesh fit its steps on both sides of
+    the cursor? Such a file says no more: only what doesn't fit speaks for a change, a moved point can't be told."""
+    n = meshio.counts(ob.data)
+    try:
+        for way, side in ((range(h.cursor - 1, -1, -1), "after"), (range(h.cursor, len(h.entries)), "before")):
+            near = True                     # of the steps that only move something the nearest is enough
+            for i in way:
+                e = h.entries[i]
+                if not _plays_alone(h, uid, i, i + 1):
+                    break                   # what lies beyond is another mesh
+                if e.target != uid or e.kind == DATA or e.kind == DELTA and not near:
+                    continue
+                if e.step is None and unpacked_size(e.blob) is None:
+                    size = old_size(e.blob, left[0])
+                    if size is None:
+                        break
+                    left[0] -= size
+                elif not _take(left, [e]):
+                    break
+                step, near = e.load(), False
+                if e.kind == TOPO:
+                    snap = getattr(step, side)
+                    if not meshio.topology_equal(ob.data, snap.counts, snap.arrays, deep=True):
+                        return False
+                    break
+                if any(len(d.idx) and d.idx.max() >= n[split_key(d.key)[1]] for d in step.deltas):
+                    return False
+    except Exception as e:                  # a damaged step is no sign of a change; a jump over it is refused
+        log.error_once(("outside_fits", str(e)), f"could not compare {ob.name} with its steps: {e}", e)
+    return True
+
+
 def _saved_values(rec) -> dict:
     """The recorded values in what was noted of one object at saving. ValueError when the note can't be read."""
     if not isinstance(rec, dict) or not isinstance(rec.get("mesh", ""), str):
@@ -2612,6 +2645,12 @@ def _check_outside(ob, u, rec, left, changed, copy) -> bool:
     another one than its note says? copy: see _bridge_from_backup. Was it changed?"""
     h = _mesh_history(ob, u)
     fp = rec.get("mesh") if isinstance(rec, dict) else None
+    if rec is None and u in _REG.unnoted:
+        if h is None or _fits_steps(ob, u, h, left):
+            return False
+        _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
+        ensure_state(ob, refresh=ob.mode != "EDIT")
+        return True
     if h is not None and any(e.target == u and e.kind != DATA for e in h.entries) and (
             not isinstance(fp, str) or meshio.print_algo(fp) is None):
         if not _as_recorded(ob, u, h, left):

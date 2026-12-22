@@ -1,12 +1,14 @@
 """#309: what opening a changed file may cost, and that no mesh that doesn't add up and no note that can't be read is
 taken for a good one."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import json
 import struct
 import tempfile
 import time
 import bpy
 import tests.harness as H
 from hindsight.bl import meshio, runtime
+from hindsight.core import codec, persist, step
 from tests.test_bl_no_silent_loss_outside import reopen, saved, walls
 from tests.test_bl_outside_backup import NAME, setup
 from tests.test_bl_outside_change_cases import stroke, without_hindsight
@@ -144,6 +146,62 @@ def test_an_object_without_a_note_is_compared_with_its_own_steps():
             without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
         _ob, h = reopen(path)
         assert bool(walls(h)) == changed, (changed, walls(h))
+
+
+def from_before_notes(path):
+    """Open a file as if it was written before there were notes."""
+    was = persist._settings_from_doc
+
+    def settings(reg, doc, found):
+        doc.pop("saved")
+        return was(reg, doc, found)
+    persist._settings_from_doc = settings
+    try:
+        return reopen(path)
+    finally:
+        persist._settings_from_doc = was
+
+
+def cut(ob):
+    """Fewer points than the steps know."""
+    ob.data.clear_geometry()
+    ob.data.vertices.add(10)
+
+
+def test_a_file_from_before_there_were_notes_keeps_its_steps_unless_the_mesh_does_not_fit():
+    for topo in (False, True):
+        for change, locked in ((None, False), (cut, True)):
+            path, states = saved("old", topo=topo)
+            if change:
+                without_hindsight(path, change)
+            ob, h = from_before_notes(path)
+            told = [t for _s, t in runtime.load_notes if "can't go back" in t]
+            assert bool(walls(h)) == bool(told) == locked, (topo, locked, walls(h), told)
+            if locked:
+                assert "they stay in the file" in told[0] and "notes about" not in told[0], told
+            else:
+                runtime.goto(C, 0)
+                now = H.snapshot(bpy.data.objects[NAME])
+                assert h.cursor == 0 and all((now[k] == states[0][k]).all() for k in states[0]), (topo, h.cursor)
+
+
+def test_the_size_of_a_step_in_the_first_format_is_known_before_it_is_taken():
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "beta1_format1.hsr"), "rb") as f:
+        reg = persist.registry_from_bytes(f.read())
+    old = [bytes(e.blob[:]) for h in reg.histories.values() for e in h.entries if step.unpacked_size(e.blob) is None]
+    assert old
+    for b in old:
+        size = step.old_size(b, 1 << 30)
+        assert size > 0 and step.old_size(b, size) == size and step.old_size(b, size - 1) is None, size
+        end = 8 + struct.unpack_from("<I", b, 4)[0]
+        head = json.loads(b[8:end])
+        head["before"] = (head.get("before") or 0) - 1          # says one byte less than there is
+        said = json.dumps(head).encode()
+        try:
+            step.old_size(b[:4] + struct.pack("<I", len(said)) + said + b[end:], 1 << 30)
+        except codec.CorruptBlob:
+            continue
+        raise AssertionError("a header that says too little was believed")
 
 
 if __name__ == "__main__":

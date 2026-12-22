@@ -578,6 +578,8 @@ def _settings_from_doc(reg, doc, found) -> dict:
     saved = doc.get("saved")
     # an object without a note has one that can't be read, so it never counts as unchanged
     reg.saved = {**dict.fromkeys(reg.by_object), **(saved if isinstance(saved, dict) else {})}
+    if "saved" not in doc:          # from before there were notes: that one is missing says nothing
+        reg.unnoted = set(reg.by_object)
     sid = doc.get("save_id")
     reg.save_id = str(sid) if sid else None
     if hasattr(reg, "disabled"):
