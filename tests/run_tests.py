@@ -5,6 +5,7 @@
     python tests/run_tests.py --blender all [substring]         # every Blender 4.2+ found on this machine
     python tests/run_tests.py --blender all --skip t1_prop      # leave out files whose name has "t1_prop"
                                                                 # (quick loops only; gate runs run everything)
+    python tests/run_tests.py --jobs 4                          # four files at a time, the timed ones (ALONE) after them
 
 With --blender the user's Blender settings are never read or written: BLENDER_USER_* point at a
 throwaway folder under .tmp/ and --factory-startup is passed.
@@ -14,9 +15,15 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+
+# Files that compare a measured time with a limit: with --jobs they run after the others, one at a time.
+ALONE = {"test_bl_t1_perf.py", "test_bl_create_time_lapse_1m.py", "test_bl_record_file.py", "test_core_codec.py"}
+# The longest file starts first, or it would run on by itself at the end.
+FIRST = "test_bl_t1_prop.py"
 
 
 def _sandbox_env(tag):
@@ -33,22 +40,33 @@ def _sandbox_env(tag):
     return env
 
 
-def run_suite(cmd_for, env, files, label):
+def run_suite(cmd_for, env, files, label, jobs=1):
     failed = []
     t0 = time.time()
-    for f in files:
+
+    def one(f):
         t = time.time()
-        r = subprocess.run(cmd_for(f), capture_output=True, text=True, timeout=3600, env=env,
+        # Files that run at the same time must not see each other's journals and settings.
+        e = env if jobs == 1 else dict(env, **_sandbox_env(f"{label}-{os.path.basename(f)[:-3]}"))
+        r = subprocess.run(cmd_for(f), capture_output=True, text=True, timeout=3600, env=e,
                            encoding="utf-8", errors="replace")
         out = r.stdout + r.stderr
         npass = out.count("PASS ")
         nfail = out.count("FAIL ")
         ok = r.returncode == 0 and nfail == 0 and npass > 0
-        print(f"{'ok  ' if ok else 'FAIL'} [{label}] {os.path.basename(f):32s} pass={npass} fail={nfail} "
-              f"rc={r.returncode} {time.time() - t:.1f}s", flush=True)
+        line = (f"{'ok  ' if ok else 'FAIL'} [{label}] {os.path.basename(f):32s} pass={npass} fail={nfail} "
+                f"rc={r.returncode} {time.time() - t:.1f}s")
         if not ok:
             failed.append(f)
-            print("\n".join("    " + line for line in out.strip().splitlines()[-30:]))
+            line += "\n" + "\n".join("    " + s for s in out.strip().splitlines()[-30:])
+        print(line + "\n", end="", flush=True)
+
+    alone = [f for f in files if jobs > 1 and os.path.basename(f) in ALONE]
+    with ThreadPoolExecutor(jobs) as pool:
+        list(pool.map(one, sorted((f for f in files if f not in alone), key=lambda f: os.path.basename(f) != FIRST)
+                      if jobs > 1 else files))
+    for f in alone:
+        one(f)
     print(f"[{label}] {len(files) - len(failed)}/{len(files)} files passed in {time.time() - t0:.1f}s")
     return failed
 
@@ -59,6 +77,11 @@ def main():
     if "--blender" in args:
         i = args.index("--blender")
         blender = args[i + 1]
+        del args[i:i + 2]
+    jobs = 1
+    if "--jobs" in args:
+        i = args.index("--jobs")
+        jobs = int(args[i + 1])
         del args[i:i + 2]
     skip = []
     while "--skip" in args:
@@ -72,7 +95,7 @@ def main():
     failed = []
     if blender is None:
         py = os.environ.get("HINDSIGHT_PY") or sys.executable
-        failed = run_suite(lambda f: [py, f], dict(os.environ, HINDSIGHT_VERIFY="1"), files, os.path.basename(py))
+        failed = run_suite(lambda f: [py, f], dict(os.environ, HINDSIGHT_VERIFY="1"), files, os.path.basename(py), jobs)
     else:
         if blender == "all":
             sys.path.insert(0, os.path.join(ROOT, "tests_ui"))
@@ -83,7 +106,7 @@ def main():
         for tag, exe in targets:
             env = _sandbox_env(tag)
             failed += run_suite(lambda f: [exe, "-b", "--factory-startup", "--python-exit-code", "1",
-                                           "--python", f], env, files, tag)
+                                           "--python", f], env, files, tag, jobs)
     sys.exit(1 if failed else 0)
 
 

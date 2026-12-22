@@ -30,6 +30,7 @@ def main(argv=None):
     g.add_argument("--python", help="a Python that has bpy installed (default: this one)")
     ap.add_argument("filter", nargs="?", default="", help="substring of test file names")
     ap.add_argument("--skip", action="append", default=[], help="leave out files whose name has this")
+    ap.add_argument("--jobs", type=int, default=1, help="test files at a time (run_tests.py --jobs)")
     ap.add_argument("--known-fail", action="append", default=[], metavar="FILE")
     ap.add_argument("--log", help="write the complete output here too")
     a = ap.parse_args(argv)
@@ -42,6 +43,7 @@ def main(argv=None):
     else:
         env["HINDSIGHT_PY"] = a.python or sys.executable
         mode = "module " + env["HINDSIGHT_PY"]
+    cmd += ["--jobs", str(a.jobs)]
     for s in a.skip:
         cmd += ["--skip", s]
     if a.filter:

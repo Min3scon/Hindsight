@@ -25,6 +25,10 @@ on:
         description: 'Run the bpy module job (Windows, macOS)'
         type: boolean
         default: true
+      coverage:
+        description: 'List the error branches in saving and recovery that no test reaches'
+        type: boolean
+        default: false
       run_ui:
         description: 'Run the window probe (Xvfb, software OpenGL)'
         type: boolean
@@ -89,7 +93,7 @@ jobs:
         env:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
-          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
+          python tools/ci/run_suite.py --jobs 4 --blender "${{ steps.blender.outputs.exe }}" \
             --log ci-out/suite.log "$FILTER"
       - name: Collect per-file results
         if: always()
@@ -155,7 +159,7 @@ jobs:
         env:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
-          python tools/ci/run_suite.py --python python \
+          python tools/ci/run_suite.py --jobs 3 --python python \
             --log ci-out/suite.log "$FILTER"
       # The case passes quietly when Grease Pencil renders nothing; here it must really render (no skip).
       - name: Grease Pencil really rendered (Windows, Mesa)
@@ -178,6 +182,48 @@ jobs:
 
   # A real Blender window on a virtual display with Mesa's software OpenGL.
   # A failed scenario fails the run; the job log and the screenshots say what happened.
+  # Not a score: the list of except bodies and raise lines that never ran.
+  coverage:
+    if: github.event_name == 'workflow_dispatch' && inputs.coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: System libraries, bpy, the test dependencies and coverage
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
+            libgl1 libegl1 libgl1-mesa-dri
+          python -m pip install "bpy==${{ github.event.inputs.bpy_version || '5.3.0' }}" coverage==7.11.0
+          python tools/ci/install_deps.py --python python
+      - name: Whole suite, every test process measured
+        continue-on-error: true      # the other jobs judge the tests, this one only needs what they reached
+        run: |
+          cat > "$RUNNER_TEMP/cov.ini" <<EOF
+          [run]
+          source = $PWD/hindsight
+          data_file = $RUNNER_TEMP/cov/data
+          parallel = true
+          patch = subprocess, _exit
+          EOF
+          mkdir -p "$RUNNER_TEMP/cov"
+          python -m coverage run --rcfile="$RUNNER_TEMP/cov.ini" tools/ci/run_suite.py --jobs 4 --python python --log ci-out/suite.log
+      - name: List what never ran
+        run: |
+          python -m coverage combine --rcfile="$RUNNER_TEMP/cov.ini" "$RUNNER_TEMP/cov"
+          python -m coverage json --rcfile="$RUNNER_TEMP/cov.ini" -o ci-out/coverage.json
+          python tools/ci/unreached_py.py ci-out/coverage.json > ci-out/unreached.tsv
+          wc -l ci-out/unreached.tsv
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: unreached-blender
+          path: ci-out
+
   ui:
     name: Window probe, Blender ${{ matrix.version }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
