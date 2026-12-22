@@ -303,7 +303,7 @@ def test_saving_normally_never_raises_the_alarm():
         prefs.FORCE["record_scope"] = "EVERYTHING"
         after = {h.uid: len(h.entries) for h in runtime.reg().histories.values()}
         assert after == before, (mode, before, after)
-        assert not any("wasn't running" in t for _s, t in runtime.load_notes), (mode, runtime.load_notes)
+        assert not any("changed outside this version" in t for _s, t in runtime.load_notes), (mode, runtime.load_notes)
 
 
 def test_blake2b_prints_saved_normally_never_raise_the_alarm():
@@ -335,7 +335,7 @@ def test_blake2b_prints_saved_normally_never_raise_the_alarm():
             loaded_prints(form)
             after = {h.uid: len(h.entries) for h in runtime.reg().histories.values()}
             assert after == before, (mode, form, before, after)
-            assert not any("wasn't running" in t for _s, t in runtime.load_notes), (mode, form, runtime.load_notes)
+            assert not any("changed outside this version" in t for _s, t in runtime.load_notes), (mode, form, runtime.load_notes)
             bpy.ops.wm.save_as_mainfile(filepath=path)        # this build's values from here on
 
 
@@ -389,7 +389,7 @@ def test_an_unknown_tag_is_never_a_change():
         loaded_prints(r"zz:0{32}")
         h = runtime.history_of(bpy.data.objects["A"])
         assert h is not None and len(h.entries) == n, (changed, h and [e.meta.get("label") for e in h.entries])
-        assert not any("wasn't running" in t for _s, t in runtime.load_notes), (changed, runtime.load_notes)
+        assert not any("changed outside this version" in t for _s, t in runtime.load_notes), (changed, runtime.load_notes)
         assert state() == outside
 
 

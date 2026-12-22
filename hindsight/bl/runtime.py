@@ -2026,9 +2026,9 @@ def reset_all(context) -> None:
 
 
 OUTSIDE_LABEL = "Changes Outside Hindsight"
-OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the "
+OUTSIDE_BRIDGED_TEXT = ("{name} was changed outside this version of Hindsight. Its history goes on, with the "
                         "change as one step, read from the backup copy Blender keeps of the file")
-OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so its history no longer matches its "
+OUTSIDE_MESH_TEXT = ("{name} was changed outside this version of Hindsight, so its history no longer matches its "
                      "mesh and was left out")
 
 

@@ -82,7 +82,7 @@ opens = timed(lambda: bpy.ops.wm.open_mainfile(filepath=path), 3)
 runtime.check_outside_changes = real_check
 assert len(checks) == 4, checks
 assert all(runtime.history_of(bpy.data.objects[f"M{i}"]) is not None for i in range(K)), "a history was left out"
-assert not any("wasn't running" in t for _s, t in runtime.load_notes), runtime.load_notes
+assert not any("changed outside this version" in t for _s, t in runtime.load_notes), runtime.load_notes
 res["check"] = med(checks[1:])
 res["open"] = med(opens)
 print("AB " + json.dumps(res), flush=True)
