@@ -222,10 +222,11 @@ def test_partly_animated_and_muted():
     assert len(steps) == 1 and set(steps[0].records[0].changes) == {"location"}, steps
 
 
-def test_driver_with_missing_target_still_animates():
+def test_driver_with_missing_target_makes_no_step():
     """#15 (Camera Shakify): a driver whose variable points at what an add-on that is off registered goes invalid once
-    evaluated. It is still the driver's property, not the user's: reading it as a plain value made a step."""
+    evaluated. What that leaves isn't the user's change (no step), but an edit made after it is (#295)."""
     ob = setup()
+    datarec.set_tracked(ob, True)
     fc = ob.driver_add("scale", 1)
     var = fc.driver.variables.new()
     var.targets[0].id = ob
@@ -234,7 +235,12 @@ def test_driver_with_missing_target_still_animates():
     bpy.context.view_layer.update()
     ob.scale[1] = 0.5                                              # what the failed evaluation left
     assert not fc.driver.is_valid, "the driver should be invalid after evaluating"
-    assert adapters.ANIMATED in adapters.ADAPTERS["rna"].capture(ob)["scale"], "still animated"
+    uid = idmap.uid_of(ob)
+    st = datarec._state(uid)
+    st.values[("rna", "scale")] = [1.0, adapters.ANIMATED, 1.0]        # as recorded while the driver was valid
+    assert not datarec.commit("add-on off", [uid]), "the driver going invalid is no step"
+    ob.scale[1] = 0.75
+    assert len(datarec.commit("edit", [uid])) == 1, "an edit by hand is"
 
 
 def test_awkward_values_round_trip():
@@ -278,7 +284,7 @@ def test_rotation_mode_switches():
 
 
 for t in (test_records_transforms_and_plays_back, test_rotation_mode_switches, test_packed_and_saved, test_scope_and_opt_in,
-          test_ids_survive_copies, test_capture_budget, test_animation_is_not_recorded, test_partly_animated_and_muted, test_driver_with_missing_target_still_animates,
+          test_ids_survive_copies, test_capture_budget, test_animation_is_not_recorded, test_partly_animated_and_muted, test_driver_with_missing_target_makes_no_step,
           test_awkward_values_round_trip):
     H.run(t)
 prefs.FORCE["record_scope"] = None
