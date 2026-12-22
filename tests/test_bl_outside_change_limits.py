@@ -6,6 +6,7 @@ import struct
 import tempfile
 import time
 import bpy
+import numpy as np
 import tests.harness as H
 from hindsight.bl import meshio, runtime
 from hindsight.core import codec, persist, step
@@ -97,6 +98,42 @@ def test_no_jump_writes_a_mesh_that_does_not_add_up():
     assert h.cursor == 4 and "damaged" in runtime._refused(h, 1), (h.cursor, runtime._refused(h, 1))
     after = H.snapshot(ob)
     assert all((now[k] == after[k]).all() for k in now), "a refused jump wrote the mesh"
+
+
+def jumps_beside(tag, topo, at):
+    """The step at `at` can't be read: a jump over it stops beside it and says so, the first time and every time
+    after, and the mesh is always the one of its position."""
+    got = []
+    for forward in (True, False):
+        _path, states = saved(tag, topo)
+        ob, last = bpy.data.objects[NAME], len(states) - 1
+        h = runtime.history_of(ob)
+        near, far, stop = (0, last, at) if forward else (last, 0, at + 1)
+        runtime.goto(C, near)
+        e = h.entries[at]
+        e.pack()
+        e.blob = e.blob[:len(e.blob) // 2]
+        for pos, want in ((far, stop), (far, stop), (near, near), (stop, stop), (far, stop), (near, near)):
+            runtime._TOLD[:] = "", 0.0, False
+            raised = ""
+            try:
+                runtime.goto(C, pos)
+            except Exception as x:
+                raised = type(x).__name__
+            now = H.snapshot(ob)
+            right = all(np.array_equal(now[k], states[h.cursor][k]) for k in now)
+            said = "damaged" in runtime._TOLD[0]
+            if (h.cursor, right, raised, said) != (want, True, "", pos == far):
+                got.append(f"{near}: to {pos}, at {h.cursor} (not {want}), mesh right {right}, said {said} {raised}")
+    assert not got, "; ".join(got)
+
+
+def test_a_whole_mesh_that_cannot_be_read_is_never_crossed():
+    jumps_beside("unread", True, 1)
+
+
+def test_a_stroke_that_cannot_be_read_is_never_crossed():
+    jumps_beside("stroke", False, 1)
 
 
 def test_no_step_after_the_cursor_is_taken_unseen_when_opening():
