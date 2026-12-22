@@ -36,6 +36,10 @@ namespace Hindsight.Editor
         internal static Scene PreviewScene => activePreview != null ? activePreview.scene : default;
         internal static Scene SourceScene => activePreview != null ? activePreview.sourceScene : default;
 
+        /// <summary>Goes up with every replayed step that can change the picture: the same number, the same scene.</summary>
+        internal static int PictureVersion => activePreview != null ? activePreview.pictureVersion : 0;
+        private int pictureVersion;
+
         internal static bool TryGetPreviewObject(string objectId, out GameObject previewObject)
         {
             previewObject = null;
@@ -385,6 +389,7 @@ namespace Hindsight.Editor
             if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;   // a scene step changes no object
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            if (ChangesPicture(payload)) pictureVersion++;
             HindsightAssetHistory.Walk(payload.assets, false, currentStep - 1);
             if (payload.objects != null && payload.objects.Length > 0)
             {
@@ -416,6 +421,7 @@ namespace Hindsight.Editor
             if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            if (ChangesPicture(payload)) pictureVersion++;
             HindsightAssetHistory.Walk(payload.assets, true, currentStep);
             if (payload.objects != null && payload.objects.Length > 0)
             {
@@ -445,6 +451,10 @@ namespace Hindsight.Editor
             try { return HindsightJson.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(record.CopyPayload())); }
             catch { return null; }
         }
+
+        private static bool ChangesPicture(SceneChangePayload payload)
+            => payload.assets != null && payload.assets.Length > 0 || payload.objects == null || payload.objects.Length == 0
+               || Array.Exists(payload.objects, entry => !IsSceneSettings(entry));
 
         // Scene lighting and render settings are recorded, never replayed: the user's lighting stays untouched.
         private static bool IsSceneSettings(ObjectEntry entry)

@@ -56,6 +56,7 @@ namespace Hindsight.Editor
         private static HindsightCamrig.Pose[] path;
         private static Light[] rigLights;
         private static int measureIndex;
+        private static (int Version, Matrix4x4 View, Matrix4x4 Projection)? drawn;   // what the last drawn frame showed
 
         static HindsightTimelapseExport()
         {
@@ -248,6 +249,7 @@ namespace Hindsight.Editor
                 shots = new Bounds?[frameCount];
                 path = null;
                 measureIndex = frameCount - 1;
+                drawn = null;
                 frameIndex = 0;
                 currentStep = -1;
                 IsRunning = true;
@@ -490,7 +492,9 @@ namespace Hindsight.Editor
                 else UpdateCameraCenterPoint();
                 HindsightCamrig.UseLights(rigLights, HindsightTimelineReplay.PreviewScene);
                 FrameRendering?.Invoke(exportCamera, frameIndex);
-                RenderFrame(frameIndex);
+                var shown = (HindsightTimelineReplay.PictureVersion, exportCamera.worldToCameraMatrix, exportCamera.projectionMatrix);
+                if (frameIndex < frameCount - 1 && drawn.HasValue && drawn.Value.Equals(shown)) RepeatFrame();
+                else { RenderFrame(frameIndex); drawn = shown; }
                 frameIndex++;
                 Status = "Captured " + frameIndex + " / " + frameCount + " frames at "
                     + frameWidth + " x " + frameHeight;
@@ -550,6 +554,14 @@ namespace Hindsight.Editor
                 }
             }
             finally { RenderTexture.active = previousTarget; }
+        }
+
+        /// <summary>The scene and the camera are as in the last drawn frame: nothing is drawn. A GIF keeps every frame; a
+        /// video drops one that equals the frame before it, as it always did.</summary>
+        private static void RepeatFrame()
+        {
+            if (captureFormat == HindsightTimelapseFormat.GIF) gifEncoder.AddFrame(readback);
+            else FrameAdded?.Invoke(readback, false);
         }
 
         private static void WriteManifest()
