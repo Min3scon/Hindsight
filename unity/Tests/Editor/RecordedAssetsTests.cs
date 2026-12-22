@@ -304,6 +304,15 @@ namespace Hindsight.Editor.Tests
             File.WriteAllText(path, "two");
             AssetDatabase.ImportAsset(path);
             Record(guid, path);
+            if (deleted)
+            {
+                // Deleted and undone: only a step like this has a version without the file (a new asset's step has none before it).
+                Assert.IsTrue(AssetDatabase.DeleteAsset(path));
+                AssetChange step = HindsightAssetHistory.Collect().Find(c => c.guid == guid && c.after == "absent");
+                Assert.IsNotNull(step, "the deletion is recorded");
+                Restore(To(guid, path, step.before, step.metaBefore));
+                Assert.AreEqual("two", File.ReadAllText(path));
+            }
             HindsightRecordedAssets.Forget();
             asked.Clear();
             Restore(deleted ? To(guid, path, "absent", "absent") : To(guid, path, one));
@@ -529,7 +538,7 @@ namespace Hindsight.Editor.Tests
         public void AYesIsForEveryVersionOfScriptImportedAssetsInTheHistory()
         {
             answer = 2;
-            string path = Folder + "/A.txt", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
+            string path = Folder + "/A.hlsl", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two"), later = ScriptImported(guid, path, "later"), other = To(gradleGuid, gradle, Put("then"));
             Restore(() => new[] { one, two, other }, one);
             Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count), "asked once");
@@ -549,7 +558,7 @@ namespace Hindsight.Editor.Tests
         public void AYesIsAlsoForTheFilesOfScenesNotOpenedYet()
         {
             answer = 2;
-            string scene = NewGuid(), journals = Outside(), path = Folder + "/A.txt", guid = Asset(path, "now"), file = Path.GetFullPath(Folder + "/Other.hindsight");
+            string scene = NewGuid(), journals = Outside(), path = Folder + "/A.hlsl", guid = Asset(path, "now"), file = Path.GetFullPath(Folder + "/Other.hindsight");
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
             using (var writer = new EngineStepWriter(Path.Combine(journals, "a.journal"), null, null, id => file))
             {
@@ -570,7 +579,7 @@ namespace Hindsight.Editor.Tests
         public void AYesDoesNotWaitForTheRestOfTheHistory()
         {
             answer = 2;
-            string path = Folder + "/A.txt", renamed = Folder + "/C.txt", guid = Asset(path, "now");
+            string path = Folder + "/A.hlsl", renamed = Folder + "/C.hlsl", guid = Asset(path, "now");
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
             using (var read = new ManualResetEventSlim())
             {
@@ -578,11 +587,11 @@ namespace Hindsight.Editor.Tests
                 HindsightAssetHistory.Ask = files =>
                 {
                     asked.Add(files);
-                    for (bool started = true; started;)
+                    for (int i = 0; i < 1000; i++) // with a limit: asked after `read` is gone, no worker stays busy
                     {
                         var running = new ManualResetEventSlim();
                         Task.Run(() => { running.Set(); read.Wait(20000); });
-                        started = running.Wait(200);
+                        if (!running.Wait(200)) break;
                     }
                     return answer;
                 };
@@ -591,6 +600,7 @@ namespace Hindsight.Editor.Tests
                 Assert.IsFalse(history.IsCompleted, "the jump waited for it");
                 Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count));
                 read.Set();
+                Assert.IsTrue(history.Wait(20000));
             }
             Assert.AreEqual("", AssetDatabase.MoveAsset(path, renamed)); // before the rest was added
             answer = 0;
@@ -599,10 +609,37 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void AJumpAlwaysEnds([Values("never answers", "fails", "is disposed")] string reader)
+        {
+            answer = 2;
+            string path = Folder + "/A.hlsl", guid = Asset(path, "now");
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
+            var gone = new ManualResetEventSlim();
+            gone.Dispose();
+            Task<List<AssetChange>> history = Task.Run(() =>
+            {
+                if (reader == "fails") throw new InvalidOperationException("planted");
+                if (reader == "is disposed") gone.Wait();
+                Thread.Sleep(30000); // far longer than a jump may take
+                return new List<AssetChange> { one, two };
+            });
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Restore(() => history, one);
+            Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count));
+            if (reader != "never answers") LogAssert.Expect(LogType.Exception, new Regex(reader == "fails" ? "planted" : "disposed"));
+            Restore(two);
+            Assert.AreEqual(("two", 2), (File.ReadAllText(path), asked.Count), "asked about, since the rest isn't there");
+            Assert.Less(watch.Elapsed.TotalSeconds, 10);
+            watch.Restart();
+            for (int i = 0; i < 5; i++) Restore(i % 2 == 0 ? one : two);
+            Assert.Less(watch.Elapsed.TotalSeconds, 5, "waited for once, not in every jump");
+        }
+
+        [Test]
         public void AHistoryThatCannotBeReadAfterAYesIsAskedAboutAgain()
         {
             answer = 2;
-            string path = Folder + "/A.txt", guid = Asset(path, "now");
+            string path = Folder + "/A.hlsl", guid = Asset(path, "now");
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
             Restore(() => Task.FromException<List<AssetChange>>(new InvalidOperationException("planted")), one);
             LogAssert.Expect(LogType.Exception, new Regex("planted"));
@@ -634,7 +671,7 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void LeaveHoldsForScriptImportedAssetsUntilUnityStartsAgain()
         {
-            string path = Folder + "/A.txt", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
+            string path = Folder + "/A.hlsl", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two"), other = To(gradleGuid, gradle, Put("then"));
             Restore(() => new[] { one, two }, one);
             Assert.AreEqual(("now", 1), (File.ReadAllText(path), asked.Count), "left");

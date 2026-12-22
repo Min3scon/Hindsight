@@ -534,6 +534,7 @@ namespace Hindsight.Editor
         {
             private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
             {
+                HindsightRecordedAssets.NewWait();
                 for (int i = 0; i < moved.Length; i++) HindsightRecordedAssets.Moved(movedFrom[i], moved[i]);
                 if (busy) return;
                 foreach (string path in imported)
@@ -942,7 +943,7 @@ namespace Hindsight.Editor
         internal static TimeSpan MostReading = TimeSpan.FromSeconds(30);
         private static readonly System.Diagnostics.Stopwatch reading = new System.Diagnostics.Stopwatch();
         private static bool limited;
-        private static void Reading(bool withLimits) { limited = withLimits; reading.Reset(); }
+        private static void Reading(bool withLimits) { limited = withLimits; reading.Reset(); HindsightRecordedAssets.NewWait(); }
 
         // What Recorded read, until the jump or preview step has written it: read and hashed once. Above 1 GB in all it is read again.
         private static readonly Dictionary<string, byte[]> checkedBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);

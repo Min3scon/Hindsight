@@ -129,12 +129,14 @@ namespace Hindsight.Editor
         // can't add the versions itself: the first update after it does, or Flush.
         private static Task<List<AssetChange>> reading;
         private static Action whenRead;
+        private static bool waitedForReading;
 
         /// <summary>Adds each version these changes name in <paramref name="store"/> that is guarded only for the importer its .meta chooses.</summary>
         internal static void AddScriptImported(Task<List<AssetChange>> changes, Func<IEnumerable<AssetChange>, List<(string Path, string File, string Meta)>> versions, AssetBlobStore store)
         {
             FinishReading(); // the yes before this one
             reading = changes;
+            waitedForReading = false;
             whenRead = () => AddScriptImported(versions(changes.Result), store);
             EditorApplication.update += AfterReading;
         }
@@ -143,6 +145,13 @@ namespace Hindsight.Editor
 
         private static void FinishReading()
         {
+            if (reading != null && !reading.IsCompleted)
+            {
+                // Waited for once: a history that takes longer is added by AfterReading when it is there, and asked about until then.
+                bool wait = !waitedForReading;
+                waitedForReading = true;
+                if (!wait || !Ended(reading, MostReading)) return;
+            }
             EditorApplication.update -= AfterReading;
             if (reading == null) return;
             reading = null;
@@ -152,6 +161,22 @@ namespace Hindsight.Editor
 
         // shortcut: 3 seconds of reading for one yes, since a jump right after it waits for this; what is left is asked about. Raise it if a big project is asked twice.
         private static readonly TimeSpan MostReading = TimeSpan.FromSeconds(3);
+        // All waits of one jump, preview or import together, however many assets it has: they hold the editor. What isn't on the list by then is asked about.
+        private static readonly TimeSpan MostWaiting = TimeSpan.FromSeconds(10);
+        private static readonly System.Diagnostics.Stopwatch waiting = new System.Diagnostics.Stopwatch();
+
+        internal static void NewWait() => waiting.Reset();
+
+        // False: it still runs. A task that failed has ended too, and put nothing on the list.
+        private static bool Ended(Task task, TimeSpan most)
+        {
+            TimeSpan left = MostWaiting - waiting.Elapsed;
+            if (left > most) left = most;
+            waiting.Start();
+            try { return task.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero); }
+            catch (AggregateException) { return true; }
+            finally { waiting.Stop(); }
+        }
         private static CancellationTokenSource stopping = new CancellationTokenSource();
         private static readonly List<Task> rests = new List<Task>(); // those of `adding` that read the rest of a history
 
@@ -200,8 +225,9 @@ namespace Hindsight.Editor
             reading = null;
             stopping.Cancel();
             stopping = new CancellationTokenSource();
-            Task.WaitAll(adding.FindAll(t => !rests.Contains(t)).ToArray());
-            Task.WaitAll(rests.ToArray(), 250); // to note what it has
+            NewWait();
+            foreach (Task task in adding) if (!rests.Contains(task)) Ended(task, MostWaiting);
+            foreach (Task task in rests) Ended(task, TimeSpan.FromMilliseconds(250)); // to note what it has
         }
 
         // Off the main thread, since hashing a big file takes a while. Until it is done the version counts as not recorded, and Has waits for it.
@@ -214,11 +240,11 @@ namespace Hindsight.Editor
             return task;
         }
 
-        /// <summary>Waits until every version added so far is on the list. Main thread.</summary>
+        /// <summary>Waits until every version added so far is on the list, <see cref="MostWaiting"/> at most. Main thread.</summary>
         internal static void Flush()
         {
             FinishReading();
-            Task.WaitAll(adding.ToArray());
+            adding.RemoveAll(task => !Ended(task, MostWaiting)); // one that takes longer still adds its version, but isn't waited for again
         }
 
         internal static bool Has(string path, byte[] file, byte[] meta)
@@ -228,7 +254,7 @@ namespace Hindsight.Editor
             // The jump the user just said yes to doesn't wait for the rest of the history.
             foreach (Task task in adding.ToArray())
             {
-                task.Wait();
+                Ended(task, MostWaiting);
                 if (IsListed(line)) return true;
             }
             Flush();
@@ -249,6 +275,7 @@ namespace Hindsight.Editor
 
         internal static void Forget() // tests: as in a new session
         {
+            NewWait();
             Flush();
             lock (lines) lines.Clear();
             HindsightAssetHistory.ForgetSession();
