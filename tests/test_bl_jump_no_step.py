@@ -4,7 +4,8 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import runtime
+from hindsight.core import globaltl
+from hindsight.bl import idmap, runtime
 
 C = bpy.context
 D = bpy.data
@@ -12,6 +13,11 @@ D = bpy.data
 
 def steps():
     return sorted((e.seq, e.load().label) for h in runtime.reg().histories.values() for e in h.entries)
+
+
+def last():
+    """The slider's last position: the steps of one operation are one position."""
+    return globaltl.global_length(runtime.reg(), runtime._visible_uids())
 
 
 def add(name, data=None, scene=None):
@@ -133,6 +139,10 @@ def r_geometry_input():
     m = mesh("User").modifiers.new("G", "NODES")
     m.node_group = ng
     key = next(s.identifier for s in ng.interface.items_tree if s.name == "Obj")
+    props = getattr(m, "properties", None)
+    if props is not None and hasattr(props, "inputs"):      # newer versions
+        getattr(props.inputs, key).value = add("Target")
+        return lambda: getattr(D.objects["User"].modifiers[0].properties.inputs, key).value
     m[key] = add("Target")
     return lambda: D.objects["User"].modifiers[0][key]
 
@@ -153,11 +163,16 @@ def r_custom_property():
 REFS = [v for k, v in sorted(globals().items()) if k.startswith("r_")]
 
 
-def start(ref):
+def start(ref, first="Target"):
+    """first: the object a jump makes again before the other (it goes by the order of their ids)."""
     H.fresh()
     C.scene.hindsight.use_global = True
     add("Keep")
     read = ref()
+    for ob in D.objects:
+        if ob.name in ("Target", "User"):
+            ob[idmap.UID_PROP] = ("0" if ob.name == first else "f") * 32
+    idmap.forget()
     C.view_layer.update()
     L.track_all()
     L.tick_like("baseline")
@@ -165,25 +180,25 @@ def start(ref):
     return read
 
 
-def there_and_back(ref, gone):
-    read = start(ref)
+def there_and_back(ref, gone, first):
+    read = start(ref, first)
     names = sorted(o.name for o in D.objects)
     delete(*[n for n in gone if n in D.objects])
     L.tick_like("delete")
     bpy.ops.object.empty_add()
     L.tick_like("add")
     made, after = steps(), sorted(o.name for o in D.objects)
-    n = len(made)
+    n = last()
     for turn in range(2):
         runtime.global_goto(C, 0)
         L.tick_like("at the start")
         assert steps() == made, f"turn {turn}: a jump to the start made a step: {made} became {steps()}"
-        assert sorted(o.name for o in D.objects) == names, sorted(o.name for o in D.objects)
+        assert sorted(o.name for o in D.objects) == names, f"turn {turn}, start: {sorted(o.name for o in D.objects)}"
         assert read() == D.objects["Target"], f"turn {turn}: the reference isn't back: {read()}"
         runtime.global_goto(C, n)
         L.tick_like("at the end")
         assert steps() == made, f"turn {turn}: a jump to the end made a step: {made} became {steps()}"
-        assert sorted(o.name for o in D.objects) == after, sorted(o.name for o in D.objects)
+        assert sorted(o.name for o in D.objects) == after, f"turn {turn}, end: {sorted(o.name for o in D.objects)}"
 
 
 def changed_after_a_jump(change, read):
@@ -194,7 +209,7 @@ def changed_after_a_jump(change, read):
     L.tick_like("spare")
     delete("Target")
     L.tick_like("delete")
-    at = len(steps()) - 1
+    at = last() - 1
     runtime.global_goto(C, at)
     assert C.scene.camera == D.objects["Target"], C.scene.camera
     before = steps()
@@ -227,13 +242,15 @@ def all_of(cases):
         try:
             case()
         except Exception as e:
-            bad.append(f"{name}: {type(e).__name__} {str(e)[:170]}")
+            bad.append(f"{name}: {type(e).__name__} {str(e)[:150]}")
     assert not bad, f"{len(bad)} of {len(cases)}\n" + "\n".join(bad)
 
 
 def test_every_reference_comes_back_without_a_step():
-    all_of([(f"{r.__name__[2:]}, {'+'.join(gone)} deleted", lambda r=r, gone=gone: there_and_back(r, gone))
-            for r in REFS for gone in (("Target",), ("Target", "User"))])
+    all_of([(f"{r.__name__[2:]}, {'+'.join(gone)} deleted, {first} first",
+             lambda r=r, gone=gone, first=first: there_and_back(r, gone, first))
+            for r in REFS for gone, first in ((("Target",), "Target"), (("Target", "User"), "Target"),
+                                              (("Target", "User"), "User"))])
 
 
 def test_a_change_right_after_a_jump_is_recorded():
