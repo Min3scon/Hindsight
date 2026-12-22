@@ -196,7 +196,7 @@ def test_joined_objects_keep_their_steps():
     for ob in obs:
         ob.select_set(True)
     C.view_layer.objects.active = obs[0]
-    assert bpy.ops.object.join() == {"FINISHED"}
+    assert bpy.ops.hindsight.join("EXEC_DEFAULT") == {"FINISHED"}
     runtime._tick_once()
     n = len(runtime.history_of(obs[0]).entries)
     assert n >= 3, n
