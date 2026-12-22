@@ -13,6 +13,7 @@ import hands as H
 
 DRAWN = set()        # panels that drew since the last clear(); a closed one doesn't draw
 USED = set()
+PLACES = {}         # call -> where find() last saw its button
 
 
 def spy(name):
@@ -43,11 +44,31 @@ def under(d, x, y):
 def find(d, needle, box):
     """Generator: where the button whose call starts with bpy.ops.<needle> is inside box (x0, y0, x1, y1)."""
     x0, y0, x1, y1 = (int(v) for v in box)
+    last = PLACES.get(needle)
+    if last and (yield from under(d, *last)).startswith("bpy.ops." + needle):
+        return last
+    w = x1 - x0
     for y in range(y1, y0, -9):
-        for fx in (0.2, 0.5, 0.8):
-            x = int(x0 + (x1 - x0) * fx)
+        for x in (x0 + 14, x0 + w // 5, x0 + w // 2, x0 + w * 4 // 5, x1 - 14):      # the arrows sit at the edges
             if (yield from under(d, x, y)).startswith("bpy.ops." + needle):
+                PLACES[needle] = x, y
                 return x, y
+    return None
+
+
+def find_in_menu(d, name, at):
+    """Generator: where the item is in the menu open under the mouse. Goes outward from the mouse and stops just
+    past the menu: far outside, the last item stays lit, Ctrl+C still copies it, and the click hits what is there."""
+    x, y0 = at
+    for step in (6, -6):
+        y, blank = y0, 0
+        while blank < 4 and 4 < y < d.window.height - 30:
+            got = yield from under(d, x, y)
+            if got.startswith("bpy.ops." + name):
+                deeper = (yield from under(d, x, y + step)).startswith("bpy.ops." + name)
+                return x, y + step * deeper
+            blank = 0 if got else blank + 1
+            y += step
     return None
 
 
@@ -111,7 +132,9 @@ def state(d):
     ob = bpy.context.view_layer.objects.active
     return {"pos": i.get("pos"), "len": i.get("len"), "global": bpy.context.scene.hindsight.use_global,
             "recording": bool(ob and rt.is_recording(ob)), "everything": bool(ob and dr.is_tracked(ob)),
-            "scene": dr.is_tracked(bpy.context.scene), "objects": sorted(o.name for o in bpy.data.objects),
+            "scene": dr.is_tracked(bpy.context.scene), "file": dr.file_tracked(),
+            "follow": bpy.context.scene.hindsight.preserve_modes, "target": i.get("morph_target"),
+            "objects": sorted(o.name for o in bpy.data.objects),
             "mesh": ob and ob.type == "MESH" and C.mesh_hash(ob)}
 
 
@@ -151,21 +174,22 @@ def locate(d, name, place):
             return None
         yield from click(d, at)
         USED.add("hindsight.open_history_menu")
-        x, y = at
-        return (yield from find(d, name, (x - 130, max(y - 330, 4), x + 130, min(y + 330, 890))))
+        return (yield from find_in_menu(d, name, at))
     needle = name
     if name == "hindsight.goto":
         needle = f"hindsight.goto(position={C.info(d)['pos'] - 1}"
     return (yield from find(d, needle, tab_box(d)))
 
 
-TOGGLES = {"hindsight.record_file", "hindsight.record_everything", "hindsight.record_scene"}
+TOGGLES = {"hindsight.record_file", "hindsight.record_everything", "hindsight.record_scene",
+           "hindsight.toggle_global", "hindsight.toggle_preserve_modes"}
+ASKS = {"hindsight.reset_and_turn_off"}         # a question comes first
 
 
 def use(d, name, place):
     tag = name.split(".")[-1]
 
-    def attempt(kind, **kw):
+    def attempt(kind, answer="ESC", **kw):
         yield from ready(d, name)
         at = yield from locate(d, name, place)
         d.check(f"{tag}, {kind}: the button is there", at is not None)
@@ -175,14 +199,20 @@ def use(d, name, place):
             return None
         before = state(d)
         yield from click(d, at, **kw)
-        d.key("ESC")
-        yield 0.3
+        if name in ASKS and kind != "let go elsewhere":
+            d.shot(f"question_{tag}")
+        d.key(answer)
+        yield 0.5
         return before, state(d)
 
     r = yield from attempt("let go elsewhere", away=True)
     if r:
         d.check(f"{tag}: pressed and let go elsewhere does nothing", r[0] == r[1], r)
-    r = yield from attempt("once")
+    if name in ASKS:
+        r = yield from attempt("answered no")
+        if r:
+            d.check(f"{tag}: answered with Esc, nothing is lost", r[0] == r[1], r)
+    r = yield from attempt("once", answer="RET" if name in ASKS else "ESC")
     if r:
         d.check(f"{tag}: a click does something", r[0] != r[1], r[0])
         USED.add(name)
@@ -237,6 +267,89 @@ def keys(d):
     USED.update(("key Sculpt hindsight.step_back", "key Sculpt hindsight.step_forward"))
 
 
+def three_strokes(d):
+    """A new object, Sculpt Mode, save, three strokes: the panel shows three steps."""
+    C.dismiss_splash(d)
+    C.fresh_sphere(d)
+    C.frame_view(d)
+    C.set_mode(d, "SCULPT")
+    yield 1.0
+    bpy.ops.wm.save_as_mainfile(filepath=H.PATH(d, "three.blend"))
+    yield 0.5
+    for k in range(3):
+        yield from C.real_stroke(d, k)
+    d.check("saved, then three strokes: three steps", (C.info(d) or {}).get("len") == 3, (C.info(d), C.steps_detail(d)))
+    yield from open_only(d, {"VIEW3D_PT_hindsight_steps"})
+    d.shot("three_strokes")
+
+
+def paint_keys(d):
+    yield from ready(d, "")
+    C.set_mode(d, "VERTEX_PAINT")
+    yield 0.8
+    for k in range(2):
+        yield from C.real_stroke(d, k)
+    p = C.info(d)["pos"]
+    yield from H.press(d, "Z", ctrl=True, wait=0.5)
+    d.check("Vertex Paint: Ctrl+Z steps back once", C.info(d)["pos"] == p - 1, (p, C.info(d)))
+    yield from H.press(d, "Z", ctrl=True, shift=True, wait=0.5)
+    d.check("Vertex Paint: Ctrl+Shift+Z steps forward once", C.info(d)["pos"] == p, (p, C.info(d)))
+    USED.update(("key Vertex Paint hindsight.step_back", "key Vertex Paint hindsight.step_forward"))
+
+
+def object_keys(d):
+    """Alt+D, Ctrl+J and P on an object with a history: the question or the move cancelled, then confirmed."""
+    def count():
+        return len(bpy.context.view_layer.objects)
+
+    def answered(label, key, change, **mods):
+        for answer, want in (("ESC", 0), ("RET", change)):
+            n = count()
+            yield from H.press(d, key, wait=0.6, **mods)
+            d.shot(f"{label.split()[0]}_{answer}")
+            for _ in range(2 if answer == "RET" else 1):        # P: the question, then Blender's own menu
+                d.key(answer)
+                yield 0.6
+            if label.startswith("Alt+D") and answer == "ESC":
+                want = count() - n                              # Blender keeps the copy when only the move is cancelled
+                d.note("Alt+D then Esc", f"{want} more object(s)")
+            d.check(f"{label}, then {answer}: {want:+d} objects", count() - n == want, (n, count()))
+        n = count()
+        yield from H.press(d, "Z", ctrl=True, wait=0.8)
+        d.note(f"{label}, then Ctrl+Z", f"{n} objects before, {count()} after")
+
+    yield from ready(d, "")
+    C.set_mode(d, "OBJECT")
+    yield 0.4
+    yield from answered("Alt+D linked copy", "D", 1, alt=True)
+    USED.add("key Object Mode hindsight.duplicate_linked")
+
+    def two():
+        C.fresh_sphere(d)
+        C.set_mode(d, "SCULPT")
+        yield 0.8
+        yield from C.real_stroke(d, 0)
+        C.set_mode(d, "OBJECT")
+    yield from two()
+    with d.override():
+        bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))
+        bpy.data.objects["Blob"].select_set(True)
+        bpy.context.view_layer.objects.active = bpy.data.objects["Blob"]
+    yield 0.5
+    yield from answered("Ctrl+J join", "J", -1, ctrl=True)
+    USED.add("key Object Mode hindsight.join")
+    yield from two()
+    C.set_mode(d, "EDIT")
+    with d.override():
+        bpy.ops.mesh.select_all(action="DESELECT")
+        bpy.ops.mesh.select_random(ratio=0.3)
+    yield 0.5
+    yield from answered("P separate", "P", 1)
+    USED.add("key Mesh hindsight.separate")
+    C.set_mode(d, "OBJECT")
+    yield from H.start(d, 5)
+
+
 def bring_back(d):
     yield from ready(d, "")
     dr = C.mod("datarec")
@@ -289,7 +402,7 @@ def pictures(d):
         yield from C.show_sidebar_tab(d)
         ui = d.view3d()[3]
         reg = d.view3d()[2]
-        y = ui.y + 40
+        y = ui.y + ui.height // 2       # lower down, the asset shelf lies over the edge
         x1 = ui.x + ui.width - width
         d.ev("MOUSEMOVE", x=ui.x, y=y)
         yield 0.1
@@ -315,6 +428,8 @@ def run(d):
     d.check("every listed control exists", not stale, stale)
     for name in controls.panels():
         spy(name)
+    if only in (None, "three"):
+        yield from H.part(d, "three strokes", three_strokes(d))
     yield from H.start(d, 5)
     # the slider's own menu item and the on-screen gizmo are dragged, not clicked
     buttons = [(n, p) for n, p in controls.COVERED.items() if p in ("tab", "menu", "options", "steps")
@@ -334,6 +449,8 @@ def run(d):
     if only is None:
         yield from H.part(d, "slider", slider(d))
         yield from H.part(d, "keys", keys(d))
+        yield from H.part(d, "paint keys", paint_keys(d))
         yield from H.part(d, "panel pictures", pictures(d))
+        yield from H.part(d, "object keys", object_keys(d))
         yield from H.part(d, "bring back", bring_back(d))
         d.check("every covered control was used", USED >= set(controls.COVERED), sorted(set(controls.COVERED) - USED))
