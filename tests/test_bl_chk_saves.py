@@ -1,6 +1,6 @@
 """Throwaway checker for PRs #328 and #350: try to lose work. One line per check; the summary comes last."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import contextlib, shutil, tempfile, traceback
+import contextlib, faulthandler, shutil, tempfile, traceback
 import bpy, bmesh
 from types import SimpleNamespace
 import tests.harness as H
@@ -12,6 +12,7 @@ C = bpy.context
 TMP = tempfile.mkdtemp(prefix="hs_chk_")
 OUT = []
 CK = []
+faulthandler.enable(sys.stdout)
 
 
 def check(fn):
@@ -21,6 +22,7 @@ def check(fn):
 
 def say(name, ok, text=""):
     OUT.append((ok, f"{'ok  ' if ok else 'BAD '} {name}: {str(text)[:300]}"))
+    print(OUT[-1][1], flush=True)
 
 
 SRC = open(persistence.__file__, encoding="utf-8").read().splitlines()
@@ -671,15 +673,14 @@ def multires_detail():
 
 try:
     for fn in CK:
+        print('ok   >>', fn.__name__, flush=True)
         try:
             fn()
         except Exception:
             say(fn.__name__, False, "CRASHED " + " | ".join(traceback.format_exc().strip().splitlines()[-4:]))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
-print("\n".join(t for ok, t in OUT if ok))
 print("PASS ran")
 print(f"==== {sum(o for o, _ in OUT)} ok, {sum(not o for o, _ in OUT)} BAD")
-print("\n".join(t for ok, t in OUT if not ok))
 sys.stdout.flush()
 os._exit(1 if any(not o for o, _ in OUT) else 0)

@@ -48,7 +48,7 @@ def run_suite(cmd_for, env, files, label):
               f"rc={r.returncode} {time.time() - t:.1f}s", flush=True)
         if not ok:
             failed.append(f)
-            print("\n".join("    " + line[:420] for line in out.strip().splitlines() if line.startswith(("PASS", "FAIL", "ok ", "BAD", "====", "AssertionError", "FileNotFound", "Traceback", "RuntimeError"))))
+            print("\n".join("    " + line[:420] for line in out.strip().splitlines() if line.startswith(("PASS", "FAIL", "ok ", "BAD", "====", "AssertionError", "FileNotFound", "Traceback", "RuntimeError", "Fatal", "  File"))))
     print(f"[{label}] {len(files) - len(failed)}/{len(files)} files passed in {time.time() - t0:.1f}s")
     return failed
 
