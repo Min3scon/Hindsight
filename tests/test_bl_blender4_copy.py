@@ -116,7 +116,9 @@ def test_an_appended_object_brings_no_second_id():
         assert idmap.UID_PROP in x.keys() and idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
 
 
-def test_a_linked_object_made_local_keeps_no_second_id():
+def test_a_copy_of_a_linked_object_made_local_keeps_its_own_id():
+    def both():
+        return [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")]
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     bpy.ops.wm.link(directory=os.path.join(FILE, "Object") + os.sep, filename="O")
@@ -136,16 +138,18 @@ def test_a_linked_object_made_local_keeps_no_second_id():
     bpy.ops.ed.undo_push(message="Move")
     tick("Move the copy")
     n = len(steps())
-    bpy.ops.ed.undo()           # Blender's steps are from before the second copy went
-    bpy.ops.ed.redo()
-    for x in D.objects:
-        assert x.library is not None or idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
-    ids = [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")]
+    ids = both()
     assert ids[0] and ids[1] and ids[0] != ids[1], ids
+    bpy.ops.ed.undo()           # back to "Duplicate": pushed before the copy got its own id
+    assert both() == ids, ("after undo", both(), ids)
+    second = [(_sys_group(D.objects[x]) or {}).get(idmap.UID_PROP) for x in ("O", "Copy")]
+    assert second[0] in (None, ids[0]) and second[1] is None, (second, ids)
+    bpy.ops.ed.redo()
+    assert both() == ids, ("after redo", both(), ids)
     path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "local.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     reopen(path)
-    assert [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")] == ids, "the copy has the id of the first again"
+    assert both() == ids, ("after opening", both(), ids)
     assert len(steps()) == n, (n, steps())
 
 
@@ -206,7 +210,7 @@ def test_blender_45_says_when_it_may_have_an_older_copy():
 
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
-          test_a_linked_object_made_local_keeps_no_second_id, test_only_hindsights_own_keys_go,
+          test_a_copy_of_a_linked_object_made_local_keeps_its_own_id, test_only_hindsights_own_keys_go,
           test_dont_save_yet_only_when_a_newer_save_was_seen, test_blender_45_says_when_it_may_have_an_older_copy):
     H.run(t)
 H.finish()
