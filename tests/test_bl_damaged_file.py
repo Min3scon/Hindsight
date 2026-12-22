@@ -84,6 +84,8 @@ def change(kind, path):
             del text[k]
     elif kind == "renamed":
         text.name = "other"
+    elif kind == "moved":
+        me.vertices[7].co.z += 1.0
     elif kind == "unlinked":
         for k in [k for k in ob.keys() if k != "faces"]:
             del ob[k]
@@ -125,6 +127,27 @@ def look(path, on, again=""):
         text = bpy.data.texts.get(persistence.TEXT_NAME)
         got["kept"] = len(text.get(persistence.LOST_PROP, b"")) if text is not None else 0
         got["said again"] = [t for _s, t in runtime.load_notes]
+    return got
+
+
+def aside(path, then=""):
+    """What an opening says and holds; then one stroke, and a save to `then` or "clear" and a save in place."""
+    H.fresh()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = bpy.data.objects["A"]
+    got = {"said": [t for _s, t in runtime.load_notes], "here": steps(ob),
+           "aside": [len(h.entries) for h in runtime.reg().all() if runtime.aside_uids(h) and h.entries]}
+    C.view_layer.objects.active = ob
+    if then == "clear":
+        runtime.reset_all(C)
+    ob.data.vertices[0].co.x += 0.5
+    ob.data.update()
+    assert runtime.commit(ob, label="After", mode="SCULPT") is not None
+    if then:
+        save(path if then == "clear" else then)
+    else:
+        persistence.drain_journal_writer()
+        persistence._J["journal"].flush(fsync=False)
     return got
 
 
@@ -345,6 +368,40 @@ def test_the_unreadable_history_is_found_in_the_file():
     assert persistence._history_blocks(plain) == b""
 
 
+def test_a_history_left_out_is_kept_and_said_at_every_opening():
+    """The mesh no longer fits its history: the history stays in the file, through a crash and through a save."""
+    path, copy = os.path.join(TMP, "moved.blend"), os.path.join(TMP, "moved2.blend")
+    assert child("change", "moved", path) == {}, CRASHES[-1:]
+    for i in range(3):          # the child ends without closing Blender's session, so its journal is replayed
+        got = child("aside", path)
+        assert got is not None, CRASHES[-1:]
+        assert len(got["said"]) == 1 and got["said"][0].startswith("A was changed"), (i, got)
+        assert got["here"] == min(i, 1), (i, got)         # the stroke made after it is recovered as its own history
+        assert got["aside"] == [STEPS], (i, got)
+    got = child("aside", path, copy)
+    assert got["aside"] == [STEPS] and len(got["said"]) == 1, got
+    got = child("aside", copy, "clear")
+    assert got["aside"] == [STEPS] and len(got["said"]) == 1 and got["here"] == 1, got
+    got = child("aside", copy)
+    assert got["aside"] == [] and got["said"] == [] and got["here"] == 1, got
+
+
+def test_an_unreadable_history_kept_in_the_file_is_said_at_every_opening():
+    path = os.path.join(TMP, "kept.blend")
+    H.fresh()
+    bpy.ops.wm.open_mainfile(filepath=GOOD)
+    bpy.data.texts[persistence.TEXT_NAME][persistence.LOST_PROP] = b"left"
+    save(path)
+    for _ in range(2):
+        bpy.ops.wm.open_mainfile(filepath=path)
+        assert [t for _s, t in runtime.load_notes] == [persistence.LOST_TEXT + persistence.LOST_KEPT], runtime.load_notes
+        save(path)
+    runtime.reset_all(C)
+    save(path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert not runtime.load_notes, runtime.load_notes
+
+
 def where(raw, at):
     """What byte `at` of the .blend belongs to: the datablock, and the block of it with the place in the block."""
     new = raw[7:9] == b"17"
@@ -418,7 +475,7 @@ if __name__ == "__main__":
         GOOD = GOOD_FROM
         faulthandler.enable()       # Blender itself ignores PYTHONFAULTHANDLER
         try:
-            res_ = {"change": change, "look": look, "broken": broken}[what](*rest) or {}
+            res_ = {"change": change, "look": look, "aside": aside, "broken": broken}[what](*rest) or {}
         except Exception:
             res_ = {"opened": True, "there": False, "n": 0, "said": [], "wrong": traceback.format_exc()[-600:]}
         with open(out_path + ".part", "w", encoding="utf-8") as fh_:
