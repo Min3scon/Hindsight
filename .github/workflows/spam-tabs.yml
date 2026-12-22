@@ -18,8 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["4.2", "5.1.2", "5.3"]
-        tree: ["v2/spam-tabs", "v2/land-blender"]
+        version: ["4.2", "5.3"]
+        tree: ["v2/spam-tabs"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,11 +69,11 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           mkdir -p ends
-          for setup in script_late script_early user_late user_early; do for via in goto mouse; do
+          for touch in none global scope file; do for via in down mouse; do
             xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
               python tests_ui/hs_ui.py run spam_ends --blender "${{ matrix.version }}" \
-              --fresh --geometry 0,0,1600,900 --timeout 120 --arg setup=$setup --arg via=$via > "ends/$setup-$via.out" 2>&1 || true
-            find .tmp/ui/spam_ends -name console.log -exec cp {} "ends/$setup-$via.log" \;
+              --fresh --geometry 0,0,1600,900 --timeout 120 --arg setup=user_early --arg touch=$touch --arg via=$via > "ends/$touch-$via.out" 2>&1 || true
+            find .tmp/ui/spam_ends -name console.log -exec cp {} "ends/$touch-$via.log" \;
           done; done
           grep -h "ENDS\|every object" ends/*.log
       - uses: actions/upload-artifact@v4

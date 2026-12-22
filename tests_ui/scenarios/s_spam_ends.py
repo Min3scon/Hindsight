@@ -1,6 +1,8 @@
 """Are all objects back at the last step after the slider went to the start? --arg setup=script_late (as in s_spam:
 the objects made by script, recording switched on after it), script_early, user_late, user_early (Blender's own
-operators with their undo step, one by one); --arg via=goto or mouse. Logs the steps, and the objects at each stop."""
+operators with their undo step, one by one); --arg via=goto, mouse or down (step by step). --arg touch= what the
+scenario sets by itself, of global,scope,file (use_global, record_scope, the switch Record everything), all by default,
+none = the add-on as installed. Logs the steps, and the objects and what is recorded at each stop."""
 import bpy
 
 import common as C
@@ -31,7 +33,10 @@ def by_script(d):
 
 def stop(d, where):
     i = C.info(d) or {}
-    d.log("ENDS", where, "pos", i.get("pos"), "len", i.get("len"), "objects", names())
+    reg, dr = C.mod("runtime").reg(), C.mod("datarec")
+    d.log("ENDS", where, "pos", i.get("pos"), "len", i.get("len"), "global", i.get("global"), "objects", names(), "recorded",
+          len(dr.tracked_uids()), "file", dr.file_tracked(), "steps kept", sum(len(h.entries) for h in reg.histories.values()),
+          "scene", any(dr._is_scene_uid(u) for u in dr.tracked_uids()))
 
 
 def run(d):
@@ -46,11 +51,16 @@ def run(d):
     make = by_script if setup.startswith("script") else by_hand
     if setup.endswith("late"):
         yield from make(d)
-    C.mod("prefs").get_prefs().record_scope = "EVERYTHING"
-    bpy.context.scene.hindsight.use_global = True
+    touch = d.args.get("touch", "global,scope,file").split(",")
+    d.log("ENDS as installed: scope", C.mod("prefs").get_prefs().record_scope, "global", bpy.context.scene.hindsight.use_global)
+    if "scope" in touch:
+        C.mod("prefs").get_prefs().record_scope = "EVERYTHING"
+    if "global" in touch:
+        bpy.context.scene.hindsight.use_global = True
     stop(d, "before recording on")
-    with d.override():
-        bpy.ops.hindsight.record_file(on=True)
+    if "file" in touch:
+        with d.override():
+            bpy.ops.hindsight.record_file(on=True)
     yield 1.5
     if setup.endswith("early"):
         yield from make(d)
@@ -67,16 +77,22 @@ def run(d):
     n = (C.info(d) or {}).get("len", 0)
     if via == "mouse":
         yield from C.drag_slider_to(d, 0)
+    elif via == "down":
+        for k in range(n - 1, -1, -1):
+            with d.override():
+                bpy.ops.hindsight.goto(position=k)
+            yield 0.5
+            stop(d, "on the way down")
     else:
         goto(d, 0)
     yield 1.0
     stop(d, "at the start")
-    for k in range(1, n):
-        goto(d, k)
-        yield 0.2
-        stop(d, "on the way up")
-    goto(d, n)
-    yield 0.5
+    if via == "mouse":
+        yield from C.drag_slider_to(d, (C.info(d) or {}).get("len") or 0)
+    else:
+        with d.override():
+            bpy.ops.hindsight.goto(position=n)
+    yield 1.0
     stop(d, "at the last step")
     d.log("ENDS Blender undos seen:", len(undone))
     d.check(f"every object is back at the last step ({setup}, {via})", names() == want, f"{names()} instead of {want}")
