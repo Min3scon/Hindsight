@@ -703,18 +703,22 @@ namespace Hindsight.Editor
         }
 
         // A scene's ID, name and path before a save, so a save under a new path (a new ID) names where it came from.
-        private static readonly Dictionary<SessionId, SceneEvent> savingScenes = new Dictionary<SessionId, SceneEvent>();
+        private static readonly Dictionary<SessionId, (SceneEvent before, string target)> savingScenes = new Dictionary<SessionId, (SceneEvent before, string target)>();
         private static void OnSceneSaving(Scene scene, string path)
         {
-            if (Active && scene.IsValid()) savingScenes[SessionId.Of(scene)] = new SceneEvent { sceneId = GetSceneId(scene), name = scene.name, path = scene.path };
+            if (Active && scene.IsValid()) savingScenes[SessionId.Of(scene)] = (new SceneEvent { sceneId = GetSceneId(scene), name = scene.name, path = scene.path }, path);
         }
 
         private static void OnSceneSaved(Scene scene)
         {
+            bool noted = savingScenes.Remove(SessionId.Of(scene), out (SceneEvent before, string target) saving);
+            // SaveScene(..., saveAsCopy: true), as backup tools do: the scene's own file, if it has one, is as old as before.
+            if (scene.path.Length == 0 || !string.IsNullOrEmpty(saving.target)
+                && !string.Equals(Path.GetFullPath(saving.target), Path.GetFullPath(scene.path), StringComparison.OrdinalIgnoreCase)) return;
             Rebaseline(scene, true);
-            if (savingScenes.TryGetValue(SessionId.Of(scene), out SceneEvent before))
+            if (noted)
             {
-                savingScenes.Remove(SessionId.Of(scene));
+                SceneEvent before = saving.before;
                 // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here.
                 string sceneId = GetSceneId(scene);
                 if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
@@ -1924,6 +1928,7 @@ namespace Hindsight.Editor
         {
             captureError = exception;
             Debug.LogError("Hindsight stopped recording after an error: " + exception.Message);
+            SceneView.lastActiveSceneView?.ShowNotification(new GUIContent("Hindsight stopped recording: see the Console"), 10);
             NotifyStatusChanged();
         }
 
