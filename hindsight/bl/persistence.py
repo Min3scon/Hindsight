@@ -29,7 +29,7 @@ from ..core import persist
 from ..core.journal import Journal
 from ..core.registry import Registry
 from ..core.types import SETTINGS
-from . import guard, idmap, log, runtime
+from . import guard, idmap, log, props, runtime
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
@@ -345,31 +345,6 @@ def _default_ids_back(*_a) -> None:
     _UNSAVED.clear()
 
 
-def drop_default_settings() -> int:
-    """Blender stores a scene's Hindsight settings as soon as anything reads them (the sidebar, the
-    recorder). If none of them was changed, take them off again before saving, so a file only keeps
-    settings someone actually set."""
-    n = 0
-    for sc in bpy.data.scenes:
-        if sc.library is not None:
-            continue
-        get = getattr(sc, "bl_system_properties_get", None)
-        stored = get() if get is not None else sc
-        if stored is None or "hindsight" not in stored.keys():
-            continue
-        p = sc.hindsight
-        from .cleanup import _movie_fcurves          # layered actions (Blender 5) and older ones
-        keyed = bool(_movie_fcurves(sc))
-        default = not keyed and all(
-            (len(getattr(p, prop.identifier)) == 0) if prop.type == "COLLECTION"
-            else getattr(p, prop.identifier) == getattr(prop, "default", None)
-            for prop in p.bl_rna.properties if prop.identifier != "rna_type" and prop.type != "POINTER")
-        if default:
-            sc.property_unset("hindsight")
-            n += 1
-    return n
-
-
 def _bridge_paused(reg) -> int:
     """Changes made to an object while its recording is paused become one step before the file is
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
@@ -409,7 +384,6 @@ def on_save_pre(*args, turning_off=False) -> None:
     runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
     runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
     runtime.drop_unused_uids()
-    drop_default_settings()
     _FALLBACK["kept"] = False
     _MOVED_IN["folder"] = False
     if not _writes_anything(_handler_path(args)):
@@ -954,7 +928,7 @@ def on_load_post(*args) -> None:
 
     if reg is not None:
         with contextlib.suppress(Exception):
-            p = getattr(bpy.context.scene, "hindsight", None)
+            p = props.settings(bpy.context.scene)
             if p is not None:
                 if hasattr(p, "use_global"):
                     reg.use_global = bool(p.use_global)

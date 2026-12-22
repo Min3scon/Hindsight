@@ -34,7 +34,7 @@ from mathutils import Matrix, Vector
 
 from ..core import framing
 from ..core.types import POSITION_KEY
-from . import guard, log, meshio, rigmark, runtime
+from . import guard, log, meshio, props, rigmark, runtime
 
 NAMES = {"camera": "Hindsight Camera", "key": "Hindsight Key", "fill": "Hindsight Fill", "rim": "Hindsight Rim"}
 LIGHT_ROLES = ("key", "fill", "rim")
@@ -47,7 +47,7 @@ _HEIGHT_RANGE = (-1.5533430342749532, 1.5533430342749532)
 
 
 def _props(scene):
-    return getattr(scene, "hindsight", None) if scene is not None else None
+    return props.settings(scene)
 
 
 # ----------------------------------------------------------------------------- what exists
@@ -1341,11 +1341,7 @@ class HINDSIGHT_OT_movie_view_from_viewport(bpy.types.Operator):
 classes = (HINDSIGHT_OT_movie_frame, HINDSIGHT_OT_movie_view_from_viewport)
 
 
-def _has_settings(scene) -> bool:
-    """True when the scene stores Hindsight's settings. Reading scene.hindsight would add them."""
-    get = getattr(scene, "bl_system_properties_get", None)       # Blender 5; Blender 4: custom properties
-    sp = get() if get is not None else scene
-    return sp is not None and "hindsight" in sp.keys()
+_has_settings = props.stored
 
 
 @persistent

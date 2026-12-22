@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import idmap, log, runtime
+from . import idmap, log, props, runtime
 
 # Files Hindsight writes in the history folder (see core/persist.py); nothing else is ever deleted.
 _FOLDER_FILES = ("history.hsr", "index.json")
@@ -79,9 +79,7 @@ def _stored(idb):
     return get() if get is not None else idb
 
 
-def _has_settings(scene) -> bool:
-    sp = _stored(scene)
-    return sp is not None and "hindsight" in sp.keys()
+_has_settings = props.stored
 
 
 def report() -> dict:
