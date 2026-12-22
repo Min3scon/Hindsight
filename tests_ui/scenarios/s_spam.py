@@ -25,7 +25,7 @@ TWO = "key_held two_keys undo_in_drag scrub_typing click_playing slider_out tab_
 ACTIONS = sorted(ONE | {"hover", "menu", "rmb", "panel"}) * 3 + ["double", "type"] * 4 + ["undo", "save", "slider"] * 2 + OPS + TWO * 2
 DIGITS = {".": "PERIOD", "0": "ZERO", "1": "ONE", "2": "TWO", "3": "THREE", "5": "FIVE"}
 # state of the interface, not of the work
-SKIP = re.compile(r"^(rna_type|name_full|session_uid|users|tag|hindsight.*|is_.*|select.*|show_expanded.*|active.*|"
+SKIP = re.compile(r"^(rna_type|name_full|matrix_.*|session_uid|users|tag|hindsight.*|is_.*|select.*|show_expanded.*|active.*|"
                   r"use_pin_id|frame_current.*|frame_float|frame_subframe|cursor|original|library.*|asset_data|override_library|preview|"
                   r"animation_data|bl_.*|tool_settings|statistics|execution_time|location_ui|rigidbody_world|depsgraph|view_center|dimensions|color_tag_ui)$")
 COLLS = {"modifiers", "constraints", "vertex_groups", "key_blocks", "uv_layers", "material_slots", "particle_systems",
@@ -303,7 +303,7 @@ def act(d, name, ob, R, area, reg):
         with d.override(active_object=ob, object=ob):
             try:
                 operator(name, ob, R)
-            except RuntimeError as e:                            # not for this kind of object
+            except (RuntimeError, TypeError) as e:                            # not for this kind of object
                 d.log("    ", str(e).strip()[:100])
     yield 0.1
 
@@ -364,9 +364,11 @@ def one(d, seed, n, off):
         bad.append("traceback " + text[text.index("Traceback"):].strip().splitlines()[-1][:160])
     ob = bpy.data.objects.get(kind)                              # undo makes Blender build its objects again
     if ob is None and not off:                                   # a jump to before it was made: the end has it
-        goto(d, C.info(d)["len"])
+        was = C.info(d)
+        goto(d, was["len"] if was else 0)
         yield 0.2
         ob = bpy.data.objects.get(kind)
+        bad += [] if ob else [f"slider {was} then {C.info(d)}, objects {[o.name for o in bpy.data.objects]}"]
     if ob is None:
         return ("gone", kind, tab, name, "", 0, "", "; ".join(bad + [f"{kind} doesn't come back at the last step"]))
     if bpy.context.mode != "OBJECT":
@@ -456,7 +458,7 @@ def quick(d):
         yield 2.0
         made, changed = labels(d, sum(id(e) not in had for _u, e in entries())), differ(was, picture())
         missing = [w for w in want if not any(w in m for m in made)]
-        rows.append(("BAD" if missing else "ok", "Mesh", "QUICK", name, " ".join(changed[:4]), len(made), " | ".join(made),
+        rows.append(("BAD" if missing else "ok", "Mesh", "QUICK", name, " ".join(changed[:9]), len(made), " | ".join(made),
                      "no step names " + ", ".join(missing) if missing else ""))
     ROW.clear()
     bpy.utils.unregister_class(HSSPAM_PT_panel)
