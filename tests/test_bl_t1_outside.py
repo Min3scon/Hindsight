@@ -730,24 +730,33 @@ def test_global_joined_ahead_and_values_changed_while_back():
     global_back_and_opened_again(join, 1, move_outside)
 
 
-def test_global_steps_that_cant_be_played_while_opening():
-    """Weights with mesh steps ahead: A can't go to its end while the file opens, so no history does. The slider stays where
-    the file was saved, not between two positions, and the person is told."""
+def test_global_weights_and_mesh_steps_ahead():
+    def weights():
+        op(T.translate("A", (1, 0, 0)))
+        bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+        L.tick_like("weights")
+        for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+            op(o)
+    global_back_and_opened_again(weights, 2, move_outside)
+
+
+def test_global_saved_in_edit_mode_while_back():
+    """In Edit Mode A's mesh steps can't be played while the file opens, so no history moves. The slider stays where the
+    file was saved, not between two positions, and the person is told."""
     setup()
     runtime.set_global(C, True)
-    op(T.translate("A", (1, 0, 0)))
-    ob = bpy.data.objects["A"]
-    ob.vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
-    L.tick_like("weights")
-    p = where()[1]
-    for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+    for o in (T.translate("A", (1, 0, 0)), T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
         op(o)
-    runtime.global_goto(C, p)
+    runtime.global_goto(C, 1)
     before = where()
-    assert before[0] == p < before[1]
+
+    def change():
+        T.select("A")
+        move_outside()
+        bpy.ops.object.mode_set(mode="EDIT")
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
-    outside = save_and_change_outside(path, move_outside)
-    assert (where(), state()) == (before, outside), (where(), before)
+    outside = save_and_change_outside(path, change)
+    assert before[0] == 1 < before[1] and (where(), state()) == (before, outside), (where(), before)
     assert any("no step for the change" in text for _level, text in runtime.load_notes), runtime.load_notes
 
 
@@ -778,6 +787,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_the_object_deleted_ahead_is_the_one_changed,
            test_global_between_the_steps_of_the_copy,
            test_global_joined_ahead_and_values_changed_while_back,
-           test_global_steps_that_cant_be_played_while_opening):
+           test_global_weights_and_mesh_steps_ahead,
+           test_global_saved_in_edit_mode_while_back):
     H.run(fn)
 H.finish()
