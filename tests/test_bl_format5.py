@@ -430,6 +430,27 @@ def test_load_that_fails_midway_keeps_every_part():
     _check_kept_whole(index, parts)
 
 
+def test_step_counts_past_the_limit_keep_the_group_whole():
+    """An index part whose histories list more steps in all than the file can hold isn't loaded: one note says so,
+    and the group is kept whole, out of the way, through the next save."""
+    _two_histories()
+    path = os.path.join(TMP, "too_many_steps.blend")
+
+    def many(index):
+        doc = json.loads(bytes(ENGINE.index_read(index)).decode("utf-8"))
+        n = 1 << 22
+        lost = {"n": n, "len": 8 * n, "begin": 8 * n, "crc": 0}
+        doc["histories"] += [dict(doc["histories"][0], uid=f"lost{i}", cursor=0, parts=[lost]) for i in range(2)]
+        return ENGINE.index_build(json.dumps(doc).encode("utf-8"))
+    index, parts = _save_with_index(path, many)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert [t for _sev, t in runtime.load_notes] == [persistence.UNREADABLE_EMBED_TEXT], runtime.load_notes
+    _check_kept_whole(index, parts)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    _check_kept_whole(index, parts)
+
+
 def test_both_index_parts_damaged_keeps_the_group_whole():
     """#11 review 10: both copies of the index part damaged: nothing is read or guessed, the group is kept whole
     out of the way (hindsight_parts_unreadable), with the note, and every save after keeps it byte for byte."""
@@ -509,6 +530,7 @@ for fn in (test_rows_reopen_from_format5, test_sculpt_steps_and_crash_journal_af
            test_save_blender_cannot_write_keeps_the_journal, test_recovery_that_fails_opens_the_last_save,
            test_saves_after_new_steps_save_as_and_save_copy, test_crash_after_a_save_of_new_steps_brings_them_back,
            test_step_in_an_unknown_encoding_is_kept_and_saved_back, test_load_that_fails_midway_keeps_every_part,
+           test_step_counts_past_the_limit_keep_the_group_whole,
            test_both_index_parts_damaged_keeps_the_group_whole, test_history_held_once_through_a_save):
     H.run(fn)
 H.finish()

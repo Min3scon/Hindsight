@@ -20,6 +20,7 @@ use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PyModule, PySet, PyStrin
 use pyo3::{PyTraverseError, PyVisit};
 
 use crate::guard;
+use hindsight_core::codec::plausible;
 
 /// The index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd),
 /// so a build before it says "saved by a newer Hindsight" and keeps the history untouched (decision 7, #283).
@@ -28,6 +29,8 @@ const INDEX_FORMAT: i64 = 6;
 /// decision 3, #283) and past any real history; more is MemoryError, needing no part data.
 /// tests/reference/format5.py's MOST_STEPS.
 const MOST_STEPS: usize = 1 << 22;
+/// The bytes a step takes at least: its "HSS3" and CRC-32.
+const LEAST_STEP: u64 = 8;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
@@ -934,6 +937,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         let floordiv = py.import_bound("operator")?.getattr(intern!(py, "floordiv"))?;
         let history_t = eng.getattr(intern!(py, "History"))?;
         let put_history = eng.getattr(intern!(py, "put_history"))?;
+        let (mut listed, mut there) = (0u64, 0u64);     // over all histories: steps listed, bytes of step parts there
         for hd in doc.call_method1(intern!(py, "get"), (intern!(py, "histories"), PyList::empty_bound(py)))?.iter()? {
             let hd = hd?;
             let slots = PyList::empty_bound(py);
@@ -965,6 +969,13 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
                     }
                 }
                 let nu: usize = n.extract()?;
+                listed += nu as u64;
+                there += size as u64;
+                // the slots of lost steps are bounded over the whole file, not only for one history
+                if !plausible(listed * LEAST_STEP, there, 1, MOST_STEPS as u64 * LEAST_STEP) {
+                    return Err(PyMemoryError::new_err(format!(
+                        "the index part lists {listed} steps in all for step parts of {there} bytes")));
+                }
                 let mut got = None;
                 if !p.is_none() {
                     match read_part(py, &eng, &p, &pd, nu, &hd, i, &slots, strings.as_any(), max_seq.as_any(), &held,
