@@ -328,6 +328,24 @@ namespace Hindsight.Editor.Tests
 
         // ---- Helpers
 
+        [Test]
+        public void ffmpeg_is_looked_for_only_in_full_paths_outside_the_project()
+        {
+            char separator = Path.DirectorySeparatorChar;
+            string project = Path.GetDirectoryName(Path.GetFullPath(Application.dataPath));
+            string tools = Path.Combine(Path.GetPathRoot(project), "hs tools"), beside = project + "-tools";
+            var entries = new List<string>
+            {
+                "", " ", ".", "..", "tools", "." + separator + "tools", "%HS_TOOLS%", "~", "\"\"",
+                project, project + separator, Path.Combine(project, "tools"), Path.Combine(tools, "..", project.Substring(Path.GetPathRoot(project).Length), "Assets"),
+                tools, "\"" + tools + "\"", beside, "",
+            };
+            if (separator == '\\') entries.AddRange(new[] { "\\tools", "/tools", project.Substring(0, 2), project.Substring(0, 2) + "tools" });
+            string[] expected = { Path.Combine(tools, "ffmpeg"), Path.Combine(tools, "ffmpeg"), Path.Combine(beside, "ffmpeg") };
+            CollectionAssert.AreEqual(expected, HindsightTimelapseVideo.OnPath("ffmpeg", string.Join(Path.PathSeparator.ToString(), entries)));
+            CollectionAssert.IsEmpty(HindsightTimelapseVideo.OnPath("ffmpeg", null), "no PATH");
+        }
+
         internal static void RequireGraphics()
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)

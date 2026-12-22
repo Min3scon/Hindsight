@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -219,14 +220,21 @@ namespace Hindsight.Editor
             if (ffmpegSearched) return ffmpegFound;
             ffmpegSearched = true;
             string name = Application.platform == RuntimePlatform.WindowsEditor ? "ffmpeg.exe" : "ffmpeg";
-            foreach (string folder in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator))
-            {
-                string candidate;
-                try { candidate = Path.Combine(folder.Trim().Trim('"'), name); }
-                catch (ArgumentException) { continue; }
+            foreach (string candidate in OnPath(name, Environment.GetEnvironmentVariable("PATH")))
                 if (File.Exists(candidate) && HasEncoder(candidate, "libx264")) return ffmpegFound = candidate;
-            }
             return null;
+        }
+
+        /// <summary>Where <paramref name="path"/> (PATH's text) can hold the program.</summary>
+        internal static IEnumerable<string> OnPath(string name, string path)
+        {
+            foreach (string entry in (path ?? string.Empty).Split(Path.PathSeparator))
+            {
+                string folder = entry.Trim().Trim('"'), candidate;
+                try { candidate = Path.Combine(folder, name); }
+                catch (ArgumentException) { continue; }
+                yield return candidate;
+            }
         }
 
         internal static string EncoderOf(HindsightVideoCodec codec)
