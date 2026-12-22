@@ -86,6 +86,8 @@ Faster and lighter:
 
 Fixed:
 
+- Updating Hindsight on Windows while Blender runs no longer leaves it broken after the restart. Until you restart Blender, Hindsight pauses and says "Restart Blender to finish updating Hindsight." (#396)
+- Switching Hindsight on, or updating it, with a file open goes on with that file's history. Before, the next step started a new history. Switching it off also keeps steps that no save has written yet. (#396)
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.

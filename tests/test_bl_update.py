@@ -39,9 +39,11 @@ if PAUSED:              # the new version waits for the restart: the file is sav
     bpy.ops.wm.read_homefile(use_empty=True)
     bpy.ops.wm.open_mainfile(filepath=path)
 import hindsight
-from _bpy_restrict_state import RestrictBlend
-with RestrictBlend():               # as Blender switches every add-on on
+real, bpy.data = bpy.data, object()     # as Blender switches every add-on on (its RestrictBlend misses the bpy module's own)
+try:
     hindsight.register()
+finally:
+    bpy.data = real
 from hindsight.bl import runtime
 ob = bpy.context.view_layer.objects.active
 if ob.mode != "SCULPT":
