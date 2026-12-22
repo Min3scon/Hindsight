@@ -175,14 +175,20 @@ pub fn plan_record(body: &[u8], off: usize) -> Result<(Plan<'_>, usize), String>
     Ok((p, stop))
 }
 
+impl Plan<'_> {
+    /// The bytes its decoded indices and values take.
+    fn out_len(&self) -> u64 {
+        (self.k as u128 * (4 + self.isz as u128 * self.w as u128)).min(u64::MAX as u128) as u64
+    }
+}
+
 pub fn decode_plan(p: &Plan<'_>) -> Result<DDelta, DErr> {
     let (k, isz, w) = (p.k, p.isz, p.w);
     let mut d = DDelta { key: p.key.clone(), exists: p.exists, add: p.add, isz, w, k, idx: Vec::new(), vals: Vec::new() };
     if k == 0 {
         return Ok(d);
     }
-    let nvals = (k as u128 * isz as u128 * w as u128).min(u64::MAX as u128) as u64;
-    if (k as u64 * 4).saturating_add(nvals) > MAX_OUT {
+    if p.out_len() > MAX_OUT {
         return Err(DErr::Msg("delta: implausible size".into()));
     }
     d.idx = vec_zeroed(k * 4)?;
@@ -425,6 +431,16 @@ pub fn sections(body: &[u8], off: &mut usize, n: usize, what: &str) -> Result<Ra
     Ok(r)
 }
 
+/// Counts a record of `n` decoded bytes into `out`, before it is decoded. The body is held meanwhile, so records and body
+/// share MAX_OUT; 64 bytes more for each byte of the blob, for a step that is really big.
+fn room(out: &mut u64, n: u64, body: u64, held: u64) -> Result<(), StepErr> {
+    *out = out.saturating_add(n);
+    if *out > MAX_OUT || !codec::plausible(out.saturating_add(body), held, 64, MAX_OUT) {
+        return corrupt("step blob: damaged (delta: implausible size)");
+    }
+    Ok(())
+}
+
 pub fn decode_v3(b: &[u8]) -> Result<Dec, StepErr> {
     let h = parse_head(b)?;
     let body = codec::decompress(h.payload, Some(h.raw as u64))?;
@@ -433,11 +449,8 @@ pub fn decode_v3(b: &[u8]) -> Result<Dec, StepErr> {
     let mut out_bytes = 0u64;
     for _ in 0..h.n_deltas {
         let (p, next) = plan_record(&body, off).map_err(|e| StepErr::Corrupt(format!("step blob: damaged ({e})")))?;
+        room(&mut out_bytes, p.out_len(), body.len() as u64, b.len() as u64)?;
         let d = decode_plan(&p).map_err(in_step)?;
-        out_bytes += (d.idx.len() + d.vals.len()) as u64;
-        if out_bytes > MAX_OUT {
-            return corrupt("step blob: damaged (delta: implausible size)");
-        }
         deltas.push(d);
         off = next;
     }
@@ -524,11 +537,8 @@ pub fn decode_v1(b: &[u8]) -> Result<Dec, StepErr> {
         // the record is read from the start of its slice; bytes of the slice after it are ignored
         let end = (off as u128 + dh.n as u128).min(body.len() as u128) as usize;
         let (p, _next) = plan_record(&body[..end], off).map_err(dam)?;
+        room(&mut out_bytes, p.out_len(), body.len() as u64, b.len() as u64)?;
         let d = decode_plan(&p).map_err(in_step)?;
-        out_bytes += (d.idx.len() + d.vals.len()) as u64;
-        if out_bytes > MAX_OUT {
-            return corrupt("step blob: damaged (delta: implausible size)");
-        }
         deltas.push(d);
         off = off.saturating_add(dh.n as usize).min(usize::MAX);
         if off > body.len() {
