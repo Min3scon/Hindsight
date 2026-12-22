@@ -7,7 +7,7 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import log, meshio, runtime
+from hindsight.bl import guard, log, meshio, runtime
 
 FILES = {"runtime.py", "meshio.py", "datarec.py", "history.py", "globaltl.py"}
 
@@ -18,6 +18,7 @@ class Thrown(Exception):
 
 def _scene():
     H.fresh()
+    guard.reset()       # what an error of the test before switched off
     obs = [H.make_mesh(60, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC")]
     bpy.context.scene.hindsight.use_global = True
     for i, ob in enumerate(obs):
@@ -110,8 +111,8 @@ def test_error_at_every_line_of_a_jump_over_three_objects():
     finally:
         log.warn = warn
     print(f"  {len(tries)} errors, {failed} stopped the jump, {len(bad)} left a half one; first {bad[:3]}")
+    assert not bad, f"{len(bad)} of {len(tries)} left a half one: {bad[:3]}"
     assert failed > 50, "the errors weren't thrown"
-    assert not bad, f"{len(bad)} of {len(tries)}"
 
 
 def test_the_next_edit_after_a_failed_jump_is_recorded_rightly():
