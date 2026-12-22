@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import bpy
 
-from .. import log
+from .. import idmap, log
 from . import settings
 from .animation import anim_values, owned_action
 from .bones import bones_of, pose_values
@@ -44,30 +44,41 @@ def _put(out: dict, key: str, what: str, fn, *args) -> None:
 
 
 def _ext_part(idb) -> dict:
-    groups = _groups_part(idb) if len(bpy.data.node_groups) else None
-    e = _ext_kept(idb)
-    return {**groups, **e} if groups else e
+    sid = idb.session_uid
+    if not bpy.data.node_groups:
+        return _EXT_CACHE[sid] if sid in _EXT_CACHE else _ext_kept(idb)
+    # D126: the node groups it records, read again only when one of them or what brings it one changed.
+    # Written out here: this runs for every object at every step
+    fc = idmap._FCACHE[0]
+    if fc is None or "ng_seen" not in fc:
+        _part("node groups", look_at_groups)            # (first: it forgets what is kept below)
+    try:
+        # what can bring it one: read every time, a hidden object doesn't tell the depsgraph
+        mods, slots = idb.modifiers, idb.material_slots
+        brings = (mods and [g.session_uid for m in mods if m.type == "NODES" and (g := m.node_group) is not None] or 0,
+                  slots and [m.session_uid for s in slots if (m := s.material) is not None] or 0)
+    except Exception as e:
+        log.error_once(("capture", "node groups", type(e).__name__), f"couldn't read node groups; it is left out: {e}", e)
+        groups = _FAILED
+    else:
+        if sid in _EXT_GROUPS and _EXT_GROUPS[sid][0] == brings:
+            groups = _EXT_GROUPS[sid][1]
+        else:
+            groups = _part("node groups", _groups_part, idb, brings)
+    e = _EXT_CACHE[sid] if sid in _EXT_CACHE else _ext_kept(idb)
+    return {**groups, **e} if groups and groups is not _FAILED else e
 
 
-def _groups_part(ob) -> dict | None:
-    """D126: the node groups it records, read again only when one of them or what brings it one changed."""
-    sid = ob.session_uid
-    _part("node groups", look_at_groups)
-    brings = _part("node groups", _group_users, ob)
-    kept = _EXT_GROUPS.get(sid)
-    if kept is not None and kept[0] == brings:
-        return kept[1]
-    out = _part("node groups", owned_groups, ob)
-    if out is _FAILED or brings is _FAILED:         # read again next time
-        return None if out is _FAILED else out
+def _groups_part(ob, brings) -> dict:
+    out = owned_groups(ob)
     deps = [x for s in ob.material_slots if (m := s.material) is not None for x in (m, m.node_tree) if x is not None]
     for g in groups_of(ob):
         deps.append(g)
         gad = g.animation_data
         if gad is not None and gad.action is not None:          # D146: and the actions they play
             deps.append(gad.action)
-    _depend(sid, deps)
-    _EXT_GROUPS[sid] = brings, out
+    _depend(ob.session_uid, deps)
+    _EXT_GROUPS[ob.session_uid] = brings, out
     return out
 
 
@@ -81,9 +92,6 @@ def _depend(sid, deps) -> None:
 
 def _ext_kept(idb) -> dict:
     sid = idb.session_uid
-    e = _EXT_CACHE.get(sid)
-    if e is not None:
-        return e
     e = {}
     deps = []
     _upd(e, "particle settings", owned_particles, idb)                      # D137
@@ -125,9 +133,3 @@ def _ext_kept(idb) -> dict:
     _depend(sid, deps)
     _EXT_CACHE[sid] = e
     return e
-
-
-def _group_users(ob) -> tuple:
-    """What of an object can bring it node groups: read every time, a hidden object doesn't tell the depsgraph."""
-    return ([g.session_uid for m in ob.modifiers if m.type == "NODES" and (g := m.node_group) is not None],
-            [m.session_uid for s in ob.material_slots if (m := s.material) is not None])

@@ -54,6 +54,7 @@ from .loose import (  # noqa: F401
     _loose_meta, _loose_owner, _make_loose_again, _queue_loose_removals, flush_loose_removals, forget_loose_data,
     scene_loose, write_loose)
 from .snapshots import _LOOSE_GONE, _unused  # noqa: F401
+from . import opened  # noqa: F401
 from .groups import (  # noqa: F401
     _IFACE_SKIP, group_record, interface_items, owned_groups, write_group, write_groups, write_interface)
 from .materials import (  # noqa: F401

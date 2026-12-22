@@ -61,21 +61,8 @@ def group_record(ng, owner=None) -> dict:
     return rec
 
 
+_FIVE = bpy.app.version >= (5, 0, 0)     # a datablock keeps add-on properties apart from custom ones
 _SEEN: dict = {}             # node group session_uid -> what look_at_groups found last
-
-
-def _look(g, owners) -> tuple:
-    own = None
-    for k in g.keys():
-        if k != idmap.UID_PROP:
-            own = id_props(g)
-            break
-    else:
-        five = getattr(g, "bl_system_properties_get", None)
-        if g.asset_data is not None or (five is not None and five() is not None):
-            own = id_props(g)
-    return (g.users, g.use_fake_user, owners and owners.get(g.as_pointer()), g.name, own,
-            None if g.animation_data is None else anim_of(g))
 
 
 def look_at_groups() -> None:
@@ -93,7 +80,16 @@ def look_at_groups() -> None:
             shared = g.users > 1 + g.use_fake_user
             if shared and owners is None:
                 owners = group_owner_map()
-            now[g.session_uid] = _look(g, owners if shared else None)
+            own = None
+            for k in g.keys():
+                if k != idmap.UID_PROP:
+                    own = id_props(g)
+                    break
+            else:
+                if g.asset_data is not None or (_FIVE and g.bl_system_properties_get() is not None):
+                    own = id_props(g)
+            now[g.session_uid] = (g.users, g.use_fake_user, owners.get(g.as_pointer()) if shared else None, g.name, own,
+                                  None if g.animation_data is None else anim_of(g))
     if now == _SEEN:
         return
     if now.keys() != _SEEN.keys() or any(v[0] != _SEEN[k][0] for k, v in now.items()):
@@ -119,21 +115,29 @@ def groups_written() -> None:
         fc.pop("ng_seen", None)
 
 
+def as_older(o, v):
+    """The group record v in the form o has: v itself, or a copy without what a build from before #253, #256 left out."""
+    if not isinstance(v, dict) or not isinstance(o, dict):
+        return v
+    older = any(r[0] == "PANEL" and len(r) < 7 for r in o.get("iface") or ())
+    if not older and "props" in o:
+        return v
+    w = {**v, "iface": [r[:6] for r in v.get("iface") or ()]} if older else dict(v)
+    if "props" not in o:
+        w.pop("props", None)
+    return w
+
+
 def as_now(old: dict, new: dict) -> dict:
     """What of new says the same as old, which a build from before #253 and #256 recorded: that one left out a group's
     properties, which panel its rows are in, and what making it again needs."""
     out = {}
     for k, v in new.items():
         aid, p = k
-        if p.startswith(NG_PREFIX) and isinstance(v, dict) and isinstance(o := old.get(k), dict):
-            rows, was = v.get("iface") or [], o.get("iface") or []
-            older = any(r[0] == "PANEL" and len(r) < 7 for r in was)
-            if older or "props" not in o:
-                w = {**v, "iface": [r[:6] for r in rows]} if older else dict(v)
-                if "props" not in o:
-                    w.pop("props", None)
-                if same(o, w):
-                    out[k] = v
+        if p.startswith(NG_PREFIX):
+            w = as_older(old.get(k), v)
+            if w is not v and same(old[k], w):
+                out[k] = v
         elif p.startswith(META_PREFIX) and k not in old and (aid, NG_PREFIX + p[len(META_PREFIX):]) in old:
             out[k] = v
     return out
