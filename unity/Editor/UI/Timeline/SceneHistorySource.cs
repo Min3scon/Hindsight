@@ -14,7 +14,7 @@ namespace Hindsight.Editor.Timeline
     /// restores only that object (#270).</summary>
     public sealed class SceneHistorySource : ITimelineSource, IDisposable
     {
-        public const string CaptureLock = "a time-lapse is captured";
+        public const string CaptureLock = "a time lapse is being made";
 
         private readonly Func<Scene> scene;
         private readonly string engineProblem;
@@ -139,11 +139,11 @@ namespace Hindsight.Editor.Timeline
 
         public int ClearHistory() => Clear(-1);
 
-        /// <summary>Keeps the newest <paramref name="keepLast"/> steps (none at 0 or -1); the scene isn't changed.</summary>
+        /// <summary>Keeps the newest <paramref name="keepLast"/> steps of the branch the scene is on, and the other branches; -1: nothing.</summary>
         private int Clear(int keepLast)
         {
-            try { return HindsightSceneCapture.ClearSceneHistory(HindsightSceneCapture.GetSceneIdForHistory(scene()), keepLast > 0 ? keepLast : -1); }
-            catch (InvalidOperationException e)   // a capture error: what was pending in other scenes would be lost
+            try { return HindsightSceneCapture.ClearSceneHistory(HindsightSceneCapture.GetSceneIdForHistory(scene()), keepLast); }
+            catch (InvalidOperationException e)   // a capture error, or a history file that is not the one shown: nothing was cleared
             {
                 Debug.LogWarning(e.Message);
                 return 0;

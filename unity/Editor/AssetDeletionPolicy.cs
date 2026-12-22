@@ -26,7 +26,7 @@ namespace Hindsight.Data
             }
             catch (ArgumentException e) // not UTF-8, no header, or a line that is not an asset GUID
             {
-                throw new InvalidDataException("Damaged asset-deletion policy; refusing to expose history.", e);
+                throw new InvalidDataException("Hindsight's list of deleted assets is damaged, so the history stays closed.", e);
             }
         }
 

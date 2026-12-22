@@ -91,10 +91,10 @@ namespace Hindsight.Editor
             float rightInset = Mathf.Min(15, rect.width * 0.06f);
             var label = new Rect(rect.x + padding, rect.y + 3, labelWidth, 18);
             string buttonText = HindsightTimelineReplay.IsPreviewing
-                ? compact ? "Exit" : "Exit Preview"
+                ? compact ? "Exit" : "Exit preview"
                 : compact ? "H" : "Hindsight";
             if (GUI.Button(label, new GUIContent(buttonText,
-                HindsightTimelineReplay.IsPreviewing ? "Return to the live scene" : "Open Hindsight Settings"), EditorStyles.toolbarButton))
+                HindsightTimelineReplay.IsPreviewing ? "Close the preview and go back to your scene" : "Open Hindsight Settings"), EditorStyles.toolbarButton))
             {
                 if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
                 else HindsightSettingsWindow.Open();
@@ -183,13 +183,13 @@ namespace Hindsight.Editor
                 ? compact ? selectedStep.ToString("N0") + "/" + recordCount.ToString("N0") : selectedStep.ToString("N0") + " / " + recordCount.ToString("N0")
                 : compact ? recordCount.ToString("N0") : recordCount.ToString("N0") + " steps";
             string granularity = visibleSegments > 0
-                ? "Timeline dividers group about " + changesPerSegment.ToString("N0") + " changes per segment. "
+                ? "The marks on the bar are about " + changesPerSegment.ToString("N0") + (changesPerSegment == 1 ? " step apart. " : " steps apart. ")
                 : track.width < MinimumTrackWidthForDividers
-                    ? "Timeline dividers are hidden at this width. "
+                    ? "The bar is too narrow to show marks. "
                     : string.Empty;
             GUI.Label(countLabel, new GUIContent(countText,
-                "Recorded scene changes. Drag to preview any exact step. " + granularity
-                + "Press Escape or Exit Preview to return."), EditorStyles.miniLabel);
+                "The steps of this scene. Drag the bar to preview any step; your scene doesn't change. " + granularity
+                + "Press Escape or Exit preview to go back."), EditorStyles.miniLabel);
         }
 
         private static int GetVisibleSegmentCount(int recordCount, float trackWidth)

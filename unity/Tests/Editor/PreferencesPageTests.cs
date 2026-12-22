@@ -83,7 +83,7 @@ namespace Hindsight.Editor.Tests
             var provider = HindsightSettingsProvider.Create();
             Assert.AreEqual("Preferences/Hindsight", provider.settingsPath);
             Assert.AreEqual(SettingsScope.User, provider.scope);
-            Assert.IsTrue(provider.HasSearchInterest("Record Everything"));
+            Assert.IsTrue(provider.HasSearchInterest("Record everything"));
             Assert.IsTrue(provider.HasSearchInterest("timeline"));
             Assert.IsNotNull(provider.activateHandler, "the page is UI Toolkit");
             var root = new VisualElement();

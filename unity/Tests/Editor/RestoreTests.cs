@@ -42,6 +42,7 @@ namespace Hindsight.Editor.Tests
         public void TearDown()
         {
             EngineStepWriter.CheckpointEvery = savedEvery;
+            HindsightSceneCapture.RecordCaptured -= NoteCatchUp; // left on, the next test counts each step twice
             catchUps.Clear();
             if (HindsightSceneCapture.StepWriter is EngineStepWriter own) { HindsightSceneCapture.StepWriter = null; own.Dispose(); }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -306,7 +307,7 @@ namespace Hindsight.Editor.Tests
             yield return null;
 
             // A new editor session keeps no SessionState (the key is the recorder's), and the scene is read again.
-            SessionState.EraseString("Hindsight.ObjectRestored." + made.GetInstanceID());
+            SessionState.EraseString("Hindsight.ObjectRestored." + SessionId.Of(made));
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return null;
             scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
@@ -325,6 +326,35 @@ namespace Hindsight.Editor.Tests
         // ---- #269: what changed while nothing recorded (Record off, outside Unity) is one step.
 
         private readonly List<KeyValuePair<string, int>> catchUps = new List<KeyValuePair<string, int>>();
+
+        // c under b under a, then a under c: b stays under a, and each way one object goes below its own child (#366).
+        [UnityTest]
+        public IEnumerator AJumpAcrossSwappedParentsRestoresBothWays()
+        {
+            yield return RecordThreeCubes();
+            Transform a = GameObject.Find("HS269_0").transform, b = GameObject.Find("HS269_1").transform, c = GameObject.Find("HS269_2").transform;
+            string Parents() => string.Join(" ", Array.ConvertAll(new[] { a, b, c }, t => (t.parent != null ? t.parent.name : "-") + t.localPosition));
+            IEnumerator Under(Transform child, Transform parent)
+            {
+                int before = writer.StepCount(sceneId);
+                Undo.IncrementCurrentGroup();
+                Undo.SetTransformParent(child, parent, "Parent");
+                yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the step of a new parent");
+                yield return Quiet(writer, sceneId);
+            }
+            yield return Under(b, a);
+            yield return Under(c, b);
+            int first = writer.Position(sceneId);
+            string wasFirst = Parents();
+            yield return Under(c, null);
+            yield return Under(a, c);
+            int last = writer.Position(sceneId);
+            string wasLast = Parents();
+            Jumps.JumpTo(sceneId, first);
+            string back = Parents();
+            Jumps.JumpTo(sceneId, last);
+            Assert.AreEqual(wasFirst + " | " + wasLast, back + " | " + Parents());
+        }
 
         /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
         private void NoteCatchUp(Hindsight.Data.HistoryRecord record)
@@ -370,6 +400,28 @@ namespace Hindsight.Editor.Tests
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
             yield return null;
             Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
+        }
+
+        [UnityTest]
+        public IEnumerator ASavedCopyIsNotASaveOfTheScene()
+        {
+            yield return RecordThreeCubes();
+            int saved = writer.StepCount(sceneId);
+            Transform cube = GameObject.Find("HS269_0").transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(cube, "Move");
+            cube.position = new Vector3(0, 9, 0);
+            yield return WaitUntil(() => writer.StepCount(sceneId) > saved, "the step of the move");
+            yield return Quiet(writer, sceneId);
+            string copy = scene.path.Replace(".unity", "_copy.unity");
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, copy, true), "the copy saves");
+                yield return Reopen();
+                Assert.AreEqual(0f, GameObject.Find("HS269_0").transform.position.y, "the scene's own file never had the move");
+                Assert.AreEqual(saved, writer.Position(sceneId), "the history is where the scene's own file was saved");
+            }
+            finally { AssetDatabase.DeleteAsset(copy); }
         }
 
         [UnityTest]

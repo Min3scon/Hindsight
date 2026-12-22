@@ -188,6 +188,90 @@ namespace Hindsight.Editor.Tests
             Assert.Throws<InvalidDataException>(() => store.Get(hash));
         }
 
+        // "empty", "zeros": what a power cut leaves under the right name. "blocked": it can't be written (full disk, no rights).
+        [TestCase("sound")] [TestCase("empty")] [TestCase("zeros")] [TestCase("blocked")]
+        public void AJumpNeverLosesTheVersionItWritesOver(string how)
+        {
+            string path = Folder + "/kept.txt", hash, folder, block = null;
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            byte[] old = Encoding.UTF8.GetBytes("old " + Guid.NewGuid()), now;
+            do
+            {
+                now = Encoding.UTF8.GetBytes("now " + Guid.NewGuid());
+                hash = AssetBlobStore.Hash(now);
+                folder = Path.Combine(store.Root, hash.Substring(0, 2));
+            } while (Directory.Exists(folder));
+            try
+            {
+                if (how == "blocked") File.WriteAllBytes(block = folder, new byte[0]);
+                else if (how != "sound")
+                {
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllBytes(Path.Combine(folder, hash), new byte[how == "zeros" ? 64 : 0]);
+                }
+                File.WriteAllBytes(path, now);
+                AssetDatabase.ImportAsset(path);
+                string guid = AssetDatabase.AssetPathToGUID(path), before = store.Put(old);
+                HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { { guid, new AssetChange { guid = guid, path = path, after = before, metaAfter = "" } } });
+                store.Flush();
+                CollectionAssert.AreEqual(how == "blocked" ? now : old, File.ReadAllBytes(path), "the asset in the project");
+                if (how != "blocked") CollectionAssert.AreEqual(now, store.Get(hash), "the version the jump wrote over");
+            }
+            finally { if (block != null) File.Delete(block); }
+        }
+
+        // The preview's side of #365. "empty": what a power cut leaves of the live version's copy. "blocked": the copy is gone
+        // and can't be written again (a folder has its name).
+        [UnityTest]
+        public IEnumerator APreviewNeverLosesTheLiveVersion([Values("sound", "empty", "blocked")] string how)
+        {
+            string path = Folder + "/HS_Live.mat", block = null;
+            yield return Made(() => AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")), path));
+            byte[] old = File.ReadAllBytes(path);
+            var random = new System.Random();
+            yield return Step(() => Edit(Load<Material>(path), m => m.color = new Color((float)random.NextDouble(), (float)random.NextDouble(), 0.5f)));
+            byte[] now = File.ReadAllBytes(path), shown;
+            HindsightAssetHistory.Store.Flush();
+            string copy = Directory.GetFiles(HindsightAssetHistory.Store.Root, OnlyAsset(path).after, SearchOption.AllDirectories)[0];
+            int index = -1;
+            yield return StepIndex(captured[0].Id, i => index = i);
+            try
+            {
+                if (how == "empty") File.WriteAllBytes(copy, new byte[0]);
+                if (how == "blocked") { File.Delete(copy); Directory.CreateDirectory(block = copy); }
+                Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, index), "the preview should open");
+                yield return Settled();
+                shown = File.ReadAllBytes(path);
+                HindsightTimelineReplay.EndPreview();
+                yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+                yield return Quiet();
+            }
+            finally { if (block != null) Directory.Delete(block); }
+            CollectionAssert.AreEqual(now, File.ReadAllBytes(path), "the live version is back after the preview");
+            CollectionAssert.AreEqual(how == "blocked" ? now : old, shown, "the asset in the preview");
+        }
+
+        [Test]
+        public void AStoredVersionIsReadAgainOnlyWhenItsSizeOrDateChanged()
+        {
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            byte[] bytes = Encoding.UTF8.GetBytes("stamp " + Guid.NewGuid());
+            string hash = store.Put(bytes);
+            store.Flush();
+            string file = Directory.GetFiles(store.Root, hash, SearchOption.AllDirectories)[0];
+            DateTime written = File.GetLastWriteTimeUtc(file);
+            byte[] blob = File.ReadAllBytes(file);
+            blob[blob.Length - 1] ^= 0xFF; // damage that only reading it can show
+            File.WriteAllBytes(file, blob);
+            File.SetLastWriteTimeUtc(file, written);
+            Assert.IsTrue(store.Holds(hash), "the same size and date: not read again");
+            File.SetLastWriteTimeUtc(file, written.AddMinutes(1));
+            Assert.IsFalse(store.Holds(hash), "another date: read again");
+            store.Put(bytes);
+            store.Flush();
+            CollectionAssert.AreEqual(bytes, store.Get(hash), "and written again");
+        }
+
         // ---- Helpers
 
         private IEnumerator RecordAndWalk(string path, Action edit, Func<object> read)
@@ -295,6 +379,136 @@ namespace Hindsight.Editor.Tests
         // #218 x #224: saving a scene writes its .hindsight file under Assets, which is history, not an asset change.
         [Test]
         public void TheHistoryFileIsNeverAnAssetChange() => Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/Level.hindsight"));
+
+        // A step's asset is named as the disk names it, and is of a kind a recording stores.
+        [TestCase("Name.txt.", false)]
+        [TestCase("Name.txt ", false)]
+        [TestCase("Sub./Name.txt", false)]
+        [TestCase("Sub /Name.txt", false)]
+        [TestCase(".Sub/Name.txt", false)]
+        [TestCase("Name.txt.meta", false)]
+        [TestCase("Name.so", true)]
+        [TestCase("Name.xex", true)]
+        [TestCase("Name.nro", true)]
+        [TestCase("Name.storyboard", true)]
+        [TestCase("Name.dll", false)]
+        [TestCase("Name.cs", false)]
+        [TestCase("Name.bundle/Contents/Name", false)]
+        [TestCase("Name.txt\u00a0", false)]
+        [TestCase("Name.xcframework/Info.plist", false)]
+        [TestCase("Name.inputactions", true)]
+        [TestCase("Name.gradle", true)]
+        [TestCase("Name.config", true)]
+        [TestCase("Name.blend", true)]
+        [TestCase("Name.ma", true)]
+        [TestCase("Name.max", true)]
+        [TestCase("Name.v2.txt", true)]
+        [TestCase("Name~1.txt", true)]
+        [TestCase("Console.mat", true)]
+        public void OnlyWhatARecordingStoresIsRecordable(string name, bool recordable)
+            => Assert.AreEqual(recordable, HindsightAssetHistory.Recordable(Folder + "/" + name));
+
+        [TestCase("Nul.txt")]
+        [TestCase("com1.mat")]
+        [TestCase("Aux")]
+        [TestCase("Con .txt")]
+        [Platform(Include = "Win")]
+        public void ADeviceNameIsNotAnAsset(string name) => Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/" + name));
+
+        [Test]
+        public void ARestoreWritesNoOtherNameThanTheStepGives()
+        {
+            string hash = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text"));
+            string guid = Guid.NewGuid().ToString("N");
+            HindsightAssetHistory.Restore(new Dictionary<string, AssetChange>
+                { [guid] = new AssetChange { guid = guid, path = Folder + "/Other.txt.", after = hash, metaAfter = "" } });
+            Assert.IsFalse(File.Exists(Folder + "/Other.txt"));
+        }
+
+        [Test]
+        [Platform(Include = "Win")]
+        public void ARestoreMakesNoFileThroughALink()
+        {
+            string target = Path.Combine(Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N")), link = Path.GetFullPath(Folder + "/Link");
+            Directory.CreateDirectory(target);
+            try
+            {
+                using (var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+                    made.WaitForExit();
+                Assert.IsTrue(Directory.Exists(link), "the link was made");
+                RestoreText(Folder + "/Link/Name.txt");
+                Assert.IsEmpty(Directory.GetFileSystemEntries(target));
+                RestoreText(Folder + "/New/Name.txt");
+                Assert.IsTrue(File.Exists(Folder + "/New/Name.txt"), "a new folder is no link");
+            }
+            finally
+            {
+                if (Directory.Exists(link)) Directory.Delete(link);
+                Directory.Delete(target, true);
+            }
+        }
+
+        private static void RestoreText(string path)
+        {
+            string guid = Guid.NewGuid().ToString("N");
+            HindsightAssetHistory.Restore(new Dictionary<string, AssetChange>
+                { [guid] = new AssetChange { guid = guid, path = path, after = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text")), metaAfter = "" } });
+        }
+
+        // One question per jump: canceled, it changes nothing; Undo and Redo of it ask nothing.
+        [UnityTest]
+        public IEnumerator AJumpAsksOnce()
+        {
+            string path = Folder + "/A.gradle", folder = HindsightRecordedAssets.Folder, sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Func<string, int> ask = HindsightAssetHistory.Ask;
+            int asked = 0, answer = 1;
+            foreach (string text in new[] { "one", "two" })
+            {
+                File.WriteAllText(path, text);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                yield return Quiet();
+            }
+            int last = HindsightRestore.Instance.Position(sceneId);
+            Assert.GreaterOrEqual(last, 2, "a step for each version");
+            try
+            {
+                HindsightAssetHistory.Ask = files => { asked++; return answer; };
+                HindsightRecordedAssets.Folder = OwnRecordedAssets.NewFolder(); // as on another computer
+                HindsightRestore.Instance.JumpTo(sceneId, last - 1);
+                Assert.AreEqual((1, last, "two"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "canceled");
+                answer = 2;
+                HindsightRestore.Instance.JumpTo(sceneId, last - 1);
+                Assert.AreEqual((2, last - 1, "one"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "written back");
+                Undo.PerformUndo();
+                Assert.AreEqual((2, last, "two"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "undone");
+                HindsightRecordedAssets.Folder = OwnRecordedAssets.NewFolder();
+                Undo.PerformRedo();
+                Assert.AreEqual((2, last - 1, "two"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "redone on another computer: left, no question");
+            }
+            finally
+            {
+                HindsightAssetHistory.Ask = ask;
+                HindsightRecordedAssets.Folder = folder;
+            }
+        }
+
+        [Test]
+        [Platform(Include = "Win")]
+        public void AShortNameIsNotTheFilesOwnName()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                File.WriteAllText(Path.Combine(folder, "LongFileName.txt"), "");
+                Assume.That(File.Exists(Path.Combine(folder, "LONGFI~1.TXT")), "this drive makes no short names");
+                Assert.IsTrue(HindsightAssetHistory.IsShortName(folder, "LONGFI~1.TXT"));
+                File.WriteAllText(Path.Combine(folder, "Own~1.txt"), "");
+                Assert.IsFalse(HindsightAssetHistory.IsShortName(folder, "own~1.txt"), "a file's own name may look like one");
+                Assert.IsFalse(HindsightAssetHistory.IsShortName(folder, "New~1.txt"), "and so may a new file's");
+            }
+            finally { Directory.Delete(folder, true); }
+        }
 
         // The review on #173, problem 8: a step's asset path and hashes come from a file that can be crafted or shared.
         [Test]

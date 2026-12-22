@@ -114,6 +114,18 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator RemovingTheScenesLastObjectKeepsRecording()
+        {
+            int start = source.Read(TimelineScope.Global).Length;
+            var go = new GameObject("HS_Last");
+            yield return WaitUntil(() => source.Read(TimelineScope.Global).Length > start, "the new object's step");
+            int made = source.Read(TimelineScope.Global).Length;
+            UnityEngine.Object.DestroyImmediate(go);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null || source.Read(TimelineScope.Global).Length > made, "the removal's step");
+            Assert.IsNull(HindsightSceneCapture.LastError, "a scene without objects must not stop the recorder (Unity 6000.7)");
+        }
+
+        [UnityTest]
         public IEnumerator BranchesAreListedAndAnotherOneCanBeRestored()
         {
             int start = Jumps.Length(sceneId);

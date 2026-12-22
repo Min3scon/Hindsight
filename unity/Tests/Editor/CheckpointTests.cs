@@ -209,7 +209,7 @@ namespace Hindsight.Editor.Tests
                     fresh.Baseline("scene-a", Grid(3));
                     for (int i = 1; i <= 23; i++) fresh.Write(Move("scene-a", "o" + (i % 3), i));
                     fresh.DamageCheckpoint("scene-a", 20);
-                    LogAssert.Expect(LogType.Warning, new Regex("checkpoint at step 20 of scene-a is damaged.*step 10"));
+                    LogAssert.Expect(LogType.Warning, new Regex("full copy of the scene at step 20 of scene-a is damaged.*step 10"));
                     SceneState state = fresh.StateAt("scene-a", 23, out JumpInfo info);
                     Assert.AreEqual(10, info.CheckpointStep);
                     Assert.AreEqual(13, info.DiffsApplied);
@@ -273,7 +273,7 @@ namespace Hindsight.Editor.Tests
             Scene scene = EditorSceneManager.NewPreviewScene();
             try
             {
-                var ids = new Dictionary<int, string>();
+                var ids = new Dictionary<SessionId, string>();
                 var all = new List<GameObject>();
                 for (int i = 0; i < 5000; i++)
                 {
@@ -282,11 +282,11 @@ namespace Hindsight.Editor.Tests
                     SceneManager.MoveGameObjectToScene(go, scene);
                     if (i >= 10 && i % 10 != 0) go.transform.SetParent(all[i - i % 10].transform, false);
                     go.transform.localPosition = new Vector3(i % 71, i % 13, i % 29);
-                    ids[go.GetInstanceID()] = "o" + i;
+                    ids[SessionId.Of(go)] = "o" + i;
                     all.Add(go);
                 }
                 var clock = Stopwatch.StartNew();
-                SceneState baseline = SceneState.Read(scene, go => ids[go.GetInstanceID()]);
+                SceneState baseline = SceneState.Read(scene, go => ids[SessionId.Of(go)]);
                 double readMs = clock.Elapsed.TotalMilliseconds;
 
                 EngineStepWriter.CheckpointEvery = EngineStepWriter.DefaultCheckpointEvery;

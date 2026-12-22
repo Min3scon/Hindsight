@@ -264,7 +264,7 @@ namespace Hindsight.Editor.Tests
                     Assert.Greater(new FileInfo(path).Length, HindsightTimelapseVideo.BudgetBytes(1280, 720) / HindsightTimelapseVideo.FramesPerSecond / SecondsPerBudget,
                         "one noisy frame is over its share of the budget");
                     StringAssert.Contains("ffmpeg", video.SizeNotice, "it names the missing ffmpeg");
-                    StringAssert.Contains("size budget", video.SizeNotice);
+                    StringAssert.Contains("target size", video.SizeNotice);
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(frame); }
@@ -430,11 +430,12 @@ namespace Hindsight.Editor.Tests
             int count = 0;
             for (int s = 0; s < frames; s++)
             {
-                if (Kind(s, count) == 1) shots[s] = new Bounds(Spiral(Nudged(s, count)) + Vector3.up, new Vector3(1.6f, 2f, 1.4f));
-                else if (Kind(s, count) == 2) shots[s] = new Bounds(Spiral(count++) + Vector3.up, new Vector3(1f, 2f, 1f));
+                if (s > 0) shots[s] = shots[s - 1];     // the whole model so far
+                if (Kind(s, count) == 1) HindsightCamrig.Encapsulate(ref shots[s], new Bounds(Spiral(Nudged(s, count)) + Vector3.up, new Vector3(1.6f, 2f, 1.4f)));
+                else if (Kind(s, count) == 2) HindsightCamrig.Encapsulate(ref shots[s], new Bounds(Spiral(count++) + Vector3.up, new Vector3(1f, 2f, 1f)));
             }
-            path = HindsightCamrig.Plan(shots, camera.transform.rotation, camera.fieldOfView, camera.aspect, false,
-                HindsightTimelapseVideo.FramesPerSecond / 2);
+            path = HindsightCamrig.Plan(shots, null, camera.transform.rotation, camera.fieldOfView, camera.aspect, false, 0f,
+                HindsightTimelapseVideo.FramesPerSecond);
         }
 
         /// <summary>0: nothing visible changes; 1: a recent object moves; 2: an object is added.</summary>

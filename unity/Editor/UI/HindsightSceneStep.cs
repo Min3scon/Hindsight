@@ -277,7 +277,7 @@ namespace Hindsight.Editor
             Meta[] items = null;
             try { if (metas != null) items = HindsightJson.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
             catch (ArgumentException) { }
-            if (items == null || items.Length != steps.Count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
+            if (items == null || items.Length != steps.Count) throw new InvalidDataException("its step details are damaged or do not match its steps");
             var records = new List<HistoryRecord>(steps.Count);
             for (int i = 0; i < steps.Count; i++) records.Add(items[i].ToRecord(steps[i]));
             return records;
@@ -298,7 +298,7 @@ namespace Hindsight.Editor
             Meta[] items = null;
             try { items = HindsightJson.FromJson<Metas>("{\"items\":" + Encoding.UTF8.GetString(metas) + "}").items; }
             catch (ArgumentException) { }
-            if (items == null || items.Length != count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
+            if (items == null || items.Length != count) throw new InvalidDataException("its step details are damaged or do not match its steps");
             var list = new List<string>(count);
             foreach (Meta item in items) list.Add(JsonUtility.ToJson(item));
             return list;
@@ -327,7 +327,7 @@ namespace Hindsight.Editor
             {
                 Meta meta;
                 try { meta = HindsightJson.FromJson<Meta>(json); }
-                catch (ArgumentException e) { throw new InvalidDataException("a journal step's metadata is not JSON", e); }
+                catch (ArgumentException e) { throw new InvalidDataException("a step's details are damaged", e); }
                 return meta.ToRecord(payload);
             }
 
@@ -336,7 +336,7 @@ namespace Hindsight.Editor
                 try { return new HistoryRecord(Guid.ParseExact(id ?? "", "N"), ticks, scene, branch, kind, schema, payload, hasAssets ? assets : null); }
                 catch (Exception e) when (e is ArgumentException || e is FormatException)
                 {
-                    throw new InvalidDataException("a step's metadata is not a Unity step's: " + e.Message, e);
+                    throw new InvalidDataException("a step's details are not from Unity: " + e.Message, e);
                 }
             }
         }
