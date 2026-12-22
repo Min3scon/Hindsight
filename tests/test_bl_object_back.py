@@ -6,8 +6,8 @@ Run: blender -b --factory-startup --python tests/test_bl_object_back.py (or test
 """
 import os, shutil, sys, tempfile, threading; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import bpy      # first: the bpy module has no bmesh before it
 import bmesh
-import bpy
 import numpy as np
 
 import tests.harness as H
