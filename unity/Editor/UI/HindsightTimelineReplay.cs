@@ -323,7 +323,8 @@ namespace Hindsight.Editor
 
         private void ProcessStepChunk()
         {
-            if (records == null || activePreview != this || !sceneCloneComplete)
+            // Entering Play Mode can close the stage's scene, and the copies in it, one update before the stage itself closes.
+            if (records == null || activePreview != this || !sceneCloneComplete || !scene.IsValid())
             {
                 EditorApplication.update -= ProcessStepChunk;
                 return;
