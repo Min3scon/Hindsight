@@ -18,7 +18,7 @@ import bpy
 from ..core.history import DATA_MARK, MeshState
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 
@@ -1060,6 +1060,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             continue
+        hist = rt.reg().history_for(uid)
+        if hist is not None and hist.away() and hist.enabled and not hist.held() and (
+                idb is not None and _still_left(hist, uid, idb) or not rt.keep_later(hist)):
+            continue                # nothing but what Blender's undo left, or the user is asked first
         mesh_step = None
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
@@ -1685,8 +1689,8 @@ def _written(ob, written):
 def on_undo(direction: str = "undo") -> None:
     """After Blender's undo or redo: re-read tracked datablocks. If they now match the state before
     (undo) or after (redo) a Hindsight jump, the cursor follows; if they match a neighbouring step,
-    the cursor moves there, or to the step whose recorded shape the mesh has; anything else
-    leaves state and cursor, and the next jump writes the mesh whole (nothing is recorded)."""
+    the cursor moves to the nearest step that has what is on screen; if none has, state and cursor stay
+    and the panel says so (nothing is recorded)."""
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
@@ -1737,15 +1741,16 @@ def _on_undo(direction: str):
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
-    jumped = set(moved)
+    jumped, todo = set(moved), {}
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in jumped:
             st.values = vals                # its mesh state was read again above
+            h.off.pop(uid, None)
             continue
         idb = idmap.find(uid)
-        mesh_step, held, read = None, False, False
+        mesh_step, read = None, False
         me = left.get(uid)
         if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode in ("OBJECT", "EDIT") and st.counts \
                 and (me is not None or not mesh_owned_elsewhere(idb)):
@@ -1753,46 +1758,34 @@ def _on_undo(direction: str):
             mesh_step = _observe_undone(idb, st, me)
             read = True
             rt._NATIVE_PENDING.discard(uid)
-        key = ("scene", adapters.SCENE_NAME)
-        # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
-        diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
-        if (diff or mesh_step is not None) and h is not None and h.uid not in moved:
-            # the direction Blender went first: after a step that returned to an earlier state,
-            # both neighbours can match
-            order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" else \
-                ((h.cursor - 1, True), (h.cursor, False))
-            for idx, inverse in order:
-                d = -1 if inverse else 1
-                if _switch_of(h, idx, idx + d):
-                    idx += d            # D231: the switch its operation recorded with it is crossed with it
-                if 0 <= idx < len(h.entries) and _step_matches(h.entries[idx].load(), uid, diff, mesh_step,
-                                                               st, inverse):
-                    h.cursor = idx if inverse else idx + 1
-                    if _switch_of(h, h.cursor - inverse, idx):
-                        h.cursor += d
-                    moved.add(h.uid)
-                    held = True
-                    break
-        if h is None or me is not None:
-            held = True
-        elif mesh_step is not None and not held:
-            # over more than one step, or to a shape no step has: its state stays the recorded one, so that no
-            # difference is ever added to the other, and the next jump writes the mesh whole
-            p = None if h.uid in moved else undone_to(h, uid, st, mesh_step, vals)
-            if p is None:
-                leave_loose(h, uid, st, mesh_step, idb)
-            else:
-                h.cursor, held = p, True
-                moved.add(h.uid)
+        if h is not None:
+            todo.setdefault(h.uid, (h, {}))[1][uid] = (st, vals, mesh_step, read, me)
+            continue
         st.values = vals
-        if mesh_step is not None and held:
+        if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
-            if h is not None:
-                h.note(uid, st)
-        elif mesh_step is None and h is not None and read:
-            h.settle(uid, st)
-            if held:
-                h.note(uid, st)             # a step of values alone: its mesh is the recorded one there too
+    for h, found in todo.values():
+        p = position_of(h, {u: f[:3] for u, f in found.items()}, direction)
+        if p is not None and p != h.cursor:
+            h.cursor = p
+            moved.add(h.uid)
+        for uid, (st, vals, mesh_step, read, me) in found.items():
+            # the state is always the cursor's: it takes over what is on screen only with a position that fits
+            if p is None and _off(st, vals):
+                h.off[uid] = vals
+            else:
+                h.off.pop(uid, None)
+                st.values = vals
+            if mesh_step is not None:
+                if p is None and me is None:
+                    leave_loose(h, uid, st, mesh_step, idmap.find(uid))
+                else:
+                    rt._apply_to_state(st, mesh_step)
+                    h.note(uid, st)
+            elif read:
+                h.settle(uid, st)
+                if h.uid in moved:
+                    h.note(uid, st)         # a step of values alone: its mesh is the recorded one there too
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
@@ -1853,26 +1846,102 @@ def leave_loose(h, uid: str, st, step, ob) -> None:
         _LEFT[uid] = _after(st, step).checksums()
 
 
+def _still_left(h, uid: str, idb) -> bool:
+    """Is uid's data on screen what Blender's undo left there, with no change since?"""
+    st = _state(uid)
+    if _data_diff(h.off.get(uid, st.values), capture(idb)):
+        return False
+    if uid not in _MESH_DIRTY or getattr(idb, "type", "") != "MESH" or idb.mode != "OBJECT" or mesh_owned_elsewhere(idb):
+        return True
+    step = _rt()._observe(idb, st, True, "Undo", "OBJECT")
+    return step is None or only_left(h, uid, st, step)
+
+
+def forget_left(uid: str) -> None:
+    _LEFT.pop(uid, None)
+
+
+def mark(uid: str, mesh: bool) -> None:
+    """Look at uid at the next commit, at its mesh too"""
+    _DIRTY[uid] = _now()
+    if mesh:
+        _MESH_DIRTY.add(uid)
+
+
+def put_back(h) -> None:
+    """Before a jump: the recorded values of the cursor, where Blender's undo left others."""
+    for uid in list(h.off):
+        idb = idmap.find(uid)
+        if idb is not None:
+            keys = {}
+            for a, path in _off(_state(uid), capture(idb)):
+                keys.setdefault(a, set()).add(path)
+            write(idb, _state(uid), keys)
+        h.off.pop(uid)
+
+
 def only_left(h, uid: str, st, step) -> bool:
     """Is step nothing but what Blender's undo left there, with no edit since? Recorded, it would drop the undone steps."""
     return uid in h.loose and uid in _LEFT and _after(st, step).checksums() == _LEFT[uid]
 
 
-def undone_to(h, uid: str, st, mesh_step, vals: dict) -> int | None:
-    """The position whose recorded data Blender's undo or redo put back by crossing more than one step: the mesh by its
-    checksums, the values by crossing the records. None if there is none, or other objects' steps are in between."""
-    new = _after(st, mesh_step)
-    p = h.find(uid, new)
-    if p is None:
-        return None
-    path = h.entries[min(p, h.cursor):max(p, h.cursor)]
-    if any(e.target != uid or (e.meta.get("extra") or {}).get("mesh") for e in path):
-        return None
-    for e in path if p > h.cursor else path[::-1]:
-        for r in e.load().records:
-            if r.target == uid:
-                new.apply_record(r, p > h.cursor)
-    return None if _data_diff(new.values, vals) else p
+def _off(st, vals: dict) -> dict:
+    """What differs between the recorded values and those on screen"""
+    key = ("scene", adapters.SCENE_NAME)
+    # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
+    return _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
+
+
+def position_of(h, found: dict, direction: str) -> int | None:
+    """The position nearest the cursor that has what is on screen of every member, or None. found: uid -> (its state, the
+    values on screen, the step from its state's mesh to the one on screen). Of two as near, the way Blender went: after a
+    step that returned to an earlier state both can fit."""
+    off = {u: _off(st, vals) for u, (st, vals, _m) in found.items()}
+    if not any(off.values()) and all(m is None for _s, _v, m in found.values()):
+        return h.cursor
+    sums = {u: (st if m is None else _after(st, m)).checksums().items() for u, (st, _v, m) in found.items()}
+    ways = [_walk(h, found, {u: dict(d) for u, d in off.items()}, sums, way)
+            for way in ((1, -1) if direction == "redo" else (-1, 1))]
+    while ways:
+        for w in list(ways):
+            p = next(w, None)
+            if p is None:
+                ways.remove(w)
+            elif p >= 0:
+                return p
+    return None
+
+
+def _walk(h, found: dict, off: dict, sums: dict, way: int):
+    """Position by position from the cursor, the way given: the position if it fits, else -1. off: uid -> the values that
+    differ from the screen there, kept up to date from the records of each step crossed."""
+    away = {u for u, (_s, _v, m) in found.items() if m is not None}     # whose mesh isn't the one on screen there
+    first, p = set(found), h.cursor
+    while 0 <= (i := p if way > 0 else p - 1) < len(h.entries):
+        e, p = h.entries[i], p + way
+        u, kind = e.target, e.meta.get("kind", DELTA)
+        if u in found:
+            st, vals, mesh_step = found[u]
+            for r in e.load().records:
+                if r.target == u:
+                    here = {(r.adapter, k): c[way > 0] for k, c in r.changes.items()}
+                    for k in here:
+                        off[u].pop(k, None)
+                    off[u].update(_diff({k: v for k, v in here.items() if v is not MISSING},
+                                        {k: vals[k] for k in here if k in vals}))
+            if kind != DATA or u in away:
+                fits = any(s.items() <= sums[u] for s in h.sums.get(u, {}).get(h._id(p), ()))
+                if not fits and kind != DATA and u in first and mesh_step is not None:
+                    fits = _rt()._inverse_matches(mesh_step, e.load(), st, way < 0)     # a position not seen this session
+                (away.discard if fits else away.add)(u)
+                if kind != DATA:
+                    first.discard(u)
+        if away or any(len(_moves_only(d)) != len(d) for d in off.values() if d):
+            yield -1
+            continue
+        if _switch_of(h, i + way, i):
+            p += way                        # D231: the switch its operation recorded with it is crossed with it
+        yield p
 
 
 def _left_crossed(direction: str) -> dict:
@@ -1890,36 +1959,6 @@ def _left_crossed(direction: str) -> dict:
         if isinstance(me, bpy.types.Mesh) and not me.is_editmode:
             out[e.target] = me
     return out
-
-
-def _step_matches(step, uid, diff: dict, mesh_step, st, inverse: bool) -> bool:
-    """True if what Blender's undo or redo changed is exactly this recorded step (or its undoing):
-    the data records and, for a step with a mesh part, the mesh."""
-    has_mesh = step.kind != DATA and step.target == uid
-    if has_mesh != (mesh_step is not None):
-        return False
-    if has_mesh and not _rt()._inverse_matches(mesh_step, step, st, inverse):
-        return False
-    return _records_match(step, uid, diff, inverse)
-
-
-def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
-    want = {}
-    for r in step.records:
-        if r.target != uid:
-            continue
-        for p, (o, n) in r.changes.items():
-            if p.startswith("body:"):
-                continue        # stored with the step, never read back from Blender (see _diff)
-            want[(r.adapter, p)] = (n, o) if inverse else (o, n)
-    if set(want) != set(diff):
-        return False
-    for k, (o, n) in want.items():
-        do, dn = diff[k]
-        for x, y in ((o, do), (n, dn)):
-            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y)):
-                return False
-    return True
 
 
 def rebaseline() -> None:

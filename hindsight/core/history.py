@@ -223,6 +223,7 @@ class History:
         self.morph_target = None
         self.sums = {}          # target -> {position id: [{channel: checksum}, one per mesh its state was of there]}, this session
         self.loose = set()      # targets whose mesh isn't what their state says: the next jump writes them whole
+        self.off = {}           # target -> its values on screen, where Blender's undo left some no position has
         self.half = set()       # targets a jump that raised can have left half crossed: checked before anything else
         self.first = 0          # id of position 0: the seq of the last step dropped before it
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
@@ -232,6 +233,10 @@ class History:
 
     def __repr__(self) -> str:
         return f"<History {self.uid!r} {self.cursor}/{len(self.entries)}>"
+
+    def away(self) -> bool:
+        """Is something on screen that no position has?"""
+        return bool(self.loose or self.off)
 
     def future_count(self) -> int:
         return len(self.entries) - self.cursor
@@ -291,7 +296,7 @@ class History:
         self.entries = []
         self.cursor = 0
         self.morph_target = None
-        self.sums, self.loose, self.half = {}, set(), set()
+        self.sums, self.loose, self.half, self.off = {}, set(), set(), {}
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]

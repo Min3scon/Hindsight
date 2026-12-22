@@ -5,6 +5,7 @@ Blender's own undo does the work (ed.undo and ed.redo run with -b too), in a win
 push, Hindsight's timer. Undo History over n steps is n undos with the handler called once, as Blender does it."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import random
+import time
 
 import bpy
 import numpy as np
@@ -71,7 +72,7 @@ class Desk:
             if h is None or self.look(name) is None:
                 self.log.append(f"{what} {name} gone")
                 continue
-            fit, away = self.on_screen(name), bool(h.loose)
+            fit, away = self.on_screen(name), h.away()
             self.log.append(f"{what} {name[0]} {h.cursor}/{len(h.entries)}{fit}{'!' * away}")
             if not (h.cursor in fit and not away or not fit and away):
                 self.fail(f"{name} at {h.cursor} of {len(h.entries)}, on screen {fit}, changed since: {away}")
@@ -213,6 +214,66 @@ def test_undo_history_over_several_steps():
             d.every_position()
         finally:
             d.close()
+
+
+def test_a_change_where_no_step_fits_goes_last():
+    """The safety net alone: something is on screen that no step has, in the middle of the history."""
+    for left in ("location", "mesh"):
+        for then in ("scale", "mesh"):
+            d = Desk()
+            try:
+                for k in KINDS:
+                    d.change(k)
+                d.jump(0.25)
+                ob = bpy.data.objects["Ball"]
+                if left == "mesh":
+                    ob.data.vertices[7].co.z += 5
+                    ob.data.update()
+                else:
+                    ob.location.x += 5
+                C.view_layer.update()
+                runtime.on_undo()
+                d.check("not Hindsight's")
+                d.change(then)
+                d.every_position()
+            finally:
+                d.close()
+
+
+def test_the_cost_at_10000_steps():
+    """A neighbour that fits is found at once however long the history is; none that fits is one look at every step."""
+    from hindsight.core.types import DATA, DataChange, Entry, Step
+    d = Desk()
+    try:
+        d.change("location")
+        ob = bpy.data.objects["Ball"]
+        h, uid = runtime.history_of(ob), runtime.obj_uid(ob)
+        st = datarec._state(uid)
+        key = next(k for k in st.values if k[1] == "location")
+        for i in range(10000):
+            old = st.values[key]
+            new = type(old)((float(i), *old[1:]))
+            s = Step(seq=runtime.reg().new_seq(), label="Move", mode="OBJECT", target=uid, time=0.0, kind=DATA,
+                     records=[DataChange(key[0], uid, {key[1]: (old, new)})])
+            h.push(Entry(s))
+            st.apply_record(s.records[0], True)
+        took = []
+        for x, want in ((9998.0, len(h.entries) - 1), (-7.0, None)):
+            vals = {**st.values, key: type(old)((x, *old[1:]))}
+            t = min(timed(lambda: datarec.position_of(h, {uid: (st, vals, None)}, "undo"), want) for _ in range(3))
+            took.append(t * 1000)
+        FAILED.append("cost: a neighbour %.3f ms, none of 10,000 %.1f ms" % tuple(took))
+        assert took[0] < 5 and took[1] < 2000, took
+    finally:
+        d.close()
+
+
+def timed(f, want):
+    t = time.perf_counter()
+    got = f()
+    t = time.perf_counter() - t
+    assert got == want, (got, want)
+    return t
 
 
 def walk(seed, **kw):

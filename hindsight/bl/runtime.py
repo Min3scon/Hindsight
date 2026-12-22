@@ -16,7 +16,7 @@ from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -1038,26 +1038,16 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         step.extra["dyn"] = [int(was), int(dyn)]
     _DYN_LAST[uid] = dyn
     if h is not None and native:
-        # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
-        # direction Blender went is tried first: after a step that returned to an earlier state,
-        # both neighbours can match.
-        back = (h.cursor > 0, h.cursor - 1, True, -1)
-        fwd = (h.cursor < len(h.entries), h.cursor, False, 1)
-        for ok_, idx, inverse, move in ((fwd, back) if UNDO_DIRECTION[0] == "redo" else (back, fwd)):
-            if ok_ and _inverse_matches(step, h.entries[idx].load(), st, inverse):
-                h.cursor += move
-                UNDO_MOVES[0] += 1
-                _apply_to_state(st, step)
-                h.note(uid, st)
-                if inverse:
-                    _LAST_UNDO_MATCH[0] = time.time()
-                _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
-                tag_redraw_all()
-                return None
-        p = datarec.undone_to(h, uid, st, step, st.values)     # over more than one step
+        # Native undo / redo / F9 redo moved the mesh onto a recorded state
+        vals = h.off.get(uid, st.values)
+        p = datarec.position_of(h, {uid: (st, vals, step)}, UNDO_DIRECTION[0])
         if p is not None:
+            if p < h.cursor:
+                _LAST_UNDO_MATCH[0] = time.time()
             h.cursor = p
             UNDO_MOVES[0] += 1
+            st.values = vals
+            h.off.pop(uid, None)
             _apply_to_state(st, step)
             h.note(uid, st)
             _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
@@ -1076,6 +1066,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             return None
         if _undo:
             datarec.leave_loose(h, uid, st, step, obj)
+            return None
+    if h is not None and (h.away() or native and h.future_count()):
+        if not keep_later(h):
+            return None
+        step = _observe(obj, st, True, label, mode, deep=_deep) if _mr_step is None and not _edit else step
+        if step is None:
             return None
     if h is not None:
         fut = h.future_count()
@@ -1118,6 +1114,35 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         datarec.drop_undone_jumps()
     tag_redraw_all()
     return step
+
+
+def _plays_alone(h, lo: int, hi: int) -> bool:
+    """Can entries lo to hi be crossed on the states alone, with nothing made, joined or swapped in Blender?"""
+    return not any(e.meta.get("kind") == JOIN or x.get("mesh") is not None or x.get("multires") or x.get("scene")
+                   for e in h.entries[lo:hi] for x in (e.meta.get("extra") or {},))
+
+
+def keep_later(h) -> bool:
+    """A change where no position is on screen (Blender's undo left something no step has) goes after the last step, so
+    none is cut: the states go there, Blender's data stays, and every difference is recorded from there. False: a step
+    in between can't be crossed that way, so the user is asked."""
+    n = h.future_count()
+    if n and not (_plays_alone(h, h.cursor, len(h.entries)) and h.reach()[1] == len(h.entries)):
+        for u in h.members:
+            _PENDING_TRUNCATE[u] = n
+        _ask_truncate(n)
+        return False
+    loose = set(h.loose)
+    if n:
+        states = {m: _STATES[m] for m in h.members if m in _STATES}
+        loose |= {u for u, keys in h.goto(len(h.entries), states, final=False).items() if datarec.split_keys(keys)[0]}
+        _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+    h.loose = loose                         # compared whole when it is recorded
+    h.off.clear()
+    for u in h.members:
+        datarec.forget_left(u)
+        datarec.mark(u, u in loose)
+    return True
 
 
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
@@ -1742,9 +1767,9 @@ WRONG_BASE_TEXT = ("Nothing was moved: {name} was changed outside Hindsight's hi
 
 
 def changed_since(context, everywhere: bool) -> bool:
-    """Did Blender's undo leave a mesh that no step has? The next jump writes it whole."""
+    """Did Blender's undo leave something that no step has? The next jump writes it back."""
     h = None if everywhere else history_of(_ctx_active(context))
-    return any(x.loose for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
+    return any(x.away() for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
 
 
 def _bases_right(moves, final: bool) -> bool:
@@ -1803,6 +1828,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         if ob is not None:
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
+    datarec.put_back(h)
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
@@ -2184,14 +2210,14 @@ def global_goto(context, g: int, final: bool = True) -> None:
     # an object whose mesh isn't its cursor's is written too when its own cursor doesn't move
     going = {hid for hid, _cur in moves}
     moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
-                       if (h.loose or h.half) and h.uid not in going)]
+                       if (h.away() or h.half) and h.uid not in going)]
     if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
         _reenter_edit(context, held)
         return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
     for hid, cur in moves:
         h = _REG.histories.get(hid)
-        if h is not None and (h.cursor != cur or h.loose):
+        if h is not None and (h.cursor != cur or h.away()):
             _goto_history(h, cur, final, acc)
     acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]     # D37: objects brought back get their references back
     p = _scene_props(context)
