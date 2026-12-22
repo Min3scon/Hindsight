@@ -398,13 +398,13 @@ def is_switch(meta) -> bool:
 
 
 def next_switch(h, uid: str, i: int):
-    """#157: the step at or after i that switches uid's mesh state, when uid's next mesh step is one (so its mesh
-    steps before i are of the mesh it used before a change of mesh), else None"""
+    """#157: the place at or after i of the step that switches uid's mesh state, when uid's next mesh step is one (so
+    its mesh steps before i are of the mesh it used before a change of mesh), else None. One that can't be read counts"""
     for i in range(i, len(h.entries)):
         e = h.entries[i]
         x = e.meta
         if e.target == uid and (x.get("kind") != DATA or (x.get("extra") or {}).get("mesh")):
-            return h.step(i) if is_switch(x) else None
+            return i if is_switch(x) else None
     return None
 
 
@@ -465,8 +465,9 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
                 _SWITCHES[uid] = mine.to_snapshot()
                 _DIRTY.setdefault(uid, _now())
             old = rt._STATES.get(keep) if keep not in in_use and _MESH_OF.get(keep) == ptr else None
-            if ahead is not None:       # #157: back before its switch, the mesh is as that switch left it
-                s = ahead.extra[SNAPSHOTS_KEY]["after"]
+            step = h.step(ahead) if ahead is not None else None
+            if step is not None:        # #157: back before its switch, the mesh is as that switch left it
+                s = step.extra[SNAPSHOTS_KEY]["after"]
                 old = MeshState(s.counts, s.arrays)
             if old is not None and old.counts:
                 # D189: the owner is gone (deleted): its successor starts from the mesh as the owner
@@ -1103,7 +1104,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if sw is None and (changes or mesh_step is not None) and h is not None:
             # D196: back before its switch, only a step of its own cuts the switch ahead, so it is made again
             ahead = next_switch(h, uid, h.cursor)
-            sw = ahead.extra[SNAPSHOTS_KEY]["before"] if ahead is not None else None
+            step = h.step(ahead) if ahead is not None else None
+            if step is not None:
+                sw = step.extra[SNAPSHOTS_KEY]["before"]
+            elif ahead is not None and not h.held():    # recording now would cut the switch and not make it again
+                raise MemoryError(rt.NO_MEMORY_TEXT.format(n=ahead + 1))
         switch = None
         if sw is not None and h is not None and h.enabled and not h.held():
             # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is

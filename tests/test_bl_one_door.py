@@ -8,14 +8,17 @@ import numpy as np
 import tests.harness as H
 from hindsight.bl import datarec, guard, runtime
 from hindsight.core.history import Entry, History
+from hindsight.core.native import ENGINE
 from hindsight.core.step import WALL, with_encoding
-from tests import t1_gate_lib as L, t1_ops as T
+from hindsight.core.types import DELTA
+from tests import t1_gate_lib as L, t1_ops as T, test_bl_join as J
 from tests.t1_real_undo import RealUndo
 from tests.test_bl_no_silent_loss_outside import change_outside, reopen, saved
 from tests.test_bl_outside_backup import NAME, setup
 
 C = bpy.context
 AT = 3          # the step of the table that can't be crossed, of 6
+NEWER = 200     # an encoding no build knows yet
 
 
 def eq(a, b):
@@ -27,7 +30,8 @@ def obj():
 
 
 def once(owner, name, error, when=lambda *a: True):
-    """owner.name raises error the first time it is called for what `when` picks; returns what puts it back."""
+    """owner.name raises error the first time it is called for what `when` picks; returns what puts it back (and says
+    whether it was raised)."""
     real, hit = getattr(owner, name), []
 
     def f(*a, **k):
@@ -36,17 +40,24 @@ def once(owner, name, error, when=lambda *a: True):
             raise error
         return real(*a, **k)
     setattr(owner, name, staticmethod(f) if owner is History else f)
-    return lambda: setattr(owner, name, staticmethod(real) if owner is History else real)
+
+    def back():
+        setattr(owner, name, staticmethod(real) if owner is History else real)
+        return bool(hit)
+    return back
 
 
 def failing(back, f, *a):
+    """The name of the error f(*a) ends in, or "". The planted one must have been raised."""
+    said = ""
     try:
         f(*a)
     except Exception as x:
-        return type(x).__name__
+        said = type(x).__name__
     finally:
-        back()
-    return ""
+        fired = back()
+    assert fired, "the planted error was never raised"
+    return said
 
 
 def test_nothing_but_the_door_loads_a_step():
@@ -66,7 +77,7 @@ def spoil(h, kind):
     if kind == "damaged":
         e.blob, e.sound = e.blob[:len(e.blob) // 2], None
         return
-    e.blob, e.step = with_encoding(e.blob, WALL if kind == "locked" else 32), None
+    e.blob, e.step = with_encoding(e.blob, WALL if kind == "locked" else NEWER), None
     h.unknown += 1
 
 
@@ -130,10 +141,12 @@ def test_every_action_beside_before_and_after_every_such_step():
         finally:
             u.close()
         off, m = [f[0] for f in guard.failed()], h.cursor
-        # a change recorded past the step replaces the steps after the position, as in every history
-        n = pos if act in ("stroke", "join") and pos > AT else n
+        # a change recorded past the step, or before one nobody has seen the damage of yet, replaces the steps after the
+        # position, as in every history
+        replaces = act in ("stroke", "join") and (pos > AT or kind == "damaged")
+        n = pos if replaces else n
         gone = [i for i in range(n) if i >= len(h.entries) or h.entries[i].to_bytes() != kept[i]]
-        unrecorded = act in ("stroke", "join") and (pos <= AT or len(h.entries) != n)
+        unrecorded = act in ("stroke", "join") and (not replaces or len(h.entries) != n)
         if err or off or gone or not (unrecorded or m <= n and eq(H.snapshot(obj()), truth[m])):
             bad.append(f"{kind} at {pos}, {act}: at {m} of {len(h.entries)} {err} off {off} gone {gone}")
     guard.reset()
@@ -178,7 +191,9 @@ def test_a_short_lack_of_memory_is_no_damage():
         h, n = runtime.history_of(obj()), len(truth) - 1
         for e in h.entries:
             e.pack()
-        failing(once(Entry, "load", MemoryError("planted"), lambda e: e is h.entries[step]), runtime.goto, C, 0)
+        back = once(Entry, "load", MemoryError("planted"), lambda e: e is h.entries[step]) if topo else \
+            once(ENGINE, "apply_steps", MemoryError("planted"))        # the engine crosses packed strokes by itself
+        failing(back, runtime.goto, C, 0)
         assert eq(H.snapshot(obj()), truth[h.cursor]), h.cursor
         for p in (0, n, 0):
             runtime.goto(C, p)
@@ -240,43 +255,41 @@ def test_a_failed_jump_over_a_switch_of_mesh():
 
 
 def test_writing_fails_after_another_object_is_written():
-    """Two joined objects separated again share a history: the first is written, the second raises."""
-    setup()
-    a, b = H.make_mesh(300, name=NAME), H.make_mesh(300, name="B")
-    b.location.x = 9
-    runtime.ensure_state(a)
-    runtime.ensure_state(b)
-    h = runtime.reg().create(runtime.obj_uid(a, create=True))
-    h.members.append(runtime.obj_uid(b, create=True))
-    for s, o in enumerate((a, b, a, b)):
-        H.fake_stroke(o, s, n=60)
-        runtime.commit(o)
-    assert len(h.entries) == 4, len(h.entries)
-    end = H.snapshot(a), H.snapshot(b)
+    """The strokes of two objects from before they were joined are in one history: going back, one of the objects is
+    written, then the other raises."""
+    a, _u, _v, _m, h, exp = J._setup()
+    runtime._goto_history(h, 5, True)
+    b = bpy.data.objects["B"]
+
+    def right(k):
+        return h.cursor == k and eq(H.snapshot(a), exp[k][0]) and eq(H.snapshot(b), exp[k][1])
+    assert right(5), h.cursor
     seen = []
-    back = once(runtime, "_write_state", OSError("planted"), lambda *x: seen.append(1) or len(seen) == 2)
+    back = once(runtime, "_write_state", OSError("planted"), lambda *x: seen.append(x[0].name) or len(seen) == 2)
     assert failing(back, runtime._goto_history, h, 0, True) == "OSError"
-    assert h.cursor == 4 and eq(H.snapshot(a), end[0]) and eq(H.snapshot(b), end[1]), h.cursor
-    runtime._goto_history(h, 0, True)
-    runtime._goto_history(h, 4, True)
-    assert eq(H.snapshot(a), end[0]) and eq(H.snapshot(b), end[1])
+    assert len(set(seen[:2])) == 2 and right(5), (seen, h.cursor)
+    for k in (0, 5):
+        runtime._goto_history(h, k, True)
+        assert right(k), (k, h.cursor)
 
 
 def test_no_memory_while_a_paused_change_is_recorded():
     """Turn On in the middle of the history: it says so, stays paused, and the next try records the change."""
-    _p, truth = saved("paused", False, 4)
-    ob, h = obj(), runtime.history_of(obj())
+    _p, truth = saved("paused", True)
+    ob, h, n = obj(), runtime.history_of(obj()), len(truth) - 1
     runtime.goto(C, 1)
     runtime.turn_off(C, ob)
     H.fake_stroke(ob, 70, n=80)
     changed = H.snapshot(ob)
     for e in h.entries:
         e.pack()
-    assert failing(once(Entry, "load", MemoryError("planted"), lambda e: True), runtime.turn_on, C, ob) == "MemoryError"
-    assert not h.enabled and (h.cursor, len(h.entries)) == (1, 4) and eq(H.snapshot(ob), changed)
+    whole = next(e for e in h.entries[1:] if e.kind != DELTA)     # the engine crosses the strokes by itself
+    back = once(Entry, "load", MemoryError("planted"), lambda e: e is whole)
+    assert failing(back, runtime.turn_on, C, ob) == "MemoryError"
+    assert not h.enabled and (h.cursor, len(h.entries)) == (1, n) and eq(H.snapshot(ob), changed)
     runtime.turn_on(C, ob)
-    assert h.enabled and (h.cursor, len(h.entries)) == (5, 5), (h.cursor, len(h.entries))
-    for p, want in ((4, truth[4]), (1, truth[1]), (5, changed)):
+    assert h.enabled and (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
+    for p, want in ((n, truth[n]), (1, truth[1]), (n + 1, changed)):
         runtime.goto(C, p)
         assert eq(H.snapshot(ob), want), p
 
