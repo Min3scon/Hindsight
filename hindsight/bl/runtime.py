@@ -548,6 +548,8 @@ def _watch_image_paint() -> bool:
 
 DAMAGED_MESH_TEXT = ("The mesh of '{obj}' is damaged, so Hindsight doesn't read or record it until it is repaired "
                      "(in Blender's Python Console: bpy.data.meshes['{mesh}'].validate())")
+DAMAGED_SHAPE_TEXT = ("A saved shape of '{obj}' is damaged and can't be shown. The history stays at step {n}, and the "
+                      "mesh is unchanged")
 _DAMAGED = {}       # {uid: how the file saved it, or None}: objects with a damaged mesh
 
 
@@ -860,7 +862,12 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 me = obj.data
                 _read_back(obj, st)
             elif "__TOPO__" in keys:
-                meshio.write_snapshot(me, st.to_snapshot(), ob=obj)
+                try:
+                    meshio.write_snapshot(me, st.to_snapshot(), ob=obj)
+                except meshio.DamagedMesh:
+                    if mode != "OBJECT" and is_active:
+                        bpy.ops.object.mode_set(mode=mode)
+                    raise
             else:
                 meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys,
                                      st.removed, ob=obj)
@@ -1663,6 +1670,23 @@ def _crossings(h, pos: int, states: dict, movers=()):
     yield b, h.goto(pos, states, join_hook=_join_hook), w
 
 
+def _refused(h, back: int, states, written: list, obj) -> None:
+    """A saved shape was refused before its mesh was touched (#355): the history and the kept states go back to
+    `back`, where that mesh still is, and so do the objects this part of the jump had written."""
+    h.goto(back, states, join_hook=_join_hook)
+    for ob, st, mesh_keys, data_keys in written:
+        if data_keys:
+            datarec.write(ob, st, data_keys)
+        if mesh_keys:
+            _DYN_WANT[obj_uid(ob)] = _dyn_at(h, back)
+            _write_state(ob, st, mesh_keys, True)
+            _after_mesh_write(ob)
+    text = DAMAGED_SHAPE_TEXT.format(obj=obj.name, n=back)
+    if text not in [t for _s, t in load_notes]:
+        load_notes.append(("ERROR", text))
+        log.warn(text)
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1718,7 +1742,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh") not in (None, "switched")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
+    refused = None
     for b, part, was in _crossings(h, pos, states, movers):
+        written = []
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
@@ -1768,7 +1794,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, was.get(target))
             if merged is not False:
-                _write_state(ob, merged or st, mesh_keys, final)
+                try:
+                    _write_state(ob, merged or st, mesh_keys, final)
+                except meshio.DamagedMesh:
+                    refused = ob
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
@@ -1777,9 +1806,15 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
+            written.append((ob, st, None if refused else mesh_keys, None if refused and relink_last else data_keys))
+            if refused:
+                break
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
+        if refused:
+            _refused(h, b, states, written, refused)
+            break
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}
