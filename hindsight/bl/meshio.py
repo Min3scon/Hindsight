@@ -147,6 +147,49 @@ def _set_ints(me, name: str, domain: str, dtype: str, count: int, arr, legacy, l
         legacy.foreach_set(legacy_prop, arr)
 
 
+class DamagedMesh(RuntimeError):
+    """The mesh's own numbers point outside it, and Blender's repair didn't help."""
+
+
+_SOUND = set()      # session_uids of the meshes sound() has looked at
+
+
+def _in_range(a, top: int) -> bool:
+    return not len(a) or (int(a.min()) >= 0 and int(a.max()) < top)
+
+
+def _is_sound(me) -> bool:
+    """Every edge, corner and face number points inside the mesh. Reads the stored numbers only: Blender
+    follows them without a check in all it derives (triangles, normals, BMesh)."""
+    c = counts(me)
+    n, corners = c["FACE"], c["CORNER"]
+    if n:
+        fo = np.empty(n + 1, np.int64)
+        starts = np.empty(n, np.int32)
+        me.polygons.foreach_get("loop_start", starts)
+        fo[:-1] = starts
+        fo[-1] = fo[-2] + me.polygons[n - 1].loop_total
+        if fo[0] != 0 or fo[-1] != corners or int(np.diff(fo).min()) < 3:
+            return False
+    return (_in_range(_edge_verts(me, c["EDGE"]), c["POINT"])
+            and _in_range(_corner_ints(me, ".corner_vert", "vertex_index", corners), c["POINT"])
+            and _in_range(_corner_ints(me, ".corner_edge", "edge_index", corners), c["EDGE"]))
+
+
+def sound(me) -> bool:
+    """Called before a mesh is first read, as a damaged file can hold any number. False: it was damaged, and
+    Blender's own repair (Mesh.validate) made it safe to read. DamagedMesh: it still isn't."""
+    if me.session_uid in _SOUND:
+        return True
+    ok = _is_sound(me)
+    if not ok:
+        me.validate(clean_customdata=False)
+        if not _is_sound(me):
+            raise DamagedMesh(f"the mesh '{me.name}' is damaged")
+    _SOUND.add(me.session_uid)
+    return ok
+
+
 def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
     """Where each face's corners start, and the corner count last (n_faces + 1 ints). R077: from Blender's
     triangles (a face of n corners is n - 2 triangles, whatever its shape), counted per face and summed:
