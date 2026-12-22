@@ -61,7 +61,16 @@ KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the
                        "memory and save again to keep your history")
 NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some memory and save again to keep "
                    "your history")
-_SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
+MISSED_TEXT = ("Something went wrong during this save, so your last change may be missing from the history. Every "
+               "step before it is saved. Save again, or open the file again, to add it")
+MISSED_OPEN_TEXT = ("The last save of this file could not make a step of your last change, and neither could opening it. "
+                    "Going back from here gives wrong shapes. Your mesh itself is as you saved it")
+UNRECORDED_PROP = "hindsight_unrecorded"      # {object id: its mesh at the cursor}, for a change no step holds yet
+PRINTS_TEXT = ("Every step is saved, but Hindsight could not note how your objects look in this save. If the file is "
+               "changed without Hindsight, that won't be noticed. Save again to put this right")
+NO_JOURNAL_TEXT = ("Every step is saved in the .blend, but crash recovery could not start again. Save again to protect "
+                   "the steps you make from here on")
+_SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT, MISSED_TEXT, PRINTS_TEXT, NO_JOURNAL_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
@@ -83,12 +92,15 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file (a file without its parts was opened, or a save's step parts did not all come back), and the journal of the
 # file's path is left as it was
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False}
-# the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
-_FALLBACK = {"kept": False}
+# the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal.
+# "missed": it was stored, but a change made just before the save could not be made a step: on_save_post says so
+# "prints": saved without them. "stores": this save writes history (on_save_post must not have to ask again)
+_FALLBACK = {"kept": False, "missed": False, "prints": False, "stores": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
 _MOVED_IN = {"folder": False}
 # #127 review 2: saves started from a save handler while Blender's copy of the step parts was the only one
 _NESTED = [0]
+_HANDED = [False]      # a save is running and Blender holds the step parts
 
 
 # ----------------------------------------------------------------------------- journal
@@ -315,34 +327,33 @@ def _writes_anything(path: str) -> bool:
 _UNSAVED: list = []      # (datablock, id) left out of one save, put back after it (see _default_ids_off)
 
 
-def _default_ids_off() -> list:
+def _default_ids_off() -> None:
     """D29: in a file where nothing is recorded (this runs only when _writes_anything is False), every id is
     left out of the save. The ones the default (#10) gave out are put back after it by _default_ids_back (the
     default goes on recording), and so are the ones still in use (runtime.ids_in_use: a mode visit, an emptied
     history); any other id is a leftover that nothing refers to, so it is taken off for good."""
     default = getattr(runtime.reg(), "file_default", False)
     used = runtime.ids_in_use()
-    out = []
     for c in idmap.COLLECTIONS:
         for idb in getattr(bpy.data, c, ()):
             u = idb.get(idmap.UID_PROP) if idb.library is None else None
             if u is not None:
                 if default or u in used:
-                    out.append((idb, u))
+                    _UNSAVED.append((idb, u))
                 else:
                     idmap.unnote(idb)
                 del idb[idmap.UID_PROP]
     if not default:
         idmap.forget()
-    return out
 
 
 @bpy.app.handlers.persistent
 @guard.guarded("saving")
 def _default_ids_back(*_a) -> None:
-    for idb, u in _UNSAVED:
-        idb[idmap.UID_PROP] = u
-    _UNSAVED.clear()
+    while _UNSAVED:
+        idb, u = _UNSAVED.pop()
+        with contextlib.suppress(ReferenceError):       # deleted since: the others still get theirs
+            idb[idmap.UID_PROP] = u
 
 
 def drop_default_settings() -> int:
@@ -370,91 +381,135 @@ def drop_default_settings() -> int:
     return n
 
 
+def _unrecorded(reg) -> dict:
+    """{object id: its mesh as the history has it at the cursor}, for every recorded mesh that isn't that now: its
+    change could not be made a step. Opening the file makes it one (_record_unrecorded), so going back is right."""
+    from ..core.step import _same_snap, snapshot_to_bytes
+    out = {}
+    for h in reg.histories.values():
+        for m in h.members if h.entries else ():
+            ob, st = runtime.find_object(m), runtime._STATES.get(m)
+            if ob is None or ob.type != "MESH" or st is None or not st.counts:
+                continue
+            was = st.to_snapshot()
+            try:
+                if _same_snap(was, runtime.read_mesh_snapshot(ob)):
+                    continue
+            except Exception as e:          # can't be compared: kept, and found to be no change when it is opened
+                log.error_once(("unrecorded", str(e)), f"could not compare a mesh with its history: {e}", e)
+            out[m] = bytes(snapshot_to_bytes(was))
+    return out
+
+
+def _record_unrecorded(reg, held: dict) -> None:
+    """After opening a file whose last save could not make a step of a change (_unrecorded): it becomes one now. In the
+    middle of the history it goes after the last step (commit_paused), so no later step is cut."""
+    from ..core.history import MeshState
+    from ..core.step import snapshot_from_bytes
+    hists = {}
+    for u, b in held.items():
+        h = reg.history_for(u)
+        if h is None or runtime.find_object(u) is None:
+            continue
+        snap, st = snapshot_from_bytes(b), runtime._STATES.get(u)
+        runtime._STATES[u] = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
+        hists[h.uid] = h
+    for h in hists.values():
+        on, h.enabled = h.enabled, True
+        try:
+            if runtime.commit_paused(h):
+                _on_journal("META", {"hist": h.uid, "file_at": h.cursor})    # D83: the file is after this step
+        finally:
+            h.enabled = on
+
+
 def _bridge_paused(reg) -> int:
     """Changes made to an object while its recording is paused become one step before the file is
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    from . import datarec
-    n = 0
-    thr = SETTINGS.truncation_threshold
-    for h in list(reg.histories.values()):
-        if h.enabled or not h.entries:
-            continue
-        for m in list(h.members):
-            ob = runtime.find_object(m)
-            if ob is None or ob.type != "MESH" or ob.mode == "EDIT":
-                continue
-            h.enabled = True
-            SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back) while saving
-            try:
-                if datarec.is_tracked(ob):
-                    n += len(datarec.catch_up(ob, "Changes While Off") or ())
-                elif m in runtime._STATES and runtime.commit(ob, label="Changes While Off", full=True):
-                    n += 1
-            finally:
-                h.enabled = False
-                SETTINGS.truncation_threshold = thr
-    return n
+    return runtime.bridge_paused(list(reg.histories.values()))
+
+
+def _before_save(fn, records=False) -> None:
+    """One thing a save does before it stores the history. records: it makes a step of a change not recorded yet."""
+    try:
+        fn()
+    except Exception as e:
+        guard.fail("saving", e, "could not get everything ready for the save")
+        _FALLBACK["missed"] |= records
 
 
 @bpy.app.handlers.persistent
 @guard.guarded("saving")
 def on_save_pre(*args, turning_off=False) -> None:
-    if any(p.bytes is None for ps in runtime.reg().parts.values() for p in ps):
+    if _HANDED[0] and any(p.bytes is None for ps in runtime.reg().parts.values() for p in ps):
         # #127 review 2: a save started from a save handler while Blender's copy of the step parts is the only one.
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
         _NESTED[0] += 1
         return
-    runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
-    runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
-    runtime.drop_unused_uids()
-    drop_default_settings()
-    _FALLBACK["kept"] = False
-    _MOVED_IN["folder"] = False
-    if not _writes_anything(_handler_path(args)):
-        _UNSAVED[:] = _default_ids_off()
-        return
-    reg = runtime.reg()
-    try:
-        _bridge_paused(reg)
-    except Exception as e:
-        guard.fail("saving", e, "could not record changes made while recording was paused")
-    # Every save is a new state of the history: its id goes into the saved history, the .blend and the
-    # SAVE record that starts the crash journal again, so recovery never replays a journal onto
-    # another save of the file (core.persist.journal_belongs)
-    reg.save_id = uuid.uuid4().hex
-    try:
-        reg.saved = runtime.saved_prints()          # D46
-    except Exception as e:
-        log.error_once(("saved_prints", str(e)), f"could not note the recorded objects for saving: {e}", e)
+    _FALLBACK["stores"] = True
     text = None
     old = None           # #48: the last save's copy, held until the new one is in
     try:
+        _FALLBACK.update(kept=False, missed=False, prints=False)
+        _MOVED_IN["folder"] = False
+        # Whatever fails here, the steps recorded so far are still stored below
+        _before_save(runtime.multires.flush, True)      # a Multires visit that has just ended is a step before the save
+        _before_save(lambda: runtime.end_paused(now=True), True)      # D153: and a Dyntopo visit that paused recording
+        _before_save(runtime.drop_unused_uids)
+        _before_save(drop_default_settings)
+        if any(p.bytes is None for ps in runtime.reg().parts.values() for p in ps):
+            _take_parts_back()             # the save before this one could not
+        if not _writes_anything(_handler_path(args)):
+            _FALLBACK["stores"] = False
+            _default_ids_off()
+            return
+        reg = runtime.reg()
+        # First the new history, complete, in memory: nothing in the file has changed until it is
+        _before_save(lambda: _bridge_paused(reg), True)     # changes made while recording was paused
         drain_journal_writer()             # R079: a crash while the save is built or written loses no step
         if not turning_off:         # #11 review 8: quitting turns Hindsight off; unpacked steps go quick
             _drain_packer()
+        unrecorded = _unrecorded(reg) if _FALLBACK["missed"] else None
+        # Every save is a new state of the history: its id goes into the saved history, the .blend and the
+        # SAVE record that starts the crash journal again, so recovery never replays a journal onto
+        # another save of the file (core.persist.journal_belongs)
+        reg.save_id = uuid.uuid4().hex
+        try:
+            reg.saved = runtime.saved_prints()          # D46
+        except Exception as e:
+            guard.fail("saving", e, "could not note the recorded objects")
+            reg.saved = {}          # the last save's would make opening take every change since for one made outside
+            _FALLBACK["prints"] = True
+        if not _PROTECT["embed"]:
+            # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back
+            index, parts = persist.registry_to_format5(reg, _codec())
         text = bpy.data.texts.get(TEXT_NAME)
         if text is None:
             text = bpy.data.texts.new(TEXT_NAME)
         text.use_fake_user = True
         if not _PROTECT["embed"]:          # else: history from a newer Hindsight, kept exactly as it was
-            # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
-            # that can go wrong in building them happens here, before the stored copy is touched.
-            index, parts = persist.registry_to_format5(reg, _codec())
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})
-            del index                   # #125: the step parts go over one at a time (hand_over)
             # The held copy goes only once Blender holds the new one (#8 review): until then a failure puts it
             # back. Every key goes first: Blender cuts bytes at the first zero when it replaces a bytes property.
             old = {key: text.pop(key) for key in _STORED if key in text}
             text[DATA_PROP] = persist.STUB
             text[PARTS_PROP] = group
-            del group
-            group = text[PARTS_PROP]
+            if unrecorded:
+                text[UNRECORDED_PROP] = unrecorded
+            group = text[PARTS_PROP]            # #125: the step parts go over one at a time (hand_over)
+            if group["index"] != index:
+                raise RuntimeError("Blender's copy of the history index isn't what was stored")
+            del index
 
             def put(uid, i, b):
                 group[uid][str(i)] = b
+                # read back while Hindsight still holds it, so the last save's history can still go in instead. Not
+                # compared with the index: a step part damaged earlier goes in as it is, opening cuts it finer
+                if group[uid][str(i)] != parts[uid][i]:
+                    raise RuntimeError("Blender's copy of a step part isn't what was stored")
             if turning_off:
                 # #127 review 1: nothing takes the parts back while Hindsight is off, and the Text can lose them
                 # (a script, Blender's undo): the session keeps its own copy, so the history is held twice until on
@@ -462,6 +517,7 @@ def on_save_pre(*args, turning_off=False) -> None:
                     for i, b in enumerate(ps):
                         put(uid, i, b)
             else:
+                _HANDED[0] = True
                 persist.hand_over(reg, parts, put)  # Blender's copy is the only one until on_save_post takes it back
             del parts
         # #48: the history always goes in the .blend. A folder from a newer Hindsight, or one that
@@ -472,10 +528,14 @@ def on_save_pre(*args, turning_off=False) -> None:
         old = None
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
+        if not _FALLBACK["stores"]:
+            return                  # a file without history: nothing to keep, nothing to say
         # #48 (option A), no folder: the .blend keeps the last save's history (put back if it was taken
         # out), its save id and where it pointed, and on_save_post keeps the crash journal that goes with it
         _FALLBACK["kept"] = True
         try:
+            if text is None:
+                text = bpy.data.texts.get(TEXT_NAME)        # it failed before the Text was reached
             if old is not None:
                 _take_parts_back()         # #125: the step parts handed over so far come back first
                 for key in _STORED:            # this save's, as far as it got
@@ -486,14 +546,14 @@ def on_save_pre(*args, turning_off=False) -> None:
             old = None
             if text is not None:
                 _keep_last_saved(text)
-            had = text is not None and (_holds_history(text) or text.get(SIDECAR_PROP))
-            _drop_save_notes()
-            _note("ERROR", KEPT_LAST_SAVE_TEXT if had else NOT_STORED_TEXT)
         except Exception as e2:
             guard.fail("saving", e2, "could not put the last save's history back in the .blend")
+        had = text is not None and (_holds_history(text) or text.get(SIDECAR_PROP))
+        _drop_save_notes()
+        _note("ERROR", KEPT_LAST_SAVE_TEXT if had else NOT_STORED_TEXT)
 
 
-_STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP)      # what a save replaces on the Text
+_STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP, UNRECORDED_PROP)      # what a save replaces on the Text
 
 
 def _holds_history(text) -> bool:
@@ -540,6 +600,7 @@ def _keep_last_saved(text) -> None:
 def _take_parts_back() -> None:
     """Once Blender has written the file, or failed to, Hindsight takes back each step part it handed over and
     deletes Blender's copy of it straight away, then the group (#125): Hindsight holds the history again."""
+    _HANDED[0] = False
     if _PROTECT["embed"]:
         return                          # a newer Hindsight's history: kept on the Text exactly as it was
     text = bpy.data.texts.get(TEXT_NAME)
@@ -549,17 +610,21 @@ def _take_parts_back() -> None:
         g = group.get(uid) if group is not None else None
         if g is None or str(i) not in g:
             return None
-        b = g[str(i)]
-        del g[str(i)]
-        return b
+        return g[str(i)]
+
+    def drop(uid, i):
+        del group[uid][str(i)]
     try:
-        lost = persist.take_back(runtime.reg(), take)
+        lost = persist.take_back(runtime.reg(), take, drop)
         if group is not None:
             del text[PARTS_PROP]
         if lost:
             raise RuntimeError(f"{lost} steps were lost: Blender's copy of their step part was gone after saving")
     except Exception as e:
         guard.fail("saving", e, "could not take the history back from Blender's copy")
+        if group is not None and PARTS_PROP in text and all(p.bytes is not None for ps in runtime.reg().parts.values() for p in ps):
+            with contextlib.suppress(Exception):
+                del text[PARTS_PROP]        # what is left of it: an autosave would store it as a damaged history
 
 
 def _parts_all_there() -> bool:
@@ -579,17 +644,29 @@ def on_save_post(*args) -> None:
     if _NESTED[0]:
         _NESTED[0] -= 1
         return
-    _default_ids_back()
-    path = _handler_path(args)
-    if not path or not _writes_anything(path):
-        _take_parts_back()
+    try:
+        _default_ids_back()
+        _after_save(_handler_path(args))
+    except Exception as e:
+        guard.fail("saving", e, "journal error on save")
+        # the journal on disk may belong to the save before: the session journals as an unsaved file until the next
+        _J["unsaved"] = True
+        if not _FALLBACK["kept"]:
+            _drop_save_notes()
+            _note("WARNING", MISSED_TEXT if _FALLBACK["missed"] else NO_JOURNAL_TEXT)
+        _close_journal()
+    finally:
+        _HANDED[0] = False      # the save is over, also if this fails: the next one takes them back
+        _take_parts_back()      # else every later save is taken for a nested one and stores this save's steps again
+
+
+def _after_save(path) -> None:
+    """The crash journal and the messages after Blender wrote the file at `path`."""
+    if not path or not _FALLBACK["stores"]:
         return
     kept = _FALLBACK["kept"]
-    _FALLBACK["kept"] = False
-    current = _current_blend()
-    if current and not _same_path(path, current):
-        _take_parts_back()
-        return   # "Save Copy": the session file itself did not change
+    if not _same_path(path, _current_blend()):
+        return   # "Save Copy": the session file itself did not change (a never saved session has none, #341)
     _folder_message(path)
     if kept:
         # The .blend still holds the save before this one, and the journal goes with that save: keep it
@@ -597,9 +674,15 @@ def on_save_post(*args) -> None:
         try:
             if not _J["unsaved"]:       # else the journal of the path stays as it was, and the session unsaved (#128)
                 _carry_journal(path)
+                if not _FALLBACK["missed"]:
+                    # D83: the .blend's meshes are at these positions, not at the last save's. Without this, opening
+                    # takes the steps since for a change made without Hindsight and leaves the histories out
+                    for h in runtime.reg().histories.values():
+                        if h.entries:
+                            _on_journal("META", {"hist": h.uid, "file_at": h.cursor})
+                    _on_journal("META", {"saved": runtime.saved_prints()})
         except Exception as e:
             guard.fail("saving", e, "journal error on save")
-        _take_parts_back()
         return
     if not _parts_all_there():
         # #127 review 3: the file just written may hold the step parts the Text lost since: read back from it
@@ -615,20 +698,19 @@ def on_save_post(*args) -> None:
         # come back onto that save) and this session journals as an unsaved file until the next save
         _close_journal()
         _J["unsaved"] = True
-        _take_parts_back()
         return
     # The journal starts again first (dev/FORMAT5_JOURNAL.md): the file on disk and the journal name different
     # saves only between Blender putting the file in place and this handler
     _J["unsaved"] = False
-    try:
-        j = _open_journal(path)
-        drain_journal_writer()
-        j.truncate(0)            # everything before this point is in the saved file
-        _mark_saved(j, path, getattr(runtime.reg(), "save_id", None))
-    except Exception as e:
-        guard.fail("saving", e, "journal error on save")
-    _take_parts_back()
+    j = _open_journal(path)
+    drain_journal_writer()
+    j.truncate(0)            # everything before this point is in the saved file
+    _mark_saved(j, path, getattr(runtime.reg(), "save_id", None))
     _drop_save_notes()                 # the history is stored: an earlier save's failure no longer holds
+    if _FALLBACK["missed"]:
+        _note("WARNING", MISSED_TEXT)
+    elif _FALLBACK["prints"]:
+        _note("WARNING", PRINTS_TEXT)
     if _MOVED_IN["folder"] and os.path.isdir(persist.sidecar_dir(path)):
         _note("INFO", MOVED_IN_TEXT.format(folder=os.path.basename(persist.sidecar_dir(path))))
     _MOVED_IN["folder"] = False
@@ -642,6 +724,7 @@ def on_save_post_fail(*args) -> None:
         return
     # Blender couldn't write the file: the .blend on disk is as it was and its crash journal stays with it
     _FALLBACK["kept"] = False
+    _HANDED[0] = False
     _take_parts_back()
 
 
@@ -655,15 +738,6 @@ def _folder_message(path) -> None:
     missing = _PROTECT["sidecar"] and persist.sidecar_missing(path, True)
     runtime.missing_message[0] = (MISSING_TEXT.format(folder=os.path.basename(persist.sidecar_dir(path)))
                                   if missing else None)
-
-
-@bpy.app.handlers.persistent
-@guard.guarded("loading")
-def on_load_pre(*args) -> None:
-    _close_journal(remove_untitled=True)
-    runtime.missing_message[0] = None
-    runtime.load_notes.clear()
-    _PROTECT["sidecar"] = _PROTECT["embed"] = False
 
 
 def _note(sev, text):
@@ -878,9 +952,13 @@ def _since_save(recs, save_id=None) -> list:
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
+    # Here and not in load_pre: Blender runs that one also for a file it then refuses, and the open file stays
+    runtime.set_registry(Registry())        # first: whatever fails below, the last file's history isn't this one's
+    _close_journal(remove_untitled=True)
+    runtime.load_notes.clear()
+    _PROTECT["sidecar"] = _PROTECT["embed"] = False
     _new_session()
     _J["unsaved"] = False
-    runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
@@ -975,6 +1053,13 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
         try:
+            held = text.get(UNRECORDED_PROP) if text is not None else None
+            if held is not None and not (kept and any(r[0] == "META" and "file_at" in r[1] for r in recs)):
+                _record_unrecorded(reg, held.to_dict())
+        except Exception as e:
+            guard.fail("loading", e, "could not make a step of a change the last save missed")
+            _note("ERROR", MISSED_OPEN_TEXT)
+        try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
@@ -1000,7 +1085,7 @@ def on_load_post(*args) -> None:
 # ----------------------------------------------------------------------------- register
 _HANDLERS = (
     ("save_pre", on_save_pre), ("save_post", on_save_post), ("save_post_fail", on_save_post_fail),
-    ("load_pre", on_load_pre), ("load_post", on_load_post), ("save_post_fail", _default_ids_back),
+    ("load_post", on_load_post), ("save_post_fail", _default_ids_back),
 )
 
 

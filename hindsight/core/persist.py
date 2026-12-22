@@ -294,6 +294,8 @@ def _history_parts(h, cached, loc, step_bytes, built: list) -> list:
                         default=_json_default).encode("utf-8")
         part, begin, crc = ENGINE.part_build(base + i, blobs, crcs, ms)
         SAVE_WORK["built"] += 1
+        if any(crc32(b) & 0xFFFFFFFF != c for b, c in zip(blobs, crcs)):
+            crc ^= 1        # a packed step went bad: listed as damaged, so take_back and opening look at each step
         lens = [len(b) for b in blobs]
         del blobs
         p = _Part(part, base + i, {"n": j - i, "len": len(part), "crc": crc, "begin": begin},
@@ -324,7 +326,9 @@ def registry_to_format5(reg, codec: str = "auto"):
         hit = loc.get(id(e))
         if hit is not None:             # saved before: copied out of its step part, not encoded again
             p, k = hit
-            return memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]], p.crcs[k]
+            b = memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]]
+            if crc32(b) & 0xFFFFFFFF == p.crcs[k]:
+                return b, p.crcs[k]     # else they went bad since: the step is encoded again
         hit = done.get(id(e))
         if hit is None:
             b = e.to_bytes(codec, 0)    # raw steps: the quick form (main thread)
@@ -360,26 +364,36 @@ def hand_over(reg, parts, put) -> None:
                 held[i].bytes = None
 
 
-def take_back(reg, take) -> int:
+def take_back(reg, take, drop=lambda uid, i: None) -> int:
     """#125: after the save (or a failed one), each step part handed over comes back: take(history uid, number)
-    gives Blender's copy and lets go of it, or None when it is gone. A step part that is gone or isn't the bytes
-    handed over (length and CRC-32 as listed) takes its packed steps with it, and the history is cut as damage
-    cuts it. Returns how many steps were lost."""
+    gives Blender's copy, or None when it is gone, and drop(...) lets go of it once Hindsight holds it: if anything
+    fails here, calling it again goes on where it stopped. A step part that is gone or has another length takes its
+    packed steps with it, one with other bytes (CRC-32) only the packed steps those are in, and the history is cut as
+    damage cuts it. Returns how many steps were lost."""
     from .step import is_unknown as _is_unknown
     lost = 0
     for uid, ps in reg.parts.items():
-        gone = set()
+        gone, torn = set(), set()
         for i, p in enumerate(ps):
             if p.bytes is None:
                 b = take(uid, i)
-                if b is not None and len(b) == p.listed["len"] and crc32(b) & 0xFFFFFFFF == p.listed["crc"]:
+                if b is not None and len(b) == p.listed["len"]:
+                    if crc32(b) & 0xFFFFFFFF != p.listed["crc"]:
+                        torn.add(id(p))
                     p.bytes = b
+                    drop(uid, i)
                 else:
                     gone.add(id(p))
+        # a torn one isn't handed over again: its good steps are read out of it, and the next save builds a new one
+        reg.parts[uid] = [p for p in ps if id(p) not in torn]
         h = reg.histories.get(uid)
-        if not gone or h is None:
+        if not (gone or torn) or h is None:
             continue
-        slots = [None if type(e._bc[0]) is Slice and id(e._bc[0].part) in gone else e for e in h.entries]
+
+        def lost_in(b, crc):
+            return type(b) is Slice and (id(b.part) in gone or (
+                id(b.part) in torn and crc32(b.view()) & 0xFFFFFFFF != crc))
+        slots = [None if lost_in(*e._bc) else e for e in h.entries]
         _put_history(reg, h, _hist_doc(h), slots, {"damaged": []})
         lost += len(slots) - len(h.entries)
         h.unknown = sum(1 for e in h.entries if e.step is None and _is_unknown(e._bc[0]))
