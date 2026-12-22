@@ -847,9 +847,71 @@ def test_a_dna_record_compressed_by_another_libzstd_reads_as_recorded():
     assert loose.scene_loose(sc).get(key[1]) == other
 
 
+
+def _made_with_dna():
+    """(scene, its recorded state, the id of an image, its snapshot record, that record's DNA record)"""
+    from hindsight.bl.adapters.keys import DNA_PREFIX, SNAP_PREFIX
+    _states, _h = _scene_ops([("make", lambda: setattr(D.images.new("Made", 4, 4), "use_fake_user", True))],
+                             lambda: "Made" in D.images)
+    sc = bpy.context.scene
+    st = runtime._STATES[idmap.uid_of(sc)]
+    u = idmap.uid_of(D.images["Made"])
+    rec = list(st.values[("scene", SNAP_PREFIX + u)])
+    return sc, st, u, rec, st.values[("scene", DNA_PREFIX + rec[1])]
+
+
+def _other_dna(loose, dna):
+    """(id, record) of the same DNA as another Blender could have written it: the address in its block's head differs."""
+    import hashlib
+    raw = bytearray(loose._unb64(dna))
+    raw[8] ^= 1
+    return hashlib.blake2b(raw, digest_size=8).hexdigest(), loose._b64(bytes(raw))
+
+
+def test_a_dna_record_is_used_only_when_its_id_is_its_hash():
+    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters.keys import DNA_PREFIX
+    sc, st, _u, rec, good = _made_with_dna()
+    key = DNA_PREFIX + rec[1]
+    wrong = _other_dna(loose, good)[1]
+    for bad in (wrong, "not a record", None):
+        loose._DNA.clear()
+        assert loose._with_dna(rec, {key: bad}, None) is None, bad and bad[:20]
+        assert loose._with_dna(rec, {}, lambda _k, bad=bad: bad) is None, bad and bad[:20]
+        assert loose._unb64(good) in loose._with_dna(rec, {key: good}, None)
+    st.values[("scene", key)] = wrong
+    loose.forget_snapshots()                # as when the file is opened
+    assert loose._unb64(loose.scene_loose(sc)[key]) == loose._unb64(good)
+
+
+def test_a_dna_record_of_another_blender_is_kept_as_recorded():
+    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters.keys import DNA_PREFIX, SNAP_PREFIX
+    sc, st, u, rec, good = _made_with_dna()
+    rec[1], other = _other_dna(loose, good)
+    st.values[("scene", SNAP_PREFIX + u)] = rec
+    st.values[("scene", DNA_PREFIX + rec[1])] = other
+    loose.forget_snapshots()                # as when the file is opened
+    out = loose.scene_loose(sc)
+    assert out[SNAP_PREFIX + u] == rec and out.get(DNA_PREFIX + rec[1]) == other, out[SNAP_PREFIX + u][1]
+
+
+def test_a_file_starts_without_the_dna_records_of_the_one_before():
+    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters.keys import DNA_PREFIX
+    _sc, _st, _u, rec, good = _made_with_dna()
+    rec[1], other = _other_dna(loose, good)
+    assert loose._with_dna(rec, {DNA_PREFIX + rec[1]: other}, None) is not None
+    bpy.ops.wm.read_homefile(use_empty=True)
+    assert loose._with_dna(rec, {}, None) is None
+
+
 REVIEW = [test_going_back_over_deleting_a_world_makes_no_material, test_made_again_uses_the_objects_it_used,
           test_a_record_from_another_blender_keeps_the_loose_read_going,
           test_a_dna_record_compressed_by_another_libzstd_reads_as_recorded,
+          test_a_dna_record_is_used_only_when_its_id_is_its_hash,
+          test_a_dna_record_of_another_blender_is_kept_as_recorded,
+          test_a_file_starts_without_the_dna_records_of_the_one_before,
           test_going_back_over_an_image_setting_keeps_its_paint,
           test_going_back_over_keying_keeps_what_no_action_record_holds,
           test_a_datablock_that_cant_be_snapshotted_is_kept, test_an_inventory_from_before_snapshots_takes_nothing_away]
