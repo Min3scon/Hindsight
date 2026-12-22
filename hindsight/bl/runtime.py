@@ -814,6 +814,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 st.removed.clear()
                 return
             if mode != "OBJECT" and is_active:
+                if "__TOPO__" in keys and multires.MR_KEY not in st.light:
+                    meshio.check_snapshot(st.to_snapshot())     # refused before the mode changes too
                 bpy.ops.object.mode_set(mode="OBJECT")
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
