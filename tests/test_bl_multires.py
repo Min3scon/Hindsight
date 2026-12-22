@@ -524,6 +524,7 @@ def test_digest_reads_the_mesh_not_its_addresses():
 
 if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_digest_reads_the_mesh_not_its_addresses,
+              test_a_jump_past_the_last_step_stops_there,
               test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
