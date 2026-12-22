@@ -127,8 +127,9 @@ def whole(ob):
     if ob.type == "MESH":
         out.update(
             locks=[(g.name, g.lock_weight) for g in ob.vertex_groups],
-            uv=[(u.name, u.active, u.active_render) for u in me.uv_layers],
-            colour=(me.color_attributes.active_color_index, me.color_attributes.render_color_index),
+            uv=sorted((u.name, u.active, u.active_render) for u in me.uv_layers),
+            colour=[me.color_attributes[i].name if i >= 0 else None for i in
+                    (me.color_attributes.active_color_index, me.color_attributes.render_color_index)],
             normals=(me.has_custom_normals, [tuple(round(x, 3) for x in n.vector) for n in me.corner_normals]),
             mesh_props=O.id_props(me), mesh_played=played(me), keys_played=played(me.shape_keys),
             keys=[(k.name, k.mute, k.slider_max, k.relative_key.name) for k in me.shape_keys.key_blocks]

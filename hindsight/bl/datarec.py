@@ -648,7 +648,7 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(body, through):
+def _mesh_snapshot(uid, body, through):
     """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
@@ -657,28 +657,39 @@ def _mesh_snapshot(body, through):
         return None
     from . import meshio
     snap = meshio.read_snapshot(me)
-    return snap, _mesh_rest(me, snap, through)
+    st = _rt()._STATES.get(uid) if uid not in _MESH_DIRTY and _MESH_OF.get(uid) == me.as_pointer() else None
+    return snap, _mesh_rest(me, snap, through, st)
 
 
-def _mesh_rest(me, snap, through) -> list:
+def _extras(ob, me, snap, st) -> dict:
+    """The weights and shape key positions of me: from st, what is recorded of it, when that has them all (reading a
+    million vertices' weights takes seconds), else read."""
+    from . import meshio
+    keys = me.shape_keys.key_blocks if me.shape_keys else ()
+    want = [meshio.vg_key(g.name) for g in ob.vertex_groups] + [meshio.sk_key(i, k.name) for i, k in enumerate(keys)]
+    if st is not None and st.counts == snap.counts and all(k in st.light for k in want):
+        return {k: st.light[k].copy() for k in want}
+    return meshio.read_extras(ob, me)
+
+
+def _mesh_rest(me, snap, through, st=None) -> list:
     """#163: what a mesh nothing saves has besides geometry: its materials (references), custom properties and shape
     key list (values), D220: how it and its shape keys play their actions (the actions as references, like the
     materials), D222: the Key's id (drivers that read the Key find it by this), #497: its vertex group and UV map
-    lists, active colours and the actions themselves (a second save drops those). The keys' positions and, D211,
-    the weights go into snap, unless it has them (None)."""
+    lists and active colours. The keys' positions and, D211, the weights go into snap (from st if it has them),
+    unless snap is None (it has them)."""
     keys = me.shape_keys
     ob = through(me)
     if snap is not None:
-        from . import meshio
-        snap.arrays.update(meshio.read_extras(ob, me))
+        snap.arrays.update(_extras(ob, me, snap, st))
     lists = adapters.mesh_lists(ob)
+    cols = me.color_attributes
     return [[adapters.ref_of_material(m) for m in me.materials], adapters.id_props(me),
             adapters.shape_key_list(keys) if keys else None, adapters.anim_values(me),
             adapters.anim_values(keys) if keys else None, idmap.ref_of(keys),
             {"vgroups": lists["vgroups"], "uvmaps": lists["uvmaps"],
-             "colours": [me.color_attributes.active_color_index, me.color_attributes.render_color_index],
-             "actions": {k: v for x in (me, keys) if x for k, v in adapters.idprops.anim_of(x).items()
-                         if k.startswith(adapters.ACT_PREFIX)}}]
+             "colours": [cols[i].name if 0 <= i < len(cols) else None
+                         for i in (cols.active_color_index, cols.render_color_index)]}]
 
 
 def _operation_running() -> bool:
@@ -1157,7 +1168,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     body = _body(ou)
                     mu = body.get("data") if isinstance(body, dict) else None
                     if mu not in read:                  # once for all objects of one mesh
-                        read[mu] = _mesh_snapshot(body, through)
+                        read[mu] = _mesh_snapshot(ou, body, through)
                     if read[mu] is not None:
                         snaps[ou], rest = read[mu]
                         body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
@@ -1953,12 +1964,10 @@ def make_mesh(name: str, mu, snap, rest):
             meshio.write_extras(ob, me, extras)
             adapters.after_mesh_write(ob)
     cols = me.color_attributes
-    for field, i in zip(("active_color_index", "render_color_index"), (lists or {}).get("colours") or ()):
-        if 0 <= i < len(cols):
+    for field, layer in zip(("active_color_index", "render_color_index"), (lists or {}).get("colours") or ()):
+        i = cols.find(layer) if layer else -1       # by name: the layers can come back in another order
+        if i >= 0:
             setattr(cols, field, i)
-    for key, rec in ((lists or {}).get("actions") or {}).items():
-        if idmap.find(key[len(adapters.ACT_PREFIX):].partition("|")[0]) is None:     # there: it is as it was
-            adapters.write_action(key, rec)
     # D222: the uids before the actions, so drivers that read the mesh or its Key find them
     if mu:
         me[idmap.UID_PROP] = mu
