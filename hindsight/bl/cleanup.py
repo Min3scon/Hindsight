@@ -123,7 +123,7 @@ def describe(r: dict) -> list:
 
 def remove(delete_folder: bool = False) -> dict:
     """Take Hindsight's data out of this file. Returns what was removed."""
-    from .persistence import TEXT_NAME, journal_path, set_aside, wait_removals
+    from .persistence import TEXT_NAME, journal_path
     from . import datarec
     r = report()
     from . import camrig, rigmark
@@ -159,10 +159,8 @@ def remove(delete_folder: bool = False) -> dict:
         jp = journal_path(bpy.data.filepath or "")
         from .persistence import _close_journal
         _close_journal()
-        wait_removals()
-        for f in set_aside(bpy.data.filepath or "") + [jp]:
-            if os.path.isfile(f):
-                os.remove(f)
+        if os.path.isfile(jp):
+            os.remove(jp)
     except Exception as e:
         log.error_once(("cleanup_journal", str(e)), f"could not remove the crash journal: {e}", e)
     runtime.tag_redraw_all()

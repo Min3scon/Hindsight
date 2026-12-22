@@ -77,4 +77,10 @@ def test_the_earlier_journal_goes_once_the_save_is_on_the_disk():
 
 
 if __name__ == "__main__":
-    H.main(globals())
+    try:
+        for name, fn in list(globals().items()):
+            if name.startswith("test_") and callable(fn):
+                H.run(fn)
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)
+    H.finish()
