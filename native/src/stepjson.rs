@@ -351,7 +351,7 @@ unsafe fn enc_value(v: *mut ffi::PyObject, missing: *mut ffi::PyObject, out: &mu
     Ok(())
 }
 
-unsafe fn enc_records(py: Python<'_>, records: *mut ffi::PyObject, out: &mut Vec<u8>) -> PyResult<R<()>> {
+unsafe fn enc_records<'py>(py: Python<'py>, records: *mut ffi::PyObject, out: &mut Vec<u8>) -> PyResult<R<()>> {
     let (missing, dc) = records_types()?;
     if ffi::Py_TYPE(records) != addr_of_mut!(ffi::PyList_Type) {
         return Ok(Err(Bail));
@@ -728,7 +728,7 @@ fn records_fast<'py>(b: &Bound<'py, PyAny>, missing: &Bound<'py, PyAny>, dc: &Bo
             }
             let o = dec(c.get_item(1).map_err(|_| Bail)?, missing)?;
             let n = dec(c.get_item(2).map_err(|_| Bail)?, missing)?;
-            changes.set_item(p, PyTuple::new(py, [o, n])?).map_err(|_| Bail)?;
+            PyTuple::new(py, [o, n]).and_then(|t| changes.set_item(p, t)).map_err(|_| Bail)?;
         }
         out.append(dc.call1((a, t, changes)).map_err(|_| Bail)?).map_err(|_| Bail)?;
     }

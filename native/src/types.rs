@@ -1045,7 +1045,7 @@ fn same_step<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>)
             if id(&x)?.bind(py).ne(id(&y)?)? {
                 return Ok(false);
             }
-            let i64 = |d: &Bound<'_, PyAny>| asarray.call1((d.getattr(intern!(py, "idx"))?, &int64));
+            let i64 = |d: &Bound<'py, PyAny>| asarray.call1((d.getattr(intern!(py, "idx"))?, &int64));
             if !array_equal.call1((i64(&x)?, i64(&y)?))?.is_truthy()? {
                 return Ok(false);
             }
