@@ -87,6 +87,7 @@ Faster and lighter:
 
 Fixed:
 
+- Blender could close by itself when the number of steps changed while the step slider was in use: in the header's open popover, under the mouse, in a drag or while typing a number.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.
