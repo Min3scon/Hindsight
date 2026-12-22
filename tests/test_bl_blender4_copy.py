@@ -188,8 +188,10 @@ def test_blender_45_reads_the_history_whatever_saved_in_holds():
 
 
 def _step(x):
+    n = len(steps())
     D.objects["O"].location.x = x
     tick("Move")
+    assert len(steps()) == n + 1, (x, n, len(steps()))
 
 
 def _interrupted_in_blender_5() -> tuple:
@@ -197,7 +199,7 @@ def _interrupted_in_blender_5() -> tuple:
     path = opened()
     bpy.ops.wm.save_mainfile()
     shutil.copy(path, path + ".older")
-    _step(1.0)
+    _step(4.0)
     bpy.ops.wm.save_mainfile()
     shutil.copy(path, path + ".newer")
     _step(2.0)
@@ -272,7 +274,7 @@ def test_blender_45_brings_back_its_own_steps_in_an_older_copy():
     path = opened()
     bpy.ops.wm.save_mainfile()
     shutil.copy(path, path + ".older")
-    _step(1.0)
+    _step(4.0)
     made = steps()
     _open_as(path, "older")
     assert steps() == made, f"{len(steps())} of {len(made)} steps: the crash record is of this very save"
