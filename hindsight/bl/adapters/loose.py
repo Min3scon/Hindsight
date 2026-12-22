@@ -246,6 +246,7 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
             x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
             if x is None:
                 return False
+            x.use_fake_user = rec[4]        # loading clears it
             td.libraries.write(out, {x}, fake_user=False)
         # the temporary main is freed: let go of its Python objects now, before anything allocates (5.0 to 5.2 crash
         # when they are let go later, at the return, once the engine's digest has reused that memory)

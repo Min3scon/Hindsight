@@ -239,16 +239,27 @@ pub fn part_build(first: u64, steps: &[&[u8]], crcs: &[u32], metas: &[u8]) -> Re
     Ok((out, lay.begin, whole))
 }
 
+/// The most `json_unpack` makes of what is stored: 1024 bytes for each and this many more. `json_pack` stores plain what
+/// would pass it.
+const JSON_SPARE: u64 = 64 << 20;
+
 /// A step part's metas as stored: through zstd level 3 when that is smaller (#175). The index part's JSON stays plain:
 /// older builds must read its format number.
 pub fn json_pack(json: &[u8]) -> Result<Vec<u8>, String> {
     let z = crate::codec::compress(json, crate::codec::ZSTD, false).map_err(|_| "format 5: JSON too large to compress".to_string())?;
-    Ok(if z.len() < json.len() { z } else { json.to_vec() })
+    let fits = crate::codec::plausible(json.len() as u64, z.len() as u64, 1024, JSON_SPARE);
+    Ok(if z.len() < json.len() && fits { z } else { json.to_vec() })
 }
 
 /// `json_pack` undone: the JSON, or None when the stored bytes start as a codec blob that doesn't decode.
 pub fn json_unpack(b: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
     match b.first() {
+        // zlib and LZ4 can't make more than 1032 and 255 bytes of one
+        Some(&crate::codec::ZSTD)
+            if !matches!(zstd_safe::get_frame_content_size(&b[1..]), Ok(Some(n)) if crate::codec::plausible(n, b.len() as u64, 1024, JSON_SPARE)) =>
+        {
+            None
+        }
         Some(&id) if id <= crate::codec::ZLIB_MAX => crate::codec::decompress(b, None).ok().map(std::borrow::Cow::Owned),
         _ => Some(std::borrow::Cow::Borrowed(b)),
     }
@@ -264,6 +275,16 @@ pub fn index_build(doc: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_unpack_has_a_limit_json_pack_keeps_to() {
+        let doc = vec![b' '; (JSON_SPARE + (8 << 20)) as usize];
+        let z = crate::codec::compress(&doc, crate::codec::ZSTD, false).unwrap_or_default();
+        assert!(z.len() < 8192);
+        assert_eq!(json_unpack(&z), None);
+        let stored = json_pack(&doc).unwrap();
+        assert!(stored == doc && json_unpack(&stored).as_deref() == Some(&doc[..]));
+    }
 
     /// A step with the prefix part_salvage finds: "HSS3" | CRC-32 of the bytes after the prefix | the bytes.
     fn step(body: &[u8]) -> Vec<u8> {
