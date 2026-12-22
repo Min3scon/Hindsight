@@ -14,7 +14,7 @@ Tests in a plan:
     parts   ENGINE WxH STEPS       whole picture against only the changed rectangle, drawn with Blender's render border
                                    and as a small picture of its own (camera shift): time and pixel difference
     slices  ENGINE WxH FRAMES N    the same export cut in N pieces, N Blenders at once
-    encode  WxH                    frames through ffmpeg's encoders (x264 and the graphics card's)
+    encode  WxH                    parts with Workbench, then its frames through ffmpeg's encoders (x264 and the graphics card's)
 """
 import json
 import os
@@ -44,12 +44,11 @@ PLANS = {
            "export CYCLES 3840x2160 1"],
     "rect": ["parts BLENDER_WORKBENCH 1920x1080 3", "parts BLENDER_WORKBENCH 3840x2160 3", "parts CYCLES 1920x1080 1",
              "parts EEVEE 1920x1080 1"],
-    "oneclick": ["export BLENDER_WORKBENCH 1920x1080 25", "export BLENDER_WORKBENCH 3840x2160 25",
-                 "parts BLENDER_WORKBENCH 3840x2160 3", "encode 3840x2160",
-                 "export EEVEE 1920x1080 7", "export EEVEE 3840x2160 5", "parts EEVEE 1920x1080 1",
-                 "slices BLENDER_WORKBENCH 3840x2160 24 2"],
+    "oneclick": ["export BLENDER_WORKBENCH 1920x1080 9", "export BLENDER_WORKBENCH 3840x2160 9", "encode 3840x2160",
+                 "slices BLENDER_WORKBENCH 3840x2160 8 2", "export EEVEE 1920x1080 3", "export EEVEE 3840x2160 3"],
 }
-LIMIT_S = {"ci": 2400, "rect": 2400, "oneclick": 420, "smoke": 300}
+LIMIT_S = {"ci": 2400, "rect": 2400, "oneclick": 150, "smoke": 300}
+TOTAL_S = {"oneclick": 270}      # someone is waiting: what does not fit is left out, and the file says so
 
 
 def emit(**kw):
@@ -287,7 +286,8 @@ def own_picture(sc, bmp, x0, y0, x1, y1, pad=32):
     r, cam = sc.render, sc.camera.data
     W, H = r.resolution_x, r.resolution_y
     assert cam.type == "PERSP" and W >= H and not (cam.shift_x or cam.shift_y)
-    a0, b0, a1, b1 = max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)
+    a0, b0 = max(0, x0 - pad) // 64 * 64, max(0, y0 - pad)      # cavity's noise repeats every 64 pixels, counted
+    a1, b1 = min(W, x1 + pad), H - max(0, H - y1 - pad) // 64 * 64      # from the bottom left corner
     w, h = a1 - a0, b1 - b0
     old = cam.lens, cam.sensor_fit
     cam.sensor_fit, cam.lens = "HORIZONTAL", cam.lens * W / w
@@ -353,7 +353,7 @@ def t_parts(engine, size, steps, tmp=None):
 
 # ---------------------------------------------------------------- outside Blender
 
-def encoders(ffmpeg, size, src, frames):
+def encoders(ffmpeg, size, src, frames, end):
     """Each encoder on the same drawn frames, 8 times over; the first line only converts colour."""
     n = 8 * frames
     tries = [("convert only", ["-f", "null"]), ("convert only, 1 thread", ["-threads", "1", "-f", "null"])]
@@ -367,6 +367,9 @@ def encoders(ffmpeg, size, src, frames):
     for name, opts in tries:
         out = src + ".mp4"
         t = time.perf_counter()
+        if t > end:
+            rows.append({"encoder": name, "ok": False, "failed": "out of time"})
+            continue
         p = subprocess.run([ffmpeg, "-v", "error", "-y", "-stream_loop", "7", "-f", "rawvideo", "-pix_fmt", "bgr24",
                             "-s", size, "-r", "30", "-i", src, "-pix_fmt", "yuv420p", *opts, out],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
@@ -411,6 +414,7 @@ def slices(blender, engine, size, frames, n, tmp, limit):
     ps = [subprocess.Popen(command(blender, ["child", tmp, "export", engine, size, frames, str(n), str(i)]),
                            stdin=subprocess.DEVNULL, stdout=logs[i], stderr=subprocess.STDOUT, env=env)
           for i in range(n)]
+    left = lambda: max(0.1, t0 + limit - time.perf_counter())      # noqa: E731
     try:
         while n > 1 and not all("ready" in open(f.name).read() for f in logs):
             if time.perf_counter() - t0 > limit or any(p.poll() is not None for p in ps):
@@ -419,7 +423,7 @@ def slices(blender, engine, size, frames, n, tmp, limit):
         t1 = time.perf_counter()
         open(os.path.join(tmp, "go"), "w").close()
         for p in ps:
-            p.wait(timeout=limit)
+            p.wait(timeout=left())
     except subprocess.TimeoutExpired:
         return {"test": "slices", "failed": f"over {limit} s"}
     finally:
@@ -446,15 +450,26 @@ def private(text):
     return sorted(w for w in words if len(w) > 2 and re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I))
 
 
+def save(res, out):
+    text = json.dumps(res, indent=1)
+    assert not private(text), "the result would name this PC's owner; nothing written"
+    with open(out, "w") as f:
+        f.write(text)
+
+
 def run(argv):
     opt = {argv[i]: argv[i + 1] for i in range(0, len(argv) - 1, 2)}
     plan, out, blender = opt.get("--plan", "oneclick"), opt["--out"], opt.get("--blender")
     beside = os.path.join(HERE, "ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     ffmpeg = opt.get("--ffmpeg") or (beside if os.path.isfile(beside) else None)
-    limit = LIMIT_S[plan]
+    end = time.perf_counter() + TOTAL_S.get(plan, 1e9)
     res = {"plan": plan, "machine": machine(), "results": []}
     for line in PLANS[plan]:
         name, *a = line.split()
+        limit = round(min(LIMIT_S[plan], end - time.perf_counter()))
+        if limit < 5:
+            res["results"].append({"line": line, "took_s": 0, "test": name, "failed": "left out, out of time"})
+            continue
         print("...", line, flush=True)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             t = time.perf_counter()
@@ -476,14 +491,12 @@ def run(argv):
                 except subprocess.TimeoutExpired:
                     r = {"test": name, "failed": f"over {limit} s"}
                 if name == "encode" and "failed" not in r:
-                    r = encoders(ffmpeg, a[0], os.path.join(tmp, f"frames_{a[0]}.bgr"), 4) if ffmpeg else \
-                        {"test": "encode", "failed": "no ffmpeg next to the benchmark"}
+                    r = {**(encoders(ffmpeg, a[0], os.path.join(tmp, f"frames_{a[0]}.bgr"), 4, end) if ffmpeg else
+                            {"test": "encode", "failed": "no ffmpeg next to the benchmark"}), "parts": r}
             res["results"].append({"line": line, "took_s": round(time.perf_counter() - t, 1), **r})
             print(json.dumps(res["results"][-1]), flush=True)
-        text = json.dumps(res, indent=1)
-        assert not private(text), "the result would name this PC's owner; nothing written"
-        with open(out, "w") as f:               # after every line, so a closed window keeps what is done
-            f.write(text)
+        save(res, out)                          # after every line, so a closed window keeps what is done
+    save(res, out)
     print("Done:", os.path.basename(out))
     return 0 if all("failed" not in r for r in res["results"]) else 1
 
@@ -500,6 +513,13 @@ def selfcheck():
     assert private('{"cpu": "someone\'s"}') and not private(json.dumps(machine()).replace(platform.node(), ""))
     os.environ["USERNAME"] = "test"
     assert not private('{"test": "export"}') and private('{"gpu": "test"}')
+    globals()["command"] = lambda *_: [sys.executable, "-c", "import time; time.sleep(60)"]
+    TOTAL_S["smoke"] = 7                        # a PC where Blender hangs: the whole run still ends on time
+    with tempfile.TemporaryDirectory() as tmp:
+        t = time.perf_counter()
+        assert run(["--plan", "smoke", "--out", os.path.join(tmp, "r.json")]) == 1 and time.perf_counter() - t < 15
+        got = json.load(open(os.path.join(tmp, "r.json")))["results"]
+        assert len(got) == len(PLANS["smoke"]) and "out of time" in got[-1]["failed"]
     print("selfcheck ok")
 
 

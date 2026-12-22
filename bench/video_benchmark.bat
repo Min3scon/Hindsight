@@ -18,7 +18,7 @@ if not defined PY (
   pause
   exit /b 1
 )
-echo This takes a while, up to 30 minutes on a slow PC. Please leave the PC alone until it says Done.
+echo This takes under 5 minutes. Plug a laptop in, and please leave the PC alone until it says Done.
 "%PY%" -I bench_video_cpu.py run --plan oneclick --out hindsight-video-result.json --blender "%B%"
 echo.
 echo Send back the one file hindsight-video-result.json. You can open it in Notepad first:
