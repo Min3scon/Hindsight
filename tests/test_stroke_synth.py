@@ -66,7 +66,9 @@ def test_strokes_scenario_replays_every_stroke():
     p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "scenarios", "strokes.py"), ROOT, "--quick",
                         "--only", "strokes_commit_100k"], capture_output=True, text=True, timeout=900,
                        env=dict(os.environ, HS_STROKE_DATA=d))
-    r = json.loads(p.stdout.strip().splitlines()[-1])["results"]["strokes_commit_100k"]
+    last = (p.stdout.strip().splitlines() or [""])[-1]
+    assert last.startswith("{"), (p.returncode, p.stdout[-600:], p.stderr[-1500:])      # no result: say why
+    r = json.loads(last)["results"]["strokes_commit_100k"]
     assert "error" not in r and r["steps"] == r["strokes"] > 0, (r, p.stderr[-400:])
     assert "draw" in r["per_brush"] and "mask" in r["per_brush"]
 

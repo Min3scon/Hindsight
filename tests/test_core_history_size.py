@@ -287,7 +287,7 @@ def test_encoding_5_hostile_bytes():
                 got.append(S.step_to_bytes(dec(bytes(x)), "none", QUICK))
             except (S.CorruptStep, RS.CorruptStep):
                 got.append("damaged")
-        assert got[0] == got[1], i
+        assert got[0] == got[1], (i, [g if g == "damaged" else len(g) for g in got], x[:60])
 
 
 def test_sizes_within_budget():
