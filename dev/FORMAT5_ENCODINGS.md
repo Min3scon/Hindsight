@@ -55,7 +55,7 @@ and predictor tag it may use. A build that knows encoding 3 can decode every enc
 coding or tag comes with a new encoding number, never inside an old one; so an unknown codec id inside a known encoding
 (today the engine's `unknown codec id`) can only mean damage, and is read as damage.
 
-Numbers 6 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
+Number 6 is a block of steps (its own section below). Numbers 7 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
 
 ## Today's steps are encodings 1, 3 and 4
 
@@ -65,7 +65,7 @@ Numbers 6 to 254 are free for later encodings. **255 is never given out**: tests
 | `HSS3` | 3 | 3 | format 3 and 4 histories: steps without data records | `decode_v3`: binary header, `HE` delta records (wrapping difference, predictors, byte planes), compressed body |
 | `HSS3` | 4 | 4 | format 4 histories: steps with data records (adapters other than the mesh recorder) | `decode_v3`, with the data records section |
 | `HSS3` | 5 | 5 | since #175: steps with snapshots not written quickly (saved raw steps at normal effort, packed steps); data records by flag 16 | `decode_v3`, each snapshot section decoded by `unsnap5`: per array a tag byte, then its bytes as they are (0), the wrapping difference from the item before (1, integers of 4 or 8 bytes) or xor the before snapshot's array of the same key and dtype (2, floats of 4 or 8 bytes), both as byte planes |
-| `HSS3` | 6 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
+| `HSS3` | 7 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
 
 (Decoders in `native/core/src/step.rs`.) Packed steps and steps written quickly (the crash journal and saving, header flag
 8: values stored as they are) are the same encodings; the flag marks a step written with its recipe's quick settings,
@@ -185,3 +185,37 @@ The tests it then needs:
 - Opening and saving: unknown steps carried as bytes with their meta from the step part; the notes; jumps stopping
   at unknown steps; the held history.
 - The tests listed above, with encoding 255 for the unknown step.
+
+## Encoding 6: small steps in blocks (#485, #471)
+
+Not a step but up to 256 steps in one block, so it does not carry the step prefix and `step_encoding` never returns
+6. Built in the engine (`native/core/src/block.rs`); no app writes it yet. The apps give a step's text or any other
+bytes of up to 64 KiB and get the same bytes back; what doesn't fit (`seal` returns nothing) keeps its own encoding.
+Numbers are little-endian.
+
+**Block**: `u8 6 | u32 length of the columns | one zstd frame with its content checksum`. The columns: three counts
+(steps, templates, texts), then nine runs of bytes, each after its length: which template each step has, the
+columns' descriptions, the templates, the texts, flags, text numbers, whole numbers as differences, f32 values as
+4 byte planes, 16-byte IDs. A number is stored as a number only if it prints as the same text again. A denormal is
+stored as text: a thread that flushes denormals to zero (#215) would print it differently. Any change to this gets
+a new encoding number; a higher number in the first byte reads as "a later build's block", not as damage.
+
+**Part**, all of it needed to read it:
+
+| bytes | what |
+|---|---|
+| 28 | head: `HSB6`, u64 first step's number, u32 count of blocks, CRC-32 of the blocks, of the table, of the head before it |
+| 12 a block | table: u32 length, CRC-32, u32 steps in the block |
+| up to 64 MiB (aim: 4) | the blocks |
+| 4,096 | check bytes: the xor of all block bytes whose place is equal modulo 4,096, turned by the blocks' length modulo 4,096 |
+| 12 a block, 28 | the table and the head again |
+
+One damaged stretch of up to 4,096 bytes, anywhere in the part, costs nothing: it can't reach both copies of the
+table, nor a block's byte and its check byte. Its place follows from the blocks' CRC-32. A place that fits by
+chance (one in 4 billion for each byte of the part) also fits the block's own CRC-32, because CRC-32 is linear, so
+the zstd frame's checksum (xxHash) decides. More damage loses the blocks it touched; the table still says how many
+steps those were, unless both copies of the table are hit, and then the part doesn't open. A cut part keeps every
+whole block before the cut.
+
+**Limits when reading**: 256 steps a block, 250 values a step, 64 KiB a step, 32 MiB of columns, 64 MiB of blocks,
+16 tries of a repair. Every length is checked before it is used or allocated.
