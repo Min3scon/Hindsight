@@ -2245,6 +2245,8 @@ OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its 
 OUTSIDE_REBUILT_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the change as "
                         "one step")
 OUTSIDE_WALL_LABEL = "Changed outside Hindsight"
+OUTSIDE_KEPT_TEXT = ("{name} was changed while Hindsight wasn't running and before its last steps. The change and the "
+                     "steps are kept, but there is no step for the change")
 OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so you can't go back to the {n} step{s} from "
                      "before that; they stay in the file, and new steps are recorded after them")
 OUTSIDE_RECORD_TEXT = ("What this file notes about {name} can't be read, so you can't go back to the {n} step{s} from "
@@ -2632,6 +2634,26 @@ def _saved_values(rec) -> dict:
     return {(a, p): v for a, p, v in old or ()}
 
 
+def _to_the_end(ob, u, h, st, left) -> bool:
+    """#459: values were changed while the position was back. Takes the position and st.values, those that were saved, to
+    the end of the history, in memory only, so the step for the change cuts none. False when that can't be done."""
+    c, n = h.cursor, len(h.entries)
+    if len(h.members) > 1 or h.reach()[1] < n or not _plays_alone(h, u, c, n):
+        return False
+    if any(e.target == u and e.kind != DATA for e in h.entries[c:]):      # back from there to the mesh as it is now
+        end = _bridge_from_backup(ob, u, h, mesh_fingerprint(ob), st.values, left,
+                                  lambda: {u: meshio.read_snapshot(ob.data, ob=ob)})
+        if end is None:
+            return False
+        ensure_state(ob, refresh=True)
+        datarec._state(u).values = end
+        return True
+    if not _take(left, h.entries[c:]):
+        return False
+    h.goto(n, {u: st})
+    return True
+
+
 def _wall_note(ob, u, h, text) -> None:
     if n := _wall_off(h, u):
         load_notes.append(("WARNING", text.format(name=ob.name, n=n, s="" if n == 1 else "s")))
@@ -2680,8 +2702,18 @@ def _check_outside(ob, u, rec, left, changed, copy) -> bool:
             ensure_state(ob, refresh=ob.mode != "EDIT")
             outside = True
     if rec.get("values") is not None and u in datarec.tracked_uids():
-        datarec._state(u).values = dict(old)
+        st, h = datarec._state(u), _REG.history_for(u)
+        st.values = dict(old)
         _restore_missing_refs(u, rec.get("missing"))
+        if (old and h is not None and h.cursor < len(h.entries) and h.enabled and not h.held()
+                and not (isinstance(ob, bpy.types.Object) and is_excluded(ob))):
+            now = datarec.capture(ob)
+            changes = datarec._diff(st.values, now)
+            datarec._owner_moves(st, changes)
+            if changes and not _to_the_end(ob, u, h, st, left):
+                st.values = now
+                load_notes.append(("INFO", OUTSIDE_KEPT_TEXT.format(name=ob.name)))
+                return outside
         if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
             outside = True
     return outside
