@@ -4,6 +4,7 @@ project selection, the CI report). No bpy and no Unity: everything runs on sampl
 """
 import io
 import json
+import re
 import shutil
 import tempfile
 import traceback
@@ -228,7 +229,7 @@ def test_a_part_never_reports_the_previous_runs_results():
 
 def test_a_part_with_no_test_assemblies_never_starts_unity():
     # Unity in batchmode with -testPlatform PlayMode and no play-mode test assembly hung for 55 minutes.
-    saved = ut.RESULTS, ut.ASMDEF_ROOTS, ut.subprocess.run
+    saved = ut.RESULTS, ut.ASMDEF_ROOTS, ut.subprocess.Popen
     d = _tmp()
     started = []
     try:
@@ -239,7 +240,7 @@ def test_a_part_with_no_test_assemblies_never_starts_unity():
         def fake_run(cmd, **kw):
             started.append(cmd)
             raise AssertionError("Unity was started")
-        ut.subprocess.run = fake_run
+        ut.subprocess.Popen = fake_run
         for filt in (None, "Baseline"):
             out = io.StringIO()
             with redirect_stdout(out):
@@ -248,9 +249,48 @@ def test_a_part_with_no_test_assemblies_never_starts_unity():
             assert out.getvalue().startswith("none [6000.0.56f1] PlayMode  no PlayMode test assemblies"), out.getvalue()
         assert not started, started
     finally:
-        ut.RESULTS, ut.ASMDEF_ROOTS, ut.subprocess.run = saved
+        ut.RESULTS, ut.ASMDEF_ROOTS, ut.subprocess.Popen = saved
         shutil.rmtree(d, ignore_errors=True)
     print("PASS test_a_part_with_no_test_assemblies_never_starts_unity")
+
+
+FAKE_UNITY = """
+import os, sys, time
+results, filt = sys.argv[1:]
+if filt:
+    open(results, "w").write('<test-run><test-case fullname="N.F.T3" result="Passed" duration="1"/></test-run>')
+    open(results + ".filter", "w").write(filt)
+    sys.exit(0)
+with open(os.environ["HINDSIGHT_TEST_PROGRESS"], "w") as fh:
+    fh.write("started\\tN.F\\nstarted\\tN.F.T1\\nfinished\\tN.F.T1\\tcase\\tPassed\\t0.5\\t\\nstarted\\tN.F.T2\\n")
+time.sleep(60)
+"""
+
+
+def test_a_hanging_test_is_stopped_named_and_the_rest_still_runs():
+    d = _tmp()
+    saved = ut.RESULTS, ut.ASMDEF_ROOTS, ut.build_command, ut.POLL_SECONDS
+    try:
+        ut.RESULTS, ut.ASMDEF_ROOTS, ut.POLL_SECONDS = os.path.join(d, "results"), [os.path.join(d, "pkg")], 0.1
+        _write(os.path.join(d, "pkg", "A.Tests.asmdef"), json.dumps({
+            "name": "A.Tests", "references": ["UnityEditor.TestRunner"], "includePlatforms": ["Editor"]}))
+        _write(os.path.join(d, "fake.py"), FAKE_UNITY)
+        def fake_command(exe, project, part, results, log, fast, filt, graphics):
+            _write(log, "")
+            return [sys.executable, os.path.join(d, "fake.py"), results, filt or ""]
+        ut.build_command = fake_command
+        out = io.StringIO()
+        with redirect_stdout(out):
+            status = ut.run_part("unity.exe", "6000.0.56f1", d, "editmode", timeout=30, test_timeout=1)
+        text = out.getvalue()
+        assert status == "FAIL" and "pass=2 fail=1" in text and "N.F.T2 hung" in text, text
+        with open(os.path.join(ut.RESULTS, "6000.0.56f1", "editmode.xml.filter"), encoding="utf-8") as fh:
+            left_out = re.compile(fh.read()[1:])
+        assert left_out.search("N.F.T1") and left_out.search("N.F.T2(1)") and not left_out.search("N.F.T21"), left_out
+    finally:
+        ut.RESULTS, ut.ASMDEF_ROOTS, ut.build_command, ut.POLL_SECONDS = saved
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS test_a_hanging_test_is_stopped_named_and_the_rest_still_runs")
 
 
 def test_other_versions_get_their_own_copy_of_the_test_project():
@@ -264,7 +304,8 @@ def test_other_versions_get_their_own_copy_of_the_test_project():
         _write(os.path.join(src, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.0.56f1\n")
         _write(os.path.join(src, "Assets", ".gitkeep"), "")
         _write(os.path.join(src, "Library", "big.bin"), "x")
-        assert ut.project_for(src, "6000.0.56f1", os.path.join(d, "copies")) == src
+        own = ut.project_for(src, "6000.0.56f1", os.path.join(d, "copies"))
+        assert own == os.path.join(d, "copies", "6000.0.56f1"), own   # in place, the package harness can't run
         copy = ut.project_for(src, "6000.0.60f1", os.path.join(d, "copies"))
         assert copy == os.path.join(d, "copies", "6000.0.60f1"), copy
         with open(os.path.join(copy, "Packages", "manifest.json"), encoding="utf-8") as fh:

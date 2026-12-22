@@ -21,7 +21,7 @@ assemblies that runs no test fails; a part with none (play mode today) says "non
 go to .tmp/results/unity/<version>/<part>.*.
 
 The editor is the test project's own version from the Unity Hub folder, unless --unity or UNITY_EXE says
-otherwise. Another version gets its own copy of the test project under .tmp/unity/projects/<version>/
+otherwise. Every version gets its own copy of the test project under .tmp/unity/projects/<version>/
 (its own Library; the repository's ProjectVersion.txt is never upgraded). Never run two editors on one
 project: the runner refuses when Unity's lock file in the project is held.
 """
@@ -43,6 +43,7 @@ VERSIONS_FILE = os.path.join(ROOT, "tools", "unity_versions.json")
 CORPUS_DIR = os.path.join(ROOT, "tests", "corpus")
 RESULTS = os.path.join(ROOT, ".tmp", "results", "unity")
 COPIES = os.path.join(ROOT, ".tmp", "unity", "projects")
+POLL_SECONDS = 1
 
 TIERS = {"fast": ["editmode"], "full": ["editmode", "playmode", "corpus"],
          "editmode": ["editmode"], "playmode": ["playmode"], "corpus": ["corpus"]}
@@ -222,12 +223,10 @@ def dropped_packages(exe):
 
 
 def project_for(source, version, copies_root=COPIES, dropped=()):
-    """The project folder to run `version` on: the test project itself when it is that version, otherwise
-    a copy under copies_root/<version> (Assets, Packages and ProjectSettings; the lock file is dropped and
+    """The project folder to run `version` on: a copy (in place, inside unity/, Unity leaves the packages'
+    scripts unbound and the package harness fails) under copies_root/<version> (Assets, Packages and ProjectSettings; the lock file is dropped and
     local file: packages point at absolute paths) that keeps its own Library between runs. The copy leaves
     out the `dropped` packages: one that no longer compiles stops every test in the project."""
-    if project_version(source) == version:
-        return source
     dst = os.path.join(copies_root, version)
     for sub in ("Assets", "Packages", "ProjectSettings"):
         shutil.rmtree(os.path.join(dst, sub), ignore_errors=True)
@@ -297,11 +296,62 @@ def _save(version, part, rc, seconds, cases, log_name):
         json.dump(res, fh, indent=1)
 
 
-def run_part(exe, version, project, part, fast=False, filt=None, graphics=None, timeout=3600):
+def run_unity(cmd, progress, timeout, test_timeout):
+    """Unity's exit code; "hung" when no test started or ended for test_timeout seconds, "timeout" after timeout
+    seconds in all. Either way Unity is stopped. The first test may take longer: Unity imports and compiles first."""
+    end = time.time() + timeout
+    proc = subprocess.Popen(cmd, env={**os.environ, "HINDSIGHT_TEST_PROGRESS": progress})
+    try:
+        while True:
+            try:
+                return proc.wait(timeout=POLL_SECONDS)
+            except subprocess.TimeoutExpired:
+                if os.path.exists(progress) and time.time() - os.path.getmtime(progress) > test_timeout:
+                    return "hung"
+                if time.time() > end:
+                    return "timeout"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def read_progress(text):
+    """(cases, done, running) from the lines TestProgress.cs wrote: the results of a run that was stopped, the names
+    of all tests and fixtures that ended, and the test (or fixture) it was stopped in, None between tests."""
+    cases, done, running = [], [], []
+    for line in text.splitlines():
+        f = line.split("\t")
+        if f[0] == "started" and len(f) == 2 and f[1] not in running:
+            running.append(f[1])
+        if f[0] != "finished" or len(f) < 6:
+            continue
+        name, kind, result, seconds, message = f[1:6]
+        if name in running:
+            running.remove(name)
+        done.append(name)
+        # A fixture that failed with no failed test of its own: its set-up did.
+        own = result == "Failed" and not name.endswith(".dll") and not any(
+            c["status"] == "fail" and c["name"].startswith(name) for c in cases)
+        if kind == "case" or own:
+            cases.append({"name": name, "status": {"Passed": "pass", "Skipped": "skip"}.get(result, "fail"),
+                          "seconds": float(seconds), "message": message})
+    return cases, done, running[-1] if running else None
+
+
+def filter_without(filt, names):
+    """The -testFilter value for filt without the named tests and fixtures."""
+    top = [n for n in names if not any(n.startswith((o + ".", o + "(")) for o in names)]
+    left_out = "!^(" + "|".join(re.escape(n).replace(";", ".") for n in top) + r")($|[.(])"
+    return f"{filt};{left_out}" if filt else left_out
+
+
+def run_part(exe, version, project, part, fast=False, filt=None, graphics=None, timeout=3600, test_timeout=300):
     d = os.path.join(RESULTS, version)
     os.makedirs(d, exist_ok=True)
     results, log = os.path.join(d, part + ".xml"), os.path.join(d, part + ".log")
-    for stale in (results, log, os.path.join(d, part + ".json")):
+    progress = os.path.join(d, part + ".progress")
+    for stale in (results, log, progress, os.path.join(d, part + ".json")):
         if os.path.exists(stale):
             os.remove(stale)
     expected = len(test_assemblies(ASMDEF_ROOTS)[part])
@@ -314,13 +364,26 @@ def run_part(exe, version, project, part, fast=False, filt=None, graphics=None, 
               flush=True)
         return "FAIL"
     t = time.time()
-    try:
-        rc = subprocess.run(build_command(exe, project, part, results, log, fast, filt, graphics),
-                            timeout=timeout).returncode
-    except subprocess.TimeoutExpired:
-        rc = "timeout"
-    except OSError as e:
-        rc = f"not started ({e})"
+    stopped, left_out = [], []   # results of the runs a hanging test ended, and what the next run leaves out
+    while True:
+        cmd = build_command(exe, project, part, results, log, fast,
+                            filter_without(filt, left_out) if left_out else filt, graphics)
+        try:
+            rc = run_unity(cmd, progress, timeout - (time.time() - t), test_timeout)
+        except OSError as e:
+            rc = f"not started ({e})"
+        if rc not in ("hung", "timeout") or os.path.exists(results) or not os.path.exists(progress):
+            break
+        with open(progress, encoding="utf-8", errors="replace") as fh:
+            ran, done, running = read_progress(fh.read())
+        os.remove(progress)
+        stopped += ran + [{"name": running or "(between two tests)", "status": "fail", "seconds": 0.0,
+                           "message": f"stopped here ({rc}): no result after {test_timeout if rc == 'hung' else timeout} s"}]
+        left_out += done + [running]
+        if rc == "timeout" or running is None:
+            break
+        print(f"note [{version}] {running} hung; going on without it", flush=True)
+        os.replace(log, os.path.join(d, f"{part}-hung{len([c for c in stopped if 'stopped here' in c['message']])}.log"))
     seconds = time.time() - t
     cases = None
     if os.path.exists(results):
@@ -329,6 +392,8 @@ def run_part(exe, version, project, part, fast=False, filt=None, graphics=None, 
                 cases = parse_results(fh.read())
         except (OSError, ET.ParseError):
             cases = None
+    if stopped:
+        cases = stopped + (cases or [])
     status = outcome(0 if rc == 0 else 1, cases, expected, bool(filt))
     if cases is not None:
         _save(version, part, rc, seconds, cases, os.path.basename(log))
@@ -402,6 +467,8 @@ def main(argv=None):
     ap.add_argument("--filter", dest="filt", help="Unity -testFilter")
     ap.add_argument("--graphics", action="store_true", help="run without -nographics")
     ap.add_argument("--timeout", type=int, default=3600, help="seconds per part")
+    ap.add_argument("--test-timeout", type=int, default=300,
+                    help="seconds one test may take before Unity is stopped and the rest runs without it")
     ap.add_argument("--label", help="report and corpus: the version to name in the part lines")
     ap.add_argument("--json", action="store_true", help="versions: print a JSON list")
     a = ap.parse_args(argv)
@@ -434,7 +501,7 @@ def main(argv=None):
                 run_corpus(version)
                 continue
             status = run_part(exe, version, project, part, fast=a.what == "fast", filt=a.filt,
-                              graphics=a.graphics or None, timeout=a.timeout)
+                              graphics=a.graphics or None, timeout=a.timeout, test_timeout=a.test_timeout)
             if status == "FAIL":
                 failed.append(f"{version} {PART_NAMES[part]}")
     print(f"{a.what}: {'failed: ' + ', '.join(failed) if failed else 'no failures'} "

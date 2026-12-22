@@ -881,7 +881,7 @@ namespace Hindsight.Editor
                 case ObjectChangeKind.ChangeRootOrder:
                     stream.GetChangeRootOrderEvent(i, out var roots);
                     if (!IsCaptureScene(roots.scene)) break;
-                    roots.scene.GetRootGameObjects(rootBuffer);
+                    ReadRoots(roots.scene);
                     foreach (GameObject root in rootBuffer) if (!Adopted(SessionId.Of(root))) dirtyObjects.Add(SessionId.Of(root));
                     break;
             }
@@ -950,10 +950,17 @@ namespace Hindsight.Editor
             });
         }
 
+        /// <summary>The scene's roots, in rootBuffer. Unity 6000.7 leaves the list as it was when the scene has none.</summary>
+        private static void ReadRoots(Scene scene)
+        {
+            rootBuffer.Clear();
+            scene.GetRootGameObjects(rootBuffer);
+        }
+
         private static void CheckHierarchy(Scene scene)
         {
             if (!knownRootCounts.TryGetValue(SessionId.Of(scene), out int count)) { SeedScene(scene); return; }
-            scene.GetRootGameObjects(rootBuffer);
+            ReadRoots(scene);
             // Objects added, removed or moved below a root without Undo: its transform count moved.
             foreach (GameObject root in rootBuffer)
             {
