@@ -85,6 +85,8 @@ merging the stack, in the order of the pull requests (on #24).
    `enforce` only packs and reports) is 0.26.0 with API 25; its six wheels are built at the stage-2 merge.
    The split (#203) and the smaller history files (#175: step encoding 5, index format 6) change no name of the
    module and ship in the same bump.
+   R116 (quick zstd at level 9, the test switch `_quick_level`) and R118 (the packer's `QUIET_MAX_STEPS`), built as
+   patch 0.25.1 on their own branch, and #215's exact subnormals ship in it too: 0.25.1 was never released.
 5. **As every ticket.** GIL and error rules of `dev/RUST_DESIGN.md`; full suites on Blender 4.2, 5.0, 5.1, 5.2 and
    5.3 before pushing; commit subjects end with `[skip ci]`; a draft PR into `claude/lucid-brahmagupta-9gsdsn`.
    A sub-issue that turns out bigger than one helper's context is split again before work starts.
