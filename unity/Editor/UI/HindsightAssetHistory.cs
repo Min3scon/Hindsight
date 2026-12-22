@@ -76,8 +76,10 @@ namespace Hindsight.Editor
             string file = PathOf(hash);
             // Also when its folder is missing (DirectoryNotFoundException otherwise), as this summary says.
             if (!File.Exists(file)) throw new FileNotFoundException("Hindsight has no stored asset version " + hash + ".", file);
+            (long, long) stamp = Stamp(hash); // before the read, as in Holds
             byte[] bytes = Decode(File.ReadAllBytes(file));
             if (Hash(bytes) != hash) throw new InvalidDataException("Hindsight's stored asset version " + hash + " is damaged.");
+            lock (writing) sound[hash] = stamp;
             return bytes;
         }
 
@@ -459,6 +461,9 @@ namespace Hindsight.Editor
         // Guarded assets can be big (.blend): path -> size and date of the file and its .meta when last read, and the version then.
         private static readonly Dictionary<string, (string Stamp, (string File, string Meta) Version)> lastRead = new Dictionary<string, (string, (string, string))>(StringComparer.Ordinal);
 
+        // A small file is read every time: it costs nothing, and two quick edits of one length can share a date.
+        private static bool IsBig(string path) => new FileInfo(path) is { Exists: true, Length: > 1 << 20 };
+
         private static string Stamp(string path)
         {
             FileInfo file = new FileInfo(path), meta = new FileInfo(path + ".meta");
@@ -472,7 +477,7 @@ namespace Hindsight.Editor
             {
                 string meta = path + ".meta", stamp = null;
                 // Not through a link: its size and date can be the link's own. Before the read: a change during it is read next time.
-                if (HindsightRecordedAssets.Guards(path) && !HindsightRecordedAssets.ThroughLink(path))
+                if ((HindsightRecordedAssets.Guards(path) || IsBig(path)) && !HindsightRecordedAssets.ThroughLink(path))
                 {
                     stamp = Stamp(path);
                     if (lastRead.TryGetValue(path, out (string Stamp, (string File, string Meta) Version) last) && last.Stamp == stamp
@@ -780,7 +785,7 @@ namespace Hindsight.Editor
                         if (HindsightRecordedAssets.Guards(w.Path, meta) && !HindsightRecordedAssets.Has(w.Path, file, meta))
                             throw new InvalidDataException("this computer didn't record that version");
                         // Not a deletion of the asset's history (its history is kept).
-                        if (!deletes) WriteBoth(w.Path, file, meta, w.Now);
+                        if (!deletes) WriteBoth(w.Path, file, meta, w.Now, (w.File, w.Meta));
                         else if (!AssetDatabase.DeleteAsset(w.Path)) throw new IOException("Unity could not delete it");
                     }
                     catch (Exception exception)
@@ -803,7 +808,7 @@ namespace Hindsight.Editor
             return again;
         }
 
-        private static void WriteBoth(string path, byte[] file, byte[] meta, (string File, string Meta) now)
+        private static void WriteBoth(string path, byte[] file, byte[] meta, (string File, string Meta) now, (string File, string Meta) version)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             try
@@ -818,6 +823,8 @@ namespace Hindsight.Editor
                 if (meta != null) PutBack(path + ".meta", now.Meta);
                 throw;
             }
+            // Known without reading it back. Before the import: a .meta the import changes is read next time.
+            if (IsBig(path) && !HindsightRecordedAssets.ThroughLink(path)) lastRead[path] = (Stamp(path), version);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
         }
 
