@@ -52,9 +52,9 @@ namespace Hindsight.Editor
         private static string cachedCenterPointId;
         private static GameObject cachedCenterPoint;
         private static bool centerPointResolutionAttempted;
-        private static Bounds?[] shots;
+        private static Dictionary<string, List<(int from, Bounds? bounds)>> tracks;
+        private static Vector3[] aims;
         private static HindsightCamrig.Pose[] path;
-        private static Light[] rigLights;
         private static int measureIndex;
 
         static HindsightTimelapseExport()
@@ -240,8 +240,9 @@ namespace Hindsight.Editor
                 else
                     video = new HindsightTimelapseVideo(partialVideoPath, frameWidth, frameHeight, captureCodec);
 
-                // #200: the shots are measured from the last frame back to the first, on the preview's way to step 0.
-                shots = new Bounds?[frameCount];
+                // #200: the model is measured from the last frame back to the first, on the preview's way to step 0.
+                tracks = new Dictionary<string, List<(int from, Bounds? bounds)>>(StringComparer.Ordinal);
+                aims = string.IsNullOrEmpty(centerPointId) ? null : new Vector3[frameCount];
                 path = null;
                 measureIndex = frameCount - 1;
                 frameIndex = 0;
@@ -315,7 +316,8 @@ namespace Hindsight.Editor
                     * Mathf.Max(captureViewSize * 2f, exportCamera.nearClipPlane * 2f + 0.01f);
             Vector3 initialCenter = string.IsNullOrEmpty(centerPointId) ? pivot : centerPointFallbackPosition;
             ApplyCameraPreset(pivot, cameraPreset, initialCenter);
-            rigLights = HindsightCamrig.CreateLights(previewScene, exportCamera.transform.rotation);
+            exportCamera.gameObject.AddComponent<Skybox>().material = RenderSettings.skybox;    // the user's sky stays behind the model
+            HindsightCamrig.CreateLights(previewScene, exportCamera.transform.rotation);
 
             renderTarget = new RenderTexture(frameWidth, frameHeight, 24, RenderTextureFormat.ARGB32)
             { hideFlags = HideFlags.HideAndDontSave, antiAliasing = 1 };
@@ -463,8 +465,6 @@ namespace Hindsight.Editor
                 }
 
                 if (path != null) HindsightCamrig.Apply(exportCamera, path[frameIndex]);
-                else UpdateCameraCenterPoint();
-                HindsightCamrig.UseLights(rigLights, HindsightTimelineReplay.PreviewScene);
                 FrameRendering?.Invoke(exportCamera, frameIndex);
                 RenderFrame(frameIndex);
                 frameIndex++;
@@ -487,16 +487,21 @@ namespace Hindsight.Editor
         internal static int FrameStep(int frame, int frames, int steps) => frames == 1 ? steps
             : Mathf.RoundToInt(frame * (steps / (float)(frames - 1)));
 
-        /// <summary>#200: one frame's shot, the bounds of what the steps since the frame before changed. After the first
-        /// frame's, the camera path; none when a Center Point is chosen, which the camera follows instead.</summary>
+        /// <summary>#200: notes what one frame shows, and with a Center Point where the user's camera stands in it. After the
+        /// first frame's, the camera path.</summary>
         private static void MeasureShot()
         {
             int step = FrameStep(measureIndex);
             if (HindsightTimelineReplay.SelectedStep != step) { HindsightTimelineReplay.SetSelectedStep(step); return; }
-            shots[measureIndex] = HindsightTimelineReplay.ChangedBounds(measureIndex > 0 ? FrameStep(measureIndex - 1) : 0, step);
-            if (--measureIndex >= 0 || !string.IsNullOrEmpty(centerPointId)) return;
-            path = HindsightCamrig.Plan(shots, exportCamera.transform.rotation, exportCamera.fieldOfView, exportCamera.aspect,
-                exportCamera.orthographic, FramesPerSecond / 2);
+            HindsightCamrig.Measure(tracks, measureIndex, frameCount, HindsightTimelineReplay.VisibleBounds());
+            if (aims != null)
+            {
+                UpdateCameraCenterPoint();
+                aims[measureIndex] = exportCamera.transform.position;
+            }
+            if (--measureIndex >= 0) return;
+            path = HindsightCamrig.Plan(HindsightCamrig.Shots(tracks, frameCount), aims, exportCamera.transform.rotation,
+                exportCamera.fieldOfView, exportCamera.aspect, exportCamera.orthographic, captureViewSize, FramesPerSecond);
         }
 
         private static void RenderFrame(int index)
@@ -507,7 +512,7 @@ namespace Hindsight.Editor
                 // Without a graphics device (batchmode -nographics) Camera.Render crashes the editor: the frame stays blank.
                 if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
                 {
-                    exportCamera.Render();
+                    HindsightCamrig.Render(exportCamera, HindsightTimelineReplay.PreviewScene);
                     RenderTexture.active = renderTarget;
                     readback.ReadPixels(new Rect(0, 0, frameWidth, frameHeight), 0, 0, false);
                     readback.Apply(false, false);
@@ -571,9 +576,9 @@ namespace Hindsight.Editor
             video = null;
             HindsightCamrig.RemoveAll();
             exportCamera = null;
-            rigLights = null;
             path = null;
-            shots = null;
+            tracks = null;
+            aims = null;
             if (renderTarget != null) { renderTarget.Release(); UnityEngine.Object.DestroyImmediate(renderTarget); }
             renderTarget = null;
             if (readback != null) UnityEngine.Object.DestroyImmediate(readback);
