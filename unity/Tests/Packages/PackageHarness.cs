@@ -95,7 +95,7 @@ namespace Hindsight.Packages.Tests
             int end = Jumps.Length(sceneId);
             Assert.AreEqual(end, Jumps.Position(sceneId), c.Name + ": the position after reopening");
             var history = new HindsightSceneHistory((EngineStepWriter)HindsightSceneCapture.DefaultWriter, sceneId);
-            for (int i = head; i < end; i++) StringAssert.StartsWith("scene-", history.ReadAt(i).Kind, c.Name + ": step " + (i + 1) + " after reopening; its assets: " + string.Join(", ", history.ReadAt(i).AssetGuids.Select(AssetDatabase.GUIDToAssetPath)));
+            for (int i = head; i < end; i++) StringAssert.StartsWith("scene-", history.ReadAt(i).Kind, c.Name + ": step " + (i + 1) + " after reopening; its assets: " + string.Join(", ", System.Linq.Enumerable.Select(history.ReadAt(i).AssetGuids, AssetDatabase.GUIDToAssetPath)));
             states[end] = states[head];
             string reopened = c.Problem();
             AssertSame(states[head], Snapshot(scene, c), c.Name + " reopened");
