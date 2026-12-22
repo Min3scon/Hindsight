@@ -16,6 +16,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::mem::ManuallyDrop;
+use std::path::PathBuf;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
@@ -602,8 +603,37 @@ fn journal_writer_delay(seconds: f64) {
     DELAY_US.store((seconds.max(0.0) * 1e6) as u64, Ordering::Relaxed);
 }
 
+// ------------------------------------------------------------------------------------ journals nobody needs any more
+static REMOVING: Mutex<Vec<thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+fn removing() -> MutexGuard<'static, Vec<thread::JoinHandle<()>>> {
+    REMOVING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// journal_remove_later(path): delete the file on a thread of its own (deleting a big one takes most of a second,
+/// #19 R119). It never holds the GIL. A file that can't be deleted is left.
+#[pyfunction]
+fn journal_remove_later(path: PathBuf) {
+    let p = path.clone();
+    let mut v = removing();
+    v.retain(|t| !t.is_finished());
+    match thread::Builder::new().name("hindsight-journal-remove".into()).spawn(move || drop(std::fs::remove_file(p))) {
+        Ok(t) => v.push(t),
+        Err(_) => drop(std::fs::remove_file(path)),
+    }
+}
+
+/// journal_removals_wait(): the files journal_remove_later was given are deleted.
+#[pyfunction]
+fn journal_removals_wait(py: Python<'_>) {
+    let v = std::mem::take(&mut *removing());
+    py.allow_threads(|| v.into_iter().for_each(|t| drop(t.join())));
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Journal>()?;
+    m.add_function(wrap_pyfunction!(journal_remove_later, m)?)?;
+    m.add_function(wrap_pyfunction!(journal_removals_wait, m)?)?;
     m.add_function(wrap_pyfunction!(journal_fault, m)?)?;
     m.add_function(wrap_pyfunction!(journal_calls, m)?)?;
     m.add_function(wrap_pyfunction!(journal_pending, m)?)?;

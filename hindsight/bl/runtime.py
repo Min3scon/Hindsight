@@ -1295,13 +1295,13 @@ def _commit_dirty(wait: float) -> None:
             commit(ob)
 
 
-# R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper
-# thread while the user is idle; the main thread swaps it in only if the arrays are still the same.
+# R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a thread of the
+# engine's (never a Python thread: one beside Blender's operators crashes Blender 4.2 to 5.0) while the user is idle;
+# the main thread swaps it in only if the arrays are still the same.
 TOPO_PACK_DEFAULT = 8 << 20      # bytes of topology before packing pays (a mesh of about 150k vertices)
 TOPO_PACK_MIN = [TOPO_PACK_DEFAULT]
 TOPO_PACK_IDLE_S = 2.0           # seconds without a stroke or jump before packing starts
-_PACKING: dict = {}              # uid -> (MeshState, job, future) being packed
-_PACK_EXEC = [None]
+_PACKING: dict = {}              # uid -> (MeshState, job, topopack.pack_start's TopoJob) being packed
 
 
 def baseline_bytes() -> int:
@@ -1320,12 +1320,12 @@ def pack_idle_states(wait: bool = False) -> int:
     """Swap in the packed topology of finished jobs and start the next one (one at a time). wait
     (tests): pack every baseline that can be before returning. Returns how many were swapped in."""
     done = 0
-    for uid, (st, job, fut) in list(_PACKING.items()):
-        if not (wait or fut.done()):
+    for uid, (st, job, running) in list(_PACKING.items()):
+        if not (wait or running.done()):
             continue
         _PACKING.pop(uid, None)
         try:
-            packed = fut.result()
+            packed = running.result()
         except Exception as e:
             log.error_once(("topo_pack", str(e)), f"could not pack a mesh's topology: {e}", e)
             continue
@@ -1341,11 +1341,7 @@ def pack_idle_states(wait: bool = False) -> int:
         for uid, st in _STATES.items():
             job = _pack_job(st)
             if job is not None:
-                ex = _PACK_EXEC[0]
-                if ex is None:
-                    from concurrent.futures import ThreadPoolExecutor
-                    ex = _PACK_EXEC[0] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hindsight-topo")
-                _PACKING[uid] = (st, job, ex.submit(topopack.pack_all, job))
+                _PACKING[uid] = (st, job, topopack.pack_start(job))
                 break
     return done
 
@@ -2383,10 +2379,7 @@ def unregister() -> None:
             hl.remove(fn)
     if bpy.app.timers.is_registered(tick):
         bpy.app.timers.unregister(tick)
-    _PACKING.clear()
-    ex, _PACK_EXEC[0] = _PACK_EXEC[0], None
-    if ex is not None:
-        ex.shutdown(wait=False)
+    _PACKING.clear()         # waits for the one being packed
     global packer
     if packer is not None:
         with contextlib.suppress(Exception):

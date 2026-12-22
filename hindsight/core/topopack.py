@@ -7,11 +7,12 @@ vertices: 75 MB to 24 MB). The packed form keeps an xxh3-128 checksum of every a
 topology never needs the arrays back.
 
 The packing runs in the Rust engine (native/src/topo.rs, #148), the delta coding, codec and checksum without the
-GIL (pack_all runs off the main thread); the Python is in tests/reference/topopack.py.
+GIL; the Python is in tests/reference/topopack.py.
 
 hash_of(a)          xxh3-128 of the array's bytes, 32 hex digits
 pack_array(a)       (packed bytes, dtype, shape, checksum, delta-coded); unpack_array gives the array back
 pack_all(arrays)    {key: pack_array(a)}
+pack_start(arrays)  pack_all on a thread of the engine's: done(), result()
 packed_bytes(p)     the packed bytes of a pack_all result
 """
 from __future__ import annotations
@@ -21,5 +22,5 @@ from .types import CORNER_EDGE_KEY, CORNER_VERT_KEY, EDGE_VERTS_KEY, FACE_OFFSET
 
 TOPO_KEYS = (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY)
 
-hash_of, pack_array, unpack_array, pack_all, packed_bytes = (
-    _N.topo_hash, _N.topo_pack, _N.topo_unpack, _N.topo_pack_all, _N.topo_packed_bytes)
+hash_of, pack_array, unpack_array, pack_all, pack_start, packed_bytes = (
+    _N.topo_hash, _N.topo_pack, _N.topo_unpack, _N.topo_pack_all, _N.topo_pack_start, _N.topo_packed_bytes)
