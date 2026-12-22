@@ -6,6 +6,7 @@ The scene is compared with plain copies this file makes itself, without Hindsigh
 Run: blender -b --factory-startup --python tests/test_bl_undo_family.py (or tests/run_tests.py).
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import random
 import tempfile
 
@@ -18,7 +19,7 @@ from hindsight.bl import datarec, idmap, runtime
 
 C = bpy.context
 NAME = "U"
-SEEDS = int(os.environ.get("HINDSIGHT_UNDO_SEEDS", 4))
+SEEDS = int(os.environ.get("HINDSIGHT_UNDO_SEEDS", 20))
 FIRST = int(os.environ.get("HINDSIGHT_UNDO_FIRST", 1))
 
 
@@ -233,6 +234,50 @@ def test_undo_over_a_jump_whose_steps_were_replaced():
         datarec.PUSH_IN_BACKGROUND[0] = False
 
 
+@contextlib.contextmanager
+def jumps_pushed(fingerprints=True):
+    """A jump goes on Blender's undo and is noted, as in a window (in background push_undo pushes nothing)."""
+    push, datarec.PUSH_IN_BACKGROUND[0] = datarec.push_undo, fingerprints
+    datarec.push_undo = lambda message="Hindsight jump": bpy.ops.ed.undo_push(message=message) and True
+    try:
+        yield
+    finally:
+        datarec.push_undo = push
+        datarec.PUSH_IN_BACKGROUND[0] = False
+
+
+def test_undo_to_a_value_no_step_holds_any_more():
+    """Back over a move with the slider, a stroke in its place, then Blender's undo twice: over the stroke, then over
+    the jump, to the moved object. No step holds a location now, so no position is that scene."""
+    seen = start("values", 1)
+    with jumps_pushed():
+        runtime._goto_history(hist(), 0, True)
+        act("mesh", 7)
+        seen[1] = scene()
+        bpy.ops.ed.undo()
+        tick()
+        assert hist().cursor == 0 and at(seen) == [0], (hist().cursor, at(seen))
+        bpy.ops.ed.undo()
+        tick()
+        assert not at(seen) and idmap.uid_of(ob()) in runtime._OFF, (hist().cursor, at(seen), list(runtime._OFF))
+        walk(seen, "a value no step holds")
+
+
+def test_a_jump_that_reads_the_same_on_both_sides_moves_nothing():
+    """A jump noted with the same values on both sides and no mesh fingerprint says nothing about where the scene is:
+    an undo of Blender's that changed nothing of ours (another object's edit) must not be taken for its undo."""
+    seen = start("mesh")
+    runtime._goto_history(hist(), 2, True)
+    vals = datarec.recorded_values()
+    try:
+        datarec.note_jump({hist().uid: [3, 2, 3]}, vals, vals)
+        datarec.on_undo("undo")
+        assert at(seen) == [2] and hist().cursor == 2, (at(seen), hist().cursor)
+        walk(seen, "a jump that reads the same")
+    finally:
+        datarec._JUMPS.clear()
+
+
 def session(seed, pushed, n=200):
     """n random edits, jumps and Blender undos on two objects. After each: every object is what it was at the position
     its cursor shows, or no position is what Blender left (runtime._OFF); a jump always lands on the exact state."""
@@ -241,10 +286,9 @@ def session(seed, pushed, n=200):
     for k, name in enumerate(names):
         H.make_mesh(300 + 100 * k, name=name)
     L.track_all()
-    push, datarec.PUSH_IN_BACKGROUND[0] = datarec.push_undo, pushed
-    datarec.push_undo = lambda message="Hindsight jump": bpy.ops.ed.undo_push(message=message) and True
     offs = 0
-    try:
+    # not pushed: push_undo is the real one, which in background pushes and notes nothing (as with Global Undo off)
+    with jumps_pushed() if pushed else contextlib.nullcontext():
         bpy.ops.ed.undo_push(message="start")
         datarec.finish_operation("start")
         seen = {name: [scene(name)] for name in names}
@@ -297,9 +341,6 @@ def session(seed, pushed, n=200):
                 runtime._goto_history(h, pos, True)
                 assert np.array_equal(scene(x), seen[x][pos]), f"seed {seed}: {x}, position {pos} is wrong"
         return offs
-    finally:
-        datarec.push_undo = push
-        datarec.PUSH_IN_BACKGROUND[0] = False
 
 
 def test_random_actions():

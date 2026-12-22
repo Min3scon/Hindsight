@@ -1665,6 +1665,9 @@ def _jump_matches(j, seen: dict) -> bool:
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False
+    if j["vb"].keys() == j["va"].keys() and not any(_data_diff(v, j["va"][u]) for u, v in j["vb"].items()) \
+            and all(fb == fa for fb, fa, *_ in j["meshes"].values()):
+        return False        # #380: both sides read the same, so this can't be told from an undo of something else
     if not all(uid in seen and not _data_diff(vals, seen[uid]) for uid, vals in want.items()):
         return False
     # a datablock that exists on the other side of the jump only (brought back or removed by it)
@@ -1867,7 +1870,8 @@ def _step_matches(step, uid, diff: dict, mesh_step, st, inverse: bool) -> bool:
 
 def _recorded_here(h, uid, diff: dict) -> bool:
     """Each value that differs is what the steps have at the cursor (the state had lost it: a parent that was deleted
-    reads None until Blender's undo brings it back), or no step has it."""
+    reads None until Blender's undo brings it back). A value no step has is the same at every position, so a scene
+    with another one (of a step that was cut) is no position (#380)."""
     left = {k: new for k, (_old, new) in diff.items()}
     for idx, after in [*((i, 1) for i in range(h.cursor - 1, -1, -1)), *((i, 0) for i in range(h.cursor, len(h.entries)))]:
         if not left:
@@ -1877,7 +1881,7 @@ def _recorded_here(h, uid, diff: dict) -> bool:
                 k = (r.adapter, p)
                 if k in left and _data_diff({k: left.pop(k)}, {k: pair[after]}):
                     return False
-    return True
+    return not left
 
 
 def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
