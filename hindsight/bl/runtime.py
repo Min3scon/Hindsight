@@ -2515,7 +2515,7 @@ def show_recovered(seqs: set) -> None:
         tag_redraw_all()
         return None
     if bpy.app.background:
-        load_notes.append(("INFO", RECOVERED_TEXT.format(many)))
+        log.info(RECOVERED_TEXT.format(many))
     else:
         bpy.app.timers.register(later, first_interval=0.0)
 
