@@ -42,7 +42,6 @@ SNAP_READ_MAX = 2          # D154: datablocks there were at the first read, snap
 _SNAPS: dict = {}          # uid -> [session_uid, record, digest of its blocks, made after the first read]
 _DNA: dict = {}            # DNA id -> the record of that DNA block (DNA_PREFIX)
 _SNAP_TURN = [0]
-_NOT_KEPT: set = set()     # #497: uids of actions only an unsaved mesh used (see _file_snapshots)
 _UNMATCHED: set = set()    # D156: uids snapshotted since the file was opened, not yet compared with their record
 _SNAP_READ = [False]
 _LEFT: dict = {}           # uid -> snapshot record of an action a jump took away (D162, D155)
@@ -134,14 +133,6 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
     # every id first: a snapshot holds the ids of what its datablock uses (a brush's paint curve made with it)
     todo = [(name, idb, u) for name in _SNAP_COLLS for idb in _ids(name)
             if _snappable(name, idb) and (u := idmap.claim(idb))]
-    # #497: Blender saves the action of a mesh it doesn't save (its object is deleted, or not there yet, at the
-    # saved position). The record doesn't have it, and the next save drops it: no change made outside Hindsight.
-    known = recorded(INV_LOOSE) if recorded is not None and not _SNAP_READ[0] else None
-    if isinstance(known, list) and "@actions" in known:
-        _NOT_KEPT.update(u for name, idb, u in todo
-                         if name == "actions" and not idb.use_fake_user and u not in known)
-    _NOT_KEPT.intersection_update([u for _n, idb, u in todo if not idb.use_fake_user])   # used since: as any other
-    todo = [t for t in todo if t[2] not in _NOT_KEPT]
     for name, idb, _u in todo:
         if name == "collections":   # D175: made again, its objects and child collections map back to the file's
             for x in (*idb.all_objects, *idb.children_recursive):
@@ -192,7 +183,6 @@ def forget_snapshots() -> None:
     _SNAPS.clear()
     _LEFT.clear()
     _UNMATCHED.clear()
-    _NOT_KEPT.clear()
     _SNAP_READ[0] = False
 
 
