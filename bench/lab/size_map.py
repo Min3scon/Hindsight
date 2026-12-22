@@ -2,7 +2,7 @@
     python bench/lab/size_map.py CAPTURE.pkl OUT.txt N [N ...]      (HS_ROOT = the checkout whose core and engine are used)
 CAPTURE.pkl comes from tests/test_bl_size_map_lab.py: real steps recorded in Blender. Histories longer than the capture
 continue the real move/rotate/scale/property steps: the same step, old = the value that object last had, new = old + a
-random float32 change, real gaps between times; written by the product's own step writer."""
+random float32 change, made-up gaps (0.5 s + random, mean 5.5 s); written by the product's own step writer."""
 import sys, os, json, pickle, time, struct, random, re, collections
 sys.path.insert(0, os.environ.get("HS_ROOT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 import numpy as np, zstandard as Z
@@ -111,7 +111,7 @@ def main(cap_path, out_path, ns):
         print(*a, flush=True); print(*a, file=fh, flush=True)
     d = pickle.load(open(cap_path, "rb")); cap = d["steps"]
     say("== one move:", cap[0]["strong"][:260], "\nmeta", J(cap[0]["meta"]).decode(), "\nrecords", S.records_to_bytes(S.step_from_bytes(cap[0]["strong"]).records).decode()[:700])
-    say("kind n | blob quick strong | prefix+strings records(raw) other | meta raw | index entry+crc | journal")
+    say("kind n | blob quick strong | prefix+strings records(raw) other | meta raw | index entry+crc | journal file position after the step, not its bytes")
     for k in dict.fromkeys(x["k"] for x in cap):
         xs = [x for x in cap if x["k"] == k]; av = lambda f: round(sum(map(f, xs)) / len(xs), 1)
         sts = [S.step_from_bytes(x["strong"]) for x in xs]; n = len(xs)
