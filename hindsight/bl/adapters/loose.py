@@ -411,7 +411,6 @@ def write_loose(path: str, v) -> None:
         log.error_once(("loose", path, str(e)), f"could not put back {getattr(idb, 'name', uid)}: {e}", e)
 
 
-_REMADE_GROUPS: set = set()      # ids of node groups made again from their record
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
 _LOOSE_REC = {"tx": TEXT_PREFIX, "lm": LMAT_PREFIX, "lw": LWORLD_PREFIX, "ng": NG_PREFIX}
 _LOOSE_GONE: dict = {}      # uid -> kind: made after the position a jump went to; removed when the jump is done
@@ -436,7 +435,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
             if idmap.find(uid) is not None:
                 _LOOSE_GONE.pop(uid, None)
                 continue
-            meta = _loose_meta(uid, values, recorded) or v.get("meta")
+            meta = _loose_meta(uid, values, recorded)
             if meta is None or meta[0] != kind:
                 log.warn(f"a {kind} datablock can't be made again: its details weren't recorded")
                 continue
@@ -448,8 +447,6 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 note_name(idb, meta[1])
                 if meta[2]:
                     idb.use_fake_user = True
-                if kind == "ng":
-                    _REMADE_GROUPS.add(uid)
             except Exception as e:
                 log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)
@@ -502,19 +499,12 @@ def queue_left(idb, kind: str) -> None:
         _LOOSE_GONE.setdefault(u, kind)
 
 
-def queue_left_group(uid: str) -> None:
-    """#360: a jump forward over the deletion of a group Hindsight made again takes it away again. Only such a group:
-    one the user made stays, with all a record doesn't hold."""
-    if uid in _REMADE_GROUPS and idmap.find(uid) is not None:
-        _LOOSE_GONE.setdefault(uid, "ng")
-
-
-def _recorded_loose(key=INV_LOOSE):
+def _recorded_loose():
     """The loose inventory the scene that records it is at (None when none is recorded)."""
     from .. import datarec, runtime
     scenes = sorted((x for x in bpy.data.scenes if x.library is None and datarec.is_tracked(x)), key=lambda x: x.name)
     st = runtime._STATES.get(idmap.uid_of(scenes[0])) if scenes else None
-    inv = st.values.get(("scene", key)) if st is not None else None
+    inv = st.values.get(("scene", INV_LOOSE)) if st is not None else None
     return inv if isinstance(inv, list) else None
 
 
@@ -566,8 +556,6 @@ def flush_loose_removals() -> bool:
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
-            if uid in _REMADE_GROUPS and ((inv := _recorded_loose(INV_GROUPS)) is None or uid in inv):
-                continue          # the same for a group
             if kind == "actions":
                 with contextlib.suppress(Exception):
                     _LEFT[uid] = _take(kind, idb, None, False)[1]

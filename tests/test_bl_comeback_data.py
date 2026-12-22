@@ -285,37 +285,6 @@ def test_grease_pencil_data_deleted():
     replay(_other(_pencil, _prop), move("X"), remove_data("X"), move("Z"))
 
 
-def test_node_group_deleted():
-    def setup():
-        g = D.node_groups.new("GN", "GeometryNodeTree")
-        g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
-        g.nodes.new("NodeGroupOutput")
-        g.nodes.new("ShaderNodeValue").name = "Value"
-        drive(g, 'nodes["Value"].outputs[0].default_value')
-        ob("A").modifiers.new("GN", "NODES").node_group = g
-        ob("Z").modifiers.new("GN", "NODES").node_group = g
-    replay(setup, move("A"), ("Delete the group", lambda: D.batch_remove([D.node_groups["GN"]])), move("Z"))
-    assert not D.node_groups, "forward over its deletion it goes again"
-    seq = L.max_seq()
-    L.tick_like("Nothing")
-    assert L.max_seq() == seq, "a step of its own after the jumps"
-
-
-def test_renaming_a_node_group_is_no_step():
-    """Its name is recorded to make it again with (older files have none): not a change of its own."""
-    def setup():
-        ob("A").modifiers.new("GN", "NODES").node_group = D.node_groups.new("GN", "GeometryNodeTree")
-    replay(setup, move("A"))
-    seq = L.max_seq()
-    D.node_groups["GN"].name = "Renamed"
-    L.tick_like("Rename")
-    assert L.max_seq() == seq
-    D.batch_remove([D.node_groups["Renamed"]])
-    L.tick_like("Delete the group")
-    L.goto_after(seq)
-    assert ob("A").modifiers["GN"].node_group.name == "Renamed"
-
-
 def test_bring_back_keeps_what_was_changed_since():
     """Bring Back doesn't move the timeline: a material and an action that others use too keep the later changes."""
     from hindsight.bl import datarec, idmap
