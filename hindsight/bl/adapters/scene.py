@@ -13,7 +13,8 @@ from .keys import (
     ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
-from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
+from .materials import (
+    NO_NODES_SWITCH, capture_tree, group_owner_map, group_record, write_group, write_material, write_tree)
 from .objects import _recreate_object, _remove_object
 
 
@@ -57,6 +58,8 @@ class SceneAdapter(Adapter):
                 w = idmap.find(path[len(WORLDP_PREFIX):])
                 if w is not None:
                     write_id_props(w, v)
+                    for n in WORLD_STRUCTS:
+                        set_struct_values(getattr(w, n), v.get(n) or {})
                     if isinstance(v.get("anim"), dict):
                         write_anim_of(w, v["anim"])
                     if isinstance(v.get("tree_anim"), dict) and getattr(w, "node_tree", None) is not None:
@@ -112,11 +115,14 @@ _SCENE_SKIP = frozenset(_UI_PROPS | {
     "name", "use_fake_user", "use_extra_user", "is_runtime_data", "tag", "asset_data", "annotation",
     "frame_current", "frame_subframe", "frame_float", "time_jump_unit", "time_jump_delta",
     "lock_frame_selection_to_range", "use_preview_range", "frame_preview_start", "frame_preview_end",
-    "show_subframe", "show_keys_from_selected_only", "wrap_timeline_navigation", "use_nodes"})
+    "show_subframe", "show_keys_from_selected_only", "wrap_timeline_navigation"} | NO_NODES_SWITCH)
 # the scene's settings structs that are part of the project (tool settings, the 3D cursor and the
 # timeline's view aren't: changing a brush or the current frame is never a step)
-SCENE_STRUCTS = ("render", "render.image_settings", "render.ffmpeg", "unit_settings", "display_settings",
-                 "view_settings", "eevee", "display", "grease_pencil_settings")
+SCENE_STRUCTS = ("render", "render.image_settings", "render.ffmpeg", "render.bake", "unit_settings", "display_settings",
+                 "sequencer_colorspace_settings", "view_settings", "eevee", "display", "grease_pencil_settings")
+
+
+WORLD_STRUCTS = ("light_settings", "mist_settings")     # ambient occlusion, mist
 
 
 def _scene_struct(sc, path):
@@ -219,6 +225,8 @@ def owned_world(sc) -> dict:
         return {}
     out = {WORLD_PREFIX + wu: materials.material_record(w, idmap.uid_of(sc))}
     p = dict(id_props(w, animated_paths(w) if w.animation_data is not None else None))   # (a copy: id_props
+    for n in WORLD_STRUCTS:
+        p[n] = struct_values(getattr(w, n), anim=animated_paths(w) if w.animation_data is not None else None)
     p["anim"] = anim_of(w)                                           # D125     can give a shared constant)
     if getattr(w, "node_tree", None) is not None:
         p["tree_anim"] = anim_of(w.node_tree)

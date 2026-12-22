@@ -53,13 +53,11 @@ def _id_props(owner) -> dict:
 _ID_SKIP = frozenset({"name", "use_fake_user", "use_extra_user", "is_runtime_data", "tag", "asset_data"})
 _OBJ_SETTINGS_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {p for p, _k, _c in ALLOWLIST["Object"]} | {
     "active_material", "active_material_index", "dimensions", "matrix_world", "matrix_local",
-    "matrix_basis", "show_only_shape_key", "active_shape_key_index",
-    "use_mesh_mirror_x", "use_mesh_mirror_y", "use_mesh_mirror_z"})     # sculpt symmetry: a tool option
+    "matrix_basis", "show_only_shape_key", "active_shape_key_index"})
 _DATA_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {
     "uv_layer_clone", "uv_layer_clone_index", "uv_layer_stencil", "uv_layer_stencil_index",
-    "use_mirror_x", "use_mirror_y", "use_mirror_z", "use_mirror_vertex_groups", "radial_symmetry",
-    "use_mirror_topology", "use_paint_bone_selection", "use_paint_mask", "use_paint_mask_vertex",
-    "shape_keys", "materials"})
+    "use_paint_bone_selection", "use_paint_mask", "use_paint_mask_vertex",     # what painting selects by
+    "shape_keys", "materials"}) - {"name"}
 # data types whose settings are recorded, with the settings structs they keep apart
 DATA_STRUCTS = {"Mesh": (), "Camera": ("dof", "stereo"), "SpotLight": (), "PointLight": (), "SunLight": (),
                 "AreaLight": (), "Curve": (), "TextCurve": (), "SurfaceCurve": (), "MetaBall": (),

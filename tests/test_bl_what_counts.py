@@ -105,7 +105,14 @@ def places():
 # what only the interface shows, or isn't a setting of the project
 VIEW_ONLY = {"frame_current", "frame_subframe", "frame_float", "tag", "use_extra_user",
              "show_expanded", "is_active", "active_shape_key_index", "active_material_index",
-             "show_subframe", "use_preview_range", "frame_preview_start", "frame_preview_end", "use_preview_adjustment"}
+             "show_subframe", "use_preview_range", "frame_preview_start", "frame_preview_end", "use_preview_adjustment",
+             # the timeline's own view and jumps
+             "time_jump_unit", "time_jump_delta", "lock_frame_selection_to_range", "show_keys_from_selected_only",
+             # what the material preview shows, the slot painted on, what painting selects by, the shape key shown alone
+             "preview_render_type", "use_preview_world", "paint_active_slot", "use_paint_mask", "use_paint_mask_vertex",
+             "use_paint_bone_selection", "show_only_shape_key",
+             "active",                              # which constraint is the active one
+             "use_fake_user", "is_runtime_data"}    # what Blender keeps in the file, not how anything looks
 
 
 def other(st, p):
@@ -184,6 +191,7 @@ def test_every_property_is_one_step():
                 bad.append("the name doesn't say what")
             for h, _s in made:
                 runtime._goto_history(h, h.cursor - 1, True)
+            C.view_layer.update()                   # an object's dimensions are read from its evaluated mesh
             back = plain(getattr(get(), k))
             if made and not same(back, old):
                 bad.append("going back changed nothing" if same(back, now) else f"going back gave {back!r} for {old!r}")

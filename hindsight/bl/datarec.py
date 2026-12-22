@@ -575,8 +575,22 @@ def on_update(depsgraph) -> None:
                 _DIRTY[su] = now
             if isinstance(orig, bpy.types.Object) and uid is not None:
                 _BODY_DIRTY.add(uid)
+        if isinstance(orig, bpy.types.Collection):
+            _DIRTY.update(dict.fromkeys(_just_disabled(uids), now))
     if _DIRTY and max(_DIRTY.values()) == now:
         _note_update(now)
+
+
+def _just_disabled(uids) -> list:
+    """Disable in Viewports takes the object out of the depsgraph, which then names only its collection."""
+    out, states = [], _rt()._STATES
+    for u in uids:
+        st = states.get(u)
+        if st is not None and st.values.get(("rna", "hide_viewport")) is False:
+            ob = idmap.find(u)
+            if ob is not None and ob.hide_viewport:
+                out.append(u)
+    return out
 
 
 _SCENE_UIDS: set = set()

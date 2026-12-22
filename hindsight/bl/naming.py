@@ -9,6 +9,11 @@ _PLAIN = {"scene", "settings", "values", "data", "object", "props", "in", IDPROP
 _STRUCT = (bpy.types.bpy_struct, bpy.types.bpy_prop_collection)
 
 
+def _named(v) -> bool:
+    """A node's input: [its name, its value]."""
+    return isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str)
+
+
 def _changed(old, new) -> list:
     """The keys down to the first value that differs."""
     if isinstance(old, dict) and isinstance(new, dict):
@@ -20,8 +25,8 @@ def _changed(old, new) -> list:
         for i, (a, b) in enumerate(zip(old, new)):
             if a != b and isinstance(a, dict) and isinstance(b, dict):
                 return [(i, b.get("name"))] + _changed(a, b)
-            if a != b and all(isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str) for v in (a, b)):
-                return [b[0]]                     # a node's input: [its name, its value]
+            if a != b and _named(a) and _named(b):
+                return [b[0]]
     return []
 
 
@@ -32,7 +37,7 @@ def settings_of(changes: dict, at=()) -> set:
         if isinstance(old, dict) or isinstance(new, dict):
             o, n = (v if isinstance(v, dict) else {} for v in (old, new))
         elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) \
-                and all(isinstance(v, dict) for v in (*old, *new)):
+                and (all(isinstance(v, dict) for v in (*old, *new)) or all(_named(v) for v in (*old, *new))):
             o, n = dict(enumerate(old)), dict(enumerate(new))
         else:
             out.add((*at, k))
@@ -72,7 +77,8 @@ def step_name(idb, changes: dict, default: str) -> str:
             group = k[1] or group
         elif k not in _PLAIN:
             prop = getattr(st, "bl_rna", None) and st.bl_rna.properties.get(k)
-            words = prop.name if prop and below is None else k.rsplit(".", 1)[-1].split(":", 1)[-1].replace("_", " ").strip().title()
+            # (a mirror's own name is only "X": "Use Mirror X" says it)
+            words = prop.name if prop and below is None and len(prop.name) > 1 else k.rsplit(".", 1)[-1].split(":", 1)[-1].replace("_", " ").strip().title()
             if name is not default and not group:
                 group = name
             name = words
