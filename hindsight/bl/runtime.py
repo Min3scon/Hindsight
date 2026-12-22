@@ -1758,7 +1758,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             return {}
         acc = _new_acc()
         changes = _goto_history(h, pos, final, acc)
-        datarec.resolve_missing_refs()
+        acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
         if final:
             _push_jump(acc, acc["vb"], acc["va"])
         return changes
@@ -1786,7 +1786,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         log.warn(STOPPED_TEXT)
     before = h.cursor
     changes = {}
-    wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = (final or _DRAG is not None) and not IN_HANDLER[0] and datarec.can_push()
@@ -1810,7 +1809,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if not isinstance(ob, bpy.types.Object):
                 if data_keys:
                     datarec.write(ob, st, data_keys)
-                    wrote_data = True
                 continue
             # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
             # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
@@ -1828,11 +1826,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
-                wrote_data = True
             if not mesh_keys:
                 if relink_last:
                     datarec.write(ob, st, data_keys)
-                    wrote_data = True
                 _after_mesh_write(ob)
                 continue
             # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
@@ -1859,7 +1855,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
-                wrote_data = True
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
         entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
@@ -1867,7 +1862,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         for k, v in vb.items():
             acc["vb"].setdefault(k, v)
         acc["va"].update(va)
-        acc["wrote"] = acc["wrote"] or wrote_data or bool(meshes)
+        acc["wrote"] = acc["wrote"] or before != h.cursor or bool(meshes)
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
     return changes
 
@@ -1907,7 +1902,7 @@ def _new_acc(**kw) -> dict:
 def _push_jump(acc: dict, before: dict, after: dict) -> None:
     """The one place a jump ends, after its last write. Blender's Edit Mode, sculpt and paint undo steps keep names
     and changes only: undoing one, Blender takes the open data to be the newest full step plus the steps after it, and
-    doesn't check. So a jump that wrote anything ends in a full step, whatever mode it is in, or Blender crashes later."""
+    doesn't check. So a jump that moved a cursor or wrote anything ends in a full step, whatever mode it is in, or Blender crashes later."""
     if not acc["wrote"] or IN_HANDLER[0] or not datarec.can_push():
         return
     for uid, m in list(acc["meshes"].items()):
@@ -1962,7 +1957,7 @@ def _goto(context, pos: int, final: bool) -> None:
         if acc is None or _bases_right([(h, pos)]):
             _goto_history(h, pos, final, acc)
         if acc is not None:
-            datarec.resolve_missing_refs()
+            acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
         if acc is not None and final:
             _push_jump(acc, acc["vb"], acc["va"])
         _reenter_edit(context, held)
@@ -2167,7 +2162,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:
             _goto_history(h, cur, final, acc)
-    datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]     # D37: objects brought back get their references back
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old

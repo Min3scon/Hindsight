@@ -1536,11 +1536,11 @@ def resolve_taken_names() -> int:
     return done
 
 
-def resolve_missing_refs() -> None:
+def resolve_missing_refs() -> bool:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
-    Hindsight made again that the jump took out and left empty are removed."""
-    resolve_taken_names()
+    Hindsight made again that the jump took out and left empty are removed. True if it wrote anything."""
+    wrote = resolve_taken_names() > 0
     _sync_hidden_keys()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
@@ -1552,7 +1552,7 @@ def resolve_missing_refs() -> None:
                     st.values.update({("scene", p): v for p, v in adapters.scene_loose(sc).items()})
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
-        return
+        return wrote
     for ou, d in list(adapters.MISSING_REFS.items()):
         todo = {}
         for _path, (ref, aid, apath) in list(d.items()):
@@ -1567,9 +1567,11 @@ def resolve_missing_refs() -> None:
                     if w is not MISSING:
                         st.values[(aid, p)] = w
             write(owner, st, todo)
+            wrote = True
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
     adapters.drop_recreated_orphans()
+    return wrote
 
 
 def _recorded(st: MeshState, aid: str, path: str):
