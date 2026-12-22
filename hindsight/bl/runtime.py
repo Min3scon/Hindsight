@@ -1200,6 +1200,14 @@ def _jump_asks(uids, pos: int) -> bool:
     return bool(left)
 
 
+def waits(uids) -> bool:
+    """Does a change of one of these objects wait? No jump writes over it, so nothing can be played or measured."""
+    _commit_dirty(0.0)
+    datarec.flush_pending()
+    _record_again(uids)
+    return any(u in uids for u in (*_WAITING, *datarec._WAITING))
+
+
 def answer_jump(context, pos: int, record: bool) -> None:
     """The answer to _jump_asks: record the change (the later steps go), or jump and let the change go."""
     asked = dict(ASKED)
@@ -1765,15 +1773,15 @@ def _close_edits() -> None:
             commit(ob, label="Edit Mode", mode="EDIT", full=True, user=edited_here(ob))
 
 
-def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
+def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict | None:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
-    has kept the open edits."""
+    has kept the open edits. None: refused, a change waits (_jump_asks)."""
     multires.flush()
     if acc is None and _keep_open_edits(list(h.members)):
         pos = min(pos, len(h.entries))       # the step asked for can be one the edit dropped
     if acc is None and pos != h.cursor and _jump_asks(h.members, pos):
-        return {}
+        return None
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
@@ -1917,7 +1925,8 @@ def stroke_running() -> bool:
     return False
 
 
-def goto(context, pos: int, final: bool = True) -> None:
+def goto(context, pos: int, final: bool = True) -> bool | None:
+    """False: refused, a change waits (_jump_asks)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
@@ -1927,17 +1936,20 @@ def goto(context, pos: int, final: bool = True) -> None:
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
     _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
     datarec.flush_pending()
+    done = None
     if use_global(context):
-        global_goto(context, pos, final)
+        done = global_goto(context, pos, final)
     else:
         h = history_of(_ctx_active(context))
         if h is None:
             return
         held = _leave_edit_for_push(context, final)
-        _goto_history(h, pos, final)
+        if _goto_history(h, pos, final) is None:
+            done = False
         _reenter_edit(context, held)
         _jump_ended(context)
     tag_redraw_all()
+    return done
 
 
 def _jump_ended(context) -> None:
@@ -2111,7 +2123,7 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
-def global_goto(context, g: int, final: bool = True) -> None:
+def global_goto(context, g: int, final: bool = True) -> bool | None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
     if _PAUSED:
@@ -2132,7 +2144,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     if _jump_asks({m for hid, cur in moves if hid in _REG.histories and _REG.histories[hid].cursor != cur
                    for m in _REG.histories[hid].members}, g):
         _reenter_edit(context, held)
-        return
+        return False
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:

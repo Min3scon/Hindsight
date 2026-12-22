@@ -1073,6 +1073,20 @@ _WAITING: dict = {}
 _CONFIRMED: set = set()      # the user said yes for these
 
 
+def _changed_mesh(idb, uid: str, label: str):
+    """The unsaved step of a marked mesh object in Object Mode, or None. Its mark goes, except while the mesh is busy."""
+    ob = isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT"
+    if uid not in _MESH_DIRTY or ob and _mesh_busy(idb):
+        return None
+    _MESH_DIRTY.discard(uid)
+    if ob and adapter_ok("object_mesh"):
+        try:
+            return _mesh_step(idb, uid, label)
+        except Exception as e:
+            _adapter_failed("object_mesh", e, "capture")
+    return None
+
+
 def _must_wait(idb, uid: str, h, user: bool) -> bool:
     """Later steps are ahead of h's cursor: may this change drop them? Not if it isn't the user's own edit; from the
     preference's number of steps on, the user is asked first (as for a stroke; here the change stays in the scene and
@@ -1084,7 +1098,9 @@ def _must_wait(idb, uid: str, h, user: bool) -> bool:
     st = _state(uid)
     if not st.values:
         return False
-    if idb is not None and uid not in _MESH_DIRTY and not _diff(st.values, capture(idb)):
+    if _changed_mesh(idb, uid, "") is not None:
+        _MESH_DIRTY.add(uid)              # found again when it's recorded
+    elif idb is not None and not _diff(st.values, capture(idb)):
         return True                       # only an echo of the jump: there is nothing to record
     _WAITING[uid] = n if user else 0
     if not user:
@@ -1165,16 +1181,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False, user: bool = Fa
             continue
         if _must_wait(idb, uid, rt.reg().history_for(uid), user):
             continue
-        mesh_step = None
-        if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
-                                                and idb.mode == "OBJECT" and _mesh_busy(idb)):
-            _MESH_DIRTY.discard(uid)
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-                if adapter_ok("object_mesh"):
-                    try:
-                        mesh_step = _mesh_step(idb, uid, label)
-                    except Exception as e:
-                        _adapter_failed("object_mesh", e, "capture")
+        mesh_step = _changed_mesh(idb, uid, label) if mesh else None
         st = _state(uid)
         is_scene = gone or isinstance(idb, bpy.types.Scene)
         if is_scene and _BODY_DIRTY and not gone:
