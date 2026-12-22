@@ -102,7 +102,7 @@ Fixed:
 - Crash recovery keeps one operation on several objects whole, and handles a crash in the middle of a join.
 - Saving while recording is paused on an object that changed adds one step for those changes, so going back later starts from the right mesh.
 - A saved history with a damaged step keeps the steps after it that can still be reached, instead of losing all of it.
-- A file from Blender 4 that was saved in Blender 5 keeps the steps made there when Blender 4.5 opens it again. If an older Hindsight saved it in Blender 5, Blender 4.5 says that steps may be missing and how to get them back.
+- A file from Blender 4 that was saved in Blender 5 keeps the steps made there when Blender 4.5 opens it again. If an older Hindsight saved it in Blender 5, Blender 4.5 says that steps may be missing and how to get them back. If Hindsight was interrupted there with steps not saved yet, they stay for Blender 5 while the file is only open in Blender 4.5, and Blender 4.5 says so.
 - When the history can't be stored in the .blend (out of memory), it goes into the history folder next to it instead of being lost.
 - Crash recovery on a full or failing disk: a record cut off part way no longer hides the steps written after it, and a save point that didn't reach the disk is reported.
 - The memory limit could drop steps that an object you had scrubbed back hadn't reached yet. Going forward again then gave shapes that never existed.

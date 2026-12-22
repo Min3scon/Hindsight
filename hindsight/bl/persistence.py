@@ -68,6 +68,10 @@ OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belon
 OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
                    "If any are, open it in Blender 5 with this Hindsight, save it there, then open it here again")
 NEWER_SEEN_TEXT = OLDER_COPY_TEXT.replace("If any are, open", "Don't save it here yet: open")
+LEFT_IN_5_TEXT = ("Steps made in Blender 5 after its last save were found too, from an interrupted session. They come back "
+                  "when you open this file in Blender 5. Saving it here first loses them")
+LOST_IN_5_TEXT = ("The steps made in Blender 5 after its last save are lost: this file was saved here before Blender 5 "
+                  "brought them back")
 _UNLISTED = [False]      # the last history read left step parts its index doesn't list: from a newer save (Blender 5's)
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
@@ -86,8 +90,10 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 
 # The live journal of the session file. "unsaved" (#128): until the next save the session journals as an unsaved
 # file (a file without its parts was opened, or a save's step parts did not all come back), and the journal of the
-# file's path is left as it was
-_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False}
+# file's path is left as it was. "beside" (#451): Blender 4.5 found an older copy of the history, and the journal of
+# the file's path holds steps made on the newer one: until the next save the session journals in a file of its own
+# (this .blend's path, else None)
+_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None}
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
@@ -109,7 +115,9 @@ def journal_dir() -> str:
 
 
 def _session_key(blend_path: str) -> str:
-    return os.path.abspath(blend_path) if blend_path else f"untitled-{os.getpid()}"
+    if not blend_path:
+        return f"untitled-{os.getpid()}"
+    return os.path.abspath(blend_path) + ("|older copy" if _J["beside"] else "")
 
 
 def journal_path(blend_path: str) -> str:
@@ -514,8 +522,9 @@ def _drop_second_copies(imported=None) -> None:
 def _may_be_older_copy(text, blender, saved_by) -> bool:
     """Blender 4.5 opens a file Blender 5 saved, and the history in it wasn't written there by a build that calls
     drop_second_copies: what 4.5 found can be the copy from before Blender 5."""
+    wrote = text.get(SAVED_IN_PROP) if text is not None else None
     return (blender < (5, 0, 0) <= saved_by and text is not None and _holds_history(text)
-            and text.get(SAVED_IN_PROP, 0) < 5)
+            and not (isinstance(wrote, (int, float)) and wrote >= 5))
 
 
 def _holds_history(text) -> bool:
@@ -613,6 +622,7 @@ def on_save_post(*args) -> None:
         _take_parts_back()
         return   # "Save Copy": the session file itself did not change
     _folder_message(path)
+    _end_beside(path)
     if kept:
         # The .blend still holds the save before this one, and the journal goes with that save: keep it
         # (on a Save As, at the new path)
@@ -665,6 +675,37 @@ def on_save_post_fail(*args) -> None:
     # Blender couldn't write the file: the .blend on disk is as it was and its crash journal stays with it
     _FALLBACK["kept"] = False
     _take_parts_back()
+
+
+def _newer_steps_left(path, reg) -> bool:
+    """Whether the crash journal of a .blend holds steps that belong to another save than the one read."""
+    if not path or not os.path.isfile(journal_path(path)):
+        return False
+    j = Journal(journal_path(path), keep=True)
+    try:
+        recs = j.read()
+    finally:
+        j.close()
+    return bool(_since_save(recs)) and not (reg is not None and persist.journal_belongs(reg, recs))
+
+
+def _end_beside(path) -> None:
+    """A save while the session journals beside the file's journal: from here on the file's own is used again. Saved
+    over that file, the steps in its journal have nothing left to come back onto, and the user is told."""
+    if not _J["beside"]:
+        return
+    own = journal_path(path)
+    first, _J["beside"] = _J["beside"], None
+    if not _same_path(first, path):
+        return              # a Save As: the first file and its journal are as they were
+    try:
+        _carry_journal(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(own)
+    except Exception as e:
+        guard.fail("saving", e, "journal error on save")
+    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != LEFT_IN_5_TEXT]
+    _note("WARNING", LOST_IN_5_TEXT)
 
 
 def _drop_save_notes() -> None:
@@ -902,7 +943,7 @@ def _since_save(recs, save_id=None) -> list:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     _new_session()
-    _J["unsaved"] = False
+    _J["unsaved"], _J["beside"] = False, None
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     _drop_second_copies()
@@ -914,6 +955,13 @@ def on_load_post(*args) -> None:
     reg = _load_registry(path, text)
     if older_copy:
         _note("WARNING", NEWER_SEEN_TEXT if _UNLISTED[0] else OLDER_COPY_TEXT)
+        try:
+            _J["beside"] = path if _newer_steps_left(path, reg) else None
+        except Exception as e:
+            _J["beside"] = path         # not read, so not emptied either
+            guard.fail("loading", e, "could not read the journal")
+        if _J["beside"]:
+            _note("WARNING", LEFT_IN_5_TEXT)
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways
