@@ -2279,9 +2279,12 @@ def _play_alone(h, uid, st, a: int, b: int) -> None:
 def _take(left: list, entries) -> bool:
     """May these steps be unpacked while the file opens? Takes their size, from their headers, off what is left."""
     sizes = [unpacked_size(e.blob) for e in entries if e.step is None]
-    if None in sizes or max((most for _n, most in sizes), default=0) > left[0] or sum(n for n, _most in sizes) > left[0]:
+    if None in sizes:
         return False
-    left[0] -= sum(n for n, _most in sizes)
+    total = sum(n for n, _most in sizes)
+    if max((total, *(most for _n, most in sizes))) > left[0]:
+        return False
+    left[0] -= total
     return True
 
 
@@ -2460,15 +2463,24 @@ def _bridge_from_backup(ob, uid, h, fp, vals, left) -> dict | None:
         size = _blend_size(path + "1")
         if size is None or size > OPENING_COPY + 4 * (_blend_size(path) or 0) or not _take(left, h.entries[c:n]):
             return None
-        # read into data of its own, so nothing the copy brings along ever reaches the open file
-        with suspended(), bpy.data.temp_data() as data:
-            with data.libraries.load(path + "1", link=False) as (src, dst):
-                dst.objects = [ob.name] if ob.name in src.objects else list(src.objects)
-            was = next((o for o in data.objects if o.type == "MESH" and o.get(UID_PROP) == uid), None)
-            if was is None:
-                return None
-            # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
-            snap = meshio.read_snapshot(was.data, ob=was, extras=extras_on(ob)).copy()
+        # Not bpy.data.temp_data(): in Blender 4.2 memory of ours was overwritten after it, and it crashed. So what the
+        # copy brings along is in the open file for a moment, and all of it goes again
+        kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
+        ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
+        with suspended():
+            try:
+                for every in (False, True):       # the name only says where to look first: the id tells which it is
+                    with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
+                        dst.objects = [n for n in src.objects if every or n == ob.name]
+                    was = next((o for o in dst.objects if o and o.type == "MESH" and o.get(UID_PROP) == uid), None)
+                    if was is not None:
+                        break
+                else:
+                    return None
+                # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
+                snap = meshio.read_snapshot(was.data, ob=was, extras=extras_on(ob)).copy()
+            finally:
+                bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
         if (meshio.digest(snap.counts, {k: (lambda a=a: a) for k, a in snap.arrays.items()}, algo) != fp
                 or not meshio.adds_up(snap.counts, snap.arrays)):
             return None
