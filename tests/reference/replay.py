@@ -97,7 +97,7 @@ def replay(reg, records: list) -> int:
     RESET of a history left out (the fingerprints its later steps start from), "file_at" for a history
     that got a step for changed values (the file's state is after that step), "saved" for the values.
 
-    ``reg.replay_report`` is {"stopped": {history uid: steps left out}, "gaps": [uids that end before a missing step]}. The last journaled cursor of a
+    ``reg.replay_report`` is {"stopped": {history uid: steps left out}, "gaps": [uids that end before a missing step], if any}. The last journaled cursor of a
     history is kept in ``h.recovered_cursor``."""
     from .history import History
     from .step import step_from_bytes
@@ -356,7 +356,9 @@ def replay(reg, records: list) -> int:
         if not more - left_ops:
             break
         left_ops |= more
-    reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}, "gaps": list(gaps)}
+    reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
+    if gaps:
+        reg.replay_report["gaps"] = list(gaps)
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
     return applied

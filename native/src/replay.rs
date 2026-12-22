@@ -677,7 +677,9 @@ impl<'py> Replay<'py> {
         }
         let report = PyDict::new_bound(py);
         report.set_item(s!(py, "stopped"), kept_out)?;
-        report.set_item(s!(py, "gaps"), gaps.keys())?;
+        if !gaps.is_empty() {
+            report.set_item(s!(py, "gaps"), gaps.keys())?;
+        }
         self.reg.setattr(intern!(py, "replay_report"), report)?;
         if let Some(ms) = max_seq {
             let next = intern!(py, "next_seq");

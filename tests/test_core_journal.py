@@ -796,10 +796,10 @@ def test_replay_stops_at_a_missing_step():
     replay(reg, list(recs))
     assert [e.meta["seq"] for e in reg.histories["H1"].entries] == [1, 2], "the steps before it stay, none behind it"
     assert [e.meta["seq"] for e in reg.histories["H2"].entries] == [6]
-    assert list(reg.replay_report["gaps"]) == ["H1"] and not reg.replay_report["stopped"], reg.replay_report
+    assert reg.replay_report == {"stopped": {}, "gaps": ["H1"]}, reg.replay_report
     # the history is written again from its start (a join does that): whole, no gap to report
-    replay(reg := Registry(), recs + [("RESET", {"hist": "H1"}, b""), ("STEP", {"hist": "H1", "at": 0}, step_to_bytes(st[6]))])
-    assert [e.meta["seq"] for e in reg.histories["H1"].entries] == [7] and not list(reg.replay_report["gaps"])
+    replay(reg := Registry(), recs + [("RESET", {"hist": "H1", "at": 0}, b""), ("STEP", {"hist": "H1", "at": 0}, step_to_bytes(st[6]))])
+    assert [e.meta["seq"] for e in reg.histories["H1"].entries] == [7] and reg.replay_report == {"stopped": {}}, reg.replay_report
 
 
 def test_replay_semantics():

@@ -116,7 +116,7 @@ sidecar_missing = _N.sidecar_missing
 # ---------------------------------------------------------------------------
 # journal replay: the engine's (24.8, #136; its Python is tests/reference/replay.py). replay(reg, records) applies the
 # records after the last SAVE onto reg, journal_belongs(reg, records) says whether they were written on top of this
-# save; reg.replay_report is {"stopped": {history uid: steps left out}, "gaps": [uids that end before a missing step]}.
+# save; reg.replay_report is {"stopped": {history uid: steps left out}, "gaps": [uids that end before a missing step], if any}.
 # ---------------------------------------------------------------------------
 journal_belongs = _N.journal_belongs
 _save_point = _N.save_point
