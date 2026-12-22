@@ -96,8 +96,8 @@ def test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape():
     put(shape() + np.float32(0.05))
     L.tick_like("after")
     new = shape()
-    assert len(hist().entries) == 2, len(hist().entries)
-    every_jump_right([want[0], want[1], new], (0, 2, 1, 2, 0))
+    assert len(hist().entries) == 5, len(hist().entries)       # after the last step: none of the four is cut (#467)
+    every_jump_right([*want, new], (0, 5, 1, 4, 2, 5, 3, 0))
 
 
 def test_a_change_between_opening_a_file_and_the_first_jump():

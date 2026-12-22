@@ -15,7 +15,7 @@ import time
 
 import bpy
 
-from ..core.history import DATA_MARK, MeshState
+from ..core.history import DATA_MARK, MeshState, WrongBase
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
@@ -1723,8 +1723,9 @@ def _on_undo(direction: str):
     j = _jump_candidate(direction)
     if j is not None and _jump_matches(j, seen):
         for hid, (cb, ca, *_ids) in j["hists"].items():
-            h = rt.reg().histories[hid]
+            h, was = rt.reg().histories[hid], cb if j["undone"] else ca
             h.cursor = cb if not j["undone"] else ca
+            follow(h, was, h.members)
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
@@ -1885,6 +1886,22 @@ def put_back(h) -> None:
 def only_left(h, uid: str, st, step) -> bool:
     """Is step nothing but what Blender's undo left there, with no edit since? Recorded, it would drop the undone steps."""
     return uid in h.loose and uid in _LEFT and _after(st, step).checksums() == _LEFT[uid]
+
+
+def follow(h, was: int, members) -> None:
+    """The cursor went from was to where it is: so do the states of the members that aren't in Blender now (deleted),
+    or the undo that brings one back finds the state of another position. Values and mesh, nothing is written."""
+    rt, at = _rt(), h.cursor
+    gone = {m: rt._STATES[m] for m in members if m in rt._STATES and m not in h.loose and rt._find_any(m) is None}
+    if not gone or was == at or not rt._plays_alone(h, min(was, at), max(was, at)):
+        return
+    loose = set(h.loose)
+    h.cursor = was
+    try:
+        h.goto(at, gone, final=False)
+    except WrongBase:
+        pass                            # its state stays where it was: compared when it comes back, and said if off
+    h.cursor, h.loose = at, loose
 
 
 def _off(st, vals: dict) -> dict:

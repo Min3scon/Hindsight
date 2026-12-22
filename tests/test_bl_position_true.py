@@ -261,6 +261,65 @@ def test_a_far_jump_then_one_undo_in_the_global_history():
         far_jump_then_one_undo(MOVES, pushed, everywhere=True)
 
 
+def deleted_and_back(kinds):
+    """Steps, Delete, a jump on the global timeline before all of it, Ctrl+Z twice: the object is back, at its last step"""
+    d = Desk(("Ball", "Other"), everywhere=True)
+    for k in kinds:
+        d.change(k)
+    d.change("location", "Other")
+    with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
+        bpy.ops.object.delete()
+    bpy.ops.ed.undo_push(message="Delete")
+    datarec.finish_operation("Delete")
+    assert bpy.data.objects.get("Ball") is None
+    d.jump(0.0)
+    d.native("undo", 2)
+    h = d.hist("Ball")
+    assert h.cursor == len(kinds) and not h.away(), (kinds, h.cursor, h.off, h.loose, d.log)
+    return d
+
+
+def test_an_object_deleted_before_a_jump_and_brought_back():
+    """The jump undone, its object is gone: the state Hindsight keeps of it goes back with the cursor all the same."""
+    for kinds in (("location", "scale"), ("mesh", "mesh"), ("location", "mesh", "scale")):
+        d = deleted_and_back(kinds)
+        try:
+            d.native("undo", 2)                 # Other's step, then Ball's last
+            h = d.hist("Ball")
+            assert h.cursor == len(kinds) - 1 and not h.away(), (kinds, h.cursor, h.off, h.loose, d.log)
+            d.native("redo", 2)
+            assert h.cursor == len(kinds) and not h.away(), (kinds, h.cursor, h.off, h.loose, d.log)
+            d.every_position()
+        finally:
+            d.close()
+
+
+def test_a_near_miss_is_no_position():
+    """What Blender's undo put back differs from the step in one value: the position stays, and the panel says so."""
+    for kinds in (("location", "scale"), ("mesh", "mesh")):
+        for miss in (None, "value", "vertex"):
+            d = deleted_and_back(kinds)
+            try:
+                d.native("undo")
+                h, posts = d.hist("Ball"), bpy.app.handlers.undo_post
+                posts.remove(runtime.on_undo)
+                try:
+                    bpy.ops.ed.undo()
+                finally:
+                    posts.append(runtime.on_undo)
+                ob = bpy.data.objects["Ball"]
+                if miss == "value":
+                    ob.location.y += 0.001
+                elif miss == "vertex":
+                    ob.data.vertices[7].co.z += 0.001
+                    ob.data.update()
+                runtime.on_undo(C.scene)
+                want = (len(kinds) - (miss is None), miss is not None)
+                assert (h.cursor, h.away()) == want, (kinds, miss, h.cursor, h.off, h.loose)
+            finally:
+                d.close()
+
+
 def test_undo_history_over_several_steps():
     for kinds in (KINDS[:3], ("mesh",) * 3):
         d = Desk()
