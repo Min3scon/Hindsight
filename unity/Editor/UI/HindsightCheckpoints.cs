@@ -909,6 +909,8 @@ namespace Hindsight.Editor
             public HashSet<Guid> FileIds;        // the steps the scene's .hindsight file held when it was read (#198)
             public int FileSteps;                // the main branch's first steps are the file's, not the journal's
             public bool FileDamaged;             // the file could not be read: never overwritten
+            public long? FileMark;               // the file as last read or written; another one there is never overwritten (#284)
+            public string OwnFile;               // where this history goes while another file is in its place, or null
             public SceneState Current;           // the state after the last step, when checkpoints are kept
             public SceneState Cached;            // the last jump's state, at CachedAt
             public int CachedAt = -1;
