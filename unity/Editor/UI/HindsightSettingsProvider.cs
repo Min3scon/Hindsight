@@ -12,7 +12,7 @@ namespace Hindsight.Editor
         public static SettingsProvider Create()
         {
             return new SettingsProvider("Preferences/Hindsight", SettingsScope.User,
-                new[] { "Hindsight", "Record Everything", "Record", "History", "Timeline", "Timelapse", "Time-lapse",
+                new[] { "Hindsight", "Record everything", "Record", "History", "Timeline", "Timelapse", "Time-lapse",
                     "Preview", "Colours", "Scrub" })
             {
                 activateHandler = (_, root) => root.Add(HindsightPreferencesPage.Build(HindsightSettings.Preferences))

@@ -104,7 +104,7 @@ namespace Hindsight.Editor
                 case SerializedPropertyType.Character:
                     return property.longValue.ToString(CultureInfo.InvariantCulture);
                 case SerializedPropertyType.ObjectReference:
-                    return "ref:" + property.objectReferenceInstanceIDValue.ToString(CultureInfo.InvariantCulture);
+                    return "ref:" + SessionId.OfReference(property);
                 case SerializedPropertyType.ManagedReference:
                     enterChildren = property.hasChildren;
                     return "type:" + property.managedReferenceFullTypename;
@@ -161,7 +161,7 @@ namespace Hindsight.Editor
                 case SerializedPropertyType.ManagedReference:
                     if (!value.StartsWith("type:", StringComparison.Ordinal)) return false;
                     if (string.Equals("type:" + property.managedReferenceFullTypename, value, StringComparison.Ordinal)) return true;
-                    if (!TryCreateManaged(value.Substring(5), out object instance)) return false;
+                    if (!TryCreateManaged(value.Substring(5), property.managedReferenceFieldTypename, out object instance)) return false;
                     property.managedReferenceValue = instance;
                     return structural = true;
                 default:
@@ -203,21 +203,32 @@ namespace Hindsight.Editor
         }
 
         /// <summary>A new instance of a managed reference type, named as Unity names it ("Assembly Namespace.Type",
-        /// nested types with '/'); null for an empty name.</summary>
-        private static bool TryCreateManaged(string fullTypename, out object instance)
+        /// nested types with '/'); null for an empty name. The name comes from a history: nothing of the type runs unless
+        /// the field, whose type is <paramref name="fieldTypename"/>, can hold it.</summary>
+        private static bool TryCreateManaged(string fullTypename, string fieldTypename, out object instance)
         {
             instance = null;
             if (fullTypename.Length == 0) return true;
-            int space = fullTypename.IndexOf(' ');
-            if (space < 0) return false;
-            Type type = Type.GetType(fullTypename.Substring(space + 1).Replace('/', '+') + ", " + fullTypename.Substring(0, space), false);
-            if (type == null) return false;
+            Type type = LoadedType(fullTypename), field = LoadedType(fieldTypename);
+            if (type == null || field == null || !field.IsAssignableFrom(type) || type.IsAbstract
+                || !type.IsClass || type.IsArray || type == typeof(string) || type.ContainsGenericParameters
+                || typeof(Delegate).IsAssignableFrom(type) || typeof(UnityEngine.Object).IsAssignableFrom(type)) return false;
             try { instance = Activator.CreateInstance(type, true); return true; }
+            catch (System.Reflection.TargetInvocationException) { return false; } // its constructor failed
             catch (MissingMethodException) { instance = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(type); return true; }
         }
 
+        /// <summary>The type Unity names "Assembly Namespace.Type", from the assemblies already loaded; null when there is none.</summary>
+        private static Type LoadedType(string fullTypename)
+        {
+            int space = fullTypename.IndexOf(' ');
+            if (space < 0) return null;
+            return Type.GetType(fullTypename.Substring(space + 1).Replace('/', '+') + ", " + fullTypename.Substring(0, space),
+                name => Array.Find(AppDomain.CurrentDomain.GetAssemblies(), a => a.GetName().Name == name.Name), null, false);
+        }
+
         private static string Reference(UnityEngine.Object target)
-            => "ref:" + (ReferenceEquals(target, null) ? 0 : target.GetInstanceID()).ToString(CultureInfo.InvariantCulture);
+            => "ref:" + (ReferenceEquals(target, null) ? default : SessionId.Of(target));
 
         public static bool IsReference(string value) => value != null && value.StartsWith("ref:", StringComparison.Ordinal);
 
@@ -226,8 +237,8 @@ namespace Hindsight.Editor
         public static string ForHistory(string value, Func<GameObject, string> sceneObjectId)
         {
             if (!IsReference(value)) return value ?? string.Empty;
-            if (!int.TryParse(value.Substring(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) || id == 0) return "null";
-            UnityEngine.Object target = EditorUtility.InstanceIDToObject(id);
+            if (!SessionId.TryParse(value.Substring(4), out SessionId id) || id.IsNone) return "null";
+            UnityEngine.Object target = SessionId.Find(id);
             if (target == null) return "missing";
             if (EditorUtility.IsPersistent(target) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(target, out string guid, out long fileId))
                 return "asset:" + guid + ":" + fileId.ToString(CultureInfo.InvariantCulture) + ":" + target.name;

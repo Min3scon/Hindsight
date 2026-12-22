@@ -79,11 +79,11 @@ namespace Hindsight.Editor
             }
             string message = files.Count == 0
                 ? "This project has no Hindsight data."
-                : "This deletes the recorded history of every Scene in this project: " + files.Count + (files.Count == 1 ? " file" : " files")
-                  + " (" + EditorUtility.FormatBytes(bytes) + "): the journal in " + Folder + ", " + sceneFiles + " scene history "
-                  + (sceneFiles == 1 ? "file" : "files") + " (." + HindsightFile.Extension + ") next to the scenes and " + copies
-                  + " stored asset " + (copies == 1 ? "copy" : "copies") + ". It can't be undone.\n\n"
-                  + "Your Hindsight preferences and time-lapse exports are kept.";
+                : "This deletes the recorded history of every scene in this project: " + files.Count + (files.Count == 1 ? " file" : " files")
+                  + " (" + EditorUtility.FormatBytes(bytes) + "): the steps in " + Folder + ", " + sceneFiles + " scene history "
+                  + (sceneFiles == 1 ? "file" : "files") + " (." + HindsightFile.Extension + ") next to the scenes, and " + copies
+                  + " stored asset " + (copies == 1 ? "copy" : "copies") + ". This can't be undone.\n\n"
+                  + "Your scenes, assets, Hindsight settings and time lapses are kept. If recording is on, a new history starts.";
             confirm = confirm ?? ((t, m) => EditorUtility.DisplayDialog(t, m, files.Count == 0 ? "OK" : "Remove", files.Count == 0 ? "" : "Cancel"));
             if (!confirm(Title, message) || files.Count == 0) return false;
 

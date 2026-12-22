@@ -118,8 +118,8 @@ namespace Hindsight.Data
                 case ErrIo: return new IOException(words);
                 case ErrClosed: return new ObjectDisposedException("journal", words);
                 case ErrDamaged: return new InvalidDataException(words);
-                case ErrPanic: return new InvalidOperationException("Hindsight engine bug: " + words);
-                default: return new InvalidOperationException("Hindsight engine error " + code + ": " + words);
+                case ErrPanic: return new InvalidOperationException("Hindsight's engine hit a bug: " + words);
+                default: return new InvalidOperationException("Hindsight's engine failed with error " + code + ": " + words);
             }
         }
 
@@ -130,8 +130,8 @@ namespace Hindsight.Data
             try { HindsightNative.hs_crc32(null, 0); }
             catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException)
             {
-                throw new DllNotFoundException("Hindsight's engine could not be loaded: its native plugin " + PluginFile
-                    + " is missing from the package or does not load on this machine (" + e.Message + ").", e);
+                throw new DllNotFoundException("Hindsight can't record: its engine didn't load. The file " + PluginFile
+                    + " is missing or doesn't work on this computer (" + e.Message + "). Reinstall the package.", e);
             }
             loaded = true;
         }
@@ -147,8 +147,8 @@ namespace Hindsight.Data
                 try { Marshal.Prelink(m); }
                 catch (EntryPointNotFoundException e)
                 {
-                    throw new EntryPointNotFoundException("Hindsight's engine plugin " + PluginFile + " has no " + m.Name
-                        + ": it was built from another version than this package's scripts.", e);
+                    throw new EntryPointNotFoundException("Hindsight's engine file " + PluginFile + " has no " + m.Name
+                        + ": it comes from another version of Hindsight. Reinstall the package.", e);
                 }
             }
         }
@@ -208,7 +208,7 @@ namespace Hindsight.Data
         internal static byte[] Slice(byte[] source, nuint off, ulong len)
         {
             if ((ulong)off > (ulong)source.Length || len > (ulong)source.Length - (ulong)off)
-                throw new InvalidDataException("format 5: a part points outside its bytes");
+                throw new InvalidDataException("it points outside its own data");
             var bytes = new byte[(int)len];
             Buffer.BlockCopy(source, (int)off, bytes, 0, bytes.Length);
             return bytes;
@@ -340,7 +340,7 @@ namespace Hindsight.Data
                 {
                     HindsightEngine.Check(HindsightNative.hs_part_step(handle, (nuint)i, out nuint off, out ulong len, out uint crc));
                     byte[] step = HindsightEngine.Slice(part, off, len);
-                    if (HindsightEngine.Crc32(step) != crc) throw new InvalidDataException("format 5: step " + (first + (ulong)i) + " is damaged");
+                    if (HindsightEngine.Crc32(step) != crc) throw new InvalidDataException("step " + (first + (ulong)i) + " is damaged");
                     steps.Add(step);
                 }
                 int code = HindsightNative.hs_part_metas(handle, out nuint metasOff, out nuint metasLen);

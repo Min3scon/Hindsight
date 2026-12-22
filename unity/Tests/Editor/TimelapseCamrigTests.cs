@@ -61,7 +61,7 @@ namespace Hindsight.Editor.Tests
             foreach (bool orthographic in new[] { false, true })
                 foreach (Quaternion rotation in new[] { ThreeQuarter, TopDown })
                 {
-                    HindsightCamrig.Pose[] path = HindsightCamrig.Plan(shots, rotation, 60f, 16f / 9f, orthographic, 15);
+                    HindsightCamrig.Pose[] path = HindsightCamrig.Plan(shots, null, rotation, 60f, 16f / 9f, orthographic, 0f, 30);
                     Assert.AreEqual(frames.Count, path.Length, "one pose per frame");
                     camera.orthographic = orthographic;
                     camera.transform.rotation = rotation;
@@ -81,7 +81,7 @@ namespace Hindsight.Editor.Tests
         {
             var shots = new Bounds?[80];
             for (int i = 0; i < shots.Length; i++) shots[i] = i < 40 ? Box(0, 0, 0, 1) : Box(30, 0, 0, 1);
-            HindsightCamrig.Pose[] path = HindsightCamrig.Plan(shots, ThreeQuarter, 60f, 16f / 9f, false, 15);
+            HindsightCamrig.Pose[] path = HindsightCamrig.Plan(shots, null, ThreeQuarter, 60f, 16f / 9f, false, 0f, 30);
 
             float travel = (path[79].position - path[0].position).magnitude;
             Assert.Greater(travel, 25f, "the camera follows the change from one place to the other");
@@ -107,18 +107,179 @@ namespace Hindsight.Editor.Tests
             Camera camera = TestCamera();
             foreach (bool orthographic in new[] { false, true })
             {
-                HindsightCamrig.Pose[] path = HindsightCamrig.Plan(shots, ThreeQuarter, 60f, 16f / 9f, orthographic, 15);
+                HindsightCamrig.Pose[] path = HindsightCamrig.Plan(shots, null, ThreeQuarter, 60f, 16f / 9f, orthographic, 0f, 30);
                 camera.orthographic = orthographic;
                 camera.transform.rotation = ThreeQuarter;
                 HindsightCamrig.Apply(camera, path[10]);
                 float depth = camera.WorldToViewportPoint(Vector3.zero).z;
                 float height = orthographic ? camera.orthographicSize * 2f
                     : 2f * depth * Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad);
-                Assert.GreaterOrEqual(height, 2f * HindsightCamrig.MinHalfSize, "a 1 mm change still shows at least a 1 m view");
+                Assert.GreaterOrEqual(height, 2f * HindsightCamrig.MinHalfSize, "a 1 mm model still shows at least a 4 cm view");
             }
         }
 
+        [Test]
+        public void EveryFrameHoldsTheWholeModel([Values("tiny", "huge", "flat", "growing", "spread")] string shape, [Values(false, true)] bool orthographic,
+            [Values(false, true)] bool centerPoint)
+        {
+            var frames = new List<Dictionary<string, Bounds>>();
+            for (int i = 0; i < 60; i++)
+            {
+                var visible = new Dictionary<string, Bounds>();
+                for (int k = 0; k <= i / 6; k++)
+                    visible["part" + k] = shape == "tiny" ? Box(k * 0.001f, 0, 0, 0.001f)
+                        : shape == "huge" ? Box(k * 200, 0, -k * 50, 200)
+                        : shape == "flat" ? new Bounds(new Vector3(k, 0, 0), new Vector3(3, 0, 3))
+                        : shape == "growing" ? Box(0, 0, 0, i < 30 ? 1 + i * i : 1 + (59 - i))
+                        : Box(k * 70, k % 2 * 90, k % 3 * -80, 1);
+                frames.Add(visible);
+            }
+            Camera camera = TestCamera();
+            camera.orthographic = orthographic;
+            camera.transform.rotation = ThreeQuarter;
+            Vector3[] aims = null;
+            if (centerPoint) { aims = new Vector3[60]; for (int i = 0; i < 60; i++) aims[i] = new Vector3(2, 1, 0) + ThreeQuarter * Vector3.back * 5f; }
+            HindsightCamrig.Pose[] path = PlanOf(frames, aims, orthographic);
+            Assert.AreEqual(60, path.Length, "the camera adds no frames");
+            for (int i = 0; i < 60; i++)
+            {
+                HindsightCamrig.Apply(camera, path[i]);
+                foreach (KeyValuePair<string, Bounds> part in frames[i]) AssertInView(camera, part.Value, shape + " " + part.Key + ", frame " + i, 0.04f);
+                if (!centerPoint) continue;
+                Vector3 aim = camera.WorldToViewportPoint(new Vector3(2, 1, 0));
+                Assert.Less(Mathf.Abs(aim.x - 0.5f) + Mathf.Abs(aim.y - 0.5f), 2e-3f, "the Center Point stays the aim, frame " + i);
+            }
+        }
+
+        [Test]
+        public void AHugeFloorIsShownWholeWhenItChangesThenTheCameraEasesToTheModel()
+        {
+            const int count = 120, moved = 80;
+            var frames = new List<Dictionary<string, Bounds>>();
+            for (int i = 0; i < count; i++)
+            {
+                var visible = new Dictionary<string, Bounds>();
+                if (i > 0) visible["floor"] = new Bounds(new Vector3(i < moved ? 0 : 20, -0.05f, 0), new Vector3(100, 0.1f, 100));
+                for (int k = 0; k < 10 && k < i - 1; k++) visible["part" + k] = new Bounds(new Vector3(0, 0.1f + 0.2f * k, 0), new Vector3(1, 0.2f, 1));
+                frames.Add(visible);
+            }
+            Camera camera = TestCamera();
+            camera.transform.rotation = ThreeQuarter;
+            HindsightCamrig.Pose[] path = PlanOf(frames, null, false);
+            for (int i = 0; i < count; i++)
+            {
+                HindsightCamrig.Apply(camera, path[i]);
+                foreach (KeyValuePair<string, Bounds> part in frames[i])
+                    if (part.Key != "floor" || i == 1 || i == moved) AssertInView(camera, part.Value, part.Key + ", frame " + i, 0.04f);
+                float distance = camera.WorldToViewportPoint(new Vector3(0, 1, 0)).z;
+                if (i == 50 || i == count - 1) Assert.Less(distance, 5f, "the 2 m model fills a good part of the frame, frame " + i);
+                if (i == 0) continue;
+                HindsightCamrig.Apply(camera, path[i - 1]);
+                float before = camera.WorldToViewportPoint(new Vector3(0, 1, 0)).z;
+                Assert.Less(Mathf.Max(distance / before, before / distance), 1.4f, "no jump into frame " + i);
+            }
+        }
+
+        private static HindsightCamrig.Pose[] PlanOf(List<Dictionary<string, Bounds>> frames, Vector3[] aims, bool orthographic)
+        {
+            var tracks = new Dictionary<string, List<(int from, Bounds? bounds)>>();
+            for (int i = frames.Count - 1; i >= 0; i--) HindsightCamrig.Measure(tracks, i, frames.Count, frames[i]);
+            return HindsightCamrig.Plan(HindsightCamrig.Shots(tracks, frames.Count), aims, ThreeQuarter, 60f, 16f / 9f, orthographic, 1f, 30);
+        }
+
         // ---- The export
+
+        /// <summary>The user's scene has its own camera, a strong red light and black ambient light. The video shows the whole
+        /// model in Hindsight's light, and the scene saves to the same bytes however the export ends. Pictures of the frames
+        /// go to the project's Logs/HS_camera.</summary>
+        [UnityTest]
+        public IEnumerator TheUsersSceneSavesTheSameHoweverTheExportEnds([Values("finish", "fail", "cancel", "reload")] string end)
+        {
+            yield return OpenScene();
+            yield return Change(() =>
+            {
+                Undo.RegisterCreatedObjectUndo(new GameObject("HS_UserCamera", typeof(Camera)) { tag = "MainCamera" }, "Create camera");
+                var red = new GameObject("HS_UserRed", typeof(Light));
+                red.GetComponent<Light>().type = LightType.Directional;
+                red.GetComponent<Light>().color = Color.red;
+                red.GetComponent<Light>().intensity = 8f;
+                Undo.RegisterCreatedObjectUndo(red, "Create light");
+                var settings = new SerializedObject(SettingsObject(typeof(RenderSettings), "GetRenderSettings"));
+                settings.FindProperty("m_AmbientMode").intValue = (int)UnityEngine.Rendering.AmbientMode.Flat;
+                settings.FindProperty("m_AmbientSkyColor").colorValue = Color.black;
+                settings.ApplyModifiedProperties();
+            });
+            var parts = new List<string>();
+            for (int k = 0; k < 6; k++)
+            {
+                int n = k;
+                parts.Add("HS_Part" + n);
+                yield return Change(() => Cube("HS_Part" + n, new Vector3(n * 1.5f, n % 2, 0), 1f));
+            }
+            Assert.AreEqual(SceneBytes(), SceneBytes(), "an untouched scene saves the same twice");
+            SessionState.SetString("HS_SceneBytes", SceneBytes());
+
+            int seen = 0;
+            hook = (camera, frame) =>
+            {
+                AssertRigOnlyInPreview(camera);
+                foreach (GameObject root in camera.gameObject.scene.GetRootGameObjects())
+                    foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>())
+                        AssertInView(camera, renderer.bounds, renderer.name + ", frame " + frame);
+                if (end == "finish" && frame >= 2) Picture(camera, frame);
+                seen++;
+                if (end == "fail" && frame == 3) throw new InvalidOperationException("forced failure");
+            };
+            if (end == "finish" || end == "fail")
+            {
+                yield return Export();
+                StringAssert.Contains(end == "fail" ? "forced failure" : "Time lapse saved", HindsightTimelapseExport.Status);
+                Assert.Greater(seen, 3, "frames were checked");
+            }
+            else
+            {
+                HindsightTimelapseExport.FrameRendering += hook;
+                HindsightTimelapseExport.Start();
+                yield return WaitUntil(() => seen > 1, "two frames");
+                Assert.IsTrue(HindsightTimelapseExport.IsRunning, "the export is cut short: " + HindsightTimelapseExport.Status);
+                if (end == "cancel") HindsightTimelapseExport.Cancel();
+                else
+                {
+                    EditorUtility.RequestScriptReload();
+                    yield return new WaitForDomainReload();
+                }
+                yield return WaitUntil(() => !HindsightTimelapseExport.IsRunning && !HindsightTimelineReplay.IsPreviewing, "the export to stop");
+            }
+            AssertNothingLeft();
+            Assert.AreEqual(SessionState.GetString("HS_SceneBytes", ""), SceneBytes(), "the user's scene saves to the same bytes");
+        }
+
+        private static string SceneBytes()
+        {
+            System.IO.Directory.CreateDirectory(OutputFolder);
+            const string copy = OutputFolder + "/Copy.unity";
+            Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), copy, true), "the copy saves");
+            return System.IO.File.ReadAllText(copy);
+        }
+
+        /// <summary>Saves what the frame shows and checks the first cube's lighting: neither black, blown out nor red.</summary>
+        private static void Picture(Camera camera, int frame)
+        {
+            HindsightCamrig.Render(camera, camera.gameObject.scene);
+            RenderTexture target = camera.targetTexture, previous = RenderTexture.active;
+            var image = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
+            RenderTexture.active = target;
+            image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+            RenderTexture.active = previous;
+            System.IO.Directory.CreateDirectory("Logs/HS_camera");
+            System.IO.File.WriteAllBytes("Logs/HS_camera/frame" + frame + ".png", image.EncodeToPNG());
+            Vector3 at = camera.WorldToViewportPoint(Vector3.zero);
+            Color cube = image.GetPixel((int)(at.x * target.width), (int)(at.y * target.height));
+            UnityEngine.Object.DestroyImmediate(image);
+            Debug.Log("HS_camera frame " + frame + " cube " + cube);
+            Assert.That(cube.grayscale, Is.InRange(0.15f, 0.95f), "the cube is lit, frame " + frame + ": " + cube);
+            Assert.Less(cube.r, cube.g * 1.5f + 0.02f, "the user's red light doesn't reach the video, frame " + frame + ": " + cube);
+        }
 
         [UnityTest]
         public IEnumerator ExportFramesEveryChangeAndLeavesTheSceneLightingAndUndoUntouched()
@@ -149,7 +310,7 @@ namespace Hindsight.Editor.Tests
             hook = (camera, frame) =>
             {
                 AssertRigOnlyInPreview(camera);
-                foreach (Light light in Rig<Light>()) Assert.IsFalse(light.isActiveAndEnabled, "the user's own sun lights the scene, so Hindsight's lights stay off");
+                foreach (Light light in Rig<Light>()) Assert.IsTrue(light.isActiveAndEnabled, "Hindsight's lights are on, whatever lights the user has");
                 if (frame == 0) return;
                 foreach (string id in changedPerStep[frame - 1])
                 {
@@ -162,7 +323,7 @@ namespace Hindsight.Editor.Tests
             };
             yield return Export();
 
-            StringAssert.StartsWith("Timelapse saved", HindsightTimelapseExport.Status);
+            StringAssert.StartsWith("Time lapse saved", HindsightTimelapseExport.Status);
             Assert.AreEqual(changedPerStep.Count, framesChecked, "every step's frame was checked");
             AssertNothingLeft();
             Assert.AreEqual(sceneBefore, SceneDigest(), "the user's scene is untouched");
@@ -216,7 +377,7 @@ namespace Hindsight.Editor.Tests
             string sceneBefore = SceneDigest(), undoBefore = UndoDigest();
             yield return Export();
 
-            StringAssert.StartsWith("Timelapse saved", HindsightTimelapseExport.Status);
+            StringAssert.StartsWith("Time lapse saved", HindsightTimelapseExport.Status);
             string folder = Path.GetDirectoryName(Path.GetFullPath(HindsightTimelapseExport.LastOutputPath));
             Assert.Greater(new FileInfo(Path.Combine(folder, "timelapse.mp4")).Length, 0);
             Manifest manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(Path.Combine(folder, "timelapse.json")));
@@ -360,9 +521,9 @@ namespace Hindsight.Editor.Tests
             return camera;
         }
 
-        private static void AssertInView(Camera camera, Bounds bounds, string what)
+        private static void AssertInView(Camera camera, Bounds bounds, string what, float margin = 0f)
         {
-            const float slack = 1e-3f;
+            float slack = 1e-3f - margin;
             for (int corner = 0; corner < 8; corner++)
             {
                 Vector3 point = bounds.center + Vector3.Scale(bounds.extents,

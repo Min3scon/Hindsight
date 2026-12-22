@@ -37,7 +37,7 @@ namespace Hindsight.Data
         internal static HistoryEntry Decode(byte[] bytes)
         {
             try { return DecodeBody(bytes); }
-            catch (DecoderFallbackException e) { throw new InvalidDataException("A record's text is not UTF-8.", e); }
+            catch (DecoderFallbackException e) { throw new InvalidDataException("A step's text is damaged.", e); }
         }
 
         private static HistoryEntry DecodeBody(byte[] bytes)
@@ -46,21 +46,21 @@ namespace Hindsight.Data
             using (var reader = new BinaryReader(stream, Utf8))
             {
                 long sequence = reader.ReadInt64();
-                if (sequence < 1) throw new InvalidDataException("Invalid sequence.");
+                if (sequence < 1) throw new InvalidDataException("A step's number is damaged.");
                 var id = new Guid(ReadExact(reader, 16));
                 long ticks = reader.ReadInt64();
                 string scene = ReadText(reader), branch = ReadText(reader), kind = ReadText(reader);
                 int version = reader.ReadInt32();
                 int length = reader.ReadInt32();
                 if (length < 0 || length > MaxPayloadBytes || length > stream.Length - stream.Position)
-                    throw new InvalidDataException("Invalid payload length.");
+                    throw new InvalidDataException("A step's data has an impossible size.");
                 byte[] payload = ReadExact(reader, length);
                 string[] assets = null;
                 if (stream.Position < stream.Length)
                 {
                     int count = reader.ReadInt32();
                     if (count < -1 || count > 1024 || stream.Length - stream.Position != Math.Max(0, count) * 16L)
-                        throw new InvalidDataException("Invalid asset dependency manifest.");
+                        throw new InvalidDataException("A step's list of assets is damaged.");
                     if (count >= 0)
                     {
                         assets = new string[count];
@@ -68,7 +68,7 @@ namespace Hindsight.Data
                     }
                 }
                 try { return new HistoryEntry(sequence, new HistoryRecord(id, ticks, scene, branch, kind, version, payload, assets, true)); }
-                catch (ArgumentException exception) { throw new InvalidDataException("Invalid record metadata.", exception); }
+                catch (ArgumentException exception) { throw new InvalidDataException("A step's details are damaged.", exception); }
             }
         }
 
@@ -82,7 +82,7 @@ namespace Hindsight.Data
         private static string ReadText(BinaryReader reader)
         {
             int length = reader.ReadInt32();
-            if (length < 1 || length > 4096) throw new InvalidDataException("Invalid text length.");
+            if (length < 1 || length > 4096) throw new InvalidDataException("A step's text has an impossible size.");
             return Utf8.GetString(ReadExact(reader, length));
         }
 

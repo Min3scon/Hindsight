@@ -64,6 +64,7 @@ namespace Hindsight.Editor
         {
             if (!Guid.TryParseExact(sceneId ?? string.Empty, "N", out _)) return null;
             string scene = AssetDatabase.GUIDToAssetPath(sceneId);
+            if (!File.Exists(scene)) return null; // Unity still names a deleted scene's path for a while (#310)
             if (!scene.StartsWith("Assets/", StringComparison.Ordinal) || !scene.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) return null;
             return Path.GetFullPath(SiblingOf(scene));
         }
@@ -90,12 +91,14 @@ namespace Hindsight.Editor
                     || Signature(contents, first, was.count, MetasOf(contents, first, was.count)) != (uint)was.sig) break; // the steps from here on are not the file's
                 first += was.count;
             }
-            long fresh = 0;
-            for (int i = first; i < contents.Steps.Count; i++) fresh += contents.Steps[i].Length + contents.Metas[i].Length;
-            for (; reuse > 0 && old[reuse - 1].Key.raw <= fresh && fresh + old[reuse - 1].Key.raw <= PartRaw; reuse--)
+            long fresh = SizeOf(contents, first, contents.Steps.Count - first);
+            for (; reuse > 0; reuse--)
             {
-                first -= old[reuse - 1].Key.count;
-                fresh += old[reuse - 1].Key.raw;
+                int count = old[reuse - 1].Key.count;
+                long last = SizeOf(contents, first - count, count); // not the part's raw size: that has the part's own tables in it, so equal steps never joined
+                if (last > fresh || fresh + last > PartRaw) break;
+                first -= count;
+                fresh += last;
             }
             foreach (KeyValuePair<Part, byte[]> kept in old.GetRange(0, reuse))
             {
@@ -135,6 +138,13 @@ namespace Hindsight.Editor
             return output.ToArray();
         }
 
+        private static long SizeOf(HindsightFileContents c, int first, int n)
+        {
+            long size = 0;
+            for (int i = first; i < first + n; i++) size += c.Steps[i].Length + c.Metas[i].Length;
+            return size;
+        }
+
         private static byte[] MetasOf(HindsightFileContents c, int first, int n) => Encoding.UTF8.GetBytes("[" + string.Join(",", c.Metas.GetRange(first, n)) + "]");
 
         /// <summary>A CRC-32 over each step's CRC-32 and the metas: it changes when any step or meta of the part does.</summary>
@@ -153,7 +163,7 @@ namespace Hindsight.Editor
             try
             {
                 if (bytes == null || bytes.Length < HeaderSize || bytes[0] != Magic[0] || bytes[1] != Magic[1] || bytes[2] != Magic[2] || bytes[3] != Magic[3] || bytes[4] != Version) return found;
-                long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
+                long indexLength = BitConverter.ToUInt32(bytes, 5);
                 if (indexLength <= 0 || indexLength > bytes.Length - HeaderSize) return found;
                 Doc doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength))));
                 if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.parts == null) return found;
@@ -195,7 +205,7 @@ namespace Hindsight.Editor
             contents.Mark = back.Mark;
         }
 
-        private static long MarkOf(byte[] bytes) => (long)bytes.Length << 32 | HindsightEngine.Crc32(bytes);
+        internal static long MarkOf(byte[] bytes) => (long)bytes.Length << 32 | HindsightEngine.Crc32(bytes);
 
         /// <summary>A free name next to a history file for this editor's own history: <c>Level (yours).hindsight</c>.</summary>
         internal static string OwnPathBeside(string path)
@@ -230,7 +240,7 @@ namespace Hindsight.Editor
                 throw new InvalidDataException("it is not a Hindsight history file");
             if (bytes[4] != Version)
                 throw new InvalidDataException(bytes[4] > Version ? "it was written by a newer Hindsight (file version " + bytes[4] + ")" : "its file version " + bytes[4] + " is unknown");
-            long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
+            long indexLength = BitConverter.ToUInt32(bytes, 5);
             if (indexLength == 0 || indexLength > bytes.Length - HeaderSize) throw new InvalidDataException("its index part is cut short");
             Doc doc;
             try { doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength)))); }
@@ -251,7 +261,7 @@ namespace Hindsight.Editor
                 if (contents.Damage != null) continue; // the steps after a damaged part change a state no longer known
                 try
                 {
-                    if (HindsightEngine.Crc32(blob) != (uint)part.crc) throw new InvalidDataException("its CRC-32 does not match");
+                    if (HindsightEngine.Crc32(blob) != (uint)part.crc) throw new InvalidDataException("its checksum does not match");
                     var (first, steps, metas) = Format5.ReadPart(Pack.Decompress(blob, part.raw));
                     if ((long)first != part.first || steps.Count != part.count || metas == null)
                         throw new InvalidDataException("it does not hold what the index part says");
@@ -268,8 +278,8 @@ namespace Hindsight.Editor
             for (int c = 0; c < doc.checkpoints.Length; c++)
             {
                 Blob checkpoint = doc.checkpoints[c];
-                if (checkpoint == null || checkpoint.step < 0 || checkpoint.step > doc.steps) throw new InvalidDataException("checkpoint " + c + " is not at a step");
-                byte[] blob = Take(bytes, ref at, checkpoint.len, checkpoint.raw, "checkpoint " + c);
+                if (checkpoint == null || checkpoint.step < 0 || checkpoint.step > doc.steps) throw new InvalidDataException("full scene copy " + c + " is not at a step");
+                byte[] blob = Take(bytes, ref at, checkpoint.len, checkpoint.raw, "full scene copy " + c);
                 if (checkpoint.step > contents.Steps.Count) continue; // past the steps read
                 contents.Checkpoints.Add(new HindsightFileCheckpoint
                 {

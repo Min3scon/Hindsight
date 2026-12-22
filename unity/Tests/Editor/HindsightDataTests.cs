@@ -165,7 +165,7 @@ namespace Hindsight.Editor.Tests
 
                 Assert.IsTrue(HindsightData.Remove((title, message) => true));
                 Assert.AreEqual(0, Records(sceneId), "the recorded history is gone");
-                Assert.IsTrue(HindsightSceneCapture.IsRecording, "Record Everything is still on, so recording goes on");
+                Assert.IsTrue(HindsightSceneCapture.IsRecording, "Record everything is still on, so recording goes on");
             }
             finally { Object.DestroyImmediate(go); }
         }

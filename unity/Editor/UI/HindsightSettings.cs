@@ -17,8 +17,8 @@ namespace Hindsight.Editor
         // values a fresh store starts from. Found by its .meta GUID, so Packages/com.hindsight works too.
         public static string PreferencesPath => AssetDatabase.GUIDToAssetPath("3501c3359d82474cb54ca6347086ba0f");
         /// <summary>The Record choice's label, the same in the settings window and in Preferences.</summary>
-        public static GUIContent RecordLabel => new GUIContent("Record Everything",
-            "On by default. Kept for this project in " + StorePath + ", so package updates keep your choice.");
+        public static GUIContent RecordLabel => new GUIContent("Record everything",
+            "Record changes to your scenes while you edit, not in Play Mode. On by default. Saved in " + StorePath + ", so updating Hindsight keeps your choice.");
         private const string LiveName = "Hindsight Settings (live)";
         private static HindsightPreferences preferences;
         public static event Action Changed;
