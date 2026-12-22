@@ -57,9 +57,7 @@ coding or tag comes with a new encoding number, never inside an old one; so an u
 
 **32** is a JOIN step played the other way round (`unjoin` in its header, #308): encoding 3 under another number,
 written and read by `hindsight/core/step.py`. A build without it keeps the step untouched and never crosses it.
-The other numbers from 5 to 253 are free for later encodings.
-
-**255 is never given out**: tests use it to make an unknown step.
+The other numbers from 5 to 253 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
 
 **254 is the wall (#309), and no build may ever decode it.** It is the step "Changed outside Hindsight": the mesh was
 changed in a session without Hindsight and the one saved can't be rebuilt, so the steps before it stay in the file and

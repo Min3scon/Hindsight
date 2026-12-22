@@ -150,7 +150,7 @@ class FakeRuntime:
     def scrub_info(self, context):
         return self.info
 
-    def goto(self, context, pos, final=True):
+    def goto(self, context, pos, final=True, compared=False):
         self.calls.append((pos, final))
 
     def tag_redraw_all(self):

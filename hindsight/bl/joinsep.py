@@ -183,8 +183,11 @@ def join_with_history(context) -> bool:
         all_members.remove(a_uid)
     all_members.insert(0, a_uid)
     rewrite = bool(absorbed and any(hb.entries for hb in absorbed))
-    entries.sort(key=lambda e: e.seq)
+    # #309: steps no jump can reach any more go first, so they don't stand before another object's steps
+    behind = {id(e) for hb in (hist, *absorbed) for e in hb.entries[:hb.reach()[0]]}
+    entries.sort(key=lambda e: (id(e) not in behind, e.seq))
     hist.entries = entries
+    hist.unknown += sum(hb.unknown for hb in absorbed)
     hist.cursor = len(entries)
     hist.members = all_members
     if not hist.enabled and any(hb.enabled for hb in absorbed):

@@ -32,6 +32,8 @@ def _get(self):
 
 
 def _set(self, value):
+    from . import runtime
+    held = runtime.from_ui()
     info = _info()
     if not info or info.get("locked"):
         return
@@ -39,8 +41,7 @@ def _set(self, value):
     if v == int(info["pos"]):
         return
     try:
-        from . import runtime
-        runtime.goto(bpy.context, v, final=True)
+        runtime.drag_goto(bpy.context, v, ("slider", runtime.obj_uid(bpy.context.object)), held)
     except Exception as exc:
         log.error_once(("sidebar_slider", str(exc)), f"sidebar slider could not move: {exc}", exc)
 

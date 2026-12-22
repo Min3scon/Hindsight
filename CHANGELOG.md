@@ -85,6 +85,7 @@ Faster and lighter:
 
 Fixed:
 
+- Changing a mesh without Hindsight (the add-on off, another computer, a script) no longer deletes that object's steps when you open and save the file. If the last recorded mesh can still be had, the change is one more step and you can go back over it; if not, the earlier steps stay in the file behind a step "Changed outside Hindsight" that can't be crossed. A note tells you which of the two it is.
 - Pausing a recording and changing the object no longer loses anything: when you resume, save or move the slider, what you changed while paused becomes one step at the end, and the later steps stay. This also holds for every object of a joined history, for Edit Mode and Multires, and after Blender's own undo.
 - Clear history and Delete earlier steps ask first, with the number of steps and the object's name.
 - Going into Sculpt Mode and saving before the first stroke: the first stroke after the save wasn't recorded.

@@ -26,6 +26,7 @@ from ..core.types import TOPO, Snapshot, Step, make_key
 from .prefs import value as _pref
 
 MR_KEY = make_key("multires:blob", "POINT", "INT8")
+_PLAIN: set = set()       # uids paused without the modifier: one found on them since was added while paused
 _BASE: dict = {}          # object uid -> (raw blob digest, compressed blob array) at the start of the visit
 _LEVEL: dict = {}         # object uid -> (levels, sculpt_levels, render_levels) seen while sculpting
 _PENDING: dict = {}       # uid -> time the visit began; its baseline is read again at the first tick after SETTLE
@@ -197,7 +198,7 @@ def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
-    if uid in _BASE and runtime.is_paused(uid):
+    if (uid in _BASE or uid in _PLAIN) and runtime.is_paused(uid):
         return                         # compared with the mesh as it was when the recording was paused
     raw = snapshot_bytes(obj.data)
     _BASE[uid] = (hash_of(raw), pack(raw))
@@ -217,12 +218,16 @@ def hold(obj) -> None:
 
 
 def rebase(uid, arr, raw=None) -> None:
+    _PLAIN.discard(uid)
     _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
 
 
 def changed(obj) -> bool:
     from . import runtime
-    base = _BASE.get(runtime.obj_uid(obj))
+    uid = runtime.obj_uid(obj)
+    if uid in _PLAIN and active(obj):
+        return True                    # added while paused
+    base = _BASE.get(uid)
     return base is not None and hash_of(snapshot_bytes(obj.data)) != base[0]
 
 
@@ -265,16 +270,17 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     from . import runtime
     uid = runtime.obj_uid(obj)
     base = _BASE.get(uid)
-    if uid is None or base is None or runtime.is_paused(uid):
+    st = runtime._STATES.get(uid)
+    added = uid in _PLAIN and active(obj) and st is not None and bool(st.counts)
+    if uid is None or (base is None and not added) or runtime.is_paused(uid):
         return None
     raw = snapshot_bytes(obj.data)
     digest = hash_of(raw)
-    if digest == base[0]:
+    if not added and digest == base[0]:
         return None
     after = pack(raw)
-    st = runtime._STATES.get(uid)
-    before = _snap(obj, base[1])
-    if not active(obj) and st is not None and st.counts:      # applied while paused: the mesh had other counts
+    before = st.to_snapshot() if added else _snap(obj, base[1])
+    if not added and not active(obj) and st is not None and st.counts:      # applied while paused: the mesh had other counts
         before = Snapshot(dict(st.counts), before.arrays)
     step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
                 before=before, after=_snap(obj, after), extra={"multires": 1})
@@ -282,8 +288,9 @@ def end_visit(obj, label: str = "Multires Sculpt"):
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
     runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
-    _BASE[uid] = (digest, after)
+    rebase(uid, after, raw)
     if not active(obj):
+        _PLAIN.add(uid)            # read only while paused: it can be added again
         del _BASE[uid]             # applied or removed: from here on it is recorded as any mesh
     return r
 
