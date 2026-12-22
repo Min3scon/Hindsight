@@ -156,7 +156,8 @@ def a_edit(d, R):
     from tests import t1_ops as T
     object_mode(d)
     n = R.choice([m for m in objects("MESH") if len(bpy.data.objects[m].data.vertices)])
-    ops = T.edit_ops(n, R.randrange(1000))
+    # those two assert the test scene's untouched grid
+    ops = [o for o in T.edit_ops(n, R.randrange(1000)) if "outer rows" not in o.label and "outline" not in o.label]
     for op in R.sample(ops, R.randint(1, 3)):
         d.log("   ", op.label)
         with d.override():
@@ -293,9 +294,13 @@ def a_movie(d, R):
     object_mode(d)
     sh = bpy.context.scene.hindsight
     sh.use_global = True
+    i = C.info(d)
+    if not i or not i["len"]:
+        sh.use_global = False
+        return
     sh.movie_mode = True
     yield 1.0
-    sh.movie_step = R.randint(0, C.info(d)["len"])
+    sh.movie_step = R.randint(0, i["len"])
     yield 0.6
     sh.movie_mode = False
     yield 0.6
@@ -360,6 +365,11 @@ def check_all(d, mark):
         if not i or not i["len"]:
             continue
         what = "global timeline" if everything else "object's timeline"
+        if everything:                      # an object stepped back on its own is at no global position
+            with d.override():
+                bpy.ops.hindsight.goto(position=i["len"])
+            yield 0.3
+            i = C.info(d)
         was, steps = scene_state(), lengths()
         for pos in (0, i["pos"]):
             with d.override():
