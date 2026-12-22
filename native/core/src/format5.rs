@@ -342,4 +342,24 @@ mod tests {
         assert_eq!(metas, Some(&b""[..])); // the metas have their own CRC-32
         assert_eq!(rows.iter().map(|r| (r.0, (r.1).0)).collect::<Vec<_>>(), vec![(0, begin), (2, begin + s[0].len() + s[1].len())]);
     }
+
+    /// The search takes time in proportion to the part: many small steps, found forward, found backward after a
+    /// damaged first one, or not found at all.
+    #[test]
+    fn salvage_of_many_small_steps_is_linear() {
+        const N: usize = 1 << 16;
+        let good = step(b"").repeat(N);
+        let mut first = good.clone();
+        first[4] ^= 1;
+        let mut none = good.clone();
+        none.iter_mut().skip(4).step_by(8).for_each(|b| *b ^= 1);
+        let t = std::time::Instant::now();
+        for (part, want) in [(&good, N), (&first, N - 1), (&none, 0)] {
+            let mut rows = part_salvage(part, N, 0).1;
+            rows.sort();
+            assert_eq!(rows.len(), want);
+            assert!(rows.iter().all(|&(i, (o, l, _))| (o, l) == (8 * i, 8)));
+        }
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+    }
 }
