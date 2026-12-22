@@ -3,6 +3,7 @@
 # core test (a missing or broken module is an error: there is no Python path).
 # tests/test_core_native.py compares native and Python results bit for bit.
 # cargo-tests runs the crates' own Rust tests (the engine core and its C ABI, #203), which no wheel reaches.
+# fuzz and memory look for crashes and memory misuse in what reads a file: on pull requests, every night and by hand.
 name: Native engine
 
 on:
@@ -11,13 +12,31 @@ on:
       - "native/**"
       - "hindsight/wheels/**"
       - "hindsight/core/**"
+  pull_request:
+    paths:
+      - "native/**"
+      - ".github/workflows/native.yml"
+  schedule:
+    - cron: "30 1 * * *"
   workflow_dispatch:
+    inputs:
+      fuzz_minutes:
+        description: Minutes per fuzz target
+        default: "60"
+      only_fuzz:
+        description: Only the fuzz and memory jobs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+env:
+  NIGHTLY: nightly-2026-12-15   # fuzzing, Miri and the sanitizer need nightly Rust; a fixed day, so a red run is ours
+
 jobs:
   core-tests:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.only_fuzz)
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +70,7 @@ jobs:
           exit $failed
 
   cargo-tests:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.only_fuzz)
     strategy:
       fail-fast: false
       matrix:
@@ -61,3 +81,127 @@ jobs:
       - name: Rust tests of the core and the C ABI
         working-directory: native
         run: cargo test --locked --no-fail-fast -p hindsight_core -p hindsight_cabi   # the runners come with stable Rust; the binding needs a Python to link, so not --workspace
+
+  # What was found goes into the artifact only, never the log: the input itself would be a ready-made bad file.
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [step_decode, part_read, index_read, journal_scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/core
+    env:
+      TARGET: ${{ matrix.target }}
+      MINUTES: ${{ github.event_name == 'pull_request' && '5' || inputs.fuzz_minutes || '60' }}
+      LIMITS: -max_len=65536 -timeout=10 -rss_limit_mb=2048
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4   # what earlier nights reached, so each one goes on from there
+        with:
+          path: native/core/fuzz/corpus
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-${{ matrix.target }}-
+      - name: Seeds from real steps
+        working-directory: .
+        run: |
+          python -m pip install numpy zstandard==0.25.0 lz4==4.4.5
+          python -m pip install --no-index --find-links hindsight/wheels hindsight_native
+          python tests/reference/make_step_corpus.py . "$RUNNER_TEMP/steps.zip"
+          python native/core/fuzz/seeds.py "$RUNNER_TEMP/steps.zip" native/core/fuzz/seeds
+      - name: cargo-fuzz
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: Build
+        env:
+          CC: clang
+          CFLAGS: -fsanitize=address   # the C libraries too
+        run: |
+          cp ../Cargo.lock fuzz/Cargo.lock   # the same C library versions as the wheels
+          cargo "+$NIGHTLY" fuzz build "$TARGET"
+      - name: A planted bug is found
+        if: github.event_name != 'pull_request'
+        env:
+          CC: clang
+          CFLAGS: -fsanitize=address
+          TMPDIR: /dev/shm
+          HS_PLANT: "1"
+        run: |
+          mkdir -p fuzz/planted
+          log="$RUNNER_TEMP/planted.txt"
+          cargo "+$NIGHTLY" fuzz run "$TARGET" "fuzz/seeds/$TARGET" -- $LIMITS -runs=0 > "$log" 2>&1 || { echo "a seed fails by itself, or the build does"; exit 1; }
+          SECONDS=0
+          if cargo "+$NIGHTLY" fuzz run "$TARGET" fuzz/planted "fuzz/seeds/$TARGET" -- $LIMITS -max_total_time=900 > "$log" 2>&1; then
+            echo "not found in 15 minutes"; exit 1
+          fi
+          grep -q "the planted bug was found" "$log" || { echo "it stopped for another reason"; mkdir -p "fuzz/artifacts/$TARGET"; cp "$log" "fuzz/artifacts/$TARGET/"; exit 1; }
+          echo "found after $SECONDS s"
+          rm -rf fuzz/artifacts
+      - name: Fuzz
+        env:
+          CC: clang
+          CFLAGS: -fsanitize=address
+          TMPDIR: /dev/shm
+        run: |
+          mkdir -p "fuzz/corpus/$TARGET" "fuzz/artifacts/$TARGET"
+          log="fuzz/artifacts/$TARGET/log.txt"
+          if cargo "+$NIGHTLY" fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- $LIMITS -max_total_time=$((MINUTES * 60)) -print_final_stats=1 > "$log" 2>&1; then
+            grep -E "^(stat::|Done )" "$log"
+          else
+            echo "::error::$TARGET stopped: the input and the log are in this run's artifact"; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: native/core/fuzz/artifacts
+          if-no-files-found: ignore
+
+  memory:
+    name: Miri and the address sanitizer
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nightly Rust
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      - name: Miri, delta and journal (it can't run C, so nothing that compresses)
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation   # the journal's tests use real files
+        run: |
+          cargo "+$NIGHTLY" miri test --locked -p hindsight_core --lib -- delta:: journal::
+          if cargo "+$NIGHTLY" miri test --locked -p hindsight_core --test planted -- --ignored overread_in_rust > "$RUNNER_TEMP/miri.txt" 2>&1; then
+            echo "the planted overread was not reported"; exit 1
+          fi
+          grep "Undefined Behavior" "$RUNNER_TEMP/miri.txt"
+      - name: Address sanitizer, core and C ABI, the C libraries too
+        if: always()
+        env:
+          CC: clang
+          CFLAGS: -fsanitize=address
+          RUSTFLAGS: -Zsanitizer=address
+          ASAN_OPTIONS: detect_leaks=0   # reads and writes out of bounds; leaks are not looked for
+          CARGO_TARGET_DIR: target/asan
+        run: |
+          asan() { cargo "+$NIGHTLY" test --locked --no-fail-fast -Zbuild-std --target x86_64-unknown-linux-gnu "$@"; }
+          asan --lib --tests -p hindsight_core -p hindsight_cabi
+          for t in overread_in_rust overread_in_c; do
+            if asan -p hindsight_core --test planted -- --ignored "$t" > "$RUNNER_TEMP/$t.txt" 2>&1; then
+              echo "$t was not reported"; exit 1
+            fi
+            grep "heap-buffer-overflow" "$RUNNER_TEMP/$t.txt"
+          done
