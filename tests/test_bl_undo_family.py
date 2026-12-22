@@ -210,6 +210,29 @@ def test_undo_after_new_file():
     walk(seen, "after New File")
 
 
+def test_undo_over_a_jump_whose_steps_were_replaced():
+    """Back one step with the slider, a new edit in place of the old step, then Blender's undo twice: over the edit,
+    then over the jump, to the old last state. No position is that state now."""
+    seen = start("mesh")
+    push, datarec.PUSH_IN_BACKGROUND[0] = datarec.push_undo, True
+    datarec.push_undo = lambda message="Hindsight jump": bpy.ops.ed.undo_push(message=message) and True
+    try:
+        runtime._goto_history(hist(), 2, True)
+        act("mesh", 7)
+        seen[3] = scene()
+        bpy.ops.ed.undo()
+        tick()
+        assert hist().cursor == 2 and at(seen) == [2], (hist().cursor, at(seen))
+        bpy.ops.ed.undo()
+        tick()
+        assert not at(seen) and idmap.uid_of(ob()) in runtime._OFF, (hist().cursor, at(seen), list(runtime._OFF))
+        assert len(hist().entries) == 3, "a step was dropped"
+        walk(seen, "over a jump whose steps were replaced")
+    finally:
+        datarec.push_undo = push
+        datarec.PUSH_IN_BACKGROUND[0] = False
+
+
 def session(seed, pushed, n=200):
     """n random edits, jumps and Blender undos on two objects. After each: every object is what it was at the position
     its cursor shows, or no position is what Blender left (runtime._OFF); a jump always lands on the exact state."""

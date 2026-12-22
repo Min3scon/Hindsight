@@ -1609,7 +1609,8 @@ def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict
     not redone are dropped: a new jump starts a new line of redo."""
     drop_undone_jumps()
     _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
-                   "va": values_after, "meshes": dict(meshes or {}), "undone": False})
+                   "va": values_after, "meshes": dict(meshes or {}), "undone": False,
+                   "at": {k: _jump_at(_rt().reg().histories.get(k), v[0], v[1]) for k, v in hists.items()}})
     del _JUMPS[:-_jumps_max()]
 
 
@@ -1638,6 +1639,13 @@ def drop_undone_jumps() -> None:
     _JUMPS[:] = [j for j in _JUMPS if not j["undone"]]
 
 
+def _jump_at(h, cb: int, ca: int):
+    """#380: the step that makes the later of a jump's two positions. While it is there, both positions are the
+    states they were: an edit after going back replaces steps, and the count can be the same again."""
+    i = max(cb, ca)
+    return h.entries[i - 1].seq if h is not None and 0 < i <= len(h.entries) else None
+
+
 def _jump_candidate(direction: str):
     """The jump Blender's undo (the newest not undone) or redo (the oldest undone) would reach."""
     if direction == "redo":
@@ -1650,9 +1658,9 @@ def _jump_matches(j, seen: dict) -> bool:
     where j left it, the recorded values and every mesh it wrote match."""
     rt = _rt()
     back = not j["undone"]
-    for hid, (cb, ca, n) in j["hists"].items():
+    for hid, (cb, ca, _n) in j["hists"].items():
         h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb):
+        if h is None or _jump_at(h, cb, ca) != j["at"][hid] or h.cursor != (ca if back else cb):
             return False
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:

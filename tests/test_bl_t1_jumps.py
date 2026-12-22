@@ -241,15 +241,16 @@ def test_blender_undo_never_records_a_step():
         for on in (False, True):
             prefs.use_global_undo = on
             said.clear()
-            _undo_off_the_path()
+            _undo_off_the_path(on)
             assert len(said) == (0 if on else 1), (on, said)
     finally:
         prefs.use_global_undo = True
         runtime.flash_status = flash
 
 
-def _undo_off_the_path():
+def _undo_off_the_path(on):
     H.fresh()
+    bpy.context.preferences.edit.use_global_undo = on     # H.fresh() loads the factory settings
     T.build_scene()
     L.track_all()
     for op in T.edit_ops("E", 3)[:4]:
