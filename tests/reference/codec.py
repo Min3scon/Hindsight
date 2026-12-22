@@ -5,7 +5,7 @@ Needs the zstandard and lz4 Python packages, which only the test environments ha
 Byte compression with optional zstd / lz4 and an always-available zlib fallback.
 
 Blob format: first byte = codec id, then payload. Ids: 0 none, 1 zlib level 1, 2 lz4 frame,
-3 zstd level 3, 4 zstd strong (level 15 up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4 and 5 are the "strong" forms written by
+3 zstd level 9 (3 before R116), 4 zstd strong (level 15 up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4 and 5 are the "strong" forms written by
 background recompression; they decode exactly like 3 and 1.
 Pure Python, no bpy.
 """
@@ -64,7 +64,7 @@ def resolve(name: str) -> str:
 def _zc():
     c = getattr(_tls, "zc", None)
     if c is None:
-        c = _tls.zc = _zstd.ZstdCompressor(level=3)
+        c = _tls.zc = _zstd.ZstdCompressor(level=9)
     return c
 
 

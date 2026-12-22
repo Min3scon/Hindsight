@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
+
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.
 
 New:
@@ -25,6 +27,7 @@ New:
 - Record everything records what no object uses, in the scene's history: texts (an add-on's settings, scripts), materials and worlds kept for later, and the custom properties and add-on data of images, actions, palettes, brushes and the file's other datablocks.
 - Making or deleting a text, an unused material or world or a node group is taken back too. Going back over the making removes it if nothing uses it; going back over the deletion makes it again with what was recorded. Images, actions, palettes and brushes are not made again, but their properties are.
 - Record everything records custom properties and the data any add-on keeps on objects, scenes and materials (its settings, lists and links to other objects), on Blender 4 and 5.
+- Record everything records marking a datablock as an asset and clearing it (Mark as Asset, Clear Asset, the Pose Library's Create Pose Asset), and the asset's catalog, description, author and tags.
 - Record everything records the scene's settings in the scene's history: render and output settings, frame range, units, colour management, EEVEE and Workbench settings, view layer passes, the active camera, and the world with its node tree.
 - Record everything records collection settings: hiding a collection, making it unselectable, its colour tag, and Exclude, Holdout and Indirect Only in each view layer.
 - Record everything records an object's own settings (viewport display, ray visibility, instancing, empty display, locks) and the settings of lights, cameras, curves, text, metaballs, speakers, light probes and volumes, and a mesh's remesh settings.

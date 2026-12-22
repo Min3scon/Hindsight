@@ -14,7 +14,7 @@ from .keys import (
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object
+from .objects import _recreate_object, _remove_object, reparent
 
 
 class SceneAdapter(Adapter):
@@ -56,7 +56,7 @@ class SceneAdapter(Adapter):
             elif path.startswith(WORLDP_PREFIX) and isinstance(v, dict):
                 w = idmap.find(path[len(WORLDP_PREFIX):])
                 if w is not None:
-                    write_id_props(w, v)
+                    write_id_props(w, v, whole=True)
                     if isinstance(v.get("anim"), dict):
                         write_anim_of(w, v["anim"])
                     if isinstance(v.get("tree_anim"), dict) and getattr(w, "node_tree", None) is not None:
@@ -103,8 +103,7 @@ class SceneAdapter(Adapter):
             if isinstance(body, dict) and body.get("parent"):
                 par = idmap.find(body["parent"])
                 if par is not None:
-                    ob.parent = par
-                    ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
+                    reparent(ob, par, body)
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
 
 

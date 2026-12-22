@@ -5,6 +5,9 @@
     python tests/run_tests.py --blender all [substring]         # every Blender 4.2+ found on this machine
     python tests/run_tests.py --blender all --skip t1_prop      # leave out files whose name has "t1_prop"
                                                                 # (quick loops only; gate runs run everything)
+    python tests/run_tests.py --ftz [...]                       # the FTZ tier: every test with flush-to-zero and
+                                                                # denormals-are-zero on, as Blender 5.3's Linux binary
+                                                                # runs the add-on (HINDSIGHT_FTZ=1, tests/runner.py)
 
 With --blender the user's Blender settings are never read or written: BLENDER_USER_* point at a
 throwaway folder under .tmp/ and --factory-startup is passed.
@@ -65,6 +68,9 @@ def main():
         i = args.index("--skip")
         skip.append(args[i + 1])
         del args[i:i + 2]
+    if "--ftz" in args:
+        args.remove("--ftz")
+        os.environ["HINDSIGHT_FTZ"] = "1"
     pat = args[0] if args else ""
     files = sorted(f for f in glob.glob(os.path.join(HERE, "test_*.py"))
                    if pat in os.path.basename(f) and not any(s in os.path.basename(f) for s in skip))

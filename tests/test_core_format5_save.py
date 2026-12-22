@@ -37,8 +37,8 @@ def _packed(seq):
 
 
 def _bytes(e):
-    """The bytes a save writes for a step: a packed step's own, a raw step's quick encoding (deterministic)."""
-    return e.blob if e.step is None else Entry(step=e.step).to_bytes("auto", 0)
+    """The bytes a save writes for a step: a packed step's own, a raw step's normal encoding (#175, deterministic)."""
+    return e.blob if e.step is None else Entry(step=e.step).to_bytes("auto", 1)
 
 
 def _registry(m=12):

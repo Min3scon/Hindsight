@@ -1,7 +1,7 @@
 """Byte compression: zstd, lz4, zlib and none, all done by the Rust engine (native/src/codec.rs).
 
 Blob format: first byte = codec id, then payload. Ids: 0 none, 1 zlib level 1, 2 lz4 frame,
-3 zstd level 3, 4 zstd strong (level 15 for data up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4
+3 zstd level 9 (3 before R116; any level decodes the same), 4 zstd strong (level 15 for data up to 1 MB, 19 above; R072), 5 zlib level 9. Ids 4
 and 5 are the "strong" forms written by background recompression; they decode exactly like 3 and 1. This module only names things and
 calls the engine. Pure Python, no bpy.
 """

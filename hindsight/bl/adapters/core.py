@@ -4,6 +4,7 @@ from __future__ import annotations
 import bpy
 import contextlib
 import struct
+from array import array
 from ...core.native import ENGINE as _ENGINE
 from ...core.types import MISSING
 from .. import idmap, log
@@ -80,7 +81,7 @@ def _live(f) -> bool:
 
 def animated_slots(idb) -> dict:
     """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
-    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
+    (muted F-curves, groups, tracks, strips and drivers set nothing)."""
     ad = getattr(idb, "animation_data", None)
     if ad is None:
         return {}
@@ -89,8 +90,7 @@ def animated_slots(idb) -> dict:
     def add(f):
         out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
     for f in ad.drivers:
-        drv = getattr(f, "driver", None)
-        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
+        if _live(f):                  # an invalid one too: it is invalid while an add-on that is off is missing (#15)
             add(f)
     if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
         for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
@@ -260,6 +260,105 @@ def _without_animated(a, b) -> bool:
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)
 
 
+def _read(idb, path):
+    """One allowlisted property of one datablock, normalised."""
+    s = _SIMPLE_PATH.get(path)
+    if s is None:
+        s = _SIMPLE_PATH[path] = "." not in path and "[" not in path
+    v = getattr(idb, path) if s else idb.path_resolve(path)    # a plain name needs no path parsing
+    return v if type(v) in _PLAIN else normalise(v)
+
+
+# #18: an operation reads every recorded object again. In a commit (datarec opts in with the frame
+# cache's "rna_batch"), the Object rows that are plain numbers or flags (transforms, the parent
+# inverse matrix, hide flags) are read for every object at once with foreach_get, after a few objects
+# read one at a time. A commit only reads, so values read at its start are the values each object has
+# when it is reached. Any object, path or Blender the batch can't read is read one at a time as before.
+_BATCH_AFTER = 8            # objects read one at a time in a commit before the batch is read
+_BATCH_CODES = {"FLOAT": "f", "INT": "i", "BOOLEAN": "b"}
+_BATCH_PATHS: list = []     # [{path: (array type code, items per object, rows of a square matrix or 0, bool)}]
+
+
+def _batch_paths() -> dict:
+    if not _BATCH_PATHS:
+        out = {}
+        props = bpy.types.Object.bl_rna.properties
+        for path, kind, _cat in ALLOWLIST["Object"]:
+            p = props.get(path) if kind == "value" and "." not in path and "[" not in path else None
+            code = _BATCH_CODES.get(getattr(p, "type", None))
+            if code is None:
+                continue
+            dims = tuple(d for d in p.array_dimensions if d) if p.is_array else ()
+            if len(dims) > 2 or (len(dims) == 2 and (dims[0] != dims[1] or p.subtype != "MATRIX")):
+                continue
+            k = dims[0] * dims[-1] if len(dims) == 2 else (dims[0] if dims else 0)
+            out[path] = (code, k, dims[0] if len(dims) == 2 else 0, code == "b")
+        _BATCH_PATHS.append(out)
+    return _BATCH_PATHS[0]
+
+
+def _read_batch():
+    """(object pointer -> index, {path: (values of every object, items, matrix rows, bool)}), or False."""
+    try:
+        coll = bpy.data.objects
+        n = len(coll)
+        index = {o.as_pointer(): i for i, o in enumerate(coll)}
+        cols = {}
+        for path, (code, k, rows, flag) in _batch_paths().items():
+            a = array(code, bytes(array(code).itemsize * n * (k or 1)))
+            coll.foreach_get(path, a)
+            cols[path] = (a, k, rows, flag)
+        return index, cols
+    except Exception:
+        return False
+
+
+@contextlib.contextmanager
+def rna_batch():
+    """In this id frame (idmap.frame), until the block ends: read the batched Object rows at once.
+    Only for code that reads and doesn't change any object (a commit, prime)."""
+    fc = idmap.frame_cache()
+    if fc is None or "rna_batch" in fc:
+        yield
+        return
+    fc["rna_batch"] = {}
+    try:
+        yield
+    finally:
+        fc.pop("rna_batch", None)
+
+
+def _batched(idb):
+    """The batched rows of this object in a commit: {path: normalised value}, or None (read one at a time)."""
+    fc = idmap.frame_cache()
+    b = None if fc is None else fc.get("rna_batch")
+    if b is None or not isinstance(idb, bpy.types.Object):
+        return None
+    t = b.get("t")
+    if t is None:
+        n = b["n"] = b.get("n", 0) + 1
+        if n <= _BATCH_AFTER:
+            return None
+        t = b["t"] = _read_batch()
+    if t is False:
+        return None
+    i = t[0].get(idb.as_pointer())
+    if i is None:
+        return None
+    out = {}
+    for path, (a, k, rows, flag) in t[1].items():
+        if not k:
+            out[path] = bool(a[i]) if flag else a[i]
+            continue
+        v = a[i * k:(i + 1) * k].tolist()
+        if rows:
+            v = [v[r::rows] for r in range(rows)]      # foreach_get gives a matrix column by column
+        elif flag:
+            v = [bool(x) for x in v]
+        out[path] = v
+    return out
+
+
 class RNAAdapter(Adapter):
     """Properties from ALLOWLIST, read and written by RNA path."""
     id = "rna"
@@ -281,18 +380,17 @@ class RNAAdapter(Adapter):
         out = {}
         anim = animated_slots(idb)
         on = ENABLED_KINDS[0]
+        got = _batched(idb)
         for path, _kind, cat in self.rows(idb):
             if on is not None and cat not in on:
                 continue
-            try:
-                s = _SIMPLE_PATH.get(path)
-                if s is None:
-                    s = _SIMPLE_PATH[path] = "." not in path and "[" not in path
-                v = getattr(idb, path) if s else idb.path_resolve(path)    # a plain name needs no path parsing
-                if type(v) not in _PLAIN:
-                    v = normalise(v)
-            except Exception:
-                continue
+            if got is not None and path in got:
+                v = got[path]
+            else:
+                try:
+                    v = _read(idb, path)
+                except Exception:
+                    continue
             idx = anim.get(path)
             if idx:
                 # What the animation sets is never recorded: the whole value, or (a vector with only

@@ -58,6 +58,9 @@ POSE_KEY = "pose"
 # taken out again, so it reads as the add-on's default).
 IDPROPS_KEY = "idprops"
 SYSPROPS_KEY = "sysprops"
+# D224: the datablock's asset mark (Mark as Asset, Pose Library's Create Pose Asset) and its metadata, recorded with
+# its ID properties: there only while it is marked (in a whole record, none means not an asset)
+ASSET_KEY = "asset"
 DATA_PREFIX = "data."
 SETTINGS_KEY = "settings"
 DATA_VALUES = "values"

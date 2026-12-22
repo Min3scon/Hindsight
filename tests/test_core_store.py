@@ -386,301 +386,49 @@ def test_enforce_tiers():
     assert h3.entries[0].load().deltas[0].vals.sum() == 4
 
 
-def test_caps_max_steps():
+def test_nothing_is_dropped_over_the_step_count():
+    """Decision 3 (#283): the 10,000 step cap is gone. Before: 10,050 steps came back as 10,000."""
     h = FakeHistory()
     for i in range(10_050):
         h.push(tiny_step(i))
-    s = Settings(max_steps=10_000, memory_limit_mb=4096)
-    n = store.enforce_caps([h], s)
-    assert n == 50, n
-    assert len(h.entries) == 10_000 and h.entries[0].seq == 50 and h.entries[-1].seq == 10_049
-    assert h.cursor == 10_000
-    assert store.enforce_caps([h], s) == 0
+    store.enforce([h], Settings(memory_limit_mb=4096), None, {})
+    assert len(h.entries) == 10_050 and h.entries[0].seq == 0 and h.cursor == 10_050
+    assert not hasattr(Settings(), "max_steps")
 
 
-def test_caps_memory():
+def test_nothing_is_dropped_over_the_memory_limit_it_only_reports():
+    """Decision 3 (#283): past the memory limit nothing is dropped; the pass says it is over."""
     a, b = FakeHistory(), FakeHistory()
-    # interleaved seqs: a gets even, b odd
     for i in range(400):
         (a if i % 2 == 0 else b).push(tiny_step(i, "a" if i % 2 == 0 else "b", n=1000))
     per = a.entries[0].nbytes()
-    tot = store.total_bytes([a, b])
-    assert tot == sum(e.nbytes() for e in a.entries + b.entries) and tot == per * 400
-    limit_mb = 1
-    s = Settings(max_steps=10_000, memory_limit_mb=limit_mb)
-    n = store.enforce_caps([a, b], s)
-    assert store.total_bytes([a, b]) <= limit_mb * 2 ** 20
-    keep = int(limit_mb * 2 ** 20 * store.EVICT_TO) // per      # it drops to a little under the limit
-    assert n == 400 - keep, (n, keep)
-    assert store.enforce_caps([a, b], s) == 0, "under the limit again: nothing more to drop"
-    remaining = sorted(e.seq for e in a.entries + b.entries)
-    assert remaining == list(range(400 - keep, 400)), remaining[:5]  # oldest seqs dropped first
+    stats = {}
+    store.enforce([a, b], Settings(memory_limit_mb=1, raw_steps=10_000), None, stats)
+    assert len(a.entries) + len(b.entries) == 400 and a.cursor == len(a.entries)
+    assert stats["total"] == per * 400 and stats["over_limit"] is True, stats
+    stats = {}
+    store.enforce([a, b], Settings(memory_limit_mb=4096), None, stats)
+    assert stats["over_limit"] is False and len(a.entries) + len(b.entries) == 400
 
 
-def test_caps_memory_skewed():
-    c, d = FakeHistory(), FakeHistory()
-    for i in range(100):
-        c.push(tiny_step(i, "c", 10_000))       # ~80 KB raw each
-    for i in range(100, 130):
-        d.push(tiny_step(i, "d", 10_000))
-    per = c.entries[0].nbytes()
-    n = store.enforce_caps([c, d], Settings(memory_limit_mb=8))
-    keep = int(8 * 2 ** 20 * store.EVICT_TO) // per
-    assert n == 130 - keep
-    assert len(d.entries) == 30 and len(c.entries) == keep - 30   # all drops from the older history
-    assert c.entries[0].seq == 100 - (keep - 30)
-    assert c.cursor == len(c.entries)
-
-
-def test_caps_never_drop_at_or_past_the_cursor():
-    """The memory limit dropped steps an object scrubbed back had not reached: its cursor was
-    clamped to 0 while its mesh still showed a later state, and going forward gave a mesh that
-    never existed."""
+def test_scrubbed_back_history_keeps_every_step_over_the_limit():
+    """Before: the limit dropped the steps before a scrubbed-back cursor. Now nothing goes."""
     from hindsight.core.history import History, MeshState
     key = POSITION_KEY
     n = 3000
-
-    def make(uid, steps, seq0):
-        h = History(uid)
-        arr = np.zeros(n * 3, np.float32)
-        states = [arr.copy()]
-        for i in range(steps):
-            new = arr.copy()
-            new[i * 900:(i + 1) * 900] += 1.0
-            h.push(Step(seq0 + i, "s", "SCULPT", uid, deltas=[delta.diff(key, arr, new)]))
-            arr = new
-            states.append(arr.copy())
-        return h, states
-
-    b, states_b = make("B", 6, 1)                    # the older history
-    st = {"B": MeshState({"POINT": n}, {key: states_b[6].copy()})}
-    b.goto(1, st)                                    # scrubbed back: the mesh shows the state after step 1
-    a, _ = make("A", 3, 100)
-    per = b.entries[0].nbytes()
-    total = store.total_bytes([b, a])
-
-    class Tight:
-        max_steps = 10_000
-        memory_limit_mb = (total - 3.5 * per) / (1 << 20)     # asks for 4 of B's steps
-
-    stats = {}
-    store.enforce_caps([b, a], Tight, stats)
-    assert b.cursor == 0 and len(b.entries) == 5, (b.cursor, len(b.entries))    # only the step before the cursor went
-    # the rest of what the limit asks for comes from A, which is at its end: its past may go
-    assert a.cursor == len(a.entries) and stats["memory_dropped"] == 1 + (3 - len(a.entries)), stats
-    b.goto(len(b.entries), st)
-    assert np.array_equal(st["B"].arrays[key], states_b[6]), "going forward no longer reaches the real last state"
-    # the step cap keeps to the cursor too (the cap lowered while an object is scrubbed back)
-    c, states_c = make("C", 6, 200)
-    st = {"C": MeshState({"POINT": n}, {key: states_c[6].copy()})}
-    c.goto(2, st)
-    assert store.enforce_caps([c], Settings(max_steps=3, memory_limit_mb=4096)) == 2
-    assert c.cursor == 0 and len(c.entries) == 4
-    c.goto(len(c.entries), st)
-    assert np.array_equal(st["C"].arrays[key], states_c[6])
-
-
-def _caps_world(seed, a_n=(5_000, 40_000)):
-    """Histories for the CapsMemo tests: A, big and scrubbed back to the start (nothing in it may
-    be dropped), B and C recording."""
-    from hindsight.core.history import History
-    rng = np.random.default_rng(seed)
-    hs = []
-    seq = [0]
-
-    def step(target, n):
-        seq[0] += 1
-        idx = np.arange(n, dtype=np.uint32)
-        return Step(seq[0], "Stroke", "SCULPT", target, 0.0, DELTA,
-                    [ChannelDelta(MASK_KEY, idx, rng.integers(0, 2**32, (n, 1), dtype=np.uint32))])
-    for uid, k in (("A", 30), ("B", 3), ("C", 2)):
-        h = History(uid, [uid])
-        for _ in range(k):
-            h.push(step(uid, int(rng.integers(*a_n))))
-        hs.append(h)
-    hs[0].cursor = 0
-    return hs, step, rng
-
-
-def _caps_state(hs):
-    return [(h.uid, h.cursor, [(e.seq, e.is_packed(), e.nbytes()) for e in h.entries]) for h in hs]
-
-
-class _InlinePacker:
-    """Packs at once and counts like store.Packer (CapsMemo watches the counts)."""
-    def __init__(self):
-        self.packed = self.recompressed = self.errors = 0
-
-    def submit(self, entry, codec):
-        if entry.step is not None:
-            entry.pack(codec)
-            self.packed += 1
-
-
-def test_caps_memo_stuck_between_target_and_limit():
-    """S4-3, the narrow case: what can't go is over 95% of the limit (the target) but under the
-    limit. Two new steps whose newest alone still fits: the whole pass drops both (it drops down to
-    the target), and so must the short pass."""
-    import copy
-    from hindsight.core.history import History
-    settings = Settings(memory_limit_mb=1, raw_steps=64, compression="zlib")
-    limit = 1 << 20
-    target = int(limit * store.EVICT_TO)
-
-    def step(seq, target_uid, n):
-        idx = np.arange(n, dtype=np.uint32)
-        return Step(seq, "Stroke", "SCULPT", target_uid, 0.0, DELTA,
-                    [ChannelDelta(MASK_KEY, idx, np.full((n, 1), seq, np.uint32))])
-    a = History("A", ["A"])
-    for i in range(10):
-        a.push(step(i + 1, "A", 1000))
-    want = (target + limit) // 2                    # A's total: between the target and the limit
-    extra = want - store.total_bytes([a])
-    a.push(step(11, "A", 1000 + extra // 8))        # 8 bytes per element (index and value)
-    a.cursor = 0
-    b = History("B", ["B"])
-    hs = [a, b]
-    others = store.total_bytes(hs)
-    assert target < others <= limit, (target, others, limit)
-    small = (limit - others) // 16                  # elements: fits the limit on its own
-    for memo in (store.CapsMemo(), None):
-        h1 = copy.deepcopy(hs)
-        h1[1].push(step(19, "B", 20_000))         # over the limit: B's step goes, A's can't
-        st = {}
-        store.enforce(h1, settings, None, st, memo, h1[1])
-        assert st["total"] == others and not h1[1].entries
-        assert memo is None or memo.state is not None, "this is the stuck case"
-        h1[1].push(step(20, "B", small))
-        h1[1].push(step(21, "B", small))
-        assert store.total_bytes(h1) > limit and others + h1[1].entries[1].nbytes() <= limit
-        st = {}
-        store.enforce(h1, settings, None, st, memo, h1[1])
-        assert len(h1[1].entries) == 0 and st["memory_dropped"] == 2, (memo, len(h1[1].entries), st)
-
-
-def test_enforce_reports_drops_before_packing():
-    """The crash journal must hear of every drop (runtime._journal_drop) even when packing then
-    fails, as when the drops were reported between enforce_caps and enforce_tiers."""
-    hs, step, rng = _caps_world(5)
-    hs[0].cursor = len(hs[0].entries)
-
-    class Broken:
-        packed = recompressed = errors = 0
-
-        def submit(self, entry, codec):
-            raise RuntimeError("packing failed")
-    heard = []
-    try:
-        store.enforce(hs, Settings(memory_limit_mb=1, raw_steps=0), Broken(), {}, store.CapsMemo(), hs[1],
-                      on_caps=lambda drops, st: heard.extend((h.uid, n) for h, n in drops))
-    except RuntimeError:
-        pass
-    else:
-        raise AssertionError("packing should have failed")
-    assert heard and heard[0][0] == "A", heard
-
-
-def test_caps_memo_same_as_whole_pass():
-    """S4-3: over the memory limit with nothing left that may go, a pass looks only at the history
-    that changed (store.CapsMemo). It must drop exactly what the whole pass drops, in every case:
-    strokes, a cursor moved forward or back, a new history, steps undone, other settings, the
-    packer changing a step's size. As in runtime._enforce, only a new step is followed by a pass,
-    told which history got it; everything else happens between passes, unannounced."""
-    import copy
-    from hindsight.core.history import History
-    used = [0]
-    real = store.CapsMemo.usable         # enforce takes the short pass exactly when the memo is usable
-
-    def counted(self, *a, **k):
-        r = real(self, *a, **k)
-        used[0] += bool(r)
-        return r
-    store.CapsMemo.usable = counted
-    try:
-        for seed in range(16):
-            # A's size: from well over the limit to just about it, so a stuck total lands both
-            # above the limit and between the target (95%) and the limit
-            hs, step, rng = _caps_world(seed, ((5_000, 40_000) if seed % 2 else (3_000, 6_000)))
-            ref = copy.deepcopy(hs)                  # the same histories, always the whole pass
-            pk1, pk2 = (_InlinePacker(), _InlinePacker()) if seed % 4 >= 2 else (None, None)
-            settings = Settings(memory_limit_mb=1, max_steps=40, raw_steps=4, compression="zlib")
-            memo = store.CapsMemo()
-            for i in range(300):
-                op = rng.random()
-                k = None
-                if op < 0.75:                                 # strokes, rarely on the scrubbed-back A
-                    k = int(rng.integers(1, len(hs))) if rng.random() < 0.95 else 0
-                    for _ in range(int(rng.integers(1, 4))):
-                        st = step(hs[k].uid, int(rng.integers(200, 30_000)))
-                        hs[k].push(st)
-                        ref[k].push(copy.deepcopy(st))
-                elif op < 0.79:                               # a jump, back or forward
-                    j = int(rng.integers(0, len(hs))) if rng.random() < 0.5 else 0
-                    c = int(rng.integers(0, len(hs[j].entries) + 1))
-                    hs[j].cursor = ref[j].cursor = c
-                elif op < 0.9:
-                    uid = f"N{i}"
-                    h1, h2 = History(uid, [uid]), History(uid, [uid])
-                    st = step(uid, 20_000)
-                    h1.push(st)
-                    h2.push(copy.deepcopy(st))
-                    hs.append(h1)
-                    ref.append(h2)
-                    k = len(hs) - 1
-                elif op < 0.93:
-                    j = int(rng.integers(0, len(hs)))
-                    hs[j].truncate_future()
-                    ref[j].truncate_future()
-                elif op < 0.96 and pk1 is not None:           # the packer packs a step somewhere
-                    j = int(rng.integers(0, len(hs)))
-                    if hs[j].entries:
-                        x = int(rng.integers(0, len(hs[j].entries)))
-                        pk1.submit(hs[j].entries[x], "zlib")
-                        pk2.submit(ref[j].entries[x], "zlib")
-                else:
-                    settings.memory_limit_mb = int(rng.integers(1, 3))
-                    settings.raw_steps = int(rng.integers(0, 5))
-                if k is None:
-                    continue
-                s1, s2 = {}, {}
-                d1 = store.enforce(hs, settings, pk1, s1, memo, hs[k])
-                d2 = store.enforce(ref, settings, pk2, s2)
-                assert _caps_state(hs) == _caps_state(ref), (seed, i)
-                assert [(h.uid, n) for h, n in d1] == [(h.uid, n) for h, n in d2], (seed, i)
-                assert s1["memory_dropped"] == s2["memory_dropped"] and s1["total"] == s2["total"], (seed, i, s1, s2)
-                if pk1 is None:
-                    assert s1["total"] == store.total_bytes(hs)
-        print("  short passes:", used[0])
-        assert used[0] > 60, f"the short pass was hardly used ({used[0]}): the test doesn't test it"
-    finally:
-        store.CapsMemo.usable = real
-
-
-def test_caps_memo_reads_only_the_changed_history():
-    """S4-3: the pass after a stroke, while stuck over the limit, read the size of every step."""
-    hs, step, rng = _caps_world(99)
-    settings = Settings(memory_limit_mb=1, raw_steps=4, compression="zlib")
-    memo = store.CapsMemo()
-    store.enforce(hs, settings, None, {}, memo, None)
-    a = hs[0]
-    assert a.cursor == 0 and len(a.entries) == 30 and store.total_bytes(hs) > (1 << 20)
-    for i in range(5):
-        hs[1].push(step("B", 20_000))
-        calls = []
-        real = Entry.nbytes
-        Entry.nbytes = lambda self: calls.append(id(self)) or real(self)
-        try:
-            store.enforce(hs, settings, None, {}, memo, hs[1])
-        finally:
-            Entry.nbytes = real
-        mine = {id(e) for e in a.entries}
-        assert not mine & set(calls), "the scrubbed-back history's steps were read again"
-        assert len(hs[1].entries) == 0, "the new step still goes (the limit is not weakened)"
-    a.cursor = 10                                    # scrubbed forward: its first 10 steps may go now
-    hs[1].push(step("B", 20_000))
-    st = {}
-    store.enforce(hs, settings, None, st, memo, hs[1])
-    assert st["memory_dropped"] > 0 and a.entries[0].seq > 1, "A's past must go first (oldest first)"
+    h = History("B")
+    arr = np.zeros(n * 3, np.float32)
+    for i in range(6):
+        new = arr.copy()
+        new[i * 900:(i + 1) * 900] += 1.0
+        h.push(Step(i + 1, "s", "SCULPT", "B", deltas=[delta.diff(key, arr, new)]))
+        arr = new
+    st = {"B": MeshState({"POINT": n}, {key: arr.copy()})}
+    h.goto(3, st)
+    store.enforce([h], Settings(memory_limit_mb=1), None, {})
+    assert len(h.entries) == 6 and h.cursor == 3
+    h.goto(6, st)
+    assert np.array_equal(st["B"].arrays[key], arr)
 
 
 def main():

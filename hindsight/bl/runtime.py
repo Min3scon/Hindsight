@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import time
 
 import bpy
@@ -160,10 +161,8 @@ def reg() -> Registry:
 def set_registry(r: Registry) -> None:
     global _REG
     _REG = r
-    MEMORY.update(estimate=0, evicted=0, warned=False)
+    MEMORY.update(estimate=0, over=False, warned=False)
     _GEN[0] += 1
-    if _CAPS_MEMO is not None:
-        _CAPS_MEMO.clear()
     _STATES.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
@@ -249,15 +248,27 @@ def obj_uid(obj, create: bool = False):
     return u
 
 
-def drop_unused_uids() -> int:
-    """D30: entering Sculpt, Vertex Paint or Edit Mode gives an object an id so a first stroke can be
-    recorded. If nothing was ever recorded with it (no history, not switched on, not referred to by
-    recorded data), take it off again, so saving a file without recording adds nothing to it."""
-    if not _FRESH_UIDS:
-        return 0
-    used = set(_REG.everything) | set(_REG.disabled) | set(idmap._owner)
+def ids_in_use() -> set:
+    """The ids a save may not take off for good: of a history (also an empty one), of an object switched on or
+    off, of the object whose mode is being recorded now (its next stroke is compared with the state kept under
+    that id), and, once something is recorded, the ids recorded data refers to."""
+    used = set(_REG.everything) | set(_REG.disabled)
     for h in _REG.histories.values():
         used.update(h.members)
+    if _REG.everything or _REG.disabled or any(h.entries for h in _REG.histories.values()):
+        used.update(idmap._owner)
+    if _TRACK["mode"] in TRACK_MODES:
+        used.add(_TRACK["uid"])
+    return used
+
+
+def drop_unused_uids() -> int:
+    """D30: entering Sculpt, Vertex Paint or Edit Mode gives an object an id so a first stroke can be
+    recorded. If that visit is over and nothing uses the id (ids_in_use), take it off again, so saving a
+    file without recording adds nothing to it."""
+    if not _FRESH_UIDS:
+        return 0
+    used = ids_in_use()
     n = 0
     for ob in bpy.data.objects:
         u = ob.get(UID_PROP) if ob.library is None else None
@@ -1098,17 +1109,15 @@ def confirm_truncate(obj) -> int:
 
 
 _ENFORCE_COUNT = [0]
-_CAPS_MEMO = None             # store.CapsMemo, made on first use (core.store is imported lazily here)
-# Memory accounting: "estimate" is an upper bound of the history size (new steps are added at their
-# unpacked size), so the exact (slower) check only runs when the limit might be crossed.
-MEMORY = {"estimate": 0, "evicted": 0, "warned": False}
-MEMORY_TEXT = ("Memory limit reached: the oldest steps are being dropped to stay under {limit} MB. "
-               "Raise the limit in Preferences if you want to keep more")
+MEMORY = {"estimate": 0, "over": False, "warned": False}
+MEMORY_TEXT = ("Memory limit passed: the history is using more than {limit} MB. Nothing is dropped. "
+               "Raise the limit in Preferences, or save and delete earlier steps to free memory")
 
 
-def _note_eviction(n: int) -> None:
-    MEMORY["evicted"] += n
-    if not MEMORY["warned"]:
+def _note_over_limit(over: bool) -> None:
+    """The exact size was measured: remember if it is over the limit; say so once."""
+    MEMORY["over"] = over
+    if over and not MEMORY["warned"]:
         MEMORY["warned"] = True
         text = MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
         log.warn(text)
@@ -1116,36 +1125,16 @@ def _note_eviction(n: int) -> None:
             flash_status("Hindsight: " + text, 15.0)
 
 
-def _journal_drop(h, n) -> None:
-    """The step cap or the memory limit dropped the n oldest steps of h: the crash journal has to
-    know, or recovery puts later steps in the wrong place."""
-    if n:
-        _journal("DROP", {"hist": h.uid, "n": int(n)})
-
-
-def _after_caps(drops, stats) -> None:
-    """The caps of a full pass have dropped steps (before any packing starts)."""
-    for x, n in drops:
-        _journal_drop(x, n)
-    if stats.get("memory_dropped"):
-        _note_eviction(int(stats["memory_dropped"]))
-
-
 def _enforce(h=None) -> None:
-    """Keep caps and tiers. Incremental per commit (O(1)); full rescans every 64 commits or when
-    the memory estimate crosses the limit, so recording cost does not grow with history length."""
+    """Keep tiers (packing). Incremental per commit (O(1)); a full pass every 64 commits or when
+    the memory estimate crosses the limit, so recording cost does not grow with history length.
+    Nothing is ever dropped: past the memory limit only a warning shows (decision 3, #283)."""
     try:
-        global _CAPS_MEMO
-        if _CAPS_MEMO is None:
-            _CAPS_MEMO = store.CapsMemo()
         _ENFORCE_COUNT[0] += 1
         if h is not None and h.entries:
             MEMORY["estimate"] += h.entries[-1].nbytes()
-        over_limit = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20)
-        if h is not None and _ENFORCE_COUNT[0] % 64 and not over_limit:
-            excess = len(h.entries) - SETTINGS.max_steps
-            if excess > 0:
-                _journal_drop(h, h.drop_oldest(excess))
+        crossed = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20) and not MEMORY["over"]
+        if h is not None and _ENFORCE_COUNT[0] % 64 and not crossed:
             k = len(h.entries) - max(0, SETTINGS.raw_steps) - 1
             if k >= 0 and not h.entries[k].is_packed():
                 if packer is not None:
@@ -1154,10 +1143,9 @@ def _enforce(h=None) -> None:
                     h.entries[k].pack(SETTINGS.compression)
             return
         stats = {}
-        # S4-3: over the limit with nothing that may be dropped, a pass after one history changed
-        # only looks at that history (store.CapsMemo); otherwise every history is checked
-        store.enforce(_REG.all(), SETTINGS, packer, stats, _CAPS_MEMO, h, on_caps=_after_caps)
+        store.enforce(_REG.all(), SETTINGS, packer, stats)
         MEMORY["estimate"] = stats["total"]
+        _note_over_limit(stats["over_limit"])
     except Exception as e:
         log.error_once(("store", str(e)), f"history store error: {e}", e)
 
@@ -1362,10 +1350,41 @@ def pack_idle_states(wait: bool = False) -> int:
     return done
 
 
+TRIM_EVERY_S = 1.0
+_TRIM = [None, 0.0]       # libc's malloc_trim (False where there is none), the time of the last trim
+
+
+def _trim_fn():
+    """glibc's malloc_trim, or False (another libc, or not Linux)."""
+    if _TRIM[0] is None:
+        _TRIM[0] = False
+        if sys.platform.startswith("linux"):
+            with contextlib.suppress(OSError, AttributeError):
+                import ctypes
+                f = ctypes.CDLL("libc.so.6").malloc_trim
+                f.argtypes, f.restype = [ctypes.c_size_t], ctypes.c_int
+                _TRIM[0] = f
+    return _TRIM[0]
+
+
+def _trim_heap() -> None:
+    """#19: hand freed heap back to the system, at most once a second. glibc keeps what a commit's reads and the raw
+    steps (packed since) freed in its arenas: 100,000 strokes on a 1M-vertex mesh held 5.6 GB of RSS for 0.7 GB of
+    history. Trimming touches no live memory (well under a millisecond here)."""
+    now = time.monotonic()
+    if now - _TRIM[1] < TRIM_EVERY_S:
+        return
+    _TRIM[1] = now
+    f = _trim_fn()
+    if f:
+        f(0)
+
+
 def _maybe_pack() -> None:
     p = packer
     if p is not None:
         p.take_in()       # the packer thread's results (#155): packed steps replace their raw ones here when idle
+    _trim_heap()
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
@@ -1849,8 +1868,8 @@ def _switch_to(context, ob, mode: str) -> None:
         except Exception as e:
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
     _TRACK.update(name=ob.name, uid=obj_uid(ob), mode=ob.mode)
-    if ob.mode in TRACK_MODES:
-        ensure_state(ob)
+    if ob.type == "MESH" and ob.mode in TRACK_MODES:
+        ensure_state(ob)     # #241: a mesh baseline; a curve, text or armature in Edit Mode has no mesh to read
 
 
 _SCRUB = {}       # scrub_info's last global answer for drawing: {"key": ..., "info": ...}
@@ -1875,12 +1894,12 @@ def _scrub_key(context):
     # rigmark.GEN: counts Movie Mode marks set or taken off, where rigmark has it (setting a custom
     # property sends no depsgraph update)
     return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
-            filt, int(SETTINGS.max_steps), tracked, tuple(getattr(rigmark, "GEN", ())),
+            filt, tracked, tuple(getattr(rigmark, "GEN", ())),
             histories_key(_REG.histories))
 
 
 def scrub_info(context, cached: bool = False):
-    """Where the slider is: {"pos", "len", "cap", "global", "locked", "morph_target"} or None.
+    """Where the slider is: {"pos", "len", "global", "locked", "morph_target"} or None.
     cached (for drawing only, which asks several times per redraw): in global mode the answer is
     kept until _scrub_key changes. Operators that act on the answer leave it off."""
     off = False                   # global history read as off just now: not read again (#141, 3 answers a redraw)
@@ -1905,13 +1924,13 @@ def scrub_info(context, cached: bool = False):
             if not n:
                 return None
             return {"pos": _position(vis, groups), "len": n,
-                    "cap": SETTINGS.max_steps, "global": True, "locked": locked, "morph_target": None}
+                    "global": True, "locked": locked, "morph_target": None}
         obj = _ctx_active(context)
         h = history_of(obj)
         if h is None:
             return None
         pos, n, morph = scrub_fields(h)            # h.cursor, len(h.entries), h.morph_target in one engine call
-        return {"pos": pos, "len": n, "cap": SETTINGS.max_steps, "global": False, "locked": locked,
+        return {"pos": pos, "len": n, "global": False, "locked": locked,
                 "morph_target": morph}
     except Exception:
         return None
@@ -2330,10 +2349,13 @@ def warnings_for(context, obj) -> list:
     out = []
     if missing_message[0]:
         out.append(("ERROR", missing_message[0]))
+    with contextlib.suppress(Exception):
+        off = adapters.addons.off()
+        if off:
+            out.append(_warn.addon_off_note(off))
     out.extend(load_notes)
-    if MEMORY["evicted"]:
-        out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
-                    + f". Dropped so far: {MEMORY['evicted']} steps"))
+    if MEMORY["over"]:
+        out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))))
     with contextlib.suppress(Exception):
         out.extend(_warn.collect(context, obj))
     return out

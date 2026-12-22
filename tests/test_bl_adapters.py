@@ -109,7 +109,7 @@ def test_packed_and_saved():
     d = tempfile.mkdtemp(prefix="hs_adapt_")
     path = os.path.join(d, "a.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
-    assert H.stored_registry(path).load_report["format"] == 5           # #48: in the .blend; #64: format 5
+    assert H.stored_registry(path).load_report["format"] == 6           # #48, #64: format 5 (number 6, #175)
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     ob = bpy.data.objects["A"]
@@ -222,6 +222,21 @@ def test_partly_animated_and_muted():
     assert len(steps) == 1 and set(steps[0].records[0].changes) == {"location"}, steps
 
 
+def test_driver_with_missing_target_still_animates():
+    """#15 (Camera Shakify): a driver whose variable points at what an add-on that is off registered goes invalid once
+    evaluated. It is still the driver's property, not the user's: reading it as a plain value made a step."""
+    ob = setup()
+    fc = ob.driver_add("scale", 1)
+    var = fc.driver.variables.new()
+    var.targets[0].id = ob
+    var.targets[0].data_path = "camera_shakes[0].influence"       # not registered: unresolved
+    fc.driver.expression = var.name
+    bpy.context.view_layer.update()
+    ob.scale[1] = 0.5                                              # what the failed evaluation left
+    assert not fc.driver.is_valid, "the driver should be invalid after evaluating"
+    assert adapters.ANIMATED in adapters.ADAPTERS["rna"].capture(ob)["scale"], "still animated"
+
+
 def test_awkward_values_round_trip():
     ob = setup()
     datarec.set_tracked(ob, True)
@@ -263,7 +278,7 @@ def test_rotation_mode_switches():
 
 
 for t in (test_records_transforms_and_plays_back, test_rotation_mode_switches, test_packed_and_saved, test_scope_and_opt_in,
-          test_ids_survive_copies, test_capture_budget, test_animation_is_not_recorded, test_partly_animated_and_muted,
+          test_ids_survive_copies, test_capture_budget, test_animation_is_not_recorded, test_partly_animated_and_muted, test_driver_with_missing_target_still_animates,
           test_awkward_values_round_trip):
     H.run(t)
 prefs.FORCE["record_scope"] = None

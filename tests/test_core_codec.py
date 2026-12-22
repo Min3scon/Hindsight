@@ -22,6 +22,9 @@ from hindsight.core.types import ADD, CHANNEL_TYPES, DELTA, XOR, ChannelDelta, S
 
 sys.path.insert(0, os.path.dirname(__file__))         # tests/: the reference copies (Blender's --python adds no path)
 from reference import delta as rdelta                 # noqa: E402
+from tests import equiv                              # noqa: E402
+
+SAME_ZSTD = equiv.PY_ZSTD == equiv.ENGINE_ZSTD     # python-zstandard has the engine's libzstd (4.2's is 1.5.0)
 
 stepmod.VERIFY = True
 RNG = np.random.default_rng(1234)
@@ -253,6 +256,75 @@ def _rewrite_v3(blob, body_fn=None, raw_len_fn=None):
     return stepmod.STEP_MAGIC + struct.pack("<I", zlib.crc32(rest)) + rest
 
 
+def _step_at_zstd_level(st, level):
+    """A step as an engine writing quick zstd at `level` wrote it: the codec-none blob's body compressed
+    by python-zstandard (libzstd 1.5.7, the engine's), stored as codec id 3."""
+    import zstandard
+    blob = stepmod.step_to_bytes(st, "none", delta.NORMAL)
+    mv = memoryview(blob)
+    (hl,) = struct.unpack_from("<H", mv, 8)
+    head, body = bytes(mv[10:10 + hl]), bytes(mv[10 + hl + 1:])
+    z = zstandard.ZstdCompressor(level=level).compress(body)
+    rest = struct.pack("<H", hl) + head + bytes((codec.ZSTD,)) + z
+    return stepmod.STEP_MAGIC + struct.pack("<I", zlib.crc32(rest)) + rest
+
+
+def test_quick_zstd_is_level_9_and_level_3_steps_still_load():
+    """R116: quick (not strong) zstd blobs are written at level 9; steps written at level 3 before it load the same."""
+    import zstandard
+    data = RNG.integers(0, 40, 50_000, dtype=np.int32).tobytes()
+    b = codec.compress(data, "zstd")
+    assert b[0] == codec.ZSTD and zstandard.ZstdDecompressor().decompress(b[1:]) == data
+    if SAME_ZSTD:
+        assert b[1:] == zstandard.ZstdCompressor(level=9).compress(data)
+    assert codec.decompress(bytes((codec.ZSTD,)) + zstandard.ZstdCompressor(level=3).compress(data)) == data
+    key = make_key("position", "POINT", "FLOAT_VECTOR")
+    for d, _old, _new in list(deltas_for(key, 700))[:6]:
+        st = Step(7, "Stroke", "SCULPT", "obj", 1.5, DELTA, [d])
+        old3 = _step_at_zstd_level(st, 3)
+        assert stepmod.same_step(st, stepmod.step_from_bytes(old3))
+        assert stepmod.same_step(st, stepmod.step_from_bytes(stepmod.step_to_bytes(st, "zstd", delta.NORMAL)))
+
+
+def test_quick_level_default_is_9_and_round_trips():
+    """R116: the engine's quick level hook (`_quick_level`, as `_strong_level` is for strong blobs) is at 0, the
+    rule, and the rule writes level 9, not 3; `_quick_level(3)` writes the old level-3 bytes; a level-9 step
+    read back and written again is the same bytes, bit for bit. The hook takes 0 or 1 to 22 and nothing else."""
+    import zstandard
+    from hindsight.core import native
+    eng = native.ENGINE
+    assert eng._quick_level() == 0, "the add-on runs with the rule"
+    data = RNG.integers(0, 40, 50_000, dtype=np.int32).tobytes()
+    b9 = codec.compress(data, "zstd")
+    try:
+        eng._quick_level(9)
+        assert codec.compress(data, "zstd") == b9
+        eng._quick_level(3)
+        b3 = codec.compress(data, "zstd")
+    finally:
+        eng._quick_level(0)
+    assert b3 != b9
+    if SAME_ZSTD:
+        assert b9[1:] == zstandard.ZstdCompressor(level=9).compress(data)
+        assert b3[1:] == zstandard.ZstdCompressor(level=3).compress(data)
+    assert codec.compress(data, "zstd") == b9 and codec.decompress(b9) == data
+    key = make_key("position", "POINT", "FLOAT_VECTOR")
+    for d, _old, _new in list(deltas_for(key, 700))[:6]:
+        st = Step(7, "Stroke", "SCULPT", "obj", 1.5, DELTA, [d])
+        b = stepmod.step_to_bytes(st, "zstd", delta.NORMAL)
+        back = stepmod.step_from_bytes(b)
+        assert stepmod.same_step(st, back)
+        assert stepmod.step_to_bytes(back, "zstd", delta.NORMAL) == b
+    for bad in (-1, 23, 100):
+        try:
+            eng._quick_level(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"_quick_level({bad}) accepted")
+    assert eng._quick_level() == 0
+
+
 def test_inner_checks_without_the_checksum():
     key = all_keys()[4]
     d = next(x for x in deltas_for(key, 300) if x[0].idx.size > 20)[0]
@@ -360,7 +432,9 @@ def test_damaged_input_fails_cleanly():
 def main():
     for t in (test_round_trips, test_steps_through_every_codec, test_encoder_refuses_unsorted_or_repeated_indices,
               test_prediction_pays_off, test_same_change_matches_undo_and_redo, test_recompress_refuses_a_bad_result,
-              test_apply_refuses_indices_past_the_end, test_inner_checks_without_the_checksum,
+              test_apply_refuses_indices_past_the_end, test_quick_zstd_is_level_9_and_level_3_steps_still_load,
+              test_quick_level_default_is_9_and_round_trips,
+              test_inner_checks_without_the_checksum,
               test_damaged_input_fails_cleanly):
         R.run(t)
     R.finish()

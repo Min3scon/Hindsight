@@ -72,12 +72,14 @@ def test_engine_api_14():
     # API 23 (#168, #169 and #144's fixes, one bump): the snapshot digest, the last value walks, histories_key,
     # camrig_similarity_error; the engine's own NewerFormatError dropped
     # API 24 (#141's last two points, merge E): multires_stops, scrub_fields
-    assert native.API == 24 and N.API == 24 and N.topo_pack and N.Journal.append_later and N.journal_drain \
-        and N.History and N.MeshState and N.enforce and N.CapsMemo and N.store_can_gain and N.Packer and N.packer_setup \
+    # API 25 (decision 3, #283): enforce_caps and CapsMemo dropped, nothing is ever dropped
+    assert native.API == 25 and N.API == 25 and N.topo_pack and N.Journal.append_later and N.journal_drain \
+        and N.History and N.MeshState and N.enforce and N.store_can_gain and N.Packer and N.packer_setup \
         and N.Registry and N.registry_to_format5 and N.replay and N.global_groups and N.framing_fit \
         and N.datarec_diff and N.undo_same_change and N.scrub_layout and N.snapdigest_dna_digest and N.adapters_same \
         and N.histories_key and N.camrig_similarity_error and not hasattr(N, "NewerFormatError") \
-        and N.multires_stops and N.scrub_fields, (native.API, N.API)
+        and N.multires_stops and N.scrub_fields and not hasattr(N, "enforce_caps") and not hasattr(N, "CapsMemo"), \
+        (native.API, N.API)
 
 
 def test_step_part_round_trip_bit_exact():
@@ -213,16 +215,16 @@ def _group(parts):
 
 def test_registry_format5_round_trip_bit_exact():
     reg = _registry()
-    want = {h.uid: [e.blob_crc()[0] or e.to_bytes("auto", 0) for e in h.entries] for h in reg.histories.values()}
+    want = {h.uid: [e.blob_crc()[0] or e.to_bytes("auto", 1) for e in h.entries] for h in reg.histories.values()}
     index, parts = P.registry_to_format5(reg)
     doc = json.loads(N.index_read(index))
-    assert doc["format"] == 5 and doc["save_id"] == "a1b2c3d4e5f6", doc        # it says it is format 5
+    assert doc["format"] == 6 and doc["save_id"] == "a1b2c3d4e5f6", doc        # format 5's layout, number 6 (#175)
     group = _group(parts)
     take, asked = _taker(group)
     back = P.registry_from_format5(index, index, take)
     assert all(not g for g in group.values()), "a step part was left in Blender's copy"
     assert len(asked) == sum(len(ps) for ps in parts.values())
-    assert back.load_report["format"] == 5 and back.load_report["damaged"] == []
+    assert back.load_report["format"] == 6 and back.load_report["damaged"] == []
     assert back.save_id == reg.save_id and back.next_seq == 12 and back.use_global and not back.preserve_modes
     assert back.by_object == reg.by_object and back.disabled == {"objD"} and back.everything == {"matE"}
     assert back.saved == reg.saved
@@ -241,7 +243,7 @@ def test_registry_format5_step_parts_split():
     """Steps fill a step part up to the limit; a step bigger than it gets a step part of its own."""
     reg = _registry()
     h = reg.histories["0123456789abcdef"]
-    sizes = [len(e.blob_crc()[0] or e.to_bytes("auto", 0)) for e in h.entries]
+    sizes = [len(e.blob_crc()[0] or e.to_bytes("auto", 1)) for e in h.entries]
     old = P.PART_LIMIT
     P.PART_LIMIT = max(sizes) - 1
     try:
@@ -256,7 +258,7 @@ def test_registry_format5_step_parts_split():
     assert [p["crc"] for p in listed] == [crc32(p) & 0xFFFFFFFF for p in ps]
     take, _ = _taker(_group(parts))
     back = P.registry_from_format5(index, None, take)
-    assert [e.blob for e in back.histories[h.uid].entries] == [e.blob_crc()[0] or e.to_bytes("auto", 0)
+    assert [e.blob for e in back.histories[h.uid].entries] == [e.blob_crc()[0] or e.to_bytes("auto", 1)
                                                                for e in h.entries]
 
 
@@ -281,13 +283,13 @@ def test_registry_format5_index_copy():
 
 
 def test_registry_format5_newer_refused():
-    doc = json.dumps({"format": 6, "histories": []}).encode()
+    doc = json.dumps({"format": 7, "histories": []}).encode()
     try:
         P.registry_from_format5(N.index_build(doc), None, lambda uid, i: None)
     except P.NewerFormatError as e:
-        assert e.found == 6
+        assert e.found == 7
     else:
-        raise AssertionError("format 6 was read")
+        raise AssertionError("format 7 was read")
 
 
 def test_registry_format5_damaged_step_part():

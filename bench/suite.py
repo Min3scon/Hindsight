@@ -35,6 +35,7 @@ GROUPS = {
     "commit": ["commit_100k", "commit_1m", "goto_bl_1_100k", "goto_bl_300_100k"],
     "jumps": [f"jump_{n}_{d}_{t}" for t in T for n in (1, 30, 300, 3000) for d in ("fwd", "back")]
              + [f"drag_5000_{d}_{t}" for t in T for d in ("fwd", "back")],
+    "strokes": [f"strokes_{k}_{t}" for t in T for k in ("commit", "goto")],
     "saveload": [f"{op}_{m}_100k_{s}" for s in (1000, 6000) for op in ("save", "open") for m in ("folder", "embed")],
     "editmode": ["edit_step_100k", "edit_step_300k"],
     "stepjson": ["stepjson_write_corpus", "stepjson_read_corpus", "stepjson_header_corpus"],
@@ -85,7 +86,8 @@ def select_groups(only):
 def native_env(root, base_env=None):
     """Environment that makes the root's own shipped Rust wheel the one that gets imported."""
     env = dict(base_env or os.environ)
-    tags = {("linux", "x86_64"): ("manylinux", "x86_64"), ("win32", "AMD64"): ("win_amd64",)}.get(
+    tags = {("linux", "x86_64"): ("manylinux", "x86_64"), ("win32", "AMD64"): ("win_amd64",),
+            ("darwin", "arm64"): ("macosx", "arm64"), ("darwin", "x86_64"): ("macosx", "x86_64")}.get(
         (sys.platform, platform.machine()))
     if not tags:
         return env

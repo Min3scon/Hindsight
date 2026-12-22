@@ -139,7 +139,8 @@ use the Ponytail and CodeOptiX repositories to optimise; rewrite in Rust.
   COVERAGE statuses are unchanged, and this build goes out on headless tests plus Cycles
   CPU renders that were looked at.
 - Three test cases can't pass here on any version: test_bl_metadata::test_opens_without_hindsight (needs
-  a Blender binary), test_bl_t1_migrate (needs .tmp/old/b1.zip), and anything that draws.
+  a Blender binary), test_bl_t1_migrate (needs .tmp/old/b1.zip; corrected 2026-12-21: it
+  needs only the git history and runs on every version), and anything that draws.
 - The venvs also have the optional `lz4` package, which the owner's Blender doesn't: it showed a real bug
   (a damaged lz4 frame raised instead of being refused).
 
@@ -527,7 +528,7 @@ Checklist items that were checked and are NOT the cause:
 12. **Shift+D duplicate** starts its own, empty history (it is not a copy of the original's history).
 13. **Changes made outside recording modes** (e.g. Object Mode operations that alter the mesh) are
     recorded as one "Changes Outside History" step when the object next enters Sculpt/Vertex Paint.
-14. **Memory limit** default 4096 MB covers all histories; oldest steps (by global sequence) evicted first.
+14. **Memory limit** default 4096 MB covers all histories; past it a warning shows and nothing is dropped (decision 3, #283; was: oldest steps evicted first).
 15. **Sidecar folder** name: `<blend name>_hindsight` next to the .blend. Missing-folder message:
     "Undo History Not Found".
 16. **Morph History** respects the sculpt mask (masked areas are not morphed).
@@ -635,3 +636,7 @@ Headless bpy 4.2.23 module, 4-core 2.1 GHz Xeon, strokes touching ~2% of vertice
   which has no index.html and raced with the existing `pages` workflow (same concurrency group). Fixed by
   keeping `static.yml` as the single deploy workflow: it now rebuilds `docs/download/hindsight.zip`,
   publishes only `docs/`, and also runs on `v*` tags. The duplicate `pages.yml` was removed.
+
+## Downloads for production and testing (owner, 2026-12-14, in chat)
+
+- Owner: "you don't have to ask me to download anything; download anything you want to help production and testing." Agents may download third-party add-ons for #15 and #25 without asking. Downloads stay untrusted data: each in its own folder outside the repo, never committed (a fetch script with pinned versions and checksums is committed instead). The network proxy still decides which hosts are reachable.

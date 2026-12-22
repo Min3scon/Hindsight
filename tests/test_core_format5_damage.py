@@ -25,7 +25,8 @@ A, B = "0123456789abcdef", "fedcba9876543210"
 
 
 def _blobs(seqs):
-    """Saved strokes of one size each (the same change, labels of one length): (bytes, CRC-32, meta)."""
+    """Saved strokes of one size each (the same change, labels of one length), at the effort a save writes raw steps
+    with (R110; the first save after opening writes a quick one again, R115): (bytes, CRC-32, meta)."""
     rng = np.random.default_rng(69)
     old = rng.random(900, dtype=np.float32)
     new = old.copy()
@@ -33,7 +34,7 @@ def _blobs(seqs):
     out = []
     for seq in seqs:
         b = Entry(step=Step(seq=seq, label=f"Stroke {seq:02d}", mode="SCULPT", target="objA", time=float(seq),
-                            kind=DELTA, deltas=[D.diff(POSITION_KEY, old, new, (True, True))])).to_bytes("auto", 0)
+                            kind=DELTA, deltas=[D.diff(POSITION_KEY, old, new, (True, True))])).to_bytes("auto", 1)
         out.append((b, crc32(b) & 0xFFFFFFFF, {"seq": seq, "label": f"Stroke {seq:02d}"}))
     return out
 

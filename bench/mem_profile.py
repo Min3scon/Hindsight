@@ -145,7 +145,6 @@ def entries_overhead_after_load(h):
 
 def session(n, strokes, tmp, two_objects=False):
     H.fresh()
-    SETTINGS.max_steps = 10000
     SETTINGS.memory_limit_mb = 4096
     SETTINGS.raw_steps = 64
     SETTINGS.compression = "auto"

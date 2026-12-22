@@ -17,10 +17,16 @@ MADE names the files this module makes with today's code (#144 review, point 2),
 `make(name)` gives a payload as `payload` does. `wrong_types(kind)` gives inputs of the wrong type (rule 2).
 """
 import binascii
+import glob
+import io
 import os
+import platform
 import shutil
 import struct
+import subprocess
+import tarfile
 import tempfile
+import zipfile
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -44,8 +50,40 @@ FILES = (  # (path under tests/fixtures, where its history is, format)
 
 MADE = (  # (name, where its history is, format): made by make(name), not kept in tests/fixtures
     ("every_record.hsj", "journal", 1),     # today's Journal, every record type, steps of every kind
-    ("big_format5", "parts", 5),            # 6,000 steps, several MB, two histories, more than one step part
+    ("big_format5", "parts", 6),            # 6,000 steps, several MB, two histories, more than one step part; format
+                                            # 5's layout, number 6 since #175 (saved by today's code)
 )
+
+OLDER_COMMIT = "24997c5"    # the build before #175 and decision 3 (#283): engine 0.25.0, API 24
+
+
+def older_build():
+    """The build before #175 whole, from git: its add-on and its own 0.25.0 engine, unpacked under .tmp once (this
+    add-on refuses that engine since API 25). The folder to put on sys.path, or None without git, that commit or a
+    wheel for this platform."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = os.path.join(root, ".tmp", "old_builds", OLDER_COMMIT)
+    if os.path.isdir(os.path.join(out, "hindsight_native")):
+        return out
+    try:
+        tar = subprocess.run(["git", "-C", root, "archive", OLDER_COMMIT, "hindsight"], capture_output=True,
+                             check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+        t.extractall(out)
+    arch = {"x86_64": "x86_64", "AMD64": "x86_64", "aarch64": "aarch64", "arm64": "arm64"}.get(platform.machine(), "?")
+    system = {"Linux": "manylinux", "Darwin": "macosx", "Windows": "win"}.get(platform.system(), "?")
+    for w in glob.glob(os.path.join(out, "hindsight", "wheels", "hindsight_native-0.25.0-*.whl")):
+        if system in w and arch in w.replace("amd64", "x86_64"):
+            with zipfile.ZipFile(w) as z:
+                z.extractall(out)
+            return out
+    return None
+
+
+# the smallest subnormal from its bits: a 5e-324 literal compiles to 0.0 where Python flushes subnormals (#215)
+TINY = struct.unpack("<d", struct.pack("<q", 1))[0]
 
 
 def payload(path, kind):
@@ -142,7 +180,8 @@ def _steps(rng, n, target, seq=1, nv=20000, k=60):
 
     def snap(nv, nf):
         pos = rng.normal(size=nv * 3).astype(np.float32)
-        pos[:3] = [-0.0, np.inf, 1e-40]
+        pos[:2] = [-0.0, np.inf]
+        pos.view(np.uint32)[2] = 0x116C2      # 1e-40 from its bits: the cast to float32 flushes it where Python does
         return Snapshot({"POINT": nv, "EDGE": nf * 2, "FACE": nf, "CORNER": nf * 4}, {
             POSITION_KEY: pos, EDGE_VERTS_KEY: rng.integers(0, nv, size=nf * 4).astype(np.int32),
             CORNER_VERT_KEY: rng.integers(0, nv, size=nf * 4).astype(np.int32),
@@ -165,7 +204,7 @@ def _steps(rng, n, target, seq=1, nv=20000, k=60):
             out.append(Step(seq=s, label=f"Stroke {s}", mode="SCULPT", target=target, time=t, kind=DELTA,
                             deltas=[ChannelDelta(POSITION_KEY, idx, vals, (True, True))],
                             extra={"brush": "Draw \u00e9", "r": 0.1 * i, "n": i, "ok": i % 2 == 0, "none": None,
-                                   "list": [1, 2.5, "x", [None]], "tiny": 5e-324, "big": 2 ** 70}))
+                                   "list": [1, 2.5, "x", [None]], "tiny": TINY, "big": 2 ** 70}))
     return out
 
 

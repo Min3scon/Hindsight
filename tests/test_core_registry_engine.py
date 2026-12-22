@@ -140,7 +140,7 @@ def test_corpus_formats_1_to_4():
     print(f"  test_corpus_formats_1_to_4 ({len(files)} files, {n} damaged or hostile inputs)")
 
 
-JS = st.recursive(st.none() | st.booleans() | st.integers(-2 ** 70, 2 ** 70) | st.floats() | st.text(max_size=5),
+JS = st.recursive(st.none() | st.booleans() | st.integers(-2 ** 70, 2 ** 70) | equiv.floats(st) | st.text(max_size=5),
                   lambda c: st.lists(c, max_size=3) | st.dictionaries(st.text(max_size=4), c, max_size=3), max_leaves=6)
 SMALL = st.integers(-3, 8) | st.sampled_from(["3", 2.5, None, [1], "x", True])     # counts: never a huge range()
 WORD = st.sampled_from(["Sculpt", "SCULPT", "Cube", "DELTA", "TOPO"])
@@ -545,7 +545,17 @@ F4_BEFORE = "08dafff557ff710dbb3d2288532461ae7f279c6af45cb338ece6446480f24258"  
 
 def test_format4_writer_writes_what_it_wrote():
     """tests/reference/format4_writer.py writes the bytes persist.py's writer wrote before the move: the corpus's
-    format 1 to 4 registries in every codec, and a registry of raw steps with every setting, whole and in parts."""
+    format 1 to 4 registries in every codec, and a registry of raw steps with every setting, whole and in parts.
+    Quick zstd was level 3 then (R116 made it 9), so the engine writes at level 3 here (`_quick_level`)."""
+    from hindsight.core import native
+    native.ENGINE._quick_level(3)
+    try:
+        _format4_writer_writes_what_it_wrote()
+    finally:
+        native.ENGINE._quick_level(0)
+
+
+def _format4_writer_writes_what_it_wrote():
     h = hashlib.sha256()
     for path, kind, _fmt in C.FILES:
         if kind != "registry":

@@ -327,8 +327,16 @@ def test_random_and_hostile_steps():
         same(RS.same_step, S.same_step, a, b)
 
 
+def test_same_step_compares_the_bits_of_the_time():
+    nan, inf = float("nan"), float("inf")
+    for a, b, want in ((nan, nan, True), (nan, 1.0, False), (inf, inf, True), (inf, -inf, False), (0.0, -0.0, True),
+                       (None, 0, True), (1, 1.0, True), (0.1, 0.1 + 1e-16, False)):
+        x, y = T.Step(1, "a", "m", "t", time=a), T.Step(1, "a", "m", "t", time=b)
+        assert RS.same_step(x, y) is want and S.same_step(x, y) is want, (a, b)
+
+
 for t in (test_names_are_the_engines, test_settings_is_a_dataclass, test_constructors_and_methods,
           test_eq_hash_copy_pickle, test_gc_sees_what_each_holds, test_key_helpers, test_slice_and_entry, test_corpus_steps,
-          test_random_and_hostile_steps):
+          test_random_and_hostile_steps, test_same_step_compares_the_bits_of_the_time):
     H.run(t)
 H.finish()

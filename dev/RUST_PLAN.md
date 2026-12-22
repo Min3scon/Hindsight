@@ -81,7 +81,12 @@ merging the stack, in the order of the pull requests (on #24).
    API 23 (part C2), the API 23 lines naming what each added or dropped. Engine fixes that add or drop no name
    (D223's Multires digest, the non-finite check before an SVD: merge D) ship as a patch, 0.24.1 with API 23, as
    0.5.1 did. #141's last two points (`multires_stops`, R092's `scrub_fields`) were built on 0.24.1 and ship as one
-   bump, 0.25.0 with API 24 (merge E).
+   bump, 0.25.0 with API 24 (merge E). Decision 3 (#283, never drop history: `enforce_caps` and `CapsMemo` dropped,
+   `enforce` only packs and reports) is 0.26.0 with API 25; its six wheels are built at the stage-2 merge.
+   The split (#203) and the smaller history files (#175: step encoding 5, index format 6) change no name of the
+   module and ship in the same bump.
+   R116 (quick zstd at level 9, the test switch `_quick_level`) and R118 (the packer's `QUIET_MAX_STEPS`), built as
+   patch 0.25.1 on their own branch, and #215's exact subnormals ship in it too: 0.25.1 was never released.
 5. **As every ticket.** GIL and error rules of `dev/RUST_DESIGN.md`; full suites on Blender 4.2, 5.0, 5.1, 5.2 and
    5.3 before pushing; commit subjects end with `[skip ci]`; a draft PR into `claude/lucid-brahmagupta-9gsdsn`.
    A sub-issue that turns out bigger than one helper's context is split again before work starts.
@@ -167,7 +172,7 @@ The review of #142 asked for design choices. These are the answers the moves fol
    at a time, as soon as the user is idle, so the thread's own idle wait (IDLE_S, USER_IDLE_S, DUTY) is unchanged.
    The alternative, a GIL-holding callback from the thread, breaks GIL rule 3.
 
-7. **Where glue ends (24.13, #141).** `tools/glue_scan.py` finds 134 functions under `hindsight/` that call neither
+7. **Where glue ends (24.13, #141).** `tools/glue_scan.py` finds 133 functions under `hindsight/` that call neither
    Blender nor the engine. A function only computes, and so moves, when it walks data without Blender: a loop or
    recursion over values, keys, records or bytes (ten of them, 24.14 and 24.15). A one-line lookup, prefix test or
    formula (`codec_of`, `version_of`, `kind_of`, `owned_path`, `_movie_frames`), a single numpy or stdlib call
@@ -222,15 +227,18 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `core/persist.py` `NewerFormatError.__init__`: the exception's message.
 - `core/step.py` `version_of`: a blob's four magic bytes compared with two constants (owner point 7).
 - `bl/adapters/__init__.py` `kind_of`: a recorded path's kind by its prefix (owner point 7).
+- `bl/adapters/addons.py` `_uses`, `reset`: a name looked up in the add-on's loaded-code names; the add-on table emptied and refilled from the file.
+- `bl/warnings.py` `addon_off_note`: one message built from the add-on names (a join of strings).
 - `bl/adapters/colls.py` `_walk_colls`: walks a Blender collection's children (`c.children`).
 - `bl/adapters/core.py` `Adapter.capture`, `Adapter.write`: abstract, they raise NotImplementedError.
 - `bl/adapters/core.py` `RNAAdapter.id_types`, `kind_on`: the allowlist as a tuple; a lookup in the enabled kinds.
 - `bl/adapters/core.py` `_anim_base`, `_live`, `_props`: read a struct's RNA and its F-curves (`bl_rna`, `mute`,
   `group`), given as `st`, `f` and `anim`.
+- `bl/adapters/core.py` `rna_batch`: marks the id frame's cache so a commit reads the Object rows at once (#18); the reading is `_read_batch`'s.
 - `bl/adapters/core.py` `drop_changed_refs`: the references waiting for a deleted object (D60), kept in a dict.
 - `bl/adapters/extparts.py` `_part`, `_put`, `_upd`: call one reader and log its failure.
 - `bl/adapters/geometry.py` `_curve_sizes`, `_geom_print`, `_stroke_sizes`, `_write_attrs`, `_write_drawing`,
-  `_write_hair`, `_write_points`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
+  `_write_hair`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
   and `owner` (`foreach_get`, `attributes.remove`, `resize`).
 - `bl/adapters/idprops.py` `_own_prop`, `assignment_path`, `owned_path`: prefix tests on a property name or a
   recorded path (owner point 7).
@@ -269,9 +277,12 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
   properties hold, the crash journal's session id, file paths.
 - `bl/prefs.py` `_root_package`: the add-on's package name.
 - `bl/reg.py` `remove_keymaps`: removes keymap items (`km.keymap_items`).
-- `bl/runtime.py` `_journal`, `_journal_drop`: hand a record to the crash journal's hook.
+- `bl/runtime.py` `_journal`: hands a record to the crash journal's hook.
+- `bl/runtime.py` `_trim_fn`, `_trim_heap`: hand freed heap back to the system through libc's `malloc_trim` (#19, R117): neither Blender nor the engine, a call into the C library the process runs on.
+- `bl/persistence.py` `_remove_later`, `wait_removals`: move the untitled journal out of the way and delete it on a thread (#19, R119): neither Blender nor the engine, a file deleted through the OS.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
+- `bl/runtime.py` `ids_in_use`: which ids a save may not take off, from the registry's sets and `_TRACK` (#321).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
 - `bl/runtime.py` `_shared`, `settings`, `suspended.__enter__`, `suspended.__exit__`: one kept copy of an equal
   string Blender gives, the settings, recording paused.
