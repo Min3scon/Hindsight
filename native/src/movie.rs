@@ -91,8 +91,8 @@ fn asarray<'py>(x: &Bound<'py, PyAny>, dtype: Bound<'py, PyAny>) -> PyResult<Bou
 }
 /// np.array(values, np.float64), shaped.
 fn arr<'py>(py: Python<'py>, v: &[f64], shape: &[usize]) -> PyResult<Bound<'py, PyAny>> {
-    let a = np(py, "array")?.call1((PyList::new(py, v), f64t(py)?))?;
-    if shape.len() == 1 { Ok(a) } else { a.call_method1(intern!(py, "reshape"), PyTuple::new(py, shape)) }
+    let a = np(py, "array")?.call1((PyList::new(py, v)?, f64t(py)?))?;
+    if shape.len() == 1 { Ok(a) } else { a.call_method1(intern!(py, "reshape"), PyTuple::new(py, shape)?) }
 }
 fn matmul<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     op(a.py(), "matmul")?.call1((a, b))
@@ -103,7 +103,7 @@ fn floats<'py>(x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     for i in x.try_iter()? {
         v.push(fl(&i?)?);
     }
-    Ok(PyTuple::new(x.py(), v))
+    PyTuple::new(x.py(), v)
 }
 fn pf(py: Python<'_>, x: f64) -> Bound<'_, PyAny> {
     PyFloat::new(py, x).into_any()
@@ -169,8 +169,8 @@ fn view_basis<'py>(py: Python<'py>, azimuth: &Bound<'py, PyAny>, elevation: &Bou
         let (ce, se) = (pf(py, math(py, "cos", el)?), pf(py, math(py, "sin", el)?));
         // Python floats and numpy for the arithmetic: a NaN's sign and payload come out as theirs
         let array = np(py, "array")?;
-        let back = array.call1((PyList::new(py, [sa.mul(&ce)?, ca.neg()?.mul(&ce)?, se]), f64t(py)?))?;
-        let right = array.call1((PyList::new(py, [ca, sa, pf(py, 0.0)]), f64t(py)?))?;
+        let back = array.call1((PyList::new(py, [sa.mul(&ce)?, ca.neg()?.mul(&ce)?, se])?, f64t(py)?))?;
+        let right = array.call1((PyList::new(py, [ca, sa, pf(py, 0.0)])?, f64t(py)?))?;
         let up = np(py, "cross")?.call1((&back, &right))?;
         let up = op(py, "itruediv")?.call1((&up, la(py, "norm")?.call1((&up,))?))?;
         np(py, "column_stack")?.call1(((right, up, back),))
@@ -284,7 +284,7 @@ fn extents<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, basis: &Bound<'py, 
         let _ = chunk; // unused, kept for callers
         let Some(p) = flat_points(py, points)? else { return Ok(py.None()) };
         let b = asarray(basis, f64t(py)?)?.get_item(py.None())?;
-        let tt = PyList::new(py, [(fl(tan_x)?, fl(tan_y)?)]);
+        let tt = PyList::new(py, [(fl(tan_x)?, fl(tan_y)?)])?;
         let (b, t, out) = views(py, &b, &tt)?;
         if crate::framing::extents_into(py, &p, None, &b, &t, &out)? == 0 {
             return Ok(py.None());
@@ -307,7 +307,7 @@ fn shifted<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>, offset: &Bound<'py, Py
         let e = asarray(ext, f64t(py)?)?;
         let v = [ox.add(oz.mul(tx)?)?, ox.neg()?.add(oz.mul(tx)?)?, oy.add(oz.mul(ty)?)?, oy.neg()?.add(oz.mul(ty)?)?,
                  oz.clone(), oz.clone()]; // Python floats: a NaN's sign comes out as theirs
-        let add = np(py, "array")?.call1((PyList::new(py, v), f64t(py)?))?;
+        let add = np(py, "array")?.call1((PyList::new(py, v)?, f64t(py)?))?;
         Ok(e.add(add)?.unbind())
     })
 }
@@ -398,8 +398,8 @@ fn fit<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>, basis: &Bound<'py, PyAny>,
         let cz = pmax(pmax((a + b) / (2.0 * tx), (c + d) / (2.0 * ty)), zmax + md);
         let m = asarray(basis, f64t(py)?)?;
         let zmid = (zmin + zmax) * 0.5;
-        let loc = matmul(&m, &np(py, "array")?.call1((PyList::new(py, [cx, cy, cz]),))?)?;
-        let ctr = matmul(&m, &np(py, "array")?.call1((PyList::new(py, [cx, cy, zmid]),))?)?;
+        let loc = matmul(&m, &np(py, "array")?.call1((PyList::new(py, [cx, cy, cz])?,))?)?;
+        let ctr = matmul(&m, &np(py, "array")?.call1((PyList::new(py, [cx, cy, zmid])?,))?)?;
         let out = PyDict::new(py);
         out.set_item("location", floats(&loc)?)?;
         out.set_item("near", cz - zmax)?;
@@ -428,7 +428,7 @@ fn bounds<'py>(py: Python<'py>, points: &Bound<'py, PyAny>) -> PyResult<PyObject
                     && fin.call1((&hi,))?.call_method0(intern!(py, "all"))?.is_truthy()? {
                     let lo = lo.call_method1(intern!(py, "astype"), (f64t(py)?,))?;
                     let hi = hi.call_method1(intern!(py, "astype"), (f64t(py)?,))?;
-                    return Ok(Some(PyTuple::new(py, [lo, hi]).into_any().unbind()));
+                    return Ok(Some(PyTuple::new(py, [lo, hi])?.into_any().unbind()));
                 }
             }
             Ok(None)
@@ -443,7 +443,7 @@ fn bounds<'py>(py: Python<'py>, points: &Bound<'py, PyAny>) -> PyResult<PyObject
         let ax = axis(py, 0)?;
         let lo = p.call_method(intern!(py, "min"), (), Some(&ax))?;
         let hi = p.call_method(intern!(py, "max"), (), Some(&ax))?;
-        Ok(PyTuple::new(py, [lo, hi]).into_any().unbind())
+        Ok(PyTuple::new(py, [lo, hi])?.into_any().unbind())
     })
 }
 
@@ -455,7 +455,7 @@ fn merge_bounds<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAn
         let two = |x: &Bound<'py, PyAny>| -> PyResult<PyObject> {
             let lo = array.call1((x.get_item(0)?, f64t(py)?))?;
             let hi = array.call1((x.get_item(1)?, f64t(py)?))?;
-            Ok(PyTuple::new(py, [lo, hi]).into_any().unbind())
+            Ok(PyTuple::new(py, [lo, hi])?.into_any().unbind())
         };
         if a.is_none() {
             return if b.is_none() { Ok(py.None()) } else { two(b) };
@@ -465,7 +465,7 @@ fn merge_bounds<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAn
         }
         let lo = np(py, "minimum")?.call1((asarray(&a.get_item(0)?, f64t(py)?)?, asarray(&b.get_item(0)?, f64t(py)?)?))?;
         let hi = np(py, "maximum")?.call1((asarray(&a.get_item(1)?, f64t(py)?)?, asarray(&b.get_item(1)?, f64t(py)?)?))?;
-        Ok(PyTuple::new(py, [lo, hi]).into_any().unbind())
+        Ok(PyTuple::new(py, [lo, hi])?.into_any().unbind())
     })
 }
 
@@ -499,7 +499,7 @@ fn light_rig<'py>(py: Python<'py>, basis: &Bound<'py, PyAny>, center: &Bound<'py
             lamp.set_item("location", floats(&c.sub(d.mul(LIGHT_DISTANCE)?.mul(r)?)?)?)?;
             lamp.set_item("strength", strength)?;
             lamp.set_item("angle", angle * DEG)?;
-            lamp.set_item("color", PyTuple::new(py, color))?;
+            lamp.set_item("color", PyTuple::new(py, color)?)?;
             out.append(lamp)?;
         }
         Ok(out)
@@ -547,7 +547,7 @@ fn ball_extents<'py>(py: Python<'py>, radius: &Bound<'py, PyAny>, basis: &Bound<
         let (tx, ty) = (fl(tan_x)?, fl(tan_y)?);
         let n = row_norms(py, &b, tx, ty)?.mul(r)?;
         let v = [n.get_item(0)?, n.get_item(1)?, n.get_item(2)?, n.get_item(3)?, n.get_item(4)?.neg()?, n.get_item(4)?];
-        np(py, "array")?.call1((PyList::new(py, v), f64t(py)?))
+        np(py, "array")?.call1((PyList::new(py, v)?, f64t(py)?))
     })
 }
 
@@ -557,9 +557,9 @@ fn box_from_extents<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>) -> PyResult<B
     guard(|| {
         let e = asarray(ext, f64t(py)?)?;
         let array = np(py, "array")?;
-        let lo = array.call1((PyList::new(py, [e.get_item(1)?.neg()?, e.get_item(3)?.neg()?, e.get_item(4)?]),))?;
-        let hi = array.call1((PyList::new(py, [e.get_item(0)?, e.get_item(2)?, e.get_item(5)?]),))?;
-        Ok(PyTuple::new(py, [lo, hi]))
+        let lo = array.call1((PyList::new(py, [e.get_item(1)?.neg()?, e.get_item(3)?.neg()?, e.get_item(4)?])?,))?;
+        let hi = array.call1((PyList::new(py, [e.get_item(0)?, e.get_item(2)?, e.get_item(5)?])?,))?;
+        PyTuple::new(py, [lo, hi])
     })
 }
 
@@ -570,7 +570,7 @@ fn corners<'py>(py: Python<'py>, lo: &Bound<'py, PyAny>, hi: &Bound<'py, PyAny>)
     for x in 0..2 {
         for y in 0..2 {
             for z in 0..2 {
-                rows.append(PyList::new(py, [&v[x], &v[2 + y], &v[4 + z]]))?;
+                rows.append(PyList::new(py, [&v[x], &v[2 + y], &v[4 + z]])?)?;
             }
         }
     }
@@ -676,7 +676,7 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
                 let shifts = count.sub(1)?.mul(cnst.add(corners(py, &rel.mul(&low)?, &rel.mul(&size)?)?)?)?;
                 let mut next = Vec::with_capacity(groups.len());
                 for (l, z) in groups {
-                    let parts = PyList::new(py, [&z]);
+                    let parts = PyList::new(py, [&z])?;
                     for s in shifts.try_iter()? {
                         parts.append(z.add(s?)?)?;
                     }
@@ -691,10 +691,10 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
                 match merged.get_item(&key)? {
                     Some(had) => {
                         let had0 = had.get_item(0)?;
-                        let joined = vstack.call1((PyList::new(py, [had.get_item(1)?, z.clone()]),))?;
-                        merged.set_item(&key, PyTuple::new(py, [had0, joined]))?;
+                        let joined = vstack.call1((PyList::new(py, [had.get_item(1)?, z.clone()])?,))?;
+                        merged.set_item(&key, PyTuple::new(py, [had0, joined])?)?;
                     }
-                    None => merged.set_item(&key, PyTuple::new(py, [l, z]))?,
+                    None => merged.set_item(&key, PyTuple::new(py, [l, z])?)?,
                 }
             }
             if merged.len() > MAX_GROUPS {
@@ -708,7 +708,7 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
         }
         let out = PyList::empty(py);
         for (l, z) in groups {
-            out.append(PyTuple::new(py, [l, z]))?;
+            out.append(PyTuple::new(py, [l, z])?)?;
         }
         Ok(out.into_any().unbind())
     })
@@ -729,7 +729,7 @@ fn directions_<'py>(py: Python<'py>, extra: &Bound<'py, PyAny>) -> PyResult<Boun
     let mut d = arr(py, &v, &[v.len() / 3, 3])?;
     if !extra.is_none() {
         let e = asarray(extra, f64t(py)?)?.call_method1(intern!(py, "reshape"), (-1, 3))?;
-        d = np(py, "vstack")?.call1((PyList::new(py, [d, e]),))?;
+        d = np(py, "vstack")?.call1((PyList::new(py, [d, e])?,))?;
     }
     let n = la(py, "norm")?.call((&d,), Some(&axis(py, 1)?))?;
     let keep = n.rich_compare(1e-12, CompareOp::Gt)?;
@@ -888,7 +888,7 @@ fn extents_radii<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, radii: &Bound
                 minf.call1((z.sub(rg(4)?)?,))?,
                 maxf.call1((z.add(rg(4)?)?,))?,
             ];
-            let e = np(py, "array")?.call1((PyList::new(py, e), f64t(py)?))?;
+            let e = np(py, "array")?.call1((PyList::new(py, e)?, f64t(py)?))?;
             out = if out.is_none() { e } else { merge_(py, &out, &e)? };
         }
         Ok(out.unbind())
@@ -1193,7 +1193,7 @@ fn cached_target<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, st: &Bound<'py, Py
             } else {
                 py.None().into_bound(py)
             };
-            Ok(Some((mt.clone(), PyTuple::new(py, [mt, at, first, pts]).into_any())))
+            Ok(Some((mt.clone(), PyTuple::new(py, [mt, at, first, pts])?.into_any())))
         })();
         let (mt, key) = match k {
             Ok(Some(v)) => v,
@@ -1224,7 +1224,7 @@ fn cached_target<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, st: &Bound<'py, Py
         let target = np(py, "ascontiguousarray")?.call((target,), Some(&kw(py, &[("dtype", f32t(py)?)])?))?;
         target.getattr(intern!(py, "flags"))?.setattr(intern!(py, "writeable"), false)?;
         let wref = module(py, &WR, "weakref")?.getattr(intern!(py, "ref"))?.call1((h,))?;
-        targets.set_item(uid, PyTuple::new(py, [wref, key, target.clone()]))?;
+        targets.set_item(uid, PyTuple::new(py, [wref, key, target.clone()])?)?;
         Ok(target.unbind())
     })
 }

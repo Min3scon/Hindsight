@@ -202,7 +202,7 @@ fn datarec_split_keys<'py>(keys: &Bound<'py, PyAny>, mark: &Bound<'py, PyAny>) -
                 mesh.add(&k)?;
             }
         }
-        Ok(PyTuple::new(py, [mesh.into_any(), data.into_any()]))
+        PyTuple::new(py, [mesh.into_any(), data.into_any()])
     })
 }
 

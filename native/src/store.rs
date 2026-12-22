@@ -165,7 +165,7 @@ fn caps_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
         let cur = int_(&h.getattr(intern!(py, "cursor"))?)?.unbind();
         let first = if e.is_truthy()? { id_(&e.get_item(0)?) } else { 0.into_py(py) };
         let last = if e.is_truthy()? { id_(&e.get_item(-1)?) } else { 0.into_py(py) };
-        Ok(PyTuple::new(py, [ih, ie, n, cur, first, last]))
+        PyTuple::new(py, [ih, ie, n, cur, first, last])
     })
 }
 
@@ -177,7 +177,7 @@ fn packer_key(py: Python<'_>, packer: Option<&Bound<'_, PyAny>>) -> PyResult<PyO
         Ok(match packer {
             None => py.None(),
             Some(p) => PyTuple::new(py, [p.getattr(intern!(py, "packed"))?, p.getattr(intern!(py, "recompressed"))?,
-                                               p.getattr(intern!(py, "errors"))?]).into_any().unbind(),
+                                               p.getattr(intern!(py, "errors"))?])?.into_any().unbind(),
         })
     })
 }

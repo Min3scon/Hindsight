@@ -191,7 +191,7 @@ fn step_decode(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyObject> {
             snaps,
             records,
         ];
-        Ok(PyTuple::new(py, out).into_py(py))
+        Ok(PyTuple::new(py, out)?.into_py(py))
     })
 }
 
@@ -232,7 +232,7 @@ pub(crate) fn step_info(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyO
                     h.quick.into_py(py),
                     h.records.into_py(py),
                 ];
-                Ok(PyTuple::new(py, out).into_py(py))
+                Ok(PyTuple::new(py, out)?.into_py(py))
             }
             _ => Err(CorruptStep::new_err("step blob: not a Hindsight step (wrong header)")),
         }
@@ -681,7 +681,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("CorruptStep", py.get_type::<CorruptStep>())?;
     m.add("UnknownEncoding", py.get_type::<UnknownEncoding>())?;
-    m.add("ENCODINGS", PyTuple::new(py, ENCODINGS))?;
+    m.add("ENCODINGS", PyTuple::new(py, ENCODINGS)?)?;
     m.add("CorruptBlob", py.get_type::<CorruptBlob>())?;
     m.add("CorruptDelta", py.get_type::<CorruptDelta>())?;
     Ok(())

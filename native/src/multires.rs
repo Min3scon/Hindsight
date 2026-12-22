@@ -89,7 +89,7 @@ fn multires_blend_blocks<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, Py
     guard(|| {
         let py = raw.py();
         let (_, found) = read(raw)?;
-        Ok(PyList::new(py, found.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)]))))
+        PyList::new(py, found.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)])).collect::<PyResult<Vec<_>>>()?)
     })
 }
 
@@ -138,7 +138,7 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
             return h.call_method0(intern!(py, "digest"));
         }
         let list = |v: &[(usize, [u8; 4], usize)]| {
-            PyList::new(py, v.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)])))
+            PyList::new(py, v.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)])).collect::<PyResult<Vec<_>>>()?)?
         };
         // the DNA blocks alone: _dna_of gives the same _dna_info as from every block, without a list of every block
         let (_, _, info) = snapdigest::dna_of(raw, &list(&dna), DINFO.get_or_init(py, || PyDict::new(py).unbind()).bind(py))?;
@@ -201,7 +201,7 @@ fn multires_stops<'py>(h: &Bound<'py, PyAny>, pos: &Bound<'py, PyAny>) -> PyResu
             }
         }
         Ok(match stop {
-            Some(s) if delta => PyList::new(py, [s]),
+            Some(s) if delta => PyList::new(py, [s])?,
             _ => PyList::empty(py),
         })
     })

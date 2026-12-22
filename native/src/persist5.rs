@@ -314,7 +314,7 @@ impl Part {
     }
 
     #[classattr]
-    fn __slots__(py: Python<'_>) -> PyObject { PyTuple::new(py, PA.iter()).into_any().unbind() }
+    fn __slots__(py: Python<'_>) -> PyObject { PyTuple::new(py, PA.iter()).unwrap().into_any().unbind() }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
         for o in [&self.bytes, &self.first, &self.listed, &self.keys, &self.offs, &self.lens, &self.crcs, &self.size] {
@@ -442,8 +442,8 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
         listed.set_item(intern!(py, "crc"), crc)?;
         listed.set_item(intern!(py, "begin"), &begin)?;
         let p = new_part(py, &part, &first.into_py(py).into_bound(py), listed.as_any(), offs.as_any(),
-                         PyList::new(py, &lens).as_any(), crcs.as_any())?.into_any();
-        hold(py, &p, PyList::new(py, &ents[i..j]).as_any())?;
+                         PyList::new(py, &lens)?.as_any(), crcs.as_any())?.into_any();
+        hold(py, &p, PyList::new(py, &ents[i..j])?.as_any())?;
         out.push(p.clone());
         built.push(p);
         i = j;
@@ -469,7 +469,7 @@ fn history_parts<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<'py
         for p in b {
             built.call_method1(intern!(py, "append"), (p,))?;
         }
-        Ok(PyList::new(py, out))
+        PyList::new(py, out)
     })
 }
 
@@ -482,7 +482,7 @@ fn encode_one<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, codec: &Bound<'py, Py
     guard(|| {
         let b = e.call_method1(intern!(py, "to_bytes"), (codec, RAW_EFFORT))?;
         let c = crc(py, &b)?;
-        Ok(PyTuple::new(py, [b, c]))
+        PyTuple::new(py, [b, c])
     })
 }
 
@@ -510,7 +510,7 @@ fn encode_raw_map<'py>(py: Python<'py>, raw: &[Bound<'py, PyAny>], codec: &Bound
     let pool = imp(py, FUTURES)?.getattr(intern!(py, "ThreadPoolExecutor"))?.call((), Some(&kw))?;
     let enc = engine(py)?.getattr(intern!(py, "encode_one"))?;
     let rep = imp(py, ITERTOOLS)?.getattr(intern!(py, "repeat"))?.call1((codec,))?;
-    let res = pool.call_method1(intern!(py, "map"), (enc, PyList::new(py, raw), rep))
+    let res = pool.call_method1(intern!(py, "map"), (enc, PyList::new(py, raw)?, rep))
         .and_then(|it| builtin(py, intern!(py, "list"))?.call1((it,)));
     let shut = pool.call_method1(intern!(py, "shutdown"), (true,));   // `with` waits for the threads, error or not
     let done = res?;
@@ -632,7 +632,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 Ok((b, c))
             };
             let ps = history_parts_of(py, h, &cached_of(&uid)?, loc, &mut step_bytes, &mut built)?;
-            let ps = PyList::new(py, ps);
+            let ps = PyList::new(py, ps)?;
             new.set_item(&uid, &ps)?;
             let bytes = PyList::empty(py);
             let listed = PyList::empty(py);
@@ -653,7 +653,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
             own(py, p)?;
         }
         reg.setattr(intern!(py, "parts"), new)?;
-        Ok(PyTuple::new(py, [index, out.into_any()]))
+        PyTuple::new(py, [index, out.into_any()])
     })
 }
 
@@ -810,7 +810,7 @@ impl Lost {
             d.set_item(intern!(py, "seq"), match prev { Some(e) => e.getattr(intern!(py, "seq"))?, None => 0i64.into_py(py).into_bound(py) })?;
             d.set_item(intern!(py, "label"), md(py)?.getattr(intern!(py, "NEWER_STEP_LABEL"))?)?;
             let members = self.hd.bind(py).call_method1(intern!(py, "get"), (intern!(py, "members"),))?;
-            let members = if members.is_truthy()? { members } else { PyList::new(py, [""]).into_any() };
+            let members = if members.is_truthy()? { members } else { PyList::new(py, [""])?.into_any() };
             d.set_item(intern!(py, "target"), members.get_item(0)?)?;
             Ok(d)
         })
@@ -926,7 +926,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         let report = eng.getattr(intern!(py, "settings_from_doc"))?.call1((&reg, &doc, &found))?;
         report.set_item(intern!(py, "unknown"), PyList::empty(py))?;
         report.set_item(intern!(py, "mended"), PyList::empty(py))?;
-        let (strings, max_seq) = (PyDict::new(py), PyList::new(py, [0]));
+        let (strings, max_seq) = (PyDict::new(py), PyList::new(py, [0])?);
         if index.is_none() || eng.getattr(intern!(py, "index_read"))?.call1((index,))?.is_none() {
             let d = PyDict::new(py);
             d.set_item(intern!(py, "index"), 0)?;
@@ -980,7 +980,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
                 drop(p);
                 match got {
                     Some(g) => slots.call_method1(intern!(py, "extend"), (g,))?,
-                    None => slots.call_method1(intern!(py, "extend"), (PyList::new(py, [py.None()]).mul(&n)?,))?,
+                    None => slots.call_method1(intern!(py, "extend"), (PyList::new(py, [py.None()])?.mul(&n)?,))?,
                 };
             }
             let members = builtin(py, intern!(py, "list"))?

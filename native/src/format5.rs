@@ -86,7 +86,7 @@ fn part_salvage<'py>(
         let p = Buf::new(part, false)?;
         let (metas, rows) = f5::part_salvage(p.bytes(), n, begin);
         let metas = metas.and_then(f5::json_unpack).map(|m| PyBytes::new(py, &m));
-        let s = PyList::new(py, [py.None()]).as_any().mul(n)?;
+        let s = PyList::new(py, [py.None()])?.as_any().mul(n)?;
         for (i, r) in rows {
             s.set_item(i, r)?;
         }

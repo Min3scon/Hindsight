@@ -307,14 +307,14 @@ impl MeshState {
                 let (path, pair) = unpack2(py, &item?)?;
                 let (old, new) = unpack2(py, &pair)?;
                 let v = if forward.is_truthy()? { new } else { old };
-                let k = PyTuple::new(py, [&a, &path]);
+                let k = PyTuple::new(py, [&a, &path])?;
                 let values = g!(slf, values);
                 if v.is(&missing) {
                     values.call_method1(intern!(py, "pop"), (k, py.None()))?;
                 } else {
                     values.set_item(k, v)?;
                 }
-                out.add(PyTuple::new(py, [intern!(py, DATA_MARK).clone().into_any(), a.clone(), path]))?;
+                out.add(PyTuple::new(py, [intern!(py, DATA_MARK).clone().into_any(), a.clone(), path])?)?;
             }
             Ok(out.into_any().unbind())
         })
@@ -400,7 +400,7 @@ impl MeshState {
 
     #[classattr]
     fn __slots__(py: Python<'_>) -> PyObject {
-        PyTuple::new(py, MS).into_py(py)
+        PyTuple::new(py, MS).unwrap().into_py(py)
     }
 
     /// A copy (copy.deepcopy, pickle): rebuilt by the constructor, then every slot set as the reference's are.
@@ -409,7 +409,7 @@ impl MeshState {
             let py = slf.py();
             let m = slf.borrow();
             let args = (m.counts.clone_ref(py), m.arr.clone_ref(py), m.values.clone_ref(py));
-            let state = PyTuple::new(py, [&m.counts, &m.arr, &m.removed, &m.values, &m.snaps, &m.topo]);
+            let state = PyTuple::new(py, [&m.counts, &m.arr, &m.removed, &m.values, &m.snaps, &m.topo])?;
             Ok((slf.get_type(), args, state).into_py(py))
         })
     }
@@ -545,7 +545,7 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
                 Some(m) => g!(m, arr),
                 None => st.getattr(intern!(py, "light"))?,
             };
-            let r = run.call1((PyList::new(py, &blobs), light, forward))?;
+            let r = run.call1((PyList::new(py, &blobs)?, light, forward))?;
             let (done, keys) = unpack2(py, &r)?;     // deltas: channels only (R069)
             if keys.is_truthy()? {
                 keys_of(changed, &target)?.call_method1(intern!(py, "update"), (&keys,))?;
@@ -676,7 +676,7 @@ impl History {
             let uid = a[0].clone().unwrap();
             let members = match &a[1] {
                 Some(m) if m.is_truthy()? => py.get_type::<PyList>().call1((m,))?,
-                _ => PyList::new(py, [&uid]).into_any(),
+                _ => PyList::new(py, [&uid])?.into_any(),
             };
             Ok(History { uid: uid.unbind(), members: members.unbind(), entries: PyList::empty(py).into_any().unbind(),
                          cursor: 0i64.into_py(py), enabled: true.into_py(py), morph_target: py.None(),
@@ -947,9 +947,9 @@ fn histories_key<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTu
                     [uid, cursor, n, tuple(&h.getattr(intern!(py, "members"))?)?]
                 }
             };
-            out.push(PyTuple::new(py, t));
+            out.push(PyTuple::new(py, t)?);
         }
-        Ok(PyTuple::new(py, out))
+        PyTuple::new(py, out)
     })
 }
 
@@ -975,7 +975,7 @@ fn scrub_fields<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
                 [cursor, n, h.getattr(intern!(py, "morph_target"))?]
             }
         };
-        Ok(PyTuple::new(py, t))
+        PyTuple::new(py, t)
     })
 }
 

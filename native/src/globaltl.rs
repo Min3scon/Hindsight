@@ -31,7 +31,7 @@ const UNPACK: &std::ffi::CStr = c"def u3(t):\n    a, b, c = t\n    return a, b, 
 fn pys(py: Python<'_>) -> PyResult<&Cache> {
     PYS.get_or_try_init(py, || {
         let b = py.import("builtins")?;
-        let modes = PyTuple::new(py, ["SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT"]);
+        let modes = PyTuple::new(py, ["SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT"])?;
         Ok(Cache {
             range: b.getattr("range")?.unbind(),
             max: b.getattr("max")?.unbind(),
@@ -155,7 +155,7 @@ fn range<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>, step: Option<i64>) -
 }
 
 fn tuple3<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>, c: &Bound<'py, PyAny>) -> Bound<'py, PyAny> {
-    PyTuple::new(a.py(), [a, b, c]).into_any()
+    PyTuple::new(a.py(), [a, b, c]).unwrap().into_any()
 }
 
 fn sort_reverse(l: &Bound<'_, PyList>) -> PyResult<()> {
@@ -225,7 +225,7 @@ fn groups_of<'py>(reg: &Bound<'py, PyAny>, vis: Option<&Bound<'py, PyAny>>) -> P
             let key = if !op.is_none() { int_(&op)? } else { seq.clone() };
             let item = tuple3(&seq, &uid, &int(py, i as i64));
             match by.get_item(&key)? {
-                None => by.set_item(key, PyList::new(py, [item]))?,
+                None => by.set_item(key, PyList::new(py, [item])?)?,
                 Some(g) => g.cast::<PyList>()?.append(item)?,
             }
         }
@@ -290,7 +290,7 @@ fn position_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict
         let out = PyDict::new(py);
         for (hid, d) in by.iter() {
             let top = add(&pys(py)?.max.bind(py).call1((&d,))?, &one)?;
-            let suf = owned(py, unsafe { ffi::PyNumber_Multiply(PyList::new(py, [&n]).as_ptr(), add(&top, &one)?.as_ptr()) })?;
+            let suf = owned(py, unsafe { ffi::PyNumber_Multiply(PyList::new(py, [&n])?.as_ptr(), add(&top, &one)?.as_ptr()) })?;
             let mut m = n.clone();
             for i in range(&sub(&top, &one)?, &int(py, -1), Some(-1))?.try_iter()? {
                 let i = i?;
@@ -371,7 +371,7 @@ fn plan_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
                         l
                     }
                 };
-                l.append(PyTuple::new(py, [&gi, &i]))?;
+                l.append(PyTuple::new(py, [&gi, &i])?)?;
             }
         }
         let one = int(py, 1);
@@ -389,7 +389,7 @@ fn plan_index<'py>(groups: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
                 gis.append(gi)?;
                 pref.append(&m)?;
             }
-            out.set_item(hid, PyTuple::new(py, [gis.into_any(), pref.into_any()]))?;
+            out.set_item(hid, PyTuple::new(py, [gis.into_any(), pref.into_any()])?)?;
         }
         Ok(out)
     })
@@ -490,7 +490,7 @@ fn transition<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, visible: Opti
                     let i = i?;
                     out.append(tuple3(&h.getattr(entries)?.get_item(&i)?.getattr(seq)?, &h.getattr(uid)?, &i))?;
                     let f = one && stroke(&h.getattr(entries)?.get_item(&i)?)?;
-                    free.set_item(PyTuple::new(py, [h.getattr(uid)?, i]), f)?;
+                    free.set_item(PyTuple::new(py, [h.getattr(uid)?, i])?, f)?;
                 }
                 Ok(())
             };
@@ -512,7 +512,7 @@ fn transition<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, visible: Opti
                         None => false,
                     })
                 };
-                if free.as_any().get_item(PyTuple::new(py, [&hid, &i]))?.is_truthy()? {
+                if free.as_any().get_item(PyTuple::new(py, [&hid, &i])?)?.is_truthy()? {
                     if let Some(k) = run.get_item(&hid)? {
                         let k: usize = k.extract()?;
                         moves[k] = (hid, cur, u);
@@ -536,7 +536,7 @@ fn transition<'py>(reg: &Bound<'py, PyAny>, g: &Bound<'py, PyAny>, visible: Opti
         }
         let out = PyList::empty(py);
         for (hid, cur, _) in moves {
-            out.append(PyTuple::new(py, [hid, cur]))?;
+            out.append(PyTuple::new(py, [hid, cur])?)?;
         }
         Ok(out)
     })
@@ -566,7 +566,7 @@ fn pivot_entry<'py>(reg: &Bound<'py, PyAny>, old_g: &Bound<'py, PyAny>, new_g: &
             max_(int(py, 0), sub(&min_(new_g.clone(), len_(groups)?)?, &one)?)?
         };
         let [_seq, hid, i] = unpack3(&groups.get_item(k)?.get_item(0)?)?;
-        Ok(PyTuple::new(py, [hid, i]).into_any().unbind())
+        Ok(PyTuple::new(py, [hid, i])?.into_any().unbind())
     })
 }
 
@@ -593,7 +593,7 @@ fn hist_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
             })
         };
         let (first, last) = (end(0)?, end(-1)?);
-        Ok(PyTuple::new(py, [members, n, first, last]))
+        PyTuple::new(py, [members, n, first, last])
     })
 }
 
@@ -639,14 +639,14 @@ fn extend<'py>(state: &Bound<'py, PyAny>, reg: &Bound<'py, PyAny>, vis: &Bound<'
             let [_seq, hid, i] = unpack3(&g.get_item(0)?)?;
             let e0 = reg.getattr(intern!(py, "histories"))?.get_item(hid)?.getattr(intern!(py, "entries"))?.get_item(i)?;
             if group_key(&e0)?.eq(&gk)? {
-                let l = owned(py, unsafe { ffi::PySequence_List(add(&g, &PyList::new(py, [&item]).into_any())?.as_ptr()) })?;
+                let l = owned(py, unsafe { ffi::PySequence_List(add(&g, &PyList::new(py, [&item])?.into_any())?.as_ptr()) })?;
                 l.cast::<PyList>()?.sort()?;
                 groups.set_item(gi, l)?;
                 return Ok(Some(groups));
             }
         }
     }
-    groups.append(PyList::new(py, [item]))?;
+    groups.append(PyList::new(py, [item])?)?;
     Ok(Some(groups))
 }
 
@@ -675,7 +675,7 @@ fn kept_groups<'py>(state: &Bound<'py, PyAny>, ver: &Bound<'py, PyAny>, reg: &Bo
         let next = reg.getattr(intern!(py, "next_seq"))?;
         let items = sigs.items();
         items.sort()?;
-        let key = PyTuple::new(py, [id_(reg), next, vis.clone(), items.to_tuple().into_any()]);
+        let key = PyTuple::new(py, [id_(reg), next, vis.clone(), items.to_tuple().into_any()])?;
         if get(state, intern!(py, "key"))?.eq(&key)? {
             return state.get_item(intern!(py, "groups"));
         }

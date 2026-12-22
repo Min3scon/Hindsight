@@ -636,7 +636,7 @@ impl Packer {
                 out.push(self.wref.call1(py, (e,)).unwrap_or_else(|_| py.None()));
             }
             out.extend(m.strong.iter().map(|w| w.clone_ref(py)));
-            Ok(PyList::new(py, out))
+            PyList::new(py, out)
         })
     }
 

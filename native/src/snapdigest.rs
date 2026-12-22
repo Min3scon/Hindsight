@@ -331,14 +331,14 @@ impl Dna<'_> {
             ptrs.set_item(k, (size, out, run, txt))?;
         }
         let idp = self.types.iter().position(|&x| x == b"IDProperty").and_then(|i| self.at.get(&i)).map_or(-1, |&x| self.strc[x].1 as i64);
-        Ok(PyTuple::new(py, [idp.into_py(py), ptrs.into_any().unbind()]))
+        PyTuple::new(py, [idp.into_py(py), ptrs.into_any().unbind()])
     }
 }
 
 fn dna_info<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     let py = raw.py();
     let none = || PyTuple::new(py, [(-1i64).into_py(py), PyDict::new(py).into_any().unbind()]);
-    let caught = |e: PyErr| if e.is_instance_of::<PyValueError>(py) { Ok(none()) } else { Err(e) };
+    let caught = |e: PyErr| if e.is_instance_of::<PyValueError>(py) { none() } else { Err(e) };
     let hs = match heads(raw) {
         Ok(h) => h.0,
         Err(e) => return caught(e),
@@ -354,7 +354,7 @@ fn dna_info<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>) -> PyResul
             Err(e) => return caught(e),
         }
     }
-    let Some((p, n)) = dna else { return Ok(none()) };
+    let Some((p, n)) = dna else { return none() };
     if kind(raw) != Kind::Bytes {
         // the reference's first read of what isn't bytes, for its error (a str's TypeError, a view's AttributeError)
         let d = raw.get_item(PySlice::new(py, p.wrapping_add(hs) as isize, p.wrapping_add(n) as isize, 1))?;
@@ -367,7 +367,7 @@ fn dna_info<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>) -> PyResul
     let buf = Buf::new(raw, false)?;
     match parse(sl(buf.bytes(), p.wrapping_add(hs), p.wrapping_add(n))) {
         Some(d) => d.info(py),
-        None => Ok(none()),
+        None => none(),
     }
 }
 
@@ -603,7 +603,7 @@ pub(crate) fn dna_of<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, d
     }
     let info = match dinfo.get_item(&did)? {
         Some(i) => i,
-        None => PyTuple::new(py, [(-1i64).into_py(py), PyDict::new(py).into_any().unbind()]).into_any(),
+        None => PyTuple::new(py, [(-1i64).into_py(py), PyDict::new(py).into_any().unbind()])?.into_any(),
     };
     Ok((dna, did, info))
 }
@@ -614,7 +614,7 @@ fn snapdigest_dna_digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny
     guard(|| {
         let (dna, did, info) = dna_of(raw, blocks, dinfo)?;
         let d = digest(raw, blocks, &info)?;
-        Ok(PyTuple::new(raw.py(), [dna.into_any(), did, d]))
+        PyTuple::new(raw.py(), [dna.into_any(), did, d])
     })
 }
 
