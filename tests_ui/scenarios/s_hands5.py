@@ -101,6 +101,7 @@ def time_lapse(d):
     d.note("playing", (bpy.context.screen.is_animation_playing, bpy.context.scene.frame_current))
     with d.override():
         bpy.ops.screen.animation_cancel(restore_frame=False)
+    d.note("before global off", (str(bpy.context.object), str(C.info(d))))
     sh.use_global = False
     yield 0.5
     yield from H.walk(d, "time lapse")

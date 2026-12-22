@@ -119,6 +119,7 @@ def two_modes(d):
     C.fresh_sphere(d, "Second")
     ob = bpy.data.objects["Second"]
     ob.location.x = 3
+    C.frame_view(d)
     yield 0.4
     C.set_mode(d, "SCULPT")
     yield 0.5
