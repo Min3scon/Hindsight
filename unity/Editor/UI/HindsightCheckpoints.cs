@@ -251,7 +251,29 @@ namespace Hindsight.Editor
             return state;
         }
 
+        /// <summary>This state with the objects <paramref name="ids"/> as <paramref name="find"/> has them in the scene now, for
+        /// <see cref="StepTo"/>. shortcut: each parent's list of children stays as it was, so new sibling order alone is not seen.</summary>
+        internal SceneState WithLive(IEnumerable<string> ids, Func<string, GameObject> find, Func<GameObject, string> idOf)
+        {
+            SceneState state = Clone();
+            foreach (string id in ids)
+            {
+                GameObject gameObject = find(id);
+                if (gameObject == null) state.Objects.Remove(id);
+                else if (!HindsightRecordFilter.Excludes(gameObject)) state.ReadObject(gameObject.transform, idOf);
+            }
+            return state;
+        }
+
         private void ReadTree(Transform transform, Func<GameObject, string> idOf)
+        {
+            if ((transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0) return; // as the recorder's walk: no step ever names these
+            ReadObject(transform, idOf);
+            ChildrenOf(transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty).Add(idOf(transform.gameObject));
+            foreach (Transform child in transform) ReadTree(child, idOf);
+        }
+
+        private void ReadObject(Transform transform, Func<GameObject, string> idOf)
         {
             GameObject gameObject = transform.gameObject;
             Component[] components = gameObject.GetComponents<Component>();
@@ -269,7 +291,6 @@ namespace Hindsight.Editor
                 if (components[i] != null) values[types[i] + "#" + index] = Recorded(HindsightPropertyValues.Read(components[i]), idOf);
             }
             string id = idOf(gameObject), parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
-            ChildrenOf(parentId).Add(id);
             Objects[id] = new RecordedObject
             {
                 State = new SceneObjectState
@@ -285,7 +306,6 @@ namespace Hindsight.Editor
                 },
                 Values = values
             };
-            foreach (Transform child in transform) ReadTree(child, idOf);
         }
 
         private static Dictionary<string, string> Recorded(Dictionary<string, string> values, Func<GameObject, string> idOf)
@@ -869,6 +889,7 @@ namespace Hindsight.Editor
         private const byte MetaRecord = 6;
         private const string CheckpointKind = "checkpoint";
         private const string BranchKind = "branch";
+        private const string FollowsKind = "follows"; // the .hindsight file the scene's next records come after
         private const string CursorKind = "cursor";
         private const string AliasKind = "alias";
         private const string SavedKind = "saved";
@@ -892,6 +913,7 @@ namespace Hindsight.Editor
             public string Id;
             public string From;                  // the branch it left, at step At (null for the main branch)
             public int At;
+            public int Shift;                    // while indexing: the steps before its first that this history lacks
             public readonly List<byte[]> Steps = new List<byte[]>();
             public readonly List<string> Metas = new List<string>();      // each step's meta JSON, as the timeline reads it
             public readonly List<Checkpoint> Checkpoints = new List<Checkpoint>(); // by step
@@ -909,6 +931,13 @@ namespace Hindsight.Editor
             public HashSet<Guid> FileIds;        // the steps the scene's .hindsight file held when it was read (#198)
             public int FileSteps;                // the main branch's first steps are the file's, not the journal's
             public bool FileDamaged;             // the file could not be read: never overwritten
+            public long? FileMark;               // the file as last read or written; another one there is never overwritten (#284)
+            public long? Follows;                // the file the journal's last records come after (Base)
+            public CheckpointHeader Other;       // while indexing: they came after another file than the one there
+            public Branch Aside;                 // while indexing: the branch those records go on
+            public bool Away;                    // the scene is deleted: read again when it is back (#310)
+            public bool Made;                    // no file was there at open: this one was written then, from the journal
+            public string OwnFile;               // where this history goes while another file is in its place, or null
             public SceneState Current;           // the state after the last step, when checkpoints are kept
             public SceneState Cached;            // the last jump's state, at CachedAt
             public int CachedAt = -1;
@@ -1078,6 +1107,7 @@ namespace Hindsight.Editor
         private string Advance(string sceneId)
         {
             SceneHistory h = History(sceneId);
+            NoteFile(sceneId);
             if (h.Cursor >= 0 && h.Cursor < h.Steps.Count)
             {
                 Settle(); // the fork copies the checkpoints made so far
@@ -1128,6 +1158,7 @@ namespace Hindsight.Editor
 
         private void WriteMeta(CheckpointHeader header, byte[] payload)
         {
+            NoteFile(header.scene);
             journal.Append(MetaRecord, Encoding.UTF8.GetBytes(JsonUtility.ToJson(header)), payload);
             journal.Flush(false);
         }
@@ -1307,7 +1338,15 @@ namespace Hindsight.Editor
 
         private SceneHistory History(string sceneId)
         {
-            if (!scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h))
+            if (scenes.TryGetValue(sceneId ?? string.Empty, out SceneHistory h) && h.Away && fileOf(sceneId) != null)
+            {
+                scenes.Remove(sceneId);
+                journal.Flush(false);
+                Index(journal.Read().FindAll(r => SceneOf(r) == sceneId));
+                KeepAsides();
+                return History(sceneId);
+            }
+            if (h == null)
             {
                 scenes[sceneId ?? string.Empty] = h = new SceneHistory();
                 h.Active = BranchNamed(h, MainBranch);
@@ -1400,7 +1439,8 @@ namespace Hindsight.Editor
                     catch (InvalidDataException) { continue; }
                     SceneHistory h = History(step.SceneId);
                     if (h.FileIds != null && h.FileIds.Contains(step.Id)) continue; // saved into the file before a crash trimmed the journal
-                    Branch b = BranchNamed(h, step.BranchId);
+                    Branch b = Line(h, step.BranchId, true);
+                    if (ReferenceEquals(b, h.Aside)) json = Relabel(json, b.Id);
                     b.Steps.Add(record.Payload);
                     b.Metas.Add(json);
                     Switch(h, b);
@@ -1416,16 +1456,20 @@ namespace Hindsight.Editor
                     SceneHistory h = History(header.scene);
                     if (header.kind == CheckpointKind)
                     {
-                        Branch b = BranchNamed(h, header.branch);
-                        AddCheckpoint(b.Checkpoints, new Checkpoint { Step = Math.Min(header.step, b.Steps.Count), Blob = record.Payload, Crc = header.crc, Raw = header.raw });
+                        Branch b = Line(h, header.branch, false);
+                        if (header.step < b.Shift) continue;
+                        AddCheckpoint(b.Checkpoints, new Checkpoint { Step = Math.Min(header.step - b.Shift, b.Steps.Count), Blob = record.Payload, Crc = header.crc, Raw = header.raw });
                     }
                     else if (header.kind == BranchKind && !string.IsNullOrEmpty(header.branch))
                     {
-                        Branch from = BranchNamed(h, header.from), b = BranchNamed(h, header.branch);
-                        Fork(from, b, Math.Max(0, Math.Min(header.step, from.Steps.Count)));
+                        Branch from = Line(h, header.from, false), b = BranchNamed(h, header.branch);
+                        if (header.step < from.Shift) b.Shift = header.step; // it left inside a file that is not there: its own steps only
+                        else { Fork(from, b, Math.Min(header.step - from.Shift, from.Steps.Count)); b.Shift = from.Shift; }
                         Switch(h, b);
                         h.Cursor = -1;
                     }
+                    else if (header.kind == FollowsKind) { h.Follows = header.crc; h.Other = header.crc == Base(h) ? null : header; }
+                    else if (h.Aside != null) continue; // KeepAsides says where the scene is
                     else if (header.kind == SavedKind) { h.SavedBranch = header.branch ?? MainBranch; h.SavedStep = header.step; h.SavedFile = header.file; }
                     else if (header.kind == CursorKind && h.Branches.TryGetValue(header.branch ?? MainBranch, out Branch at))
                     {
