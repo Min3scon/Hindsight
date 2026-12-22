@@ -45,6 +45,7 @@ New:
 - Record everything records hair curves and point clouds through their attributes.
 - Record everything records particle settings: count, hair length, emission and display.
 - A deleted light, camera, curve, text, lattice, metaball or volume comes back with its settings and shape even after saving and opening the file.
+- Opening a file in Blender 4.2 no longer adds a step "Changes Outside Hindsight" that nobody made when the file keeps particle settings with a fake user. Comparing such data with its recorded version could also damage Blender's Python memory (Blender up to 5.2.5): fixed.
 - Bring back: when a step refers to a parent or constraint target that is deleted now, the Warnings panel offers to bring it back.
 - Record everything: adding, removing, renaming and reordering vertex groups and shape keys, and switching the active UV map, now come back when you go back and forward.
 - Going back over a remesh or another topology change gives back vertex group weights and shape keys, also without Record everything (meshes up to 300,000 vertices).
