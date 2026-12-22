@@ -32,7 +32,7 @@ def test_first_stroke_starts_history():
     h = runtime.history_of(ob)
     assert len(h.entries) == 1 and h.cursor == 1
     info = runtime.scrub_info(C)
-    assert info["pos"] == 1 and info["len"] == 1 and info["cap"] == 10000
+    assert info["pos"] == 1 and info["len"] == 1 and "cap" not in info
 
 
 def test_all_channels_scrub_exact():
@@ -453,18 +453,17 @@ def test_read_buffers_follow_the_last_mesh():
     assert set(meshio._bufs) <= set(meshio.channel_keys(b.data, sculpt_only=True))
 
 
-def test_cap_and_memory_eviction():
+def test_no_step_cap():
+    """Decision 3 (#283): the step cap is gone; more steps than the old cap of 5 all stay."""
     H.fresh()
-    SETTINGS.max_steps = 5
     ob = H.make_mesh(1000)
     H.enter(ob, "SCULPT")
     for i in range(8):
         H.fake_stroke(ob, i); H.commit(ob)
     h = runtime.history_of(ob)
-    assert len(h.entries) == 5 and h.cursor == 5
-    SETTINGS.max_steps = 10000
+    assert len(h.entries) == 8 and h.cursor == 8
     runtime.goto(C, 0)
-    runtime.goto(C, 5)
+    runtime.goto(C, 8)
 
 
 def test_stroke_end_debounce():
@@ -498,6 +497,6 @@ for f in [test_stroke_end_debounce, test_materials_warning, test_first_stroke_st
           test_edit_mode_grouping, test_topology_snapshot, test_topology_step_owns_its_before,
           test_fingerprint_streamed_same_digest, test_turn_off_on_and_reset, test_turn_on_in_sculpt_mode_with_record_everything,
           test_delete_past_keeps_later, test_per_object_and_global, test_excluded_objects,
-          test_cap_and_memory_eviction, test_read_buffers_follow_the_last_mesh]:
+          test_no_step_cap, test_read_buffers_follow_the_last_mesh]:
     H.run(f)
 H.finish()
