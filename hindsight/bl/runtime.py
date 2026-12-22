@@ -2231,8 +2231,8 @@ OUTSIDE_RECORD_TEXT = ("What this file notes about {name} can't be read, so you 
 OPENING_MAX = 256 << 20     # bytes of steps unpacked to compare a file with its history, all objects together, ...
 OPENING_MESHES = 8          # ... and this many times the size of each mesh as it is now
 OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and four times the size of the file itself
-WALL_TEXT = ("You can't go {way} past step {n}: the mesh was changed outside Hindsight there, so the steps {side} it "
-             "don't fit")
+WALL_TEXT = ("You can't go {way} past step {n}. The mesh was changed without "
+             "Hindsight\u00a0there.")       # a no-break space: "there." isn't left alone on a line in the sidebar
 _TOLD = [False]             # was the refusal of this drag said already?
 
 
@@ -2244,7 +2244,7 @@ def _refused(h, pos: int) -> str:
         return ""
     back = pos < lo
     text = WALL_TEXT if is_wall(h.entries[lo - 1 if back else hi]._bc[0]) else STOPPED_TEXT
-    return text.format(way="back" if back else "forward", n=lo if back else hi, side="before" if back else "after")
+    return text.format(way="back" if back else "forward", n=lo if back else hi)
 
 
 def refusal(context, pos: int) -> str:

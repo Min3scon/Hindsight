@@ -68,7 +68,8 @@ class HINDSIGHT_OT_goto(bpy.types.Operator):
 
 
 class HINDSIGHT_OT_drag_end(bpy.types.Operator):
-    """Blender doesn't say when a slider in the sidebar is let go of: this waits for it beside the drag"""
+    """Blender doesn't say when a slider in the sidebar is let go of, or a number typed into it is done: this waits
+    for it"""
     bl_idname = "hindsight.drag_end"
     bl_label = "Wait for the end of a drag"
     bl_options = {'INTERNAL'}
@@ -79,7 +80,7 @@ class HINDSIGHT_OT_drag_end(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, _context, event):
-        if event.type != 'LEFTMOUSE':
+        if event.type not in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER', 'ESC'}:
             return {'PASS_THROUGH'}
         self.cancel(_context)
         return {'FINISHED', 'PASS_THROUGH'}

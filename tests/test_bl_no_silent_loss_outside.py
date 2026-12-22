@@ -137,7 +137,7 @@ def test_a_refused_jump_says_why():
     H.enter(ob, "SCULPT")
     H.fake_stroke(ob, 7, n=80)
     assert runtime.commit(ob) is not None and h.reach() == (4, 5)
-    why = "You can't go back past step 4: the mesh was changed outside Hindsight there, so the steps before it don't fit"
+    why = "You can't go back past step 4. The mesh was changed without Hindsight\u00a0there."
     bar, said = {"bar": (0.0, 0.0, 100.0, 10.0)}, []
     keep = runtime.flash_status, scrubber.THROTTLE
     runtime.flash_status, scrubber.THROTTLE = lambda text, seconds=12.0: said.append(text), 0.0

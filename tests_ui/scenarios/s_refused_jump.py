@@ -7,7 +7,7 @@ import bpy
 import common as C
 from s_slider_layout import _pixel
 
-WHY = "You can't go back past step 4"
+WHY = "You can't go back past step 4. The mesh was changed without Hindsight\u00a0there."
 
 
 def _find(d, wanted, seconds, y_from=None):
@@ -33,15 +33,41 @@ def _on_slider(d):
         return False
 
 
-def _sidebar_drag(d, at, rest):
+def _over(d, at):
+    for dx in (4, 0):       # a button takes a press or a key only after the mouse has come over it
+        d.ev("MOUSEMOVE", x=at[0] + dx, y=at[1])
+        yield 0.1
+
+
+def _sidebar_drag(d, at, rest=0.05, by=10, steps=20, end="LEFTMOUSE"):
     x, y = at
     d.ev("LEFTMOUSE", "PRESS", x=x, y=y)
     yield 0.1
-    for k in range(1, 21):
-        d.ev("MOUSEMOVE", x=x - 10 * k, y=y)
+    for k in range(1, steps + 1):
+        d.ev("MOUSEMOVE", x=x - by * k, y=y)
         yield rest if k in (9, 13) else 0.05
-    d.ev("LEFTMOUSE", "RELEASE", x=x - 200, y=y)
-    yield 0.3
+    if end != "LEFTMOUSE":
+        d.ev(end, "PRESS")
+        yield 0.2
+        d.ev(end, "RELEASE")
+        yield 0.2
+    d.ev("LEFTMOUSE", "RELEASE", x=x - by * steps, y=y)
+    yield 0.5
+
+
+def _edge_drag(d, by):
+    """Generator: drag the left edge of the sidebar; the edge takes the mouse just outside of it."""
+    ui = d.view3d()[3]
+    x, y = ui.x - 2, ui.y + 60
+    for dx in (-6, 0):
+        d.ev("MOUSEMOVE", x=x + dx, y=y)
+        yield 0.1
+    d.ev("LEFTMOUSE", "PRESS", x=x, y=y)
+    for k in range(1, 6):
+        d.ev("MOUSEMOVE", x=x + by * k // 5, y=y)
+        yield 0.05
+    d.ev("LEFTMOUSE", "RELEASE", x=x + by, y=y)
+    yield 0.5
 
 
 def run(d):
@@ -105,6 +131,7 @@ def _run(d, rt, said, tips, asked):
         rt.goto(bpy.context, 5)
         yield 0.4
         asked.clear()
+        yield from _over(d, at)
         yield from _sidebar_drag(d, at, 0.7)
         out = [t for pos, t in asked if pos < 4]
         d.check(f"sidebar, {turn}: refused before and after a rest",
@@ -113,19 +140,60 @@ def _run(d, rt, said, tips, asked):
         said.clear()
     d.check("nothing is left waiting for the button", getattr(rt, "_HELD", [None])[0] is None)
 
+    rt.goto(bpy.context, 5)
+    yield 0.4
+    yield from _over(d, at)
+    for turn, start in (("a short drag", at), ("pressed again where it was let go of", (at[0] - 60, at[1]))):
+        asked.clear()
+        yield from _sidebar_drag(d, start, by=6, steps=10)
+        d.check(f"sidebar, {turn}: moves and says why", asked and len(said) == 1, (asked, said))
+        said.clear()
+
+    rt.goto(bpy.context, 5)
+    yield 0.4
+    yield from _over(d, at)
+    yield from _sidebar_drag(d, at, end="ESC")
+    d.check("Esc in the middle of a drag: back where it began", h.cursor == 5 and len(said) == 1, (h.cursor, said))
+    said.clear()
+
+    for name, char in (("TWO", "2"), ("ONE", "1")):
+        yield from _over(d, at)
+        for key, text in (("RET", ""), (name, char), ("RET", "")):
+            d.ev(key, "PRESS", **({"unicode": text} if text else {}))
+            yield 0.15
+            d.ev(key, "RELEASE")
+            yield 0.15
+        d.check(f"{char} typed into the slider: says why", h.cursor == 4 and len(said) == 1, (h.cursor, said))
+        said.clear()
+    d.check("nothing is left waiting for a key", getattr(rt, "_HELD", [None])[0] is None)
+
+    sh = bpy.context.scene.hindsight
+    sh.movie_mode = True
+    frame = bpy.context.scene.frame_current
+    with d.override():
+        bpy.ops.screen.animation_play()
+    yield 2.5
+    with d.override():
+        bpy.ops.screen.animation_cancel(restore_frame=False)
+    yield 0.3
+    d.check("Movie Mode plays the steps in reach and refuses nothing",
+            bpy.context.scene.frame_current != frame and not said and len(h.entries) == 5 and h.cursor in (4, 5),
+            (frame, bpy.context.scene.frame_current, said, len(h.entries), h.cursor))
+    sh.movie_mode = False
+    said.clear()
+    rt.goto(bpy.context, 5)
+    yield 0.4
+
     got = yield from _find(d, lambda: any(p < 4 for p, _t in tips), 1.3, at[1] - 20)
     d.shot("refused_tooltip")
-    _w, _a, _r, ui, _s = d.view3d()
-    x, y = ui.x + 1, ui.y + 60
-    for name, by in (("wide", -260), ("narrow", 400)):
-        d.ev("MOUSEMOVE", x=x, y=y)
-        yield 0.1
-        d.ev("LEFTMOUSE", "PRESS", x=x, y=y)
-        for k in range(1, 6):
-            d.ev("MOUSEMOVE", x=x + by * k // 5, y=y)
-            yield 0.05
-        d.ev("LEFTMOUSE", "RELEASE", x=x + by, y=y)
-        yield 0.5
-        d.shot("refused_sidebar_" + name)
-        x = d.view3d()[3].x + 1
-    d.check("a greyed row shows why", got is not None and any(p < 4 and WHY in t for p, t in tips), tips)
+    if bpy.app.version >= (5, 0, 0):        # 4.2 shows no tooltip on a greyed row: the sentence stands above the list
+        d.check("a greyed row shows why", got is not None and any(p < 4 and WHY in t for p, t in tips), tips)
+    widths = [d.view3d()[3].width]
+    for want in (420, 220, 180, 150, 120, 90):
+        yield from _edge_drag(d, widths[-1] - want)
+        ui = d.view3d()[3]
+        if ui.width <= 1 or ui.width == widths[-1]:
+            break
+        widths.append(ui.width)
+        d.shot(f"refused_sidebar_{ui.width}")
+    d.check("the sidebar was made wider and narrower", max(widths) > widths[0] > min(widths), widths)
