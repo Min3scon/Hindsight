@@ -587,6 +587,158 @@ def test_a_jump_over_a_change_of_mesh_undone_and_redone_cuts_no_step():
     assert not bad, " ## ".join(bad)
 
 
+def multires_in_object_mode(d):
+    """#524 by hand: nothing recorded yet, a Multires modifier with a level in Object Mode, a move, a turn"""
+    ob = bpy.data.objects[d.names[0]]
+    C.view_layer.objects.active = ob
+    ob.select_set(True)
+    bpy.ops.object.modifier_add(type="MULTIRES")
+    bpy.ops.object.multires_subdivide(modifier=ob.modifiers[-1].name)
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message="Subdivide")
+    datarec.finish_operation("Subdivide")
+    d.learn()
+    d.change("location")
+    d.change("rotation_euler")
+
+
+def dragged(d, to):
+    """the big slider, slowly, one position after the other, with Hindsight's timer in between"""
+    h = d.hist(d.names[0])
+    runtime.begin_drag()
+    step = 1 if to > h.cursor else -1
+    for p in range(h.cursor + step, to + step, step):
+        runtime.goto(C, p, False)
+        C.view_layer.update()
+        runtime._tick_once()
+    runtime.goto(C, to, True)
+    C.view_layer.update()
+    runtime._tick_once()
+
+
+def test_the_slider_over_a_multires_modifier_added_in_object_mode():
+    """#524: to the start and to the end again. The last step became a "Change" nobody made, the modifier was gone."""
+    d = Desk()
+    try:
+        multires_in_object_mode(d)
+        h, ob = d.hist("Ball"), bpy.data.objects["Ball"]
+        ids, end = [e.seq for e in h.entries], d.look("Ball")
+        for to in (0, len(ids), 0, len(ids)):
+            dragged(d, to)
+            now = [e.seq for e in h.entries]
+            assert now == ids and h.cursor == to, f"to {to}: at {h.cursor}, {len(ids)} steps, now {now} for {ids}"
+        assert d.look("Ball") == end, "the end no longer looks as it did"
+        assert [m.total_levels for m in ob.modifiers if m.type == "MULTIRES"] == [1], [m.type for m in ob.modifiers]
+    finally:
+        d.close()
+
+
+def test_a_scene_a_little_different_after_a_jump_writes_and_cuts_no_step():
+    """The rule itself, whatever the reason: Blender keeps something else than what a jump wrote. That is no one's
+    change. A real change after it is a step behind the others, and cuts none."""
+    bad, orig = [], runtime._after_mesh_write
+
+    def nudged(ob):
+        orig(ob)
+        ob.data.vertices[0].co.x += 0.25
+        ob.data.update()
+
+    for mode in ("OBJECT", "SCULPT"):
+        for drag in (False, True):
+            d = Desk()
+            try:
+                four_changes(d, None)
+                h, ob = d.hist("Ball"), bpy.data.objects["Ball"]
+                ids = [e.seq for e in h.entries]
+                H.enter(ob, mode)
+                runtime._after_mesh_write = nudged
+                if drag:
+                    runtime.begin_drag()
+                    runtime.goto(C, 3, False)
+                    C.view_layer.update()
+                    runtime._tick_once()
+                runtime.goto(C, 2)
+                runtime._after_mesh_write = orig
+                C.view_layer.update()
+                datarec.mark(next(iter(h.members)), True)
+                if mode == "SCULPT":
+                    H.commit(ob)
+                datarec.flush_pending()
+                now = [e.seq for e in h.entries]
+                assert now == ids and h.cursor == 2, f"{len(ids)} steps, now {len(now)}, at {h.cursor}"
+                ob.data.vertices[5].co.z += 1
+                ob.data.update()
+                datarec.mark(next(iter(h.members)), True)
+                if mode == "SCULPT":
+                    H.commit(ob)
+                datarec.flush_pending()
+                now = [e.seq for e in h.entries]
+                assert now[:-1] == ids, f"a real change: {len(ids)} steps, now {len(now)}"
+            except Exception as e:
+                bad.append(f"{mode} drag={drag}: {type(e).__name__}: {e}"[:200])
+            finally:
+                runtime._after_mesh_write = orig
+                H.enter(bpy.data.objects["Ball"], "OBJECT")
+                d.close()
+    assert not bad, " ## ".join(bad)
+
+
+def test_a_real_change_right_after_a_jump_is_a_step():
+    """The other half of the rule: what is done after a jump, an undo or a redo is recorded there, at once too, by a
+    script too (no undo push, no view layer update, no timer in between), in every mode."""
+    bad = []
+
+    def moved(ob):
+        ob.location.x += 1
+
+    def pushed(ob):
+        ob.data.vertices[3].co.z += 1
+        ob.data.update()
+
+    def edited(ob):
+        import bmesh
+        bm = bmesh.from_edit_mesh(ob.data)
+        bm.verts.ensure_lookup_table()
+        bm.verts[3].co.z += 1
+        bmesh.update_edit_mesh(ob.data)
+
+    for special in (None, another_mesh):
+        for way in ("jump", "undo", "redo"):
+            for mode, act in (("OBJECT", moved), ("OBJECT", pushed), ("EDIT", edited), ("SCULPT", pushed)):
+                d = Desk()
+                what = f"{special and special.__name__} {way} {mode} {act.__name__}"
+                try:
+                    four_changes(d, special)
+                    h, ob = d.hist("Ball"), bpy.data.objects["Ball"]
+                    size = len(h.entries)
+                    runtime.goto(C, 2)
+                    if way != "jump":
+                        bpy.ops.ed.undo()
+                    if way == "redo":
+                        bpy.ops.ed.redo()
+                    ob = bpy.data.objects["Ball"]
+                    at = h.cursor
+                    if mode != "OBJECT":
+                        H.enter(ob, mode)
+                    act(ob)
+                    want = None if mode == "EDIT" else d.look("Ball")
+                    if mode == "EDIT":
+                        H.enter(ob, "OBJECT")
+                        want = d.look("Ball")
+                    if mode == "SCULPT":
+                        H.commit(ob)
+                    runtime.goto(C, 0)
+                    assert len(h.entries) == at + 1, f"made at {at} of {size}: {len(h.entries)} steps"
+                    runtime.goto(C, at + 1)
+                    assert d.look("Ball") == want, "the change isn't in the step"
+                except Exception as e:
+                    bad.append(f"{what}: {type(e).__name__}: {e}"[:160])
+                finally:
+                    H.enter(bpy.data.objects["Ball"], "OBJECT")
+                    d.close()
+    assert not bad, " ## ".join(bad)
+
+
 def test_undo_after_the_sidebar_slider():
     """The sidebar's and the header popover's slider: one property, each value a finished jump on Blender's undo"""
     moved_then_undone(lambda p: setattr(C.window_manager, "hindsight_step", p))
