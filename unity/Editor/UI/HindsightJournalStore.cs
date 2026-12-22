@@ -59,6 +59,8 @@ namespace Hindsight.Editor
             var have = new HashSet<Guid>(IdsOf(records));
             var moved = new List<Guid>();
             int left = 0;
+            long unread = 0;
+            string damage;
             try
             {
                 using (var old = new HistoryJournal(oldJournal, true))
@@ -80,6 +82,8 @@ namespace Hindsight.Editor
                         }
                         offset = page.NextOffset;
                     } while (page.HasMore);
+                    damage = old.Damage;
+                    unread = old.IncompleteTailBytes;
                 }
             }
             catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is InvalidOperationException)
@@ -93,6 +97,15 @@ namespace Hindsight.Editor
             var now = new HashSet<Guid>(IdsOf(records));
             foreach (Guid id in moved)
                 if (!now.Contains(id)) throw new IOException("Hindsight: a step of the old history file did not reach " + JournalPath + "; the old file is kept.");
+            if (damage != null)
+            {
+                // Out of the way, so it is neither read nor reported at every start (#369).
+                string aside = oldJournal + ".damaged";
+                if (File.Exists(aside)) aside = oldJournal; else File.Move(oldJournal, aside);
+                Debug.LogWarning("Hindsight: the last " + unread + " bytes of the old history file are damaged (" + damage + ") and could not be read"
+                    + (left > 0 ? "; " + left + " steps before them are damaged too" : "") + ". The other steps were moved; the old file is kept as " + aside + ".");
+                return records;
+            }
             if (left > 0)
             {
                 Debug.LogWarning("Hindsight: " + left + " steps of the old history file " + oldJournal + " are damaged and were left out; the file is kept.");
@@ -489,9 +502,7 @@ namespace Hindsight.Editor
         /// the scene's values, not the asset).</summary>
         public void PurgeAssets(IEnumerable<string> assets)
         {
-            var gone = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string asset in assets)
-                if (Guid.TryParseExact(asset ?? string.Empty, "N", out Guid guid) && guid != Guid.Empty) gone.Add(guid.ToString("N"));
+            HashSet<string> gone = GuidsOf(assets);
             if (gone.Count == 0) return;
             Settle();
             foreach (KeyValuePair<string, SceneHistory> pair in new List<KeyValuePair<string, SceneHistory>>(scenes))
@@ -503,29 +514,55 @@ namespace Hindsight.Editor
                 bool changed = false;
                 // A branch shares its parent's payloads; each one's marker is shared the same way.
                 var markers = new Dictionary<byte[], KeyValuePair<byte[], string>>();
-                foreach (Branch b in h.Branches.Values)
-                    for (int i = 0; i < b.Steps.Count; i++)
-                    {
-                        if (markers.TryGetValue(b.Steps[i], out KeyValuePair<byte[], string> made)) { b.Steps[i] = made.Key; b.Metas[i] = made.Value; continue; }
-                        string meta = b.Metas[i];
-                        if (!meta.Contains("\"hasAssets\":false") && !ContainsAny(meta, gone)) continue;
-                        HistoryRecord r = RecordOf(meta, b.Steps[i]);
-                        if (r.IsAssetDeleted) continue;
-                        bool holds = !r.HasAssetManifest;
-                        foreach (string guid in r.AssetGuids) holds |= gone.Contains(guid);
-                        if (!holds) continue;
-                        var marker = new HistoryRecord(r.Id, r.UtcTicks, r.SceneId, r.BranchId, "asset-deleted", 1, new byte[0], r.HasAssetManifest ? r.AssetGuids : null);
-                        markers[b.Steps[i]] = made = new KeyValuePair<byte[], string>(new byte[0], JsonUtility.ToJson(Meta.Of(marker)));
-                        b.Steps[i] = made.Key;
-                        b.Metas[i] = made.Value;
-                        changed = true;
-                    }
+                foreach (Branch b in h.Branches.Values) changed |= Purge(b.Steps, b.Metas, gone, markers);
                 if (!changed) continue;
                 h.Cached = h.Decoded = null;
                 h.CachedAt = -1;
                 h.DecodedFrom = null;
                 if (!SaveFile(sceneId, h)) Rewrite(new[] { sceneId });
             }
+        }
+
+        /// <summary>The same for a .hindsight file that no scene reads, such as a copy beside a scene's own file.</summary>
+        internal static void PurgeCopy(string path, IEnumerable<string> assets)
+        {
+            HashSet<string> gone = GuidsOf(assets);
+            HindsightFileContents contents = HindsightFile.Read(path);
+            if (contents.Damage != null) throw new InvalidDataException(contents.Damage);
+            if (!Purge(contents.Steps, contents.Metas, gone, new Dictionary<byte[], KeyValuePair<byte[], string>>())) return;
+            HindsightFile.Write(path, contents);
+            string asset = AssetPath(path);
+            if (asset != null) AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceUpdate);
+        }
+
+        private static HashSet<string> GuidsOf(IEnumerable<string> assets)
+        {
+            var guids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string asset in assets)
+                if (Guid.TryParseExact(asset ?? string.Empty, "N", out Guid guid) && guid != Guid.Empty) guids.Add(guid.ToString("N"));
+            return guids;
+        }
+
+        private static bool Purge(List<byte[]> steps, List<string> metas, HashSet<string> gone, Dictionary<byte[], KeyValuePair<byte[], string>> markers)
+        {
+            bool changed = false;
+            for (int i = 0; i < steps.Count; i++)
+            {
+                if (markers.TryGetValue(steps[i], out KeyValuePair<byte[], string> made)) { steps[i] = made.Key; metas[i] = made.Value; continue; }
+                string meta = metas[i];
+                if (!meta.Contains("\"hasAssets\":false") && !ContainsAny(meta, gone)) continue;
+                HistoryRecord r = RecordOf(meta, steps[i]);
+                if (r.IsAssetDeleted) continue;
+                bool holds = !r.HasAssetManifest;
+                foreach (string guid in r.AssetGuids) holds |= gone.Contains(guid);
+                if (!holds) continue;
+                var marker = new HistoryRecord(r.Id, r.UtcTicks, r.SceneId, r.BranchId, "asset-deleted", 1, new byte[0], r.HasAssetManifest ? r.AssetGuids : null);
+                markers[steps[i]] = made = new KeyValuePair<byte[], string>(new byte[0], JsonUtility.ToJson(Meta.Of(marker)));
+                steps[i] = made.Key;
+                metas[i] = made.Value;
+                changed = true;
+            }
+            return changed;
         }
 
         private static bool ContainsAny(string text, HashSet<string> words)

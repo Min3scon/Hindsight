@@ -77,7 +77,7 @@ namespace Hindsight.Editor
             {
                 if (!IsScene(movedAssets[i])) continue;
                 string from = HindsightFile.SiblingOf(movedFromAssetPaths[i]), to = HindsightFile.SiblingOf(movedAssets[i]);
-                if (!File.Exists(from) || File.Exists(to)) continue; // it moved with the scene, or something else is in the way
+                if (!Named(from) || Named(to)) continue; // it moved with the scene, or something else is in the way
                 string error = AssetDatabase.MoveAsset(from, to);
                 if (!string.IsNullOrEmpty(error)) Debug.LogError("Hindsight could not move the history " + from + " with its scene: " + error);
             }
@@ -95,6 +95,10 @@ namespace Hindsight.Editor
             }
             if (gone.Count > 0) HindsightSceneCapture.PurgeAssets(gone);
         }
+
+        /// <summary>A file with exactly this name, also on a disk that takes "level" and "Level" for one file (#368).</summary>
+        private static bool Named(string path)
+            => File.Exists(path) && Array.Exists(Directory.GetFiles(Path.GetDirectoryName(path)), f => Path.GetFileName(f) == Path.GetFileName(path));
 
         private static bool IsScene(string path) => path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
     }
