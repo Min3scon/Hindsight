@@ -135,7 +135,7 @@ def walk(ops, reopen=False, saved_at=None):
     finally:
         log.error_once = keep
         shutil.rmtree(tmp, ignore_errors=True)
-    assert not bad, f"{len(bad)} wrong: " + " | ".join(dict.fromkeys(bad[:6]))
+    assert not bad, f"{len(bad)} wrong: " + " | ".join([b[:160] for b in dict.fromkeys(bad)][:40])
     return left
 
 
