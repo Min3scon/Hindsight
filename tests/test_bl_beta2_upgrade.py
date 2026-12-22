@@ -142,6 +142,27 @@ def test_unsaved_strokes_after_a_crash():
     into_the_blend_and_alone(blend, want["S"] + want["S_unsaved"], want["O"], "crash")
 
 
+def test_beta2s_limits_drop_nothing():
+    """#468: beta 2's limit of 3 steps per object, still in the preferences, takes nothing from a beta 2 file: not on
+    opening, not from the crash journal, not in the first save."""
+    for case in ("folder", "embed", "both", "crash"):
+        blend, want = place(case)
+        s = want["S"] + (want["S_unsaved"] if case == "crash" else [])
+        SETTINGS.crash_recovery = "INTERRUPTED"
+        try:
+            H.fresh()
+            H.beta2_limits()
+            SETTINGS.crash_recovery = "INTERRUPTED"
+            prefs.FORCE["record_scope"] = "SCULPT"
+            bpy.ops.wm.open_mainfile(filepath=blend)
+            check(s, want["O"], f"{case}, beta 2's limits", opened_at=len(want["S"]) - 1)
+            bpy.ops.wm.save_mainfile()
+            bpy.ops.wm.open_mainfile(filepath=blend)
+            check(s, want["O"], f"{case}, beta 2's limits, saved", opened_at=len(s) - 1)
+        finally:
+            SETTINGS.crash_recovery = "LAST_SAVED"
+
+
 def test_last_save_after_a_crash():
     blend, want = place("crash")
     SETTINGS.crash_recovery = "LAST_SAVED"
@@ -313,7 +334,7 @@ def test_a_newer_hindsights_folder_stays_pointed_at():
 if __name__ == "__main__":
     try:
         for t in (test_history_folder_file, test_history_inside_the_blend, test_saved_both_ways,
-                  test_unsaved_strokes_after_a_crash, test_last_save_after_a_crash,
+                  test_unsaved_strokes_after_a_crash, test_beta2s_limits_drop_nothing, test_last_save_after_a_crash,
                   test_first_save_after_a_v1_journal_starts_it_again, test_moved_without_its_folder,
                   test_saved_without_its_folder, test_steps_made_without_its_folder, test_folder_not_read_after_the_save, test_history_folder_file_saved_out_of_memory,
                   test_a_newer_hindsights_folder_stays_pointed_at):

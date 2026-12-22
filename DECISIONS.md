@@ -118,7 +118,10 @@ as the only persistent state. Decisions taken for that plan:
   through Blender's save-to-disk operators, so it must be transactional: a failure may never lose a sculpt.
 - Not recordable, each with a note in the tab: data linked from another .blend, an add-on's own Python
   state, files on disk (image files, baked caches), preferences and window layout.
-- Step cap: preference up to 100,000, default 10,000. Names: swaps inside one jump are resolved; an
+- No recorded step ever goes by itself: not by number, size or memory, in neither app, and there is no option for it
+  (owner, 2026-12-22, #468; before: a step cap, default 10,000). Near a big size Hindsight only warns. Steps go only
+  when the person chooses it at that moment. A limit set in an older version is ignored.
+- Names: swaps inside one jump are resolved; an
   object the user didn't scrub is never renamed. Collections are recorded with Record > Everything.
 - The site is changed only by a release (the download and the generated changelog page). A line of the
   Limitations page changes when its feature has passed the gate in real Blender.
@@ -157,7 +160,7 @@ use the Ponytail and CodeOptiX repositories to optimise; rewrite in Rust.
 - The file on disk holds every mesh as it was at the last save and recovery never changes a mesh. So the
   rule for every recovered history is: the saved state is at its cursor, and what the session recorded
   since is ahead of it. Everything in replay follows from that.
-- Steps the session dropped (step cap, memory limit, Delete earlier steps) that lie at or after the saved
+- Steps the session dropped (Delete earlier steps; in beta 2 also its step cap and memory limit) that lie at or after the saved
   state are kept. The recovered history can be longer than the cap; it is trimmed once its cursor moves on.
 - A session that went back past the saved state and recorded there removed the steps that lead to the
   file's mesh. Those new steps are left out, with a note. They could be kept only by adding steps that
@@ -516,7 +519,7 @@ Checklist items that were checked and are NOT the cause:
 1. **Stroke-end detection**: a depsgraph handler marks the object dirty; a 0.1 s timer commits once no
    geometry update arrived for 0.15 s. `Window.modal_operators` does not exist in 4.2 or 5.2. A long
    pause mid-stroke with a brush that stops sending updates could split one stroke into two steps.
-2. **Step counter** shows `position / step cap` (e.g. `214 / 10000`), as in the spec's example.
+2. **Step counter** shows `position / number of steps` (e.g. `214 / 900`); there is no step cap (2026-12-22, #468).
 3. **Truncation Warning Threshold** default = 10. When the confirmation is needed the stroke is reverted
    immediately and the dialog asks; on OK the future steps are dropped and the user repeats the stroke.
 4. **F9 redo** on a filter: detected as "native undo matched the last step, then one new change"; the
