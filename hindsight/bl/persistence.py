@@ -14,13 +14,16 @@ Crash Recovery (``SETTINGS.crash_recovery``):
 from __future__ import annotations
 
 import contextlib
+import glob
 import binascii
 import hashlib
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
+import time
 import uuid
 
 import bpy
@@ -67,6 +70,7 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
+CUT_TEXT = "The last steps before the power went could not be brought back"
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -180,8 +184,92 @@ def _remove_later(path: str) -> None:
     t.start()
 
 
+def set_aside(blend_path: str) -> list:
+    """The journals of earlier saves of blend_path, oldest first, kept until the save after them is on the disk."""
+    stem = journal_path(blend_path)[:-len(".hsj")]
+    return sorted(glob.glob(glob.escape(stem) + "-*.hsj"))
+
+
+def _to_disk(path: str) -> None:
+    """Returns once the file, and its name in its folder, are on the disk and not only in the system's memory
+    (Blender doesn't wait for that when it saves)."""
+    with open(path, "r+b") as f:
+        if sys.platform == "darwin":
+            import fcntl
+            fcntl.fcntl(f, fcntl.F_FULLFSYNC)       # os.fsync leaves it in the drive's own memory there
+        else:
+            os.fsync(f.fileno())
+    if os.name != "nt":
+        d = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+
+
+def _start_again(blend_path: str, save_id) -> None:
+    """Start the journal of a file just saved. The one before it is set aside, and a thread deletes it when the saved
+    file is on the disk: a power cut before that leaves the save before, which needs those steps."""
+    path = journal_path(blend_path)
+    if _J["path"] != path:
+        _close_journal(remove_untitled=True)
+    drain_journal_writer()
+    old, _J["journal"], _J["path"] = _J["journal"], None, None
+    after = None
+    if os.path.isfile(path):
+        after = os.path.getsize(path)
+        try:
+            os.replace(path, f"{path[:-len('.hsj')]}-{time.time_ns():020d}.hsj")
+        except OSError:
+            with contextlib.suppress(OSError):      # it can't be kept: the saved file goes to the disk before it is emptied
+                _to_disk(blend_path)
+    j = _open_journal(blend_path, discard=True)
+    _mark_saved(j, blend_path, save_id, after)
+    _prove_saved(blend_path, old)
+
+
+def _prove_saved(blend_path: str, old=None) -> None:
+    before = set_aside(blend_path)
+
+    def prove():
+        gone = before
+        with contextlib.suppress(Exception):
+            if old is not None:
+                old.close()
+        try:
+            _to_disk(blend_path)
+        except OSError:
+            gone = before[:-1]          # a drive that can't say so: the next save lets the last one go
+        for p in gone:
+            with contextlib.suppress(OSError):
+                os.remove(p)
+    t = threading.Thread(target=prove, name="hindsight-save-on-disk")      # not a daemon: quitting finishes it
+    _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
+    t.start()
+
+
+def _steps_from_before(blend_path: str, save_id) -> list:
+    """The records since save `save_id` when a power cut took the saves after it: from the journals set aside and the
+    last one, as if those saves had never been. [] when that save isn't in them."""
+    out, size = [], None
+    for p in set_aside(blend_path) + [journal_path(blend_path)]:
+        with Journal(p, keep=True) as j:
+            recs = j.read()
+        if out:
+            if not recs or recs[0][1].get("after") != size:     # the end of the journal before went with the power
+                _note("WARNING", CUT_TEXT)
+                break
+            out += [r for r in recs if r[0] != "SAVE"]
+        else:
+            at = [i for i, r in enumerate(recs) if save_id and r[0] == "SAVE" and r[1].get("save_id") == save_id]
+            out = recs[at[-1]:] if at else []
+        size = os.path.getsize(p)
+    return out
+
+
 def wait_removals() -> None:
-    """The journals _remove_later is deleting, deleted (tests)."""
+    """The threads of _remove_later and _prove_saved, finished. A save and a load wait for them: Windows doesn't let
+    Blender rename a .blend that _to_disk holds open."""
     for t in list(_REMOVING):
         t.join()
 
@@ -250,12 +338,13 @@ def _new_session() -> None:
     _J["sid"] = uuid.uuid4().hex[:12]
 
 
-def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
+def _mark_saved(j: Journal, blend_path: str, save_id=None, after=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
-    (``save_id``, as the saved history holds it) and the session writing it."""
+    (``save_id``, as the saved history holds it) and the session writing it; ``after`` is the size of the journal
+    set aside at this save."""
     drain_journal_writer()
     j.append("SAVE", {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None,
-                      "s": _J["sid"]})
+                      "s": _J["sid"], **({"after": after} if after else {})})
     j.flush(fsync=True)
 
 
@@ -393,6 +482,7 @@ def _bridge_paused(reg) -> int:
 @bpy.app.handlers.persistent
 @guard.guarded("saving")
 def on_save_pre(*args, turning_off=False) -> None:
+    wait_removals()
     if any(p.bytes is None for ps in runtime.reg().parts.values() for p in ps):
         # #127 review 2: a save started from a save handler while Blender's copy of the step parts is the only one.
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
@@ -614,10 +704,7 @@ def on_save_post(*args) -> None:
     # saves only between Blender putting the file in place and this handler
     _J["unsaved"] = False
     try:
-        j = _open_journal(path)
-        drain_journal_writer()
-        j.truncate(0)            # everything before this point is in the saved file
-        _mark_saved(j, path, getattr(runtime.reg(), "save_id", None))
+        _start_again(path, getattr(runtime.reg(), "save_id", None))
     except Exception as e:
         guard.fail("saving", e, "journal error on save")
     _take_parts_back()
@@ -653,6 +740,7 @@ def _folder_message(path) -> None:
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_pre(*args) -> None:
+    wait_removals()
     _close_journal(remove_untitled=True)
     runtime.missing_message[0] = None
     runtime.load_notes.clear()
@@ -909,6 +997,11 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                if set_aside(path):
+                    if persist.journal_belongs(reg, recs):
+                        _prove_saved(path)
+                    else:
+                        recs = _steps_from_before(path, getattr(reg, "save_id", None)) or recs
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     persist.replay(reg, recs)
                     # This session goes on from the recovered state and owns the journal from here:
