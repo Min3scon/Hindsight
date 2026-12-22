@@ -7,7 +7,7 @@ import shutil
 import tempfile
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime
+from hindsight.bl import datarec, runtime
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
@@ -72,8 +72,9 @@ def test_two_outside_saves_still_leave_it_out():
     outside_session(path, 97)
     setup()
     bpy.ops.wm.open_mainfile(filepath=path)
-    assert runtime.history_of(bpy.data.objects[NAME]) is None
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for _s, t in runtime.load_notes)
+    h = runtime.history_of(bpy.data.objects[NAME])
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any(f"{NAME} was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes)
 
 
 def test_saved_with_the_cursor_back_keeps_every_step():
@@ -102,10 +103,39 @@ def test_saved_with_the_cursor_back_keeps_every_step():
     assert kept[:3] == made, f"in the file after saving it again: {kept}, made: {made}"
 
 
+def test_moved_outside_with_the_cursor_back_keeps_every_step():
+    """The same for an object that was only moved: recording the move at opening the file would cut the later steps."""
+    setup()
+    ob = H.make_mesh(200, name=NAME)
+    datarec.set_tracked(ob, True)
+    for i in range(3):
+        ob.location.x = i + 1.0
+        datarec.finish_operation("Move")
+    h = runtime.history_of(ob)
+    runtime.goto(C, len(h.entries) - 1)
+    made = [e.seq for e in h.entries]
+    assert h.future_count() == 1, h
+    path = os.path.join(TMP, "moved.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    H.fresh(register=False)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    bpy.data.objects[NAME].location.x = 50.0
+    bpy.ops.wm.save_mainfile()
+    setup()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    h = runtime.history_of(bpy.data.objects[NAME])
+    assert h is not None and [e.seq for e in h.entries][:len(made)] == made, (made, h)
+    assert bpy.data.objects[NAME].location.x == 50.0
+    bpy.ops.wm.save_mainfile()
+    kept = [e.seq for h in H.stored_registry(path).histories.values() for e in h.entries]
+    assert kept[:len(made)] == made, f"in the file after saving it again: {kept}, made: {made}"
+
+
 if __name__ == "__main__":
     try:
         for t in (test_backup_bridges_the_change, test_two_outside_saves_still_leave_it_out,
-                  test_saved_with_the_cursor_back_keeps_every_step):
+                  test_saved_with_the_cursor_back_keeps_every_step,
+                  test_moved_outside_with_the_cursor_back_keeps_every_step):
             H.run(t)
     finally:
         shutil.rmtree(TMP, ignore_errors=True)

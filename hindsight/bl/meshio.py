@@ -462,6 +462,11 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         readers[key] = lambda key=key: read_channel(me, key)
     if ob is not None:
         readers.update({k: (lambda a=a: a) for k, a in read_extras(ob, me).items()})
+    return digest(c, readers, algo)
+
+
+def digest(c: dict, readers: dict, algo: str) -> str:
+    """The fingerprint of a mesh with counts c whose arrays readers ({key: function}) give."""
     h = _hasher(algo)
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
