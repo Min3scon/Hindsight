@@ -24,7 +24,7 @@ def stored(scene) -> bool:
 # script may still point at: its writes are lost on every version (#324, #325). So only a change makes it.
 _DEFAULTS = types.MappingProxyType({})      # every setting's default value, while registered
 _IN_HAND = [False]                          # a setting was just changed on the sidebar's stand-in
-_REFS = [0]                                 # references to the settings class while nobody holds any settings
+_REFS = [0]                                 # _refs() while nobody holds any settings
 
 
 class _Defaults:
@@ -52,22 +52,40 @@ def ui_settings(context):
     if scene is None or not _DEFAULTS:
         return getattr(scene, "hindsight", None)
     # an empty group may be on its way out (drop_empty): no button may point at it
-    return scene.hindsight if _group(scene) and not _IN_HAND[0] else bpy.context.window_manager.hindsight_unset
+    return (bpy.context.window_manager.hindsight_unset if _IN_HAND[0] or _empty(_group(scene))
+            else scene.hindsight)
 
 
 def reset(scene):
-    """Every setting back to its default, in place: whoever holds the settings can still use them."""
+    """Every setting back to its default, in place: whoever holds the settings or a filter row can still
+    use them. The filter rows stay, without their collection, until drop_empty."""
     for k in _DEFAULTS:
-        scene.hindsight.property_unset(k)
+        if k != "filter_collections":
+            scene.hindsight.property_unset(k)
+    for row in scene.hindsight.filter_collections:
+        row.property_unset("collection")
+
+
+def _empty(group) -> bool:
+    """True for no group and for what reset() leaves: nothing, or only filter rows without a collection."""
+    return group is None or (set(group.keys()) <= {"filter_collections"}
+                             and not any(row.keys() for row in group.get("filter_collections", ())))
+
+
+def _refs() -> int:
+    """Goes up while Python holds settings or a filter row: each such object holds its class."""
+    return sys.getrefcount(HINDSIGHT_PG_scene) + sys.getrefcount(HINDSIGHT_PG_coll_item)
 
 
 def drop_empty():
-    """Take the empty groups out of the scenes, but not while a script holds one: every settings object in
-    Python holds its class. As a timer it runs after the panels were drawn again, and until it could."""
-    if sys.getrefcount(HINDSIGHT_PG_scene) > _REFS[0]:
+    """Take the empty groups out of the scenes, but not while a script holds a part of one. As a timer it
+    runs after the panels were drawn again, and until it could."""
+    # shortcut: a script that holds only the list (scene.hindsight.filter_collections) isn't seen, as Blender
+    # counts no reference for it; leave the empty group in the file if that ever matters
+    if _refs() > _REFS[0]:
         return 1.0
     for scene in bpy.data.scenes:
-        if scene.library is None and stored(scene) and not _group(scene):
+        if scene.library is None and stored(scene) and _empty(_group(scene)):
             scene.property_unset("hindsight")
     return None
 
@@ -217,7 +235,7 @@ def register():
     _DEFAULTS = types.MappingProxyType(
         {p.identifier: () if p.type == "COLLECTION" else getattr(p, "default", None)
          for p in HINDSIGHT_PG_scene.bl_rna.properties if p.identifier not in ("rna_type", "name")})
-    _REFS[0] = sys.getrefcount(HINDSIGHT_PG_scene)
+    _REFS[0] = _refs()
 
 
 def unregister():
