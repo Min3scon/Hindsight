@@ -10,6 +10,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.argv = [sys.argv[0]]
+import bpy  # noqa: E402
 import tests.harness as H  # noqa: E402
 
 
@@ -63,10 +64,21 @@ def test_data_dirs_are_ignored_by_git():
 
 def test_strokes_scenario_replays_every_stroke():
     d = tempfile.mkdtemp()
-    p = subprocess.run([sys.executable, os.path.join(ROOT, "bench", "scenarios", "strokes.py"), ROOT, "--quick",
-                        "--only", "strokes_commit_100k"], capture_output=True, text=True, timeout=900,
-                       env=dict(os.environ, HS_STROKE_DATA=d))
-    r = json.loads(p.stdout.strip().splitlines()[-1])["results"]["strokes_commit_100k"]
+    scenario = os.path.join(ROOT, "bench", "scenarios", "strokes.py")
+    args = [scenario, ROOT, "--quick", "--only", "strokes_commit_100k"]
+    exe = bpy.app.binary_path
+    if exe:                                # the Blender binary's own python has no bpy: run it inside Blender
+        script = os.path.join(d, "run.py")
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(f"import runpy, sys\nsys.argv = {args!r}\nrunpy.run_path({scenario!r}, run_name='__main__')\n")
+        cmd = [exe, "-b", "--factory-startup", "--python", script]
+    else:
+        cmd = [sys.executable, *args]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=dict(os.environ, HS_STROKE_DATA=d))
+    # Blender prints its own lines around the result (on Windows "Not freed memory blocks" at the exit)
+    found = [x for x in p.stdout.splitlines() if x.startswith("{")]
+    assert found, (p.returncode, p.stdout[-600:], p.stderr[-1500:])
+    r = json.loads(found[-1])["results"]["strokes_commit_100k"]
     assert "error" not in r and r["steps"] == r["strokes"] > 0, (r, p.stderr[-400:])
     assert "draw" in r["per_brush"] and "mask" in r["per_brush"]
 

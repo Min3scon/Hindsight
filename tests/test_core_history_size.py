@@ -25,6 +25,7 @@ from hindsight.core.delta import QUICK
 from hindsight.core.history import History
 from hindsight.core.registry import Registry
 from hindsight.core.types import DELTA, POSITION_KEY, TOPO, Entry, Snapshot, Step
+from tests import equiv
 from tests.reference import step as RS
 
 N = native.ENGINE
@@ -281,13 +282,19 @@ def test_encoding_5_hostile_bytes():
             x[int(rng.integers(10, len(x)))] ^= 1 << int(rng.integers(8))
         if len(x) > 8:
             struct.pack_into("<I", x, 4, zlib.crc32(x[8:]))
-        got = []
+        got, why = [], ""
         for dec in (S.step_from_bytes, RS.step_from_bytes):
             try:
                 got.append(S.step_to_bytes(dec(bytes(x)), "none", QUICK))
-            except (S.CorruptStep, RS.CorruptStep):
+            except (S.CorruptStep, RS.CorruptStep) as e:
                 got.append("damaged")
-        assert got[0] == got[1], i
+                why = str(e)
+        # as in test_damaged_blobs (test_core_native_steps.py): a zstd frame the engine's libzstd reads and an older
+        # one in python-zstandard (Blender 4.2: 1.5.0) refuses; only that, and only with an older one
+        if (equiv.PY_ZSTD < equiv.ENGINE_ZSTD and got[0] != "damaged" and got[1] == "damaged"
+                and "decompression error" in why):
+            continue
+        assert got[0] == got[1], (i, [g if g == "damaged" else len(g) for g in got], x[:60])
 
 
 def test_sizes_within_budget():

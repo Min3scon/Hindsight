@@ -22,6 +22,9 @@ from hindsight.core.types import ADD, CHANNEL_TYPES, DELTA, XOR, ChannelDelta, S
 
 sys.path.insert(0, os.path.dirname(__file__))         # tests/: the reference copies (Blender's --python adds no path)
 from reference import delta as rdelta                 # noqa: E402
+from tests import equiv                              # noqa: E402
+
+SAME_ZSTD = equiv.PY_ZSTD == equiv.ENGINE_ZSTD     # python-zstandard has the engine's libzstd (4.2's is 1.5.0)
 
 stepmod.VERIFY = True
 RNG = np.random.default_rng(1234)
@@ -271,7 +274,9 @@ def test_quick_zstd_is_level_9_and_level_3_steps_still_load():
     import zstandard
     data = RNG.integers(0, 40, 50_000, dtype=np.int32).tobytes()
     b = codec.compress(data, "zstd")
-    assert b[0] == codec.ZSTD and b[1:] == zstandard.ZstdCompressor(level=9).compress(data)
+    assert b[0] == codec.ZSTD and zstandard.ZstdDecompressor().decompress(b[1:]) == data
+    if SAME_ZSTD:
+        assert b[1:] == zstandard.ZstdCompressor(level=9).compress(data)
     assert codec.decompress(bytes((codec.ZSTD,)) + zstandard.ZstdCompressor(level=3).compress(data)) == data
     key = make_key("position", "POINT", "FLOAT_VECTOR")
     for d, _old, _new in list(deltas_for(key, 700))[:6]:
@@ -291,13 +296,17 @@ def test_quick_level_default_is_9_and_round_trips():
     assert eng._quick_level() == 0, "the add-on runs with the rule"
     data = RNG.integers(0, 40, 50_000, dtype=np.int32).tobytes()
     b9 = codec.compress(data, "zstd")
-    assert b9[1:] == zstandard.ZstdCompressor(level=9).compress(data)
-    assert b9[1:] != zstandard.ZstdCompressor(level=3).compress(data)
-    eng._quick_level(3)
     try:
-        assert codec.compress(data, "zstd")[1:] == zstandard.ZstdCompressor(level=3).compress(data)
+        eng._quick_level(9)
+        assert codec.compress(data, "zstd") == b9
+        eng._quick_level(3)
+        b3 = codec.compress(data, "zstd")
     finally:
         eng._quick_level(0)
+    assert b3 != b9
+    if SAME_ZSTD:
+        assert b9[1:] == zstandard.ZstdCompressor(level=9).compress(data)
+        assert b3[1:] == zstandard.ZstdCompressor(level=3).compress(data)
     assert codec.compress(data, "zstd") == b9 and codec.decompress(b9) == data
     key = make_key("position", "POINT", "FLOAT_VECTOR")
     for d, _old, _new in list(deltas_for(key, 700))[:6]:
