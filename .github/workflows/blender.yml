@@ -1,5 +1,5 @@
 # Runs the Hindsight test suite in real Blender binaries (Linux), with the bpy module (Windows, macOS)
-# and, as a probe that may fail, in a real Blender window under Xvfb. Nothing here deploys anything.
+# and in a real Blender window under Xvfb. Nothing here deploys anything.
 #
 # Manual run (Actions tab, "Blender tests", Run workflow) inputs:
 #   versions    JSON list of Blender versions for the binary job. "5.2" means the newest 5.2.x on
@@ -176,13 +176,12 @@ jobs:
           path: ci-out
           if-no-files-found: warn
 
-  # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
-  # Allowed to fail; the job log and the screenshots say what worked.
+  # A real Blender window on a virtual display with Mesa's software OpenGL.
+  # A failed scenario fails the run; the job log and the screenshots say what happened.
   ui:
     name: Window probe, Blender ${{ matrix.version }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 60
     strategy:
       fail-fast: false
