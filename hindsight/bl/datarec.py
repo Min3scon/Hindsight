@@ -1385,9 +1385,25 @@ def _note_absent(ou, st: MeshState, aid: str, paths) -> None:
             adapters.MISSING_REFS.pop(ou, None)
 
 
+def _write_references(uid) -> None:
+    """#462: an object made again gets what it points at through write(), like any other value: Blender cleared
+    it in the data that stayed in the file, and what isn't back yet is noted there."""
+    ob, st = idmap.find(uid), _rt()._STATES.get(uid)
+    if ob is None or st is None:
+        return
+    todo: dict = {}
+    for (aid, p), v in st.values.items():
+        if any(_refs_in(v)):
+            todo.setdefault(aid, set()).add(p)
+    if todo:
+        write(ob, st, todo)
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    want = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
+    again = set(want) - {idmap.uid_of(o) for o in idb.objects} if isinstance(want, (list, tuple)) else ()
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1402,6 +1418,8 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+    for u in sorted(again):
+        _write_references(u)
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
