@@ -1057,8 +1057,16 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             continue
+        off = rt._OFF.get(uid)
+        if off is not None and idb is not None:
+            if _still_off(idb, uid, off):
+                _MESH_DIRTY.discard(uid)
+                continue
+            if not (isinstance(idb, bpy.types.Object) and idb.mode != "OBJECT"):
+                del rt._OFF[uid]        # a real edit is one step from the state at the cursor, the mesh too
+                _MESH_DIRTY.add(uid)
         mesh_step = None
-        if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
+        if (mesh or off is not None) and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
             _MESH_DIRTY.discard(uid)
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
@@ -1655,6 +1663,14 @@ def _jump_matches(j, seen: dict) -> bool:
     # must not exist now (a gone scene is in seen as {}, #110)
     if any(seen.get(uid) for uid in set(j["va"] if back else j["vb"]) - set(want)):
         return False
+    for hid in j["hists"]:       # #380: a mesh the jump didn't write is still the one at the cursor
+        for m in rt.reg().histories[hid].members:
+            ob, st, data = rt.find_object(m), rt._STATES.get(m), ("rna", "data")
+            if m not in j["meshes"] and ob is not None and ob.type == "MESH" and ob.mode == "OBJECT" and st is not None \
+                    and st.counts and not mesh_owned_elsewhere(ob) \
+                    and j["vb"].get(m, {}).get(data) == j["va"].get(m, {}).get(data) \
+                    and rt._observe(ob, st, True, "Undo", "OBJECT", deep=True) is not None:
+                return False
     for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
         if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
@@ -1673,7 +1689,8 @@ def _written(ob, written):
 def on_undo(direction: str = "undo") -> None:
     """After Blender's undo or redo: re-read tracked datablocks. If they now match the state before
     (undo) or after (redo) a Hindsight jump, the cursor follows; if they match a neighbouring step,
-    the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
+    the cursor moves one step; else it goes to the position that is exactly the scene (runtime.place). If none is,
+    the cursor and the state at it stay, and runtime._OFF holds what Blender left. Nothing is recorded."""
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
@@ -1693,7 +1710,7 @@ def _on_undo(direction: str):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
     if not seen:
         return set()
-    moved = set()
+    moved, lost = set(), []
     # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
     # counts only while the histories are where that jump left them and the data (values and
     # meshes) is exactly the state on its other side.
@@ -1750,9 +1767,25 @@ def _on_undo(direction: str):
                         h.cursor += d
                     moved.add(h.uid)
                     break
-        st.values = vals
-        if mesh_step is not None:
-            rt._apply_to_state(st, mesh_step)
+            else:
+                lost.append((uid, h, st, vals, mesh_step))
+                continue
+        elif not diff and mesh_step is None and not (isinstance(idb, bpy.types.Object) and idb.mode != "OBJECT"):
+            rt._OFF.pop(uid, None)      # back at the cursor
+        _take(uid, st, vals, mesh_step)
+    for uid, h, st, vals, mesh_step in lost:
+        if h.uid in moved:              # another member's step
+            _take(uid, st, vals, mesh_step)
+        elif rt.place(h, seen, direction):
+            moved.add(h.uid)
+        else:
+            _leave_off(uid, st, vals, mesh_step)
+    for hid in moved:
+        h = rt.reg().histories.get(hid)
+        if h is not None:
+            for m in h.members:
+                rt._OFF.pop(m, None)
+            rt._journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
@@ -1763,6 +1796,35 @@ def _on_undo(direction: str):
     _MESH_DIRTY.clear()
     rt.tag_redraw_all()
     return moved
+
+
+def _take(uid: str, st, vals: dict, mesh_step) -> None:
+    """Blender's result is the state at the cursor."""
+    st.values = vals
+    if mesh_step is not None:
+        _rt()._apply_to_state(st, mesh_step)
+
+
+def _leave_off(uid: str, st, vals: dict, mesh_step) -> None:
+    """#380: no position of the history is what Blender's undo left: the steps are differences, so the state stays the
+    cursor's and what Blender left is kept beside it (runtime._OFF)."""
+    rt = _rt()
+    off = MeshState({}, {}, vals)
+    if mesh_step is not None:
+        s = st.to_snapshot()
+        off = MeshState(s.counts, s.arrays, vals)
+        rt._apply_to_state(off, mesh_step)
+    rt._OFF[uid] = off
+
+
+def _still_off(idb, uid: str, off) -> bool:
+    """The datablock is as Blender's undo left it (runtime._OFF): nothing the user did."""
+    if _data_diff(off.values, capture(idb)):
+        return False
+    st = off if off.counts else _state(uid)      # its values only: the mesh is the one at the cursor
+    return not (isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" and st.counts
+                and not mesh_owned_elsewhere(idb)) \
+        or _rt()._observe(idb, st, True, "Change", "OBJECT", deep=True) is None
 
 
 def _left_crossed(direction: str) -> dict:
