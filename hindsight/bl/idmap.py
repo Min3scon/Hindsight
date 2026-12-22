@@ -257,15 +257,19 @@ def lib_path(lib) -> str:
         return lib.filepath
 
 
-def _tail(a: str, b: str) -> int:
-    """How many parts two paths share, counted from the file name up."""
-    x, y = (p.lower().replace("\\", "/").split("/")[::-1] for p in (a, b))
-    return next((i for i, (m, n) in enumerate(zip(x, y)) if m != n), min(len(x), len(y)))
+def _fit(key: str, lib) -> int:
+    """How much of an older reference's path means this library: all of it, or the whole path this file has for it relative
+    to itself, so a moved project fits and another project's library of the same file name doesn't. 0: not this one."""
+    key, path, rel = (p.lower().replace("\\", "/") for p in (key, lib_path(lib), lib.filepath))
+    if key == path:
+        return len(key)
+    rel = "/" + rel[2:].replace("../", "") if lib.filepath.startswith("//") else ""
+    return len(rel) if rel and key.endswith(rel) else 0
 
 
 def _find_linked(ref: str):
     """The linked datablock a reference means. Older files hold the library's path instead of its name, maybe
-    of another computer or folder: then it is the library whose path ends most like it (none if two do)."""
+    of another computer or folder: then it is the library that fits best (_fit; none if two do)."""
     try:
         coll, key, name = ref[len(LIB_PREFIX):].split(_LIB_SEP, 2)
         col = getattr(bpy.data, coll, None)
@@ -276,7 +280,7 @@ def _find_linked(ref: str):
             return col.get((name, lib.filepath))
         if "/" not in key and "\\" not in key:
             return None
-        fits = sorted(((_tail(key, lib_path(x)), x.name) for x in bpy.data.libraries), reverse=True)
+        fits = sorted(((_fit(key, x), x.name) for x in bpy.data.libraries), reverse=True)
         if not fits or not fits[0][0] or (len(fits) > 1 and fits[1][0] == fits[0][0]):
             return None
         return col.get((name, bpy.data.libraries[fits[0][1]].filepath))
