@@ -26,7 +26,7 @@ from hindsight.core.types import CORNER_EDGE_KEY, CORNER_VERT_KEY, EDGE_VERTS_KE
 C = bpy.context
 STEPS = 6
 N = int(os.environ.get("HS_DAMAGE_N", "300"))
-LIMIT = 900             # seconds for the loop: what isn't done by then is left out, and the count says so
+LIMIT = 480             # seconds for the loop: what isn't done by then is left out, and the count says so
 TMP = tempfile.mkdtemp(prefix="hs_damaged_")
 GOOD = os.path.join(TMP, "good.blend")
 
@@ -63,11 +63,6 @@ def make_good():
     ob["faces"] = len(ob.data.polygons)
     save(GOOD)
     np.save(os.path.join(TMP, "shapes.npy"), np.array(shapes))
-    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-    subprocess.run(["git", "-C", root, "archive", "--format=zip", "-o", os.path.join(TMP, "old.zip"),
-                    "origin/claude/lucid-brahmagupta-9gsdsn", "hindsight", "tests"], check=True)
-    shutil.unpack_archive(os.path.join(TMP, "old.zip"), os.path.join(TMP, "old"))
-    shutil.copy(os.path.abspath(__file__), os.path.join(TMP, "old", "tests"))
 
 
 # ------------------------------------------------------------------- in a Blender of its own
@@ -171,14 +166,14 @@ def broken(path):
     return got
 
 
-def child(*args, script=os.path.abspath(__file__)):
+def child(*args):
     """The child's result, or None when its Blender ended before it had one."""
     d = tempfile.mkdtemp(dir=TMP)
     out, err = os.path.join(d, "out.json"), os.path.join(d, "err.txt")
     exe = bpy.app.binary_path
     cmd = [exe, "-b", "--factory-startup", "--python"] if exe else [sys.executable]
     with open(err, "wb") as fh:
-        p = subprocess.Popen(cmd + [script, "--", "child", GOOD, out, *args],
+        p = subprocess.Popen(cmd + [os.path.abspath(__file__), "--", "child", GOOD, out, *args],
                              stdout=subprocess.DEVNULL, stderr=fh)
         try:
             p.wait(timeout=120)
@@ -199,7 +194,6 @@ def child(*args, script=os.path.abspath(__file__)):
 
 
 CRASHES = []
-ARMS = {}
 
 
 def changed(kind, again=False):
@@ -322,11 +316,6 @@ def where(raw, at):
     return "after the last block"
 
 
-def kind(g):
-    return "crash" if g is None else "refused" if not g["opened"] else "wrong" if g["wrong"] else \
-        "silent" if g["n"] < STEPS and not g["said"] else "said" if g["said"] else "whole"
-
-
 def one(k, raw):
     """Damage number k: its place in the file, and what is wrong with the result ("" if nothing is)."""
     rng = random.Random(k)
@@ -342,18 +331,7 @@ def one(k, raw):
     with open(path, "wb") as fh:
         fh.write(data)
     try:
-        # the control gets its own copy in its own folder: the arms share the user's folders, by the file's path
-        os.makedirs(os.path.join(TMP, f"c{k}"))
-        own = shutil.copy(path, os.path.join(TMP, f"c{k}"))
-        old = child("look", own, "on", script=os.path.join(TMP, "old", "tests", os.path.basename(__file__)))
-        why_old = CRASHES[-1] if old is None else (old["wrong"] or "")[-200:]
-        off = [child("look", own, "off") is None for _ in range(2)]
         got = child("look", path, "on")
-        why_new = CRASHES[-1] if got is None else ""
-        second = child("look", path, "on")
-        ARMS[k] = (kind(old), any(off), where(raw, at), why_old, kind(second))
-        if got is None:
-            CRASHES.append(why_new)
         if got is None:
             why = CRASHES[-1]
             if any(child("look", path, "off") is None for _ in range(2)):
@@ -378,16 +356,6 @@ def test_damage_everywhere_in_the_file():
     random.Random(0).shuffle(order)         # stopped early, the ones done are still from the whole file
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         res = list(pool.map(lambda k: (k, *one(k, raw)) if time.time() < end else (k, "not done", ""), order))
-    tally = {}
-    for k, what, _why in res:
-        if k in ARMS:
-            key = f"old {ARMS[k][0]:8} off {'crash' if ARMS[k][1] else 'fine'} -> new {what}, opened again {ARMS[k][4]}"
-            tally[key] = tally.get(key, 0) + 1
-    for key in sorted(tally):
-        print("    ARM", tally[key], key)
-    for k, what, _why in sorted(res):
-        if k in ARMS and ARMS[k][0] in ("crash", "wrong", "silent") and not ARMS[k][1]:
-            print("    OLD", k, ARMS[k][0], "| new", what, "|", ARMS[k][2], "|", ARMS[k][3][:420].replace(chr(10), " "))
     count = {}
     for _k, what, _why in res:
         count[what] = count.get(what, 0) + 1
