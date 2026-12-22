@@ -14,6 +14,8 @@ crash ends Blender: then there is no result.json and the runner says FAIL.
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N)
 
+--arg plain=1 (random): the control, Hindsight switched off and the drags left out. plain=write: each drag replaced by a
+script that takes an object away or adds one and pushes one full undo step, as a jump does.
 --arg type=CURVE or ARMATURE: that instead of a mesh. --arg undo=off: Global Undo off in Blender's preferences.
 --arg pace=0.35: seconds between two undos (a hand's pace lets the timers run in between).
 """
@@ -49,14 +51,32 @@ def _duplicate(d):
     yield from _key(d, "RET", wait=0.6)
 
 
+def _plain_write():
+    with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        obs = list(bpy.context.scene.objects)
+        if len(obs) > 1:
+            bpy.data.objects.remove(obs[-1])
+        else:
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new("Made", obs[0].data))
+        bpy.context.view_layer.objects.active = bpy.context.scene.objects[0]
+        bpy.ops.ed.undo_push(message="Script")
+
+
 def _drag(d, pos):
+    if d.args.get("plain"):
+        if d.args["plain"] == "write":
+            _plain_write()
+        yield 0.3
+        return
     i = C.info(d)
     if i and i.get("len"):
         yield from C.drag_slider_to(d, max(0, min(pos, i["len"])))
 
 
 def _steps():
-    return {e.seq: e.label for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
+    return {e.seq: e.meta.get("label", "Step") for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
 
 
 def _kept(d, steps, what):
@@ -64,9 +84,21 @@ def _kept(d, steps, what):
     d.check(f"{what} kept every step and its name", all(now.get(s) == n for s, n in steps.items()), [steps, now])
 
 
-def _undos(d, n, pace, **mods):
+def _before_cursor():
+    return {e.seq for h in C.mod("runtime")._REG.histories.values() for e in h.entries[:h.cursor]}
+
+
+def _coords(name):
+    me = bpy.data.objects[name].data
+    vs = bmesh.from_edit_mesh(me).verts if me.is_editmode else me.vertices
+    return [tuple(round(c, 5) for c in v.co) for v in vs]
+
+
+def _undos(d, n, pace, truth=None, **mods):
     for k in range(n):
         yield from _key(d, "Z", ctrl=True, wait=pace, **mods)
+        if truth is not None:
+            truth(f"{'redo' if mods else 'undo'} {k + 1}")
         print(f"SAID: undo {k} {mods} {bpy.context.mode} {C.info(d)} {_steps()}", flush=True)
 
 
@@ -88,6 +120,8 @@ def run(d):
     win, area, reg, ui, space = d.view3d()
     yield from d.click(reg, 8, 8)         # a fresh window can eat its first press: this one, not the slider's or a stroke's
     yield 0.3
+    if d.args.get("plain"):
+        bpy.ops.preferences.addon_disable(module=C.PKG)
     if d.args.get("undo") == "off":
         bpy.context.preferences.edit.use_global_undo = False
     if d.args.get("type"):
@@ -104,7 +138,7 @@ def run(d):
         ob = next(o for o in bpy.context.scene.objects if o.type == kind)
         bpy.context.view_layer.objects.active = ob
         ob.select_set(True)
-        if case not in ("single", "sculpt"):
+        if case not in ("single", "sculpt") and not d.args.get("plain"):
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
     name = ob.name
     yield 0.5
@@ -123,14 +157,19 @@ def run(d):
             bpy.data.objects[name].select_set(True)
             bpy.ops.ed.undo_push(message="Select")
         yield 0.2
+    shapes, strokes, lies = {}, set(), []     # which strokes are before the cursors -> the mesh they make
     if case == "sculpt":
+        shapes[frozenset()] = _coords(name)
         with d.override():
             bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT")
         yield 0.5
         for k in range(2):
-            was = [v.co[:] for v in bpy.context.object.data.vertices]
+            was, old = _coords(name), _before_cursor()
             yield from C.real_stroke(d, k)
-            d.check(f"stroke {k} changed the mesh", was != [v.co[:] for v in bpy.context.object.data.vertices])
+            strokes |= _before_cursor() - old
+            shapes[frozenset(strokes)] = _coords(name)
+            d.check(f"stroke {k} changed the mesh", was != _coords(name), [bpy.context.mode, sorted(strokes), str(
+                bpy.context.workspace.tools.from_space_view3d_mode(bpy.context.mode)), str(C.info(d))[:200]])
             print("SAID: stroke", k, _steps(), flush=True)
         with d.override():
             bpy.ops.wm.save_mainfile()
@@ -150,14 +189,29 @@ def run(d):
             d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
     _kept(d, steps, "the drag")
     pace = float(d.args.get("pace", 0.05))
-    yield from _undos(d, 7, pace)
+
+    def truth(what):
+        # a mesh an undo leaves in a shape no step recorded isn't asked about here
+        now, said = _coords(name), frozenset(_before_cursor() & strokes)
+        if now != shapes.get(said) and now in shapes.values():
+            really = next(k for k, v in shapes.items() if v == now)
+            lies.append(f"{what}: the cursor has {sorted(said)} of the strokes, the mesh {sorted(really)}")
+            print("SAID: CURSOR LIES", lies[-1], flush=True)
+
+    truth = truth if case == "sculpt" else None
+    yield from _undos(d, 7, pace, truth)
     yield 0.3
     _whole(d, "after Ctrl+Z")
     _kept(d, steps, "Ctrl+Z")
-    yield from _undos(d, 12, pace, shift=True)
+    yield from _undos(d, 12, pace, truth, shift=True)
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
     _kept(d, steps, "Ctrl+Shift+Z")
+    if case == "sculpt":
+        d.check("after every undo and redo the cursor names the step whose shape the mesh has", not lies, lies[:6])
+        yield from _drag(d, len(steps))
+        yield 0.3
+        d.check("going to the last step gives its shape", _coords(name) == shapes[frozenset(strokes)], C.info(d))
 
 
 def _scene_now():
@@ -211,7 +265,8 @@ def _watch_jumps(broken):
 
 def _random(d, seed):
     broken = []
-    _watch_jumps(broken)
+    if not d.args.get("plain"):
+        _watch_jumps(broken)
     rnd = random.Random(seed)
     for n in range(200):
         act = rnd.choice(("dup", "tab", "tab", "tab", "drag", "drag", "undo", "undo", "redo", "sculpt", "move", "delete"))
@@ -219,7 +274,7 @@ def _random(d, seed):
         if act == "tab":
             yield from _key(d, "TAB", n=rnd.randint(1, 5))
         elif act == "drag":
-            yield from _drag(d, rnd.randint(0, (C.info(d) or {}).get("len") or 0))
+            yield from _drag(d, rnd.randint(0, d.args.get("plain") is None and (C.info(d) or {}).get("len") or 0))
         elif act in ("undo", "redo"):
             yield from _key(d, "Z", n=rnd.randint(1, 9), ctrl=True, shift=act == "redo")
         elif act == "sculpt":
