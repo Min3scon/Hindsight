@@ -237,6 +237,12 @@ def _undo(d, rt, name):
         for k in ours:
             k.active = True
 
+    if not hasattr(rt, "begin_drag"):
+        # #467: a drag held still at its end is no step on Blender's undo, with or without a locked step.
+        # Object Mode shows it; what follows runs by itself on code that makes a whole drag one jump.
+        print("[s_refused_jump] Object Mode part NOT RUN: #467 (no runtime.begin_drag)", flush=True)
+        d.shot("refused_undo")
+        return
     C.set_mode(d, "OBJECT")
     yield 0.8
     for keys in ("gz2", "rx45"):
