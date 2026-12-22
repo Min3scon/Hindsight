@@ -2,6 +2,7 @@
 """Hindsight: scrubbable per-object sculpt history for Blender."""
 import contextlib
 import importlib
+import sys
 import traceback
 
 # Registered in this order, unregistered in reverse. A module that fails to register is reported
@@ -16,6 +17,28 @@ _loaded = []
 _errors = []       # [(module name, short error, full traceback)]
 
 
+def _finish_update():
+    """Put the engine of an update in place before anything loads the old one (#396). Windows can't replace a loaded
+    engine, and Blender notes its wheels as installed before it unpacks them, so by itself it never tries again."""
+    from .core import enginebuild
+    if (not __package__.startswith("bl_ext.") or enginebuild.NAME in sys.modules or not enginebuild.shipped()
+            or enginebuild.on_disk() is not None):
+        return
+    import glob
+    import os
+    import shutil
+
+    import addon_utils
+    import bpy
+    extensions = bpy.utils.user_resource('EXTENSIONS')
+    site = os.path.join(extensions, ".local", "lib", "python{}.{}".format(*sys.version_info), "site-packages")
+    for info in glob.glob(os.path.join(glob.escape(site), enginebuild.NAME + "-*.dist-info")):
+        shutil.rmtree(info, ignore_errors=True)         # Blender skips a wheel whose version has one
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(extensions, ".cache", "compat.dat"))
+    addon_utils.extensions_refresh(ensure_wheels=True, addon_modules_pending=[__package__])
+
+
 def _report_failures():
     """One popup per session listing the modules that failed to start."""
     import bpy
@@ -24,8 +47,14 @@ def _report_failures():
     names = ", ".join(n for n, _, _ in _errors)
     engine = next((e for _n, e, _t in _errors if e.startswith("EngineMissing")), None)
 
+    from .core.enginebuild import RESTART
+    restart = bool(engine) and engine.endswith(RESTART)
+
     def draw(menu, context):
         col = menu.layout.column()
+        if restart:
+            col.label(text=RESTART)
+            return
         if engine:
             # without its engine nothing can be recorded: say that, not a list of parts
             col.label(text="Hindsight can't record: its engine didn't load.")
@@ -43,7 +72,7 @@ def _report_failures():
         if win is None:
             return 1.0  # no window yet (start-up): try again shortly
         with bpy.context.temp_override(window=win, screen=win.screen):
-            wm.popup_menu(draw, title="Hindsight could not fully start", icon='ERROR')
+            wm.popup_menu(draw, title="Hindsight" if restart else "Hindsight could not fully start", icon='ERROR')
     return None
 
 
@@ -51,6 +80,10 @@ def register():
     from .bl import guard, log
     _loaded.clear()
     _errors.clear()
+    try:
+        _finish_update()
+    except Exception as exc:        # the modules below then say what is missing
+        log.error_once("finish_update", f"could not put the engine in place: {exc}", exc)
     for name in _MODULES:
         try:
             mod = importlib.import_module(f".bl.{name}", __package__)

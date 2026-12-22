@@ -13,6 +13,10 @@ history.py call the engine. The Python versions are in tests/reference/.
 """
 from __future__ import annotations
 
+import sys
+
+from . import enginebuild
+
 API = 25                    # the module's API number (native/src/lib.rs) this code is written for
 # API 1: diff, apply, pack, unpack.  API 2: + apply_steps.  API 3: + codecs, step container,
 # recompress, the exceptions CorruptStep, CorruptBlob, CorruptDelta, NewerFormatError.  API 4: step_encode
@@ -90,6 +94,13 @@ class EngineMissing(ImportError):
 
 
 def _load():
+    # only an extension gets its engine from the wheels folder (#396); a source checkout runs the engine it is given
+    if __name__.startswith("bl_ext."):
+        try:
+            enginebuild.check()
+        except ImportError as e:
+            raise EngineMissing(str(e)) from e
+    build = None if enginebuild.NAME in sys.modules else enginebuild.on_disk()
     try:
         import hindsight_native as m
     except Exception as e:          # ImportError, or a broken binary (OSError and the like)
@@ -101,6 +112,8 @@ def _load():
         raise EngineMissing(
             f"Hindsight needs hindsight_native API {API}, found API {api} ({getattr(m, '__file__', '?')}). "
             "Reinstall the add-on.")
+    if build is not None:
+        m.hindsight_build = build           # what is loaded, for the add-on version after an update in this session
     return m
 
 
