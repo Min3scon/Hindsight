@@ -33,9 +33,9 @@ _PENDING: dict = {}       # uid -> time the visit began; its baseline is read ag
 SETTLE = [0.25]           # (tests set 0: no timer runs there)
 
 
-# Before Blender 5.0 a full undo step in Sculpt Mode writes the grids back: the same shape in other bytes. Compared with
-# a baseline from before it, leaving the visit was a step, and that step took the undone ones away (#467).
-PUSH_REWRITES = bpy.app.version < (5, 0, 0)
+# Before Blender 5.0 a full undo step (Blender's or a jump's) in Sculpt Mode writes the grids back: the same shape in other
+# bytes. Compared with a baseline from before that, leaving was a step, and it took the undone ones away (#467).
+FLUSH_REWRITES = bpy.app.version < (5, 0, 0)
 
 
 def enabled() -> bool:
@@ -197,12 +197,20 @@ def hash_of(raw: bytes) -> bytes:
     return h.digest()
 
 
+def _read_base(obj, uid) -> None:
+    from . import runtime
+    if FLUSH_REWRITES and obj.mode == "SCULPT" and not runtime.IN_HANDLER[0]:     # in a handler: tick reads it again
+        with runtime.suspended():
+            bpy.ops.ed.flush_edits()
+    raw = snapshot_bytes(obj.data)
+    _BASE[uid] = (hash_of(raw), pack(raw))
+
+
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
-    raw = snapshot_bytes(obj.data)
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
-    _BASE[uid] = (hash_of(raw), pack(raw))
+    _read_base(obj, uid)
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
@@ -271,8 +279,7 @@ def tick(obj) -> None:
         del _PENDING[uid]
     elif uid in _PENDING and __import__("time").time() - _PENDING[uid] >= SETTLE[0] and not runtime.stroke_running():
         del _PENDING[uid]
-        raw = snapshot_bytes(obj.data)
-        _BASE[uid] = (hash_of(raw), pack(raw))
+        _read_base(obj, uid)
     now = (m.levels, m.sculpt_levels, m.render_levels)
     if now != _LEVEL[uid]:
         end_visit(obj)
