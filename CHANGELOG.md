@@ -87,6 +87,7 @@ Fixed:
 
 - Pausing a recording in the middle of the history and changing the object no longer loses anything: when you resume, or save, what you changed while paused becomes one step at the end, and the later steps stay.
 - Clear history and Delete earlier steps ask first, with the number of steps and the object's name.
+- Going into Sculpt Mode and saving before the first stroke: the first stroke after the save wasn't recorded.
 - Clear all histories also clears the steps of objects you have deleted.
 - Clear history in Edit Mode: the new start is the mesh as it is at that moment, not as it was before you entered Edit Mode.
 - Turning Hindsight off right after Remove Hindsight data in Sculpt Mode left Hindsight's id on the object.
