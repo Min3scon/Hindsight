@@ -43,6 +43,7 @@ def _driver_goes_invalid(owner, prop, index, read, write):
     _register()
     try:
         fc = drive()
+        idb, path, i = fc.id_data, fc.data_path, fc.array_index
         _evaluate(); L.tick_like("driver added")
         assert fc.driver.is_valid, "the driver works while the add-on is on"
         s0 = L.max_seq()
@@ -59,6 +60,7 @@ def _driver_goes_invalid(owner, prop, index, read, write):
         L.goto_after(s0); assert read() == old, (read(), old)
         L.goto_after(s1); assert read() == new, (read(), new)
         _register(); on = True
+        fc = idb.animation_data.drivers.find(path, index=i)      # a walk may have made it again
         fc.driver.expression = fc.driver.expression          # clears the invalid mark, as enabling the add-on does
         _evaluate(); L.tick_like("add-on on")
         assert L.max_seq() == s1, "turning the add-on on made a step"
