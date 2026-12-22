@@ -81,7 +81,7 @@ def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
                 except Exception as e:
                     log.error_once(("constraint_name", str(e)), f"could not name a restored constraint: {e}", e)
             at = st.constraints.find(c.name)
-            if at != len(pairs):
+            if at < 0:
                 st.constraints.move(at, len(pairs))
             pairs.append((c, w))
     for c, w in pairs:
