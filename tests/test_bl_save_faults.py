@@ -212,6 +212,26 @@ def test_a_step_part_that_did_not_arrive_keeps_the_last_save():
     assert not bad, bad
 
 
+def test_a_step_part_damaged_in_the_session_never_stops_a_save():
+    """The save after it stores what it can: only the damaged first step is lost, there and in the session."""
+    path = at("damaged.blend")
+    states = two_steps(path)
+    ps = next(iter(runtime.reg().parts.values()))
+    p = ps[0]
+    i = p.offs[0] + p.lens[0] // 2
+    p.bytes = p.bytes[:i] + bytes([p.bytes[i] ^ 255]) + p.bytes[i + 1:]
+    save(path)
+    assert not said(), said()
+    n = opened(path, False)
+    assert n == 1 and not wrong(states[1:]), (n, notes())
+    stroke(3)
+    states = [*states[1:], shot()]
+    save(path)
+    assert not said(), said()
+    n = opened(path, False)
+    assert n == 2 and not wrong(states), (n, notes())
+
+
 def calls(fn, target=None):
     """Run fn. No target: every call persistence.py makes, as (function, line, what it calls), once each. Else the first
     call that matches fails."""
