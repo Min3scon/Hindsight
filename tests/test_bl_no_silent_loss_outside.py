@@ -127,6 +127,72 @@ def test_the_wall_is_said_once_and_not_crossed():
     assert len(h.entries) == 6 and not told(), (len(h.entries), runtime.load_notes)
 
 
+def test_a_refused_jump_says_why():
+    """#309: the note at the opening is gone soon; the slider, the list and undo say themselves why they stop."""
+    from types import SimpleNamespace
+    from hindsight.bl import ops_core, scrubber, selfcheck, ui_panel
+    path, _states = saved("refused")
+    change_outside(path, 98)
+    ob, h = reopen(path)
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 7, n=80)
+    assert runtime.commit(ob) is not None and h.reach() == (4, 5)
+    why = "You can't go back past step 4: the mesh was changed outside Hindsight there, so the steps before it don't fit"
+    bar, said = {"bar": (0.0, 0.0, 100.0, 10.0)}, []
+    keep = selfcheck.flash_status, scrubber.THROTTLE
+    selfcheck.flash_status, scrubber.THROTTLE = lambda text, seconds=12.0: said.append(text), 0.0
+
+    def once(what):
+        assert said == ["Hindsight: " + why], (what, said)
+        said.clear()
+    try:
+        for turn in ("a drag", "the next drag"):
+            drag = scrubber._Drag(bar, runtime.scrub_info(C))
+            drag.begin(C, 100.0)
+            drag.move(C, 80.0)
+            assert h.cursor == 4 and not said, (h.cursor, said)
+            for x in (60.0, 40.0, 20.0, 0.0):
+                drag.move(C, x)
+            assert h.cursor == 4
+            once(turn + ", while it is held")
+            drag.end(C)
+            assert not said, said
+        for pos in (3, 2, 1):
+            runtime.drag_goto(C, pos, "sidebar", True)
+        once("the sidebar slider")
+        bpy.ops.hindsight.goto(position=2)
+        once("a click in the list")
+        bpy.ops.hindsight.step_back()
+        once("undo")
+        runtime.goto(C, 99)                  # past the end is no refusal
+        assert h.cursor == 5 and not said, (h.cursor, said)
+    finally:
+        selfcheck.flash_status, scrubber.THROTTLE = keep
+
+    class Layout:
+        def __init__(self, rows):
+            self.rows, self.enabled = rows, True
+
+        def column(self, align=False):
+            return self
+
+        def row(self, align=False):
+            return Layout(self.rows)
+
+        def operator(self, _idname, **_kw):
+            op = SimpleNamespace(position=None)
+            self.rows.append((op, self))
+            return op
+    rows = []
+    assert ui_panel.draw_step_list(Layout(rows), C)
+    assert {op.position: at.enabled for op, at in rows} == {0: False, 1: False, 2: False, 3: False, 4: True, 5: True}
+    tip = ops_core.HINDSIGHT_OT_goto.description
+    assert tip(C, SimpleNamespace(position=2)) == why
+    assert tip(C, SimpleNamespace(position=4)) == ops_core.HINDSIGHT_OT_goto.bl_description
+    assert scrubber.blocked_spans(bar, runtime.scrub_info(C)) == ((0.0, 80.0),)
+    H.enter(ob, "OBJECT")
+
+
 def test_a_whole_mesh_step_rebuilds_the_saved_mesh():
     path, states = saved("rebuild", topo=True)
     change_outside(path, 98, 97)
@@ -253,6 +319,7 @@ def test_a_build_without_the_wall_keeps_every_step():
 
 if __name__ == "__main__":
     for t in (test_open_and_save_keeps_the_steps, test_the_wall_is_said_once_and_not_crossed,
+              test_a_refused_jump_says_why,
               test_a_whole_mesh_step_rebuilds_the_saved_mesh, test_saved_in_the_middle_the_later_steps_stay,
               test_a_crash_after_opening_keeps_the_wall, test_joined_objects_keep_their_steps,
               test_multires_object_keeps_its_steps, test_a_build_without_the_wall_keeps_every_step):
