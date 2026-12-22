@@ -205,6 +205,58 @@ namespace Hindsight.Editor
             return drop;
         }
 
+        /// <summary>A scene saved under a new ID goes on with its history (#522): every branch, its checkpoints and where the
+        /// scene is. The first save moves it (<paramref name="move"/>), Save As copies it. One crash-safe rewrite: a crash
+        /// leaves all of it under one ID or the other. A scene that was saved over keeps its own lines, as branches.</summary>
+        public void Continue(string from, string to, bool move)
+        {
+            Settle();
+            SceneHistory old = History(from), had = History(to);
+            var h = new SceneHistory { Cursor = old.Cursor, FileDamaged = had.FileDamaged };
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string id in old.Branches.Keys) names[id] = id;
+            CopyBranches(old, h, to, names);
+            h.Active = h.Branches[old.Active.Id];
+            names.Clear();
+            foreach (Branch b in had.Branches.Values) if (b.Steps.Count > 0) names[b.Id] = Guid.NewGuid().ToString("N");
+            CopyBranches(had, h, to, names);
+            scenes[to] = h;
+            if (move) scenes.Remove(from);
+            try { Rewrite(move ? new[] { from, to } : new[] { to }); }
+            catch { scenes[from] = old; scenes[to] = had; throw; }
+            checkpointsSeen = -1;
+        }
+
+        private static void CopyBranches(SceneHistory source, SceneHistory into, string scene, Dictionary<string, string> names)
+        {
+            var copies = new Dictionary<Checkpoint, Checkpoint>(); // branches share their parent's
+            foreach (Branch b in source.Branches.Values)
+            {
+                if (!names.TryGetValue(b.Id, out string id)) continue;
+                string parent = null;
+                if (b.From != null) names.TryGetValue(b.From, out parent);
+                var copy = new Branch { Id = id, From = parent, At = b.At };
+                copy.Steps.AddRange(b.Steps);
+                foreach (string meta in b.Metas) copy.Metas.Add(Relabel(meta, scene, names));
+                foreach (Checkpoint c in b.Checkpoints)
+                {
+                    if (!copies.TryGetValue(c, out Checkpoint own))
+                        copies[c] = own = new Checkpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw, Damaged = c.Damaged };
+                    copy.Checkpoints.Add(own);
+                }
+                into.Branches[id] = copy;
+            }
+        }
+
+        /// <summary>A step's meta JSON under another scene, its branch renamed as <paramref name="names"/> says.</summary>
+        private static string Relabel(string meta, string scene, Dictionary<string, string> names)
+        {
+            Meta m = HindsightJson.FromJson<Meta>(meta);
+            m.scene = scene;
+            if (names.TryGetValue(string.IsNullOrEmpty(m.branch) ? MainBranch : m.branch, out string renamed)) m.branch = renamed;
+            return JsonUtility.ToJson(m);
+        }
+
         /// <summary>A step's meta JSON with its branch changed.</summary>
         private static string Relabel(string meta, string branch)
         {
@@ -316,6 +368,8 @@ namespace Hindsight.Editor
                 return;
             }
             if (contents.SceneId != sceneId) return;
+            foreach (KeyValuePair<string, string> alias in contents.Aliases)
+                if (alias.Key.Contains(sceneId) && !aliases.ContainsKey(alias.Key)) aliases[alias.Key] = alias.Value;
             if (contents.Damage != null)
             {
                 h.FileDamaged = true;
@@ -352,6 +406,8 @@ namespace Hindsight.Editor
             var contents = new HindsightFileContents { SceneId = sceneId };
             contents.Steps.AddRange(main.Steps);
             contents.Metas.AddRange(main.Metas);
+            // The recorded names of this scene's objects travel with it: on another PC there is no journal (#522).
+            foreach (KeyValuePair<string, string> alias in aliases) if (alias.Key.Contains(sceneId)) contents.Aliases[alias.Key] = alias.Value;
             foreach (Checkpoint c in keep) contents.Checkpoints.Add(new HindsightFileCheckpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw });
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             HindsightFile.Write(path, contents);

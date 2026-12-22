@@ -1134,6 +1134,13 @@ namespace Hindsight.Editor
 
         public int StepCount(string sceneId) => History(sceneId).Steps.Count;
 
+        /// <summary>True when any branch of the scene has a step.</summary>
+        internal bool HasSteps(string sceneId)
+        {
+            foreach (Branch b in History(sceneId).Branches.Values) if (b.Steps.Count > 0) return true;
+            return false;
+        }
+
         public int[] CheckpointSteps(string sceneId)
         {
             Settle();

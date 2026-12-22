@@ -266,7 +266,7 @@ namespace Hindsight.Editor.Tests
             EditorSceneManager.sceneSaving += saving;
             try { Assert.IsTrue(EditorSceneManager.SaveScene(scene, Folder + "/Titled.unity")); }
             finally { EditorSceneManager.sceneSaving -= saving; }
-            Assert.AreEqual(first, atSave, "the save names the untitled scene's own ID (#183's scene-saved step)");
+            Assert.AreEqual(first, atSave, "the save names the untitled scene's own ID (its history moves from there, #522)");
             Assert.AreEqual(AssetDatabase.AssetPathToGUID(Folder + "/Titled.unity"), HindsightSceneCapture.GetSceneIdForHistory(scene));
             yield return null;
         }
@@ -291,7 +291,119 @@ namespace Hindsight.Editor.Tests
             yield return Quiet();
             yield return MakeObject("HS_New");
             yield return WaitUntil(() => Kinds(guid).Contains("object-created"), "the new scene's step (the deleted scene's GUID must not remove it)");
-            CollectionAssert.AreEqual(new[] { "scene-saved", "object-created" }, Kinds(guid), "the new scene's steps only");
+            CollectionAssert.AreEqual(new[] { "scene-created", "object-created" }, Kinds(guid), "the new scene's steps only");
+        }
+
+        // ---- The first save and Save As (#522).
+
+        private static List<Guid> Ids(string sceneId)
+        {
+            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(sceneId))
+            {
+                var ids = new List<Guid>();
+                for (int i = 0; i < history.Count; i++) ids.Add(history.ReadAt(i).Id);
+                return ids;
+            }
+        }
+
+        /// <summary>The journal as it is on disk now, as after a kill, opened by a new writer.</summary>
+        private static void AfterAKill(Action<EngineStepWriter> look)
+        {
+            string copy = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
+            using (var from = new System.IO.FileStream(HindsightSceneCapture.EngineJournalPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete))
+            using (var to = System.IO.File.Create(copy)) from.CopyTo(to);
+            try { using (var writer = new EngineStepWriter(copy, null, null)) look(writer); }
+            finally { System.IO.File.Delete(copy); }
+        }
+
+        private string SaveAs(string name)
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "HS_UndoRedoTests");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, Folder + "/" + name + ".unity"));
+            return HindsightSceneCapture.GetSceneIdForHistory(scene);
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveKeepsEveryStepAndUndoGoesOn()
+        {
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return Quiet();
+            string untitled = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            for (int i = 0; i < 5; i++) yield return MakeObject("HS_First" + i);
+            yield return Quiet();
+            List<Guid> before = Ids(untitled);
+            List<string> kinds = Kinds(untitled);
+            Assert.GreaterOrEqual(before.Count, 5);
+
+            string saved = SaveAs("First");
+            Assert.AreNotEqual(untitled, saved);
+            CollectionAssert.AreEqual(before, Ids(saved), "every step from before, in order, and no step for the save");
+            CollectionAssert.AreEqual(kinds, Kinds(saved));
+            Assert.AreEqual(0, Count(untitled), "the history moved: it is not stored twice");
+            AfterAKill(w => Assert.AreEqual(before.Count, w.StepCount(saved), "after a kill right after the save"));
+            HindsightFileContents file = HindsightFile.Read(HindsightFile.PathOfScene(saved));
+            Assert.AreEqual(before.Count, file.Steps.Count, "the scene's own file holds it all");
+            Assert.AreEqual(5, file.Aliases.Count, "and the names its objects were recorded under");
+
+            Undo.PerformUndo();
+            yield return Quiet();
+            AssertAt(saved, before.Count, before.Count - 1);
+            Undo.PerformRedo();
+            yield return Quiet();
+            AssertAt(saved, before.Count, before.Count);
+            yield return MakeObject("HS_AfterSave");
+            yield return Quiet();
+            Assert.AreEqual(before.Count + 1, Count(saved), "the next change is one step, no catch-up");
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveKeepsTheBranchAndAnUndoBeforeIt()
+        {
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return Quiet();
+            string untitled = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Line" + i);
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            yield return MakeObject("HS_Other");
+            yield return MakeObject("HS_Undone");
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            int count = Count(untitled), branches = 0;
+            AfterAKill(w => branches = w.BranchesOf(untitled).Count);
+            Assert.AreEqual(2, branches, "the test made a branch");
+
+            string saved = SaveAs("Branched");
+            AssertAt(saved, count, count - 1);
+            AfterAKill(w =>
+            {
+                Assert.AreEqual(2, w.BranchesOf(saved).Count, "both branches");
+                Assert.AreEqual(count - 1, w.Position(saved), "still behind the undone step");
+            });
+        }
+
+        [UnityTest]
+        public IEnumerator SaveAsGivesBothScenesTheHistoryAndThenEachItsOwn()
+        {
+            string first = SaveAs("One");
+            yield return MakeObject("HS_Shared");
+            yield return Quiet();
+            List<Guid> shared = Ids(first);
+            string second = SaveAs("Two");
+            Assert.AreNotEqual(first, second);
+            CollectionAssert.AreEqual(shared, Ids(second), "the new scene has the history so far");
+            yield return MakeObject("HS_OnlyInTwo");
+            yield return Quiet();
+            Assert.AreEqual(shared.Count + 1, Count(second));
+            CollectionAssert.AreEqual(shared, Ids(first), "the old scene keeps its own");
+
+            // Saved over the first scene: its own lines stay, as a branch.
+            string over = SaveAs("One");
+            Assert.AreEqual(first, over);
+            Assert.AreEqual(shared.Count + 1, Count(over));
+            AfterAKill(w => Assert.AreEqual(2, w.BranchesOf(over).Count, "the steps of the scene saved over are still there"));
         }
 
         // ---- Helpers.

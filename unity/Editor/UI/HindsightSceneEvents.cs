@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 namespace Hindsight.Editor
 {
     /// <summary>Scene-level steps (#183), each a step in that scene's own timeline written through the capture's step
-    /// writer: a scene made, opened or loaded, closed (unloaded or removed), saved under a new path, or renamed or moved
+    /// writer: a scene made, opened or loaded, closed (unloaded or removed), or renamed or moved
     /// in the Project. They change no object, so the preview and a jump pass over them. A scene deleted in the Project
     /// takes its history with it (#224's postprocessor), so that is a boundary, not a step.</summary>
     public static class HindsightSceneEvents
@@ -15,7 +15,6 @@ namespace Hindsight.Editor
         public const string Created = "scene-created";
         public const string Opened = "scene-opened";
         public const string Closed = "scene-closed";
-        public const string Saved = "scene-saved";
         public const string Renamed = "scene-renamed";
 
         /// <summary>The Editor state Hindsight never records, for the UI to show.</summary>
@@ -58,7 +57,6 @@ namespace Hindsight.Editor
         public string sceneId;
         public string name;
         public string path;
-        public string previousSceneId;
         public string previousName;
         public string previousPath;
         public string mode;
