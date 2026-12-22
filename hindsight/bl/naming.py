@@ -2,22 +2,26 @@
 import bpy
 
 from ..core.types import MISSING
+from . import idmap
 from .adapters.keys import IDPROPS_KEY, SYSPROPS_KEY
 
-_PLAIN = {"scene", "settings", "values", "data", "object", "props", IDPROPS_KEY, SYSPROPS_KEY}     # keys of records that name nothing
+_PLAIN = {"scene", "settings", "values", "data", "object", "props", "in", IDPROPS_KEY, SYSPROPS_KEY}     # keys of records that name nothing
 _STRUCT = (bpy.types.bpy_struct, bpy.types.bpy_prop_collection)
 
 
 def _changed(old, new) -> list:
     """The keys down to the first value that differs."""
     if isinstance(old, dict) and isinstance(new, dict):
-        for k in [*new, *(k for k in old if k not in new)]:
+        # a camera's angles follow from its lens: the lens is what was changed
+        for k in sorted([*new, *(k for k in old if k not in new)], key=lambda k: k in ("angle", "angle_x", "angle_y")):
             if k not in old or k not in new or old[k] != new[k]:
                 return [k] + _changed(old.get(k, {}), new.get(k, {}))     # {}: a group its first value makes
     elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new):
         for i, (a, b) in enumerate(zip(old, new)):
             if a != b and isinstance(a, dict) and isinstance(b, dict):
                 return [(i, b.get("name"))] + _changed(a, b)
+            if a != b and all(isinstance(v, (list, tuple)) and len(v) == 2 and isinstance(v[0], str) for v in (a, b)):
+                return [b[0]]                     # a node's input: [its name, its value]
     return []
 
 
@@ -57,6 +61,12 @@ def step_name(idb, changes: dict, default: str) -> str:
     keys = [path] + ([] if old is MISSING or new is MISSING else _changed(old, new))
     st, group, name = idb, "", default
     for k in keys:
+        tail = k.rsplit(".", 1)[-1].split(":", 1)[-1] if isinstance(k, str) else ""
+        owner = (getattr(idb, "data", None) if tail == "values" and k not in _PLAIN
+                 else idmap.find(tail) if k is path and len(tail) == 16 else None)
+        if owner is not None:                     # a light's, a camera's, a material's, a world's own record
+            st, group = owner, owner.name
+            continue
         below = _down(st, k)
         if isinstance(k, tuple):
             group = k[1] or group
