@@ -641,6 +641,53 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void AFileOfASceneThatIsNoLongerThereIsNeverOverwritten()
+        {
+            string gone = Guid.NewGuid().ToString("N"); // the scene's ID before its .meta file was left behind
+            Func<string, string> before = id => id == gone ? File5 : null;
+            using (var writer = new EngineStepWriter(Path.Combine(folder, "old.journal"), null, null, before))
+            {
+                writer.Baseline(gone, Grid(3));
+                writer.Write(JournalTests.Move(gone, "o1", 1));
+                writer.Write(JournalTests.Move(gone, "o1", 2));
+                writer.Saved(gone);
+            }
+            byte[] old = File.ReadAllBytes(File5);
+            var said = new Regex("belongs to a scene with another ID.*\\.meta");
+            LogAssert.Expect(LogType.Warning, said);
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 5));
+                writer.Saved(Scene);
+                CollectionAssert.AreEqual(old, File.ReadAllBytes(File5), "the only copy of the earlier steps is byte for byte as it was");
+            }
+            LogAssert.Expect(LogType.Warning, said);
+            using (EngineStepWriter writer = Open()) Assert.AreEqual(1, writer.StepCount(Scene), "the new steps are in the journal");
+            using (var writer = new EngineStepWriter(Path.Combine(folder, "back.journal"), null, null, before))
+                Assert.AreEqual(2, writer.StepCount(gone), "with its old .meta file the scene has its history again");
+        }
+
+        [Test]
+        public void ACopiedScenesTwinFileBecomesItsOwnWhenTheOriginalIsThere()
+        {
+            string original = Guid.NewGuid().ToString("N"), there = Path.Combine(folder, "Original.hindsight");
+            Func<string, string> both = id => id == original ? there : FileOf(id);
+            using (var writer = new EngineStepWriter(Journal, null, null, both))
+            {
+                writer.Baseline(original, Grid(3));
+                writer.Write(JournalTests.Move(original, "o1", 1));
+                writer.Saved(original);
+                File.Copy(there, File5);
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 5));
+                writer.Saved(Scene);
+            }
+            Assert.AreEqual(Scene, HindsightFile.Read(File5).SceneId, "the copy's file holds the copy's history");
+            Assert.AreEqual(original, HindsightFile.Read(there).SceneId);
+        }
+
+        [Test]
         public void AfterReopeningTheFileThatArrivedIsTheScenesHistory()
         {
             using (EngineStepWriter writer = Open())
