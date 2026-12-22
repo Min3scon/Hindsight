@@ -57,7 +57,7 @@ from .materials import (  # noqa: F401
     _groups_in_tree, _item_key, _node_items, _owned_refs, _set_socket, _sock_index, _socket_value,
     _write_items, capture_tree, forget_materials, group_owner_map, group_record, groups_of, interface_items,
     material_changed, material_owner_map, material_props, material_record, material_slots, owned_groups,
-    owned_materials, ref_of_material, write_group, write_interface, write_material, write_material_slots,
+    owned_materials, ref_of_material, write_group, write_groups, write_interface, write_material, write_material_slots,
     write_tree)
 from .membership import (  # noqa: F401
     _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)

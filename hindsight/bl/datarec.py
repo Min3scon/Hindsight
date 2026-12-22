@@ -545,11 +545,23 @@ def _mesh_snapshot(body, uid=None):
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
+    st = _rt()._STATES.get(uid) if uid else None
     if me is None:
-        st = _rt()._STATES.get(uid) if uid else None
         return st.to_snapshot() if st is not None and st.counts else None
     from . import meshio
-    return meshio.read_snapshot(me)
+    snap = meshio.read_snapshot(me)
+    if st is not None:      # its weights and shape keys: the mesh, unused now, isn't saved with the file
+        snap.arrays.update((k, a) for k, a in st.light.items() if k.startswith((meshio.VG_PREFIX, meshio.SK_PREFIX)))
+    return snap
+
+
+def _with_mesh_lists(body, uid):
+    """#244: a deleted mesh object's body with its vertex group and shape key lists, to make them again on a new mesh."""
+    st = _rt()._STATES.get(uid)
+    if not isinstance(body, dict) or body.get("type") != "MESH" or st is None:
+        return body
+    lists = {k: v for k in ("vgroups", "shapekeys") if isinstance(v := st.values.get(("object", k)), (list, dict))}
+    return {**body, "mesh_lists": lists}
 
 
 def _operation_running() -> bool:
@@ -938,6 +950,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 if ou in new_set:
                     by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                 else:
+                    body = _with_mesh_lists(body, ou)
                     by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
                 snap = _mesh_snapshot(body, ou)
                 if snap is not None:

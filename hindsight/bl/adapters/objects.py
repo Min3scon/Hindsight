@@ -20,7 +20,7 @@ from .keys import (
     NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
-    _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
+    _owned_refs, material_props, material_slots, note_groups, owned_materials, write_groups, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, constraint_row, users_collection
 from .loose import queue_left
@@ -86,9 +86,10 @@ class ObjectAdapter(Adapter):
         _EXT_CACHE.pop(idb.session_uid, None)
         from .loose import _make_loose_again
         _make_loose_again(values, recorded, {"ng": NG_PREFIX})       # #253: a jump back deleted the groups made in a step
-        for path, v in values.items():          # D126: node groups before the modifiers using them
+        write_groups(values)                    # D126: node groups before the modifiers using them
+        for path, v in values.items():
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
-                write_group(path[len(NG_PREFIX):], v)
+                note_groups(idb, path, v)
             elif path.startswith(PART_PREFIX) and isinstance(v, dict):     # D137
                 st = idmap.find(path[len(PART_PREFIX):])
                 if st is not None:
@@ -132,6 +133,7 @@ class ObjectAdapter(Adapter):
         for path, v in values.items():          # D112: materials before the slots that hold them
             if path.startswith(MAT_PREFIX) and isinstance(v, dict):
                 write_material(path[len(MAT_PREFIX):], v, make="materials")
+                note_groups(idb, path, v)
             elif path.startswith(MAT_PREFIX) and v is MISSING and (m := idmap.find(path[len(MAT_PREFIX):])):
                 queue_left(m, "lm")             # D163: back over the slot that made it
             elif path.startswith(MATP_PREFIX) and isinstance(v, dict):
@@ -311,7 +313,8 @@ def _recreate_object(scene, uid, body, snap):
         log.warn("an object can't be brought back: its details weren't recorded")
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
-    if data is None and body.get("type") == "MESH" and snap is not None:
+    from_snap = data is None and body.get("type") == "MESH" and snap is not None
+    if from_snap:
         from .. import meshio
         data = bpy.data.meshes.new(body.get("data_name") or body.get("name") or "Mesh")
         meshio.write_snapshot(data, snap)
@@ -332,6 +335,9 @@ def _recreate_object(scene, uid, body, snap):
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
+    if from_snap and body.get("mesh_lists"):     # #244: they went with the mesh
+        write_mesh_lists(ob, body["mesh_lists"])
+        meshio.write_extras(ob, data, {k: a for k, a in snap.arrays.items() if meshio.is_extra(k)})
     ob.matrix_basis = to_rna(body["matrix"])
     for slot_mat, mu in zip(range(len(body.get("materials") or ())), body.get("materials") or ()):
         if data is not None and len(ob.material_slots) <= slot_mat and hasattr(data, "materials"):

@@ -13,7 +13,7 @@ from .keys import (
     ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
-from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
+from .materials import capture_tree, group_owner_map, group_record, write_groups, write_material, write_tree
 from .objects import _recreate_object, _remove_object, reparent
 
 
@@ -49,9 +49,7 @@ class SceneAdapter(Adapter):
         st = values.get("settings")
         uses = st.get("scene", {}).get("world") if isinstance(st, dict) else None
         _make_loose_again(values, recorded)       # D152: what was deleted since is made again first
-        for path, v in values.items():          # D133: groups no object uses, before the world that may use them (#253)
-            if path.startswith(NG_PREFIX) and isinstance(v, dict):
-                write_group(path[len(NG_PREFIX):], v)
+        write_groups(values)                      # D133: groups no object uses, before the world that may use them (#253)
         for path, v in values.items():          # D116: the world before the settings that point at it
             if path.startswith(WORLD_PREFIX) and isinstance(v, dict):
                 wu = path[len(WORLD_PREFIX):]

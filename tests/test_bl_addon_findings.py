@@ -140,6 +140,131 @@ def test_world_using_a_group_made_in_the_step():
     _edit_walks(lambda: _group_in_use(w.node_tree), read)
 
 
+def _two_materials():
+    ma = _material()
+    mb = bpy.data.materials.new("M2")
+    if bpy.app.version < (5, 0, 0):
+        mb.use_nodes = True
+    bpy.data.objects["B"].data.materials.append(mb)
+    return ma, mb
+
+
+def _loose():
+    bpy.data.node_groups.new("Loose", "ShaderNodeTree")       # in the scene's record: going back deletes the groups
+
+
+def _group_values(*mats):
+    return [(n.node_tree and n.node_tree.name, [(i.name, round(i.default_value, 2)) for i in n.inputs])
+            for m in mats for n in bpy.data.materials[m].node_tree.nodes if n.bl_idname == "ShaderNodeGroup"]
+
+
+def test_input_value_of_a_group_whose_socket_was_removed():
+    m = _material()
+
+    def make():
+        g = bpy.data.node_groups.new("G", "ShaderNodeTree")
+        old = g.interface.new_socket("Old", in_out="INPUT", socket_type="NodeSocketFloat")
+        g.interface.new_socket("Keep", in_out="INPUT", socket_type="NodeSocketFloat")
+        g.interface.remove(old)
+        n = m.node_tree.nodes.new("ShaderNodeGroup")
+        n.node_tree = g
+        n.inputs["Keep"].default_value = 0.75
+        _loose()
+    _edit_walks(make, lambda: _group_values("M"))
+
+
+def _panel_rows():
+    g = bpy.data.node_groups.get("G")
+    return g and [(i.item_type, i.name, getattr(i.parent, "name", "")) for i in g.interface.items_tree]
+
+
+def _paneled_group(m):
+    g = _group_in_use(m.node_tree)
+    for name, socks in (("Colours", ("Tint", "Shade")), ("More", ("Extra",))):
+        p = g.interface.new_panel(name)
+        for s in socks:
+            g.interface.new_socket(s, in_out="INPUT", socket_type="NodeSocketFloat", parent=p)
+    return g
+
+
+def test_panels_of_a_group_made_again():
+    m = _material()
+    _edit_walks(lambda: (_paneled_group(m), _loose()), _panel_rows)
+
+
+def test_panels_changed_on_a_group_in_use():
+    g = _paneled_group(_material())
+    it = g.interface.items_tree
+
+    def change():
+        g.interface.move_to_parent(it["Tint"], it["More"], 0)
+        g.interface.remove(it["Colours"])
+        g.interface.new_panel("Last")
+    _edit_walks(change, _panel_rows)
+
+
+def test_nested_groups_two_objects_share():
+    """Written in the order of random ids: several times, so that each order comes up."""
+    for _ in range(6):
+        ma, mb = _two_materials()
+
+        def make():
+            prev = None
+            for i in range(3):
+                g = bpy.data.node_groups.new(f"D{i}", "ShaderNodeTree")
+                g.interface.new_socket("V", in_out="INPUT", socket_type="NodeSocketFloat")
+                if prev is not None:
+                    n = g.nodes.new("ShaderNodeGroup")
+                    n.node_tree, n.inputs[0].default_value = prev, 0.25 * i
+                prev = g
+            for m in (ma, mb):
+                n = m.node_tree.nodes.new("ShaderNodeGroup")
+                n.node_tree, n.inputs[0].default_value = prev, 0.9
+            _loose()
+
+        def read():
+            inner = [(g.name, [(n.node_tree and n.node_tree.name, [round(i.default_value, 2) for i in n.inputs])
+                               for n in g.nodes]) for g in bpy.data.node_groups]
+            return _group_values("M", "M2"), sorted(inner)
+        _edit_walks(make, read)
+
+
+def _cutter_comes_back(mesh_goes):
+    L.fresh_scene()
+    b = bpy.data.objects["B"]
+    b.vertex_groups.new(name="vg").add([0, 1], 0.5, "REPLACE")
+    b.shape_key_add(name="Basis")
+    k = b.shape_key_add(name="K")
+    k.data[3].co.x += 1
+    k.value = 0.4
+    L.track_all(); L.tick_like("baseline")
+    C.scene.hindsight.use_global = True
+
+    def read():
+        o = bpy.data.objects["B"]
+        return ([(g.name, [round(g.weight(i), 2) for i in (0, 1)]) for g in o.vertex_groups],
+                [(x.name, round(x.value, 2), round(x.data[3].co.x, 3)) for x in o.data.shape_keys.key_blocks]
+                if o.data.shape_keys else None)
+    want, s0, me = read(), L.max_seq(), b.data
+    bpy.data.objects.remove(b)
+    if mesh_goes == "in the step":
+        bpy.data.meshes.remove(me)
+    L.tick_like("cut")
+    if mesh_goes == "later":
+        bpy.data.meshes.remove(me)
+    L.goto_after(s0)
+    assert read() == want, f"got {read()} want {want}"
+
+
+def test_vertex_groups_and_shape_keys_when_the_mesh_went_too():
+    _cutter_comes_back("in the step")
+
+
+def test_vertex_groups_and_shape_keys_when_the_mesh_went_later():
+    """As in a saved file: a mesh nothing uses isn't in it."""
+    _cutter_comes_back("later")
+
+
 if __name__ == "__main__":
     for t in [f for n, f in list(globals().items()) if n.startswith("test_")]:
         H.run(t)
