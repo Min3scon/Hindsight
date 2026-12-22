@@ -19,7 +19,7 @@ from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
+    DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
     key_dtype,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
@@ -1085,13 +1085,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    step.seq = _REG.new_seq()
-    group = OP_GROUP[0]
-    if group is not None:                    # D52: one operator's steps are one global position
-        if group[0] is None:
-            group[0] = step.seq
-        else:
-            step.extra = dict(step.extra or {}, op=group[0])
+    _number(step)
     at = h.cursor
     removed = h.push(step)
     _apply_to_state(st, step)
@@ -2326,6 +2320,17 @@ def refusal(context, pos: int) -> str:
     return _refused(h, pos) if h is not None else ""
 
 
+def _number(step) -> Step:
+    step.seq = _REG.new_seq()
+    group = OP_GROUP[0]
+    if group is not None:                    # D52: one operator's steps are one global position
+        if group[0] is None:
+            group[0] = step.seq
+        else:
+            step.extra = dict(step.extra or {}, op=group[0])
+    return step
+
+
 def _append_outside(h, step) -> None:
     """The outside change goes after every step, those after the cursor too: nothing is cut (#309)."""
     at = h.cursor = len(h.entries)
@@ -2340,8 +2345,7 @@ def _outside_step(ob, uid, st, extras: bool) -> Step:
     if step is None:
         step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO,
                     before=st.to_snapshot(), after=meshio.read_snapshot(ob.data, ob=ob, extras=extras or extras_on(ob)))
-    step.seq = _REG.new_seq()
-    return step
+    return _number(step)
 
 
 def _mesh_steps_elsewhere(ob) -> bool:
@@ -2694,6 +2698,65 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     return True
 
 
+def _values_changed(old, now) -> bool:
+    changes = datarec._diff(old, now)
+    return len(changes) > len(list(datarec._moves_only(changes)))
+
+
+def _back_together(saved, changed, left) -> list | None:
+    """#459: one position for all (global history) and it is back: a change made without Hindsight takes every history to
+    its end, so the position is what is on screen. Those with steps ahead, [] when nothing changed or none is back,
+    None when one of them can't go there: then none does."""
+    vis = _visible_uids() if use_global() else set()
+    back = [h for h in _REG.histories.values() if h.cursor < len(h.entries) and not vis.isdisjoint(h.members)]
+    if not back:
+        return []
+    tracked, old, differs = datarec.tracked_uids(), set(), any(changed.values())
+    for u, rec in saved.items():
+        ob = idmap.find(u) or find_object(u)
+        if u in tracked and ob is not None and isinstance(rec, dict) and rec.get("values") and not (
+                isinstance(ob, bpy.types.Object) and is_excluded(ob)):
+            old.add(u)
+            differs = differs or _values_changed(_saved_values(rec), datarec.capture(ob))
+    if not differs:
+        return []
+    for h in back:
+        u, es, ob = h.members[0], h.entries[h.cursor:], idmap.find(h.members[0]) or find_object(h.members[0])
+        if (len(h.members) > 1 or not h.enabled or h.held() or h.reach()[1] < len(h.entries)
+                or not _plays_alone(h, u, h.cursor, len(h.entries))):
+            return None
+        if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
+                               or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):
+            return None
+    return back if _take([left[0]], [e for h in back for e in h.entries[h.cursor:]]) else None
+
+
+def _take_back_missing(back, st) -> None:
+    """#459: objects the steps ahead added (st: their scene, at its end) aren't in the file. One step takes back their own
+    steps, so that the scene's step takes them away as the step that added them has them."""
+    for h in back:
+        u, es = h.members[0], h.entries[h.cursor:]
+        if not es or idmap.find(u) is not None or u not in st.values.get(("scene", "objects"), ()):
+            continue
+        was, now = {}, {}
+        for e in es:
+            for r in e.load().records or ():
+                for path, (a, b) in r.changes.items():
+                    was.setdefault((r.adapter, path), a)
+                    now[r.adapter, path] = b
+        by: dict = {}
+        for (a, path), v in now.items():
+            by.setdefault(a, {})[path] = (v, was[a, path])
+        step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=u, time=time.time(), kind=DATA,
+                    records=[DataChange(a, u, ch) for a, ch in sorted(by.items())])
+        if any(e.kind != DATA for e in es):
+            end = MeshState({}, {})
+            end.set_snapshot(st.snaps[u])
+            _play_alone(h, u, end, h.cursor, len(h.entries))
+            step.kind, step.before, step.after = TOPO, end.to_snapshot(), st.snaps[u]
+        _append_outside(h, _number(step))
+
+
 def _wall_note(ob, u, h, text) -> None:
     if n := _wall_off(h, u):
         load_notes.append(("WARNING", text.format(name=ob.name, n=n, s="" if n == 1 else "s")))
@@ -2705,9 +2768,9 @@ def _mesh_history(ob, u):
     return h if h is not None and h.entries else None
 
 
-def _check_outside(ob, u, rec, left, changed, copy) -> bool:
+def _check_outside(ob, u, rec, left, changed, copy, back) -> bool:
     """check_outside_changes for one object. left: [bytes of steps that may still be unpacked]; changed: is its mesh
-    another one than its note says? copy: see _bridge_from_backup. Was it changed?"""
+    another one than its note says? copy: see _bridge_from_backup; back: _back_together. Was it changed?"""
     h = _mesh_history(ob, u)
     fp = rec.get("mesh") if isinstance(rec, dict) else None
     if rec is None and _REG.unnoted.get(u):
@@ -2741,8 +2804,12 @@ def _check_outside(ob, u, rec, left, changed, copy) -> bool:
                 _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             ensure_state(ob, refresh=ob.mode != "EDIT")
             outside = True
-    if rec.get("values") is not None and u in datarec.tracked_uids():
-        st, h = datarec._state(u), _REG.history_for(u)
+    tracked = rec.get("values") is not None and u in datarec.tracked_uids()
+    h = _REG.history_for(u)
+    if back and h in back and not tracked and h.cursor < len(h.entries):
+        _to_the_end(ob, u, h, datarec._state(u), left)
+    if tracked:
+        st = datarec._state(u)
         st.values = dict(old)
         _restore_missing_refs(u, rec.get("missing"))
         if (old and h is not None and h.cursor < len(h.entries) and h.enabled and not h.held()
@@ -2750,10 +2817,12 @@ def _check_outside(ob, u, rec, left, changed, copy) -> bool:
             now = datarec.capture(ob)
             changes = datarec._diff(st.values, now)
             datarec._owner_moves(st, changes)
-            if changes and not _to_the_end(ob, u, h, st, left):
+            if (changes or back) and (back is None or not _to_the_end(ob, u, h, st, left)):
                 st.values = now
                 load_notes.append(("INFO", OUTSIDE_KEPT_TEXT.format(name=ob.name)))
                 return outside
+            if back and isinstance(ob, bpy.types.Scene):
+                _take_back_missing(back, datarec._state(u))
         if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
             outside = True
     return outside
@@ -2779,19 +2848,19 @@ def check_outside_changes(saved: dict) -> None:
         if not copies:                          # once per opening, for the first object that needs it
             copies.append(_copy_meshes([u for u, c in changed.items() if c]))
         return copies[0]
-    for u, rec in saved.items():
-        ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
-        if ob is None:
-            continue
-        try:
-            if _check_outside(ob, u, rec, left, changed.get(u, False), copy):
-                outside.add(u)
-        except Exception as e:             # this object only: the others are still compared
-            log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
-            h = _REG.history_for(u)
-            if h is not None and h.entries:
-                _wall_note(ob, u, h, OUTSIDE_RECORD_TEXT)
-                outside.add(u)
+    try:
+        back = _back_together(saved, changed, left)
+    except Exception as e:
+        back = None
+        log.error_once(("outside_back", str(e)), f"could not compare the file with how it was saved: {e}", e)
+    was, OP_GROUP[0] = OP_GROUP[0], [None]      # all that was changed is one global position
+    try:
+        _check_each(saved, left, changed, copy, back, outside)
+    finally:
+        OP_GROUP[0] = was
+    for h in back or ():
+        h.cursor = len(h.entries)               # added and deleted ahead: not there at the end either
+        outside.update(h.members)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position
         # after the step just made, and the values to compare with next time are today's
@@ -2801,6 +2870,23 @@ def check_outside_changes(saved: dict) -> None:
             if h is not None:
                 _journal("META", {"hist": h.uid, "file_at": h.cursor})
         _journal("META", {"saved": {u: prints[u] for u in sorted(outside) if u in prints}})
+
+
+def _check_each(saved, left, changed, copy, back, outside) -> None:
+    # the scenes first: an object they bring back exists before its own step is played
+    for u, rec in sorted(saved.items(), key=lambda x: not isinstance(idmap.find(x[0]), bpy.types.Scene)):
+        ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
+        if ob is None:
+            continue
+        try:
+            if _check_outside(ob, u, rec, left, changed.get(u, False), copy, back):
+                outside.add(u)
+        except Exception as e:             # this object only: the others are still compared
+            log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
+            h = _REG.history_for(u)
+            if h is not None and h.entries:
+                _wall_note(ob, u, h, OUTSIDE_RECORD_TEXT)
+                outside.add(u)
 
 
 def _restore_missing_refs(u, miss) -> None:
