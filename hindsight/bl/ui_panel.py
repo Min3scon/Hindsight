@@ -314,6 +314,10 @@ def _draw_slider(layout, context, info, units=None):
         col.label(text=f"Morph target: step {mt}", icon='PINNED')
     if locked:
         wrap(layout, context, "Locked while Movie Mode is on.", 'LOCKED', units)
+    for end in (0, n):
+        why = _call("refusal", context, end)
+        if why and why is not _FAIL:
+            wrap(layout, context, why, 'LOCKED', units)
 
 
 def draw_history_options(layout, context):
@@ -480,7 +484,9 @@ def draw_step_list(layout, context, around=12):
         return False
     col = layout.column(align=True)
     for pos, label, current in rows:
-        op = col.operator("hindsight.goto", text=f"{pos}  {label}", depress=current,
+        row = col.row(align=True)
+        row.enabled = _call("refusal", context, pos) in ("", _FAIL)      # the reason is in the tooltip
+        op = row.operator("hindsight.goto", text=f"{pos}  {label}", depress=current,
                           icon='RIGHTARROW_THIN' if current else 'BLANK1', emboss=current)
         op.position = pos
     return True

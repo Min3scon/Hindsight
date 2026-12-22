@@ -239,8 +239,9 @@ def test_mesh_changed_without_hindsight():
 
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False)
     a = bpy.data.objects["A"]
-    assert runtime.history_of(a) is None, "a history that can't match the mesh is left out"
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name="A") == t for _s, t in runtime.load_notes), runtime.load_notes
+    h = runtime.history_of(a)
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any("A was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
     assert state() == outside
 
 
@@ -349,8 +350,9 @@ def test_mesh_changed_without_hindsight_against_blake2b_prints():
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False, prints=blake2b_print)
     loaded_prints(OLD_FORM)
     a = bpy.data.objects["A"]
-    assert runtime.history_of(a) is None, "a history that can't match the mesh is left out"
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name="A") == t for _s, t in runtime.load_notes), runtime.load_notes
+    h = runtime.history_of(a)
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any("A was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
     assert state() == outside
 
 
@@ -370,9 +372,10 @@ def test_bridged_by_the_backup_against_blake2b_prints():
     every_position_existed("A", states + [outside])
 
 
-def test_an_unknown_tag_is_never_a_change():
-    """R060: a fingerprint with a tag this build doesn't know (written by a newer build) is taken as
-    unchanged: the history is kept and nothing is said, also when the mesh did change (it can't be told)."""
+def test_an_unknown_tag_counts_as_changed():
+    """R060, #309: a fingerprint with a tag this build doesn't know (written by a newer build) says nothing, so the
+    mesh counts as changed, also when it isn't (these steps hold no whole mesh, so it can't be told): the old steps stay
+    in the file behind one that can't be crossed, and that is said once."""
     for changed in (False, True):
         setup()
         for o in (T.translate("A", (1, 0, 0)), T.edit_ops("A", 2)[0], T.leave_edit("A")):
@@ -388,8 +391,12 @@ def test_an_unknown_tag_is_never_a_change():
         outside = save_and_change_outside(path, change, keep_backup=False, prints=lambda ob: "zz:" + "0" * 32)
         loaded_prints(r"zz:0{32}")
         h = runtime.history_of(bpy.data.objects["A"])
-        assert h is not None and len(h.entries) == n, (changed, h and [e.meta.get("label") for e in h.entries])
-        assert not any("wasn't running" in t for _s, t in runtime.load_notes), (changed, runtime.load_notes)
+        labels = h and [e.meta.get("label") for e in h.entries]
+        assert h is not None and len(h.entries) == n + 1, (changed, labels)
+        assert labels[n] == runtime.OUTSIDE_WALL_LABEL and labels.count(labels[n]) == 1, (changed, labels)
+        assert h.reach()[0] == n + 1, (changed, h.reach())
+        told = [t for _s, t in runtime.load_notes if "can't go back" in t]
+        assert told == [runtime.OUTSIDE_RECORD_TEXT.format(name="A", n=n, s="s")], (changed, runtime.load_notes)
         assert state() == outside
 
 
@@ -398,6 +405,6 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_saving_normally_never_raises_the_alarm,
            test_excluded_by_collection_filtering, test_hidden_in_another_view_layer,
            test_blake2b_prints_saved_normally_never_raise_the_alarm, test_mesh_changed_without_hindsight_against_blake2b_prints,
-           test_bridged_by_the_backup_against_blake2b_prints, test_an_unknown_tag_is_never_a_change):
+           test_bridged_by_the_backup_against_blake2b_prints, test_an_unknown_tag_counts_as_changed):
     H.run(fn)
 H.finish()
