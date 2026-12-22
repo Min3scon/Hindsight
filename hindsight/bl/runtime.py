@@ -1586,21 +1586,39 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 def _check_steps(h, pos: int) -> None:
     """Every whole mesh a jump to pos crosses is looked at once, before anything is written: a step with one that doesn't
-    add up can't be crossed (h.reach())."""
+    add up, or can't be read, can't be crossed (h.reach()). Strokes: _cross."""
     lo, hi = h.reach()
     pos = max(lo, min(pos, hi))
     for i in (range(h.cursor, pos) if pos > h.cursor else range(h.cursor - 1, pos - 1, -1)):
         e = h.entries[i]
         if e.sound is None:
-            e.sound = True
-            if e.kind != DELTA:
-                step = e.load()
-                held = [step.before, step.after, *((step.extra or {}).get(SNAPSHOTS_KEY) or {}).values()]
-                e.sound = all(x.arrays.keys() == {multires.MR_KEY} or meshio.adds_up(x.counts, x.arrays)
-                              for x in held if isinstance(x, Snapshot))     # D221: Multires is a mesh datablock
+            e.sound = e.kind == DELTA
+            if not e.sound:
+                with contextlib.suppress(Exception):        # can't be read: not sound
+                    step = e.load()
+                    held = [step.before, step.after, *((step.extra or {}).get(SNAPSHOTS_KEY) or {}).values()]
+                    e.sound = all(x.arrays.keys() == {multires.MR_KEY} or meshio.adds_up(x.counts, x.arrays)
+                                  for x in held if isinstance(x, Snapshot))     # D221: Multires is a mesh datablock
                 if not e.sound:
                     h.unknown += 1
                     return
+
+
+def _cross(h, pos: int, states: dict) -> dict:
+    """h.goto(pos). A stroke that can't be read is found only here (looking at each one first would unpack them all
+    twice): the states are then those beside it, so they go back to the cursor, and the jump ends before it."""
+    was, fwd = h.cursor, pos > h.cursor
+    try:
+        return h.goto(pos, states, join_hook=_join_hook)
+    except Exception:
+        i = next((i for i in (range(was, pos) if fwd else range(was - 1, pos - 1, -1)) if h.entries[i].sound is False),
+                 None)
+        if i is None:
+            raise
+        h.unknown += 1
+        h.cursor = i if fwd else i + 1
+        h.goto(was, states, join_hook=_join_hook)
+        return h.goto(pos, states, join_hook=_join_hook)
 
 
 OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
@@ -1646,7 +1664,9 @@ def _crossings(h, pos: int, states: dict, movers=()):
     sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
     for i in (sw if fwd else sw[::-1]):
         b, w = h.cursor, was()
-        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook), w
+        yield b, _cross(h, i if fwd else i + 1, states), w
+        if h.cursor != (i if fwd else i + 1):
+            return                      # a step before the switch can't be crossed
         h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
         target = es[i].target
         if target in states:            # D197: a DATA step with no records, so its state is set here
@@ -1657,7 +1677,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
     b, w = h.cursor, was()
-    yield b, h.goto(pos, states, join_hook=_join_hook), w
+    yield b, _cross(h, pos, states), w
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
@@ -1701,9 +1721,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
-    if (why := _refused(h, pos)) and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
-        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
-        log.warn(why)
     before = h.cursor
     changes = {}
     wrote_data = False
@@ -1779,6 +1796,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
+    if (why := _refused(h, pos)) and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
+        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
+        log.warn(why)
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}
