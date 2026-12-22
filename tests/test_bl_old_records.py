@@ -117,6 +117,7 @@ def changed_without_hindsight(name, change):
         bpy.context.view_layer.update()
         bpy.ops.wm.save_mainfile()
     finally:
+        bpy.ops.wm.read_factory_settings(use_empty=True)    # (switched on with the file open, it would record there)
         hindsight.register()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     prefs.FORCE["record_kinds"] = None
