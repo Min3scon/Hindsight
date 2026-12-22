@@ -193,7 +193,8 @@ def _save_fails_and_keeps_the_last_save(fails, tag, fake=None, save_as=False):
         ha = runtime.history_of(bpy.data.objects["A"])
         # A's history is from the save before: left out, or (D107) bridged by Blender's backup copy,
         # which holds A as that save had it, with one step to A as it is now
-        assert ha is None or not ha.entries or ha.entries[-1].load().label == runtime.OUTSIDE_LABEL, \
+        assert ha is None or not ha.entries or ha.entries[-1].meta["label"] in (
+            runtime.OUTSIDE_LABEL, runtime.OUTSIDE_WALL_LABEL), \
             f"{tag} {rec}: A's history from the save before is never played onto this mesh"
         hb = runtime.history_of(bpy.data.objects["B"])
         assert hb is not None and len(hb.entries) >= 3, (tag, rec, hb)

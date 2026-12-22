@@ -67,10 +67,11 @@ def check(ob, after, file_state):
     H.enter(ob, "SCULPT")
     H.assert_same(H.snapshot(ob), file_state, "mesh after recovery")
     cursor = h.cursor
-    for i in list(range(len(h.entries) + 1)) + [0, len(h.entries), cursor]:
+    first = h.reach()[0]            # 0, or just after a change made without Hindsight (#309)
+    for i in list(range(first, len(h.entries) + 1)) + [first, len(h.entries), cursor]:
         runtime.goto(C, i)
         assert h.cursor == i, (h.cursor, i)
-        if i > 0:
+        if i > first:
             H.assert_same(H.snapshot(ob), after[h.entries[i - 1].seq], f"position {i}")
     H.assert_same(H.snapshot(ob), file_state, "back at the saved position")
 
@@ -302,8 +303,9 @@ def change_without_hindsight(path, seed):
 def assert_left_out(path):
     setup()
     bpy.ops.wm.open_mainfile(filepath=path)
-    assert runtime.history_of(bpy.data.objects[NAME]) is None
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for t in notes()), notes()
+    h = runtime.history_of(bpy.data.objects[NAME])
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any(f"{NAME} was changed" in t and "stay in the file" in t for t in notes()), notes()
 
 
 # D82: a mesh changed in a session without Hindsight: that object's history is left out when the
@@ -316,8 +318,9 @@ def test_strokes_after_a_mesh_changed_without_hindsight():
     setup()
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = bpy.data.objects[NAME]
-    assert runtime.history_of(ob) is None
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for t in notes()), notes()
+    h = runtime.history_of(ob)
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any(f"{NAME} was changed" in t and "stay in the file" in t for t in notes()), notes()
     H.enter(ob, "SCULPT")
     file_state = H.snapshot(ob)
     after = {}
@@ -326,7 +329,7 @@ def test_strokes_after_a_mesh_changed_without_hindsight():
     live = seqs(ob)
     ob = interrupt(path)
     h = runtime.history_of(ob)
-    assert h is not None and seqs(ob) == live and h.cursor == 0, (h and seqs(ob), h and h.cursor)
+    assert h is not None and seqs(ob) == live and h.cursor == 4, (h and seqs(ob), h and h.cursor)
     assert not notes(), notes()
     check(ob, after, file_state)
     # the same file changed again without Hindsight is caught again
@@ -352,8 +355,9 @@ def test_strokes_after_a_mesh_changed_without_hindsight_by_an_older_build():
         setup()
         bpy.ops.wm.open_mainfile(filepath=path)
         ob = bpy.data.objects[NAME]
-        assert runtime.history_of(ob) is None
-        assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for t in notes()), notes()
+        h = runtime.history_of(ob)
+        assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+        assert any(f"{NAME} was changed" in t and "stay in the file" in t for t in notes()), notes()
         H.enter(ob, "SCULPT")
         file_state = H.snapshot(ob)
         after = {}
@@ -367,7 +371,7 @@ def test_strokes_after_a_mesh_changed_without_hindsight_by_an_older_build():
     fp = runtime.reg().saved[runtime.obj_uid(ob)]["mesh"]
     assert fp == real(ob, "blake2b") and ":" not in fp, fp
     h = runtime.history_of(ob)
-    assert h is not None and seqs(ob) == live and h.cursor == 0, (h and seqs(ob), h and h.cursor)
+    assert h is not None and seqs(ob) == live and h.cursor == 4, (h and seqs(ob), h and h.cursor)
     assert not notes(), notes()
     check(ob, after, file_state)
     # the same file changed again without Hindsight is caught again
