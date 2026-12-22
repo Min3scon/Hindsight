@@ -1705,21 +1705,20 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
     has kept the open edits."""
     multires.flush()
-    if acc is None and _keep_open_edits(list(h.members)):
-        pos = min(pos, len(h.entries))       # the step asked for can be one the edit dropped
+    if acc is None:
+        if _keep_open_edits(list(h.members)):
+            pos = min(pos, len(h.entries))   # the step asked for can be one the edit dropped
+        acc = _new_acc()
+        changes = _goto_history(h, pos, final, acc)
+        datarec.resolve_missing_refs()
+        if final:
+            _push_jump(acc, acc["vb"], acc["va"])
+        return changes
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
-        own = acc is None
-        if own:
-            acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
         for p in stops:
             _goto_history(h, p, final, acc)
-        changes = _goto_history(h, pos, final, acc)
-        if own:
-            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
-                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
-            datarec.resolve_missing_refs()
-        return changes
+        return _goto_history(h, pos, final, acc)
     states = {}
     for m in list(h.members):
         ob = find_object(m)
@@ -1813,8 +1812,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-    ob = find_object(h.members[0]) if h.members else None
-    object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
         entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
@@ -1823,12 +1820,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             acc["vb"].setdefault(k, v)
         acc["va"].update(va)
         acc["wrote"] = acc["wrote"] or wrote_data or bool(meshes)
-        acc["object_mode"] = acc["object_mode"] and object_mode
-    elif (wrote_data or meshes) and final and not IN_HANDLER[0] and object_mode:
-        if datarec.push_undo():
-            datarec.note_jump({h.uid: [before, h.cursor, len(h.entries)]}, vb, va, meshes)
-    if acc is None:
-        datarec.resolve_missing_refs()
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
     return changes
 
@@ -1862,13 +1853,14 @@ def begin_drag() -> None:
 
 
 def _new_acc(**kw) -> dict:
-    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True, **kw}
+    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, **kw}
 
 
 def _push_jump(acc: dict, before: dict, after: dict) -> None:
-    """One undo step for the jump in acc, once every object it moved is in Object Mode."""
-    obs = [find_object(h.members[0]) for h in map(_REG.histories.get, acc["hists"]) if h is not None and h.members]
-    if not acc["wrote"] or any(o is not None and o.mode != "OBJECT" for o in obs):
+    """The one place a jump ends, after its last write. Blender's Edit Mode, sculpt and paint undo steps keep names
+    and changes only: undoing one, Blender takes the open data to be the newest full step plus the steps after it, and
+    doesn't check. So a jump that wrote anything ends in a full step, whatever mode it is in, or Blender crashes later."""
+    if not acc["wrote"] or IN_HANDLER[0] or not datarec.can_push():
         return
     for uid, m in list(acc["meshes"].items()):
         if m[1] is None:                 # written by a move of the drag, which reads no fingerprint after it
@@ -1877,8 +1869,17 @@ def _push_jump(acc: dict, before: dict, after: dict) -> None:
                 del acc["meshes"][uid]
             else:
                 m[1] = mesh_fingerprint(ob)
+    ob = bpy.context.view_layer.objects.active
+    mode = ob.mode if ob is not None else "OBJECT"
+    partial = mode.startswith("EDIT") or mode == "TEXTURE_PAINT"      # there Blender pushes a step of the edit alone
+    if partial:
+        with suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
     if datarec.push_undo():
         datarec.note_jump(acc["hists"], before, after, acc["meshes"])
+    if partial:
+        with suspended():
+            bpy.ops.object.mode_set(mode=mode)
 
 
 def goto(context, pos: int, final: bool = True) -> None:
@@ -1913,7 +1914,7 @@ def _goto(context, pos: int, final: bool) -> None:
         _goto_history(h, pos, final, acc)
         if acc is not None:
             datarec.resolve_missing_refs()
-        if acc is not None and final and not IN_HANDLER[0] and datarec.can_push():
+        if acc is not None and final:
             _push_jump(acc, acc["vb"], acc["va"])
         _reenter_edit(context, held)
     tag_redraw_all()
@@ -2118,7 +2119,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
-    if acc["wrote"] and final and not IN_HANDLER[0] and pre is not None:
+    if final and pre is not None:
         _push_jump(acc, pre, _recorded_values())
     _reenter_edit(context, held)
     if preserve and final and new_g != old:
