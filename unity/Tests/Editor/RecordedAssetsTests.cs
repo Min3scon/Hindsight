@@ -395,9 +395,9 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual((1, "now"), (asked.Count, File.ReadAllText(path)));
         }
 
-        [TestCase("a.rsp", "csc.rsp", false)] [TestCase("a.gradle", "mainTemplate.gradle", false)] [TestCase("a.properties", "gradleTemplate.properties", false)]
-        [TestCase("a.xml", "AndroidManifest.XML", false)] [TestCase("StreamingAssets/a.cs", "a.cs", false)] [TestCase("a.js", "WebGLTemplates/Mine/a.js", false)]
-        [TestCase("a.cs", "Sub/b.CS", true)] [TestCase("StreamingAssets/a.json", "StreamingAssets/Sub/a.json", true)]
+        [TestCase("a.gradle", "mainTemplate.gradle", false)] [TestCase("a.properties", "gradleTemplate.properties", false)]
+        [TestCase("a.xml", "AndroidManifest.XML", false)] [TestCase("StreamingAssets/a.java", "a.java", false)] [TestCase("a.js", "WebGLTemplates/Mine/a.js", false)]
+        [TestCase("a.txt", "Sub/b.TXT", true)] [TestCase("StreamingAssets/a.json", "StreamingAssets/Sub/a.json", true)]
         public void OnlyAFileUnityReadsAsBeforeKeepsItsVersions(string from, string to, bool keeps)
         {
             byte[] file = Encoding.UTF8.GetBytes("then"), meta = Encoding.UTF8.GetBytes("meta");

@@ -37,9 +37,9 @@ namespace Hindsight.Editor
             ".spriteatlas", ".spriteatlasv2", ".shadervariants", ".shader", ".hlsl", ".cginc", ".compute", ".fbx", ".obj", ".dae", ".ttf", ".otf", ".mp4", ".mov", ".webm"
         };
         private const string Wrapped = ".inputactions"; // its package's importer writes C#: each time
-        // Read as a part of the build, or not at all, by their name or folder (csc.rsp, mainTemplate.gradle, AndroidManifest.xml).
-        private static readonly string[] Named = { ".rsp", ".gradle", ".properties", ".xml" };
-        private static readonly string[] DataFolders = { "Assets/StreamingAssets/", "Assets/WebGLTemplates/" }; // Unity copies what is in them, also a script
+        // Read as a part of the build, or not at all, by their name or folder (mainTemplate.gradle, AndroidManifest.xml). Scripts and .rsp are no steps at all.
+        private static readonly string[] Named = { ".gradle", ".properties", ".xml" };
+        private static readonly string[] DataFolders = { "Assets/StreamingAssets/", "Assets/WebGLTemplates/" }; // Unity only copies what is in them, also a .java
         // What a line of a picture's or sound's .meta can start with. Any other importer is asked about.
         private static readonly Regex DataMeta = new Regex(@"^(-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|Texture|Audio)Importer):)", RegexOptions.CultureInvariant);
         private static readonly Regex PlainMeta = new Regex(@"^(-( |\z)|\w+:)", RegexOptions.CultureInvariant);
