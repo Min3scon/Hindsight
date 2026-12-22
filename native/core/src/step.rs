@@ -1352,4 +1352,35 @@ mod enc5_tests {
         assert!(fits(&[1700 * mib], 1000 * mib, 100 * mib)); // a big step is big in its blob too
         assert!(!fits(&[MAX_OUT + 1], 0, 100 * mib)); // the records' own limit stays
     }
+
+    /// Over 1 GiB of body, once packed to almost nothing and once stored as is. Needs about 5 GiB of memory:
+    /// cargo test -p hindsight_core --release over_a_gib -- --ignored
+    #[test]
+    #[ignore = "needs about 5 GiB of memory"]
+    fn a_step_over_a_gib_reads_back() {
+        for codec_id in [codec::ZSTD, codec::NONE] {
+            let raw = vec![7u8; (1 << 30) + 4096];
+            let l = Layout {
+                kind: "TOPO", seq: 7, time: 1.5, label: "Join", mode: "EDIT", target: "o", extra: b"", n_deltas: 0,
+                before: None, after: None, snaps: None, records: Some(raw.len()), quick: false,
+            };
+            let b = assemble_as(&l, &raw, codec_id, false, 4).ok().unwrap();
+            let n = raw.len();
+            drop(raw);
+            let d = decode(&b).unwrap_or_else(|_| panic!("codec {codec_id}: the step just written is refused"));
+            let r = sect(&d, &d.records).unwrap();
+            assert!(r.len() == n && r.iter().all(|&x| x == 7));
+        }
+    }
+
+    /// Two big snapshots written and read; its peak memory is measured from outside (dev only).
+    #[test]
+    #[ignore = "needs about 3 GiB of memory"]
+    fn two_big_snapshots_read_back() {
+        let (b, a) = (grid(4_000_000, 0.0), grid(4_000_000, 0.25));
+        println!("body {} MiB", (b.len() + a.len()) >> 20);
+        let blob = step(Some(&b), Some(&a), None, None, false);
+        let d = decode(&blob).ok().unwrap();
+        assert!(sect(&d, &d.before) == Some(&b[..]) && sect(&d, &d.after) == Some(&a[..]));
+    }
 }
