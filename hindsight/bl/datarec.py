@@ -1307,7 +1307,10 @@ def _continue(h, uid, records, began=None, name="Change"):
         prev = h.entries[-1].load()
     except Exception:
         return None
-    if prev.kind != DATA or prev.label != name or prev.extra or prev.target != uid:
+    if prev.kind != DATA or prev.extra or prev.target != uid:
+        return None
+    # another name is another setting, unless the step before made the group both are in (an add-on's, first used)
+    if prev.label != name and not any(o is MISSING for r in prev.records for o, _n in r.changes.values()):
         return None
     by = {}
     for r in prev.records:

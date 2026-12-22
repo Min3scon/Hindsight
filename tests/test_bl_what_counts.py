@@ -132,6 +132,7 @@ def test_every_property_is_one_step():
     ob = setup()
     seen, wrong = 0, []
     for tab, st in places(ob):
+        print(f"  {tab}/{st.bl_rna.identifier}: {seen} so far, {len(wrong)} wrong", flush=True)
         for p in st.bl_rna.properties:
             if p.is_readonly or p.is_hidden or p.identifier in VIEW_ONLY or p.identifier in ("rna_type", "hindsight"):
                 continue
@@ -224,7 +225,28 @@ def test_interface_is_never_a_step():
     assert total() == n
 
 
+def test_a_visit_to_edit_mode_without_a_change_is_no_step():
+    ob = setup()
+    dup = ob.copy()                       # Alt+D: the same mesh
+    C.scene.collection.objects.link(dup)
+    L.track_all()
+    runtime.set_global(C, True)
+    ui(lambda: None)
+    for o in (ob, dup):
+        C.view_layer.objects.active = o
+        o.select_set(True)
+        n = total()
+        for _ in range(5):
+            for mode in ('EDIT', 'OBJECT'):
+                bpy.ops.object.mode_set(mode=mode)
+                runtime._tick_once()
+                L.tick_like("Toggle Edit Mode")
+        got = [e.load().label for h in hists().values() for e in h.entries]
+        assert total() == n, (o.name, n, got)
+
+
 if __name__ == "__main__":
+    H.run(test_a_visit_to_edit_mode_without_a_change_is_no_step)
     H.run(test_names_say_what_changed)
     H.run(test_own_settings_are_never_a_step)
     H.run(test_own_operator_never_names_a_step)

@@ -44,7 +44,7 @@ def step_name(idb, changes: dict, default: str) -> str:
             group = k[1] or group
         elif k not in _PLAIN:
             prop = getattr(st, "bl_rna", None) and st.bl_rna.properties.get(k)
-            words = prop.name if prop and below is None else k.rsplit(".", 1)[-1].replace("_", " ").strip().title()
+            words = prop.name if prop and below is None else k.rsplit(".", 1)[-1].split(":", 1)[-1].replace("_", " ").strip().title()
             if name is not default and not group:
                 group = name
             name = words
