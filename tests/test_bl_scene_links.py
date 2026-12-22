@@ -99,7 +99,8 @@ def shapes():
 
 
 def walk(ops, reopen=False, saved_at=None):
-    """saved_at: the step the file is at when it is saved and opened again (twice), before the walk."""
+    """saved_at: the step the file is at when it is saved and opened again (twice), before the walk.
+    Returns the names of the objects in the file after that."""
     L.track_all()
     L.tick_like("baseline")
     states, seqs, forms = [look()], [L.max_seq()], [shapes()]
@@ -121,6 +122,7 @@ def walk(ops, reopen=False, saved_at=None):
                 bpy.ops.wm.save_as_mainfile(filepath=path)
                 bpy.ops.wm.open_mainfile(filepath=path)
                 prefs.FORCE["record_scope"] = "EVERYTHING"
+        left = {o.name for o in D.objects}
         n = len(states)
         for i in range(n):
             for j in range(n):
@@ -134,6 +136,7 @@ def walk(ops, reopen=False, saved_at=None):
         log.error_once = keep
         shutil.rmtree(tmp, ignore_errors=True)
     assert not bad, f"{len(bad)} wrong: " + " | ".join(dict.fromkeys(bad[:6]))
+    return left
 
 
 def test_smallest():
@@ -194,7 +197,16 @@ def test_saved_before_a_scene_was_made():
     """#110: going back over a scene's making leaves what only it held in no scene; Blender drops that when the
     file is saved. Going forward again brings all of it back."""
     setup()
-    walk(in_two_only(), reopen=True, saved_at=0)
+    left = walk(in_two_only(), reopen=True, saved_at=0)
+    assert "New" not in left, "New was still in the file: this shows nothing about what Blender drops"
+
+
+def test_saved_before_a_scene_with_an_armature_was_made():
+    """An armature isn't one of the types made again from the history (OBJECT_TYPES_REMADE)."""
+    setup()
+    walk([copy_scene("EMPTY", "Two"),
+          lambda: where("Two").objects.link(D.objects.new("Rig", D.armatures.new("Rig"))), move_y],
+         reopen=True, saved_at=0)
 
 
 def test_saved_before_a_full_copy_was_made():
