@@ -329,8 +329,8 @@ def record_members(h, found, states, label) -> int:
             infos = [_info(found[m], m) for m in uids]
             snaps = {m: runtime.read_mesh_snapshot(found[m]) for m in uids}
         else:
-            known = {i["uid"]: i for e in h.entries if e.meta.get("kind") == JOIN
-                     for i in e.load().extra.get("members") or ()}
+            known = {i["uid"]: i for k, e in enumerate(h.entries) if e.meta.get("kind") == JOIN and (s := h.step(k))
+                     for i in s.extra.get("members") or ()}
             infos = [known[m] for m in uids if m in known]
             snaps = {m: states[m].to_snapshot() for m in uids}
         step = Step(seq=runtime.reg().new_seq(), label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN,

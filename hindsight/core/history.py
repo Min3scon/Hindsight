@@ -229,6 +229,30 @@ class History:
         self._span = (lo, hi, es[lo - 1] if lo else None, es[hi] if hi < n else None, n, self.unknown)
         return lo, hi
 
+    adds_up = staticmethod(lambda counts, arrays: True)     # does a whole mesh add up? (set by bl/runtime.py)
+
+    def step(self, i: int) -> Step | None:
+        """#309: the one door to a recorded step; nothing else calls Entry.load. None, never an error, when the cursor
+        can't get to it (saved by a newer Hindsight, a wall, damaged, or behind one of these) or it can't be read now.
+        Damage found here is remembered (reach() ends there); a short lack of memory is no damage."""
+        lo, hi = self.reach()
+        if not lo <= i < hi:
+            return None
+        e = self.entries[i]
+        try:
+            step = e.load()
+            if e.sound is None and step.kind != DELTA:
+                held = (step.before, step.after, *((step.extra or {}).get(SNAPSHOTS_KEY) or {}).values())
+                e.sound = all(self.adds_up(x.counts, x.arrays) for x in held if isinstance(x, Snapshot))
+            if e.sound is not False:
+                return step
+        except MemoryError:
+            return None
+        except Exception:
+            e.sound = False
+        self.unknown += 1
+        return None
+
     def held(self) -> bool:
         """Is a step this build can't read after the cursor? Recording would cut it, so the history is held: kept
         as it is and not recorded into."""
@@ -280,21 +304,22 @@ class History:
         cur = self.cursor
         if pos != cur:
             forward = pos > cur
-            order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
-            entries = [self.entries[i] for i in order]
-            self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
+            n = self.cross(range(cur, pos) if forward else range(cur - 1, pos - 1, -1), states, join_hook, changed)
+            pos = cur + n if forward else cur - n       # short of pos: beside a step that can't be read (step)
         self.cursor = pos
         return changed
 
-    @staticmethod
-    def _cross_runs(run, entries: list, forward: bool, states: dict, join_hook, changed: dict) -> None:
-        """The loop of goto: consecutive packed DELTA steps of one object are crossed by one engine
+    def cross(self, order: range, states: dict, join_hook, changed: dict) -> int:
+        """The loop of goto over the steps at these places; returns how many it crossed (it stops before one that
+        can't be read, the states are then those beside it). Consecutive packed DELTA steps of one object are crossed by one engine
         call (apply_steps), which stops before any step it doesn't take (other kinds and formats,
         extras, channels that appear or go, damage); that step is then crossed here, one at a time,
-        so results and exceptions are those of tests/reference/history.py. The engine call releases
+        so results are those of tests/reference/history.py. The engine call releases
         the GIL; its helper threads (decompressing ahead) run no Python, so they don't compete with
         Blender's main thread for the interpreter as Python threads did. Steps of an object that is
         not being moved are skipped without being decoded."""
+        run, forward = _native.ENGINE.apply_steps, order.step > 0
+        entries = [self.entries[i] for i in order]
         i, n = 0, len(entries)
         while i < n:
             e = entries[i]
@@ -324,13 +349,12 @@ class History:
                     e = entries[i]     # the step it stopped at, crossed below
                 else:
                     continue
-            try:
-                step = e.load()
-            except Exception:
-                e.sound = False        # #309: the states are those beside it; the caller can stop there
-                raise
+            step = self.step(order[i])
+            if step is None:
+                break
             History._cross(e, step, forward, states, join_hook, changed)
             i += 1
+        return i
 
     @staticmethod
     def _cross(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict) -> None:
