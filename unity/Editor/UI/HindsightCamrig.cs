@@ -12,16 +12,13 @@ namespace Hindsight.Editor
     /// never see them.
     ///
     /// Every frame holds the whole model as it is at that step (Shots), with the Blender add-on's framing math
-    /// (hindsight/core/framing.py: extents, fit, MARGIN, light_rig) in Unity's axes. The camera stands still while one
-    /// view fits the steps at no more than <c>Still</c> times the size any of them needs. To reach the next view it eases
-    /// while the video holds a step, so it never moves and changes the model at once. The cameras that cover a shot form
-    /// a convex set, so every pose between two that cover the held step covers it too.</summary>
+    /// (hindsight/core/framing.py: extents, fit, MARGIN, light_rig) in Unity's axes. The cameras that hold a shot form a
+    /// convex set, so an average of them holds it too: that is how Plan moves smoothly while the steps play.</summary>
     internal static class HindsightCamrig
     {
         internal const string NamePrefix = "Hindsight Timelapse ";
         internal const float Margin = 0.10f;        // framing.py MARGIN: share of the frame left free around the shot
         internal const float MinHalfSize = 0.02f;   // the camera's near plane can't come closer than 1 cm
-        private const double Still = 3;             // the camera stands still while the model's size changes by less than this
         private const float Huge = 10f;             // a floor or backdrop is at least this many times the size of the rest
         private const float MinDistance = 1e-3f;
         private const string RigKey = "Hindsight.TimelapseRig";
@@ -37,9 +34,10 @@ namespace Hindsight.Editor
 
         private static readonly Color Ambient = new Color(0.21f, 0.23f, 0.26f);    // Unity's default ambient, near enough
 
+        private static PreviewRenderUtility surroundings;
+
         internal struct Pose
         {
-            public int frame;       // the shot it shows: an ease shows the same one for several poses
             public Vector3 position;
             public float orthographicSize;
             public float near;
@@ -127,9 +125,13 @@ namespace Hindsight.Editor
         }
 
         /// <summary>The camera path for a camera with this rotation, vertical field of view (degrees) and aspect: one pose per
-        /// shot, plus the eases, which take <paramref name="easeFrames"/> poses for each time the view grows or shrinks
-        /// <c>Still</c> times. A frame without a shot holds the one before it. Null when no frame has a shot.</summary>
-        internal static Pose[] Plan(Bounds?[] shots, Quaternion rotation, float fieldOfView, float aspect, bool orthographic, int easeFrames)
+        /// frame. Each frame's camera is an average of cameras that hold every shot within <c>reach</c> frames, so it holds
+        /// its own, starts moving before a change and never jumps. A frame without a shot holds the one before it. With a
+        /// Center Point, <paramref name="aims"/> are the user's camera positions, one per frame: the camera keeps looking along
+        /// them and only moves back (or widens from <paramref name="viewSize"/>) until the shot fits. Null when no frame has a
+        /// shot.</summary>
+        internal static Pose[] Plan(Bounds?[] shots, Vector3[] aims, Quaternion rotation, float fieldOfView, float aspect,
+            bool orthographic, float viewSize, int framesPerSecond)
         {
             int n = shots.Length;
             int first = Array.FindIndex(shots, s => s.HasValue);
@@ -138,10 +140,6 @@ namespace Hindsight.Editor
             Vector3 right = rotation * Vector3.right, up = rotation * Vector3.up, back = rotation * Vector3.back;
             double ty = orthographic ? 0 : Math.Tan(fieldOfView * 0.5 * Mathf.Deg2Rad) * (1 - Margin);
             double tx = ty * aspect;
-            double[] FitOf(double[] e) => Fit(e, tx, ty, aspect, orthographic);
-            double Size(double[] e) { double[] fit = FitOf(e); return orthographic ? fit[3] : fit[2] - (e[4] + e[5]) * 0.5; }
-            double[] Union(double[] a, double[] b) { var union = (double[])a.Clone(); Merge(union, b); return union; }
-
             var own = new double[n][];
             Bounds held = shots[first].Value;
             for (int i = 0; i < n; i++)
@@ -150,76 +148,41 @@ namespace Hindsight.Editor
                 own[i] = Extents(new Bounds(held.center, Vector3.Max(held.size, Vector3.one * (2f * MinHalfSize))), right, up, back, tx, ty);
             }
 
-            // The views: the first frame each is for, and the extents of its frames.
-            var views = new List<(int start, double[] e)> { (0, own[0]) };
-            double smallest = Size(own[0]);
-            for (int i = 1; i < n; i++)
+            int reach = Mathf.Clamp(n / 6, 1, framesPerSecond);
+            var fits = new double[n][];
+            var sizes = new double[n];
+            for (int i = 0; i < n; i++)
             {
-                double[] union = Union(views[views.Count - 1].e, own[i]);
-                double size = Size(own[i]);
-                smallest = Math.Min(smallest, size);
-                if (Size(union) <= Still * smallest) views[views.Count - 1] = (views[views.Count - 1].start, union);
-                else { views.Add((i, own[i])); smallest = size; }
-            }
-            // No closer view for less than one ease between two wider ones: the camera stays back.
-            for (int v = 1; v + 1 < views.Count;)
-            {
-                double size = Size(views[v].e);
-                if (views[v + 1].start - views[v].start >= easeFrames || size >= Size(views[v - 1].e) || size >= Size(views[v + 1].e)) { v++; continue; }
-                views[v - 1] = (views[v - 1].start, Union(Union(views[v - 1].e, views[v].e), views[v + 1].e));
-                views.RemoveRange(v, 2);
-                v = Math.Max(1, v - 1);
+                var e = (double[])own[i].Clone();
+                for (int k = Math.Max(0, i - reach); k <= Math.Min(n - 1, i + reach); k++) Merge(e, own[k]);
+                double[] aim = aims == null ? null : new double[]
+                    { Vector3.Dot(aims[i], right), Vector3.Dot(aims[i], up), Vector3.Dot(aims[i], back), viewSize };
+                fits[i] = Fit(e, tx, ty, aspect, orthographic, aim);
+                sizes[i] = orthographic ? fits[i][3] : fits[i][2] - (e[4] + e[5]) * 0.5;
             }
 
-            var path = new List<Pose>();
-            void Add(int frame, double[] c) => path.Add(new Pose
+            var path = new Pose[n];
+            for (int i = 0; i < n; i++)
             {
-                frame = frame,
-                position = right * (float)c[0] + up * (float)c[1] + back * (float)c[2],
-                orthographicSize = (float)c[3],
-                near = Mathf.Max(0.01f, (float)c[4]),
-                far = Mathf.Max((float)c[5], (float)c[4] * 10000f),
-            });
-            void Ease(int frame, double[] from, double[] to)
-            {
-                double[] a = FitOf(from), b = FitOf(to);
-                double ratio = Size(to) / Size(from);
-                int count = (int)Math.Ceiling(easeFrames * Math.Max(1, Math.Log(Size(Union(from, to)) / Math.Min(Size(from), Size(to)), Still)));
-                for (int k = 1; k <= count; k++)
+                var c = new double[6];
+                double total = 0;
+                for (int k = -reach; k <= reach; k++)
                 {
-                    double t = k / (count + 1.0), w = t * t * (3 - 2 * t);
-                    if (Math.Abs(ratio - 1) > 1e-3) w = (Math.Pow(ratio, w) - 1) / (ratio - 1);     // an even zoom, not an even speed
-                    var c = new double[6];
-                    for (int j = 0; j < 6; j++) c[j] = a[j] + w * (b[j] - a[j]);
-                    Add(frame, c);
+                    int j = Math.Min(n - 1, Math.Max(0, i + k));
+                    double t = k / (reach + 1.0), weight = (1 - t * t) * (1 - t * t) / Math.Sqrt(sizes[j]);   // the root makes the zoom even
+                    for (int m = 0; m < 6; m++) c[m] += weight * fits[j][m];
+                    total += weight;
                 }
-            }
-            for (int v = 0; v < views.Count; v++)
-            {
-                (int start, double[] e) = views[v];
-                if (v > 0)
+                for (int m = 0; m < 6; m++) c[m] /= total;
+                path[i] = new Pose
                 {
-                    double[] before = views[v - 1].e;
-                    if (Covers(e, own[start - 1])) Ease(start - 1, before, e);
-                    else if (Covers(before, own[start])) Ease(start, before, e);
-                    else
-                    {
-                        double[] both = Union(own[start - 1], own[start]);
-                        Ease(start - 1, before, both);
-                        Ease(start, both, e);
-                    }
-                }
-                double[] still = FitOf(e);
-                for (int i = start; i < (v + 1 < views.Count ? views[v + 1].start : n); i++) Add(i, still);
+                    position = right * (float)c[0] + up * (float)c[1] + back * (float)c[2],
+                    orthographicSize = (float)c[3],
+                    near = Mathf.Max(0.01f, (float)c[4]),
+                    far = Mathf.Max((float)c[5], (float)c[4] * 10000f),
+                };
             }
-            return path.ToArray();
-        }
-
-        /// <summary>Whether a camera fitted to these extents has the others in frame too.</summary>
-        private static bool Covers(double[] e, double[] other)
-        {
-            for (int k = 0; k < 6; k++) if (k != 4 && other[k] > e[k]) return false;
-            return true;
+            return path;
         }
 
         /// <summary>framing.py extents: [max(x+z*tx), max(-x+z*tx), max(y+z*ty), max(-y+z*ty), min z, max z] of the
@@ -244,13 +207,18 @@ namespace Hindsight.Editor
 
         /// <summary>framing.py fit: the closest camera along the view with the whole of the extents in frame, as
         /// (right, up, back, orthographic size, near, far), near well in front of the extents and far well behind them. An
-        /// orthographic camera stands one view height in front of them.</summary>
-        private static double[] Fit(double[] e, double tx, double ty, float aspect, bool orthographic)
+        /// orthographic camera stands one view height in front of them. With an aim (right, up, back, orthographic size) the
+        /// camera stays on its line and no closer than it.</summary>
+        private static double[] Fit(double[] e, double tx, double ty, float aspect, bool orthographic, double[] aim)
         {
-            double size = orthographic ? Math.Max((e[2] + e[3]) * 0.5, (e[0] + e[1]) * 0.5 / aspect) / (1 - Margin) : 0;
+            double x = aim != null ? aim[0] : (e[0] - e[1]) * 0.5, y = aim != null ? aim[1] : (e[2] - e[3]) * 0.5;
+            double halfWidth = Math.Max(e[0] - x, e[1] + x), halfHeight = Math.Max(e[2] - y, e[3] + y);
+            double size = orthographic ? Math.Max(halfHeight, halfWidth / aspect) / (1 - Margin) : 0;
+            if (orthographic && aim != null) size = Math.Max(size, aim[3]);
             double back = orthographic ? e[5] + Math.Max(size, MinDistance)
-                : Math.Max(Math.Max((e[0] + e[1]) / (2 * tx), (e[2] + e[3]) / (2 * ty)), e[5] + MinDistance);
-            return new[] { (e[0] - e[1]) * 0.5, (e[2] - e[3]) * 0.5, back, size, (back - e[5]) * 0.1, (back - e[4]) * 2 };
+                : Math.Max(Math.Max(halfWidth / tx, halfHeight / ty), e[5] + MinDistance);
+            if (aim != null) back = Math.Max(back, aim[2]);
+            return new[] { x, y, back, size, (back - e[5]) * 0.1, (back - e[4]) * 2 };
         }
 
         /// <summary>Adds an object's bounds to a shot. A non-finite value (a broken transform) is left out, so it
@@ -305,32 +273,25 @@ namespace Hindsight.Editor
             return lights;
         }
 
-        /// <summary>Renders the preview lit by the rig alone: the preview's copies of the user's lights are off, and the
-        /// ambient light and fog are the preview scene's own, for this one render. The user's scene is never read or set.</summary>
+        /// <summary>Renders the preview lit by the rig alone: the preview's copies of the user's lights are off for this one
+        /// render, and PreviewRenderUtility puts its own scene's ambient light and fog (none) in place of the user's. The
+        /// user's scene is never set.</summary>
         internal static void Render(Camera camera, Scene scene)
         {
             var off = new List<Light>();
-            Material sky = RenderSettings.skybox;
-            bool overridden = false;
+            surroundings ??= new PreviewRenderUtility { ambientColor = Ambient };
+            surroundings.BeginStaticPreview(new Rect(0, 0, 1, 1));
             try
             {
                 foreach (GameObject root in scene.GetRootGameObjects())
                     if (!root.name.StartsWith(NamePrefix, StringComparison.Ordinal))
                         foreach (Light light in root.GetComponentsInChildren<Light>())
                             if (light.enabled) { off.Add(light); light.enabled = false; }
-                overridden = Unsupported.SetOverrideLightingSettings(scene);
-                if (overridden)
-                {
-                    RenderSettings.skybox = sky;
-                    RenderSettings.fog = false;
-                    RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-                    RenderSettings.ambientLight = Ambient;
-                }
                 camera.Render();
             }
             finally
             {
-                if (overridden) Unsupported.RestoreOverrideLightingSettings();
+                surroundings.EndPreview();
                 foreach (Light light in off) if (light != null) light.enabled = true;
             }
         }
@@ -345,6 +306,8 @@ namespace Hindsight.Editor
                     && gameObject.name.StartsWith(NamePrefix, StringComparison.Ordinal))
                     UnityEngine.Object.DestroyImmediate(gameObject);
             SessionState.EraseIntArray(RigKey);
+            surroundings?.Cleanup();
+            surroundings = null;
         }
     }
 }
