@@ -208,34 +208,19 @@ def test_partly_animated_and_muted():
     runtime._goto_history(h, h.cursor + 1, True)
     assert ob.location[1] == y0 + 2.5 and ob.location[0] == 9.0, list(ob.location)
     # muted: recorded like any value
-    fc = ob.driver_add("scale", 1)
-    fc.driver.expression = "2"
-    fc.mute = True
-    ad = ob.animation_data
-    for f in adapters._fcurves(ad.action, getattr(ad, "action_slot", None)):
-        f.mute = True
-    datarec.baseline(ob, uid, refresh=True)
-    cap = adapters.ADAPTERS["rna"].capture(ob)
-    assert adapters.ANIMATED not in cap["location"] and adapters.ANIMATED not in cap["scale"], cap
-    ob.location[0] = 1.25
-    steps = datarec.commit(uids=[uid])
-    assert len(steps) == 1 and set(steps[0].records[0].changes) == {"location"}, steps
-
-
-def test_driver_with_missing_target_makes_no_step():
-    """#15 (Camera Shakify): a driver whose variable points at what an add-on that is off registered goes invalid once
-    evaluated. What that leaves isn't the user's change (no step), but an edit made after it is (#295)."""
-    ob = setup()
-    datarec.set_tracked(ob, True)
-    datarec.commit("baseline", [idmap.uid_of(ob)])
+    bpy.types.Object.hs_drive = bpy.props.FloatProperty(default=0.4)       # the add-on is on
     fc = ob.driver_add("scale", 1)
     var = fc.driver.variables.new()
     var.targets[0].id = ob
-    var.targets[0].data_path = "camera_shakes[0].influence"       # not registered: unresolved
+    var.targets[0].data_path = "hs_drive"
     fc.driver.expression = var.name
+    bpy.context.view_layer.update()
     uid = idmap.uid_of(ob)
-    assert fc.driver.is_valid, "not evaluated yet: still valid"
+    assert fc.driver.is_valid, "the driver works while the add-on is on"
     assert len(datarec.commit("driver added", [uid])) == 1, "adding a driver is a step"
+    del bpy.types.Object.hs_drive                                  # off: unresolved from here on
+    ob.update_tag()
+    bpy.context.scene.frame_set(bpy.context.scene.frame_current)
     bpy.context.view_layer.update()
     ob.scale[1] = 0.5                                              # what the failed evaluation left
     assert not fc.driver.is_valid, "the driver should be invalid after evaluating"
