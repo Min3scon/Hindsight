@@ -1746,7 +1746,7 @@ def _on_undo(direction: str):
                 if ob is None:
                     continue
                 me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
-                if me is not None and me != ob.data and mesh_owned_elsewhere(ob):
+                if me is not None and me != ob.data:
                     # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
                     from . import meshio
                     snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
@@ -1798,8 +1798,6 @@ def _on_undo(direction: str):
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
-    for hid in jumped:
-        reference(rt.reg().histories[hid])
     for h, found in todo.values():
         p = position_of(h, {u: f[:3] for u, f in found.items()}, direction)
         if p is not None and p != h.cursor:
@@ -1884,28 +1882,6 @@ def leave_loose(h, uid: str, st, step, ob) -> None:
     _LEFT.pop(uid, None)
     if not _rt()._in_edit(ob):              # in Edit Mode it can be the user's own edit, recorded on leaving
         _LEFT[uid] = _after(st, step).checksums()
-
-
-def reference(h) -> None:
-    """What is on screen right after a jump, or Blender's undo of one, is what later changes are compared with, also where
-    it isn't quite what the states say: that difference is no one's change, so it is no step and cuts none."""
-    rt, tracked = _rt(), tracked_uids()
-    for uid in h.members:
-        ob, st = rt.find_object(uid), rt._STATES.get(uid)
-        if ob is None or st is None:
-            continue
-        if uid in tracked and st.values:
-            vals = capture(ob)
-            if _off(st, vals):
-                h.off[uid] = vals
-            else:
-                h.off.pop(uid, None)
-        if ob.type != "MESH" or not st.counts or rt._in_edit(ob) or rt._blocking(ob) or rt.multires.active(ob) \
-                or rt.multires.MR_KEY in st.light or rt.dyntopo_active(ob) or mesh_owned_elsewhere(ob):
-            continue
-        step = rt._observe(ob, st, True, "Undo", rt._shared(ob.mode))
-        if step is not None:
-            leave_loose(h, uid, st, step, ob)
 
 
 def _still_left(h, uid: str, idb) -> bool:
