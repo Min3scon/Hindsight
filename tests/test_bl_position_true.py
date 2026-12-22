@@ -498,19 +498,24 @@ def moved_then_undone(move, let_go=lambda: None, **kw):
         d.close()
 
 
+def four_changes(d, special):
+    """four changes of the mesh, with something else in the middle"""
+    for i in range(4):
+        if i == 2 and special:
+            special(bpy.data.objects[d.names[0]], d)
+            C.view_layer.update()
+            bpy.ops.ed.undo_push(message="special")
+            datarec.finish_operation("special")
+            d.learn()
+        d.change("mesh", d.names[i % len(d.names)])
+
+
 def failed_on_the_way(names, everywhere, special, drag):
     """A jump to the start whose second write raises, after the first one moved something: Blender's one undo takes that
     back, its redo makes it again, and the next jump arrives."""
     d = Desk(names, everywhere)
     try:
-        for i in range(4):
-            if i == 2 and special:
-                special(bpy.data.objects[names[0]], d)
-                C.view_layer.update()
-                bpy.ops.ed.undo_push(message="special")
-                datarec.finish_operation("special")
-                d.learn()
-            d.change("mesh", names[i % len(names)])
+        four_changes(d, special)
         C.scene.hindsight.use_global = everywhere
         end = {n: d.hist(n).cursor for n in names}
         if drag:
@@ -555,6 +560,30 @@ def test_a_jump_that_fails_after_something_moved_is_one_undo_step():
             failed_on_the_way(*case)
         except Exception as e:
             bad.append(f"{case[0]} drag={case[3]}: {type(e).__name__}: {e}"[:400])
+    assert not bad, " ## ".join(bad)
+
+
+def test_a_jump_over_a_change_of_mesh_undone_and_redone_cuts_no_step():
+    """No error anywhere: the slider to a step before another mesh came into the object, Ctrl+Z, Ctrl+Shift+Z, and the
+    slider again. Six steps became three."""
+    bad = []
+    for first, then in ((2, 0), (2, 6), (1, 0)):
+        d = Desk()
+        try:
+            four_changes(d, another_mesh)
+            assert len(d.hist("Ball").entries) == 6, d.log
+            runtime.goto(C, first)
+            d.check(f"slider to {first}")
+            d.native("undo")
+            d.native("redo")
+            runtime.goto(C, then)
+            h = d.hist("Ball")
+            assert (h.cursor, len(h.entries)) == (then, 6), f"at {h.cursor} of {len(h.entries)}, not {then} of 6"
+            d.check(f"slider to {then}")
+        except Exception as e:
+            bad.append(f"{first}, then {then}: {type(e).__name__}: {e}"[:300])
+        finally:
+            d.close()
     assert not bad, " ## ".join(bad)
 
 
