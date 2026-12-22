@@ -24,7 +24,7 @@ namespace Hindsight.Editor.Timeline
         private readonly Dictionary<int, string> labels = new Dictionary<int, string>();
         // Per object: its restores (#270), as (the restore's step, the step it went back to).
         private readonly Dictionary<string, List<KeyValuePair<int, int>>> restores = new Dictionary<string, List<KeyValuePair<int, int>>>();
-        private string indexedScene;
+        private string indexedHistory;  // the scene and its branch: another branch has other steps at the same numbers
         private int indexed;
         private (bool, int, int) last;
 
@@ -56,10 +56,10 @@ namespace Hindsight.Editor.Timeline
         {
             HindsightSceneHistory history = History(out int length, out int position);
             string lockReason = HindsightTimelapseExport.IsRunning ? CaptureLock : null;
-            if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason, indexedScene);
+            if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason, indexedHistory);
             List<int> steps = StepsOf(history, scope.ObjectId);
             int at = steps.BinarySearch(Shown(scope.ObjectId, steps, position));
-            return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason, indexedScene);
+            return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason, indexedHistory);
         }
 
         public string StepLabel(TimelineScope scope, int step)
@@ -150,7 +150,7 @@ namespace Hindsight.Editor.Timeline
             }
             finally
             {
-                indexedScene = null;    // the steps are numbered from the new start: index them again
+                indexedHistory = null;    // the steps are numbered from the new start: index them again
                 RaiseChanged();
             }
         }
@@ -208,9 +208,10 @@ namespace Hindsight.Editor.Timeline
                 length = history.Count;
                 position = HindsightTimelineReplay.IsPreviewing ? Math.Min(length, HindsightTimelineReplay.SelectedStep)
                     : HindsightTimelineReplay.Position(sceneId, length);
-                if (indexedScene != sceneId || indexed > length)
+                string id = sceneId + "/" + jumps.Branch(sceneId);
+                if (indexedHistory != id || indexed > length)
                 {
-                    indexedScene = sceneId;
+                    indexedHistory = id;
                     indexed = 0;
                     objectSteps.Clear();
                     restores.Clear();
