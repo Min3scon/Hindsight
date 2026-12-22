@@ -1529,12 +1529,28 @@ def resolve_taken_names() -> int:
     return done
 
 
+def _sync_kept_strokes() -> None:
+    """Grease Pencil a jump left as it was (GP_NOT_SHOWN) is the position's own, or the next operation counts it
+    as made there: a step that throws every later step away (as #116)."""
+    stayed = {u for u, now in adapters.GP_NOT_SHOWN.items() if now}
+    if not stayed:
+        return
+    key = ("object", adapters.DATA_PREFIX + adapters.GEOM)
+    for ob in bpy.data.objects:
+        if ob.data is not None and ob.data.session_uid in stayed:
+            st = _rt()._STATES.get(idmap.uid_of(ob) or "")
+            if st is not None and key in st.values:
+                st.values[key] = adapters.geometry_of(ob.data)
+    adapters.GP_NOT_SHOWN.update(dict.fromkeys(stayed, False))
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed."""
     resolve_taken_names()
     _sync_hidden_keys()
+    _sync_kept_strokes()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away

@@ -206,14 +206,28 @@ KINDS = {
 
 
 def _fake_gp():
-    g = D.grease_pencils.new("Made")      # 4.2: an annotation; 5.0 on: Grease Pencil data with no object
+    g = D.grease_pencils.new("Made")      # to 4.5: an annotation; 5.0 on: Grease Pencil data with no object
     g.use_fake_user = True
     g.layers.new("Notes")
     return g
 
 
-KINDS["grease_pencils"] = (_fake_gp, lambda g: (len(g.layers), _r(g.layers[0].opacity), g.get("note"), g.use_fake_user),
-                           lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], "opacity", 0.5)))
+OPACITY = "annotation_opacity" if (4, 3) <= bpy.app.version < (5, 0) else "opacity"
+KINDS["grease_pencils"] = (_fake_gp,
+                           lambda g: (len(g.layers), _r(getattr(g.layers[0], OPACITY)), g.get("note"), g.use_fake_user),
+                           lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], OPACITY, 0.5)))
+
+
+def _fake_gp3():
+    g = D.grease_pencils_v3.new("Made")   # 4.3 to 4.5: Grease Pencil data with no object (#306)
+    g.use_fake_user = True
+    g.layers.new("Notes")
+
+
+if hasattr(bpy.data, "grease_pencils_v3"):
+    KINDS["grease_pencils_v3"] = (_fake_gp3,
+                                  lambda g: (len(g.layers), _r(g.layers[0].opacity), g.get("note"), g.use_fake_user),
+                                  lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], "opacity", 0.5)))
 
 
 def _fake_annotation():
@@ -511,7 +525,7 @@ def test_digest_leaves_out_what_is_after_the_end_of_a_string():
     info = loose._dna_info(bytes(raw), blocks)
     hs, _so = loose._heads(raw)
     p, n = next((p, n) for p, c, n in blocks if c == b"DATA" and raw[p + hs:p + hs + 6] == b"color\0")
-    assert n - hs == (8 if bpy.app.version < (5, 0) else 6), n - hs
+    assert n - hs == (8 if bpy.app.version < (4, 4) else 6), n - hs      # read on 4.2 to 5.3
     raw[p + hs + 6:p + n] = bytes(n - hs - 6)
     before = loose._digest(bytes(raw), blocks, info)
     if n - hs == 8:

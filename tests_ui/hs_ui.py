@@ -29,6 +29,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TMP = ROOT / ".tmp"
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "tools" / "ci"))
+import blender_versions as versions  # noqa: E402
 SCEN_DIR = HERE / "scenarios"
 DRIVER = HERE / "bl_driver.py"
 DEFAULT_ZIP = TMP / "build" / "hindsight.zip"
@@ -92,7 +94,7 @@ def find_blenders() -> list[tuple[str, Path]]:
 
 def select(blenders, which: str):
     if which == "all":
-        return [b for b in blenders if tuple(int(x) for x in b[0].split("-")[0].split(".")[:2]) >= (4, 2)]
+        return [b for b in blenders if tuple(int(x) for x in b[0].split("-")[0].split(".")[:2]) >= versions.MIN]
     pick = [b for b in blenders if b[0] == which or b[0].startswith(which)]
     if not pick:
         sys.exit(f"no Blender matching {which!r}; found: {[b[0] for b in blenders]}")

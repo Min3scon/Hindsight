@@ -160,6 +160,8 @@ def hash_of(raw: bytes) -> bytes:
     and the ID's depsgraph tags, which change while the mesh doesn't (leaving Sculpt Mode after a jump
     allocates a layer again): the structs are read as snapdigest reads them, the raw data without its
     address (snapdigest's per-block pass over every block is ten times slower: a block per face corner).
+    4.5 writes a datablock under another address each time, and the mesh's list of materials is raw data
+    that holds them: each is read as that datablock's number.
     Bytes that aren't read as blocks: a digest of every byte."""
     import hashlib
     from .adapters import snapdigest
@@ -168,10 +170,11 @@ def hash_of(raw: bytes) -> bytes:
     if not blocks:
         h.update(raw)
         return h.digest()
-    own, keep = False, []
+    own, keep, ids = False, [], {}
     for b in blocks:
         if b[1] != b"DATA":
             own = b[1] in _OWN_IDS
+            ids[int.from_bytes(raw[b[0] + 8:b[0] + 16], "little")] = len(ids) + 1
         if own:
             keep.append(b)
     if not keep:
@@ -182,6 +185,15 @@ def hash_of(raw: bytes) -> bytes:
     u8 = np.frombuffer(raw, np.uint8)
     struct = u8[(pos + so)[:, None] + np.arange(4)].any(axis=1)        # SDNA number 0 is raw data
     out = u8.copy()
+    ids.pop(0, None)
+    addr = u8[(pos + 8)[:, None] + np.arange(8)].view(np.uint64).ravel()
+    words = lambda b: np.frombuffer(raw, np.uint64, (b[2] - hs) // 8, b[0] + hs)
+    held = np.concatenate([words(b) for b in keep if b[1] in _OWN_IDS])
+    for i in np.flatnonzero(np.isin(addr, held) & ~struct):             # raw data the mesh itself points to
+        w = words(keep[i])
+        for k in np.flatnonzero(np.isin(w, np.array(list(ids), np.uint64))):
+            at = keep[i][0] + hs + 8 * int(k)
+            out[at:at + 8] = np.frombuffer(ids[int(w[k])].to_bytes(8, "little"), np.uint8)
     out[(pos + 8)[:, None] + np.arange(8)] = 0                          # the blocks' addresses
     structs = [keep[i] for i in np.flatnonzero(struct)]
     for p, _c, n in structs:

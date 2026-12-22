@@ -32,7 +32,7 @@ from .core import (  # noqa: F401
 from .extparts import (  # noqa: F401
     _FAILED, _ext_part, _part, _put, _upd)
 from .geometry import (  # noqa: F401
-    _ATTR_KEY, _BEZ_3, _BEZ_INT, _GEOM_TYPES, _GPL_SKIP, _GPP_FIELDS, _GPS_SKIP, _MB_SKIP, _PT_1,
+    GP_NOT_SHOWN, _ATTR_KEY, _BEZ_3, _BEZ_INT, _GEOM_TYPES, _GPL_SKIP, _GPP_FIELDS, _GPS_SKIP, _MB_SKIP, _PT_1,
     _SPLINE_SKIP, _attrs_of, _bulk, _curve_sizes, _drawing_record, _geom_print, _gp_record, _is_legacy_gp,
     _read_geometry, _stroke_sizes, _write_attrs, _write_drawing, _write_gp, _write_hair,
     _write_legacy_frame, _write_points, geometry_of, write_geometry)

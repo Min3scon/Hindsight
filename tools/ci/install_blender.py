@@ -55,6 +55,8 @@ def download(info, dest):
 
 
 def expected_sha256(info):
+    if info["sha256_path"].startswith(info["filename"]):        # a daily build: its own file, only the sum in it
+        return R.fetch(info["sha256_url"]).split()[0].lower()
     try:
         text, _ = R.fetch_any(info["sha256_path"])
     except SystemExit:
@@ -68,7 +70,7 @@ def expected_sha256(info):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("spec", help="4.2 (newest patch) or 5.0.1 (exact)")
+    ap.add_argument("spec", help="4.2 (newest patch), 5.0.1 (exact) or 5.4-daily")
     ap.add_argument("--dest", required=True, help="folder to unpack into")
     ap.add_argument("--cache", required=True, help="folder that holds the downloaded tarball")
     ap.add_argument("--github-output", action="store_true")

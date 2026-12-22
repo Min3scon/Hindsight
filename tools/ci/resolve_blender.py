@@ -4,12 +4,14 @@
     python tools/ci/resolve_blender.py 4.2            # newest 4.2.x
     python tools/ci/resolve_blender.py 5.0.1          # exactly 5.0.1
     python tools/ci/resolve_blender.py 5.3 --github-output   # also append key=value lines to $GITHUB_OUTPUT
+    python tools/ci/resolve_blender.py 5.4-daily      # today's build of the version in development
     python tools/ci/resolve_blender.py 5.2 --listing-file page.html   # offline (tests)
 
 Prints key=value lines: version, series, filename, url, sha256_url, platform.
 Needs only the standard library. A bare "4.2" means the newest patch release, "4.2.23" means that one.
 """
 import argparse
+import json
 import os
 import re
 import random
@@ -29,6 +31,7 @@ OFFICIAL = [
 ]
 MIRRORS = [m.rstrip("/") for m in re.split(r"[\s,]+", os.environ.get("BLENDER_MIRROR", "")) if m] + OFFICIAL
 MIRROR = MIRRORS[0]
+DAILY = "https://builder.blender.org/download/daily/?format=json&v=1"
 USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/124.0 Safari/537.36 hindsight-ci")
 RETRIES = int(os.environ.get("BLENDER_RETRIES", "4"))
@@ -98,7 +101,21 @@ def pick(listing: str, spec: str, platform: str):
     return ".".join(map(str, best)), own[best]
 
 
+def pick_daily(builds: list, series: str) -> dict:
+    """The newest Linux x64 daily build of a series, from the builder's JSON list."""
+    own = [b for b in builds if b["platform"] == "linux" and b["architecture"] == "x86_64"
+           and b["file_extension"] == "xz" and series_of(b["version"]) == series]
+    if not own:
+        raise SystemExit(f"no Linux daily build of {series} on builder.blender.org")
+    b = max(own, key=lambda b: b["file_mtime"])
+    name = b["url"].rsplit("/", 1)[1]
+    return {"version": b["version"], "series": series, "filename": name, "platform": "linux-x64", "url": b["url"],
+            "sha256_url": b["url"] + ".sha256", "path": name, "sha256_path": name + ".sha256"}
+
+
 def resolve(spec: str, platform: str = "linux-x64", listing=None) -> dict:
+    if spec.endswith("-daily"):
+        return pick_daily(json.loads(listing or fetch(DAILY)), spec[:-len("-daily")])
     series = series_of(spec)
     base = f"{MIRROR}/Blender{series}"
     if listing is None:

@@ -38,6 +38,10 @@ _GPP_FIELDS = (("co", 3), ("pressure", 1), ("strength", 1), ("vertex_color", 4),
                ("uv_rotation", 1), ("uv_fill", 2))
 
 
+# Grease Pencil data whose step this Blender can't show: session_uid -> left as it was by the jump going on
+GP_NOT_SHOWN: dict = {}
+
+
 def _is_legacy_gp(gp) -> bool:
     """4.2's Grease Pencil (layers of GPencilLayer with frames of strokes)."""
     try:
@@ -99,6 +103,14 @@ def _write_gp(gp, rec) -> None:
     want = rec.get("layers") or []
     names = [w["name"] for w in want]
     legacy = _is_legacy_gp(gp)
+    if bool(rec.get("legacy")) != legacy:
+        # 4.2's record holds no stroke times, so what Blender itself makes of the strokes can't be made from it
+        if gp.session_uid not in GP_NOT_SHOWN:
+            from ..warnings import TXT_GP_OTHER
+            log.warn(f"{gp.name}: {TXT_GP_OTHER}")
+        GP_NOT_SHOWN[gp.session_uid] = True
+        return
+    GP_NOT_SHOWN.pop(gp.session_uid, None)
     lname = (lambda l: l.info) if legacy else (lambda l: l.name)
     for l in [l for l in gp.layers if lname(l) not in names]:
         gp.layers.remove(l)
@@ -155,10 +167,11 @@ def _attrs_of(owner) -> dict:
 
 def _write_attrs(owner, want: dict) -> None:
     # D192: an attribute of a type that is never recorded (STRING, INT16_2D) isn't the record's to remove
-    for a in [a for a in owner.attributes
-              if a.name not in want and not a.name.startswith(".") and a.data_type in _ATTR_KEY]:
+    # by name: removing one moves the others in memory before 5.0, so a list of them goes stale
+    for name in [a.name for a in owner.attributes
+                 if a.name not in want and not a.name.startswith(".") and a.data_type in _ATTR_KEY]:
         try:
-            owner.attributes.remove(a)
+            owner.attributes.remove(owner.attributes[name])
         except Exception:
             pass
     for name, (domain, dtype, vals) in want.items():

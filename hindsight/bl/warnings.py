@@ -21,6 +21,8 @@ TXT_DYNTOPO_BIG = ("Dyntopo is on and this mesh has more than {n:,} faces: strok
                    "the whole visit is one step when it ends")
 TXT_MULTIRES = "Multires modifier: recording is paused on this object"
 TXT_GLOBAL_UNDO = "Global Undo is off. Turn it on in Preferences > System"
+TXT_GP_OTHER = ("This step can't be shown in this Blender: its Grease Pencil strokes were recorded in the other "
+                "format (up to 4.2, or from 4.3 on), so the drawing stays as it is.")
 TXT_LINKED = ("This mesh is shared with other objects (a linked duplicate), so they share one history. "
               "Shift+D makes copies with their own history")
 TXT_SHAPE_KEYS = "Shape keys aren't part of the history"
@@ -134,6 +136,9 @@ def collect(context, obj) -> list:
         everything = _recorded_fully(obj)
 
         data = getattr(obj, "data", None)
+        from .adapters.geometry import GP_NOT_SHOWN
+        if getattr(data, "session_uid", None) in GP_NOT_SHOWN:
+            out.append((WARNING, TXT_GP_OTHER))
         if data is not None and getattr(obj, "type", 'MESH') == 'MESH':
             nv = len(getattr(data, "vertices", ()))
             if nv >= LARGE_VERTS:

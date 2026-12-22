@@ -1,0 +1,70 @@
+name: Blender in a window
+description: >
+  Official Blender on Linux with a virtual display (Xvfb) and Mesa's software OpenGL and Vulkan, the add-on zip built.
+  A "blender" command on PATH that tests_ui/hs_ui.py finds.
+inputs:
+  version:
+    description: what tools/ci/resolve_blender.py takes
+    required: true
+  backend:
+    description: opengl or vulkan
+    default: opengl
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: System libraries, Xvfb and Mesa software rendering
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
+          libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick libvulkan1 mesa-vulkan-drivers
+    - name: Resolve, cache, install Blender
+      id: resolve
+      shell: bash
+      run: python tools/ci/resolve_blender.py "${{ inputs.version }}" --github-output
+    - uses: actions/cache@v4
+      with:
+        path: ~/blender-dl
+        key: blender-tarball-${{ steps.resolve.outputs.filename }}
+    - name: Unpack Blender
+      id: blender
+      shell: bash
+      run: python tools/ci/install_blender.py "${{ inputs.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+    - name: Dependencies and native wheel
+      shell: bash
+      run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+    - name: Put a blender command on PATH that asks for the ${{ inputs.backend }} backend
+      shell: bash
+      run: |
+        mkdir -p ~/shim
+        cat > ~/shim/blender <<EOF
+        #!/bin/sh
+        # tests_ui/hs_ui.py finds Blender with "which blender"; --command (extension build/install) must stay first
+        if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
+        exec "${{ steps.blender.outputs.exe }}" --gpu-backend ${{ inputs.backend }} "\$@"
+        EOF
+        chmod +x ~/shim/blender
+        echo "$HOME/shim" >> "$GITHUB_PATH"
+        {
+          echo "LIBGL_ALWAYS_SOFTWARE=1"
+          echo "GALLIUM_DRIVER=llvmpipe"
+          echo "MESA_GL_VERSION_OVERRIDE=4.5"
+          echo "MESA_GLSL_VERSION_OVERRIDE=450"
+          # Blender's own screenshot reads the front buffer: all black under Xvfb. The driver grabs the X root
+          # window instead (ImageMagick), so the screen must be exactly as big as the Blender window.
+          echo "HS_UI_XSHOT=1"
+        } >> "$GITHUB_ENV"
+    - name: What GPU does Xvfb plus Mesa give? (it must be ${{ inputs.backend }})
+      shell: bash
+      run: |
+        timeout 180 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+          blender --factory-startup --python-expr \
+          "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" \
+          | tee gpu.log || true
+        grep -qi "^GPU ${{ inputs.backend }} " gpu.log
+    - name: Build the add-on zip
+      shell: bash
+      run: python tests_ui/hs_ui.py build
