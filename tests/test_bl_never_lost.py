@@ -12,7 +12,8 @@ D = bpy.data
 SKIP = {"rna_type", "session_uid", "users", "use_fake_user", "use_extra_user", "is_evaluated", "tag", "original", "name_full",
         "is_runtime_data", "is_library_indirect", "id_data", "library", "animation_data", "bound_box", "users_collection",
         "users_scene", "children", "children_recursive", "is_editmode", "asset_data", "preview", "select", "select_head",
-        "select_tail", "library_weak_reference", "is_missing", "mode", "matrix_world"}
+        "select_tail", "library_weak_reference", "is_missing", "mode", "matrix_world",
+        "storage_type"}       # how Blender 5 packs an attribute in memory: a save changes it
 
 
 def rows(st, base, out, depth=0):
@@ -34,7 +35,9 @@ def rows(st, base, out, depth=0):
         elif p.type == "COLLECTION":
             out[at] = len(v)
             for i, it in enumerate(v if depth < 3 else ()):
-                if not isinstance(it, bpy.types.ID):
+                if it is None:                  # an empty material slot
+                    out[f"{at}[{i}]"] = None
+                elif not isinstance(it, bpy.types.ID):
                     rows(it, f"{at}[{i}]", out, depth + 1)
         elif getattr(p, "is_array", False):
             out[at] = repr([[round(y, 4) for y in x] if hasattr(x, "__len__") else round(x, 4) for x in v])

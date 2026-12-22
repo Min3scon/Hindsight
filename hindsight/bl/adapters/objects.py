@@ -257,6 +257,8 @@ def can_remake(ob) -> bool:
         return False
     if d is None:
         return ob.type == "EMPTY"
+    if any(s.material is not None for s in ob.material_slots):      # a save drops one only ob used; the body has its id
+        return False
     t = d.bl_rna.identifier
     # their shape, vertex groups and shape keys' own values are only in a running session's state: a file saved while
     # the object is gone doesn't have them
