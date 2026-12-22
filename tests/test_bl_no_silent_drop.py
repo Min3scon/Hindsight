@@ -203,6 +203,62 @@ def test_moving_an_object_asks_like_a_stroke():
         SETTINGS.truncation_threshold = 10
 
 
+def test_jumps_alone_never_ask():
+    ob, h = scene()
+    n, rng = len(h.entries), random.Random(1)
+    with Asked() as q:
+        for i in range(50):
+            pos = rng.randint(0, n)
+            runtime.goto(C, pos, final=bool(i % 3))
+            C.view_layer.update()
+            datarec.tick(flush=True)
+            assert h.cursor == pos and len(h.entries) == n, (i, pos, h, datarec._WAITING, runtime._WAITING)
+    assert not q and not datarec._WAITING and not runtime._WAITING, (q, datarec._WAITING, runtime._WAITING)
+
+
+def test_a_mesh_change_that_waits_is_still_found_after_a_jump():
+    ob, h = scene()
+    n = len(h.entries)
+    ob.data.vertices[0].co.x += 5.0
+    ob.data.update()
+    datarec._MESH_DIRTY.add(runtime.obj_uid(ob))
+    x = ob.data.vertices[0].co.x
+    settle(ob)
+    with Asked() as q:
+        runtime.goto(C, 5)
+    assert q and (len(h.entries), h.cursor) == (n, 2) and ob.data.vertices[0].co.x == x, (q, h)
+
+
+def test_a_refused_jump_in_movie_mode_says_so_and_shows_its_step():
+    ob, h = scene()
+    n, sh = len(h.entries), C.scene.hindsight
+    sh.movie_mode = True
+    told, was = [], runtime.flash_status
+    try:
+        sh.movie_step = 2
+        ob.location.x = 50.0
+        settle(ob)
+        at = runtime.scrub_info(C)["pos"]
+        runtime.flash_status = lambda text, *_a, **_k: told.append(text)
+        sh.movie_step = 5
+        assert ob.location.x == 50.0 and (len(h.entries), h.cursor) == (n, 2), (ob.location, h)
+        assert sh.movie_step == at and told, (sh.movie_step, at, told)
+    finally:
+        runtime.flash_status = was
+        sh.movie_mode = False
+
+
+def test_measuring_every_step_leaves_a_change_that_waits_alone():
+    from hindsight.bl import camrig
+    ob, h = scene()
+    ob.location.x = 50.0
+    settle(ob)
+    seen = []
+    with Asked() as q:
+        assert not camrig._at_every_step(lambda: seen.append(ob.location.x))
+    assert not q and not seen and ob.location.x == 50.0 and h.cursor == 2, (q, seen, ob.location, h)
+
+
 def test_200_actions_without_an_edit_never_drop_a_step():
     for seed in range(4):
         ob, h = scene()
@@ -253,5 +309,9 @@ if __name__ == "__main__":
     H.run(test_a_moved_project_folder_keeps_the_later_steps)
     H.run(test_a_settled_change_waits_and_goes_into_the_next_edit)
     H.run(test_moving_an_object_asks_like_a_stroke)
+    H.run(test_jumps_alone_never_ask)
+    H.run(test_a_mesh_change_that_waits_is_still_found_after_a_jump)
+    H.run(test_a_refused_jump_in_movie_mode_says_so_and_shows_its_step)
+    H.run(test_measuring_every_step_leaves_a_change_that_waits_alone)
     H.run(test_200_actions_without_an_edit_never_drop_a_step)
     H.finish()
