@@ -41,6 +41,9 @@ class VIEW3D_PT_hindsight_popover(bpy.types.Panel):
 
 @guard.guarded("header")
 def draw_header_button(self, context):
+    if guard.notice():
+        self.layout.popover(panel="VIEW3D_PT_hindsight_popover", text="Not recorded", icon='ERROR')
+        return
     obj = _ctx_active(context)
     if obj is None or getattr(obj, "type", None) != 'MESH':
         return

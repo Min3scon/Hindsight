@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import time
 
@@ -172,6 +173,9 @@ def set_registry(r: Registry) -> None:
     _GEN[0] += 1
     _STATES.clear()
     _DIRTY.clear()
+    guard.new_file()
+    datarec._LEFT.clear()
+    datarec._REBASE.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
     _UID_CACHE.clear()
@@ -350,7 +354,7 @@ def is_recording(obj) -> bool:
 
 def can_record(obj) -> bool:
     """True if the next stroke on obj would be recorded. Safe to call while drawing."""
-    if obj is None or getattr(obj, "type", None) != "MESH" or not guard.ok("recorder"):
+    if obj is None or getattr(obj, "type", None) != "MESH":
         return False
     if is_excluded(obj) or _blocking(obj):
         return False
@@ -926,6 +930,23 @@ def _leave_shared(obj, uid) -> None:
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
+def _stays_marked(fn):
+    """#489: an object whose recording raised stays marked, so that it is compared again."""
+    @functools.wraps(fn)
+    def commit(obj, *args, **kwargs):
+        try:
+            return fn(obj, *args, **kwargs)
+        except Exception:
+            uid = obj_uid(obj)
+            if uid is not None:
+                _DIRTY[uid] = time.time()
+                datarec._MESH_DIRTY.add(uid)
+                datarec._LEFT[uid] = None
+            raise
+    return commit
+
+
+@_stays_marked
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
            _mr_step=None, _deep: bool = True, _pause_end: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
@@ -1273,7 +1294,15 @@ def on_depsgraph(scene, depsgraph=None) -> None:
     _on_depsgraph(scene, depsgraph)
 
 
-@guard.guarded("recorder", where="on_depsgraph")
+def _missed_updates() -> None:
+    """The handler works again: what changed meanwhile is compared."""
+    uid = obj_uid(_active()) if _active() is not None else None
+    if uid is not None:
+        _DIRTY.setdefault(uid, time.time())
+    datarec._all_dirty()
+
+
+@guard.guarded("recorder", where="on_depsgraph", again=_missed_updates)
 def _on_depsgraph(scene, depsgraph=None) -> None:
     if _SUSPEND[0] or depsgraph is None:
         return
@@ -1304,14 +1333,17 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
-    check_mode_transition()
-    painting = _watch_image_paint()
-    multires.flush()
+    for key, fn in (("on_undo", on_undo), ("on_redo", on_redo)):
+        if guard.waiting("undo_sync", key):
+            fn()
+    guard.run("recorder", check_mode_transition)
+    painting = guard.run("recorder", _watch_image_paint)
+    guard.run("recorder", multires.flush)
     if _PAUSED:
-        end_paused()                         # D153
+        guard.run("recorder", end_paused)    # D153
     ob_ = _active()
     if ob_ is not None and ob_.mode == "SCULPT" and multires.active(ob_) and not stroke_running():
-        multires.tick(ob_)
+        guard.run("recorder", multires.tick, ob_)
     if _DIRTY and stroke_running():
         return painting   # never split a stroke, even if a slow modifier stack pauses its updates
     _commit_dirty(DEBOUNCE)
@@ -1329,8 +1361,15 @@ def _commit_dirty(wait: float) -> None:
             if ob is None or not _mode_recorded(ob.mode):
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
+                guard.worked("recorder", uid)
                 continue
-            commit(ob)
+            if not guard.due("recorder", uid):
+                continue
+            try:
+                commit(ob)
+                guard.worked("recorder", uid)
+            except Exception as e:           # #489: this object waits, the others are recorded
+                guard.fail("recorder", e, "commit", uid)
 
 
 # R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper

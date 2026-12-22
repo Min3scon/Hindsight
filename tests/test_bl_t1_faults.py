@@ -264,7 +264,7 @@ def test_strokes_while_the_recorder_is_off_are_one_step():
         runtime._tick_once()                        # the recorder's timer commits it and fails
     finally:
         runtime._observe = real
-    assert not guard.ok("recorder") and len(h.entries) == 2
+    assert "recorder" in {f for f, *_ in guard.failed()} and len(h.entries) == 2
     H.fake_stroke(ob, 3)                            # made while the recorder is off
     off = H.snapshot(ob)
     selfcheck.run_checks(retry_failed=True)         # what the Self-check button runs
