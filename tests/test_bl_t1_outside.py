@@ -18,6 +18,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import contextlib
 import re
 import tempfile
+import time
 
 import bpy
 
@@ -606,7 +607,15 @@ def where():
     return runtime._gpos(vis, groups), len(groups)
 
 
-def global_back_and_opened_again(make, p, change, new=True, **k):
+def is_as(want, g, lost=()):
+    """lost: deleted without Hindsight, so nothing has them any more; they may be missing, but not be wrong."""
+    got = scene_states()
+    want = {o: v for o, v in want.items() if o in got or o not in lost}
+    assert got.keys() == want.keys(), f"global position {g}: {sorted(got)}, not {sorted(want)}"
+    assert got == want, f"global position {g}: {O.diff(want, got)[:12]}; {runtime.load_notes}"
+
+
+def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
     """#459: global history on, the steps of make(), back to position p, saved, change() without Hindsight, opened. The
     slider is at what is on screen, the last position (new: one after all steps), and every position is as it was."""
     setup()
@@ -617,7 +626,9 @@ def global_back_and_opened_again(make, p, change, new=True, **k):
     for g in range(n + 1):
         runtime.global_goto(C, g)
         states.append(scene_states())
-    runtime.global_goto(C, p)
+    for g in (*range(n, -1, -1), *range(n + 1), p):         # right without saving and opening, too
+        runtime.global_goto(C, g)
+        is_as(states[g], g)
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
     saved = {}
 
@@ -632,9 +643,7 @@ def global_back_and_opened_again(make, p, change, new=True, **k):
         assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}"
         for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
             runtime.global_goto(C, g)
-            want, got = saved if g == end[0] else states[g], scene_states()
-            diff = [(o, q, got[o].get(q), v) for o in got.keys() & want.keys() for q, v in want[o].items() if got[o].get(q) != v]
-            assert got == want, f"global position {g}: {sorted(got)}, not {sorted(want)}; {str(diff)[:500]}"
+            is_as(saved if g == end[0] else states[g], g, lost)
         if not again:
             path = path.replace("global", "again")
             bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -730,14 +739,120 @@ def test_global_joined_ahead_and_values_changed_while_back():
     global_back_and_opened_again(join, 1, move_outside)
 
 
+def weights():
+    op(T.translate("A", (1, 0, 0)))
+    bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+        op(o)
+
+
 def test_global_weights_and_mesh_steps_ahead():
-    def weights():
-        op(T.translate("A", (1, 0, 0)))
-        bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
-        L.tick_like("weights")
-        for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
-            op(o)
     global_back_and_opened_again(weights, 2, move_outside)
+
+
+def test_global_weights_nothing_changed():
+    global_back_and_opened_again(weights, 2, lambda: None, new=False)
+
+
+def test_global_shape_keys_nothing_changed():
+    global_back_and_opened_again(shape_keys(), 2, lambda: None, new=False)
+
+
+def deleted(name):
+    ob = bpy.data.objects[name]
+    me = ob.data
+    bpy.data.objects.remove(ob)
+    bpy.data.meshes.remove(me)
+
+
+def test_global_an_object_with_steps_ahead_is_deleted():
+    """Nothing has it any more, so it can't come back; its steps and every other object's do."""
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 1, lambda: deleted("B"), lost=("B",))
+
+
+def test_global_the_copy_with_steps_ahead_is_deleted():
+    """At position 3 the copy is in the file and has steps on both sides."""
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",))
+
+
+def test_global_two_scenes():
+    """Steps in two scenes, those ahead in both; the change is in the one that isn't open."""
+    def make():
+        op(T.translate("A", (1, 0, 0)))
+        first, ob = C.scene, bpy.data.objects.new("Other", bpy.data.meshes["Cube"].copy())
+        second = bpy.data.scenes.new("Second")
+        second.collection.objects.link(ob)
+        datarec.set_tracked(second, True)
+        datarec.set_tracked(ob, True)
+        L.tick_like("another scene")
+        for scene, way in ((first, 2), (second, 3), (first, 4), (second, 5)):
+            C.window.scene = scene
+            name = "A" if scene == first else "Other"
+            bpy.data.objects[name].location.z += way
+            C.view_layer.update()
+            L.tick_like("move")
+        C.window.scene = first
+
+    def change():
+        bpy.data.objects["Other"].location.x += 7
+    global_back_and_opened_again(make, 3, change)
+
+
+def shape_keys(o=None):
+    def make():
+        ob = bpy.data.objects["A"]
+        ob.shape_key_add(name="Basis")
+        ob.shape_key_add(name="Up").data[0].co.z += 1
+        L.tick_like("shape keys")
+        for x in (T.translate("A", (1, 0, 0)), *(T.edit_ops("A", 2)[:1] + [T.leave_edit("A")] if o else ()), T.shade("A", True),
+                  T.duplicate("A")):
+            op(x)
+    return make
+
+
+def test_global_shape_keys():
+    global_back_and_opened_again(shape_keys(), 2, move_outside)
+
+
+def test_global_shape_keys_and_mesh_steps_ahead():
+    global_back_and_opened_again(shape_keys("mesh"), 2, move_outside)
+
+
+def test_global_opening_with_many_objects():
+    """#459: comparing the file with how it was saved, once for all objects, takes at most 5% of the opening."""
+    setup()
+    me = bpy.data.meshes["Cube"]
+    for i in range(5000):
+        C.scene.collection.objects.link(bpy.data.objects.new(f"many{i}", me.copy()))
+    L.track_all()
+    runtime.set_global(C, True)
+    op(T.translate("A", (1, 0, 0)))
+    op(T.translate("A", (1, 0, 0)))
+    runtime.global_goto(C, where()[1] - 1)
+    before = where()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "many.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    real, took, shares = runtime._back_together, [], []
+
+    def timed(*a):
+        t = time.perf_counter()
+        try:
+            return real(*a)
+        finally:
+            took.append(time.perf_counter() - t)
+    runtime._back_together = timed
+    try:
+        for _ in range(3):
+            took.clear()
+            t = time.perf_counter()
+            bpy.ops.wm.open_mainfile(filepath=path)
+            shares.append(sum(took) / (time.perf_counter() - t))
+            assert took and where() == before
+    finally:
+        runtime._back_together = real
+    print("share of the opening:", [f"{x:.1%}" for x in shares], f"of {time.perf_counter() - t:.2f} s")
+    assert min(shares) <= 0.05, shares
 
 
 def test_global_saved_in_edit_mode_while_back():
@@ -786,8 +901,13 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_objects_added_and_deleted_ahead_with_their_own_steps,
            test_global_the_object_deleted_ahead_is_the_one_changed,
            test_global_between_the_steps_of_the_copy,
+           test_global_an_object_with_steps_ahead_is_deleted,
+           test_global_the_copy_with_steps_ahead_is_deleted,
+           test_global_two_scenes, test_global_shape_keys,
+           test_global_shape_keys_and_mesh_steps_ahead, test_global_opening_with_many_objects,
            test_global_joined_ahead_and_values_changed_while_back,
-           test_global_weights_and_mesh_steps_ahead,
+           test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
+           test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back):
     H.run(fn)
 H.finish()

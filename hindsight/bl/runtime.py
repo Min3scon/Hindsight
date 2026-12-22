@@ -14,7 +14,6 @@ from bpy.app.handlers import persistent
 from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState
-from ..core.native import ENGINE
 from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
@@ -1047,10 +1046,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
         # direction Blender went is tried first: after a step that returned to an earlier state,
         # both neighbours can match.
-        back = (h.cursor > 0, h.cursor - 1, True, -1)
-        fwd = (h.cursor < len(h.entries), h.cursor, False, 1)
-        for ok_, idx, inverse, move in ((fwd, back) if UNDO_DIRECTION[0] == "redo" else (back, fwd)):
-            if ok_ and _inverse_matches(step, h.entries[idx].load(), st, inverse):
+        back, fwd = (h.cursor - 1, True, -1), (h.cursor, False, 1)
+        for idx, inverse, move in ((fwd, back) if UNDO_DIRECTION[0] == "redo" else (back, fwd)):
+            near = h.step(idx)
+            if near is not None and _inverse_matches(step, near, st, inverse):
                 h.cursor += move
                 UNDO_MOVES[0] += 1
                 _apply_to_state(st, step)
@@ -1578,59 +1577,27 @@ def _multires_stops(h, pos: int) -> list:
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
 
 
-def _check_steps(h, pos: int) -> None:
-    """Every whole mesh a jump to pos crosses is looked at once, before anything is written: a step with one that doesn't
-    add up, or can't be read, can't be crossed (h.reach()). Strokes: _cross."""
-    lo, hi = h.reach()
-    pos = max(lo, min(pos, hi))
-    for i in (range(h.cursor, pos) if pos > h.cursor else range(h.cursor - 1, pos - 1, -1)):
-        e = h.entries[i]
-        if e.sound is None:
-            e.sound = e.kind == DELTA
-            if not e.sound:
-                with contextlib.suppress(Exception):        # can't be read: not sound
-                    step = e.load()
-                    held = [step.before, step.after, *((step.extra or {}).get(SNAPSHOTS_KEY) or {}).values()]
-                    e.sound = all(x.arrays.keys() == {multires.MR_KEY} or meshio.adds_up(x.counts, x.arrays)
-                                  for x in held if isinstance(x, Snapshot))     # D221: Multires is a mesh datablock
-                if not e.sound:
-                    h.unknown += 1
-                    return
+NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
+# D221: a Multires snapshot is a mesh datablock, not arrays
+History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
 
 
-def _cross(h, pos: int, states: dict) -> dict:
-    """h.goto(pos). A stroke that can't be read is found only here (looking at each one first would unpack them all
-    twice): the states are then those beside it, so they go back to the cursor, and the jump ends before it. Any other
-    error: the cursor stays and the states are read from Blender again, which has nothing of this jump yet."""
-    was, fwd = h.cursor, pos > h.cursor
-    lo, hi = h.reach()
-    try:
-        return h.goto(pos, states, join_hook=_join_hook)
-    except Exception:
-        i = next((i for i in (range(was, min(pos, hi)) if fwd else range(was - 1, max(pos, lo) - 1, -1))
-                  if h.entries[i].sound is False), None)     # one past reach isn't the one that raised
-        try:
-            if i is None:
-                raise
-            h.unknown += 1
-            h.cursor = i if fwd else i + 1
-            h.goto(was, states, join_hook=_join_hook)
-            return h.goto(pos, states, join_hook=_join_hook)
-        except Exception:
-            h.cursor = was
-            _read_again(states)
-            raise
-
-
-def _read_again(states: dict) -> None:
-    for m in states:
+def _put_right(h, at: dict) -> None:
+    """The one repair after a jump that failed: the cursor where it was before the part that failed (at, _crossings)
+    and every state as Blender has it. An object that left the mesh its state is of (#156, #157) gets back the state it
+    had: Blender shows another mesh for it."""
+    h.cursor = at["cursor"]
+    for m, st in at["states"].items():
         idb = _find_any(m)
         if idb is None:
             continue
-        if isinstance(idb, bpy.types.Object):
-            states[m] = refresh_state_any_mode(idb)
-        if states[m].values:
-            states[m].values = datarec.capture(idb)
+        if m in at["held"]:
+            st.set_snapshot(at["held"][m])
+        elif isinstance(idb, bpy.types.Object) and not datarec.mesh_owned_elsewhere(idb):
+            st = at["states"][m] = refresh_state_any_mode(idb)
+        if st.values:
+            st.values = datarec.capture(idb)
 
 
 OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
@@ -1664,42 +1631,54 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     return ost
 
 
-def _crossings(h, pos: int, states: dict, movers=()):
+def _crossings(h, pos: int, states: dict, movers, at: dict):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
-    of the mesh it leaves, what is written after it of the mesh it starts. D233: each part with the mesh state of
-    each of movers before it (for _owner_merge)"""
+    of the mesh it leaves, what is written after it of the mesh it starts. D233: at has the
+    cursor and the mesh state of each of movers before the part (for _owner_merge and _put_right)"""
     es, fwd = h.entries, pos > h.cursor
 
-    def was():
-        return {m: states[m].to_snapshot() for m in movers}
+    def cross(to):
+        at.update(cursor=h.cursor, states=states, held={m: states[m].to_snapshot() for m in movers})
+        return at["cursor"], h.goto(to, states, join_hook=_join_hook)
     sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
     for i in (sw if fwd else sw[::-1]):
-        b, w = h.cursor, was()
-        yield b, _cross(h, i if fwd else i + 1, states), w
-        if h.cursor != (i if fwd else i + 1):
-            return                      # a step before the switch can't be crossed
-        h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
-        if h.cursor != (i + 1 if fwd else i):
-            return                      # the switch itself can't be crossed
+        yield cross(i if fwd else i + 1)
+        step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
+        if step is None:
+            return                      # a step before the switch, or the switch itself, can't be crossed
+        cross(i + 1 if fwd else i)
         target = es[i].target
         if target in states:            # D197: a DATA step with no records, so its state is set here
-            states[target].set_snapshot(es[i].load().extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
+            states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
-    b, w = h.cursor, was()
-    yield b, _cross(h, pos, states), w
+    yield cross(pos)
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
+    """_jump, put right when it fails."""
+    at: dict = {}
+    try:
+        return _jump(h, pos, final, acc, at)
+    except Exception:
+        if at:
+            if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
+                with contextlib.suppress(Exception):
+                    _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
+                                                   "object_mode": True}, {})
+            _put_right(h, at)
+        raise
+
+
+def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
     pos = max(0, min(int(pos), len(h.entries)))
     multires.flush()
-    _check_steps(h, pos)
     lo, hi = h.reach()
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = _multires_stops(h, max(lo, min(pos, hi)))
@@ -1745,10 +1724,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
-    swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh") not in (None, "switched")}
+    swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
-    for b, part, was in _crossings(h, pos, states, movers):
+    for b, part in _crossings(h, pos, states, movers, at):
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
@@ -1796,7 +1775,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target))
+            merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target))
             if merged is not False:
                 _write_state(ob, merged or st, mesh_keys, final)
             elif final:
@@ -1810,9 +1789,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-    if (why := _refused(h, pos)) and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
-        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
-        log.warn(why)
+    why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor + (h.cursor < pos)) if h.cursor != pos else "")
+    if why:
+        tell(why)
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}
@@ -1864,7 +1843,8 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
-    datarec.flush_pending()
+    if datarec.flush_pending():
+        return
     if use_global(context):
         global_goto(context, pos, final, compared)
     else:
@@ -2291,6 +2271,13 @@ OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and at most f
 WALL_TEXT = ("You can't go {way} past step {n}. The mesh was changed without "
              "Hindsight\u00a0there.")       # a no-break space: "there." isn't left alone on a line in the sidebar
 TOLD_SECONDS = 10.0
+def tell(why: str) -> None:
+    """Say it once, and again only after TOLD_SECONDS."""
+    if why != _TOLD[0] or time.monotonic() >= _TOLD[1]:
+        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
+        log.warn(why)
+
+
 _TOLD = ["", 0.0, False]    # the last refusal, until when the status bar shows it, and is it still to be put there?
 
 
@@ -2371,9 +2358,8 @@ def _plays_alone(h, uid, lo: int, hi: int) -> bool:
 
 def _play_alone(h, uid, st, a: int, b: int) -> None:
     """Take st, uid's mesh at position a of h, to position b."""
-    es = h.entries[a:b] if b > a else h.entries[b:a][::-1]
-    History._cross_runs(ENGINE.apply_steps, es, b > a, {uid: st}, None, {})
-    if not meshio.adds_up(st.counts, st.arrays):
+    order = range(a, b) if b > a else range(a - 1, b - 1, -1)
+    if h.cross(order, {uid: st}, None, {}) < len(order) or not meshio.adds_up(st.counts, st.arrays):
         raise ValueError("a recorded mesh doesn't add up")
 
 
@@ -2416,8 +2402,11 @@ def _saved_mesh(h, uid, fp, n: int, left) -> MeshState | None:
         end = max(n, i + 1)
         if not _plays_alone(h, uid, min(i, c), end) or not _take(left, h.entries[min(i, c):end]):
             continue
+        step = h.step(i)
+        if step is None:
+            continue
         st = MeshState({}, {})
-        st.set_snapshot(getattr(h.entries[i].load(), side))
+        st.set_snapshot(getattr(step, side))
         _play_alone(h, uid, st, i + 1 if side == "after" else i, c)
         if meshio.digest(st.counts, {k: (lambda a=a: a) for k, a in st.arrays.items()}, algo) == fp:
             return st
@@ -2710,7 +2699,9 @@ def _fits_steps(ob, uid, h, left) -> bool:
                     left[0] -= size
                 elif not _take(left, [e]):
                     break
-                step, near = e.load(), False
+                step, near = h.step(i), False
+                if step is None:
+                    break                   # no sign of a change; a jump over it is refused
                 if e.kind == TOPO:
                     snap = getattr(step, side)
                     if not meshio.topology_equal(ob.data, snap.counts, snap.arrays, deep=True):
@@ -2742,7 +2733,7 @@ def _to_the_end(ob, u, h, st, left) -> bool:
         return False
     if any(e.target == u and e.kind != DATA for e in h.entries[c:]):      # back from there to the mesh as it is now
         end = _bridge_from_backup(ob, u, h, mesh_fingerprint(ob), st.values, left,
-                                  lambda: {u: meshio.read_snapshot(ob.data, ob=ob)})
+                                  lambda: {u: meshio.read_snapshot(ob.data, ob=ob, extras=extras_on(ob))})
         if end is None:
             return False
         ensure_state(ob, refresh=True)
@@ -2751,6 +2742,9 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     if not _take(left, h.entries[c:]):
         return False
     h.goto(n, {u: st})
+    if h.cursor < n:                        # a step that can't be read (History.step)
+        h.goto(c, {u: st})
+        return False
     return True
 
 
@@ -2784,7 +2778,9 @@ def _back_together(saved, changed, left) -> list | None:
         if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
                                or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):
             return None
-    return back if _take([left[0]], [e for h in back for e in h.entries[h.cursor:]]) else None
+    if not _take([left[0]], [e for h in back for e in h.entries[h.cursor:]]):
+        return None
+    return None if any(h.step(i) is None for h in back for i in range(h.cursor, len(h.entries))) else back
 
 
 def _take_back_missing(back, st) -> None:
@@ -2794,9 +2790,11 @@ def _take_back_missing(back, st) -> None:
         u, es = h.members[0], h.entries[h.cursor:]
         if not es or idmap.find(u) is not None or u not in st.values.get(("scene", "objects"), ()):
             continue
+        if ("scene", f"body:{u}") not in st.values:       # deleted without Hindsight: nothing has it, its steps stay
+            continue
         was, now = {}, {}
-        for e in es:
-            for r in e.load().records or ():
+        for i in range(h.cursor, len(h.entries)):
+            for r in h.step(i).records or ():
                 for path, (a, b) in r.changes.items():
                     was.setdefault((r.adapter, path), a)
                     now[r.adapter, path] = b
@@ -2915,7 +2913,8 @@ def check_outside_changes(saved: dict) -> None:
     finally:
         OP_GROUP[0] = was
     for h in back or ():
-        h.cursor = len(h.entries)               # added and deleted ahead: not there at the end either
+        if idmap.find(h.members[0]) is None:
+            h.cursor = len(h.entries)           # added and deleted ahead: not there at the end either
         outside.update(h.members)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position
@@ -2991,7 +2990,19 @@ def commit_paused(h) -> int:
     if h.future_count() and not h.held() and any(_changed_while_paused(o, m) for m, o in found.items()):
         from . import joinsep
         states = {m: ensure_state(o) for m, o in found.items()}
-        h.goto(len(h.entries), states, join_hook=joinsep.join_states)
+        was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+        try:
+            h.goto(len(h.entries), states, join_hook=joinsep.join_states)
+            if h.future_count():        # a step there can't be read: recording now would cut the later ones
+                raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor + 1))
+        except Exception:
+            h.cursor = was
+            for m, (snap, values) in kept.items():
+                states[m].set_snapshot(snap)
+                states[m].values = values
+            if h.held():
+                return 0
+            raise
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
         for m, st in states.items():
             if multires.MR_KEY in st.light:
@@ -3071,9 +3082,13 @@ def turn_on(context, obj) -> None:
     h = _REG.history_for(uid)
     if h is not None:
         h.enabled = True
+        try:
+            commit_paused(h)
+        except Exception:
+            h.enabled = False           # still paused, so the change stays one to record
+            raise
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": h.morph_target})
-        commit_paused(h)
         multires._PLAIN.difference_update(h.members)
         ensure_state(obj)
     else:
