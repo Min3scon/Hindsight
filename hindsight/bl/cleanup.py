@@ -184,11 +184,12 @@ def remove(delete_folder: bool = False) -> dict:
     datarec.forget()
     idmap.forget(session=True)
     try:
-        jp = journal_path(bpy.data.filepath or "")
         from .persistence import _close_journal
         _close_journal()
-        if os.path.isfile(jp):
-            os.remove(jp)
+        for beside in (False, True):
+            jp = journal_path(bpy.data.filepath or "", beside)
+            if os.path.isfile(jp):
+                os.remove(jp)
     except Exception as e:
         log.error_once(("cleanup_journal", str(e)), f"could not remove the crash journal: {e}", e)
     runtime.tag_redraw_all()
