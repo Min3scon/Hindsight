@@ -123,12 +123,16 @@ def test_every_action_beside_before_and_after_every_such_step():
         datarec.set_tracked(ob, True)
         H.enter(ob, "SCULPT")
         u, err, want = RealUndo(), "", dict(enumerate(truth))
-        for s in (11, 12, 13):          # what Blender's undo goes back to is past the step
+        if pos <= AT:                   # what Blender's undo goes back over is on the position's side of the step
+            runtime.goto(C, AT - pos)
+        for s in (11, 12, 13) if pos > AT else ():
             u.op(f"stroke {s}", lambda: H.fake_stroke(obj(), s, n=80))
             runtime.commit(obj())
             want[h.cursor] = H.snapshot(obj())
         runtime.goto(C, pos)
         n = len(h.entries)
+        for e in h.entries:
+            e.pack()
         spoil(h, kind)
         kept = [e.to_bytes() for e in h.entries]
         try:
