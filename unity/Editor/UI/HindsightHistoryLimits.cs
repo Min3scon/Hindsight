@@ -89,17 +89,20 @@ namespace Hindsight.Editor
         /// that left in the dropped part keeps the steps it has after them (none when it has fewer) and becomes a line of
         /// its own. Each line starts from a checkpoint of its state there: an undamaged one at that step re-based as it
         /// is, else one made. The payloads that went are added to <paramref name="dropped"/>; <paramref name="trimmed"/>
-        /// hears the scene and how many went from the branch it is on, which this returns. Nothing goes when a state to
+        /// hears the scene and how many went from the branch it is on, which this returns. With <paramref name="lineOnly"/>
+        /// (the user's own clearing, #311) a branch that left in the dropped part keeps all its steps. Nothing goes when a state to
         /// start from can't be read or the scene's file is damaged.</summary>
-        public int TrimOldest(string sceneId, int count, List<byte[]> dropped = null, Action<string, int> trimmed = null)
+        public int TrimOldest(string sceneId, int count, List<byte[]> dropped = null, Action<string, int> trimmed = null, bool lineOnly = false)
         {
             Settle(); // a checkpoint still packing would land later under its old step number
             SceneHistory h = History(sceneId);
             int d = Math.Min(count, h.Position);
-            if (d <= 0 || h.FileDamaged) return 0;   // a damaged file's steps would come back in front of a re-based start
+            if (d <= 0 || h.FileDamaged || h.Away) return 0;   // a damaged file's steps would come back in front of a re-based start
             var drops = new Dictionary<Branch, int>();
             var starts = new Dictionary<Branch, Checkpoint>();
-            try { foreach (Branch b in h.Branches.Values) Plan(sceneId, h, b, d, drops, starts); }
+            Branch line = null; // the one branch that drops steps of its own; null: every one
+            if (lineOnly) for (Branch up = h.Active; up != null;) { line = up; Shares(h, line, d, out up); }
+            try { foreach (Branch b in h.Branches.Values) Plan(sceneId, h, b, d, drops, starts, line); }
             catch (InvalidDataException e)
             {
                 Debug.LogWarning("Hindsight kept the oldest steps of " + sceneId + ": " + e.Message);
@@ -122,8 +125,13 @@ namespace Hindsight.Editor
                 b.Metas.RemoveRange(0, Math.Min(drop, b.Metas.Count));
                 b.Checkpoints.Clear();
                 b.Checkpoints.AddRange(kept);
-                if (shares) b.At -= d;
-                else { b.From = null; b.At = 0; }
+                if (shares) b.At -= drop;
+                else if (line == null || drop > 0 || b.From == null || !h.Branches.TryGetValue(b.From, out Branch parent) || drops[parent] > 0)
+                {
+                    for (int i = 0; i < b.At - drop; i++) b.Metas[i] = Relabel(b.Metas[i], b.Id); // the steps it shared are its own now
+                    b.From = null;
+                    b.At = 0;
+                }
             }
             int active = drops[h.Active];
             h.Cursor = h.Cursor < 0 ? -1 : h.Cursor - active;
@@ -136,7 +144,7 @@ namespace Hindsight.Editor
             h.DecodedFrom = null;
             Branch main = BranchNamed(h, MainBranch);
             string file = fileOf(sceneId);
-            if (main.Steps.Count == 0 && file != null && File.Exists(file)) DeleteFile(file);
+            if (main.Steps.Count == 0 && file != null && File.Exists(file) && IsOurs(h, file)) DeleteFile(file); // another one there is not this history's
             if (main.Steps.Count == 0 || !SaveFile(sceneId, h)) Rewrite(new[] { sceneId ?? string.Empty });
             checkpointsSeen = -1;
             dropped?.AddRange(gone);
@@ -152,18 +160,19 @@ namespace Hindsight.Editor
         }
 
         /// <summary>How many steps a branch drops and the checkpoint (at that step, before the move) it starts from.</summary>
-        private void Plan(string sceneId, SceneHistory h, Branch b, int d, Dictionary<Branch, int> drops, Dictionary<Branch, Checkpoint> starts)
+        private void Plan(string sceneId, SceneHistory h, Branch b, int d, Dictionary<Branch, int> drops, Dictionary<Branch, Checkpoint> starts, Branch line)
         {
             if (drops.ContainsKey(b)) return;
             if (Shares(h, b, d, out Branch parent))
             {
-                Plan(sceneId, h, parent, d, drops, starts);
-                drops[b] = d;
+                Plan(sceneId, h, parent, d, drops, starts, line);
+                drops[b] = drops[parent];
                 starts[b] = starts[parent];
                 return;
             }
-            int drop = Math.Min(d, b.Steps.Count);
+            int drop = line == null || ReferenceEquals(line, b) ? Math.Min(d, b.Steps.Count) : 0;
             drops[b] = drop;
+            if (drop == 0 && line != null) { starts[b] = null; return; } // kept whole
             starts[b] = (drop == 0 && b.From == null) || b.Checkpoints.Count == 0 ? null : StartAt(sceneId, b, drop);
         }
 

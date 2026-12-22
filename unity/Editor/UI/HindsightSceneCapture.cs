@@ -143,8 +143,16 @@ namespace Hindsight.Editor
             return new HindsightSceneHistory(snapshot, sceneId);
         }
 
+        /// <summary>A history file arrived or changed: what was read before is read again (not while recording).</summary>
+        internal static void FileImported()
+        {
+            if (snapshot == null) return;
+            snapshot = null;
+            HistoryChanged?.Invoke();
+        }
+
         /// <summary>Deleted assets (#198): the engine journal's and every .hindsight file's steps that hold them keep
-        /// only their identity, and a deleted scene's history goes.</summary>
+        /// only their identity. A deleted scene's own history stays, for when the scene comes back (#310).</summary>
         public static void PurgeAssets(IEnumerable<string> assetGuids)
         {
             string[] files = Directory.GetFiles(Application.dataPath, "*." + HindsightFile.Extension, SearchOption.AllDirectories);
@@ -181,13 +189,17 @@ namespace Hindsight.Editor
             if (defaultWriter != null && LastError != null)
                 throw new InvalidOperationException("Resolve the capture error before clearing history so pending changes in other Scenes are not discarded.", LastError);
 
+            long? seen = (defaultWriter ?? snapshot)?.FileSeen(sceneId); // the file whose steps the user was asked about
             return WhileStopped(() =>
             {
                 snapshot = null;
-                HindsightUndoSteps.instance.Forget(sceneId);
                 if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)) return 0;
                 using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
-                    return writer.ClearScene(sceneId, keepLastSteps);
+                {
+                    int cleared = writer.ClearScene(sceneId, keepLastSteps, seen);
+                    HindsightUndoSteps.instance.Forget(sceneId);
+                    return cleared;
+                }
             });
         }
 

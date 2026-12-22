@@ -342,8 +342,8 @@ namespace Hindsight.Editor
             int retainedSteps = keepLastSteps > 0 ? Mathf.Min(keepLastSteps, recordCount) : 0;
             int stepsToClear = recordCount - retainedSteps;
             string retentionText = keepLastSteps > 0
-                ? "The newest " + FormatStepCount(retainedSteps) + " will be kept; older Hindsight timeline steps will be cleared."
-                : "All Hindsight timeline steps for this Scene will be cleared.";
+                ? "The newest " + FormatStepCount(retainedSteps) + " will be kept, and so will every step from where the Scene is now and every other branch; older Hindsight timeline steps of this branch will be cleared."
+                : "All Hindsight timeline steps for this Scene, on every branch, will be cleared.";
             EditorGUILayout.HelpBox(retentionText + " The Scene, its objects, edits, and current progress will not be changed. Other Scenes' timelines are kept.", MessageType.Info);
 
             bool captureError = prefs.recordingEnabled && HindsightSceneCapture.LastError != null;
@@ -363,9 +363,9 @@ namespace Hindsight.Editor
                 {
                     try
                     {
-                        HindsightSceneCapture.ClearSceneHistory(sceneId, keepLastSteps);
+                        int cleared = HindsightSceneCapture.ClearSceneHistory(sceneId, keepLastSteps);
                         string result = keepLastSteps > 0
-                            ? "The newest " + FormatStepCount(retainedSteps) + " remain in the Hindsight timeline."
+                            ? FormatStepCount(cleared) + " cleared from this branch."
                             : "All Hindsight timeline steps were cleared.";
                         EditorUtility.DisplayDialog("Timeline Cleared", result + " The Scene and its current progress were not changed.", "OK");
                     }

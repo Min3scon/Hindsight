@@ -114,10 +114,200 @@ namespace Hindsight.Editor.Tests
             }
             using (EngineStepWriter writer = Open())
             {
-                Assert.AreEqual(1, writer.BranchesOf(Scene).Count);
+                Assert.AreEqual(2, writer.BranchesOf(Scene).Count, "the main branch stays (#311)");
+                Assert.AreEqual(18, writer.StepCount(Scene, JournalStepWriter.BranchId), "without the steps it shared with the ones deleted");
+                AssertSame(mainEnd, writer.StateAt(Scene, JournalStepWriter.BranchId, 18, out _), "the main branch still ends where it did");
                 Assert.AreEqual(5, writer.StepCount(Scene));
                 AssertSame(branchEnd, writer.StateAt(Scene, 5, out _), "the kept tail ends where the branch did");
             }
+        }
+
+        [Test]
+        public void DeletingEarlierStepsKeepsTheOtherBranches([Values(4, 0)] int keepLast)
+        {
+            string main = JournalStepWriter.BranchId, side;
+            SceneState mainEnd, sideEnd;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 10; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.MoveCursor(Scene, main, 3);
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o2", i));
+                side = writer.BranchOf(Scene);
+                Assert.AreNotEqual(main, side);
+                writer.MoveCursor(Scene, main, 10);
+                writer.Saved(Scene);
+                mainEnd = writer.StateAt(Scene, main, 10, out _).Clone();
+                sideEnd = writer.StateAt(Scene, side, 8, out _).Clone();
+                Assert.AreEqual(10 - keepLast, writer.ClearScene(Scene, keepLast));
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                CollectionAssert.AreEquivalent(new[] { main, side }, writer.BranchesOf(Scene), "the other branch is still there (#311)");
+                Assert.AreEqual(keepLast, writer.StepCount(Scene, main));
+                Assert.AreEqual(8, writer.StepCount(Scene, side), "with every step");
+                AssertSame(mainEnd, writer.StateAt(Scene, main, keepLast, out _), "the scene's branch ends where it did");
+                AssertSame(sideEnd, writer.StateAt(Scene, side, 8, out _), "the other branch ends where it did");
+            }
+        }
+
+        [Test]
+        public void KeepingFewerStepsThanComeAfterTheSceneKeepsWhereItIs()
+        {
+            string main = JournalStepWriter.BranchId;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 10; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.MoveCursor(Scene, main, 3);
+                SceneState now = writer.StateNow(Scene);
+                Assert.AreEqual(3, writer.ClearScene(Scene, 2), "only the steps before where the scene is (#314)");
+                Assert.AreEqual(7, writer.StepCount(Scene));
+                AssertSame(now, writer.StateNow(Scene), "the position is what the scene shows");
+            }
+        }
+
+        [Test]
+        public void ClearingNeverDeletesAHistoryFileThatArrived()
+        {
+            byte[] theirs;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Saved(Scene);
+                theirs = File.ReadAllBytes(File5);
+                writer.Write(JournalTests.Move(Scene, "o1", 2));
+                writer.Saved(Scene);
+                File.WriteAllBytes(File5, theirs);
+                Assert.Throws<InvalidOperationException>(() => writer.ClearScene(Scene));
+                Assert.AreEqual(2, writer.StepCount(Scene), "nothing was cleared");
+            }
+            CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5), "the file that arrived is byte for byte as it was");
+            using (EngineStepWriter writer = Open()) Assert.AreEqual(1, writer.ClearScene(Scene), "the scene's own file, once read, can go");
+            Assert.IsFalse(File.Exists(File5));
+        }
+
+        [Test]
+        public void StepsNotSavedAtTheLastCloseAreNeverAddedAfterAnotherFilesSteps([Values("a newer version", "a teammate's steps", "the same file")] string which)
+        {
+            string main = JournalStepWriter.BranchId, other = Path.Combine(folder, "other.journal");
+            SceneState mine;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.Saved(Scene);
+            }
+            byte[] ours = File.ReadAllBytes(File5), theirs = ours;
+            if (which != "the same file")
+            {
+                if (which == "a teammate's steps") File.Delete(File5);
+                using (var writer = new EngineStepWriter(other, null, null, FileOf))
+                {
+                    if (which == "a teammate's steps") writer.Baseline(Scene, Grid(4));
+                    for (int i = 1; i <= 2; i++) writer.Write(JournalTests.Move(Scene, "o2", i));
+                    writer.Saved(Scene);
+                }
+                theirs = File.ReadAllBytes(File5);
+                File.WriteAllBytes(File5, ours);
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, writer.StateNow(Scene));
+                for (int i = 1; i <= 3; i++) writer.Write(JournalTests.Move(Scene, "o0", i));
+                mine = writer.StateNow(Scene);
+            }
+            File.WriteAllBytes(File5, theirs);
+            int inFile = HindsightFile.Read(File5).Steps.Count;
+            if (which != "the same file") LogAssert.Expect(LogType.Warning, new Regex("branch of their own"));
+            for (int open = 0; open < 2; open++) // the second open reads what the first one kept
+                using (EngineStepWriter writer = Open())
+                {
+                    if (which == "the same file")
+                    {
+                        Assert.AreEqual(1, writer.BranchesOf(Scene).Count);
+                        Assert.AreEqual(8, writer.StepCount(Scene));
+                        AssertSame(mine, writer.StateNow(Scene), "the steps go on from the file they came after");
+                        continue;
+                    }
+                    Assert.AreEqual(main, writer.BranchOf(Scene));
+                    Assert.AreEqual(inFile, writer.StepCount(Scene), "the file's steps, and none after them");
+                    string aside = writer.BranchesOf(Scene).Single(b => b != main);
+                    int steps = which == "a newer version" ? 8 : 3;
+                    Assert.AreEqual(steps, writer.StepCount(Scene, aside), "this editor's steps are all kept");
+                    AssertSame(mine, writer.StateAt(Scene, aside, steps, out _), "and end where they did");
+                }
+            CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5));
+        }
+
+        [Test]
+        [UnityEngine.TestTools.UnityPlatform(RuntimePlatform.WindowsEditor)] // reads the Windows recycle bin
+        public void ADeletedScenesHistoryIsInTheRecycleBinAndComesBackWithTheScene()
+        {
+            CreateTestFolder();
+            string scenePath = TestFolder + "/Level.unity", history = TestFolder + "/Level.hindsight", side;
+            Assert.IsTrue(EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), scenePath));
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            string guid = AssetDatabase.AssetPathToGUID(scenePath);
+            SceneState end;
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                writer.Baseline(guid, Grid(3));
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(guid, "o1", i));
+                writer.Saved(guid);
+                for (int i = 6; i <= 8; i++) writer.Write(JournalTests.Move(guid, "o1", i)); // not in the file yet
+                end = writer.StateNow(guid);
+                writer.MoveCursor(guid, JournalStepWriter.BranchId, 6);
+                writer.Write(JournalTests.Move(guid, "o2", 1));
+                side = writer.BranchOf(guid);
+            }
+            byte[] saved = File.ReadAllBytes(history), scene = File.ReadAllBytes(scenePath), meta = File.ReadAllBytes(scenePath + ".meta");
+
+            Assert.IsTrue(AssetDatabase.DeleteAsset(scenePath));
+            Assert.IsFalse(File.Exists(history), "the history goes with its scene");
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                writer.PurgeAssets(new[] { guid });
+                writer.Compact();
+            }
+            Assert.IsFalse(File.Exists(history), "nothing writes a deleted scene's history file again");
+            Assert.AreEqual(1, PutBackFromTheRecycleBin(Path.GetFullPath(history)), "the history is in the recycle bin (#310)");
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(history));
+
+            File.WriteAllBytes(scenePath + ".meta", meta);
+            File.WriteAllBytes(scenePath, scene);
+            AssetDatabase.Refresh();
+            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(scenePath));
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                CollectionAssert.AreEquivalent(new[] { JournalStepWriter.BranchId, side }, writer.BranchesOf(guid));
+                Assert.AreEqual(8, writer.StepCount(guid, JournalStepWriter.BranchId), "the saved steps and the ones after them");
+                AssertSame(end, writer.StateAt(guid, JournalStepWriter.BranchId, 8, out _), "the main branch's end");
+                Assert.AreEqual(7, writer.StepCount(guid, side));
+            }
+        }
+
+        /// <summary>Puts back only what was deleted from exactly this path (and takes its .meta out); how many files came back.</summary>
+        private static int PutBackFromTheRecycleBin(string path)
+        {
+            int back = 0;
+            var infos = new List<string>();
+            foreach (string user in Directory.GetDirectories(Path.Combine(Path.GetPathRoot(path), "$Recycle.Bin")))
+                try { infos.AddRange(Directory.GetFiles(user, "$I*")); }
+                catch (UnauthorizedAccessException) { } // another user's
+            foreach (string info in infos)
+            {
+                string from = System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(info)).TrimEnd('\0'); // its last field is the path
+                string data = Path.Combine(Path.GetDirectoryName(info), "$R" + Path.GetFileName(info).Substring(2));
+                if (!File.Exists(data)) continue;
+                if (from.EndsWith(path + ".meta", StringComparison.OrdinalIgnoreCase)) { File.Delete(data); File.Delete(info); }
+                if (!from.EndsWith(path, StringComparison.OrdinalIgnoreCase)) continue;
+                File.Move(data, path);
+                File.Delete(info);
+                back++;
+            }
+            return back;
         }
 
         [Test]
