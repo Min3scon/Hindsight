@@ -54,7 +54,7 @@ jobs:
     if: github.event.inputs.chaos != '' && github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/chaos-lines.yml
     with:
-      actions: ${{ github.event.inputs.chaos == 'all' && '' || github.event.inputs.chaos }}
+      actions: ${{ github.event.inputs.chaos }}
       limit: ${{ github.event.inputs.chaos_limit }}
   binary:
     if: github.event_name == 'push' || github.event.inputs.chaos == ''

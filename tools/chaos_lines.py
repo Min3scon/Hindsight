@@ -313,7 +313,7 @@ def worker(a):
 
     skip = set(json.loads(open(a.done).read())) if a.done and os.path.exists(a.done) else set()
     k, n = (int(x) for x in a.shard.split("/"))
-    for name in a.actions.split(",") if a.actions else ACTIONS:
+    for name in ACTIONS if a.actions in ("", "all") else a.actions.split(","):
         w, act, gone, wiped = prepare(name)
         seen, out, _f = traced(act, w)
         new = {o: shape(o) for o in ("A", "B")}
