@@ -11,7 +11,7 @@ from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
-from ..core.history import MeshState
+from ..core.history import MeshState, WrongBase
 from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY
 from ..core.store import Packer
@@ -767,7 +767,9 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
     clamped = False
     for k, arr in st.light.items():
         if k.startswith(meshio.VG_PREFIX):
-            clamped |= meshio.clamp_weights(arr)
+            if meshio.clamp_weights(arr):
+                clamped = True
+                st.sums.pop(k, None)
     uid = obj_uid(obj)
     if clamped:
         WEIGHTS_CLAMPED.add(uid)
@@ -981,6 +983,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         full = True
         label = DYNTOPO_VISIT_LABEL
     h = _REG.history_for(uid)
+    full = full or h is not None and uid in h.loose  # what Blender's undo left is recorded too
     if h is not None and (not h.enabled or h.held()):
         return None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
@@ -1019,6 +1022,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 bpy.data.meshes.remove(src)
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
+    if step is None and h is not None and full:
+        h.loose.discard(uid)                 # the mesh is what its state says again
     if step is None:
         return None
     was = bool(_DYN_LAST.get(uid))
@@ -1037,6 +1042,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 h.cursor += move
                 UNDO_MOVES[0] += 1
                 _apply_to_state(st, step)
+                h.note(uid, st)
                 if inverse:
                     _LAST_UNDO_MATCH[0] = time.time()
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
@@ -1076,8 +1082,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         else:
             step.extra = dict(step.extra or {}, op=group[0])
     at = h.cursor
+    if uid not in h.sums:
+        h.note(uid, st)
     removed = h.push(step)
     _apply_to_state(st, step)
+    h.note(uid, st)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
@@ -1641,7 +1650,7 @@ def _hand_over(uid: str, ob, states: dict) -> None:
             del datarec._MESH_OWNER[ptr]
 
 
-def _crossings(h, pos: int, states: dict, movers=()):
+def _crossings(h, pos: int, states: dict, movers=(), final: bool = True):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
     of the mesh it leaves, what is written after it of the mesh it starts. D233: each part with the mesh state of
@@ -1657,9 +1666,9 @@ def _crossings(h, pos: int, states: dict, movers=()):
     cuts = [i for i in span if kinds[i] == "switched" or kinds[i] and es[i].target in edited]
     for i in (cuts if fwd else cuts[::-1]):
         b, w = h.cursor, was()
-        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook), w
+        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook, final=final), w
         b, w, target = h.cursor, was(), es[i].target
-        part = h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
+        part = h.goto(i + 1 if fwd else i, states, join_hook=_join_hook, final=final)
         if kinds[i] != "switched":
             yield b, part, w
             ob = find_object(target)
@@ -1669,10 +1678,12 @@ def _crossings(h, pos: int, states: dict, movers=()):
             if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
                                    and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
                 states[target] = ensure_state(ob, refresh=True)
+                h.note(target, states[target])
                 datarec._MESH_OF[target] = ob.data.as_pointer()
             continue
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(es[i].load().extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
+            h.note(target, states[target])
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
@@ -1680,7 +1691,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
     b, w = h.cursor, was()
-    yield b, h.goto(pos, states, join_hook=_join_hook), w
+    yield b, h.goto(pos, states, join_hook=_join_hook, final=final), w
 
 
 def _keep_open_edits(uids) -> bool:
@@ -1700,6 +1711,27 @@ def _keep_open_edits(uids) -> bool:
     return found
 
 
+WRONG_BASE_TEXT = ("Nothing was moved: {name} was changed outside Hindsight's history, "
+                   "so going to that step would have damaged it.")
+
+
+def _bases_right(moves) -> bool:
+    """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
+    before the first is moved: a jump happens whole or not at all."""
+    for h, pos in moves:
+        span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+        for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA}:
+            ob = find_object(u)
+            if ob is None:
+                continue
+            try:
+                h.check(u, ensure_state(ob))
+            except WrongBase:
+                log.warn(WRONG_BASE_TEXT.format(name=ob.name))
+                return False
+    return True
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
@@ -1708,6 +1740,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     if acc is None:
         if _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))   # the step asked for can be one the edit dropped
+        if not _bases_right([(h, pos)]):
+            return {}
         acc = _new_acc()
         changes = _goto_history(h, pos, final, acc)
         datarec.resolve_missing_refs()
@@ -1749,7 +1783,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh") not in (None, "switched")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
-    for b, part, was in _crossings(h, pos, states, movers):
+    for b, part, was in _crossings(h, pos, states, movers, final):
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
@@ -1911,7 +1945,8 @@ def _goto(context, pos: int, final: bool) -> None:
         held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
         if acc is not None and _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))
-        _goto_history(h, pos, final, acc)
+        if acc is None or _bases_right([(h, pos)]):
+            _goto_history(h, pos, final, acc)
         if acc is not None:
             datarec.resolve_missing_refs()
         if acc is not None and final:
@@ -2110,6 +2145,9 @@ def global_goto(context, g: int, final: bool = True) -> None:
         groups = _groups(vis)
         old = _gpos(vis, groups)
         moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories]):
+        _reenter_edit(context, held)
+        return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
     for hid, cur in moves:
         h = _REG.histories.get(hid)

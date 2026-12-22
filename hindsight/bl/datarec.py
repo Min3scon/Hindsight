@@ -1210,11 +1210,18 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if settled and label == "Change" and not extra and group is None:
                 _RECENT[uid] = (step.seq, _now())
         if mesh_step is not None:
+            if uid not in h.sums:
+                h.note(uid, st)
             rt._apply_to_state(st, mesh_step)
         for r in records:
             st.apply_record(r, True)
         st.snaps.update(extra.get("_snapshots") or {})
+        knew = st.at == (h.uid, h._id(h.cursor))
         place(h, step)
+        if mesh_step is not None:
+            h.note(uid, st)
+        elif knew:
+            st.at = (h.uid, step.seq)       # its mesh is as it was
         if switch is not None:
             switch.seq = rt.reg().new_seq()
             place(h, switch)
@@ -1720,11 +1727,12 @@ def _on_undo(direction: str):
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
+    jumped = set(moved)
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
         idb = idmap.find(uid)
-        mesh_step = None
+        mesh_step, held = None, False
         me = left.get(uid)
         if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" and st.counts \
                 and (me is not None or not mesh_owned_elsewhere(idb)):
@@ -1749,10 +1757,26 @@ def _on_undo(direction: str):
                     if _switch_of(h, h.cursor - inverse, idx):
                         h.cursor += d
                     moved.add(h.uid)
+                    held = True
                     break
+        if h is None or h.uid in jumped or me is not None:
+            held = True
+        elif mesh_step is not None and not held:
+            # over more than one step, or to a shape no step has: its state stays the recorded one, so that no
+            # difference is ever added to the other, and the next jump writes the mesh whole
+            p = None if h.uid in moved else _undone_to(h, uid, st, mesh_step, vals)
+            if p is None:
+                h.loose.add(uid)
+            else:
+                h.cursor, held = p, True
+                moved.add(h.uid)
         st.values = vals
-        if mesh_step is not None:
+        if mesh_step is not None and held:
             rt._apply_to_state(st, mesh_step)
+            if h is not None:
+                h.note(uid, st)
+        elif mesh_step is None and h is not None and idb is not None and getattr(idb, "mode", "") == "OBJECT":
+            h.loose.discard(uid)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
@@ -1763,6 +1787,24 @@ def _on_undo(direction: str):
     _MESH_DIRTY.clear()
     rt.tag_redraw_all()
     return moved
+
+
+def _undone_to(h, uid: str, st, mesh_step, vals: dict) -> int | None:
+    """The position whose recorded data Blender's undo or redo put back by crossing more than one step: the mesh by its
+    checksums, the values by crossing the records. None if there is none, or other objects' steps are in between."""
+    new = st.copy()
+    _rt()._apply_to_state(new, mesh_step)
+    p = h.find(uid, new)
+    if p is None:
+        return None
+    path = h.entries[min(p, h.cursor):max(p, h.cursor)]
+    if any(e.target != uid or (e.meta.get("extra") or {}).get("mesh") for e in path):
+        return None
+    for e in path if p > h.cursor else path[::-1]:
+        for r in e.load().records:
+            if r.target == uid:
+                new.apply_record(r, p > h.cursor)
+    return None if _data_diff(new.values, vals) else p
 
 
 def _left_crossed(direction: str) -> dict:

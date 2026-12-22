@@ -30,7 +30,7 @@ class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo")
+    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "sums", "at")
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
         self.counts = dict(counts)
@@ -39,6 +39,22 @@ class MeshState:
         self.removed = set()          # keys whose attribute must be deleted from the mesh
         self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
         self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
+        self.sums = {}                # key -> (array, its checksum): what writes into an array takes its entry out
+        self.at = None                # (history uid, position id) whose recorded data this is known to be
+
+    def copy(self) -> MeshState:
+        """Its own channels; the topology, which nothing writes in place, is shared."""
+        from .topopack import TOPO_KEYS
+        return MeshState(self.counts, {k: a if k in TOPO_KEYS else a.copy() for k, a in self.arrays.items()}, self.values)
+
+    def checksums(self) -> dict:
+        """{key: xxh3-128} of every array; only those written or replaced since the last call are read."""
+        from .topopack import hash_of
+        self.sums = {k: s for k, s in self.sums.items() if self._arrays.get(k) is s[0]}
+        for k, a in self._arrays.items():
+            if k not in self.sums:
+                self.sums[k] = (a, hash_of(a))
+        return {**(self.topo_hashes() or {}), **{k: s[1] for k, s in self.sums.items()}}
 
     # ------------------------------------------------------------------ arrays (R069)
     @property
@@ -88,6 +104,7 @@ class MeshState:
                 return False
         for k in job:
             del self._arrays[k]
+            self.sums.pop(k, None)
         self._topo = packed
         return True
 
@@ -132,6 +149,8 @@ class MeshState:
     def apply_delta(self, d: ChannelDelta, forward: bool) -> None:
         key = d.key
         arr = self._ensure(key)
+        self.sums.pop(key, None)
+        self.at = None
         if len(d.idx):
             # idx is unique, so the fancy-index read/modify/write is exact
             _delta.apply(arr, d, forward)
@@ -145,6 +164,7 @@ class MeshState:
     # --------------------------------------------------------------- snapshots
     def set_snapshot(self, snap: Snapshot) -> None:
         from .topopack import TOPO_KEYS
+        self.at = None
         old_keys = self.all_keys()        # no unpacking only to be replaced
         self.counts = dict(snap.counts)
         arrays = {}
@@ -166,16 +186,6 @@ class MeshState:
 
     def to_snapshot(self) -> Snapshot:
         return Snapshot(dict(self.counts), {k: v.copy() for k, v in self.arrays.items()})
-
-
-def _sums(st) -> dict:
-    """{channel: checksum} of a mesh state's channels (not the topology: no difference is ever applied to it)."""
-    from .topopack import TOPO_KEYS, hash_of
-    return {k: hash_of(a) for k, a in st.light.items() if k not in TOPO_KEYS}
-
-
-def _agree(a: dict, b: dict) -> bool:
-    return all(a[k] == b[k] for k in a.keys() & b.keys())
 
 
 def _share_chain(prev: Entry, step: Step) -> None:
@@ -212,6 +222,7 @@ class History:
         self.enabled = True
         self.morph_target = None
         self.sums = {}          # target -> {position id: {channel: checksum}} of the positions seen, this session only
+        self.loose = set()      # targets whose mesh isn't what their state says: the next jump writes them whole
         self.first = 0          # id of position 0: the seq of the last step dropped before it
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
@@ -245,6 +256,9 @@ class History:
     def truncate_future(self) -> list:
         dropped = self.entries[self.cursor:]
         del self.entries[self.cursor:]
+        for seen in self.sums.values():
+            for e in dropped:
+                seen.pop(e.seq, None)
         if self.morph_target is not None and self.morph_target > self.cursor:
             self.morph_target = None
         return dropped
@@ -276,54 +290,74 @@ class History:
         self.entries = []
         self.cursor = 0
         self.morph_target = None
+        self.sums, self.loose = {}, set()
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]
 
     # ------------------------------------------------------------------ goto
-    def goto(self, pos: int, states: dict, join_hook=None) -> dict:
+    def goto(self, pos: int, states: dict, join_hook=None, final: bool = True) -> dict:
+        """final: False for a move of a drag, whose position isn't remembered (note reads what changed)."""
         lo, hi = self.reach()
         pos = max(lo, min(int(pos), hi))
         changed: dict = {}
         cur = self.cursor
-        if pos != cur:
-            forward = pos > cur
-            order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
-            entries = [self.entries[i] for i in order]
-            for target in {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states):
-                if self._right_base(target, states[target]):
-                    changed[target] = {TOPO_MARK}        # the mesh holds something else: written whole
+        forward = pos > cur
+        order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
+        entries = [self.entries[i] for i in order]
+        moving = {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states)
+        for target in moving:
+            self.check(target, states[target])
+        for target in self.loose & set(states):
+            changed[target] = {TOPO_MARK}        # the mesh holds something else: written whole
+            self.loose.discard(target)
+        if entries:
             self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
-            for target in changed:
-                if target in states:
-                    self.note(target, states[target], pos)
         self.cursor = pos
+        for target in changed.keys() & set(states):
+            states[target].at = (self.uid, self._id(pos))
+        if final:
+            for target in states:
+                if states[target].at == (self.uid, self._id(pos)):
+                    self.note(target, states[target])
         return changed
 
     def _id(self, pos: int) -> int:
         return self.entries[pos - 1].seq if pos else self.first
 
-    def note(self, target: str, st, pos: int | None = None) -> None:
-        """st holds target's data as recorded at pos (the cursor): remember what that looks like."""
-        self.sums.setdefault(target, {})[self._id(self.cursor if pos is None else pos)] = _sums(st)
+    def note(self, target: str, st) -> None:
+        """st and the mesh both hold target's data as recorded at the cursor: remember what that looks like."""
+        here = self._id(self.cursor)
+        self.sums.setdefault(target, {})[here] = st.checksums()
+        st.at = (self.uid, here)
+        self.loose.discard(target)
 
-    def _right_base(self, target: str, st) -> bool:
+    def find(self, target: str, st) -> int | None:
+        """The position nearest the cursor whose recorded data st holds, or None."""
+        seen, now = self.sums.get(target, {}), st.checksums()
+        for p in sorted(range(len(self.entries) + 1), key=lambda p: abs(p - self.cursor)):
+            if (s := seen.get(self._id(p))) and s.items() <= now.items():
+                return p
+        return None
+
+    def check(self, target: str, st) -> None:
         """The one check before differences are applied: is st the data of the cursor's position? If it isn't, that
         data is made again in st, from the nearest position whose whole data is at hand (st itself when it is another
-        position's, or a step's snapshot). True if it had to be; WrongBase, with st as it was, if it can't be."""
-        seen, cur, now = self.sums.get(target, {}), self.cursor, _sums(st)
-        want = seen.get(self._id(cur))
-        if want is None or _agree(now, want):
-            return False
-        starts = []
-        for p in range(len(self.entries) + 1):
-            if (s := seen.get(self._id(p))) is not None and _agree(now, s):
-                starts.append((abs(p - cur), p, None))
+        position's, or a step's snapshot), and target is loose. WrongBase, with st as it was, if it can't be."""
+        cur, here = self.cursor, self._id(self.cursor)
+        want = self.sums.get(target, {}).get(here)
+        if st.at == (self.uid, here) or want is None:
+            return
+        if want.items() <= st.checksums().items():
+            st.at = (self.uid, here)
+            return
+        p = self.find(target, st)
+        starts = [] if p is None else [(abs(p - cur), p, None)]
         for i, e in enumerate(self.entries):
             if e.target == target and e.meta.get("kind") == TOPO:
                 starts += [(abs(i - cur), i, "before"), (abs(i + 1 - cur), i, "after")]
         for _far, p, side in sorted(starts, key=lambda s: s[0]):
-            tmp = MeshState(st.counts, {k: v.copy() for k, v in st.light.items()})
+            tmp = st.copy()
             if side is not None:
                 snap = getattr(self.entries[p].load(), side)
                 if snap is None:
@@ -335,10 +369,11 @@ class History:
             if any(e.meta.get("kind", DELTA) not in (DELTA, DATA, TOPO) for e in path):
                 continue
             self._cross_runs(_native.ENGINE.apply_steps, path, p < cur, {target: tmp}, None, {})
-            if _agree(_sums(tmp), want):
-                topo = {} if side is None else tmp.arrays
-                st.set_snapshot(Snapshot(dict(tmp.counts), {**st.arrays, **topo, **tmp.light}))
-                return True
+            if want.items() <= tmp.checksums().items():
+                st.set_snapshot(Snapshot(dict(tmp.counts), tmp.arrays))
+                st.at = (self.uid, here)
+                self.loose.add(target)
+                return
         raise WrongBase(f"{target}: the data is not that of step {cur}")
 
     @staticmethod
@@ -370,7 +405,9 @@ class History:
                 j += 1
             if blobs:
                 st = states[target]
+                kept, st.sums, st.at = st.sums, {}, None        # (none kept if it raises half way)
                 done, keys = run(blobs, st.light, forward)      # deltas: channels only (R069)
+                st.sums = {k: s for k, s in kept.items() if k not in keys}
                 if keys:
                     changed.setdefault(target, set()).update(keys)
                     st.removed.difference_update(keys)
