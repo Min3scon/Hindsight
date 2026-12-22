@@ -159,6 +159,14 @@ class HINDSIGHT_OT_reset_history(_ObjectHistoryOp, bpy.types.Operator):
     bl_description = "Delete this object's history. The mesh as it is now becomes the new start"
     bl_options = {'REGISTER'}
 
+    @classmethod
+    def poll(cls, context):
+        ob = _active_mesh(context)
+        if super().poll(context):
+            return True
+        uid = _rt().obj_uid(ob) if ob is not None else None
+        return uid is not None and any(uid in _rt().aside_uids(h) for h in _rt().reg().all())
+
     def execute(self, context):
         _rt().reset_history(context, _active_mesh(context))
         self.report({'INFO'}, "History cleared")

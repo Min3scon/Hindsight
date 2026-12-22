@@ -981,6 +981,9 @@ def replay(reg, records: list) -> int:
                 h.cursor = int(header["file_at"]) + skew.get(uid, 0)
                 live[uid] = h.cursor
             if header.get("members") is not None:
+                for m in h.members:         # an object that left (a history set aside) is free for another
+                    if m not in header["members"] and reg.by_object.get(m) == uid:
+                        del reg.by_object[m]
                 h.members = list(header["members"])
                 known_members[uid] = list(h.members)
                 for m in h.members:

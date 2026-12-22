@@ -749,14 +749,43 @@ def _find_lost(path: str, text) -> None:
     _note("ERROR", LOST_TEXT + (LOST_KEPT if any(p in text for p in kept) else ""))
 
 
+def forget_unreadable() -> None:
+    """The user cleared every history: what earlier openings kept of an unreadable one goes too."""
+    text = bpy.data.texts.get(TEXT_NAME)
+    for key in (LOST_PROP, UNREADABLE_PARTS_PROP, UNREADABLE_PROP):
+        if text is not None and key in text:
+            del text[key]
+
+
+def _report_aside(reg, text) -> None:
+    """#355: what the file keeps and can't use is said at every opening, until the user clears it."""
+    said = {t for _s, t in runtime.load_notes}
+    gone = 0
+    for h in reg.all() if reg is not None else ():
+        was = runtime.aside_uids(h) if h.entries else []
+        names = [ob.name for ob in map(runtime.find_object, was) if ob is not None]
+        gone += bool(was) and not names
+        for t in (runtime.OUTSIDE_MESH_TEXT.format(name=n) for n in names):
+            if t not in said:
+                said.add(t)
+                _note("ERROR", t)
+    if gone:
+        _note("ERROR", UNLINKED_TEXT.format(n=gone, y="y has" if gone == 1 else "ies have",
+                                            they="It is" if gone == 1 else "They are"))
+    if text is not None and not any(s == "ERROR" for s, _t in runtime.load_notes):
+        if LOST_PROP in text:
+            _note("ERROR", LOST_TEXT + LOST_KEPT)
+        elif UNREADABLE_PROP in text or UNREADABLE_PARTS_PROP in text:
+            _note("ERROR", UNREADABLE_EMBED_TEXT)
+
+
 def _report_unlinked(reg) -> None:
-    """Histories whose object was there at the save and can't be found now."""
+    """Histories whose object was there at the save and can't be found now are set aside (_report_aside says it)."""
     saved = getattr(reg, "saved", None) or {}
-    n = sum(1 for h in reg.all() if h.entries and any(m in saved for m in h.members)
-            and not any(runtime.find_object(m) or idmap.find(m) for m in h.members))
-    if n:
-        _note("ERROR", UNLINKED_TEXT.format(n=n, y="y has" if n == 1 else "ies have",
-                                            they="It is" if n == 1 else "They are"))
+    for h in reg.all():
+        if (h.entries and any(m in saved for m in h.members)
+                and not any(runtime.find_object(m) or idmap.find(m) for m in h.members)):
+            runtime.set_aside(h, reg)
 
 
 def _load_registry(path: str, text):
@@ -1081,6 +1110,7 @@ def on_load_post(*args) -> None:
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
+    _report_aside(reg, bpy.data.texts.get(TEXT_NAME))
     runtime.tag_redraw_all()
     problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"]
     if problems:

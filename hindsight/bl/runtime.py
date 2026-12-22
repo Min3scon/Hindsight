@@ -2251,6 +2251,7 @@ def delete_past(context, obj) -> int:
 
 
 def reset_history(context, obj) -> None:
+    clear_aside(obj_uid(obj) or "")
     h = history_of(obj)
     if h is None:
         return
@@ -2264,6 +2265,9 @@ def reset_history(context, obj) -> None:
 
 
 def reset_all(context) -> None:
+    from . import persistence
+    clear_aside()
+    persistence.forget_unreadable()
     for ob in bpy.data.objects:
         if _REG.history_for(obj_uid(ob) or "") is not None:
             reset_history(context, ob)
@@ -2273,7 +2277,36 @@ OUTSIDE_LABEL = "Changes Outside Hindsight"
 OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the "
                         "change as one step, read from the backup copy Blender keeps of the file")
 OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so its history no longer matches its "
-                     "mesh and was left out")
+                     "mesh and was left out. It stays in the file until you clear it")
+ASIDE = "aside:"          # a member of a history no object has: aside:<history>:<object>, so every build keeps it
+
+
+def set_aside(h, reg=None) -> None:
+    """The history `h` stays in the file, for no object, and is said at every opening (#355)."""
+    reg = _REG if reg is None else reg
+    for m in h.members:
+        if reg.by_object.get(m) == h.uid:
+            del reg.by_object[m]
+    h.members = [f"{ASIDE}{h.uid}:{m}" for m in h.members]
+    for m in h.members:
+        reg.by_object[m] = h.uid
+
+
+def aside_uids(h) -> list:
+    """The objects a history set aside belonged to; [] for any other history."""
+    return [m.split(":", 2)[2] for m in h.members if m.startswith(ASIDE)]
+
+
+def clear_aside(uid=None) -> None:
+    """Delete the histories set aside for the object `uid`, or all of them."""
+    for h in _REG.all():
+        was = aside_uids(h)
+        if was and uid in (None, *was):
+            at = h.cursor
+            h.reset()
+            _journal("RESET", {"hist": h.uid, "at": at})
+            for m in list(h.members):
+                _REG.remove_object(m)
 
 
 def _override_key(idb):
@@ -2442,17 +2475,16 @@ def check_outside_changes(saved: dict) -> None:
                 ensure_state(ob, refresh=True)
                 outside.add(u)
             elif changed:
-                h.reset()
                 # with the meshes as they are now: steps recorded from here on belong to them, and
-                # crash recovery must not take this history for a stale one again (D82)
+                # crash recovery must not take their history for a stale one again (D82)
                 prints = {}
                 for m in h.members:
                     o = ob if m == u else (idmap.find(m) or find_object(m))
                     if isinstance(o, bpy.types.Object) and o.type == "MESH":
-                        prints[m] = mesh_fingerprint(o)
-                _journal("RESET", {"hist": h.uid, "mesh": prints})
-                for m in list(h.members):
-                    _REG.remove_object(m)
+                        prints[m] = dict(saved.get(m) or {}, mesh=mesh_fingerprint(o))
+                set_aside(h)
+                _journal("META", {"hist": h.uid, "members": list(h.members)})
+                _journal("META", {"saved": prints})
                 load_notes.append(("ERROR", OUTSIDE_MESH_TEXT.format(name=ob.name)))
                 ensure_state(ob, refresh=ob.mode != "EDIT")
                 continue
