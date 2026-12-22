@@ -488,18 +488,20 @@ def adds_up(c: dict, arrays: dict) -> bool:
     def inside(key, n):
         a = arrays.get(key)
         return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
-    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
+    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")):
+        return False
+    if c["POINT"] and POSITION_KEY not in arrays or c["CORNER"] and not c["FACE"]:
         return False
     if any(c[d] and k not in arrays for d, k in (("EDGE", EDGE_VERTS_KEY), ("CORNER", CORNER_VERT_KEY),
                                                  ("CORNER", CORNER_EDGE_KEY), ("FACE", FACE_OFFSETS_KEY))):
         return False
     for key, a in arrays.items():
-        if key.startswith(IMG_PREFIX):
-            continue
+        if key.startswith(IMG_PREFIX) or key == FACE_OFFSETS_KEY and not c["FACE"]:
+            continue                        # without faces there are no offsets, or the one 0
         n = c.get(split_key(key)[1])
         if n is None or a.size != (n + 1 if key == FACE_OFFSETS_KEY else n * key_width(key)):
             return False
-    fo = arrays.get(FACE_OFFSETS_KEY)
+    fo = arrays.get(FACE_OFFSETS_KEY) if c["FACE"] else None
     if fo is not None and (int(fo[0]) != 0 or int(fo[-1]) != c["CORNER"] or bool((fo[1:] < fo[:-1]).any())):
         return False
     return (inside(EDGE_VERTS_KEY, c["POINT"]) and inside(CORNER_VERT_KEY, c["POINT"])
@@ -536,7 +538,7 @@ def check_snapshot(snap: Snapshot) -> None:
     but no valid indices, so this comes before anything is cleared."""
     if not adds_up(snap.counts, snap.arrays):
         raise ValueError(f"this recorded mesh is incomplete (counts {snap.counts}); the mesh was left as it is")
-    if not np.isfinite(snap.arrays[POSITION_KEY]).all():
+    if not np.isfinite(snap.arrays.get(POSITION_KEY, 0)).all():
         raise ValueError("this recorded mesh holds positions that aren't finite; the mesh was left as it is")
 
 

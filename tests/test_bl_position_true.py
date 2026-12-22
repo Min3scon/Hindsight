@@ -515,7 +515,7 @@ def failed_on_the_way(names, everywhere, special, drag):
         end = {n: d.hist(n).cursor for n in names}
         if drag:
             runtime.begin_drag()
-            runtime.goto(C, 3, False)
+            runtime.goto(C, sum(end.values()) - 1, False)
         real, calls = runtime._write_state, []
 
         def second(ob, *a, **k):
