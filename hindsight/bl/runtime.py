@@ -1082,6 +1082,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     at = h.cursor
     removed = h.push(step)
     _apply_to_state(st, step)
+    if obj.data.users > 1:
+        # #409: with Record everything another user of this mesh may be the one that records it there (the
+        # first by name until one has a step of it). It gets the mesh as recorded here, or the operation's
+        # end found the same stroke again and recorded it a second time, on that object
+        ou = datarec._MESH_OWNER.get(obj.data.as_pointer())
+        if ou not in (None, uid) and ou in _STATES and _STATES[ou].counts:
+            _share_mesh_state(ou, uid)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:

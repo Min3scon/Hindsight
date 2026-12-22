@@ -122,6 +122,10 @@ def test_a_stroke_leaves_each_object_its_own_values():
             if new:
                 states.append(look())
 
+        if run % 2:                           # B has steps of its own, none of them of the mesh
+            b.location = (4, 1, 0)
+            C.view_layer.update()
+            done("Place B", 1)
         for seed, ob in enumerate((b, a, b)):
             H.enter(ob, "SCULPT")
             H.fake_stroke(ob, seed, n=40)
