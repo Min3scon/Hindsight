@@ -1377,4 +1377,47 @@ mod enc5_tests {
         let d = decode(&blob).ok().unwrap();
         assert!(sect(&d, &d.before) == Some(&b[..]) && sect(&d, &d.after) == Some(&a[..]));
     }
+
+    /// One record of `k` changed elements, all by the same value.
+    fn flat_record(k: usize, isz: usize, w: usize) -> Vec<u8> {
+        let idx: Vec<u8> = (0..k as u32).flat_map(u32::to_le_bytes).collect();
+        let vals = vec![0u8; k * isz * w];
+        let mut raw = Vec::new();
+        pack_record(&RecRef { key: "co", exists: (true, true), add: false, isz, w, k, idx: &idx, vals: &vals }, false, &mut raw).ok().unwrap();
+        raw
+    }
+    fn delta_layout<'a>() -> Layout<'a> {
+        Layout {
+            kind: "DELTA", seq: 7, time: 1.5, label: "Draw", mode: "SCULPT", target: "o", extra: b"", n_deltas: 1,
+            before: None, after: None, snaps: None, records: None, quick: false,
+        }
+    }
+
+    /// Records and body over MAX_OUT together, packed to almost nothing. Needs about 4 GiB of memory.
+    #[test]
+    #[ignore = "needs about 4 GiB of memory"]
+    fn big_records_that_pack_small_read_back() {
+        let k = 78_000_000;
+        let raw = flat_record(k, 4, 3);
+        let b = assemble_as(&delta_layout(), &raw, codec::ZSTD, false, 3).ok().unwrap();
+        drop(raw);
+        let d = decode(&b).unwrap_or_else(|_| panic!("the step just written is refused"));
+        let r = &d.deltas[0];
+        assert!(r.k == k && r.vals.len() == k * 12 && r.vals.iter().all(|&x| x == 0));
+        assert!(r.idx.chunks_exact(4).enumerate().all(|(i, x)| x == (i as u32).to_le_bytes()));
+    }
+
+    /// Records over MAX_OUT: the reader refuses them however they are stored, so the writer says so instead.
+    #[test]
+    #[ignore = "needs about 3 GiB of memory"]
+    fn a_step_the_reader_refuses_is_not_written() {
+        let raw = flat_record(432_000_000, 1, 1);
+        for codec_id in [codec::ZSTD, codec::NONE] {
+            match assemble_as(&delta_layout(), &raw, codec_id, false, 3) {
+                Err(StepErr::Value(e)) => assert!(e.contains("too big"), "{e}"),
+                Err(_) => panic!("another error"),
+                Ok(_) => panic!("codec {codec_id}: written, and the reader refuses it"),
+            }
+        }
+    }
 }
