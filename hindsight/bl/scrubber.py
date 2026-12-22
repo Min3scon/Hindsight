@@ -371,6 +371,10 @@ class _Drag:
         self._remove_timer(context)
         pos = self.start_pos if cancel else self.target
         rt = _runtime()
+        if self.applied != self.start_pos:
+            # Only a final jump goes onto Blender's undo stack, and only with what it writes itself: start it
+            # where the drag started, or Ctrl+Z skips the whole drag
+            rt.goto(context, self.start_pos, final=False)
         rt.goto(context, pos, final=True)
         self.applied = pos
         rt.tag_redraw_all()
