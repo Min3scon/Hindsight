@@ -90,7 +90,7 @@ class Desk:
         h, self.n = self.hist(name), self.n + 1
         old, cur = ([], 0) if h is None else ([e.seq for e in h.entries], h.cursor)
         fit, before = self.on_screen(name) if h is not None else [0], self.look(name)
-        if kind == "mesh":
+        if kind in ("mesh", "stroke"):
             co = np.empty(len(ob.data.vertices) * 3, np.float32)
             ob.data.vertices.foreach_get("co", co)
             ob.data.vertices.foreach_set("co", co + np.float32(0.1 * self.n))
@@ -100,7 +100,10 @@ class Desk:
             v[self.n % 3] += 0.1 * self.n
         C.view_layer.update()
         bpy.ops.ed.undo_push(message=kind)
-        datarec.finish_operation(kind)
+        if kind == "stroke":
+            H.commit(ob)
+        else:
+            datarec.finish_operation(kind)
         h = self.hist(name)
         self.truth.setdefault((name, h.first), before)
         now = [e.seq for e in h.entries]
@@ -214,6 +217,48 @@ def test_undos_past_a_jump_whose_steps_were_cut():
             d.every_position()
         finally:
             d.close()
+
+
+def far_jump_then_one_undo(kinds, pushed, **kw):
+    """By hand: five steps, the slider to step 1, ONE Ctrl+Z, one more change. The scene is at step 4 when the jump isn't
+    on Blender's undo, else at 5: more than one step from the slider either way."""
+    d = Desk(**kw)
+    try:
+        if not pushed:
+            datarec.push_undo = lambda message="": False
+        if "stroke" in kinds:
+            bpy.ops.object.mode_set(mode="SCULPT")
+            bpy.ops.ed.undo_push(message="Sculpt Mode")
+        for k in kinds:
+            d.change(k)
+        d.jump(1 / 5)
+        d.native("undo")
+        h = d.hist("Ball")
+        assert (h.cursor, len(h.entries)) == (5 if pushed else 4, 5), (kinds, pushed, h.cursor, len(h.entries))
+        d.change(kinds[0])
+        want = 6 if pushed else 5           # only what was undone gives way
+        assert (h.cursor, len(h.entries)) == (want, want), (kinds, pushed, h.cursor, len(h.entries))
+        d.every_position()
+    finally:
+        d.close()
+
+
+MOVES = ("location", "location", "scale", "rotation_euler", "location")
+
+
+def test_a_far_jump_then_one_undo_with_values():
+    for pushed in (False, True):
+        far_jump_then_one_undo(MOVES, pushed)
+
+
+def test_a_far_jump_then_one_undo_with_sculpt_steps():
+    for pushed in (False, True):
+        far_jump_then_one_undo(("stroke",) * 5, pushed)
+
+
+def test_a_far_jump_then_one_undo_in_the_global_history():
+    for pushed in (False, True):
+        far_jump_then_one_undo(MOVES, pushed, everywhere=True)
 
 
 def test_undo_history_over_several_steps():
