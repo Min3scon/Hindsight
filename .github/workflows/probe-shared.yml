@@ -1,0 +1,61 @@
+# Throwaway: which merge made a jump leave a wrong shape (PR #303)
+name: Probe shared
+on:
+  push:
+    branches: [v2/fix-shared-jump-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        version: ["5.3"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # test_bl_t1_migrate builds two old commits from history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries Blender needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
+            libgl1 libegl1 libgl1-mesa-dri
+      - name: Find the newest release of this series
+        id: resolve
+        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
+      - name: Cache the tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-tarball-${{ steps.resolve.outputs.filename }}
+      - name: Download, verify and unpack Blender ${{ steps.resolve.outputs.version }}
+        id: blender
+        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+      - name: Blender starts
+        run: |
+          "${{ steps.blender.outputs.exe }}" -b --factory-startup --python-expr \
+            "import bpy,sys;print('Blender',bpy.app.version_string,'Python',sys.version.split()[0]);import numpy;print('numpy',numpy.__version__);import zstandard;print('zstandard',zstandard.__version__)"
+      - name: Install test dependencies and the native wheel into Blender's Python
+        run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: The add-on loads the native engine inside Blender
+        run: |
+          "${{ steps.blender.outputs.exe }}" -b --factory-startup --python-exit-code 1 --python-expr \
+            "import sys; sys.path.insert(0, '.'); from hindsight.core import native; print('native module', native.ENGINE.__file__)"
+      - name: Probe
+        run: |
+          mkdir -p ci-out
+          for c in f1bdc09 95ccaf1 500769c 4bef0c5 d8df091 b85b98d 0df8415 2cef445; do
+            git worktree add -q "../w-$c" "$c"
+            cp probe/*.py "../w-$c/tests/"
+            (cd "../w-$c" && HINDSIGHT_VERIFY=1 timeout 900 "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tests/run_probe.py -- "$c" > "$GITHUB_WORKSPACE/ci-out/$c.log" 2>&1 || true)
+            grep -h "^@@" "ci-out/$c.log" | cut -c1-700 | head -60
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe
+          path: ci-out
