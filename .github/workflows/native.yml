@@ -11,13 +11,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
-      - name: lock
-        working-directory: native
-        run: |
-          cargo update -p serde -p serde_core -p serde_derive -p serde_json 2>&1 | tail -8
-          cargo metadata --format-version 1 > /dev/null
-      - uses: actions/upload-artifact@v4
-        with: {name: lock, path: native/Cargo.lock}
       - name: clippy
         working-directory: native
         run: |
@@ -26,6 +19,92 @@ jobs:
           grep -cE "error" ../msgs.txt || true
           tail -3 ../clippy.txt
           exit ${bad:-0}
+      - name: no byte vector of ours becomes a Python object (0.22 made a list, 0.29 makes bytes)
+        run: |
+          cp -r "$(ls -d ~/.cargo/registry/src/*/pyo3-0.29.0)" /tmp/pyo3; cp -r native /tmp/native
+          python .github/trap.py /tmp/pyo3 | tee trap.txt
+          cd /tmp/native
+          cargo build --config "patch.crates-io.pyo3.path='/tmp/pyo3'" 2> /tmp/t1.txt && echo "TRAP: ours is clean" | tee -a $GITHUB_WORKSPACE/trap.txt || bad=1
+          grep -E -A12 "^error" /tmp/t1.txt | head -150 >> $GITHUB_WORKSPACE/trap.txt || true
+          printf '\n#[no_mangle]\npub extern "C" fn trap_control() { pyo3::Python::attach(|py| { let _ = pyo3::IntoPyObjectExt::into_py_any(vec![1u8], py); }) }\n' >> src/lib.rs
+          if cargo build --config "patch.crates-io.pyo3.path='/tmp/pyo3'" 2> /tmp/t2.txt; then echo "TRAP CONTROL DID NOT FIRE" | tee -a $GITHUB_WORKSPACE/trap.txt; bad=1; else echo "control: the trap fires" | tee -a $GITHUB_WORKSPACE/trap.txt; grep -E -A6 "^error" /tmp/t2.txt | head -20 >> $GITHUB_WORKSPACE/trap.txt; fi
+          exit ${bad:-0}
       - if: always()
         uses: actions/upload-artifact@v4
         with: {name: msgs, path: "*.txt"}
+  wheels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: |
+          python -m pip install -q maturin ziglang
+          HINDSIGHT_BUILD_DIR=/tmp/nb bash tools/build_native.sh --out new || bad=1
+          for f in /tmp/nb/*.log; do echo "== $f"; grep -E "^error|warning: unused" -A6 "$f" | head -20; done
+          exit ${bad:-0}
+      - uses: actions/upload-artifact@v4
+        with: {name: wheels, path: new}
+  core-tests:
+    needs: wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: wheels, path: new}
+      - run: |
+          python -m pip install numpy zstandard==0.25.0 lz4==4.4.5 hypothesis==6.170.15
+          python -m pip install --no-index --find-links new hindsight_native
+          python -c "import platform, sys; from hindsight.core import native; print(platform.platform(), sys.version, native.ENGINE.__file__)"
+      - name: Core tests on the new engine
+        env: {HINDSIGHT_VERIFY: "1"}
+        run: |
+          failed=0
+          for t in $(grep -L harness tests/test_core_*.py); do
+            if python -u "$t" > out.txt 2>&1; then echo "OK $t" >> core.txt; else failed=1; echo "RED $t" >> core.txt; grep -aE "FAIL|Error|panicked" -A3 out.txt | head -40 >> core.txt; fi
+          done
+          cat core.txt; exit $failed
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: "core-${{ matrix.os }}-${{ matrix.python }}", path: core.txt}
+  cargo-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: native
+        run: cargo test --locked --no-fail-fast -p hindsight_core -p hindsight_cabi
+  bench:
+    needs: wheels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - uses: actions/download-artifact@v4
+        with: {name: wheels, path: new}
+      - name: committed engine and new engine, in turn
+        run: |
+          for w in hindsight/wheels new; do
+            python -m venv "/tmp/v-$(basename $w)"; "/tmp/v-$(basename $w)/bin/pip" install -q numpy zstandard==0.25.0 lz4==4.4.5
+            "/tmp/v-$(basename $w)/bin/pip" install -q --no-index --find-links $w hindsight_native
+          done
+          for i in 1 2 3; do for v in wheels new; do
+            "/tmp/v-$v/bin/python" bench/bench_native.py > "bench-$v-$i.txt" 2>&1 || bad=1
+            cp bench/results_native.json "bench-$v-$i.json" || true
+          done; done
+          exit ${bad:-0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: bench, path: "bench-*"}
