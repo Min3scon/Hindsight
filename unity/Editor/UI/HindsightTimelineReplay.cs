@@ -428,7 +428,12 @@ namespace Hindsight.Editor
 
         private static SceneChangePayload ReadPayload(HistoryRecord record)
         {
-            try { return HindsightJson.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(record.CopyPayload())); }
+            try
+            {
+                byte[] payload = record.Stored;
+                return StepPayload.IsBinary(payload) ? SceneChangePayload.Of(StepPayload.Read(payload))
+                    : HindsightJson.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(payload));
+            }
             catch { return null; }
         }
 
@@ -496,7 +501,7 @@ namespace Hindsight.Editor
             var placed = new List<KeyValuePair<int, Transform>>();
             foreach (ObjectEntry entry in payload.objects)
             {
-                ObjectState state = forward ? entry.after : entry.before;
+                SceneObjectState state = forward ? entry.after : entry.before;
                 if (IsSceneSettings(entry) || state == null || entry.change == (forward ? "deleted" : "created")) continue;
                 if (objects.TryGetValue(entry.objectId, out GameObject gameObject) && gameObject != null)
                     placed.Add(new KeyValuePair<int, Transform>(Mathf.Max(0, state.siblingIndex), gameObject.transform));
@@ -512,7 +517,7 @@ namespace Hindsight.Editor
                 gameObject.SetActive(false);
         }
 
-        private void ApplyState(string objectId, ObjectState state)
+        private void ApplyState(string objectId, SceneObjectState state)
         {
             if (!objects.TryGetValue(objectId, out GameObject gameObject) || gameObject == null)
                 gameObject = CreatePlaceholder(objectId, state);
@@ -530,7 +535,7 @@ namespace Hindsight.Editor
             gameObject.SetActive(state.active);
         }
 
-        private GameObject CreatePlaceholder(string objectId, ObjectState state)
+        private GameObject CreatePlaceholder(string objectId, SceneObjectState state)
         {
             var gameObject = new GameObject(state.name);
             gameObject.SetActive(false);
@@ -630,10 +635,22 @@ namespace Hindsight.Editor
         {
             public int schemaVersion;
             public string objectId;
-            public ObjectState before;
-            public ObjectState after;
+            public SceneObjectState before;
+            public SceneObjectState after;
             public ObjectEntry[] objects;
             public AssetChange[] assets;
+
+            // The one-object fields above are schema 1's, read only when a step has no objects.
+            public static SceneChangePayload Of(SceneStep step) => new SceneChangePayload
+            {
+                objects = step.Objects.ConvertAll(o => new ObjectEntry
+                {
+                    objectId = o.ObjectId, change = o.Type == ObjectChangeType.Created ? "created" : o.Type == ObjectChangeType.Deleted ? "deleted" : "changed",
+                    before = o.Before, after = o.After,
+                    properties = o.Properties.ConvertAll(p => new PropertyEntry { component = p.Component, path = p.Path, before = p.Before, after = p.After }).ToArray()
+                }).ToArray(),
+                assets = step.Assets.ToArray()
+            };
         }
 
         [Serializable]
@@ -641,8 +658,8 @@ namespace Hindsight.Editor
         {
             public string objectId;
             public string change;
-            public ObjectState before;
-            public ObjectState after;
+            public SceneObjectState before;
+            public SceneObjectState after;
             public PropertyEntry[] properties;
         }
 
@@ -653,19 +670,6 @@ namespace Hindsight.Editor
             public string path;
             public string before;
             public string after;
-        }
-
-        [Serializable]
-        private sealed class ObjectState
-        {
-            public string name;
-            public string parentId;
-            public int siblingIndex;
-            public bool active;
-            public Vector3 localPosition;
-            public Quaternion localRotation;
-            public Vector3 localScale;
-            public string[] componentTypes;
         }
     }
 }

@@ -29,6 +29,8 @@ namespace Hindsight.Editor.Tests
             return step;
         }
 
+        private const int Rounds = 10;
+
         [Test, Explicit("U037's profile and A/B")]
         public void Bench([Values(1, 8192)] int values)
         {
@@ -36,7 +38,7 @@ namespace Hindsight.Editor.Tests
             var times = new SortedDictionary<string, List<double>>(StringComparer.Ordinal);
             void Add(string name, double ms) { if (!times.TryGetValue(name, out List<double> list)) times[name] = list = new List<double>(); list.Add(ms); }
             long journalBytes = 0, fileBytes = 0;
-            for (int round = 0; round < 5; round++)
+            for (int round = 0; round < Rounds; round++)
             {
                 string folder = Path.Combine(Path.GetTempPath(), "hsbench37-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(folder);
@@ -57,8 +59,14 @@ namespace Hindsight.Editor.Tests
                     {
                         writer.Baseline("s", new SceneState());
                         clock.Restart();
-                        foreach (SceneStep step in made) writer.Write(step);
-                        Add("1 record: Write, whole", clock.Elapsed.TotalMilliseconds / steps);
+                        foreach (SceneStep step in made)
+                        {
+                            long before = GC.GetTotalMemory(false);
+                            clock.Restart();
+                            writer.Write(step);
+                            Add("1 record: Write, one step", clock.Elapsed.TotalMilliseconds);
+                            Add("6 KB allocated by Write, one step (not ms)", (GC.GetTotalMemory(false) - before) / 1024.0);
+                        }
                     }
                     journalBytes = new FileInfo(journal).Length;
                     clock.Restart();
@@ -69,9 +77,6 @@ namespace Hindsight.Editor.Tests
                         writer.StateAt("s", steps, out _);
                         Add("2 jump: all steps applied, per step", clock.Elapsed.TotalMilliseconds / steps);
                         clock.Restart();
-                        for (int i = 0; i < steps; i++) SceneState.ObjectIds(writer.RecordAt("s", i).CopyPayload());
-                        Add("2 jump: ObjectIds, per step", clock.Elapsed.TotalMilliseconds / steps);
-                        clock.Restart();
                         for (int i = 0; i < steps; i++) Hindsight.Editor.Timeline.SceneHistorySource.Label(writer.RecordAt("s", i));
                         Add("5 timeline: label, per step", clock.Elapsed.TotalMilliseconds / steps);
                         clock.Restart();
@@ -79,6 +84,10 @@ namespace Hindsight.Editor.Tests
                         Add("3 save: whole", clock.Elapsed.TotalMilliseconds);
                     }
                     fileBytes = new FileInfo(file).Length;
+                    List<byte[]> stored = HindsightFile.Read(file).Steps; // what the editor reads: CopyPayload is JSON whatever is stored
+                    clock.Restart();
+                    foreach (byte[] payload in stored) SceneState.ObjectIds(payload);
+                    Add("2 jump: ObjectIds, per step", clock.Elapsed.TotalMilliseconds / steps);
                     clock.Restart();
                     using (new EngineStepWriter(journal, null, null, fileOf)) Add("4 open: file", clock.Elapsed.TotalMilliseconds);
                 }
@@ -87,7 +96,8 @@ namespace Hindsight.Editor.Tests
             foreach (KeyValuePair<string, List<double>> t in times)
             {
                 t.Value.Sort();
-                Debug.Log(string.Format(CultureInfo.InvariantCulture, "HSBENCH37 {0} values | {1} | {2:F3} ms ({3:F3} to {4:F3})", values, t.Key, t.Value[2], t.Value[0], t.Value[4]));
+                Debug.Log(string.Format(CultureInfo.InvariantCulture, "HSBENCH37 {0} values | {1} | {2:F3} ms ({3:F3} to {4:F3}), slowest 1 in 100 {5:F3}, n {6}", values, t.Key,
+                    t.Value[t.Value.Count / 2], t.Value[0], t.Value[t.Value.Count - 1], t.Value[(t.Value.Count * 99 - 1) / 100], t.Value.Count));
             }
             Debug.Log(string.Format(CultureInfo.InvariantCulture, "HSBENCH37 {0} values | bytes | journal {1}, file {2}, {3} steps", values, journalBytes, fileBytes, steps));
         }

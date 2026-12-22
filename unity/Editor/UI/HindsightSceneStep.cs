@@ -103,7 +103,7 @@ namespace Hindsight.Editor
         void Write(SceneStep step);
     }
 
-    /// <summary>Writes a step as one baseline journal record: UTF-8 JSON schema 2. The first object also
+    /// <summary>Writes a step as one baseline journal record: UTF-8 JSON schema 2, stored as a <see cref="StepPayload"/>. The first object also
     /// fills the schema 1 fields (objectId, before, after), so schema 1 readers still see it.</summary>
     public sealed class JournalStepWriter : ISceneStepWriter
     {
@@ -132,7 +132,7 @@ namespace Hindsight.Editor
             }
             string[] manifest = manifestKnown && guids.Count <= 1024 ? new List<string>(guids).ToArray() : null;
             return new HistoryRecord(Guid.NewGuid(), step.UtcTicks != 0 ? step.UtcTicks : DateTime.UtcNow.Ticks,
-                step.SceneId, BranchId, step.Kind, SchemaVersion, Json(step), manifest);
+                step.SceneId, BranchId, step.Kind, SchemaVersion, step.Scene != null ? Json(step) : StepPayload.Write(step), StepPayload.Json, manifest);
         }
 
         /// <summary>The step as UTF-8 JSON schema 2.</summary>
@@ -238,7 +238,7 @@ namespace Hindsight.Editor
         {
             Settle(false);
             HistoryRecord record = JournalStepWriter.ToRecord(step);
-            byte[] payload = record.CopyPayload();
+            byte[] payload = record.Stored;
             Meta meta = Meta.Of(record);
             meta.branch = Advance(record.SceneId);
             string json = JsonUtility.ToJson(meta);
@@ -340,7 +340,7 @@ namespace Hindsight.Editor
 
             public HistoryRecord ToRecord(byte[] payload)
             {
-                try { return new HistoryRecord(Guid.ParseExact(id ?? "", "N"), ticks, scene, branch, kind, schema, payload, hasAssets ? assets : null); }
+                try { return new HistoryRecord(Guid.ParseExact(id ?? "", "N"), ticks, scene, branch, kind, schema, payload, StepPayload.Json, hasAssets ? assets : null); }
                 catch (Exception e) when (e is ArgumentException || e is FormatException)
                 {
                     throw new InvalidDataException("a step's metadata is not a Unity step's: " + e.Message, e);

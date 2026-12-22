@@ -33,12 +33,13 @@ namespace Hindsight.Editor
 
     /// <summary>A scene's history in its own file next to it, <c>Level.unity</c> → <c>Level.hindsight</c> (#198). Format 5,
     /// as Blender keeps it: the engine's index part, then step parts, each packed whole with codec 1 (Optimal), then
-    /// the checkpoints' codec 1 blobs. Header: <c>HSU5</c>, the file version (1), the index part's length (u32 LE).
+    /// the checkpoints' codec 1 blobs. Header: <c>HSU5</c>, the file version (2), the index part's length (u32 LE).
     /// The index part's JSON lists each part's first step, steps, length, unpacked length and CRC-32.</summary>
     public static class HindsightFile
     {
         public const string Extension = "hindsight";
-        public const byte Version = 1;
+        /// <summary>2 since steps are binary (step format 3, #199); version 1 holds JSON steps and is still read.</summary>
+        public const byte Version = 2;
         private const int HeaderSize = 9;
         /// <summary>Steps go into a part until it holds this much before packing (Blender's parts are about 4 MiB).</summary>
         private const int PartRaw = 4 << 20;
@@ -138,12 +139,12 @@ namespace Hindsight.Editor
             var found = new List<KeyValuePair<Part, byte[]>>();
             try
             {
-                if (bytes == null || bytes.Length < HeaderSize || bytes[0] != Magic[0] || bytes[1] != Magic[1] || bytes[2] != Magic[2] || bytes[3] != Magic[3] || bytes[4] != Version) return found;
+                if (bytes == null || bytes.Length < HeaderSize || bytes[0] != Magic[0] || bytes[1] != Magic[1] || bytes[2] != Magic[2] || bytes[3] != Magic[3] || bytes[4] < 1 || bytes[4] > Version) return found;
                 long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
                 if (indexLength <= 0 || indexLength > bytes.Length - HeaderSize) return found;
                 Doc doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength))));
                 if (doc != null && doc.format > 5) throw new InvalidDataException("it was written by a newer Hindsight (format " + doc.format + ")");
-            if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.parts == null) return found;
+            if (doc == null || doc.format != 5 || doc.file != bytes[4] || doc.codec != ZlibCheckpointCodec.Id || doc.parts == null) return found;
                 long at = HeaderSize + indexLength;
                 foreach (Part part in doc.parts)
                 {
@@ -199,7 +200,7 @@ namespace Hindsight.Editor
         {
             if (bytes.Length < HeaderSize || bytes[0] != Magic[0] || bytes[1] != Magic[1] || bytes[2] != Magic[2] || bytes[3] != Magic[3])
                 throw new InvalidDataException("it is not a Hindsight history file");
-            if (bytes[4] != Version)
+            if (bytes[4] < 1 || bytes[4] > Version)
                 throw new InvalidDataException(bytes[4] > Version ? "it was written by a newer Hindsight (file version " + bytes[4] + ")" : "its file version " + bytes[4] + " is unknown");
             long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
             if (indexLength == 0 || indexLength > bytes.Length - HeaderSize) throw new InvalidDataException("its index part is cut short");
@@ -207,7 +208,7 @@ namespace Hindsight.Editor
             try { doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength)))); }
             catch (ArgumentException e) { throw new InvalidDataException("its index part is damaged", e); }
             if (doc != null && doc.format > 5) throw new InvalidDataException("it was written by a newer Hindsight (format " + doc.format + ")");
-            if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.steps < 0 || doc.parts == null || doc.checkpoints == null)
+            if (doc == null || doc.format != 5 || doc.file != bytes[4] || doc.codec != ZlibCheckpointCodec.Id || doc.steps < 0 || doc.parts == null || doc.checkpoints == null)
                 throw new InvalidDataException("its index part is not a Unity history's");
 
             var contents = new HindsightFileContents { SceneId = doc.scene };

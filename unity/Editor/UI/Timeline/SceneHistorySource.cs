@@ -289,13 +289,30 @@ namespace Hindsight.Editor.Timeline
         private static Payload Parse(HistoryRecord record)
         {
             if (record == null) return null;
-            try { return JsonUtility.FromJson<Payload>(Encoding.UTF8.GetString(record.CopyPayload())); }
-            catch (ArgumentException) { return null; }
+            try
+            {
+                byte[] payload = record.Stored;
+                return StepPayload.IsBinary(payload) ? Payload.Of(StepPayload.Read(payload, false)) : JsonUtility.FromJson<Payload>(Encoding.UTF8.GetString(payload));
+            }
+            catch (Exception e) when (e is ArgumentException || e is System.IO.InvalidDataException) { return null; }
         }
 
         private static string NameOf(Named state) => state == null || string.IsNullOrEmpty(state.name) ? null : state.name;
 
-        [Serializable] private sealed class Payload { public string name; public string objectId; public Named before; public Named after; public Entry[] objects; }
+        [Serializable] private sealed class Payload
+        {
+            public string name; public string objectId; public Named before; public Named after; public Entry[] objects;
+
+            public static Payload Of(SceneStep step)
+            {
+                ObjectChange first = step.Objects.Count > 0 ? step.Objects[0] : null;
+                return new Payload
+                {
+                    name = step.Name, objectId = first?.ObjectId, before = new Named { name = first?.Before.name }, after = new Named { name = first?.After.name },
+                    objects = step.Objects.ConvertAll(o => new Entry { objectId = o.ObjectId }).ToArray()
+                };
+            }
+        }
         [Serializable] private sealed class Entry { public string objectId; }
         [Serializable] private sealed class Named { public string name; }
     }

@@ -129,7 +129,7 @@ namespace Hindsight.Editor
             return list;
         }
 
-        internal static int JsonParses; // payloads parsed by Apply(byte[]), so a test sees a step applied without one (U035)
+        internal static int JsonParses; // payloads (JSON or binary) parsed by Apply(byte[]), so a test sees a step applied without one (U035)
 
         /// <summary>Applies a step as it is written, without the JSON round trip of <see cref="Apply(byte[])"/> (U035): the same
         /// entries, built from the step's own changes.</summary>
@@ -162,13 +162,14 @@ namespace Hindsight.Editor
             localRotation = s.localRotation, localScale = s.localScale, componentTypes = s.componentTypes == null ? new string[0] : (string[])s.componentTypes.Clone()
         };
 
-        /// <summary>Applies one recorded step (its payload, JSON schema 2) forward: created and changed objects take
+        /// <summary>Applies one recorded step (its payload, binary or JSON schema 2) forward: created and changed objects take
         /// their after state and values, deleted ones go, removed components shift the later ones of their type down.
         /// An empty after value is kept as empty (the payload uses it for a value that went too).</summary>
         public void Apply(byte[] payload)
         {
             if (payload.Length == 0) return; // an asset-deleted step: its data is gone
             JsonParses++;
+            if (StepPayload.IsBinary(payload)) { Apply(StepPayload.Read(payload)); return; }
             StepView view;
             try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
@@ -614,10 +615,16 @@ namespace Hindsight.Editor
 
         private static List<string> ParseObjectIds(byte[] payload)
         {
+            var ids = new List<string>();
+            if (StepPayload.IsBinary(payload))
+            {
+                foreach (ObjectChange change in StepPayload.Read(payload, false).Objects)
+                    if (change.ObjectId.Length > 0) ids.Add(change.ObjectId);
+                return ids;
+            }
             StepView view;
             try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
-            var ids = new List<string>();
             if (view != null && view.objects != null)
                 foreach (EntryView entry in view.objects)
                     if (!string.IsNullOrEmpty(entry.objectId)) ids.Add(entry.objectId);
@@ -689,8 +696,8 @@ namespace Hindsight.Editor
         {
             if (payload.Length == 0) return;
             ValuesView view;
-            try { view = JsonUtility.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
-            catch (ArgumentException) { return; } // a damaged step adds nothing
+            try { view = StepPayload.IsBinary(payload) ? ValuesView.Of(StepPayload.Read(payload)) : JsonUtility.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
+            catch (Exception e) when (e is ArgumentException || e is InvalidDataException) { return; } // a damaged step adds nothing
             if (view == null || view.objects == null) return;
             foreach (ValuesEntryView entry in view.objects)
             {
@@ -730,7 +737,20 @@ namespace Hindsight.Editor
             return copy;
         }
 
-        [Serializable] private sealed class ValuesView { public ValuesEntryView[] objects; }
+        [Serializable] private sealed class ValuesView
+        {
+            public ValuesEntryView[] objects;
+
+            public static ValuesView Of(SceneStep step) => new ValuesView
+            {
+                objects = step.Objects.ConvertAll(o => new ValuesEntryView
+                {
+                    objectId = o.ObjectId, change = o.Type == ObjectChangeType.Changed ? "changed" : "structural",
+                    componentsAdded = o.ComponentsAdded.ToArray(), componentsRemoved = o.ComponentsRemoved.ToArray(),
+                    properties = o.Properties.ConvertAll(p => new ValuesPropertyView { component = p.Component, path = p.Path, before = p.Before, after = p.After }).ToArray()
+                }).ToArray()
+            };
+        }
         [Serializable] private sealed class ValuesEntryView
         {
             public string objectId;
@@ -1069,8 +1089,12 @@ namespace Hindsight.Editor
         private static AssetChange[] AssetsOf(byte[] payload)
         {
             if (payload.Length == 0) return new AssetChange[0];
-            try { return JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
-            catch (ArgumentException) { return new AssetChange[0]; } // a damaged step names no asset
+            try
+            {
+                return StepPayload.IsBinary(payload) ? StepPayload.Read(payload, false).Assets.ToArray()
+                    : JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0];
+            }
+            catch (Exception e) when (e is ArgumentException || e is InvalidDataException) { return new AssetChange[0]; } // a damaged step names no asset
         }
 
         /// <summary>The branch the next step goes on. Editing after a jump back starts a new branch at the cursor; the

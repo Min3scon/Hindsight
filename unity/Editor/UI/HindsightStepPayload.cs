@@ -27,6 +27,9 @@ namespace Hindsight.Editor
             return false;
         }
 
+        /// <summary>A stored payload as the UTF-8 JSON a record's payload is.</summary>
+        public static byte[] Json(byte[] stored) => IsBinary(stored) ? JournalStepWriter.Json(Read(stored)) : stored;
+
         [Serializable] private sealed class AssetList { public AssetChange[] assets; }
 
         public static byte[] Write(SceneStep step)
@@ -114,6 +117,7 @@ namespace Hindsight.Editor
                 step.Objects.Add(change);
             }
             if (r.At != payload.Length) throw new InvalidDataException("bytes left after a step");
+            if (step.Objects.Count + step.Assets.Count == 0) throw new InvalidDataException("a step changes nothing");
             return step;
         }
 

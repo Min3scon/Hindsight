@@ -1,19 +1,22 @@
 using System;
 using System.Collections.Generic;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Hindsight.Editor")]
+
 namespace Hindsight.Data
 {
     /// <summary>Immutable envelope. Payload interpretation belongs to the scene collector.</summary>
     public sealed class HistoryRecord
     {
-        private readonly byte[] payload;
+        private byte[] payload;
+        private readonly Func<byte[], byte[]> open;
         public Guid Id { get; }
         public long UtcTicks { get; }
         public string SceneId { get; }
         public string BranchId { get; }
         public string Kind { get; }
         public int PayloadVersion { get; }
-        public int PayloadLength => payload.Length;
+        public int PayloadLength => Payload.Length;
         public IReadOnlyList<string> AssetGuids { get; }
         public bool HasAssetManifest { get; }
         public bool IsAssetDeleted => Kind == "asset-deleted";
@@ -42,7 +45,7 @@ namespace Hindsight.Data
             BranchId = branchId;
             Kind = kind;
             PayloadVersion = payloadVersion;
-            this.payload = takePayloadOwnership ? payload : (byte[])payload.Clone();
+            Stored = this.payload = takePayloadOwnership ? payload : (byte[])payload.Clone();
             HasAssetManifest = assetGuids != null;
             var dependencies = new SortedSet<string>(StringComparer.Ordinal);
             if (assetGuids != null)
@@ -54,8 +57,21 @@ namespace Hindsight.Data
             AssetGuids = new List<string>(dependencies).AsReadOnly();
         }
 
-        public byte[] CopyPayload() => (byte[])payload.Clone();
-        internal byte[] Payload => payload;
+        /// <summary>A record whose payload is <paramref name="open"/> of the bytes it is stored as, made when first read (#199).
+        /// It takes <paramref name="stored"/>, which must not change after.</summary>
+        internal HistoryRecord(Guid id, long utcTicks, string sceneId, string branchId, string kind, int payloadVersion,
+            byte[] stored, Func<byte[], byte[]> open, IEnumerable<string> assetGuids)
+            : this(id, utcTicks, sceneId, branchId, kind, payloadVersion, stored, assetGuids, true)
+        {
+            Stored = stored;
+            payload = null;
+            this.open = open;
+        }
+
+        public byte[] CopyPayload() => (byte[])Payload.Clone();
+        internal byte[] Payload => payload ?? (payload = open(Stored));
+        /// <summary>The payload as it is stored: not <see cref="Payload"/> when the record was made with an open function.</summary>
+        internal byte[] Stored { get; }
 
         internal static string NormalizeAssetGuid(string value)
         {
