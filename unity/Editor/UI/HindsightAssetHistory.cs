@@ -698,7 +698,7 @@ namespace Hindsight.Editor
         /// didn't record are asked about once, or with <paramref name="ask"/> false (Undo, Redo, a jump that failed) left
         /// and named. False: the user canceled, and nothing was written. <paramref name="history"/>: every change in the
         /// project's histories, for a yes that is for all versions of script-imported assets.</summary>
-        internal static bool Restore(Dictionary<string, AssetChange> versions, bool ask = true, Func<IEnumerable<AssetChange>> history = null)
+        internal static bool Restore(Dictionary<string, AssetChange> versions, bool ask = true, Func<Task<List<AssetChange>>> history = null)
         {
             if (versions.Count == 0) return true;
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
@@ -737,7 +737,7 @@ namespace Hindsight.Editor
                     return false;
                 }
                 if (answer == 2) foreach (var w in unknown) HindsightRecordedAssets.Add(w.Path, Bytes(w.File), Bytes(w.Meta));
-                if (scriptImported && answer == 2 && history != null) HindsightRecordedAssets.AddScriptImported(Versions(history()), Store);
+                if (scriptImported && answer == 2 && history != null) HindsightRecordedAssets.AddScriptImported(history(), Versions, Store);
                 if (scriptImported && answer == 0) SessionState.SetBool(LeftScriptImported, true);
                 WriteVersions(writes);
                 return true;

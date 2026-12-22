@@ -4,6 +4,8 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -47,7 +49,9 @@ namespace Hindsight.Editor.Tests
             HindsightAssetHistory.Restore(versions);
         }
 
-        private static void Restore(Func<IEnumerable<AssetChange>> history, AssetChange step)
+        private static void Restore(Func<IEnumerable<AssetChange>> history, AssetChange step) => Restore(() => Task.FromResult(new List<AssetChange>(history())), step);
+
+        private static void Restore(Func<Task<List<AssetChange>>> history, AssetChange step)
             => HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { [step.guid] = step }, true, history);
 
         // Guarded only for its .meta, as a .shadergraph is. The name is in a value Unity ignores, so the import stays its own.
@@ -293,10 +297,63 @@ namespace Hindsight.Editor.Tests
                 writer.Saved(scene);
             }
             Assert.IsTrue(File.Exists(file), "the scene's history file");
-            using (var writer = new EngineStepWriter(Path.Combine(journals, "b.journal"), null, null, id => null)) Restore(writer.AllAssets, one);
+            using (var writer = new EngineStepWriter(Path.Combine(journals, "b.journal"), null, null, id => null)) Restore(() => writer.AllAssets(), one);
             answer = 0;
             Restore(two);
             Assert.AreEqual(("two", 1), (File.ReadAllText(path), asked.Count));
+        }
+
+        [Test]
+        public void AYesDoesNotWaitForTheRestOfTheHistory()
+        {
+            answer = 2;
+            string path = Folder + "/A.txt", renamed = Folder + "/C.txt", guid = Asset(path, "now");
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
+            using (var read = new ManualResetEventSlim())
+            {
+                Task<List<AssetChange>> history = Task.Run(() => { read.Wait(20000); return new List<AssetChange> { one, two }; });
+                Restore(() => history, one);
+                Assert.IsFalse(history.IsCompleted, "the jump waited for it");
+                Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count));
+                read.Set();
+            }
+            Assert.AreEqual("", AssetDatabase.MoveAsset(path, renamed)); // before the rest was added
+            answer = 0;
+            Restore(two);
+            Assert.AreEqual(("two", 1), (File.ReadAllText(renamed), asked.Count), "the yes was for this version too, where the asset is now");
+        }
+
+        [Test]
+        public void AHistoryThatCannotBeReadAfterAYesIsAskedAboutAgain()
+        {
+            answer = 2;
+            string path = Folder + "/A.txt", guid = Asset(path, "now");
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
+            Restore(() => Task.FromException<List<AssetChange>>(new InvalidOperationException("planted")), one);
+            LogAssert.Expect(LogType.Exception, new Regex("planted"));
+            HindsightRecordedAssets.Flush();
+            Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count));
+            answer = 0;
+            Restore(two);
+            Assert.AreEqual(("one", 2), (File.ReadAllText(path), asked.Count));
+        }
+
+        [Test]
+        public void ASceneIsSavedWhileItsHistoryFileIsRead()
+        {
+            string scene = NewGuid(), file = Path.GetFullPath(Folder + "/Other.hindsight");
+            using (var writer = new EngineStepWriter(Path.Combine(Outside(), "a.journal"), null, null, id => file))
+            {
+                writer.Baseline(scene, HindsightFileTests.Grid(1));
+                writer.Write(JournalTests.Move(scene, "o0", 1));
+                writer.Saved(scene);
+                using (HindsightFile.Open(file))
+                {
+                    writer.Write(JournalTests.Move(scene, "o0", 2));
+                    writer.Saved(scene);
+                }
+            }
+            Assert.AreEqual(2, HindsightFile.Read(file).Steps.Count);
         }
 
         [Test]

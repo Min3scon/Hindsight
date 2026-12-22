@@ -59,8 +59,32 @@ namespace Hindsight.Editor
             if (Guards(path, meta)) Later(Hash(Place(path)) + " ", place => new List<string> { place + Version(file, meta) });
         }
 
-        /// <summary>Adds each of these versions in <paramref name="store"/> that is guarded only for the importer its .meta chooses.</summary>
-        internal static void AddScriptImported(List<(string Path, string File, string Meta)> versions, AssetBlobStore store) => Later("", _ =>
+        // A yes for the whole history, while that is read. Only the main thread knows where an asset is now, so the task
+        // can't add the versions itself: the first update after it does, or Flush.
+        private static Task<List<AssetChange>> reading;
+        private static Action whenRead;
+
+        /// <summary>Adds each version these changes name in <paramref name="store"/> that is guarded only for the importer its .meta chooses.</summary>
+        internal static void AddScriptImported(Task<List<AssetChange>> changes, Func<IEnumerable<AssetChange>, List<(string Path, string File, string Meta)>> versions, AssetBlobStore store)
+        {
+            FinishReading(); // the yes before this one
+            reading = changes;
+            whenRead = () => AddScriptImported(versions(changes.Result), store);
+            EditorApplication.update += AfterReading;
+        }
+
+        private static void AfterReading() { if (reading == null || reading.IsCompleted) FinishReading(); }
+
+        private static void FinishReading()
+        {
+            EditorApplication.update -= AfterReading;
+            if (reading == null) return;
+            reading = null;
+            try { whenRead(); }
+            catch (AggregateException e) { Debug.LogException(e); } // nothing is added: asked about
+        }
+
+        private static void AddScriptImported(List<(string Path, string File, string Meta)> versions, AssetBlobStore store) => Later("", _ =>
         {
             var added = new List<string>();
             foreach (var version in versions)
@@ -81,13 +105,23 @@ namespace Hindsight.Editor
             adding.Add(Task.Run(() => Write(list, make(place))));
         }
 
-        /// <summary>Waits until every version added so far is on the list.</summary>
-        internal static void Flush() => Task.WaitAll(adding.ToArray());
+        /// <summary>Waits until every version added so far is on the list. Main thread.</summary>
+        internal static void Flush()
+        {
+            FinishReading();
+            Task.WaitAll(adding.ToArray());
+        }
 
         internal static bool Has(string path, byte[] file, byte[] meta)
         {
             string line = Hash(Place(path)) + " " + Version(file, meta);
             if (IsListed(line)) return true;
+            // The jump the user just said yes to doesn't wait for the rest of the history.
+            foreach (Task task in adding.ToArray())
+            {
+                task.Wait();
+                if (IsListed(line)) return true;
+            }
             Flush();
             Read(); // another editor may have added it
             return IsListed(line);
