@@ -109,7 +109,47 @@ def test_the_history_is_held_once_after_opening():
     assert persistence.PARTS_PROP not in (_sys_group(text) or {}).keys(), "an autosave would give Blender 4.5 the last save's history"
 
 
+def test_an_appended_object_brings_no_second_id():
+    H.fresh()
+    bpy.ops.wm.append(directory=os.path.join(FILE, "Object") + os.sep, filename="O")
+    for x in (D.objects["O"], D.objects["O"].data):
+        assert idmap.UID_PROP in x.keys() and idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
+
+
+def test_only_hindsights_own_keys_go():
+    if bpy.app.version < (5, 0, 0):
+        return
+    H.fresh()
+    o = H.make_mesh(8, name="O")
+    copy = o.bl_system_properties_get(do_create=True).id_properties_ensure()
+    copy["another_addon"], copy["mine"], copy[idmap.UID_PROP] = 5, "kept", "old"
+    o["mine"] = "kept too"
+    cleanup.drop_second_copies([o])
+    copy = _sys_group(o)
+    assert (copy["another_addon"], copy["mine"], o["mine"]) == (5, "kept", "kept too")
+    assert idmap.UID_PROP not in copy.keys()
+
+
+def test_blender_45_says_when_it_may_have_an_older_copy():
+    opened()
+    text = D.texts[persistence.TEXT_NAME]
+    bpy.ops.wm.save_mainfile()
+    path = bpy.data.filepath
+    bpy.ops.wm.open_mainfile(filepath=path)
+    text = D.texts[persistence.TEXT_NAME]
+    assert text[persistence.SAVED_IN_PROP] == bpy.app.version[0]
+    text[persistence.DATA_BIN_PROP] = b"a history"
+    b45, b53 = (4, 5, 92), (5, 3, 31)
+    for wrote, here, saved_by, told in ((4, b45, b53, True), (None, b45, b53, True), (5, b45, b53, False),
+                                        (4, b45, b45, False), (4, b53, b53, False), (4, b53, b45, False)):
+        text.pop(persistence.SAVED_IN_PROP, None)
+        if wrote:
+            text[persistence.SAVED_IN_PROP] = wrote
+        assert persistence._may_be_older_copy(text, here, saved_by) == told, (wrote, here, saved_by)
+
+
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
-          test_the_history_is_held_once_after_opening):
+          test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
+          test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy):
     H.run(t)
 H.finish()
