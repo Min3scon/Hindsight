@@ -161,6 +161,23 @@ def test_crash_recovery_last_saved():
     check_scrub(ob, states[:3], [0, 2, 1])
 
 
+def test_opening_wakes_no_thread():
+    # #448: Blender up to 5.0 can crash when another Python thread wakes before the opening is over
+    setup()
+    path = os.path.join(TMP, "threads.blend")
+    sculpt_and_save(path)
+    q, put, woken = runtime.packer._q, runtime.packer._q.put, []
+    q.put = lambda item, *a, **k: (woken.append(item), put(item, *a, **k))
+    try:
+        ob = reopen(path)
+        assert runtime.history_of(ob).entries and not woken, woken
+        assert bpy.app.timers.is_registered(persistence._offer_idle_work)      # the re-packing comes after it
+        persistence._offer_idle_work()
+        assert woken, "nothing left to re-pack: this test proves nothing"
+    finally:
+        del q.put
+
+
 def test_journal_location_and_hook():
     setup()
     assert runtime.journal_hook is not None
@@ -186,7 +203,7 @@ def test_journal_location_and_hook():
 
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
-          test_journal_location_and_hook]:
+          test_opening_wakes_no_thread, test_journal_location_and_hook]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()
