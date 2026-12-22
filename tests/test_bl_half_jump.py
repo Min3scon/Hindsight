@@ -1,7 +1,10 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """A jump that fails anywhere leaves everything as before it: an error is thrown at every line that a global jump over
 three objects runs (the first and the last time it runs), and meshes, modes, cursors, kept states and the timeline are
-compared; the user is told once; and the next edit is recorded rightly."""
+compared, and so are the view and all that our modules keep; the user is told once; and the next edit is recorded rightly."""
+import collections
+import hashlib
+
 import bmesh
 import bpy
 import numpy as np
@@ -12,8 +15,59 @@ from hindsight.bl import guard, log, meshio, runtime
 FILES = {"runtime.py", "meshio.py", "datarec.py", "history.py", "globaltl.py"}
 
 
+# What our modules keep and what may differ after a jump that went back, with the reason. All else is compared.
+MAY_DIFFER = {
+    "log": "the error was told", "guard": "what failed", "whole": "the frame itself", "persistence": "the files",
+    "runtime._GEN": "counts depsgraph updates", "runtime._SHARED_STR": "only grows", "runtime._PACKING": "threads",
+    "runtime._SCRUB": "look-up", "runtime._GROUPS": "look-up", "runtime._UID_CACHE": "look-up",
+    "runtime._HIST_BYTES": "look-up", "runtime._PUSHED": "the open jump's", "idmap._cache": "look-up",
+    "idmap._owner": "look-up", "idmap._IDX": "look-up", "idmap._FCACHE": "look-up", "idmap._LOOKUPS": "a count for tests",
+    "meshio._bufs": "scratch memory",
+}
+
+
 class Thrown(Exception):
     pass
+
+
+def _plain(v, deep=0):
+    """v as something that can be compared later, without keeping it."""
+    if isinstance(v, np.ndarray):
+        return v.shape, hashlib.sha1(v.tobytes()).hexdigest()
+    if isinstance(v, (str, bytes, int, float, type(None))):
+        return v
+    if deep > 8:
+        return "..."
+    if isinstance(v, dict):
+        return "{}", sorted(((repr(k), _plain(x, deep + 1)) for k, x in v.items()), key=lambda t: t[0])
+    if isinstance(v, (set, frozenset)):
+        return "set", sorted(map(repr, v))
+    if isinstance(v, (list, tuple, collections.deque)):
+        return "[]", [_plain(x, deep + 1) for x in v]
+    if type(v).__name__ in ("MeshState", "History", "Registry", "Snapshot"):
+        names = getattr(v, "__dict__", None) or [n for c in type(v).__mro__ for n in getattr(c, "__slots__", ())]
+        # _shared: which arrays are copied at the next write; was: a jump's own; _topo: a look-up
+        return type(v).__name__, [(n, _plain(getattr(v, n, None), deep + 1)) for n in sorted(names)
+                                  if n not in ("_shared", "was", "_topo", "entries")]
+    return type(v).__name__
+
+
+def _ours() -> dict:
+    """Everything our modules keep, and the view."""
+    out = {}
+    for name, m in list(sys.modules.items()):
+        short = name.rpartition(".")[2]
+        if not name.startswith("hindsight.") or short in MAY_DIFFER:
+            continue
+        for k, v in list(vars(m).items()):
+            if k.startswith("__") or f"{short}.{k}" in MAY_DIFFER or callable(v) or type(v).__name__ == "module":
+                continue
+            out[f"{short}.{k}"] = _plain(v)
+    vl = bpy.context.view_layer
+    out["view"] = (vl.objects.active.name if vl.objects.active else None,
+                   [(o.name, o.mode, o.select_get(), o.data.name if o.data else None) for o in vl.objects],
+                   sorted(m.name for m in bpy.data.meshes), bpy.context.scene.frame_current)
+    return out
 
 
 def _scene():
@@ -89,12 +143,14 @@ def test_error_at_every_line_of_a_jump_over_three_objects():
     assert done["timeline"]["pos"] == 0 and end >= 5, (done["timeline"], end)
     runtime.goto(bpy.context, end)
     tries = [(f, ln, n) for (f, ln), times in sorted(seen.items()) for n in {1, times}]
-    told, warn, bad, failed = [], log.warn, [], 0
+    told, warn, bad, failed, kinds = [], log.warn, [], 0, collections.Counter()
     log.warn = lambda text: told.append(text)
     try:
         for at in tries:
             told.clear()
+            ours = _ours()
             _jump(0, at)
+            then = _ours()
             now = _look(obs)
             stopped = any("jump" in t for t in told)
             failed += stopped
@@ -102,7 +158,10 @@ def test_error_at_every_line_of_a_jump_over_three_objects():
             # nothing thrown out of the jump (an error it is allowed to meet) or before it began: all old or all new
             if not stopped and d:
                 d = [k for k in now if now[k] != before.get(k)]
+            if stopped:
+                d += [k for k in ours if ours[k] != then.get(k)]
             if d or len(told) > 1:
+                kinds.update(str(k) for k in d or ["told twice"])
                 bad.append((at, stopped, d[:4], told[:2]))
             if d or not stopped:
                 runtime.goto(bpy.context, end)
@@ -112,7 +171,8 @@ def test_error_at_every_line_of_a_jump_over_three_objects():
     finally:
         log.warn = warn
     print(f"  {len(tries)} errors, {failed} stopped the jump, {len(bad)} left a half one; first {bad[:3]}")
-    assert not bad, f"{len(bad)} of {len(tries)} left a half one: {bad[:3]}"
+    assert not bad, f"{len(bad)} of {len(tries)} left a half one: {dict(kinds.most_common(25))} "\
+        f"{[(a, s, d[:2]) for a, s, d, _t in bad[:40]]}"
     assert failed > 50, "the errors weren't thrown"
 
 

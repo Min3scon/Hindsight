@@ -1,8 +1,11 @@
 """Hindsight runtime: recorder (stroke detection, capture), playback and the API used by the UI."""
 from __future__ import annotations
 
+import collections
 import contextlib
+import functools
 import os
+import sys
 import time
 
 import bpy
@@ -212,11 +215,11 @@ def step_payload(entry):
 
 
 def _journal(rtype, header, payload_fn=None):
-    if journal_hook is not None:
-        try:
+    try:
+        if journal_hook is not None:
             journal_hook(rtype, header, payload_fn)
-        except Exception as e:  # never break recording because of IO
-            log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+    except Exception as e:  # never break recording because of IO
+        log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
 
 
 _FRESH_UIDS: set = set()     # ids given out for recording that may never happen (see drop_unused_uids)
@@ -781,21 +784,87 @@ def _set_mode(ob, mode: str) -> None:
     switch(mode)
 
 
+# What a jump that fails doesn't put back: modules that mirror something outside Blender's data (files, the log, what
+# failed and was told), what threads work on, what only grows, and _GEN, by which drawing sees that something changed
+_STAYS_MODULES = {"log", "guard", "persistence", "whole", "selfcheck", "warnings", "prefs", "notice"}
+_STAYS = {"_GEN", "_SHARED_STR", "_PACKING"}
+
+
+@functools.cache
+def _our_state() -> list:
+    """Every container our modules keep something in."""
+    pre = __package__ + "."
+    return [v for name, m in sorted(sys.modules.items())
+            if name.startswith(pre) and name[len(pre):] not in _STAYS_MODULES
+            for k, v in vars(m).items() if k not in _STAYS and not k.startswith("__")
+            and isinstance(v, (dict, list, set, collections.deque))]
+
+
+def _view():
+    """A function that puts the modes, the selection and the active object back as they are now."""
+    def key(o):         # by name: a way back may make an object again
+        return None if o is None else o.name if o.library is None else (o.name, o.library.filepath)
+    vl = bpy.context.view_layer
+    active, modes, selected = key(vl.objects.active), {}, set()
+    for o in vl.objects:
+        if o.mode != "OBJECT":
+            modes[key(o)] = o.mode
+        if o.select_get():
+            selected.add(key(o))
+
+    def back():
+        obs = list(vl.objects)
+        for o in obs:
+            to = modes.get(key(o), "OBJECT")
+            if o.mode != to:
+                with suspended(), bpy.context.temp_override(object=o, active_object=o):
+                    bpy.ops.object.mode_set(mode=to)
+        for o in obs:
+            if o.select_get() != (key(o) in selected):
+                o.select_set(key(o) in selected)
+        if key(vl.objects.active) != active:
+            vl.objects.active = bpy.data.objects.get(active) if active is not None else None
+    return back
+
+
+_PUSHED: list = []       # the open jump's entry on Blender's undo: note_jump's arguments
+
+
+def _keep_all() -> None:
+    """A jump that fails puts all of this back, last: a jump may change our state and the view anywhere, without
+    saying so. Only what is too big to copy each time is kept by its writer (meshes, values, MeshStates)."""
+    _PUSHED.clear()
+    ours = [(c, c.copy()) for c in _our_state()]
+    view = _view()
+
+    def back():
+        pushed = list(_PUSHED)
+        view()
+        for c, was in ours:
+            c.clear()
+            (c.extend if isinstance(c, (list, collections.deque)) else c.update)(was)
+        idmap.forget()          # its look-ups may hold objects a way back made again
+        if pushed and datarec.push_undo():      # Blender's undo has the jump already: and now its way back
+            hists, vb, va, meshes = pushed[0]
+            datarec.note_jump(hists, vb, va, meshes)
+            datarec.note_jump({k: [ca, cb, n] for k, (cb, ca, n) in hists.items()}, va, vb,
+                              {k: [new, old, *rest] for k, (old, new, *rest) in meshes.items()})
+    whole.keep(None, back)
+
+
+def _push_jump(hists, vb, va, meshes) -> None:
+    _PUSHED[:] = [(hists, vb, va, meshes)]
+    if datarec.push_undo():
+        datarec.note_jump(hists, vb, va, meshes)
+
+
 def _keep_state(st: MeshState) -> None:
     if whole.first(("state", id(st))):
         whole.keep(None, st.keep())
 
 
 def _keep_position(h, states: dict) -> None:
-    """In a jump that fails: the cursor, the kept states and the maps of who records which mesh go back."""
-    if whole.first("maps"):
-        for d in (_STATES, _DYN_WANT, _DYN_LAST, datarec._MESH_OF, datarec._MESH_OWNER):
-            def back(d=d, was=dict(d)):
-                d.clear()
-                d.update(was)
-            whole.keep(None, back)
-        clamped = set(WEIGHTS_CLAMPED)
-        whole.keep(None, lambda: (WEIGHTS_CLAMPED.clear(), WEIGHTS_CLAMPED.update(clamped)))
+    """In a jump that fails: the cursor and the kept states go back (the rest: _keep_all)."""
     if whole.first(("cursor", h.uid)):
         cursor = h.cursor
 
@@ -824,7 +893,7 @@ def _jump_failed(e: BaseException) -> None:
             _STATES.pop(uid, None)
     if names:
         text = JUMP_STUCK_TEXT.format(names=", ".join(sorted(names)))
-    log.warn(f"{text} ({type(e).__name__}: {e})")
+    log.warn(" ".join([f"{text} ({type(e).__name__}: {e}).", *whole.said()]))
     with contextlib.suppress(Exception):
         flash_status("Hindsight: " + text, 10.0)
 
@@ -1593,6 +1662,8 @@ def _after_mesh_write(ob) -> None:
         adapters.after_mesh_write(ob)      # D108: UV map flags, once the UV maps exist again
     except Exception as e:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
+        if whole.running():
+            raise
 
 
 STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every step undoes and redoes itself, so "
@@ -1676,7 +1747,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
     yield b, h.goto(pos, states, join_hook=_join_hook), w
 
 
-@whole.frame()
+@whole.frame(_keep_all)
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1690,9 +1761,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
-            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
-                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
+            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"]:
+                _push_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
         return changes
     states = {}
     for m in list(h.members):
@@ -1800,8 +1871,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         acc["wrote"] = acc["wrote"] or wrote_data or bool(meshes)
         acc["object_mode"] = acc["object_mode"] and object_mode
     elif (wrote_data or meshes) and final and not IN_HANDLER[0] and object_mode:
-        if datarec.push_undo():
-            datarec.note_jump({h.uid: [before, h.cursor, len(h.entries)]}, vb, va, meshes)
+        _push_jump({h.uid: [before, h.cursor, len(h.entries)]}, vb, va, meshes)
     if acc is None:
         datarec.resolve_missing_refs()
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
@@ -1826,20 +1896,30 @@ def stroke_running() -> bool:
     return False
 
 
+def _commit_edits() -> None:
+    """What was done in Edit Mode so far, as a step."""
+    for ob in [o for o in bpy.context.view_layer.objects if o.mode == "EDIT" and history_of(o) is not None]:
+        try:
+            _set_mode(ob, "OBJECT")
+            commit(ob, label="Edit Mode", mode="EDIT", full=True)
+        finally:
+            _set_mode(ob, "EDIT")
+
+
 def goto(context, pos: int, final: bool = True) -> None:
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
         log.warn("history jump skipped: a stroke is still in progress")
         return
-    if _PAUSED:
-        end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
-    _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
-    datarec.flush_pending()
-    try:
-        with whole.frame():
-            paused = _SUSPEND[0]        # an error in suspended() itself would leave recording off for good
-            whole.keep(None, lambda: _SUSPEND.__setitem__(0, paused))
+    try:        # what is still to be recorded are steps before the jump: they stay if it fails
+        if _PAUSED:
+            end_paused(now=True)                 # D153: a paused Dyntopo visit
+        _commit_dirty(0.0)                       # #107: a change still waiting to settle (a filter)
+        datarec.flush_pending()
+        multires.flush()
+        _commit_edits()
+        with whole.frame(_keep_all):
             if use_global(context):
                 global_goto(context, pos, final)
             else:
@@ -1889,7 +1969,7 @@ def _reenter_edit(context, name) -> None:
     with suspended():
         try:
             bpy.ops.object.mode_set(mode="EDIT")
-        except Exception as e:
+        except RuntimeError as e:       # what an operator that can't run raises
             log.error_once(("reenter_edit", str(e)), f"could not go back to Edit Mode after a jump: {e}", e)
 
 
@@ -2018,7 +2098,7 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
-@whole.frame()
+@whole.frame(_keep_all)
 def global_goto(context, g: int, final: bool = True) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
@@ -2041,8 +2121,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
     if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and pre is not None:
-        if datarec.push_undo():
-            datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
+        _push_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
     _reenter_edit(context, held)
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
@@ -2066,7 +2145,7 @@ def _switch_to(context, ob, mode: str) -> None:
     if ob is None:
         return
     vl = context.view_layer
-    cur = vl.objects.active
+    cur, back = vl.objects.active, _view()
     with suspended():
         try:
             if cur is not None and cur != ob and cur.mode != "OBJECT":
@@ -2078,7 +2157,8 @@ def _switch_to(context, ob, mode: str) -> None:
                 ob.select_set(True)
             if mode in ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT") and ob.mode != mode:
                 bpy.ops.object.mode_set(mode=mode)
-        except Exception as e:
+        except RuntimeError as e:       # what an operator that can't run raises: the jump stands, the view stays
+            back()
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
     _TRACK.update(name=ob.name, uid=obj_uid(ob), mode=ob.mode)
     if ob.mode in TRACK_MODES:

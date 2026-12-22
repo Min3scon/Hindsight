@@ -9,6 +9,7 @@ from . import log
 
 _BACK = None            # the open frame's ways back: [(uid of the object or None, function)]
 _SEEN: set = set()      # what the open frame keeps already (first)
+_SAID: list = []        # messages that wait for the end of the frame (say)
 
 
 class NotPutBack(RuntimeError):
@@ -41,9 +42,23 @@ def seen(key) -> bool:
     return _BACK is not None and key in _SEEN
 
 
+def say(text: str) -> bool:
+    """In a frame: text waits for its end, so that a jump that fails is told in one message (said). False: say it now."""
+    if _BACK is None:
+        return False
+    _SAID.append(text)
+    return True
+
+
+def said() -> list:
+    out = list(_SAID)
+    _SAID.clear()
+    return out
+
+
 @contextlib.contextmanager
-def frame():
-    """A frame inside another one is part of it."""
+def frame(start=None):
+    """A frame inside another one is part of it. start() keeps what the whole frame may change."""
     global _BACK
     if _BACK is not None:
         yield
@@ -52,7 +67,10 @@ def frame():
     # runs out of it (until then: MemoryError, and the jump goes back)
     _BACK = mine = []
     _SEEN.clear()
+    _SAID.clear()
     try:
+        if start is not None:
+            start()
         yield
     except BaseException as e:
         _BACK = None        # the ways back use the same writers: those keep nothing now
@@ -68,5 +86,9 @@ def frame():
         if bad:
             raise NotPutBack(bad) from e
         raise
+    else:
+        _BACK = None
+        for text in said():
+            log.warn(text)
     finally:
         _BACK = None

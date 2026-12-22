@@ -9,7 +9,7 @@ import contextlib
 import functools
 import time
 
-from . import log
+from . import log, whole
 
 # name -> label shown to the user
 LABELS = {
@@ -72,7 +72,9 @@ def fail(name, exc, where=""):
     if name in _FAILED:
         return
     _FAILED[name] = (time.time(), text)
-    log.warn(f"{label} is switched off for this session. Run Self-check in the Undo History tab to retry.")
+    text = f"{label} is switched off for this session. Run Self-check in the Undo History tab to retry."
+    if not whole.say(text):
+        log.warn(text)
     cb = _ON_FAIL.get(name)
     if cb is not None:
         try:
