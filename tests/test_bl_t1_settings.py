@@ -1,7 +1,7 @@
 """D117: with Record everything, an object's own settings (viewport display, ray visibility,
 instancing, empty display, locks, ...) and its data's settings (lights, cameras with depth of field,
-curves and text, metaballs, a mesh's remesh settings) are recorded and come back. Sculpt symmetry and
-other tool options are not steps."""
+curves and text, metaballs, a mesh's remesh settings) are recorded and come back. Mirror and
+symmetry are steps too (Jack, 22 Dec: every change in the Properties editor is one)."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
@@ -109,14 +109,16 @@ def test_mesh_settings_and_symmetry():
     a.data.use_mirror_y = not a.data.use_mirror_y
     L.tick_like("symmetry")
     h = runtime.history_of(a)
-    assert (len(h.entries) if h else 0) == n, "sculpt symmetry is a tool option: no step"
+    assert (len(h.entries) if h else 0) == n + 1, "mirror on the object and its mesh: one step"
     T.select("A")                       # a panel shows the active object's settings
     a.data.remesh_voxel_size = 0.05     # (this one doesn't tell the depsgraph)
     L.tick_like("voxel size")
     h = runtime.history_of(a)
-    assert len(h.entries) == n + 1
+    assert len(h.entries) == n + 2
     runtime._goto_history(h, h.cursor - 1, True)
     assert round(a.data.remesh_voxel_size, 5) != 0.05
+    runtime._goto_history(h, h.cursor - 1, True)
+    assert not a.use_mesh_mirror_x
 
 
 def test_volume_settings():
