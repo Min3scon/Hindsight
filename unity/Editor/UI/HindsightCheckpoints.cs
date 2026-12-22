@@ -1066,14 +1066,19 @@ namespace Hindsight.Editor
 
         [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
 
-        /// <summary>Every asset change in the histories read so far (all of the journal's scenes and the open ones' files).</summary>
+        /// <summary>Every asset change in the project's histories, also in the files of scenes not opened yet.</summary>
         internal IEnumerable<AssetChange> AllAssets()
         {
-            foreach (SceneHistory h in scenes.Values)
-                foreach (Branch branch in h.Branches.Values)
-                    foreach (byte[] step in branch.Steps)
-                        foreach (AssetChange asset in AssetsOf(step))
-                            if (!string.IsNullOrEmpty(asset?.guid)) yield return asset;
+            var payloads = new List<byte[]>(Payloads());
+            foreach (string file in HindsightData.Files(Path.GetDirectoryName(Application.dataPath)))
+            {
+                if (!file.EndsWith("." + HindsightFile.Extension, StringComparison.OrdinalIgnoreCase)) continue;
+                try { payloads.AddRange(HindsightFile.Read(file).Steps); }
+                catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { } // said when its scene opens; its versions are asked about
+            }
+            foreach (byte[] payload in payloads)
+                foreach (AssetChange asset in AssetsOf(payload))
+                    if (!string.IsNullOrEmpty(asset?.guid)) yield return asset;
         }
 
         private static AssetChange[] AssetsOf(byte[] payload)
