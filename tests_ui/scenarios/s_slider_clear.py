@@ -29,7 +29,7 @@ def _under(d):
 def _move(d):
     """Move the object with real input: G, the mouse, Enter."""
     win, area, reg, ui, space = d.view3d()
-    x, y = reg.x + reg.width // 2, reg.y + reg.height * 2 // 3
+    x, y = reg.x + reg.width * 3 // 10, reg.y + reg.height // 2      # clear of the side panels, also at 540 px
     d.ev("MOUSEMOVE", x=x, y=y)
     yield 0.1
     d.key("G")
