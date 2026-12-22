@@ -11,12 +11,14 @@ from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
-from ..core.history import MeshState
+from ..core.history import History, MeshState
+from ..core.native import ENGINE
 from ..core.registry import Registry, new_uid
-from ..core.step import SNAPSHOTS_KEY, WALL, is_wall, step_to_bytes, with_encoding
+from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, step_to_bytes, with_encoding
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
+    key_dtype,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -2174,6 +2176,8 @@ def reset_all(context) -> None:
 OUTSIDE_LABEL = "Changes Outside Hindsight"
 OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the "
                         "change as one step, read from the backup copy Blender keeps of the file")
+OUTSIDE_REBUILT_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the change as "
+                        "one step")
 OUTSIDE_WALL_LABEL = "Changed outside Hindsight"
 OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so you can't go back to the {n} step{s} from "
                      "before that; they stay in the file, and new steps are recorded after them")
@@ -2186,6 +2190,54 @@ def _append_outside(h, step) -> None:
     at = h.cursor = len(h.entries)
     h.push(step)
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
+
+
+def _plays_alone(h, uid, lo: int, hi: int) -> bool:
+    """Can uid's mesh be played over entries lo to hi with nothing but its own state?"""
+    for e in h.entries[lo:hi]:
+        x = e.meta.get("extra") or {}
+        if (e.kind == JOIN or x.get("mesh") is not None or x.get("multires")
+                or e.step is None and is_unknown(e._bc[0])):
+            return False
+    return True
+
+
+def _rebuild_from_history(ob, uid, h, fp, vals) -> dict | None:
+    """#309: the saved mesh again, played from the nearest step that holds a whole mesh to the saved cursor. Only when
+    it has exactly the saved fingerprint does the change become one step from the end of the history to the mesh
+    now. Returns the recorded values at that end (vals: those at the cursor), or None (then _wall_off)."""
+    algo = meshio.print_algo(fp)
+    c, n = h.cursor, len(h.entries)
+    # weights and shape keys the fingerprint doesn't cover can't be checked, so they are never written back
+    if ob.mode == "EDIT" or algo is None or topo_extras_on(ob) or (c < n and len(h.members) > 1):
+        return None
+
+    def play(st, a, b):
+        es = h.entries[a:b] if b > a else h.entries[b:a][::-1]
+        History._cross_runs(ENGINE.apply_steps, es, b > a, {uid: st}, None, {})
+    try:
+        whole = [i for i, e in enumerate(h.entries) if e.kind == TOPO and e.target == uid]
+        for i, side in ((max((i for i in whole if i < c), default=None), "after"),
+                        (min((i for i in whole if i >= c), default=None), "before")):
+            if i is None or not _plays_alone(h, uid, min(i, c), n):
+                continue
+            st = MeshState({}, {})
+            st.set_snapshot(getattr(h.entries[i].load(), side))
+            play(st, i + 1 if side == "after" else i, c)
+            if meshio.digest(st.counts, {k: (lambda a=a: a) for k, a in st.arrays.items()}, algo) != fp:
+                continue
+            st.values = dict(vals)
+            play(st, c, n)
+            step = Step(seq=_REG.new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO,
+                        before=st.to_snapshot(), after=meshio.read_snapshot(ob.data, ob=ob, extras=extras_on(ob)))
+            break
+        else:
+            return None
+    except Exception as e:
+        log.error_once(("outside_rebuild", str(e)), f"could not rebuild the saved mesh of {ob.name}: {e}", e)
+        return None
+    _append_outside(h, step)
+    return st.values
 
 
 def _wall_off(h, uid) -> int:
@@ -2361,8 +2413,14 @@ def check_outside_changes(saved: dict) -> None:
                 ensure_state(ob, refresh=True)
                 outside.add(u)
             elif changed:
-                n = _wall_off(h, u)
-                if n:
+                old = rec.get("values")
+                old = old if isinstance(old, list) else []
+                end = _rebuild_from_history(ob, u, h, fp, {(a, p): v for a, p, v in old})
+                if end is not None:
+                    load_notes.append(("INFO", OUTSIDE_REBUILT_TEXT.format(name=ob.name)))
+                    if old:
+                        rec = {**rec, "values": [[a, p, v] for (a, p), v in end.items()]}
+                elif n := _wall_off(h, u):
                     load_notes.append(("WARNING", OUTSIDE_MESH_TEXT.format(name=ob.name, n=n, s="" if n == 1 else "s")))
                 ensure_state(ob, refresh=ob.mode != "EDIT")
                 outside.add(u)
