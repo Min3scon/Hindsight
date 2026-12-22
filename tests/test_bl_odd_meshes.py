@@ -68,7 +68,8 @@ def seen():
                            if a.name[0] != "." and a.name not in ("position", *(z[0] for z in ZERO))),
                     [(p.use_smooth, p.material_index, p.hide) for p in d.polygons], [v.hide for v in d.vertices],
                     [(e.use_edge_sharp, e.use_seam, e.hide) for e in d.edges],
-                    [(k.name, len(k.data)) for k in (d.shape_keys.key_blocks if d.shape_keys else ())]]
+                    [(k.name, len(k.data)) for k in (d.shape_keys.key_blocks if d.shape_keys else ())],
+                    [m and m.name for m in d.materials]]
         elif o.type == "CURVE":
             row += [[tuple(p.co) for p in (s.bezier_points or s.points)] for s in d.splines]
         out[o.name] = row
@@ -323,7 +324,7 @@ def strings(v):
 
 def moved_project(how, uid=None, two=False, old_rows=False):
     """A project with a library, saved in the middle of its history, moved, opened: no step nobody made, no later step gone,
-    every jump still right."""
+    every jump still right. Saved where the linked data is in use: Blender leaves linked data without users out of the file."""
     H.fresh()
     base = os.path.join(TMP, f"SecretClient_{next(NUM)}")
     dirs = ["a", "b"] if two else ["a"]
@@ -351,11 +352,14 @@ def moved_project(how, uid=None, two=False, old_rows=False):
         want[length()] = refs()
     end = length()
     assert end - min(want) == 6, f"{end - min(want)} steps for 6 operations"
-    runtime.global_goto(C, end - 3)
+    at = end - 4                              # the material is in its slot, the collection not unlinked yet
+    runtime.global_goto(C, at)
     L.tick_like("back")
-    leaks = [t for st in runtime._STATES.values() for t in strings(dict(st.values)) if "secretclient" in t.lower()]
-    leaks += [t for t in strings(runtime.saved_prints()) if "secretclient" in t.lower()]
-    assert old_rows or not leaks, f"a folder name is stored: {leaks[:2]}"
+    if how == "leak":
+        leaks = [t for st in runtime._STATES.values() for t in strings(dict(st.values)) if "secretclient" in t.lower()]
+        leaks += [t for t in strings(runtime.saved_prints()) if "secretclient" in t.lower()]
+        assert not leaks, f"a folder name is stored: {leaks[:2]}"
+        return
     bpy.ops.wm.save_mainfile()
     bpy.ops.wm.read_homefile(use_empty=True)
     idmap.ref_of = REF_OF
@@ -373,7 +377,7 @@ def moved_project(how, uid=None, two=False, old_rows=False):
             shutil.copy(os.path.join(base, "z", "lib.blend"), os.path.join(base, "a", "lib.blend"))
     bpy.ops.wm.open_mainfile(filepath=os.path.join(new, "main.blend"))
     prefs.FORCE["record_scope"] = "EVERYTHING"
-    print("   libraries", how, [(x.name, x.filepath) for x in D.libraries])
+    libs = [[(x.name, x.filepath) for x in D.libraries]]
     if how in ("library", "relocate"):
         lib = D.libraries[0]
         if how == "library":
@@ -382,15 +386,15 @@ def moved_project(how, uid=None, two=False, old_rows=False):
         else:
             bpy.ops.wm.lib_relocate(library=lib.name, directory=os.path.join(new, "z"), filename="lib.blend",
                                     files=[{"name": "lib.blend"}], relative_path=True)
-        print("   relinked", [(x.name, x.filepath) for x in D.libraries])
+        libs.append([(x.name, x.filepath) for x in D.libraries])
         want = {k: tuple([str(x).replace("a/lib", "z/lib") if isinstance(x, str) else x for x in v] if isinstance(v, list) else v
                          for v in w) for k, w in want.items()}
     L.tick_like("opened")
-    assert length() == end, f"{how}: {end} steps became {length()} on opening"
+    assert length() == end, f"{how}: saved at step {at} of {end}, {length()} steps after opening; libraries {libs}"
     for p in [*sorted(want), *sorted(want, reverse=True)]:
         runtime.global_goto(C, p)
         L.tick_like("jump")
-        assert refs() == want[p], f"{how}, at {p}: want {want[p]}, got {refs()}"
+        assert refs() == want[p], f"{how}, at {p}: want {want[p]}, got {refs()}; libraries {libs}"
         assert length() == end, f"{how}: the jump to {p} added or dropped a step: {length()}, was {end}"
 
 
@@ -410,6 +414,37 @@ def moved_folder():
     assert not bad, f"{len(bad)} of 11 red:\n" + "\n".join(bad)
 
 
+def other_library_of_one_name():
+    """An older file's reference to a library that is gone does not mean another project's library of the same file name"""
+    H.fresh()
+    path = os.path.join(TMP, "two", "b", "lib.blend")
+    make_library(path)
+    link_from(path)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TMP, "two", "main.blend"), relative_remap=True)
+    bpy.ops.file.make_paths_relative()
+    ref = lambda folder: idmap.LIB_PREFIX + idmap._LIB_SEP.join(("collections", f"d:\\work\\old project\\{folder}\\lib.blend", "LibColl"))
+    found = {f: idmap._find_linked(ref(f)) for f in ("b", "a")}
+    assert found == {"b": D.collections["LibColl"], "a": None}, found
+
+
+def uv_map_added_and_removed():
+    jumps(lambda: (mesh("Odd", CUBE[0], (), CUBE[1]), mesh("Z", CUBE[0], (), CUBE[1])),
+          [lambda: D.objects["Odd"].data.uv_layers.new(name="E") and None, lambda: move("Z"),
+           lambda: D.objects["Odd"].data.uv_layers.remove(D.objects["Odd"].data.uv_layers["E"])])
+
+
+def empty_material_slot():
+    mats = lambda: D.objects["Odd"].data.materials
+    jumps(lambda: mesh("Odd", CUBE[0], (), CUBE[1]),
+          [lambda: mats().append(D.materials.new("M")), lambda: mats().append(None),
+           lambda: mats().pop(index=1), lambda: mats().pop(index=0)])
+
+
+def no_folder_names():
+    """The history in the file does not hold the folder a library lies in"""
+    moved_project("leak")
+
+
 def own_zero_attribute():
     """An all-zero attribute the user adds is a step, also when its name is one of Blender's own"""
     for name, dtype, domain in (("uv_seam", "FLOAT", "CORNER"), ("sharp_edge", "FLOAT", "POINT"), (".hide_vert", "INT", "FACE")):
@@ -422,14 +457,14 @@ def own_zero_attribute():
             a = D.objects["Odd"].data.attributes.new(name, dtype, domain)
         except RuntimeError:
             continue                          # Blender keeps this name for its own type
-        if (a.name, a.data_type, a.domain) != (name, dtype, domain):
+        if a is None or (a.name, a.data_type, a.domain) != (name, dtype, domain):
             continue
         L.tick_like("add")
         assert length() == n + 1, f"{name} {dtype} {domain}: {length() - n} steps for the new attribute"
 
 
 try:
-    for fn in (moved_folder, own_zero_attribute,
+    for fn in (moved_folder, other_library_of_one_name, no_folder_names, own_zero_attribute, uv_map_added_and_removed, empty_material_slot,
                no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
                linked_and_local_of_one_name, linked_rows_of_older_files,
                older_file_first_comparison, linked_one_gone):
