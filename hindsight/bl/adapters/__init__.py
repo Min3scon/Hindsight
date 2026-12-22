@@ -68,7 +68,7 @@ from .meshlists import (  # noqa: F401
 from .modifiers import (  # noqa: F401
     MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401
-    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data, finish_remade,
+    OBJECT_TYPES_REMADE, ObjectAdapter, can_remake, keep_linked, keep_object, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data, finish_remade,
     _remove_object, object_body)
 from .particles import (  # noqa: F401
     _PART_SKIP, _particles, _physics, _set_physics, _set_physics_modifier, owned_particles,

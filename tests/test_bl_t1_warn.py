@@ -139,7 +139,11 @@ def test_objects_not_switched_on_and_other_types():
     bpy.ops.object.armature_add()
     _commit()
     rig = C.active_object.name
-    assert shows(rig, W.TXT_EV_COMEBACK) and "armature" in sidebar_text(rig)
+    assert not shows(rig, W.TXT_EV_COMEBACK), "#360: an armature is made again too"
+    bpy.ops.object.lightprobe_add(type="SPHERE")
+    _commit()
+    probe = C.active_object.name
+    assert shows(probe, W.TXT_EV_COMEBACK) and "light probe" in sidebar_text(probe)
     bpy.ops.object.light_add(type="POINT")
     _commit()
     light = C.active_object.name
