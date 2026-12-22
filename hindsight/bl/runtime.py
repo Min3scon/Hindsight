@@ -896,8 +896,8 @@ def _shared_owner(obj, uid):
         o = find_object(h.members[0])
         if o is not None and o.data == me:
             return o, h.members[0]
-    if h is not None and any(e.target == uid for e in h.entries):
-        return None                       # obj records this mesh itself
+    if h is not None and any(e.target == uid and e.meta.get("kind") != DATA for e in h.entries):
+        return None                       # obj records this mesh itself (steps of its values alone don't say so, #513)
     best = None
     for o in bpy.data.objects:
         if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
@@ -926,8 +926,14 @@ def _leave_shared(obj, uid) -> None:
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
+def _share_mesh(uid, owner) -> None:
+    """The mesh is the owner's, the values (location, name, modifiers) stay the object's own (#513)."""
+    mesh, mine = _STATES[owner], _STATES.get(uid)
+    _STATES[uid] = MeshState(mesh.counts, mesh.arrays, mine.values if mine is not None else None)
+
+
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False):
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _owner: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
     if obj is None or obj.type != "MESH":
         return None
@@ -938,22 +944,23 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
     if not _edit and obj.mode != "EDIT":
         _leave_shared(obj, uid)
-        shared = _shared_owner(obj, uid)
+        shared = None if _owner else _shared_owner(obj, uid)       # asked once: neither may have a mesh step yet
         if shared is not None:
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
             ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
+            mine = _REG.history_for(uid)
+            if mine is not ho and uid not in _REG.disabled and not (mine and mine.entries):   # its own steps keep their slider
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _share_mesh(uid, ou)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            _share_mesh(uid, ou)
+            return commit(o, label=label, mode=mode or obj.mode, full=full, _owner=True)
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
