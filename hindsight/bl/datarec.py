@@ -1687,7 +1687,8 @@ def _written(ob, written):
 def on_undo(direction: str = "undo") -> None:
     """After Blender's undo or redo: re-read tracked datablocks. If they now match the state before
     (undo) or after (redo) a Hindsight jump, the cursor follows; if they match a neighbouring step,
-    the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
+    the cursor moves one step; anything else becomes the new baseline (nothing is recorded). A paused
+    object follows a jump only."""
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
@@ -1737,6 +1738,8 @@ def _on_undo(direction: str):
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
+        if rt.is_paused(uid) and h.uid not in moved:
+            continue        # #510: what was changed while paused has no step yet, so the state it starts from stays
         idb = idmap.find(uid)
         mesh_step = None
         me = left.get(uid)
