@@ -48,6 +48,17 @@ def reopen():
         bpy.ops.wm.open_mainfile(filepath=path)
 
 
+def every(cases):
+    """Run them all, also after a red one."""
+    bad = []
+    for name, go in cases:
+        try:
+            go()
+        except Exception as e:
+            bad.append(f"[{name}] {type(e).__name__}: {str(e)[:500]}")
+    assert not bad, " ## ".join(bad)
+
+
 def delete(*names):
     return "Delete " + " and ".join(names), lambda: D.batch_remove([D.node_groups[n] for n in names])
 
@@ -86,28 +97,31 @@ def test_group_of_a_material():
 
 def test_group_in_a_group():
     """Each deleted alone and both at once. Either object records the inner one: the first by name that uses it."""
-    for gone, left in ((("In",), ("Out",)), (("Out",), ("In",)), (("In", "Out"), ())):
-        for inner_too in ("", "A", "Z"):
-            def setup():
-                inner = group("In")
-                use("Z" if inner_too == "A" else "A", group("Out", inside=inner))
-                if inner_too:
-                    use(inner_too, inner)
-            print("case", gone, inner_too, file=sys.stderr, flush=True)
-            replay(setup, move("A"), delete(*gone), move("Z"))
-            after(*left)
+    def case(gone, left, inner_too):
+        def setup():
+            inner = group("In")
+            use("Z" if inner_too == "A" else "A", group("Out", inside=inner))
+            if inner_too:
+                use(inner_too, inner)
+        replay(setup, move("A"), delete(*gone), move("Z"))
+        after(*left)
+    every([((gone, inner_too), lambda a=(gone, left, inner_too): case(*a))
+           for gone, left in ((("In",), ("Out",)), (("Out",), ("In",)), (("In", "Out"), ()))
+           for inner_too in ("", "A", "Z")])
 
 
 def test_saved_and_reopened_before_every_jump():
     nested = lambda: use("A", group("Out", inside=group("In")))
     unused = "Remove the modifier", lambda: ob("A").modifiers.clear()
-    for name, setup, op in (("modifier", lambda: use("A", group()), delete("GN")), ("material", tinted, delete("Tint")),
-                            ("nested", nested, delete("In", "Out")), ("unused", lambda: use("A", group()), unused),
-                            ("nested, unused", nested, unused)):
-        print("case", name, file=sys.stderr, flush=True)
+
+    def case(setup, op):
         replay(setup, move("A"), op, move("Z"), between=reopen)
         reopen()
         after()
+    every([(name, lambda a=(setup, op): case(*a)) for name, setup, op in (
+                            ("modifier", lambda: use("A", group()), delete("GN")), ("material", tinted, delete("Tint")),
+                            ("nested", nested, delete("In", "Out")), ("unused", lambda: use("A", group()), unused),
+                            ("nested, unused", nested, unused))])
 
 
 def dust(*names):
@@ -123,13 +137,14 @@ def dust(*names):
 def test_particle_settings():
     gone = "Delete the settings", lambda: D.batch_remove([D.particles["Dust"]])
     unused = "Remove the modifier", lambda: ob("A").modifiers.clear()
-    for names, op, between in ((("A",), gone, None), (("A", "Z"), gone, None), (("A",), gone, reopen),
-                               (("A",), unused, None), (("A",), unused, reopen)):
-        print("case", names, op[0], between, file=sys.stderr, flush=True)
+
+    def case(names, op, between):
         replay(lambda: dust(*names), move("A"), op, move("Z"), between=between or (lambda: None))
         seq = L.max_seq()
         L.tick_like("Nothing")
         assert L.max_seq() == seq, "a step of its own after the jumps"
+    every([((a[0], a[1][0], bool(a[2])), lambda a=a: case(*a)) for a in ((("A",), gone, None), (("A", "Z"), gone, None), (("A",), gone, reopen),
+                               (("A",), unused, None), (("A",), unused, reopen))])
 
 
 def test_renaming_a_node_group_is_no_step():
@@ -146,12 +161,16 @@ def test_renaming_a_node_group_is_no_step():
 
 
 def test_older_file():
-    """Its records have no name for a group: opening it makes no step, and a group deleted from now on comes back."""
+    """It has no snapshot of a group: opening it makes no step, and a group deleted from now on comes back."""
     replay(lambda: use("A", group()), move("A"))
+    older = []
     for st in runtime._STATES.values():
         for (_adapter, path), v in st.values.items():
-            if path.startswith("@ng:"):
-                assert v.pop("meta")
+            if path.startswith("@ls:") and v[0] == "node_groups":
+                older.append((st, (_adapter, path)))
+    assert older
+    for st, k in older:
+        del st.values[k]
     seq = L.max_seq()
     reopen()
     L.tick_like("Nothing")

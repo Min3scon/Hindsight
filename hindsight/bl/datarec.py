@@ -962,7 +962,8 @@ def _moves_only(changes: dict) -> list:
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
-    return [k for k, (a, b) in changes.items()
+    return adapters.first_group_snapshots(changes) + [
+            k for k, (a, b) in changes.items()
             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
             and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)

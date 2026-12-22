@@ -51,7 +51,7 @@ from .keys import (  # noqa: F401
 from .loose import (  # noqa: F401
     LOOSE_READ_MAX, _LOOSE_COLL, _LOOSE_GONE, _LOOSE_REC, _LOOSE_TURN, _PROP_COLLS, _TEXT_PROPS,
     _kept_by_record, _loose_mats, _loose_meta, _loose_owner, _make_loose_again, _queue_loose_removals,
-    _unused, flush_loose_removals, forget_loose_data, scene_loose, write_loose)
+    _unused, first_group_snapshots, flush_loose_removals, forget_loose_data, scene_loose, write_loose)
 from .materials import (  # noqa: F401
     _IFACE_SKIP, _ITEM_COLLS_SKIP, _ITEM_SKIP, _MAT_GROUPS, _MAT_OWNER_OF, _MAT_SKIP, _NODE_SKIP, _TREE_MAT,
     _groups_in_tree, _item_key, _node_items, _owned_refs, _set_socket, _sock_index, _socket_value,
