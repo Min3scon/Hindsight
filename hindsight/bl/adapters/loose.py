@@ -171,8 +171,11 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
         rec = recorded(SNAP_PREFIX + u)
         if isinstance(rec, list):
             _UNMATCHED.discard(u)
-            if len(rec) >= 5 and rec != seen[u][1] and _same_as_recorded(u, seen[u], rec, recorded):
-                seen[u][1] = rec
+            try:
+                if len(rec) >= 5 and rec != seen[u][1] and _same_as_recorded(u, seen[u], rec, recorded):
+                    seen[u][1] = rec
+            except Exception as e:      # then it reads as changed: a step, never a lost change
+                log.error_once(("snap_reread", u, str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
     _SNAP_READ[0] = True
     _SNAPS.clear()
     _SNAPS.update(seen)
@@ -220,6 +223,8 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
     that snapshot's once Blender reads it (4.2 gives a brush with no cavity curve one; another Blender's
     snapshot is read with its own DNA): loaded into a separate main and written again from there."""
     from .. import multires
+    if not isinstance(rec[1], str):
+        raise ValueError("its DNA id isn't text")
     raw = _unb64(rec[2])
     if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], (-1, {}))) == c[2]:
         return True
@@ -240,9 +245,6 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
             td.libraries.write(out, {x}, fake_user=False)
         with open(out, "rb") as fh:
             w = fh.read()
-    except Exception as e:      # then it reads as changed: a step, never a lost change
-        log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
-        return False
     finally:
         for f in (src_path, out):
             with contextlib.suppress(OSError):
