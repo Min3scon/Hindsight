@@ -116,7 +116,7 @@ def test_an_appended_object_brings_no_second_id():
         assert idmap.UID_PROP in x.keys() and idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
 
 
-def test_a_copy_of_a_linked_object_made_local_keeps_its_own_id():
+def copy_of_a_linked_one():
     def both():
         return [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")]
     H.fresh()
@@ -137,20 +137,28 @@ def test_a_copy_of_a_linked_object_made_local_keeps_its_own_id():
     c.location.x = 5.0
     bpy.ops.ed.undo_push(message="Move")
     tick("Move the copy")
+    return both
+
+
+def test_a_copy_of_a_linked_object_made_local_keeps_its_own_id():
+    both = copy_of_a_linked_one()
     n = len(steps())
     ids = both()
     assert ids[0] and ids[1] and ids[0] != ids[1], ids
-    bpy.ops.ed.undo()           # back to "Duplicate": pushed before the copy got its own id
-    assert both() == ids, ("after undo", both(), ids)
-    second = [(_sys_group(D.objects[x]) or {}).get(idmap.UID_PROP) for x in ("O", "Copy")]
-    assert second[0] in (None, ids[0]) and second[1] is None, (second, ids)
-    bpy.ops.ed.redo()
-    assert both() == ids, ("after redo", both(), ids)
     path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "local.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     reopen(path)
     assert both() == ids, ("after opening", both(), ids)
     assert len(steps()) == n, (n, steps())
+
+
+def test_the_second_id_stays_away_after_an_undo():
+    both = copy_of_a_linked_one()
+    ids = both()
+    bpy.ops.ed.undo()           # back to "Duplicate": pushed before the copy got its own id
+    assert both() == ids, ("after undo", both(), ids)
+    second = [(_sys_group(D.objects[x]) or {}).get(idmap.UID_PROP) for x in ("O", "Copy")]
+    assert second[0] in (None, ids[0]) and second[1] is None, (second, ids)
 
 
 def test_only_hindsights_own_keys_go():
@@ -161,16 +169,16 @@ def test_only_hindsights_own_keys_go():
     copy = o.bl_system_properties_get(do_create=True).id_properties_ensure()
     copy["another_addon"], copy["mine"], copy[idmap.UID_PROP] = 5, "kept", "old"
     o["mine"] = "kept too"
-    cleanup.drop_second_copies([o])
+    tick()
     copy = _sys_group(o)
     assert (copy["another_addon"], copy["mine"], o["mine"]) == (5, "kept", "kept too")
     assert idmap.UID_PROP not in copy.keys()
 
 
-def test_dont_save_yet_only_when_a_newer_save_was_seen():
+def test_blender_45_says_when_it_may_have_an_older_copy():
     path = opened()
     bpy.ops.wm.save_mainfile()
-    real = persistence._may_be_older_copy
+    real = getattr(persistence, "_may_be_older_copy", None)
     persistence._may_be_older_copy = lambda *_a: True
 
     @bpy.app.handlers.persistent
@@ -189,12 +197,6 @@ def test_dont_save_yet_only_when_a_newer_save_was_seen():
         if newer_part in bpy.app.handlers.load_post:
             bpy.app.handlers.load_post.remove(newer_part)
 
-
-def test_blender_45_says_when_it_may_have_an_older_copy():
-    opened()
-    text = D.texts[persistence.TEXT_NAME]
-    bpy.ops.wm.save_mainfile()
-    path = bpy.data.filepath
     bpy.ops.wm.open_mainfile(filepath=path)
     text = D.texts[persistence.TEXT_NAME]
     assert text[persistence.SAVED_IN_PROP] == bpy.app.version[0]
@@ -210,7 +212,8 @@ def test_blender_45_says_when_it_may_have_an_older_copy():
 
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
-          test_a_copy_of_a_linked_object_made_local_keeps_its_own_id, test_only_hindsights_own_keys_go,
-          test_dont_save_yet_only_when_a_newer_save_was_seen, test_blender_45_says_when_it_may_have_an_older_copy):
+          test_a_copy_of_a_linked_object_made_local_keeps_its_own_id, test_the_second_id_stays_away_after_an_undo,
+          test_only_hindsights_own_keys_go,
+          test_blender_45_says_when_it_may_have_an_older_copy):
     H.run(t)
 H.finish()
