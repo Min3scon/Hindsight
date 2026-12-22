@@ -78,6 +78,23 @@ def dump(d, title):
               [(str(e.target)[:4], str(e.meta)[:110]) for e in h.entries[-4:]])
 
 
+def trace(d):
+    """Says who records a step, what is in it, and which later steps it throws away."""
+    import importlib, traceback
+    cls = importlib.import_module(C.PKG + ".core.history").History
+    old = cls.push
+
+    def push(self, step):
+        at, n = self.cursor, len(self.entries)
+        what = [(r.adapter, str(r.target)[:4], str(r.changes)[:260]) for r in step.records][:4]
+        d.log("PUSH", self.uid[:4], f"at {at} of {n}", "LOSES" if at < n else "", step.label, step.mode, step.kind,
+              [(x.key, len(x.idx)) for x in step.deltas][:6], str(what)[:700])
+        if at < n:
+            d.log("STACK", " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_stack(limit=14)[:-1])))
+        return old(self, step)
+    cls.push = push
+
+
 def a_novisit(d, R):
     STATE["novisit"] = True
 
@@ -474,6 +491,8 @@ def run(d):
     minutes = float(d.args.get("minutes", 0))
     yield 1.0
     C.dismiss_splash(d)
+    if not C.enabled():                      # the run before this one, in the same profile, was a control
+        bpy.ops.preferences.addon_enable(module=C.PKG)
     p = C.mod("prefs").get_prefs()
     p.record_scope = "EVERYTHING"
     p.truncation_threshold = 100000         # no dialog: the monkey always answers yes
@@ -500,6 +519,8 @@ def run(d):
     if not OFF:
         yield from C.warm_up(d)
     yield 0.5
+    if os.environ.get("MONKEY_DIAG"):
+        trace(d)
     mark, samples, t0 = d.console_mark(), [], time.time()
     d.note("samples", samples)
     try:

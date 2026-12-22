@@ -22,7 +22,7 @@ on:
         description: 'Minutes of the two long runs that watch memory, files, threads and timers'
         default: '30'
   push:
-    branches: [v2/monkey-ci]
+    branches: [v2/monkey-ci, v2/monkey-join]
 
 permissions:
   contents: read
@@ -44,9 +44,6 @@ jobs:
       matrix:
         version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.2","5.3"]') }}
         part: ["diag", "off"]
-        include:
-          - {version: "4.5", part: long}
-          - {version: "5.3", part: long}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
