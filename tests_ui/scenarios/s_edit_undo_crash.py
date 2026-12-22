@@ -312,7 +312,7 @@ def _random(d, seed):
     if not d.args.get("plain"):
         _watch_jumps(broken)
     rnd = random.Random(seed)
-    fixed = [a.partition("*") for a in d.args.get("seq", "").split(",") if a]       # seq=sculpt,stroke,undo*3
+    fixed = [a.partition("*") for a in d.args.get("seq", "").split(",") if a]       # seq=sculpt,stroke*1,drag*1,undo*3 (drag*1: to step 0)
     for n in range(len(fixed) or 200):
         act = fixed[n][0] if fixed else rnd.choice(acts)
         times = int(fixed[n][2] or 1) if fixed else 0
@@ -320,7 +320,7 @@ def _random(d, seed):
         if act == "tab":
             yield from _key(d, "TAB", n=times or rnd.randint(1, 5))
         elif act == "drag":
-            yield from _drag(d, rnd.randint(0, d.args.get("plain") is None and (C.info(d) or {}).get("len") or 0))
+            yield from _drag(d, times - 1 if fixed else rnd.randint(0, d.args.get("plain") is None and (C.info(d) or {}).get("len") or 0))
         elif act in ("undo", "redo"):
             yield from _key(d, "Z", n=times or rnd.randint(1, 9), ctrl=True, shift=act == "redo")
         elif act == "stroke":
