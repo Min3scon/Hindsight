@@ -2,6 +2,7 @@
 walk the global timeline in random jumps, compare every position with an independent snapshot."""
 import os
 import random
+import sys
 import tempfile
 import time
 import traceback
@@ -138,6 +139,12 @@ class Attack:
 
     def crash(self, phase, i):
         tb = traceback.format_exc().strip().splitlines()
+        t = sys.exc_info()[2]
+        while t:
+            if t.tb_frame.f_code.co_name == "_crossings":
+                v = t.tb_frame.f_locals; h = v["h"]
+                say(f"CROSS {self.name} {phase} {i} | cursor={h.cursor} pos={v['pos']} entries={len(h.entries)} of {[getattr(e, 'label', '') for e in h.entries][-4:]}")
+            t = t.tb_next
         where = next((x.strip() for x in reversed(tb) if "hindsight" in x and x.strip().startswith("File")), "")
         self.faults.setdefault((phase, tb[-1][:160]), [0, i, tb[-1][:110] + " AT " + where[-110:]])[0] += 1
 
