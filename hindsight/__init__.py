@@ -19,6 +19,7 @@ _errors = []       # [(module name, short error, full traceback)]
 def _report_failures():
     """One popup per session listing the modules that failed to start."""
     import bpy
+    from .bl import log
     if bpy.app.background or not _errors:
         return None
     names = ", ".join(n for n, _, _ in _errors)
@@ -34,6 +35,7 @@ def _report_failures():
         else:
             col.label(text=f"These parts did not start: {names}.")
             col.label(text="The rest of Hindsight works. Details are in the system console.")
+        col.label(text=log.REPORT_TEXT)
         col.operator("hindsight.copy_diagnostics", text="Copy diagnostics", icon='COPYDOWN')
         col.operator("wm.url_open", text="Report a bug", icon='URL').url = \
             "https://github.com/Min3scon/Hindsight/issues/new/choose"

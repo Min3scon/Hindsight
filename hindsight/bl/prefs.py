@@ -9,7 +9,7 @@ import dataclasses
 
 import bpy
 
-from . import reg
+from . import log, reg
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, IntProperty
 
 from ..core import types as _types
@@ -220,6 +220,7 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
         draw_scrubber_props(col, self)
 
         layout.separator()
+        layout.label(text=log.REPORT_TEXT, icon='INFO')
         row = layout.row(align=True)
         row.operator("hindsight.self_check", text="Run self-check", icon='CHECKMARK')
         row.operator("hindsight.copy_diagnostics", text="Copy diagnostics", icon='COPYDOWN')

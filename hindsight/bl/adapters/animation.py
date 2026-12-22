@@ -284,7 +284,8 @@ def write_action(key: str, rec) -> None:
             _set_keys(fc, r)
         _ACT_CACHE.pop(a.session_uid, None)
     except Exception as e:
-        log.error_once(("action", str(e)), f"could not restore the animation {rec.get('name')}: {e}", e)
+        log.error_once(("action", str(e)), f"could not restore the animation {rec.get('name')}: {e}", e,
+                       name=("action", rec.get("name")))
 
 
 def write_anim(ob, want) -> None:

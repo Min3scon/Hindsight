@@ -44,7 +44,7 @@ def _gpu_lines():
         return [f"GPU: {p.renderer_get()} ({p.vendor_get()})", f"GPU driver: {p.version_get()}",
                 f"GPU backend: {backend}"]
     except Exception as exc:
-        return [f"GPU: unknown ({exc})"]
+        return [log.scrub(f"GPU: unknown ({exc})")]
 
 
 def _settings_lines():
@@ -86,7 +86,7 @@ def diagnostics_text() -> str:
     lines = [f"Hindsight {addon_version()}",
              f"Blender {bpy.app.version_string} ({getattr(bpy.app, 'build_hash', b'?').decode(errors='replace')})",
              f"OS: {platform.platform()}"]
-    lines += _gpu_lines()
+    gpu = _gpu_lines()      # the driver's own words ("RTX 3060/PCIe/SSE2"): nothing private, not scrubbed
     lines.append(_engine_line())
     with contextlib.suppress(Exception):
         ui = bpy.context.preferences.system
@@ -95,6 +95,8 @@ def diagnostics_text() -> str:
     lines += _settings_lines()
     lines.append("History:")
     lines += _history_lines()
+    ours = log.scrub("\n".join(lines[3:]))      # no names in these, so none of their words is taken for one
+    top_lines, lines = lines[:3], []
     fails = guard.failed()
     lines.append("Switched-off features: " + (", ".join(f"{lbl} ({err})" for _, lbl, err, _ in fails) or "none"))
     with contextlib.suppress(Exception):
@@ -108,7 +110,7 @@ def diagnostics_text() -> str:
         lines.append(f"  {mark} {name}: {detail}")
     lines.append("Last 50 log lines:")
     lines += ["  " + ln for ln in log.tail(50)]
-    return log.scrub("\n".join(lines))
+    return "\n".join([log.scrub("\n".join(top_lines)), *gpu, ours, log.report(lines)])
 
 
 # ----------------------------------------------------------------------------- checks
@@ -345,6 +347,7 @@ class HINDSIGHT_OT_self_check(bpy.types.Operator):
             col.label(text=f"{name}: {detail}", icon=icon)
         if any(s is False for s, _, _ in LAST["results"]):
             col.separator()
+            col.label(text=log.REPORT_TEXT)
             row = col.row(align=True)
             row.operator("hindsight.copy_diagnostics", icon='COPYDOWN')
             row.operator("wm.url_open", text="Report a bug", icon='URL').url = ISSUES_URL
@@ -353,7 +356,8 @@ class HINDSIGHT_OT_self_check(bpy.types.Operator):
 class HINDSIGHT_OT_copy_diagnostics(bpy.types.Operator):
     bl_idname = "hindsight.copy_diagnostics"
     bl_label = "Copy Diagnostics"
-    bl_description = "Copy versions, settings and recent log lines to the clipboard for a bug report"
+    bl_description = ("Copy versions, settings and recent log lines to the clipboard for a bug report. Names in your file "
+                      "and file paths are replaced, and nothing is sent")
 
     def execute(self, context):
         text = diagnostics_text()

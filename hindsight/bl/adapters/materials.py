@@ -422,7 +422,8 @@ def _make_again(muid: str, rec: dict, coll: str):
         idmap.note(m, muid)
         return m
     except Exception as e:
-        log.error_once(("mat_new", str(e)), f"could not make the {coll[:-1]} {name} again: {e}", e)
+        log.error_once(("mat_new", str(e)), f"could not make the {coll[:-1]} {name} again: {e}", e,
+                       name=(coll[:-1], name))
         return None
 
 
