@@ -1695,10 +1695,11 @@ def _jump_matches(j, seen: dict) -> bool:
 
 
 def _written(ob, written):
-    """D205: the mesh a jump wrote for ob (by name, which Blender's undo keeps), when ob doesn't use it now (a jump
-    across a change of mesh), else ob's mesh"""
-    me = bpy.data.meshes.get(written[0]) if written else None
-    return me if me is not None else ob.data
+    """D205: the mesh a jump wrote for ob (its session_uid, which Blender's undo and a rename keep), when ob doesn't use
+    it now (a jump across a change of mesh), else ob's mesh"""
+    if not written or ob.data.session_uid == written[0]:
+        return ob.data
+    return next((me for me in bpy.data.meshes if me.session_uid == written[0]), ob.data)
 
 
 @guard.guarded("datarec")
@@ -1746,8 +1747,8 @@ def _on_undo(direction: str):
                 if ob is None:
                     continue
                 me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
-                if me is not None and me != ob.data:
-                    # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
+                if me is not None and me != ob.data and mesh_owned_elsewhere(ob):
+                    # D205: the mesh it uses now is another object's to record: its state is of the one the jump wrote
                     from . import meshio
                     snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
                     rt._STATES[m] = MeshState(snap.counts, snap.arrays, _state(m).values)

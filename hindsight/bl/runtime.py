@@ -1976,7 +1976,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             # in every mode: without it any undo that left the values alone was taken for this jump's (#446)
             fp = pushing and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
-                meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
+                meshes[target] = [mesh_fingerprint(ob), None, ob.data.session_uid]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target), bool(acc and acc.get("ordered")),
