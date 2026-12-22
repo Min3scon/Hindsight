@@ -296,7 +296,8 @@ def _history_parts(h, cached, loc, step_bytes, built: list) -> list:
         SAVE_WORK["built"] += 1
         lens = [len(b) for b in blobs]
         del blobs
-        p = _Part(part, base + i, {"n": j - i, "len": len(part), "crc": crc, "begin": begin},
+        p = _Part(part, base + i, {"n": j - i, "len": len(part), "crc": crc, "begin": begin,
+                                       "steps": _steps_crc(lens, crcs)},
                   accumulate(lens[:-1], initial=begin), lens, crcs)
         p.hold(ents[i:j])
         out.append(p)
@@ -404,6 +405,12 @@ def index_doc(index, index_copy):
 _PART_HEAD, _PART_ROW = struct.Struct("<4sQII"), struct.Struct("<QI")      # format5.rs: magic, first, n, metas; a step
 
 
+def _steps_crc(lens, crcs) -> int:
+    """CRC-32 of a step part's step table, listed in the index part: tells the part from every other one, also when
+    one of the two is damaged. Builds before it ignore it, and a file of theirs has none."""
+    return crc32(b"".join(_PART_ROW.pack(n, c) for n, c in zip(lens, crcs))) & 0xFFFFFFFF
+
+
 def _is_another(p, pd) -> bool:
     """Whether `p`, which isn't the step part the index part lists as `pd`, is a different one (Blender followed a
     damaged pointer to it) and not that one damaged: its step table is sound and has other sizes, or nothing in it
@@ -415,6 +422,8 @@ def _is_another(p, pd) -> bool:
     end = _PART_HEAD.size + _PART_ROW.size * n
     if end + 4 > len(mv) or crc32(mv[:end]) & 0xFFFFFFFF != _U32.unpack_from(mv, end)[0]:
         return False
+    if "steps" in pd:
+        return crc32(mv[_PART_HEAD.size:end]) & 0xFFFFFFFF != pd["steps"]
     at = begin = end + 4 + ml + 4
     pieces = [(end + 4, ml, _U32.unpack_from(mv, begin - 4)[0] if begin <= len(mv) else None)]
     for size, crc in _PART_ROW.iter_unpack(mv[_PART_HEAD.size:end]):
@@ -469,6 +478,9 @@ def registry_from_format5(index, index_copy, take):
                         metas = None                    # sound, but not this part's steps: all of them are lost
                     else:           # #69: checked finer; its steps found from the step table or by prefix
                         metas, rows = ENGINE.part_salvage(p, n, int(pd.get("begin", 0)))
+                        if ("steps" in pd and rows is not None and None not in rows
+                                and _steps_crc([r[1] for r in rows], [r[2] for r in rows]) != pd["steps"]):
+                            metas = rows = None         # found without its step table: another part's steps
                     metas = json.loads(bytes(metas).decode("utf-8")) if metas is not None else []
                     if rows is not None:
                         got = []

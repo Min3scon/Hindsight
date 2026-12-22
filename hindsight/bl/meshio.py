@@ -164,6 +164,23 @@ def _sound_numbers(c, fo, ev, cv, ce) -> bool:
     return _in_range(ev, c["POINT"]) and _in_range(cv, c["POINT"]) and _in_range(ce, c["EDGE"])
 
 
+def _check_sizes(name: str, c: dict, arrays: dict, need=()) -> None:
+    """DamagedMesh unless each saved array has the size its elements need (`need`: and is there)."""
+    for key in (*need, *arrays):
+        arr = arrays.get(key)
+        if key in TOPO_KEYS:
+            want = {EDGE_VERTS_KEY: 2 * c["EDGE"], FACE_OFFSETS_KEY: c["FACE"] + 1}.get(key, c["CORNER"])
+            if key == FACE_OFFSETS_KEY and not c["FACE"]:
+                continue                    # none, or a lone 0: never written
+        elif is_extra(key):
+            continue                        # write_extras looks at these: the rest of the step is still good
+        else:
+            _name, domain, dtype_name = split_key(key)
+            want = c[domain] * CHANNEL_TYPES[dtype_name][1] if domain in c and dtype_name in CHANNEL_TYPES else None
+        if (key in need and want) if arr is None else (want is not None and np.size(arr) != want):
+            raise DamagedMesh(f"the saved shape of '{name}' is damaged")
+
+
 def is_sound(me) -> bool:
     """Every edge, corner and face number points inside the mesh. Reads the stored numbers only: Blender
     follows them without a check in all it derives (triangles, normals, BMesh)."""
@@ -340,9 +357,21 @@ def read_images_named(ob, images) -> dict:
     return out
 
 
+def _say_size(what: str) -> None:
+    """Said once per open file: a picture or shape key Hindsight saved at another size is left as it is."""
+    from . import log, runtime
+    text = f"{what} has another size than the one Hindsight saved, so it was left as it is"
+    if text not in [t for _s, t in runtime.load_notes]:
+        runtime.load_notes.append(("WARNING", text))
+        log.warn(text)
+
+
 def _write_image(name: str, arr) -> None:
     img = bpy.data.images.get(name)
-    if img is None or arr is None or img.size[0] * img.size[1] * 4 != arr.size:
+    if img is None or arr is None:
+        return
+    if img.size[0] * img.size[1] * 4 != arr.size:
+        _say_size(f"The image '{name}'")
         return
     img.pixels.foreach_set(arr)
     img.update()
@@ -451,6 +480,9 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
     if key is None:
         return
     blocks = list(key.key_blocks)
+    for kb in blocks:
+        if kb.name in sk_arrays and sk_arrays[kb.name].size != n * 3:
+            _say_size(f"The shape key '{kb.name}' of '{ob.name}'")
     if rebuilt or any(len(sk_points(kb)) != n for kb in blocks):
         pos = np.empty(n * 3, np.float32)
         me.attributes["position"].data.foreach_get("vector", pos)
@@ -563,6 +595,7 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     vertex group weights and shape keys are put back too (D43)."""
     c = snap.counts
     a = snap.arrays
+    _check_sizes(me.name, c, a, (POSITION_KEY, *TOPO_KEYS))
     # an older build could record a damaged mesh: such a step is never written (#355)
     if not _sound_numbers(c, a.get(FACE_OFFSETS_KEY), a.get(EDGE_VERTS_KEY, ()),
                           a.get(CORNER_VERT_KEY, ()), a.get(CORNER_EDGE_KEY, ())):
@@ -603,6 +636,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
 
 def write_changes(me, arrays: dict, keys, removed=(), ob=None) -> None:
     extra, extra_removed = {}, []
+    _check_sizes(me.name, counts(me), {k: arrays[k] for k in keys
+                                       if k in arrays and k not in removed and k not in TOPO_KEYS})
     for key in keys:
         if key in TOPO_KEYS or key == "__TOPO__":
             continue

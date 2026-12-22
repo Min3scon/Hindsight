@@ -88,7 +88,14 @@ def restore(obj, arr) -> None:
     mesh's name, its materials (the load brings copies of them: they are put back and dropped) and its
     modifiers. Not in Sculpt Mode (the caller leaves it first)."""
     from . import idmap
-    raw = unpack(arr)
+    from .meshio import DamagedMesh, is_sound
+    damaged = DamagedMesh(f"the saved shape of '{obj.data.name}' is damaged")
+    try:
+        raw = unpack(arr)
+    except (ValueError, IndexError) as e:
+        raise damaged from e
+    if not any(code == b"ME\x00\x00" for _at, code, _n in blend_blocks(raw)):
+        raise damaged                   # Blender itself would read it, without our checks
     old = obj.data
     name = old.name
     uid = old.get(idmap.UID_PROP)
@@ -103,7 +110,13 @@ def restore(obj, arr) -> None:
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
-    new = dst.meshes[0]
+    new = dst.meshes[0] if dst.meshes else None
+    if new is None or not is_sound(new):
+        for cat, had in before.items():
+            coll = getattr(bpy.data, cat)
+            for idb in [x for x in coll if x not in had] if cat != "shape_keys" else ():
+                coll.remove(idb)
+        raise damaged
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):
             new.materials[i] = m

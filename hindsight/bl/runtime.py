@@ -857,20 +857,20 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 return
             if mode != "OBJECT" and is_active:
                 bpy.ops.object.mode_set(mode="OBJECT")
-            if multires.MR_KEY in st.light:
-                multires.restore(obj, st.light[multires.MR_KEY])
-                me = obj.data
-                _read_back(obj, st)
-            elif "__TOPO__" in keys:
-                try:
+            try:
+                if multires.MR_KEY in st.light:
+                    multires.restore(obj, st.light[multires.MR_KEY])
+                    me = obj.data
+                    _read_back(obj, st)
+                elif "__TOPO__" in keys:
                     meshio.write_snapshot(me, st.to_snapshot(), ob=obj)
-                except meshio.DamagedMesh:
-                    if mode != "OBJECT" and is_active:
-                        bpy.ops.object.mode_set(mode=mode)
-                    raise
-            else:
-                meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys,
-                                     st.removed, ob=obj)
+                else:
+                    meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys,
+                                         st.removed, ob=obj)
+            except meshio.DamagedMesh:
+                if mode != "OBJECT" and is_active:
+                    bpy.ops.object.mode_set(mode=mode)
+                raise
             if mode != "OBJECT" and is_active:
                 bpy.ops.object.mode_set(mode=mode)
                 d = obj.data
