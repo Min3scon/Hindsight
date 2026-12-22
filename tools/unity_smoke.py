@@ -145,7 +145,7 @@ def smoke(exe, version, source=None):
         row.update({m: "ok" for m in re.findall(r"^SMOKE ok (\w+)", log, re.M)})
         fail = re.search(r"^SMOKE FAIL (.*)$", log, re.M)
         if fail or rc != 0:
-            missing = next((c for c in CHECKS if c not in row), last)
+            missing = last if source else next((c for c in CHECKS if c not in row), last)
             row[missing] = fail.group(1) if fail else f"Unity ended with {rc}"
             return False
         return row["compile"] == "ok"

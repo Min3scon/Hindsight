@@ -239,7 +239,12 @@ namespace Hindsight.Editor
         {
             // Unity's own scene loads going into and out of Play Mode are no scene steps (#183). Kept in SessionState and
             // watched from here, as a domain reload can come in between and Configure runs only after it.
-            EditorApplication.playModeStateChanged += change => SessionState.SetBool(PlayModeChangeKey, change != PlayModeStateChange.EnteredEditMode);
+            EditorApplication.playModeStateChanged += change =>
+            {
+                SessionState.SetBool(PlayModeChangeKey, change != PlayModeStateChange.EnteredEditMode);
+                // Without a domain reload (the default from Unity 6000.7) nothing else closes a preview before Play Mode.
+                if (change == PlayModeStateChange.ExitingEditMode && HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            };
             HindsightSettings.Changed += Configure;
             EditorApplication.delayCall += Configure;
             AssemblyReloadEvents.beforeAssemblyReload += Shutdown;
@@ -1431,7 +1436,11 @@ namespace Hindsight.Editor
         private static Func<UnityEngine.Object> SettingsGetter(Type type, string method)
         {
             MethodInfo getter = type?.GetMethod(method, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-            if (getter == null) return () => null;
+            if (getter == null)
+            {
+                Debug.LogWarning("Hindsight can't record scene lighting changes in Unity " + Application.unityVersion + ": " + method + " is gone. Everything else is recorded.");
+                return () => null;
+            }
             try { return (Func<UnityEngine.Object>)Delegate.CreateDelegate(typeof(Func<UnityEngine.Object>), getter); }
             catch (ArgumentException) { return () => getter.Invoke(null, null) as UnityEngine.Object; }
         }

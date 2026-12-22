@@ -19,7 +19,24 @@ public static class HindsightSmoke
     public static void Reopen() => Run(ReopenSteps());
 
     private static string SceneId => HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene());
+    private static string Kinds()
+    {
+        var kinds = new System.Collections.Generic.List<string>();
+        using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(SceneId))
+            for (int i = 0; i < history.Count; i++) kinds.Add(history.ReadAt(i).Kind);
+        return string.Join(", ", kinds);
+    }
     private static int Steps => HindsightRestore.Instance.Length(SceneId);
+
+    /// <summary>What each step after <paramref name="saved"/> changed, for the failure's text.</summary>
+    private static string Added(int saved)
+    {
+        var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+        string text = "";
+        for (int i = saved + 1; i <= Steps; i++)
+            text += "; step " + i + ": " + string.Join(" / ", writer.StateAt(SceneId, i - 1, out _).Clone().Differences(writer.StateAt(SceneId, i, out _), 20));
+        return text;
+    }
 
     private static IEnumerator RecordSteps()
     {
@@ -65,7 +82,7 @@ public static class HindsightSmoke
         int saved = int.Parse(File.ReadAllText(CountFile));
         yield return Until(() => Steps > 0, "the saved history");
         yield return Wait(2);
-        Check(Steps == saved, "the scene had " + saved + " steps and has " + Steps + " after reopening");
+        Check(Steps == saved, "the scene had " + saved + " steps and has " + Steps + " after reopening: " + Kinds() + Added(saved));
         foreach (object wait in Walk()) yield return wait;
         Pass("reopen");
     }
