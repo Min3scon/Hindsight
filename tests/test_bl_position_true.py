@@ -272,7 +272,8 @@ def deleted_and_back(kinds):
     bpy.ops.ed.undo_push(message="Delete")
     datarec.finish_operation("Delete")
     assert bpy.data.objects.get("Ball") is None
-    d.jump(0.0)
+    C.view_layer.objects.active = bpy.data.objects["Other"]
+    runtime.global_goto(C, 0, True)
     d.native("undo", 2)
     h = d.hist("Ball")
     assert h.cursor == len(kinds) and not h.away(), (kinds, h.cursor, h.off, h.loose, d.log)
