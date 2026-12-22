@@ -5,8 +5,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import meshio, runtime
-from hindsight.core.history import Entry
-from hindsight.core.types import Snapshot, Step, TOPO
+from hindsight.core import codec
 from tests.test_bl_outside_backup import setup, NAME
 
 
@@ -45,17 +44,25 @@ def test_cost():
         H.enter(ob, "OBJECT")
         snap, t = ms(lambda: meshio.read_snapshot(me))
         rows.append(f"  read the mesh {t:.1f} ms, raw {snap.nbytes()} B, channels {sorted(snap.arrays)}")
-        empty = Snapshot(dict.fromkeys(snap.counts, 0), {})
-        for name, a, b in (("same,same", snap, snap), ("empty,mesh", empty, snap)):
-            for hc in (0, 1, 2):
-                try:
-                    st = Step(seq=1, label="c", mode="OBJECT", target="u", time=0.0, kind=TOPO, before=a, after=b)
-                    blob, t = ms(lambda: Entry(st).to_bytes("auto", hc))
-                    rows.append(f"  {name} hc={hc}: {len(blob)} B ({100 * len(blob) / size:.1f}% of the .blend), {t:.1f} ms")
-                except Exception as e:
-                    rows.append(f"  {name} hc={hc}: {type(e).__name__}: {e}")
-        for k in sorted(snap.arrays):
-            rows.append(f"    {k}: raw {snap.arrays[k].nbytes}")
+        rows.append(f"  file compression on: {bpy.context.preferences.filepaths.use_file_compression}")
+        for k, arr in sorted(snap.arrays.items()):
+            bits = arr.reshape(-1).view(np.uint8 if arr.itemsize == 1 else np.uint32)
+            w = {"position|POINT|FLOAT_VECTOR": 3, ".edge_verts|EDGE|INT32_2D": 2, "UVMap|CORNER|FLOAT2": 2}.get(k, 1)
+
+            def packed(bits=bits, w=w):
+                if bits.dtype == np.uint8:
+                    return codec.compress(bits.tobytes(), "zstd")
+                g = bits.reshape(-1, w)
+                d = np.diff(g, axis=0, prepend=g[:1] * 0)          # from the element before, wrapping
+                return codec.compress(d.view(np.uint8).reshape(-1, 4 * w).T.tobytes(), "zstd")     # byte planes
+            out, t = ms(packed)
+            size1 = len(out[-1]) if isinstance(out, tuple) else len(out)
+            rows.append(f"  {k}: raw {arr.nbytes} B, packed {size1} B ({100 * size1 / size:.1f}% of the .blend), {t:.1f} ms")
+        bare = os.path.join(os.path.dirname(path), "bare.blend")
+        bpy.data.libraries.write(bare, {ob}, compress=False)
+        rows.append(f"  the object alone, uncompressed: {os.path.getsize(bare)} B")
+        steps = [len(e.to_bytes("auto")) for h in runtime.reg().histories.values() for e in h.entries]
+        rows.append(f"  its {len(steps)} strokes of 2% of the vertices: {sum(steps)} B")
     assert False, "\n" + "\n".join(rows)
 
 
