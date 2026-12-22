@@ -16,8 +16,8 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-import bmesh
 import bpy
+import bmesh
 import numpy as np
 
 import tests.harness as H
