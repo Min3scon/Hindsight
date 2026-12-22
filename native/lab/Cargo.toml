@@ -1,0 +1,11 @@
+[package]
+name = "hindsight_lab"
+version = "0.0.0"
+edition = "2021"
+description = "The engine lab: challengers measured against native/core. Never in a wheel, the C ABI or a package"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+hindsight_core = { path = "../core" }
+crc32fast = "1"

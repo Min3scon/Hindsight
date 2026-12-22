@@ -109,6 +109,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hindsight_lab"
+version = "0.0.0"
+dependencies = [
+ "crc32fast",
+ "hindsight_core",
+]
+
+[[package]]
 name = "hindsight_native"
 version = "0.26.0"
 dependencies = [

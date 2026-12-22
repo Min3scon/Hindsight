@@ -8,7 +8,7 @@ publish = false
 
 # The workspace (#203): this package is the Python binding; core/ is the engine with no Python in it, cabi/ its C ABI.
 [workspace]
-members = ["core", "cabi"]
+members = ["core", "cabi", "lab"]
 
 [lib]
 name = "hindsight_native"
