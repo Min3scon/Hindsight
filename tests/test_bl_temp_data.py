@@ -16,10 +16,10 @@ SIZES = [n for n in range(16, 480, 16) for _ in range(1000)]
 
 def _recorded():
     H.fresh()
-    mat = bpy.data.materials.new("Kept")
-    mat.use_fake_user = True
-    mat.diffuse_color = (0.25, 0.5, 0.75, 1.0)
-    return idmap.uid_of(mat, create=True), mat, loose._take("materials", mat, None, False)
+    tex = bpy.data.textures.new("Kept", "CLOUDS")
+    tex.use_fake_user = True
+    tex.noise_scale = 0.25
+    return idmap.uid_of(tex, create=True), loose._take("textures", tex, None, False)
 
 
 def _reread(uid, c):
@@ -41,25 +41,25 @@ def _reread(uid, c):
 
 
 def test_comparing_with_a_snapshot_takes_nothing_from_other_objects():
-    uid, _mat, c = _recorded()
+    uid, c = _recorded()
     for i in range(20):
         _same, bad = _reread(uid, c)
         assert bad == [], f"round {i}: {len(bad)} other objects changed, (length, length now): {bad[:3]}"
 
 
 def test_comparing_with_a_snapshot_still_tells_same_from_changed():
-    uid, _mat, c = _recorded()
+    uid, c = _recorded()
     path = os.path.join(tempfile.mkdtemp(prefix="hs_test_"), "a.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)
-    mat = bpy.data.materials["Kept"]
-    now = loose._take("materials", mat, None, False)
+    tex = bpy.data.textures["Kept"]
+    now = loose._take("textures", tex, None, False)
     now[1] = c[1]
-    assert _reread(uid, now)[0] is True, "an unchanged material reads as changed"
-    mat.diffuse_color = (0.25, 0.5, 0.5, 1.0)
-    now = loose._take("materials", mat, None, False)
+    assert _reread(uid, now)[0] is True, "an unchanged texture reads as changed"
+    tex.noise_scale = 0.5
+    now = loose._take("textures", tex, None, False)
     now[1] = c[1]
-    assert _reread(uid, now)[0] is False, "a changed material reads as unchanged"
+    assert _reread(uid, now)[0] is False, "a changed texture reads as unchanged"
 
 
 if __name__ == "__main__":
