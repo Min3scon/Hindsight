@@ -174,7 +174,17 @@ namespace Hindsight.Editor
     {
         // Scenes have their own history; code would recompile on every walk, so it is left out.
         // A scene's .hindsight file is its history, not an asset change: walking it back would overwrite the history (#224).
-        private static readonly string[] Unrecorded = { ".unity", "." + HindsightFile.Extension, ".cs", ".asmdef", ".asmref", ".dll", ".rsp" };
+        // A .meta is its asset's other half, never an asset. Native plugins are code like a .dll; some are folders (.bundle).
+        private static readonly string[] Unrecorded =
+        {
+            ".unity", "." + HindsightFile.Extension, ".meta", ".cs", ".asmdef", ".asmref", ".dll", ".rsp", ".winmd",
+            ".so", ".dylib", ".bundle", ".framework", ".a", ".lib", ".jar", ".aar", ".androidlib", ".java", ".kt", ".jslib", ".jspre",
+            ".c", ".cc", ".cpp", ".h", ".m", ".mm", ".swift"
+        };
+        // Names Windows opens a device for, whatever follows the first dot.
+        private static readonly System.Text.RegularExpressions.Regex Device = new System.Text.RegularExpressions.Regex(
+            @"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$) *(\.|\z)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         private static AssetBlobStore store;
         // guid -> the hashes of the asset's file and .meta on disk, as last recorded or shown
         private static readonly Dictionary<string, (string File, string Meta)> known = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
@@ -226,21 +236,37 @@ namespace Hindsight.Editor
         {
             if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) || !UnderAssets(path) || AssetDatabase.IsValidFolder(path)
                 || HindsightRecordFilter.ExcludesAsset(path)) return false;
-            foreach (string extension in Unrecorded)
-                if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return false;
+            foreach (string part in path.Split('/'))
+                foreach (string extension in Unrecorded)
+                    if (part.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return false;
             return true;
         }
 
         /// <summary>A step's asset path names a file under the project's Assets folder: a walk writes it, and a step can
-        /// come from a crafted or shared .hindsight file (the review on #173, problem 8). No "..", "." or empty part, no
-        /// backslash, drive or control character, and its full path under Assets.</summary>
+        /// come from a crafted or shared .hindsight file (the review on #173, problem 8). No empty part, none that starts
+        /// with a dot ("..", and names Unity never imports), no backslash, drive or control character, its full path under
+        /// Assets, and the name the disk will really use: Windows drops a part's last dots and spaces.</summary>
         private static bool UnderAssets(string path)
         {
             foreach (char c in path) if (c < 32 || c == '\\' || c == ':') return false;
-            foreach (string part in path.Split('/')) if (part.Length == 0 || part == "." || part == "..") return false;
+            string folder = Path.GetDirectoryName(Application.dataPath);
+            foreach (string part in path.Split('/'))
+            {
+                if (part.Length == 0 || part[0] == '.' || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return false;
+                if (Path.DirectorySeparatorChar == '\\' && (Device.IsMatch(part) || IsShortName(folder, part))) return false;
+                folder = Path.Combine(folder, part);
+            }
             string assets = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             try { return Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Application.dataPath), path)).StartsWith(assets, StringComparison.OrdinalIgnoreCase); }
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException) { return false; }
+        }
+
+        /// <summary>The name is there only as Windows' short name (LONGNA~1.TXT) of a file the folder lists under another.</summary>
+        private static bool IsShortName(string folder, string name)
+        {
+            string path = Path.Combine(folder, name);
+            return name.IndexOf('~') >= 0 && (File.Exists(path) || Directory.Exists(path))
+                && !Array.Exists(Directory.GetFileSystemEntries(folder), e => string.Equals(Path.GetFileName(e), name, StringComparison.OrdinalIgnoreCase));
         }
 
         // ---- Recording

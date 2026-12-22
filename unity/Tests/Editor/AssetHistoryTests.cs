@@ -296,6 +296,56 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void TheHistoryFileIsNeverAnAssetChange() => Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/Level.hindsight"));
 
+        // A step's asset is named as the disk names it, and is of a kind a recording stores.
+        [TestCase("Name.txt.", false)]
+        [TestCase("Name.txt ", false)]
+        [TestCase("Sub./Name.txt", false)]
+        [TestCase("Sub /Name.txt", false)]
+        [TestCase(".Sub/Name.txt", false)]
+        [TestCase("Name.txt.meta", false)]
+        [TestCase("Name.so", false)]
+        [TestCase("Name.bundle/Contents/Name", false)]
+        [TestCase("Name.v2.txt", true)]
+        [TestCase("Name~1.txt", true)]
+        [TestCase("Console.mat", true)]
+        public void OnlyWhatARecordingStoresIsRecordable(string name, bool recordable)
+            => Assert.AreEqual(recordable, HindsightAssetHistory.Recordable(Folder + "/" + name));
+
+        [TestCase("Nul.txt")]
+        [TestCase("com1.mat")]
+        [TestCase("Aux")]
+        [TestCase("Con .txt")]
+        [Platform(Include = "Win")]
+        public void ADeviceNameIsNotAnAsset(string name) => Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/" + name));
+
+        [Test]
+        public void ARestoreWritesNoOtherNameThanTheStepGives()
+        {
+            string hash = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text"));
+            string guid = Guid.NewGuid().ToString("N");
+            HindsightAssetHistory.Restore(new Dictionary<string, AssetChange>
+                { [guid] = new AssetChange { guid = guid, path = Folder + "/Other.txt.", after = hash, metaAfter = "" } });
+            Assert.IsFalse(File.Exists(Folder + "/Other.txt"));
+        }
+
+        [Test]
+        [Platform(Include = "Win")]
+        public void AShortNameIsNotTheFilesOwnName()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                File.WriteAllText(Path.Combine(folder, "LongFileName.txt"), "");
+                Assume.That(File.Exists(Path.Combine(folder, "LONGFI~1.TXT")), "this drive makes no short names");
+                Assert.IsTrue(HindsightAssetHistory.IsShortName(folder, "LONGFI~1.TXT"));
+                File.WriteAllText(Path.Combine(folder, "Own~1.txt"), "");
+                Assert.IsFalse(HindsightAssetHistory.IsShortName(folder, "own~1.txt"), "a file's own name may look like one");
+                Assert.IsFalse(HindsightAssetHistory.IsShortName(folder, "New~1.txt"), "and so may a new file's");
+            }
+            finally { Directory.Delete(folder, true); }
+        }
+
         // The review on #173, problem 8: a step's asset path and hashes come from a file that can be crafted or shared.
         [Test]
         public void AWalkNeverWritesOutsideTheProject()
