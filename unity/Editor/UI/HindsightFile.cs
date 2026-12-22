@@ -139,7 +139,7 @@ namespace Hindsight.Editor
             try
             {
                 if (bytes == null || bytes.Length < HeaderSize || bytes[0] != Magic[0] || bytes[1] != Magic[1] || bytes[2] != Magic[2] || bytes[3] != Magic[3] || bytes[4] != Version) return found;
-                long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
+                long indexLength = BitConverter.ToUInt32(bytes, 5);
                 if (indexLength <= 0 || indexLength > bytes.Length - HeaderSize) return found;
                 Doc doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength))));
                 if (doc != null && doc.format > 5) throw new InvalidDataException("it was written by a newer Hindsight (format " + doc.format + ")");
@@ -201,7 +201,7 @@ namespace Hindsight.Editor
                 throw new InvalidDataException("it is not a Hindsight history file");
             if (bytes[4] != Version)
                 throw new InvalidDataException(bytes[4] > Version ? "it was written by a newer Hindsight (file version " + bytes[4] + ")" : "its file version " + bytes[4] + " is unknown");
-            long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
+            long indexLength = BitConverter.ToUInt32(bytes, 5);
             if (indexLength == 0 || indexLength > bytes.Length - HeaderSize) throw new InvalidDataException("its index part is cut short");
             Doc doc;
             try { doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength)))); }
