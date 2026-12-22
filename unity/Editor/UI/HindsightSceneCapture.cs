@@ -91,6 +91,9 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
+        // Per scene the objects named by the steps it moved over.
+        private static int undoGroup;
+        private static readonly Dictionary<string, HashSet<string>> undoCrossed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -143,8 +146,16 @@ namespace Hindsight.Editor
             return new HindsightSceneHistory(snapshot, sceneId);
         }
 
+        /// <summary>A history file arrived or changed: what was read before is read again (not while recording).</summary>
+        internal static void FileImported()
+        {
+            if (snapshot == null) return;
+            snapshot = null;
+            HistoryChanged?.Invoke();
+        }
+
         /// <summary>Deleted assets (#198): the engine journal's and every .hindsight file's steps that hold them keep
-        /// only their identity, and a deleted scene's history goes.</summary>
+        /// only their identity. A deleted scene's own history stays, for when the scene comes back (#310).</summary>
         public static void PurgeAssets(IEnumerable<string> assetGuids)
         {
             string[] files = Directory.GetFiles(Application.dataPath, "*." + HindsightFile.Extension, SearchOption.AllDirectories);
@@ -181,13 +192,17 @@ namespace Hindsight.Editor
             if (defaultWriter != null && LastError != null)
                 throw new InvalidOperationException("Resolve the capture error before clearing history so pending changes in other Scenes are not discarded.", LastError);
 
+            long? seen = (defaultWriter ?? snapshot)?.FileSeen(sceneId); // the file whose steps the user was asked about
             return WhileStopped(() =>
             {
                 snapshot = null;
-                HindsightUndoSteps.instance.Forget(sceneId);
                 if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)) return 0;
                 using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
-                    return writer.ClearScene(sceneId, keepLastSteps);
+                {
+                    int cleared = writer.ClearScene(sceneId, keepLastSteps, seen);
+                    HindsightUndoSteps.instance.Forget(sceneId);
+                    return cleared;
+                }
             });
         }
 
@@ -198,12 +213,19 @@ namespace Hindsight.Editor
             HindsightPreferences prefs = HindsightSettings.Preferences;
             bool resumeRecording = prefs != null && prefs.recordingEnabled;
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
-            StopCapture();
-            HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
-
-            try { return action(); }
+            // Deleting or writing a .hindsight file raises projectChanged, and so Configure: a second writer would open the
+            // journal in the middle of the action, and record into a file that is then replaced.
+            bool outer = configuring;
+            configuring = true;
+            try
+            {
+                StopCapture();
+                HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
+                return action();
+            }
             finally
             {
+                configuring = outer;
                 // The timeline's histories may have read the journal while capture stopped: drop them.
                 snapshot = null;
                 CaptureSessionChanged?.Invoke();
@@ -518,12 +540,19 @@ namespace Hindsight.Editor
 
         private static readonly Dictionary<string, int> sceneReads = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        /// <summary>The history IDs of the scene's left-out objects (#271), which never enter a catch-up step.</summary>
+        /// <summary>The history IDs of the scene's left-out objects (#271) and of its hidden ones, which never enter a
+        /// catch-up step: a history from before may hold hidden objects, and a step that deletes them there would make a
+        /// jump before it build them a second time.</summary>
         private static HashSet<string> LeftOutIds(Scene scene)
         {
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (GameObject root in scene.GetRootGameObjects())
-                Walk(root.transform, g => { if (HindsightRecordFilter.Excludes(g)) ids.Add(GetObjectIdForHistory(g)); });
+            void Add(Transform transform, bool hidden)
+            {
+                hidden |= (transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0;
+                if (hidden || HindsightRecordFilter.Excludes(transform.gameObject)) ids.Add(GetObjectIdForHistory(transform.gameObject));
+                foreach (Transform child in transform) Add(child, hidden);
+            }
+            foreach (GameObject root in scene.GetRootGameObjects()) Add(root.transform, false);
             return ids.Count > 0 ? ids : null;
         }
 
@@ -911,10 +940,16 @@ namespace Hindsight.Editor
                 undoOpen = true;
                 EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
                 undoName = (redo ? "Redo " : "Undo ") + name;
+                undoGroup = group;
+                undoCrossed.Clear();
                 undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-                    writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
+                    string branch = writer.BranchOf(sceneId);
+                    int from = writer.Position(sceneId), to = redo ? step : step - 1;
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed)) undoCrossed[sceneId] = crossed = new HashSet<string>(StringComparer.Ordinal);
+                    crossed.UnionWith(writer.ObjectsBetween(sceneId, branch, from, branch, to));
+                    writer.MoveCursor(sceneId, branch, to);
                     HistoryChanged?.Invoke();
                 }) > 0;
             });
@@ -932,7 +967,33 @@ namespace Hindsight.Editor
                 if (pending && pendingSerial == undoSerial) CommitPending();
                 undoSerial = -1;
                 operationSerial++;
+                RecordKeptByUndo();
             });
+        }
+
+        /// <summary>A change made without Undo is a step of its own, or part of one, but Unity's undo leaves it in the scene
+        /// while the position moves back over it: what stayed becomes one step at the new position, or the history would
+        /// lose it. Every object those steps name is compared: one may be changed both with and without Undo (#394).</summary>
+        private static void RecordKeptByUndo()
+        {
+            if ((StepWriter ?? defaultWriter) is EngineStepWriter writer)
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    Scene scene = SceneManager.GetSceneAt(i);
+                    if (!IsCaptureScene(scene)) continue;
+                    string sceneId = SceneIdOf(scene);
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed)) continue;
+                    try
+                    {
+                        SceneStep step = writer.StateNow(sceneId).StepToLive(crossed, FindLive, GetObjectIdForHistory, LiveValues, sceneId, undoName);
+                        if (step.Objects.Count == 0) continue;
+                        step.UtcTicks = DateTime.UtcNow.Ticks;
+                        writer.Write(step);
+                        HindsightUndoSteps.instance.Recorded(undoGroup, sceneId, writer.Position(sceneId));
+                    }
+                    catch (Exception exception) { ReportCaptureError(exception); }
+                }
+            undoCrossed.Clear();
         }
 
         /// <summary>Objects added or removed without Undo report nothing but a hierarchy change. A root count
@@ -1320,6 +1381,14 @@ namespace Hindsight.Editor
             if (!lastValues.TryGetValue(id, out Dictionary<string, string> values))
                 values = Store(id, HindsightPropertyValues.Read(target));
             return values;
+        }
+
+        /// <summary>The values as they are now: the last read ones while Unity's dirty count has not moved since.</summary>
+        private static Dictionary<string, string> LiveValues(UnityEngine.Object target)
+        {
+            int id = target.GetInstanceID();
+            return lastValues.TryGetValue(id, out Dictionary<string, string> values) && dirtyCounts.TryGetValue(id, out int count)
+                && count == EditorUtility.GetDirtyCount(id) ? values : HindsightPropertyValues.Read(target);
         }
 
         /// <summary>Records the values last read, with the dirty count they go with, so the dirty check sees only

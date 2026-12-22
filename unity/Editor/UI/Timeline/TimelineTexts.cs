@@ -115,10 +115,10 @@ namespace Hindsight.Editor.Timeline
 
         public static string DeleteEarlierQuestion(int steps) =>
             "Delete the " + Number(steps) + (steps == 1 ? " step" : " steps") + " before the current one to free space? "
-            + "The scene as it is now becomes the start; later steps stay. This can't be undone.";
+            + "The scene as it is now becomes the start; later steps and other branches stay. This can't be undone.";
 
         public const string ClearQuestion =
-            "Delete this scene's whole history? The scene as it is now becomes the start. This can't be undone.";
+            "Delete this scene's whole history, with every branch? The scene as it is now becomes the start. This can't be undone.";
 
         public static string ActionText(TimelineMessageAction action)
         {

@@ -88,6 +88,58 @@ namespace Hindsight.Editor.Tests
             AssertAt(sceneId, 2, 2);
         }
 
+        /// <summary>Unity's undo leaves what a script did without Undo in the scene, so the history must hold it too.</summary>
+        [UnityTest]
+        public IEnumerator UndoKeepsWhatWasDoneWithoutUndoInTheHistory()
+        {
+            GameObject go = null;
+            yield return OneEdit("HS_Undone", g => go = g, 2);
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Undo.IncrementCurrentGroup();
+            var plain = new GameObject("HS_NoUndo");
+            EditorSceneManager.MarkSceneDirty(scene);
+            yield return Quiet();
+            AssertAt(sceneId, 3, 3);
+
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(0, go.transform.localPosition.x, "Unity undid the move");
+            Assert.IsTrue(plain != null, "and left the object made without Undo");
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "the recorded state is the scene");
+
+            Undo.PerformRedo();
+            yield return Quiet();
+            Assert.AreEqual(2, go.transform.localPosition.x, "Unity redid the move");
+            CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "after redo too");
+        }
+
+        [UnityTest]
+        public IEnumerator UndoKeepsWhatTheSameStepChangedWithoutUndoOnTheSameObject()
+        {
+            GameObject go = null;
+            yield return OneEdit("HS_Both", g => go = g, 2);
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(go.transform, "Move HS_Both");
+            go.transform.localPosition = new Vector3(5, 0, 0);
+            go.AddComponent<BoxCollider>();
+            yield return Quiet();
+            AssertAt(sceneId, 3, 3);
+
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(2, go.transform.localPosition.x, "Unity undid the move");
+            Assert.IsTrue(go.GetComponent<BoxCollider>() != null, "and left the component added without Undo");
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "the recorded state is the scene");
+
+            Undo.PerformRedo();
+            yield return Quiet();
+            Assert.AreEqual(5, go.transform.localPosition.x, "Unity redid the move");
+            CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "after redo too");
+        }
+
         [UnityTest]
         public IEnumerator UndoThenCreateThenUndoAndRedoTheCreation()
         {

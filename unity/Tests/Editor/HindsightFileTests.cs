@@ -20,7 +20,8 @@ namespace Hindsight.Editor.Tests
     {
         // An asset that exists: the baseline policy turns a .hnd step of a missing scene into an asset-deleted marker.
         private static readonly string Scene = AssetDatabase.AssetPathToGUID("Packages/com.hindsight/package.json");
-        private const string TestFolder = "Assets/HS198Test";
+        // A new one for each test: Unity gives a scene made at a deleted one's path the same GUID, and the recycle bin keeps every run's files.
+        private string TestFolder;
         private string folder;
         private int savedEvery;
 
@@ -33,6 +34,7 @@ namespace Hindsight.Editor.Tests
         [SetUp]
         public void SetUp()
         {
+            TestFolder = "Assets/HS198Test" + Guid.NewGuid().ToString("N");
             folder = Path.Combine(Path.GetTempPath(), "hs198-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             Assert.IsNotEmpty(Scene);
@@ -114,10 +116,322 @@ namespace Hindsight.Editor.Tests
             }
             using (EngineStepWriter writer = Open())
             {
-                Assert.AreEqual(1, writer.BranchesOf(Scene).Count);
+                Assert.AreEqual(2, writer.BranchesOf(Scene).Count, "the main branch stays (#311)");
+                Assert.AreEqual(18, writer.StepCount(Scene, JournalStepWriter.BranchId), "without the steps it shared with the ones deleted");
+                AssertSame(mainEnd, writer.StateAt(Scene, JournalStepWriter.BranchId, 18, out _), "the main branch still ends where it did");
                 Assert.AreEqual(5, writer.StepCount(Scene));
                 AssertSame(branchEnd, writer.StateAt(Scene, 5, out _), "the kept tail ends where the branch did");
             }
+        }
+
+        [Test]
+        public void DeletingEarlierStepsKeepsTheOtherBranches([Values(4, 0)] int keepLast)
+        {
+            string main = JournalStepWriter.BranchId, side;
+            SceneState mainEnd, sideEnd;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 10; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.MoveCursor(Scene, main, 3);
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o2", i));
+                side = writer.BranchOf(Scene);
+                Assert.AreNotEqual(main, side);
+                writer.MoveCursor(Scene, main, 10);
+                writer.Saved(Scene);
+                mainEnd = writer.StateAt(Scene, main, 10, out _).Clone();
+                sideEnd = writer.StateAt(Scene, side, 8, out _).Clone();
+                Assert.AreEqual(10 - keepLast, writer.ClearScene(Scene, keepLast));
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                CollectionAssert.AreEquivalent(new[] { main, side }, writer.BranchesOf(Scene), "the other branch is still there (#311)");
+                Assert.AreEqual(keepLast, writer.StepCount(Scene, main));
+                Assert.AreEqual(8, writer.StepCount(Scene, side), "with every step");
+                AssertSame(mainEnd, writer.StateAt(Scene, main, keepLast, out _), "the scene's branch ends where it did");
+                AssertSame(sideEnd, writer.StateAt(Scene, side, 8, out _), "the other branch ends where it did");
+            }
+        }
+
+        [Test]
+        public void KeepingFewerStepsThanComeAfterTheSceneKeepsWhereItIs()
+        {
+            string main = JournalStepWriter.BranchId;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 10; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.MoveCursor(Scene, main, 3);
+                SceneState now = writer.StateNow(Scene);
+                Assert.AreEqual(3, writer.ClearScene(Scene, 2), "only the steps before where the scene is (#314)");
+                Assert.AreEqual(7, writer.StepCount(Scene));
+                AssertSame(now, writer.StateNow(Scene), "the position is what the scene shows");
+            }
+        }
+
+        [Test]
+        public void ClearingNeverDeletesAHistoryFileThatArrived()
+        {
+            byte[] theirs;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Saved(Scene);
+                theirs = File.ReadAllBytes(File5);
+                writer.Write(JournalTests.Move(Scene, "o1", 2));
+                writer.Saved(Scene);
+                File.WriteAllBytes(File5, theirs);
+                Assert.Throws<InvalidOperationException>(() => writer.ClearScene(Scene));
+                Assert.AreEqual(2, writer.StepCount(Scene), "nothing was cleared");
+            }
+            CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5), "the file that arrived is byte for byte as it was");
+            using (EngineStepWriter writer = Open()) Assert.AreEqual(1, writer.ClearScene(Scene), "the scene's own file, once read, can go");
+            Assert.IsFalse(File.Exists(File5));
+        }
+
+        [Test]
+        public void StepsNotSavedAtTheLastCloseAreNeverAddedAfterAnotherFilesSteps([Values("a newer version", "a teammate's steps", "the same file")] string which)
+        {
+            string main = JournalStepWriter.BranchId, other = Path.Combine(folder, "other.journal");
+            SceneState mine;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.Saved(Scene);
+            }
+            byte[] ours = File.ReadAllBytes(File5), theirs = ours;
+            if (which != "the same file")
+            {
+                if (which == "a teammate's steps") File.Delete(File5);
+                using (var writer = new EngineStepWriter(other, null, null, FileOf))
+                {
+                    if (which == "a teammate's steps") writer.Baseline(Scene, Grid(4));
+                    for (int i = 1; i <= 2; i++) writer.Write(JournalTests.Move(Scene, "o2", i));
+                    writer.Saved(Scene);
+                }
+                theirs = File.ReadAllBytes(File5);
+                File.WriteAllBytes(File5, ours);
+            }
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, writer.StateNow(Scene));
+                for (int i = 1; i <= 3; i++) writer.Write(JournalTests.Move(Scene, "o0", i));
+                mine = writer.StateNow(Scene);
+            }
+            File.WriteAllBytes(File5, theirs);
+            int inFile = HindsightFile.Read(File5).Steps.Count;
+            if (which != "the same file") LogAssert.Expect(LogType.Warning, new Regex("branch of their own"));
+            for (int open = 0; open < 2; open++) // the second open reads what the first one kept
+                using (EngineStepWriter writer = Open())
+                {
+                    if (which == "the same file")
+                    {
+                        Assert.AreEqual(1, writer.BranchesOf(Scene).Count);
+                        Assert.AreEqual(8, writer.StepCount(Scene));
+                        AssertSame(mine, writer.StateNow(Scene), "the steps go on from the file they came after");
+                        continue;
+                    }
+                    Assert.AreEqual(main, writer.BranchOf(Scene));
+                    Assert.AreEqual(inFile, writer.StepCount(Scene), "the file's steps, and none after them");
+                    string aside = writer.BranchesOf(Scene).Single(b => b != main);
+                    int steps = which == "a newer version" ? 8 : 3;
+                    Assert.AreEqual(steps, writer.StepCount(Scene, aside), "this editor's steps are all kept");
+                    AssertSame(mine, writer.StateAt(Scene, aside, steps, out _), "and end where they did");
+                }
+            CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5));
+        }
+
+        [Test]
+        [UnityEngine.TestTools.UnityPlatform(RuntimePlatform.WindowsEditor)] // reads the Windows recycle bin
+        public void ADeletedScenesHistoryIsInTheRecycleBinAndComesBackWithTheScene()
+        {
+            CreateTestFolder();
+            string scenePath = TestFolder + "/Level.unity", history = TestFolder + "/Level.hindsight", side;
+            Assert.IsTrue(EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), scenePath));
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            string guid = AssetDatabase.AssetPathToGUID(scenePath);
+            SceneState end;
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                writer.Baseline(guid, Grid(3));
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(guid, "o1", i));
+                writer.Saved(guid);
+                for (int i = 6; i <= 8; i++) writer.Write(JournalTests.Move(guid, "o1", i)); // not in the file yet
+                end = writer.StateNow(guid);
+                writer.MoveCursor(guid, JournalStepWriter.BranchId, 6);
+                writer.Write(JournalTests.Move(guid, "o2", 1));
+                side = writer.BranchOf(guid);
+            }
+            byte[] saved = File.ReadAllBytes(history), scene = File.ReadAllBytes(scenePath), meta = File.ReadAllBytes(scenePath + ".meta");
+
+            Assert.IsTrue(AssetDatabase.DeleteAsset(scenePath));
+            Assert.IsFalse(File.Exists(history), "the history goes with its scene");
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                writer.PurgeAssets(new[] { guid });
+                writer.Compact();
+            }
+            Assert.IsFalse(File.Exists(history), "nothing writes a deleted scene's history file again");
+            Assert.AreEqual(1, PutBackFromTheRecycleBin(Path.GetFullPath(history)), "the history is in the recycle bin (#310)");
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(history));
+
+            File.WriteAllBytes(scenePath + ".meta", meta);
+            File.WriteAllBytes(scenePath, scene);
+            AssetDatabase.Refresh();
+            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(scenePath));
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                CollectionAssert.AreEquivalent(new[] { JournalStepWriter.BranchId, side }, writer.BranchesOf(guid));
+                Assert.AreEqual(8, writer.StepCount(guid, JournalStepWriter.BranchId), "the saved steps and the ones after them");
+                AssertSame(end, writer.StateAt(guid, JournalStepWriter.BranchId, 8, out _), "the main branch's end");
+                Assert.AreEqual(7, writer.StepCount(guid, side));
+            }
+        }
+
+        /// <summary>A scene in the project with 5 steps in its .hindsight file and 3 after them, deleted while the writer holds it.</summary>
+        private string DeletedScene(EngineStepWriter writer, string scenePath, out Action putBack)
+        {
+            Assert.IsTrue(EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), scenePath));
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            string guid = AssetDatabase.AssetPathToGUID(scenePath);
+            writer.Baseline(guid, Grid(3));
+            for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(guid, "o1", i));
+            writer.Saved(guid);
+            for (int i = 6; i <= 8; i++) writer.Write(JournalTests.Move(guid, "o1", i));
+            byte[] scene = File.ReadAllBytes(scenePath), meta = File.ReadAllBytes(scenePath + ".meta");
+            putBack = () =>
+            {
+                File.WriteAllBytes(scenePath + ".meta", meta);
+                File.WriteAllBytes(scenePath, scene);
+                AssetDatabase.Refresh();
+                Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(scenePath));
+            };
+            Assert.IsTrue(AssetDatabase.DeleteAsset(scenePath));
+            writer.PurgeAssets(new[] { guid });
+            return guid;
+        }
+
+        [Test]
+        public void ASceneBackWithoutItsHistoryFileStartsOverAndItsOldStepsAreKeptUntilItIsCleared()
+        {
+            CreateTestFolder();
+            int said = 0;
+            void Count(string message, string stack, LogType type) { if (message.Contains("back without its .hindsight file")) said++; }
+            Application.logMessageReceived += Count;
+            try
+            {
+                string guid;
+                using (var writer = new EngineStepWriter(Journal))
+                {
+                    guid = DeletedScene(writer, TestFolder + "/Level.unity", out Action putBack);
+                    putBack();
+                    Assert.AreEqual(0, writer.StepCount(guid), "the scene starts over");
+                    writer.Baseline(guid, Grid(3));
+                    writer.Write(JournalTests.Move(guid, "o1", 1));
+                }
+                using (var writer = new EngineStepWriter(Journal))
+                {
+                    Assert.AreEqual(1, writer.StepCount(guid), "only the new step is the scene's");
+                    Assert.AreEqual(3, writer.ReadBack().Count(r => r.SceneId != guid && r.SceneId.StartsWith(guid)), "the steps no file has are kept");
+                    writer.Compact();
+                    Assert.AreEqual(3, writer.ReadBack().Count(r => r.SceneId != guid && r.SceneId.StartsWith(guid)), "and stay");
+                    Assert.AreEqual(1, said, "said once");
+                    Assert.AreEqual(4, writer.ClearScene(guid), "clearing the scene takes them too");
+                    Assert.IsEmpty(writer.ReadBack());
+                }
+            }
+            finally { Application.logMessageReceived -= Count; }
+        }
+
+        /// <summary>Delete a scene, make one in its place, then take the deleted one's history out of the recycle bin over
+        /// the new one's: every step of both is still somewhere, and the messages name the places.</summary>
+        [Test]
+        public void ADeletedScenesHistoryPutBackOverTheNewScenesLosesNeither()
+        {
+            CreateTestFolder();
+            string history = TestFolder + "/Level.hindsight", yours = TestFolder + "/Level (yours).hindsight", guid;
+            var said = new List<string>();
+            void Hear(string message, string stack, LogType type) => said.Add(message);
+            Application.logMessageReceived += Hear;
+            try
+            {
+                using (var writer = new EngineStepWriter(Journal))
+                {
+                    guid = DeletedScene(writer, TestFolder + "/Level.unity", out Action putBack); // 5 steps in the file, 3 only in the journal
+                    putBack(); // a scene at the same path has the same GUID
+                    writer.Baseline(guid, Grid(3));
+                    writer.Write(JournalTests.Move(guid, "o1", 1));
+                    writer.Write(JournalTests.Move(guid, "o1", 2));
+                    writer.Saved(guid);
+                    LogAssert.Expect(LogType.Error, new Regex("changed on disk.*not overwritten.*Level \\(yours\\)\\.hindsight"));
+                    File.Delete(history); // "Replace the file in the destination"
+                    Assert.AreEqual(1, PutBackFromTheRecycleBin(Path.GetFullPath(history)));
+                    byte[] old = File.ReadAllBytes(history);
+                    writer.Write(JournalTests.Move(guid, "o1", 3));
+                    writer.Saved(guid);
+                    CollectionAssert.AreEqual(old, File.ReadAllBytes(history), "the file put back is not overwritten");
+                    Assert.IsTrue(File.Exists(yours), "the new scene's history is beside it");
+                }
+                using (var writer = new EngineStepWriter(Journal))
+                {
+                    Assert.AreEqual(5, writer.StepCount(guid), "the deleted scene's saved steps are the scene's again");
+                    Assert.AreEqual(3, writer.ReadBack().Count(r => r.SceneId.StartsWith(guid + "~")), "its other steps are kept in the journal");
+                }
+                File.Delete(history);
+                File.Move(yours, history); // what the message says to do
+                using (var writer = new EngineStepWriter(Journal)) Assert.AreEqual(3, writer.StepCount(guid), "the new scene's steps are all in its file");
+                Assert.AreEqual(1, said.Count(m => m.Contains("back without its .hindsight file")), "says where the old steps are");
+                Assert.AreEqual(1, said.Count(m => m.Contains("Level (yours).hindsight")), "says where the new steps are");
+            }
+            finally { Application.logMessageReceived -= Hear; }
+        }
+
+        [Test]
+        public void ADeletedSceneStillOpenKeepsItsWholeHistoryWhenItIsEditedAndSavedAgain()
+        {
+            CreateTestFolder();
+            string guid;
+            SceneState end;
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                guid = DeletedScene(writer, TestFolder + "/Level.unity", out Action putBack);
+                writer.Write(JournalTests.Move(guid, "o1", 9));
+                putBack(); // Unity saves the open scene to its path again
+                writer.Saved(guid);
+                Assert.AreEqual(9, writer.StepCount(guid));
+                end = writer.StateNow(guid);
+            }
+            Assert.IsTrue(File.Exists(TestFolder + "/Level.hindsight"), "its history file is written again");
+            using (var writer = new EngineStepWriter(Journal))
+            {
+                Assert.AreEqual(9, writer.StepCount(guid));
+                Assert.AreEqual(1, writer.BranchesOf(guid).Count);
+                AssertSame(end, writer.StateNow(guid), "its end");
+            }
+        }
+
+        /// <summary>Puts back only what was deleted from exactly this path (and takes its .meta out); how many files came back.</summary>
+        private static int PutBackFromTheRecycleBin(string path)
+        {
+            int back = 0;
+            var infos = new List<string>();
+            foreach (string user in Directory.GetDirectories(Path.Combine(Path.GetPathRoot(path), "$Recycle.Bin")))
+                try { infos.AddRange(Directory.GetFiles(user, "$I*")); }
+                catch (UnauthorizedAccessException) { } // another user's
+            foreach (string info in infos)
+            {
+                string from = System.Text.Encoding.Unicode.GetString(File.ReadAllBytes(info)).TrimEnd('\0'); // its last field is the path
+                string data = Path.Combine(Path.GetDirectoryName(info), "$R" + Path.GetFileName(info).Substring(2));
+                if (!File.Exists(data)) continue;
+                if (from.EndsWith(path + ".meta", StringComparison.OrdinalIgnoreCase)) { File.Delete(data); File.Delete(info); }
+                if (!from.EndsWith(path, StringComparison.OrdinalIgnoreCase)) continue;
+                File.Move(data, path);
+                File.Delete(info);
+                back++;
+            }
+            return back;
         }
 
         [Test]
@@ -261,6 +575,93 @@ namespace Hindsight.Editor.Tests
             {
                 Assert.AreEqual(total, writer.StepCount(Scene), "the file written in three saves holds every step");
                 for (int k = 0; k < total; k += 9) Assert.IsNotNull(writer.StateAt(Scene, k, out _), "the state at step " + k);
+            }
+        }
+
+        [Test]
+        public void SavingAfterEveryStepKeepsTheFileSmall()
+        {
+            const int saves = 300;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                HindsightFile.StepsPacked = 0;
+                for (int i = 1; i <= saves; i++) { writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i)); writer.Saved(Scene); }
+            }
+            long packed = HindsightFile.StepsPacked;
+            string whole = Path.Combine(folder, "Whole.hindsight");
+            HindsightFileContents contents = HindsightFile.Read(File5);
+            HindsightFile.Write(whole, contents);
+            Assert.Less(new FileInfo(File5).Length, new FileInfo(whole).Length * 1.25, "the file saved after every step, against the same history packed at once");
+            Assert.Less(packed, saves * 12, "steps packed over " + saves + " saves: the small parts are joined without packing the whole history each time");
+        }
+
+        // ---- A file that arrives while the editor is open (a teammate's, git's) is never overwritten (#284).
+
+        [Test]
+        public void AFileThatArrivesWhileTheEditorIsOpenIsKeptAndSoIsThisHistory([Values("a newer version", "a teammate's steps")] string which)
+        {
+            string own = Path.Combine(folder, "Level (yours).hindsight");
+            byte[] theirs;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Write(JournalTests.Move(Scene, "o2", 1));
+                writer.Saved(Scene);
+                theirs = File.ReadAllBytes(File5);
+                if (which == "a newer version") theirs[4] = HindsightFile.Version + 1;
+                else
+                {
+                    HindsightFileContents other = HindsightFile.Read(File5);
+                    other.Steps.RemoveAt(1);
+                    other.Metas.RemoveAt(1);
+                    other.Checkpoints.RemoveAll(c => c.Step > 1);
+                    theirs = HindsightFile.Build(other);
+                }
+                File.WriteAllBytes(File5, theirs);
+
+                LogAssert.Expect(LogType.Error, new Regex("changed on disk.*not overwritten.*Level \\(yours\\)\\.hindsight"));
+                writer.Write(JournalTests.Move(Scene, "o1", 2));
+                writer.Saved(Scene);
+                CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5), "the file that arrived is byte for byte as it was");
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(own).Steps.Count, "this editor's history is whole in its own file");
+
+                writer.Write(JournalTests.Move(Scene, "o1", 3));
+                writer.Saved(Scene); // said once: a second error would fail the test
+                CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5));
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(own).Steps.Count, "later saves go on in the same own file");
+
+                File.Delete(File5);
+                File.Move(own, File5); // the user picks this editor's history
+                writer.Write(JournalTests.Move(Scene, "o1", 4));
+                writer.Saved(Scene);
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(File5).Steps.Count, "saves are back in the scene's file");
+                Assert.IsFalse(File.Exists(own));
+            }
+        }
+
+        [Test]
+        public void AfterReopeningTheFileThatArrivedIsTheScenesHistory()
+        {
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o2", 1)); // no file is written before the first step
+                writer.Saved(Scene);
+                byte[] theirs = File.ReadAllBytes(File5);
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.Saved(Scene);
+                File.WriteAllBytes(File5, theirs);
+                LogAssert.Expect(LogType.Error, new Regex("changed on disk"));
+                writer.Write(JournalTests.Move(Scene, "o1", 6));
+                writer.Saved(Scene);
+            }
+            int steps = HindsightFile.Read(File5).Steps.Count;
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(steps, writer.StepCount(Scene), "the scene's own file is its history again, with none of this editor's steps mixed in");
+                Assert.IsNotNull(writer.StateAt(Scene, steps, out _));
             }
         }
 
@@ -501,9 +902,9 @@ namespace Hindsight.Editor.Tests
         private static List<HistoryRecord> Records(HindsightFileContents contents, string sceneId)
             => Enumerable.Range(0, contents.Steps.Count).Select(i => contents.RecordAt(i)).ToList();
 
-        private static void CreateTestFolder()
+        private void CreateTestFolder()
         {
-            if (!AssetDatabase.IsValidFolder(TestFolder)) AssetDatabase.CreateFolder("Assets", "HS198Test");
+            if (!AssetDatabase.IsValidFolder(TestFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(TestFolder));
         }
 
         private static SceneStep WithAsset(SceneStep step, string guid)
