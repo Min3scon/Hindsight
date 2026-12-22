@@ -448,16 +448,17 @@ def on_save_pre(*args, turning_off=False) -> None:
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
         _NESTED[0] += 1
         return
-    _FALLBACK.update(kept=False, missed=False, prints=False, stores=True)
-    _MOVED_IN["folder"] = False
-    # Whatever fails here, the steps recorded so far are still stored below
-    _before_save(runtime.multires.flush, True)          # a Multires visit that has just ended is a step before the save
-    _before_save(lambda: runtime.end_paused(now=True), True)      # D153: and a Dyntopo visit that paused recording
-    _before_save(runtime.drop_unused_uids)
-    _before_save(drop_default_settings)
+    _FALLBACK["stores"] = True
     text = None
     old = None           # #48: the last save's copy, held until the new one is in
     try:
+        _FALLBACK.update(kept=False, missed=False, prints=False)
+        _MOVED_IN["folder"] = False
+        # Whatever fails here, the steps recorded so far are still stored below
+        _before_save(runtime.multires.flush, True)      # a Multires visit that has just ended is a step before the save
+        _before_save(lambda: runtime.end_paused(now=True), True)      # D153: and a Dyntopo visit that paused recording
+        _before_save(runtime.drop_unused_uids)
+        _before_save(drop_default_settings)
         if any(p.bytes is None for ps in runtime.reg().parts.values() for p in ps):
             _take_parts_back()             # the save before this one could not
         if not _writes_anything(_handler_path(args)):
@@ -620,6 +621,9 @@ def _take_parts_back() -> None:
             raise RuntimeError(f"{lost} steps were lost: Blender's copy of their step part was gone after saving")
     except Exception as e:
         guard.fail("saving", e, "could not take the history back from Blender's copy")
+        if group is not None and PARTS_PROP in text and all(p.bytes is not None for ps in runtime.reg().parts.values() for p in ps):
+            with contextlib.suppress(Exception):
+                del text[PARTS_PROP]        # what is left of it: an autosave would store it as a damaged history
 
 
 def _parts_all_there() -> bool:
@@ -639,8 +643,8 @@ def on_save_post(*args) -> None:
     if _NESTED[0]:
         _NESTED[0] -= 1
         return
-    _default_ids_back()
     try:
+        _default_ids_back()
         _after_save(_handler_path(args))
     except Exception as e:
         guard.fail("saving", e, "journal error on save")
@@ -651,6 +655,7 @@ def on_save_post(*args) -> None:
             _note("WARNING", MISSED_TEXT if _FALLBACK["missed"] else NO_JOURNAL_TEXT)
         _close_journal()
     finally:
+        _HANDED[0] = False      # the save is over, also if this fails: the next one takes them back
         _take_parts_back()      # else every later save is taken for a nested one and stores this save's steps again
 
 
@@ -718,6 +723,7 @@ def on_save_post_fail(*args) -> None:
         return
     # Blender couldn't write the file: the .blend on disk is as it was and its crash journal stays with it
     _FALLBACK["kept"] = False
+    _HANDED[0] = False
     _take_parts_back()
 
 
