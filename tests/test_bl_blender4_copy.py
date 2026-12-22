@@ -11,6 +11,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import cleanup, idmap, persistence, prefs, runtime
 from hindsight.bl.adapters.idprops import _sys_group
+from hindsight.core.types import SETTINGS
 
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "old_records", "land_bpy42.blend")
 D = bpy.data
@@ -69,6 +70,7 @@ def opened() -> str:
     path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "scene.blend")
     shutil.copy(FILE, path)
     H.fresh()
+    SETTINGS.crash_recovery = "INTERRUPTED"
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     tick()
@@ -158,15 +160,129 @@ def test_blender_45_says_when_it_may_have_an_older_copy():
     text[persistence.DATA_BIN_PROP] = b"a history"
     b45, b53 = (4, 5, 92), (5, 3, 31)
     for wrote, here, saved_by, told in ((4, b45, b53, True), (None, b45, b53, True), (5, b45, b53, False),
-                                        (4, b45, b45, False), (4, b53, b53, False), (4, b53, b45, False)):
+                                        (4, b45, b45, False), (4, b53, b53, False), (4, b53, b45, False),
+                                        ("x", b45, b53, True), ([1, 2], b45, b53, True), ({"a": 1}, b45, b53, True)):
         text.pop(persistence.SAVED_IN_PROP, None)
         if wrote:
             text[persistence.SAVED_IN_PROP] = wrote
         assert persistence._may_be_older_copy(text, here, saved_by) == told, (wrote, here, saved_by)
 
 
+def test_blender_45_reads_the_history_whatever_saved_in_holds():
+    path = opened()
+    n, real, value = len(steps()), persistence._may_be_older_copy, [None]
+
+    @bpy.app.handlers.persistent
+    def other_value(*_args):
+        D.texts[persistence.TEXT_NAME][persistence.SAVED_IN_PROP] = value[0]
+    bpy.app.handlers.save_pre.append(other_value)
+    persistence._may_be_older_copy = lambda text, *_a: real(text, (4, 5, 92), (5, 3, 31))
+    try:
+        for value[0] in ("x", [1, 2], {"a": 1}):
+            bpy.ops.wm.save_mainfile()
+            bpy.ops.wm.open_mainfile(filepath=path)
+            assert n and len(steps()) == n, f"saved_in {value[0]!r}: {len(steps())} of {n} steps"
+    finally:
+        persistence._may_be_older_copy = real
+        bpy.app.handlers.save_pre.remove(other_value)
+
+
+def _step(x):
+    D.objects["O"].location.x = x
+    tick("Move")
+
+
+def _interrupted_in_blender_5() -> tuple:
+    """A file saved in Blender 5 with two steps after the save, and what Blender 4.5 reads in it: the save before."""
+    path = opened()
+    bpy.ops.wm.save_mainfile()
+    shutil.copy(path, path + ".older")
+    _step(1.0)
+    bpy.ops.wm.save_mainfile()
+    shutil.copy(path, path + ".newer")
+    _step(2.0)
+    _step(3.0)
+    return path, steps()
+
+
+def _open_as(path, which):
+    """Open what Blender 4.5 ("older") or Blender 5 ("newer") reads at this path; the session before ends as in a crash."""
+    shutil.copy(f"{path}.{which}", path)
+    real = persistence._may_be_older_copy
+    persistence._may_be_older_copy = lambda *_a: which == "older"
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path)
+    finally:
+        persistence._may_be_older_copy = real
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+
+
+def _told() -> str:
+    return " ".join(t for _sev, t in runtime.load_notes)
+
+
+def test_blender_45_leaves_the_crash_record_of_blender_5():
+    path, made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    here = len(steps())
+    assert here == len(made) - 3, (here, len(made))
+    assert "Saving it here first loses them" in _told(), _told()
+    _open_as(path, "newer")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps after opening in 4.5"
+
+    # work in 4.5 without saving, and a crash there: each Blender finds its own unsaved steps
+    _open_as(path, "older")
+    _step(7.0)
+    in_45 = steps()
+    assert len(in_45) == here + 1, in_45
+    _open_as(path, "older")
+    assert steps() == in_45, f"{len(steps())} of {len(in_45)} steps after a crash in 4.5"
+    _open_as(path, "newer")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps after work in 4.5"
+
+
+def test_a_save_in_blender_45_says_what_it_drops():
+    path, _made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    other = os.path.join(os.path.dirname(path), "other.blend")
+    own = persistence.journal_path(path)
+    _step(7.0)
+    bpy.ops.wm.save_as_mainfile(filepath=other, copy=True)
+    assert "are lost" not in _told(), "the file itself wasn't saved"
+    bpy.ops.wm.save_mainfile()
+    assert "are lost" in _told() and "Saving it here first" not in _told(), _told()
+    assert persistence.journal_path(path) != own and not os.path.exists(own), "one crash record again"
+    _step(8.0)
+    now = steps()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert steps() == now, f"{len(steps())} of {len(now)} steps after a crash since that save"
+
+
+def test_a_save_under_another_name_leaves_the_crash_record():
+    path, made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    _step(7.0)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.path.dirname(path), "other.blend"))
+    assert "are lost" not in _told(), _told()
+    _open_as(path, "newer")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps"
+
+
+def test_blender_45_brings_back_its_own_steps_in_an_older_copy():
+    path = opened()
+    bpy.ops.wm.save_mainfile()
+    shutil.copy(path, path + ".older")
+    _step(1.0)
+    made = steps()
+    _open_as(path, "older")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps: the crash record is of this very save"
+
+
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
-          test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy):
+          test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy,
+          test_blender_45_reads_the_history_whatever_saved_in_holds, test_blender_45_leaves_the_crash_record_of_blender_5,
+          test_a_save_in_blender_45_says_what_it_drops, test_a_save_under_another_name_leaves_the_crash_record,
+          test_blender_45_brings_back_its_own_steps_in_an_older_copy):
     H.run(t)
 H.finish()
