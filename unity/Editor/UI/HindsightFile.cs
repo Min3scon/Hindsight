@@ -24,11 +24,19 @@ namespace Hindsight.Editor
         public string SceneId;
         /// <summary>Why the steps stop short of what the file lists (a step part is damaged), or null.</summary>
         public string Damage;
+        /// <summary>The file these were last read from or written to, as its length and CRC-32; null before there is one.</summary>
+        internal long? Mark;
         public readonly List<string> Metas = new List<string>();
         public readonly List<byte[]> Steps = new List<byte[]>();
         public readonly List<HindsightFileCheckpoint> Checkpoints = new List<HindsightFileCheckpoint>();
 
         public HistoryRecord RecordAt(int index) => EngineStepWriter.RecordOf(Metas[index], Steps[index]);
+    }
+
+    /// <summary>The file on disk is not the one the history was last read from or written to: it is not overwritten.</summary>
+    internal sealed class HistoryFileChangedException : IOException
+    {
+        public HistoryFileChangedException(string path) : base("Hindsight: the history file " + path + " changed on disk since Hindsight last read or wrote it; it is not overwritten.") { }
     }
 
     /// <summary>A scene's history in its own file next to it, <c>Level.unity</c> → <c>Level.hindsight</c> (#198). Format 5,
@@ -67,29 +75,35 @@ namespace Hindsight.Editor
 
         /// <summary>Format 5 as Blender saves it: parts the file already holds, whose steps and metas are unchanged (their
         /// signature matches), are copied as packed; only the steps after them are packed. A file that cannot be read
-        /// as a previous version just means everything is packed (#181).</summary>
-        // shortcut: each save adds its own small part, never merged with the last one; merge them if a file ever holds thousands.
+        /// as a previous version just means everything is packed (#181). The last parts are packed again with the new steps
+        /// while they are no bigger than those: a step is packed about log2(saves) times, and few small parts are left.</summary>
         private static byte[] Build(HindsightFileContents contents, byte[] previous)
         {
             var blobs = new List<byte[]>();
             var parts = new List<Part>();
             List<KeyValuePair<Part, byte[]>> old = PackedParts(previous);
-            int reuse = 0;
-            for (int first = 0; first < contents.Steps.Count;)
+            int reuse = 0, first = 0;
+            for (; reuse < old.Count; reuse++)
             {
-                if (reuse < old.Count)
-                {
-                    Part was = old[reuse].Key;
-                    if (was.first == first && was.sig != 0 && was.count <= contents.Steps.Count - first
-                        && Signature(contents, first, was.count, MetasOf(contents, first, was.count)) == (uint)was.sig)
-                    {
-                        parts.Add(was);
-                        blobs.Add(old[reuse++].Value);
-                        first += was.count;
-                        continue;
-                    }
-                    reuse = old.Count; // the steps from here on are not the file's
-                }
+                Part was = old[reuse].Key;
+                if (was.first != first || was.sig == 0 || was.count > contents.Steps.Count - first
+                    || Signature(contents, first, was.count, MetasOf(contents, first, was.count)) != (uint)was.sig) break; // the steps from here on are not the file's
+                first += was.count;
+            }
+            long fresh = 0;
+            for (int i = first; i < contents.Steps.Count; i++) fresh += contents.Steps[i].Length + contents.Metas[i].Length;
+            for (; reuse > 0 && old[reuse - 1].Key.raw <= fresh && fresh + old[reuse - 1].Key.raw <= PartRaw; reuse--)
+            {
+                first -= old[reuse - 1].Key.count;
+                fresh += old[reuse - 1].Key.raw;
+            }
+            foreach (KeyValuePair<Part, byte[]> kept in old.GetRange(0, reuse))
+            {
+                parts.Add(kept.Key);
+                blobs.Add(kept.Value);
+            }
+            while (first < contents.Steps.Count)
+            {
                 int n = 0;
                 for (long raw = 0; first + n < contents.Steps.Count && raw < PartRaw; n++) raw += contents.Steps[first + n].Length + contents.Metas[first + n].Length;
                 byte[] metas = MetasOf(contents, first, n);
@@ -142,8 +156,7 @@ namespace Hindsight.Editor
                 long indexLength = bytes[5] | bytes[6] << 8 | bytes[7] << 16 | (long)bytes[8] << 24;
                 if (indexLength <= 0 || indexLength > bytes.Length - HeaderSize) return found;
                 Doc doc = HindsightJson.FromJson<Doc>(Encoding.UTF8.GetString(Format5.ReadIndex(Slice(bytes, HeaderSize, (int)indexLength))));
-                if (doc != null && doc.format > 5) throw new InvalidDataException("it was written by a newer Hindsight (format " + doc.format + ")");
-            if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.parts == null) return found;
+                if (doc == null || doc.format != 5 || doc.file != Version || doc.codec != ZlibCheckpointCodec.Id || doc.parts == null) return found;
                 long at = HeaderSize + indexLength;
                 foreach (Part part in doc.parts)
                 {
@@ -159,12 +172,12 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Writes the file crash-safely (a <c>.tmp</c> copy, synced, swapped in), after reading the bytes back
-        /// and checking every step: a file that would not give the history back is never written.</summary>
+        /// and checking every step: a file that would not give the history back is never written. Throws
+        /// <see cref="HistoryFileChangedException"/>, writing nothing, when another file has arrived there (#284).</summary>
         public static void Write(string path, HindsightFileContents contents)
         {
-            byte[] previous = null;
-            try { if (File.Exists(path)) previous = File.ReadAllBytes(path); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            byte[] previous = File.Exists(path) ? File.ReadAllBytes(path) : null;
+            if (previous != null && MarkOf(previous) != contents.Mark) throw new HistoryFileChangedException(path);
             byte[] bytes = Build(contents, previous);
             HindsightFileContents back = Read(bytes);
             bool same = back.SceneId == contents.SceneId && back.Steps.Count == contents.Steps.Count && back.Checkpoints.Count == contents.Checkpoints.Count;
@@ -179,6 +192,17 @@ namespace Hindsight.Editor
             }
             if (File.Exists(path)) File.Replace(temporary, path, null);
             else File.Move(temporary, path);
+            contents.Mark = back.Mark;
+        }
+
+        private static long MarkOf(byte[] bytes) => (long)bytes.Length << 32 | HindsightEngine.Crc32(bytes);
+
+        /// <summary>A free name next to a history file for this editor's own history: <c>Level (yours).hindsight</c>.</summary>
+        internal static string OwnPathBeside(string path)
+        {
+            string stem = Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path)) + " (yours", own = stem + ")." + Extension;
+            for (int i = 2; File.Exists(own); i++) own = stem + " " + i + ")." + Extension;
+            return own;
         }
 
         public static HindsightFileContents Read(string path) => Read(File.ReadAllBytes(path));
@@ -188,7 +212,12 @@ namespace Hindsight.Editor
         /// a damaged step part keeps the steps before it, with <see cref="HindsightFileContents.Damage"/> saying so.</summary>
         public static HindsightFileContents Read(byte[] bytes)
         {
-            try { return Parse(bytes); }
+            try
+            {
+                HindsightFileContents contents = Parse(bytes);
+                contents.Mark = MarkOf(bytes);
+                return contents;
+            }
             catch (Exception e) when (e is ArgumentException || e is OverflowException || e is IndexOutOfRangeException || e is FormatException)
             {
                 throw new InvalidDataException("the history file is damaged (" + e.Message + ")", e);

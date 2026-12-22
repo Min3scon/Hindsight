@@ -344,6 +344,38 @@ namespace Hindsight.Editor.Tests
             StringAssert.DoesNotContain("go", warning.Replace("good", ""), "nothing is dropped, so it does not say steps go");
             StringAssert.Contains("go", HindsightHistoryLimits.Warning(size, 100, limited: true), "with the limits on, the oldest steps go");
         }
+
+        [Test]
+        public void TurningTheLimitsOnAppliesThemWithoutWaitingForAStep()
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            bool on = prefs.limitHistory;
+            int cap = prefs.maxStepsPerScene;
+            string journal = Path.Combine(Path.GetTempPath(), "hs287-" + Guid.NewGuid().ToString("N") + ".journal");
+            try
+            {
+                using (var writer = new EngineStepWriter(journal, null, null, _ => null))
+                {
+                    writer.Baseline("s", CheckpointTests.Grid(5));
+                    for (int i = 1; i <= 400; i++) writer.Write(JournalTests.Move("s", "o" + i % 5, i));
+                    int all = writer.StepCount("s");
+                    prefs.maxStepsPerScene = 200;
+                    prefs.limitHistory = false;
+                    Assert.AreEqual(0, HindsightHistoryLimits.Apply(writer));
+                    Assert.AreEqual(all, writer.StepCount("s"), "with the limits off nothing is dropped");
+                    prefs.limitHistory = true;
+                    HindsightHistoryLimits.Apply(writer);
+                    Assert.AreEqual(200, writer.StepCount("s"), "turned on, the cap applies at the next pass, with no new step");
+                }
+            }
+            finally
+            {
+                prefs.limitHistory = on;
+                prefs.maxStepsPerScene = cap;
+                if (File.Exists(journal)) File.Delete(journal);
+            }
+        }
+
         private static void AssertSame(SceneState expected, SceneState actual, string what)
         {
             List<string> differences = expected.Differences(actual, 12);

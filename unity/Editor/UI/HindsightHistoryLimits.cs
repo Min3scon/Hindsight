@@ -195,7 +195,7 @@ namespace Hindsight.Editor
         /// <summary>Past the budget, steps go until the history is down to this share of it (Blender's EVICT_TO).</summary>
         public const double EvictTo = 0.95;
         private static readonly Regex Version = new Regex("\"(?:before|after|metaBefore|metaAfter)\":\"([0-9a-f]{32})\"");
-        private static (int, int, long) applied;
+        private static (bool, int, int, long) applied;
         private static bool toldCap, toldBudget, warned;
 
         public struct HistorySize
@@ -340,14 +340,14 @@ namespace Hindsight.Editor
             bool limited = prefs.limitHistory;
             int cap = Cap(prefs);
             long budget = Budget(prefs);
-            if (applied == (writer.TotalSteps, cap, budget)) return 0;
+            if (applied == (limited, writer.TotalSteps, cap, budget)) return 0;
             int n = 0;
             try
             {
                 if (!limited)   // #283 decision 40: never drop; only warn near the size
                 {
                     if (!warned && Warning(Measure(ProjectRoot), budget, false) is string note) { warned = true; Debug.LogWarning(note); }
-                    applied = (writer.TotalSteps, cap, budget);
+                    applied = (limited, writer.TotalSteps, cap, budget);
                     return 0;
                 }
                 string root = ProjectRoot;
@@ -373,7 +373,7 @@ namespace Hindsight.Editor
             {
                 Debug.LogWarning("Hindsight could not keep its history inside its limits (" + e.Message + "); it tries again after the next change.");
             }
-            applied = (writer.TotalSteps, cap, budget);
+            applied = (limited, writer.TotalSteps, cap, budget);
             return n;
         }
 

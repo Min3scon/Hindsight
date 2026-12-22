@@ -315,6 +315,7 @@ namespace Hindsight.Editor
                 Debug.LogError("Hindsight could not read the history file " + path + " (" + e.Message + "). It is left as it is; the scene's steps from now on stay in the engine journal.");
                 return;
             }
+            h.FileMark = contents.Mark;
             if (contents.SceneId != sceneId) return;
             if (contents.Damage != null)
             {
@@ -349,12 +350,23 @@ namespace Hindsight.Editor
                 if (!c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc && at.Add(c.Step)) keep.Add(c);
             }
             keep.Sort((a, b) => a.Step.CompareTo(b.Step));
-            var contents = new HindsightFileContents { SceneId = sceneId };
+            var contents = new HindsightFileContents { SceneId = sceneId, Mark = h.FileMark };
             contents.Steps.AddRange(main.Steps);
             contents.Metas.AddRange(main.Metas);
             foreach (Checkpoint c in keep) contents.Checkpoints.Add(new HindsightFileCheckpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw });
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            HindsightFile.Write(path, contents);
+            try { HindsightFile.Write(path, contents); }
+            catch (HistoryFileChangedException)
+            {
+                string theirs = path;
+                path = h.OwnFile ?? HindsightFile.OwnPathBeside(theirs);
+                HindsightFile.Write(path, contents);
+                if (h.OwnFile == null)
+                    Debug.LogError("Hindsight: the history file " + theirs + " changed on disk while the scene was open (a teammate's version, or git's). It was not overwritten. This editor's history is saved whole beside it, in "
+                        + Path.GetFileName(path) + ". The scene's file is the one read next time you open the project: to go on with this editor's history instead, delete " + Path.GetFileName(theirs) + " and give this one its name.");
+                h.OwnFile = path;
+            }
+            h.FileMark = contents.Mark;
             main.Checkpoints.Clear();
             main.Checkpoints.AddRange(keep);
             foreach (Checkpoint c in keep) c.InFile = true;
