@@ -78,7 +78,7 @@ namespace Hindsight.Editor.Tests
         {
             const string a = "Assets/HS_BackA.unity", b = "Assets/HS_BackB.unity";
             var active = new SceneHistorySource();
-            var vm = new TimelineViewModel(active);
+            var vm = new TimelineViewModel(active) { UseGlobal = true };
             try
             {
                 using (var view = new TimelineView(vm))
@@ -122,6 +122,7 @@ namespace Hindsight.Editor.Tests
                 vm.Dispose();
                 active.Dispose();
                 scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);    // the two files go: nothing of theirs to clear
                 AssetDatabase.DeleteAsset(a);
                 AssetDatabase.DeleteAsset(b);
             }
@@ -213,6 +214,34 @@ namespace Hindsight.Editor.Tests
             source.Branches(out current);
             Assert.AreEqual(old, current);
             Assert.AreEqual(start + 2, source.Read(TimelineScope.Global).Position);
+        }
+
+        [UnityTest]
+        public IEnumerator AfterSwitchingBranch_TheRowsNameThatBranchsSteps()
+        {
+            int start = Jumps.Length(sceneId);
+            GameObject go = null;
+            yield return MadeAndMoved(g => go = g, start);
+            using (var vm = new TimelineViewModel(source) { UseGlobal = true })
+            using (var view = new TimelineView(vm))
+            {
+                string Row() => view.StepRows.First(r => r.userData is int step && step == start + 2).text;
+                StringAssert.EndsWith("Moved HS_TlRestore", Row());
+                source.Jump(TimelineScope.Global, start + 1, true);
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(go, "Rename HS_TlRestore");
+                go.name = "HS_OtherBranch";     // both branches: the same step of as many
+                yield return WaitUntil(() => source.Branches(out _).Count == 2, "editing after a jump back to start a branch");
+                yield return Frames();
+                Assert.AreEqual(start + 2, vm.Length);
+                StringAssert.EndsWith("Changed HS_OtherBranch", Row(), "editing from the past");
+
+                string old = source.Branches(out string current).First(b => b != current);
+                source.JumpToBranch(old);
+                yield return Frames();
+                Assert.AreEqual(start + 2, vm.Length);
+                StringAssert.EndsWith("Moved HS_TlRestore", Row(), "back on the old branch");
+            }
         }
 
         [Test]
