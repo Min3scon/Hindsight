@@ -228,7 +228,7 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
             x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
             if x is None:
                 return False
-            td.libraries.write(out, {x}, fake_user=False)
+            td.libraries.write(out, {x}, fake_user=bool(rec[4]))    # (4.2 takes the fake user off at the load)
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change
