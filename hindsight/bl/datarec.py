@@ -1739,11 +1739,12 @@ def _on_undo(direction: str):
             # both neighbours can match
             order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" else \
                 ((h.cursor - 1, True), (h.cursor, False))
+            lo, hi = h.reach()          # #309: a step no jump crosses can't be read, and an error ends the recording
             for idx, inverse in order:
                 d = -1 if inverse else 1
                 if _switch_of(h, idx, idx + d):
                     idx += d            # D231: the switch its operation recorded with it is crossed with it
-                if 0 <= idx < len(h.entries) and _step_matches(h.entries[idx].load(), uid, diff, mesh_step,
+                if lo <= idx < hi and _step_matches(h.entries[idx].load(), uid, diff, mesh_step,
                                                                st, inverse):
                     h.cursor = idx if inverse else idx + 1
                     if _switch_of(h, h.cursor - inverse, idx):
@@ -1772,7 +1773,8 @@ def _left_crossed(direction: str) -> dict:
     out = {}
     for h in _rt().reg().histories.values():
         i = h.cursor - 1 if direction == "undo" else h.cursor
-        if not 0 <= i < len(h.entries) or (h.entries[i].meta.get("extra") or {}).get("mesh") != LEFT:
+        lo, hi = h.reach()
+        if not lo <= i < hi or (h.entries[i].meta.get("extra") or {}).get("mesh") != LEFT:
             continue
         e = h.entries[i]
         was = next((r.changes["data"][0] for r in e.load().records if r.adapter == "rna" and "data" in r.changes), None)
