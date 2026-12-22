@@ -218,6 +218,7 @@ def run_one(tag, exe, scenario, args, zip_path, timeout, background, geometry, o
     res_path = out / "result.json"
     res = json.loads(res_path.read_text()) if res_path.is_file() else {"ok": False, "error": "no result.json"}
     res["exit_code"] = code
+    res["ok"] = bool(res.get("ok")) and code == 0      # a crash while quitting comes after result.json
     res["seconds"] = round(dt, 1)
     res_path.write_text(json.dumps(res, indent=1))
     return res, out

@@ -73,7 +73,7 @@ def test_engine_api_14():
     # camrig_similarity_error; the engine's own NewerFormatError dropped
     # API 24 (#141's last two points, merge E): multires_stops, scrub_fields
     # API 25 (decision 3, #283): enforce_caps and CapsMemo dropped, nothing is ever dropped
-    assert native.API == 25 and N.API == 25 and N.topo_pack and N.Journal.append_later and N.journal_drain \
+    assert native.API == 26 and N.API == 26 and N.topo_pack and N.Journal.append_later and N.journal_drain \
         and N.History and N.MeshState and N.enforce and N.store_can_gain and N.Packer and N.packer_setup \
         and N.Registry and N.registry_to_format5 and N.replay and N.global_groups and N.framing_fit \
         and N.datarec_diff and N.undo_same_change and N.scrub_layout and N.snapdigest_dna_digest and N.adapters_same \
