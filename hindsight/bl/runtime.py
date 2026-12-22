@@ -1612,18 +1612,26 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     return ost
 
 
-def _hand_over(uid: str, ob) -> None:
+def _hand_over(uid: str, ob, states: dict) -> None:
     """#303: ob crossed its change of mesh forward, so a mesh it recorded and left is the next user's from here on, as
     the tick after that change made it: else the tick after the jump finds ob as owner of a mesh its state isn't of
-    (when the jump brings it back there) and records a switch, which drops the undone steps"""
+    (when the jump brings it back there) and records a switch, which drops the undone steps. And as that tick (D44),
+    the next user's state is read from the mesh, which holds every step up to here: its own is of some earlier
+    position on the path (it didn't record the mesh), and its later steps would be written from it"""
     here = ob.data.as_pointer()
     tracked = datarec.tracked_uids()
     for ptr in [p for p, u in datarec._MESH_OWNER.items() if u == uid and p != here]:
         # shortcut: walks every object per change of mesh crossed, index the users by mesh if such jumps get slow
-        users = sorted((o.name, u) for o in bpy.data.objects if o is not ob and o.type == "MESH" and o.data is not None
-                       and o.data.as_pointer() == ptr and (u := idmap.uid_of(o)) in tracked)
+        users = sorted((o.name, u, o) for o in bpy.data.objects if o is not ob and o.type == "MESH"
+                       and o.data is not None and o.data.as_pointer() == ptr and (u := idmap.uid_of(o)) in tracked)
         if users:
-            datarec._MESH_OWNER[ptr] = users[0][1]
+            _name, new, o = users[0]
+            datarec._MESH_OWNER[ptr] = new
+            if datarec._MESH_OF.get(new) != ptr and o.mode != "EDIT":
+                st = ensure_state(o, refresh=True)
+                if new in states:
+                    states[new] = st
+                datarec._MESH_OF[new] = ptr
         else:
             del datarec._MESH_OWNER[ptr]
 
@@ -1659,7 +1667,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
-            _hand_over(target, ob)
+            _hand_over(target, ob, states)
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
     b, w = h.cursor, was()
