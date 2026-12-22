@@ -546,6 +546,10 @@ def flush_loose_removals() -> bool:
         if idb is None:
             continue
         try:
+            if kind == "objects":
+                if not idb.users:
+                    bpy.data.objects.remove(idb)
+                continue
             if not _unused(idb):
                 if not _kept_by_record(idb, kind):
                     log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")

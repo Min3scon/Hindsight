@@ -259,6 +259,12 @@ def _remove_object(ob) -> None:
     with contextlib.suppress(Exception):
         if bpy.context.view_layer.objects.active == ob and ob.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+    for c in ob.users_collection:
+        c.objects.unlink(ob)
+    if ob.users:            # #462: a node still points at it: it stays in the file, as after Blender's own Delete
+        from .loose import _LOOSE_GONE
+        _LOOSE_GONE[idmap.uid_of(ob)] = "objects"        # goes after the jump if nothing does by then
+        return
     bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
 
 
