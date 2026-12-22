@@ -3,6 +3,7 @@
 # core test (a missing or broken module is an error: there is no Python path).
 # tests/test_core_native.py compares native and Python results bit for bit.
 # cargo-tests runs the crates' own Rust tests (the engine core and its C ABI, #203), which no wheel reaches.
+# cargo-deny refuses crates with a known hole or a licence that doesn't fit ours (tools/ci/deny.toml).
 name: Native engine
 
 on:
@@ -12,6 +13,11 @@ on:
       - "hindsight/wheels/**"
       - "hindsight/core/**"
   workflow_dispatch:
+    inputs:
+      coverage:
+        description: 'List the engine error branches in saving and recovery that no test reaches'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
