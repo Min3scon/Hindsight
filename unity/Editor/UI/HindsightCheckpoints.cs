@@ -1351,7 +1351,7 @@ namespace Hindsight.Editor
                 // Without its history file it is a new scene: Unity gives one made at a deleted scene's path the same GUID.
                 if (!h.Live && !File.Exists(file))
                 {
-                    Rewrite(new[] { sceneId });
+                    KeepUnderOldId(sceneId, file);
                     return History(sceneId);
                 }
                 journal.Flush(false);

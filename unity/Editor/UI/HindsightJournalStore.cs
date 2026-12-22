@@ -175,11 +175,14 @@ namespace Hindsight.Editor
             if (file != null && File.Exists(file) && !IsOurs(h, file))
                 throw new InvalidOperationException("The history file " + file + " is not one Hindsight has read, so it is not deleted. Nothing was cleared. Delete the file yourself if it should go.");
             int count = 0;
-            foreach (Branch b in h.Branches.Values) count += b.Steps.Count - (b.From != null ? b.At : 0);
+            var gone = new List<string> { sceneId ?? string.Empty };
+            foreach (string id in scenes.Keys) if (id.StartsWith(gone[0] + KeptMark, StringComparison.Ordinal)) gone.Add(id);
+            foreach (string id in gone)
+                foreach (Branch b in scenes[id].Branches.Values) count += b.Steps.Count - (b.From != null ? b.At : 0);
             if (count == 0) return 0;
             if (file != null && File.Exists(file)) DeleteFile(file);
-            scenes.Remove(sceneId ?? string.Empty);
-            Rewrite(new[] { sceneId ?? string.Empty });
+            foreach (string id in gone) scenes.Remove(id);
+            Rewrite(gone);
             checkpointsSeen = -1;
             return count;
         }
@@ -252,6 +255,37 @@ namespace Hindsight.Editor
             if (moved.Count > 0) Rewrite(moved);
         }
 
+        /// <summary>Between a scene's ID and the rest of the ID its steps are kept under once the scene started over.</summary>
+        private const string KeptMark = "~";
+
+        /// <summary>A scene is back without its .hindsight file: it starts over, and the journal's steps of the deleted one
+        /// stay there under an ID of their own, which no scene has, until the scene's history is cleared.</summary>
+        private void KeepUnderOldId(string sceneId, string file)
+        {
+            string kept = sceneId + KeptMark + Guid.NewGuid().ToString("N").Substring(0, 12);
+            Rewrite(new[] { sceneId }, kept);
+            List<EngineRecord> records = journal.Read().FindAll(r => SceneOf(r) == kept);
+            Index(records);
+            KeepAsides();
+            int steps = records.FindAll(r => r.Type == EngineJournal.StepRecord).Count;
+            if (steps > 0) Debug.LogWarning("Hindsight: a scene is back without its .hindsight file " + file + ", so its history starts over. " + steps + " earlier steps that only the journal had are kept there until you clear this scene's history; the deleted file, if there was one, is in the recycle bin.");
+        }
+
+        /// <summary>A record with its scene changed.</summary>
+        private static byte[] Renamed(EngineRecord record, string scene)
+        {
+            string json = Encoding.UTF8.GetString(record.Header);
+            if (record.Type != EngineJournal.StepRecord)
+            {
+                CheckpointHeader header = HindsightJson.FromJson<CheckpointHeader>(json);
+                header.scene = scene;
+                return Header(header);
+            }
+            Meta m = HindsightJson.FromJson<Meta>(json);
+            m.scene = scene;
+            return Encoding.UTF8.GetBytes(JsonUtility.ToJson(m));
+        }
+
         /// <summary>A step's meta JSON with its branch changed.</summary>
         private static string Relabel(string meta, string branch)
         {
@@ -282,9 +316,9 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Writes the journal again into a copy, syncs it and swaps it in: the records of <paramref name="replace"/>'s
-        /// scenes are dropped and what is held of them now (outside their .hindsight files) goes in instead. A crash
+        /// scenes are dropped (or stay under the ID <paramref name="keptAs"/>) and what is held of them now (outside their .hindsight files) goes in instead. A crash
         /// before the swap leaves the journal as it was (opening deletes the copy); after it, the copy is the journal.</summary>
-        private void Rewrite(ICollection<string> replace)
+        private void Rewrite(ICollection<string> replace, string keptAs = null)
         {
             Settle();
             journal.Flush(true);
@@ -297,6 +331,7 @@ namespace Hindsight.Editor
                 {
                     string of = SceneOf(record);
                     if (of == null || !replace.Contains(of)) output.Append(record.Type, record.Header, record.Payload);
+                    else if (keptAs != null) output.Append(record.Type, Renamed(record, keptAs), record.Payload);
                 }
                 foreach (string scene in replace)
                     if (scenes.TryGetValue(scene, out SceneHistory h))
