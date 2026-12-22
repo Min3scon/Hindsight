@@ -336,6 +336,28 @@ def test_results_are_taken_in_on_the_main_thread():
             p.stop()
 
 
+def test_a_long_backlog_is_packed_without_a_quiet_moment():
+    """#19 (R118): steps that keep coming less than QUIET_S apart (back-to-back strokes, a replay) are packed once
+    more than store.QUIET_MAX_STEPS wait, not kept raw until a pause: 10,000 such steps on a 1M-vertex mesh held
+    some 400 MB of raw steps. The test's clock stands still, so QUIET_S never passes."""
+    with EngineSide() as sd:
+        p = sd.packer()
+        try:
+            p.note_activity()
+            es = [Entry(S.step_from_bytes(corpus()[i % len(corpus())])) for i in range(store.QUIET_MAX_STEPS * 2 + 8)]
+            sd.calls()
+            for e in es:
+                p.submit(e, "auto")
+            packs = []
+            assert _wait(lambda: packs.extend(c for c in sd.calls() if c[0] == "pack") or len(packs) >= store.QUIET_MAX_STEPS + 8), \
+                "the backlog waited"
+            p.pending()
+            assert any(e.is_packed() for e in es[:8]), "the oldest steps stayed raw"
+            assert not any(e.is_packed() for e in es[-store.QUIET_MAX_STEPS:]), "packed the newest ones too"
+        finally:
+            p.stop()
+
+
 def test_the_packer_never_takes_the_gil():
     """The main thread holds the GIL and never lets it go (a switch interval of 1,000 s): the engine's packer still
     packs the step; the Python packer's thread can't."""
@@ -474,6 +496,7 @@ if __name__ == "__main__":
           f"{equiv.PY_ZSTD}, the engine {equiv.ENGINE_ZSTD}")
     for t in (test_same_as_the_python_packer, test_stopping_packs_every_step_handed_over,
               test_only_the_zstd_bytes_are_set_aside, test_a_step_packed_or_replaced_meanwhile_is_left_alone, test_results_are_taken_in_on_the_main_thread,
+              test_a_long_backlog_is_packed_without_a_quiet_moment,
               test_the_packer_never_takes_the_gil, test_a_packer_let_go_early_frees_the_steps_it_held,
               test_hostile_input_is_counted_as_the_python_packer_counted_it, test_store_is_a_facade):
         R.run(t)

@@ -1,0 +1,241 @@
+{
+ "a": {
+  "label": "base-f747036",
+  "root": "~/wt/w21/.base",
+  "facts": {
+   "python": "3.13.18",
+   "executable": "~/venvs/bpy53/bin/python",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 24,
+   "native_module": "/tmp/hs_bench_native/hindsight_native-0.25.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64/hindsight_native/__init__.py",
+   "native_api": 24,
+   "native_version": null
+  }
+ },
+ "b": {
+  "label": "r122",
+  "root": "~/wt/w21",
+  "facts": {
+   "python": "3.13.18",
+   "executable": "~/venvs/bpy53/bin/python",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 24,
+   "native_module": "/tmp/hs_bench_native/hindsight_native-0.25.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64/hindsight_native/__init__.py",
+   "native_api": 24,
+   "native_version": null
+  }
+ },
+ "rounds": 5,
+ "quick": false,
+ "only": [
+  "dr_prime_500"
+ ],
+ "started": "2026-12-15 07:13:20",
+ "cores": 4,
+ "load_average_per_round": [
+  {
+   "round": 1,
+   "start": [
+    7.75,
+    7.21,
+    6.17
+   ],
+   "end": [
+    7.39,
+    7.17,
+    6.19
+   ]
+  },
+  {
+   "round": 2,
+   "start": [
+    7.39,
+    7.17,
+    6.19
+   ],
+   "end": [
+    7.1,
+    7.11,
+    6.2
+   ]
+  },
+  {
+   "round": 3,
+   "start": [
+    7.1,
+    7.11,
+    6.2
+   ],
+   "end": [
+    6.71,
+    7.02,
+    6.19
+   ]
+  },
+  {
+   "round": 4,
+   "start": [
+    6.71,
+    7.02,
+    6.19
+   ],
+   "end": [
+    5.86,
+    6.81,
+    6.14
+   ]
+  },
+  {
+   "round": 5,
+   "start": [
+    5.86,
+    6.81,
+    6.14
+   ],
+   "end": [
+    6.34,
+    6.84,
+    6.17
+   ]
+  }
+ ],
+ "elapsed_s_after_round": [
+  27,
+  49,
+  75,
+  96,
+  118
+ ],
+ "summary": {
+  "A": {
+   "dr_prime_500": {
+    "min": 132.8102,
+    "median": 161.909,
+    "spread": 0.42878876699327234,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 5.543
+   }
+  },
+  "B": {
+   "dr_prime_500": {
+    "min": 139.6857,
+    "median": 168.3605,
+    "spread": 0.5443976197030983,
+    "rounds": 5,
+    "unit": "ms",
+    "tracemalloc_mb": 5.505
+   }
+  }
+ },
+ "per_round": {
+  "A": [
+   {
+    "dr_prime_500": {
+     "min_ms": 148.553,
+     "median_ms": 193.3676,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11127,
+     "tracemalloc_mb": 5.547
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 138.2782,
+     "median_ms": 150.4566,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11122,
+     "tracemalloc_mb": 5.543
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 148.2503,
+     "median_ms": 152.7715,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11141,
+     "tracemalloc_mb": 5.552
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 162.2009,
+     "median_ms": 214.9707,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11125,
+     "tracemalloc_mb": 5.547
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 132.8102,
+     "median_ms": 161.909,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11126,
+     "tracemalloc_mb": 5.545
+    }
+   }
+  ],
+  "B": [
+   {
+    "dr_prime_500": {
+     "min_ms": 145.9395,
+     "median_ms": 191.7717,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11045,
+     "tracemalloc_mb": 5.505
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 139.6857,
+     "median_ms": 155.9872,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11073,
+     "tracemalloc_mb": 5.519
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 201.9585,
+     "median_ms": 240.6624,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11071,
+     "tracemalloc_mb": 5.518
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 156.9675,
+     "median_ms": 168.3605,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11101,
+     "tracemalloc_mb": 5.532
+    }
+   },
+   {
+    "dr_prime_500": {
+     "min_ms": 145.7729,
+     "median_ms": 155.8293,
+     "n": 5,
+     "objects": 500,
+     "held_bytes_per_tracked": 11067,
+     "tracemalloc_mb": 5.516
+    }
+   }
+  ]
+ }
+}

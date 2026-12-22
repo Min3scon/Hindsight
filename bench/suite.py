@@ -35,6 +35,7 @@ GROUPS = {
     "commit": ["commit_100k", "commit_1m", "goto_bl_1_100k", "goto_bl_300_100k"],
     "jumps": [f"jump_{n}_{d}_{t}" for t in T for n in (1, 30, 300, 3000) for d in ("fwd", "back")]
              + [f"drag_5000_{d}_{t}" for t in T for d in ("fwd", "back")],
+    "strokes": [f"strokes_{k}_{t}" for t in T for k in ("commit", "goto")],
     "saveload": [f"{op}_{m}_100k_{s}" for s in (1000, 6000) for op in ("save", "open") for m in ("folder", "embed")],
     "editmode": ["edit_step_100k", "edit_step_300k"],
     "stepjson": ["stepjson_write_corpus", "stepjson_read_corpus", "stepjson_header_corpus"],

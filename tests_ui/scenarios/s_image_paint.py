@@ -56,7 +56,9 @@ def run(d):
     d.note("image_editor", {"mode": sp.mode, "size": (reg.width, reg.height)})
 
     def stroke(k):
-        cx, cy = reg.width * 0.5, reg.height * (0.4 + 0.1 * k)
+        # D227: across the image shown (its view runs 0 to 1), not the region: in a narrow area the 128 px image
+        # sits above a stroke at 40% of the region's height
+        cx, cy = reg.width * 0.5, reg.view2d.view_to_region(0.5, 0.4 + 0.1 * k, clip=False)[1]
         pts = [(cx - reg.width * 0.3 + i * reg.width * 0.6 / 19, cy) for i in range(20)]
         for j in range(3):                     # hover first: a fresh area can eat the first press
             d.ev("MOUSEMOVE", x=reg.x + pts[0][0] + j, y=reg.y + pts[0][1])

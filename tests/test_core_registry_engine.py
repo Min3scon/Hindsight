@@ -545,7 +545,17 @@ F4_BEFORE = "08dafff557ff710dbb3d2288532461ae7f279c6af45cb338ece6446480f24258"  
 
 def test_format4_writer_writes_what_it_wrote():
     """tests/reference/format4_writer.py writes the bytes persist.py's writer wrote before the move: the corpus's
-    format 1 to 4 registries in every codec, and a registry of raw steps with every setting, whole and in parts."""
+    format 1 to 4 registries in every codec, and a registry of raw steps with every setting, whole and in parts.
+    Quick zstd was level 3 then (R116 made it 9), so the engine writes at level 3 here (`_quick_level`)."""
+    from hindsight.core import native
+    native.ENGINE._quick_level(3)
+    try:
+        _format4_writer_writes_what_it_wrote()
+    finally:
+        native.ENGINE._quick_level(0)
+
+
+def _format4_writer_writes_what_it_wrote():
     h = hashlib.sha256()
     for path, kind, _fmt in C.FILES:
         if kind != "registry":

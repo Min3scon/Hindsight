@@ -60,7 +60,24 @@ def test_offsets_fall_back_when_the_count_disagrees():
     assert np.array_equal(got[:-1], _loop_start(me)[:-1]) and got[-1] == c["CORNER"] + 1
 
 
+def test_offsets_either_side_of_the_rna_threshold():
+    """R122: below meshio._FO_RNA_MAX faces loop_start is read directly, from it on through the triangles; both
+    give loop_start's array, n-gons included, and the triangle path still falls back when the count disagrees."""
+    H.fresh()
+    n = getattr(meshio, "_FO_RNA_MAX", 256)
+    for verts in (n // 2 - 1, n // 2 + 3, n + 5):          # a cylinder: verts quads and two n-gons
+        bpy.ops.mesh.primitive_cylinder_add(vertices=verts)
+        _check(C.active_object.data, f"cylinder of {verts}")
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=40, y_subdivisions=40)
+    me = C.active_object.data
+    c = meshio.counts(me)
+    assert c["FACE"] >= n
+    got = meshio._face_offsets(me, c["FACE"], c["CORNER"] + 1)
+    assert np.array_equal(got[:-1], _loop_start(me)[:-1]) and got[-1] == c["CORNER"] + 1
+
+
 if __name__ == "__main__":
-    for t in (test_offsets_equal_loop_start, test_offsets_fall_back_when_the_count_disagrees):
+    for t in (test_offsets_equal_loop_start, test_offsets_fall_back_when_the_count_disagrees,
+              test_offsets_either_side_of_the_rna_threshold):
         H.run(t)
     H.finish()

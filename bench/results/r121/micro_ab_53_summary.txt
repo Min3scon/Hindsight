@@ -1,0 +1,4 @@
+pairs: 7
+write_tree_150: A best 3.0227 median 3.8740 | B best 3.0627 median 3.3092 | B/A best 1.013 median 0.854
+find_index_2000: A best 2.3690 median 4.1404 | B best 3.1181 median 4.8595 | B/A best 1.316 median 1.174
+write_idprops_200: A best 0.0343 median 0.0528 | B best 0.0725 median 0.1133 | B/A best 2.114 median 2.146

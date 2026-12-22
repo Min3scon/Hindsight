@@ -232,6 +232,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/adapters/core.py` `RNAAdapter.id_types`, `kind_on`: the allowlist as a tuple; a lookup in the enabled kinds.
 - `bl/adapters/core.py` `_anim_base`, `_live`, `_props`: read a struct's RNA and its F-curves (`bl_rna`, `mute`,
   `group`), given as `st`, `f` and `anim`.
+- `bl/adapters/core.py` `rna_batch`: marks the id frame's cache so a commit reads the Object rows at once (#18); the reading is `_read_batch`'s.
 - `bl/adapters/core.py` `drop_changed_refs`: the references waiting for a deleted object (D60), kept in a dict.
 - `bl/adapters/extparts.py` `_part`, `_put`, `_upd`: call one reader and log its failure.
 - `bl/adapters/geometry.py` `_curve_sizes`, `_geom_print`, `_stroke_sizes`, `_write_attrs`, `_write_drawing`,
@@ -275,6 +276,8 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/prefs.py` `_root_package`: the add-on's package name.
 - `bl/reg.py` `remove_keymaps`: removes keymap items (`km.keymap_items`).
 - `bl/runtime.py` `_journal`: hands a record to the crash journal's hook.
+- `bl/runtime.py` `_trim_fn`, `_trim_heap`: hand freed heap back to the system through libc's `malloc_trim` (#19, R117): neither Blender nor the engine, a call into the C library the process runs on.
+- `bl/persistence.py` `_remove_later`, `wait_removals`: move the untitled journal out of the way and delete it on a thread (#19, R119): neither Blender nor the engine, a file deleted through the OS.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).

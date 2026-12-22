@@ -328,7 +328,8 @@ def test_corpus():
             continue
         # the engine writes back exactly the bytes the baseline wrote. Strong blobs were written at zstd
         # level 19: since R072 data up to 1 MB gets level 15, so they are written again at 19 (the engine's
-        # measurement switch) for the byte check, and with the rule they must hold the same step, strong
+        # measurement switch) for the byte check, and with the rule they must hold the same step, strong.
+        # Quick zstd blobs were written at level 3: since R116 the rule is 9, so `_quick_level(3)` for the byte check
         def write():
             again = stepmod.step_to_bytes(e_step, row["codec"], row["effort"], row["strong"])
             if row["recompressed"]:
@@ -336,17 +337,23 @@ def test_corpus():
             return again
         if row["strong"] or row["recompressed"]:
             native.ENGINE._strong_level(19)
+            native.ENGINE._quick_level(3)
             try:
                 old = write()
             finally:
                 native.ENGINE._strong_level(0)
+                native.ENGINE._quick_level(0)
             assert old == b or _in_encoding_5(old, b, e_step), (row["name"], len(old), len(b))
             now = write()
             assert stepmod.same_step(stepmod.step_from_bytes(now), e_step), row["name"]
             assert stepmod.read_header(now) == stepmod.read_header(b), row["name"]
             strong_rows += 1
         else:
-            again = write()
+            native.ENGINE._quick_level(3)     # quick zstd was level 3 when the corpus was written (R116: 9)
+            try:
+                again = write()
+            finally:
+                native.ENGINE._quick_level(0)
             assert again == b or _in_encoding_5(again, b, e_step), (row["name"], len(again), len(b))
         rewritten += 1
     assert kinds == {"DELTA", "TOPO", "JOIN", "DATA"}, kinds

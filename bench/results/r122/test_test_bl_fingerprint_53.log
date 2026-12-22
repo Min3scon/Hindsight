@@ -1,0 +1,4 @@
+PASS test_new_fingerprints_are_tagged_xxh3
+PASS test_equal_meshes_equal_values_one_bit_differs
+PASS test_digest_input_is_what_blake2b_was_fed
+PASS test_a_stored_value_is_compared_the_way_it_was_made

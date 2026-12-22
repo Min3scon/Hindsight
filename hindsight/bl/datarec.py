@@ -828,7 +828,7 @@ def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = 
     """Record what changed on the dirty (or given) datablocks as one step per history. With mesh,
     a tracked mesh object in Object Mode whose mesh got an update is compared too, and what changed
     goes into the same step."""
-    with idmap.frame():
+    with idmap.frame(), adapters.rna_batch():
         return _commit(label, uids, mesh, settled)
 
 
@@ -1526,7 +1526,7 @@ def rebaseline() -> None:
 
 def prime() -> None:
     """Read baselines for every tracked datablock (after a file is loaded)."""
-    with idmap.frame():
+    with idmap.frame(), adapters.rna_batch():
         read = set()
         _refresh_mesh_users(read)     # reads the mesh state of each mesh's owner
         for uid in tracked_uids():

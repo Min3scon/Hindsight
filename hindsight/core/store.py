@@ -16,6 +16,9 @@ from .native import ENGINE as _N
 
 QUIET_S = 0.3         # pack only once no new step has arrived for this long (the main thread is
                       # busy right after a commit; packing then would compete with it for Python)
+QUIET_MAX_STEPS = 64  # #19 (R118): but pack the oldest right away while more than this many wait (strokes or a replay
+                      # coming back to back would otherwise hold every raw step: 400 MB per 10,000 on 1M vertices).
+                      # (native/src/packer.rs reads it when a Packer is made, like the times above)
 IDLE_S = 1.0          # recompress only after the packer has been idle this long
 USER_IDLE_S = 5.0     # and nothing was recorded or jumped to for this long (note_activity): the
                       # strong setting costs 3 to 50 ms of one core per step, which belongs to the
