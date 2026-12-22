@@ -340,6 +340,18 @@ def history_of(obj):
     return _REG.history_for(uid)
 
 
+def _sharers(obj):
+    """PROTOTYPE (one history on both sliders of a shared mesh): the uids of obj and the other users of its mesh when
+    their steps are in more than one history or obj has none; else None.
+    shortcut: the others' own moves are on this slider too and a jump moves them; the mesh needs a history of its own for less"""
+    me = obj.data if getattr(obj, "type", None) == "MESH" else None
+    if me is None or me.users < 2 or is_excluded(obj) or obj.library is not None:
+        return None
+    us = {any_uid(o) for o in bpy.data.objects if o.data == me and o.library is None and not is_excluded(o)} - {None}
+    hs = {_REG.by_object.get(u) for u in us} - {None}
+    return us if len(hs) > 1 or (hs and history_of(obj) is None) else None
+
+
 def is_recording(obj) -> bool:
     uid = obj_uid(obj)
     if uid is None or uid in _REG.disabled:
@@ -1862,6 +1874,8 @@ def goto(context, pos: int, final: bool = True) -> None:
     datarec.flush_pending()
     if use_global(context):
         global_goto(context, pos, final)
+    elif us := _sharers(_ctx_active(context)):
+        global_goto(context, pos, final, us)
     else:
         h = history_of(_ctx_active(context))
         if h is None:
@@ -2037,12 +2051,12 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
-def global_goto(context, g: int, final: bool = True) -> None:
+def global_goto(context, g: int, final: bool = True, vis=None) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
     if _PAUSED:
         end_paused(now=True)                 # D153
-    vis = _visible_uids()
+    vis = vis or _visible_uids()
     groups = _groups(vis)
     old = _gpos(vis, groups)
     acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True, "ordered": True}
@@ -2161,6 +2175,9 @@ def scrub_info(context, cached: bool = False):
             return {"pos": _position(vis, groups), "len": n,
                     "global": True, "locked": locked, "morph_target": None}
         obj = _ctx_active(context)
+        if us := _sharers(obj):
+            groups = _groups(us)
+            return {"pos": _position(us, groups), "len": len(groups), "global": False, "locked": locked, "morph_target": None}
         h = history_of(obj)
         if h is None:
             return None
