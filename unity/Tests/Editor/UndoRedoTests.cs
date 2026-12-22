@@ -354,6 +354,88 @@ namespace Hindsight.Editor.Tests
 
         private string Kinds() => string.Join(", ", captured.ConvertAll(r => r.Kind));
 
+        private static readonly string[] Paces =
+        {
+            "scene 0", "scene 1", "scene 2", "scene 3", "scene slow", "scene dragged 0", "scene dragged 1", "scene dragged slow",
+            "object 0", "object 1", "object 2", "object slow", "scene two 0", "scene two 1", "scene two slow", "object two 1"
+        };
+
+        /// <summary>Seven steps, back to step 3 (the scene, or the object alone as its own view does), then Ctrl+Z and
+        /// Ctrl+Y five times, so many frames apart: no step nobody made, and the position is the step the scene really shows.</summary>
+        [UnityTest]
+        public IEnumerator UndosAndRedosAcrossAJumpAddNoStep([ValueSource(nameof(Paces))] string pace)
+        {
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube), other = cube;
+            Undo.RegisterCreatedObjectUndo(cube, "Create Cube");
+            yield return Settled();
+            if (pace.Contains("two"))
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RegisterCreatedObjectUndo(other = new GameObject("HS_Other"), "Create HS_Other");
+                yield return Settled();
+                start++;
+            }
+            for (int x = 1; x <= 3; x++) yield return Edit((x == 2 ? other : cube).transform, t => t.localPosition = new Vector3(x, 0, 0));
+            yield return Edit(other.transform, t => t.localScale = Vector3.one * 2);
+            yield return Edit(cube.GetComponent<BoxCollider>(), c => c.isTrigger = true);
+            yield return Edit(cube.GetComponent<MeshRenderer>(), r => r.enabled = false);
+            AssertAt(sceneId, 7, 7);
+
+            if (pace.StartsWith("object")) Jumps.RestoreObject(sceneId, HindsightSceneCapture.GetObjectIdForHistory(cube), start + 3);
+            else
+                for (int step = pace.Contains("dragged") ? 6 : 3; step >= 3; step--)
+                {
+                    Jumps.JumpTo(sceneId, start + step);
+                    yield return Settled();
+                }
+            yield return Settled();
+            int length = Jumps.Length(sceneId), position = Jumps.Position(sceneId);
+
+            for (int i = 0; i < 5; i++) { Undo.PerformUndo(); yield return Wait(pace); }
+            yield return Quiet();
+            AssertShown(sceneId, length, "after the undos");
+            for (int i = 0; i < 5; i++) { Undo.PerformRedo(); yield return Wait(pace); }
+            yield return Quiet();
+            AssertShown(sceneId, length, "after the redos");
+            Assert.AreEqual(position, Jumps.Position(sceneId), "every undo was redone, so the position is where it was");
+        }
+
+        private static IEnumerator Wait(string pace)
+        {
+            if (pace.EndsWith("slow")) yield return Quiet();
+            else for (int frames = pace[pace.Length - 1] - '0'; frames > 0; frames--) yield return null;
+        }
+
+        /// <summary>One edit in an Undo group of its own, recorded.</summary>
+        private static IEnumerator Edit<T>(T target, Action<T> change) where T : UnityEngine.Object
+        {
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(target, "Edit");
+            change(target);
+            yield return Settled();
+        }
+
+        /// <summary>Unity reports a change in the next frame.</summary>
+        private static IEnumerator Settled()
+        {
+            for (int frames = 0; frames < 3; frames++) yield return null;
+            HindsightSceneCapture.CommitNow();
+        }
+
+        /// <summary>No step more than <paramref name="length"/>, and the scene is as the history has it at its position.</summary>
+        private void AssertShown(string sceneId, int length, string when)
+        {
+            var added = new List<string>();
+            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(sceneId))
+                for (int i = length; i < history.Count; i++) added.Add(NameOf(history.ReadAt(i)));
+            Assert.AreEqual(length, Jumps.Length(sceneId), when + ", steps nobody made: " + string.Join(", ", added));
+            SceneState recorded = ((EngineStepWriter)HindsightSceneCapture.DefaultWriter).StateNow(sceneId);
+            SceneState live = SceneState.Read(scene, HindsightSceneCapture.GetObjectIdForHistory);
+            SceneStep differs = recorded.StepTo(live, sceneId, when);
+            Assert.AreEqual(0, differs.Objects.Count, when + ", the scene isn't as it was recorded at step " + Jumps.Position(sceneId));
+        }
+
         private static string NameOf(HistoryRecord record)
             => JsonUtility.FromJson<Payload>(Encoding.UTF8.GetString(record.CopyPayload())).name;
 
