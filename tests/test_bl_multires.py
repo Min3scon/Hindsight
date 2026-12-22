@@ -518,11 +518,15 @@ def test_a_visit_ends_with_its_file():
     runtime._tick_once()
     H.enter(ob, "OBJECT")                    # its step waits for the timer
     assert multires._ENDING
-    bpy.ops.wm.open_mainfile(filepath=path)
+    SETTINGS.crash_recovery = "LAST_SAVED"   # else the visit after the save comes back from the journal
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path)
+    finally:
+        SETTINGS.crash_recovery = "INTERRUPTED"
     prefs.FORCE["record_multires"] = True
     runtime._tick_once()
     h = runtime.history_of(bpy.data.objects[NAME])
-    assert len(h.entries) == 1, [e.label for e in h.entries]
+    assert len(h.entries) == 1, len(h.entries)
     print("PASS test_a_visit_ends_with_its_file")
 
 
