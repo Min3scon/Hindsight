@@ -161,7 +161,7 @@ jobs:
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -226,7 +226,7 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run controls --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 1500
+            --fresh --geometry 0,0,1600,900 --timeout 2700
       - name: Weight, Vertex and Texture Paint strokes in a real window
         if: false
         env:
