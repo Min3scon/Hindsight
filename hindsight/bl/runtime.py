@@ -1657,6 +1657,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     lo, hi = h.reach()
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
         log.warn(STOPPED_TEXT)
+    pos = max(lo, min(pos, hi))                # as History.goto: a position past the end is the end
     before = h.cursor
     changes = {}
     wrote_data = False
