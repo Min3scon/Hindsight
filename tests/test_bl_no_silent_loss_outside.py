@@ -130,7 +130,7 @@ def test_the_wall_is_said_once_and_not_crossed():
 def test_a_refused_jump_says_why():
     """#309: the note at the opening is gone soon; the slider, the list and undo say themselves why they stop."""
     from types import SimpleNamespace
-    from hindsight.bl import ops_core, scrubber, ui_panel
+    from hindsight.bl import ops_core, scrubber, slider_prop, ui_panel
     path, _states = saved("refused")
     change_outside(path, 98)
     ob, h = reopen(path)
@@ -142,42 +142,59 @@ def test_a_refused_jump_says_why():
     keep = runtime.flash_status, scrubber.THROTTLE
     runtime.flash_status, scrubber.THROTTLE = lambda text, seconds=12.0: said.append(text), 0.0
 
-    def once(what):
-        assert said == ["Hindsight: " + why], (what, said)
+    def once(what, text=why):
+        assert not said, f"{what}: a jump may come from a property's set function, so a running timer tells it: {said}"
+        slider_prop._timer()
+        slider_prop._timer()
+        assert said == ["Hindsight: " + text], (what, said)
         said.clear()
+
+    def quiet(what):
+        slider_prop._timer()
+        assert not said, (what, said)
+
+    def later():
+        runtime._TOLD[1] -= runtime.TOLD_SECONDS
+
+    def slider(pos):
+        C.window_manager.hindsight_step = pos
+    slider_prop._timer()                     # the slider goes as far as the history
+    ways = {"the sidebar slider": slider, "undo": lambda _pos: bpy.ops.hindsight.step_back(),
+            "a click in the list": lambda pos: bpy.ops.hindsight.goto(position=pos)}
     try:
-        for turn in ("a drag", "the next drag"):
+        for turn in ("a drag", "a drag when the sentence is gone"):
             drag = scrubber._Drag(bar, runtime.scrub_info(C))
             drag.begin(C, 100.0)
             drag.move(C, 80.0)
-            assert h.cursor == 4 and not said, (h.cursor, said)
+            assert h.cursor == 4
+            quiet("a step in reach")
             for x in (60.0, 40.0, 20.0, 0.0):
                 drag.move(C, x)
             assert h.cursor == 4
-            once(turn + ", while it is held")
-            drag.end(C)
-            assert not said, said
-        for pos in (3, 2, 1):
-            runtime.drag_goto(C, pos, "sidebar", True)
-        once("the sidebar slider")
-        end = ops_core.HINDSIGHT_OT_drag_end
-        wait = SimpleNamespace(cancel=lambda _c: end.cancel(None, None))
-        runtime._DRAG[0] = None
-        for turn in ("held, with a rest in the middle", "taken again at once"):
-            runtime.drag_goto(C, 3, "sidebar", True)
             once(turn)
-            end.invoke(wait, SimpleNamespace(window_manager=SimpleNamespace(modal_handler_add=lambda op: True)), None)
-            runtime._DRAG[1] -= 1.0
-            assert end.modal(wait, C, SimpleNamespace(type="MOUSEMOVE")) == {'PASS_THROUGH'}
-            runtime.drag_goto(C, 2, "sidebar", True)
-            assert not said, (turn, said)
-            assert end.modal(wait, C, SimpleNamespace(type="LEFTMOUSE")) == {'FINISHED', 'PASS_THROUGH'}
-        bpy.ops.hindsight.goto(position=2)
-        once("a click in the list")
-        bpy.ops.hindsight.step_back()
-        once("undo")
+            drag.end(C)
+            for what, jump in ways.items():
+                jump(3)
+                quiet(what + " while the sentence is still shown")
+            later()
+        for what, jump in ways.items():
+            jump(3)
+            once(what)
+            jump(2)
+            quiet(what + " once more")
+            later()
+        slider(3)
+        once("the wall")
+        is_wall, runtime.is_wall = runtime.is_wall, lambda _b: False
+        try:
+            slider(3)                        # another sentence doesn't wait for the first to go
+            once("a step of a newer Hindsight", runtime.STOPPED_TEXT.format(way="back", n=4))
+        finally:
+            runtime.is_wall = is_wall
+        later()
         runtime.goto(C, 99)                  # past the end is no refusal
-        assert h.cursor == 5 and not said, (h.cursor, said)
+        assert h.cursor == 5
+        quiet("past the end")
     finally:
         runtime.flash_status, scrubber.THROTTLE = keep
 
@@ -203,6 +220,10 @@ def test_a_refused_jump_says_why():
     assert tip(C, SimpleNamespace(position=4)) == ops_core.HINDSIGHT_OT_goto.bl_description
     assert scrubber.blocked_spans(bar, runtime.scrub_info(C)) == ((0.0, 80.0),)
     H.enter(ob, "OBJECT")
+    runtime.goto(C, 3)
+    assert runtime._TOLD[0] == why
+    reopen(path)                             # the status bar is a new one
+    assert runtime._TOLD[0] == "", runtime._TOLD
 
 
 def test_a_whole_mesh_step_rebuilds_the_saved_mesh():

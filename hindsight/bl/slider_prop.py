@@ -70,6 +70,8 @@ def sync():
 def _timer():
     try:
         sync()
+        if _RT:
+            _RT[0].tell_refusal()
     except Exception as exc:
         log.error_once(("slider_prop", str(exc)), f"sidebar slider range error: {exc}", exc)
     return 0.2

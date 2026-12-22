@@ -183,6 +183,7 @@ def set_registry(r: Registry) -> None:
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
     WEIGHTS_CLAMPED.clear()
+    _TOLD[:] = "", 0.0, False       # the status bar is another one after opening a file
     _TRACK.update(name=None, uid=None, mode=None)
     with contextlib.suppress(Exception):
         datarec.forget()
@@ -1675,10 +1676,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
-    if not _TOLD[0] and (why := _refused(h, pos)):
-        _TOLD[0] = True                        # once per drag, not per frame
+    if (why := _refused(h, pos)) and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
+        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
         log.warn(why)
-        flash_status("Hindsight: " + why, 10.0)
     before = h.cursor
     changes = {}
     wrote_data = False
@@ -1792,13 +1792,10 @@ def stroke_running() -> bool:
     return False
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False, said: bool = False) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
-    said: a refusal was said in this drag already (drag_goto)."""
+def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
-    if not (compared or said):
-        _TOLD[0] = False
     if stroke_running():
         log.warn("history jump skipped: a stroke is still in progress")
         return
@@ -2233,7 +2230,16 @@ OPENING_MESHES = 8          # ... and this many times the size of each mesh as i
 OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and four times the size of the file itself
 WALL_TEXT = ("You can't go {way} past step {n}. The mesh was changed without "
              "Hindsight\u00a0there.")       # a no-break space: "there." isn't left alone on a line in the sidebar
-_TOLD = [False]             # was the refusal of this drag said already?
+TOLD_SECONDS = 10.0
+_TOLD = ["", 0.0, False]    # the last refusal, until when the status bar shows it, and is it still to be put there?
+
+
+def tell_refusal() -> None:
+    """Called by a timer that runs anyway: a jump can come from a property's set function, where starting an operator
+    or a timer isn't safe (an operator started there ended Blender, #309)."""
+    if _TOLD[2]:
+        _TOLD[2] = False
+        flash_status("Hindsight: " + _TOLD[0], TOLD_SECONDS)
 
 
 def _refused(h, pos: int) -> str:
@@ -2680,7 +2686,6 @@ def bridge_paused(hists) -> int:
 
 
 _DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
-_HELD = [None]          # what is still held since a refusal was said (hindsight.drag_end clears it)
 
 
 def drag_goto(context, pos: int, what, held: bool, **kw) -> None:
@@ -2688,10 +2693,8 @@ def drag_goto(context, pos: int, what, held: bool, **kw) -> None:
     objects are compared at its first jump. held: the mouse button is down, so only the drag itself can have moved
     anything in the last 0.3 s. A longer rest compares again."""
     same = held and _DRAG[0] == what and time.monotonic() - _DRAG[1] < 0.3
-    goto(context, pos, final=True, compared=same, said=held and _HELD[0] == what, **kw)
+    goto(context, pos, final=True, compared=same, **kw)
     _DRAG[:] = what if held else None, time.monotonic()
-    if held and _TOLD[0] and _HELD[0] != what and not bpy.app.background:
-        bpy.ops.hindsight.drag_end('INVOKE_DEFAULT')
 
 
 def from_ui() -> bool:
