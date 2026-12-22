@@ -2,8 +2,8 @@
 had at that position (tests.oracle.Shapes reads it from Blender, not through Hindsight), or stop and say so."""
 import itertools
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import bmesh
 import bpy
+import bmesh
 import tests.harness as H
 from tests import oracle as O, t1_gate_lib as L
 from hindsight.bl import runtime
