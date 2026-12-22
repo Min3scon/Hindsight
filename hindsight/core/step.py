@@ -35,6 +35,7 @@ import struct
 import numpy as np
 
 from . import native as _native
+from .crc import crc32
 from .delta import NORMAL, QUICK
 from .types import key_width, ADD, DATA, DELTA, JOIN, MISSING, TOPO, XOR, ChannelDelta, DataChange, Snapshot, Step
 
@@ -42,6 +43,7 @@ _N = _native.ENGINE
 
 STEP_MAGIC_V1 = b"HSS1"
 STEP_MAGIC = b"HSS3"
+WALL = 254      # reserved encoding of the step that can't be crossed (#309, dev/FORMAT5_ENCODINGS.md): no build decodes it
 SNAP_MAGIC = b"HSN1"
 _U32 = struct.Struct("<I")
 _FIXED = struct.Struct("<BBBBQdI")
@@ -234,6 +236,19 @@ def version_of(b) -> int:
     """3 for format 3 blobs, 1 for formats 1 and 2, 0 if not a step (the container; the encoding: is_unknown)."""
     magic = bytes(memoryview(b)[:4])
     return 3 if magic == STEP_MAGIC else (1 if magic == STEP_MAGIC_V1 else 0)
+
+
+def with_encoding(b, n: int) -> bytes:
+    """Format 3 step bytes with another encoding number, the prefix CRC made right again."""
+    out = bytearray(b)
+    out[10] = n
+    out[4:8] = (crc32(bytes(out[8:])) & 0xFFFFFFFF).to_bytes(4, "little")
+    return bytes(out)
+
+
+def is_wall(b) -> bool:
+    p = bytes(b[:11]) if b is not None else b""
+    return len(p) == 11 and p[:4] == STEP_MAGIC and p[10] == WALL
 
 
 def is_unknown(b) -> bool:
