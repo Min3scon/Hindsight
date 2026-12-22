@@ -67,6 +67,27 @@ class HINDSIGHT_OT_goto(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class HINDSIGHT_OT_drag_end(bpy.types.Operator):
+    """Blender doesn't say when a slider in the sidebar is let go of: this waits for it beside the drag"""
+    bl_idname = "hindsight.drag_end"
+    bl_label = "Wait for the end of a drag"
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, _event):
+        context.window_manager.modal_handler_add(self)
+        runtime._HELD[0] = runtime._DRAG[0]
+        return {'RUNNING_MODAL'}
+
+    def modal(self, _context, event):
+        if event.type != 'LEFTMOUSE':
+            return {'PASS_THROUGH'}
+        self.cancel(_context)
+        return {'FINISHED', 'PASS_THROUGH'}
+
+    def cancel(self, _context):
+        runtime._HELD[0] = runtime._DRAG[0] = None
+
+
 class HINDSIGHT_OT_confirm_truncate(bpy.types.Operator):
     bl_idname = "hindsight.confirm_truncate"
     bl_label = "Start a new branch"
@@ -168,7 +189,8 @@ class HINDSIGHT_OT_record_file(bpy.types.Operator):
         return {'FINISHED'}
 
 
-classes = (HINDSIGHT_OT_step_back, HINDSIGHT_OT_step_forward, HINDSIGHT_OT_goto, HINDSIGHT_OT_record_everything, HINDSIGHT_OT_record_file, HINDSIGHT_OT_bring_back,
+classes = (HINDSIGHT_OT_step_back, HINDSIGHT_OT_step_forward, HINDSIGHT_OT_goto, HINDSIGHT_OT_drag_end,
+           HINDSIGHT_OT_record_everything, HINDSIGHT_OT_record_file, HINDSIGHT_OT_bring_back,
            HINDSIGHT_OT_record_scene,
            HINDSIGHT_OT_confirm_truncate)
 

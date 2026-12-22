@@ -1792,11 +1792,12 @@ def stroke_running() -> bool:
     return False
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
+def goto(context, pos: int, final: bool = True, compared: bool = False, said: bool = False) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
+    said: a refusal was said in this drag already (drag_goto)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
-    if not compared:
+    if not (compared or said):
         _TOLD[0] = False
     if stroke_running():
         log.warn("history jump skipped: a stroke is still in progress")
@@ -2679,6 +2680,7 @@ def bridge_paused(hists) -> int:
 
 
 _DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
+_HELD = [None]          # what is still held since a refusal was said (hindsight.drag_end clears it)
 
 
 def drag_goto(context, pos: int, what, held: bool, **kw) -> None:
@@ -2686,8 +2688,10 @@ def drag_goto(context, pos: int, what, held: bool, **kw) -> None:
     objects are compared at its first jump. held: the mouse button is down, so only the drag itself can have moved
     anything in the last 0.3 s. A longer rest compares again."""
     same = held and _DRAG[0] == what and time.monotonic() - _DRAG[1] < 0.3
-    goto(context, pos, final=True, compared=same, **kw)
+    goto(context, pos, final=True, compared=same, said=held and _HELD[0] == what, **kw)
     _DRAG[:] = what if held else None, time.monotonic()
+    if held and _TOLD[0] and _HELD[0] != what and not bpy.app.background:
+        bpy.ops.hindsight.drag_end('INVOKE_DEFAULT')
 
 
 def from_ui() -> bool:

@@ -160,6 +160,18 @@ def test_a_refused_jump_says_why():
         for pos in (3, 2, 1):
             runtime.drag_goto(C, pos, "sidebar", True)
         once("the sidebar slider")
+        end = ops_core.HINDSIGHT_OT_drag_end
+        wait = SimpleNamespace(cancel=lambda _c: end.cancel(None, None))
+        runtime._DRAG[0] = None
+        for turn in ("held, with a rest in the middle", "taken again at once"):
+            runtime.drag_goto(C, 3, "sidebar", True)
+            once(turn)
+            end.invoke(wait, SimpleNamespace(window_manager=SimpleNamespace(modal_handler_add=lambda op: True)), None)
+            runtime._DRAG[1] -= 1.0
+            assert end.modal(wait, C, SimpleNamespace(type="MOUSEMOVE")) == {'PASS_THROUGH'}
+            runtime.drag_goto(C, 2, "sidebar", True)
+            assert not said, (turn, said)
+            assert end.modal(wait, C, SimpleNamespace(type="LEFTMOUSE")) == {'FINISHED', 'PASS_THROUGH'}
         bpy.ops.hindsight.goto(position=2)
         once("a click in the list")
         bpy.ops.hindsight.step_back()
