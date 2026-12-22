@@ -305,9 +305,9 @@ namespace Hindsight.Editor.Tests
         public void EverydayWorkOnThisComputerNeverAsks([Values("a.png", "a.wav", "a.mat", "a.prefab", "a.txt")] string name)
         {
             LogAssert.ignoreFailingMessages = true; // Unity can't read these as a picture or a sound
-            // Unity renames a material or prefab only if it can read it.
+            // Unity renames a material or prefab only if it can read it, and a prefab's ids can't be small.
             string Text(string value) => name.EndsWith(".mat") ? Yaml + "--- !u!21 &2100000\nMaterial:\n  m_Name: " + value + "\n"
-                : name.EndsWith(".prefab") ? Yaml + "--- !u!1 &1\nGameObject:\n  m_Component:\n  - component: {fileID: 4}\n  m_Name: " + value + "\n--- !u!4 &4\nTransform:\n  m_GameObject: {fileID: 1}\n" : value;
+                : name.EndsWith(".prefab") ? Yaml + "--- !u!1 &4611686018427387905\nGameObject:\n  m_Component:\n  - component: {fileID: 4611686018427387909}\n  m_Name: " + value + "\n--- !u!4 &4611686018427387909\nTransform:\n  m_GameObject: {fileID: 4611686018427387905}\n" : value;
             string path = Folder + "/" + name, renamed = Folder + "/renamed " + name, moved = Folder + "/Sub/" + name, guid = Asset(path, Text("one")), one = Put(Text("one"));
             Record(guid, path);
             string meta = File.ReadAllText(path + ".meta");
@@ -601,7 +601,7 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void AVersionRecordedHereNeedsNoQuestionAlsoAfterARename()
         {
-            string path = Folder + "/A.gradle", moved = Folder + "/B.gradle", guid = Asset(path, "then"), then = Put("then");
+            string path = Folder + "/A.sh", moved = Folder + "/B.sh", guid = Asset(path, "then"), then = Put("then");
             Record(guid, path);
             Asset(path, "now");
             HindsightRecordedAssets.Forget(); // a new session
@@ -612,7 +612,7 @@ namespace Hindsight.Editor.Tests
             Restore(To(guid, moved, then));
             Assert.AreEqual("then", File.ReadAllText(moved), "renamed");
             Assert.IsEmpty(asked);
-            string other = Folder + "/C.gradle", otherGuid = Asset(other, "now");
+            string other = Folder + "/C.sh", otherGuid = Asset(other, "now");
             Restore(To(otherGuid, other, then));
             Assert.AreEqual("now", File.ReadAllText(other), "the same bytes at another path");
             Assert.AreEqual(1, asked.Count);
@@ -991,7 +991,7 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void ABigVersionIsOnTheListOnlyOnceItsHashIsKnown()
         {
-            string path = Folder + "/A.gradle", moved = Folder + "/B.gradle";
+            string path = Folder + "/A.sh", moved = Folder + "/B.sh";
             byte[] big = new byte[64 << 20], other = new byte[64 << 20], third = new byte[64 << 20];
             other[other.Length - 1] = 1;
             third[0] = 1;
