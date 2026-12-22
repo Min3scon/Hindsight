@@ -24,8 +24,8 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.13"
       - name: Rust targets, llvm-objdump, zig and cargo-zigbuild (tools/dev_env.sh's pins)
@@ -37,7 +37,7 @@ jobs:
         run: bash tools/build_unity_plugins.sh --check unity/Plugins
       - name: Rebuild them from native/ and check them again
         run: bash tools/build_unity_plugins.sh --out "$RUNNER_TEMP/plugins"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: unity-plugins
           path: ${{ runner.temp }}/plugins
@@ -53,8 +53,8 @@ jobs:
           - { os: ubuntu-latest, plugin: unity/Plugins/Linux/x86_64/libhindsight.so }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.13"
       - name: The committed plugin loads here and answers
