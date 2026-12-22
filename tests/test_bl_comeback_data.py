@@ -54,7 +54,11 @@ def _anim(idb):
 
 
 def _group(g):
-    return g and (g.name, sorted((n.name, n.bl_idname) for n in g.nodes), _anim(g))
+    """A node group, or a material's tree: its nodes, the groups in them, input values, links, sockets and drivers."""
+    return g and (g.name, sorted((n.name, n.bl_idname, _group(getattr(n, "node_tree", None)),
+                                  [round(i.default_value, 4) for i in n.inputs if i.type == "VALUE"]) for n in g.nodes),
+                  sorted((x.from_node.name, x.from_socket.name, x.to_node.name, x.to_socket.name) for x in g.links),
+                  [(i.name, i.in_out) for i in g.interface.items_tree if i.item_type == "SOCKET"], _anim(g))
 
 
 def _r(v):
@@ -73,7 +77,7 @@ def state():
                           for m in o.modifiers],
             "constraints": [(c.name, c.type) for c in o.constraints],
             "slots": [(m.link, m.material and m.material.name) for m in o.material_slots],
-            "trees": [_anim(m.material.node_tree) for m in o.material_slots if m.material and m.material.node_tree]}
+            "trees": [_group(m.material.node_tree) for m in o.material_slots if m.material and m.material.node_tree]}
         if o.type == "MESH":
             s["points"] = [_r(v.co) for v in d.vertices]
             s["faces"] = [tuple(p.vertices) for p in d.polygons]
@@ -107,7 +111,11 @@ def _diff(want, got):
     for n in sorted(set(want) | set(got)):
         w, g = want.get(n), got.get(n)
         if isinstance(w, dict) and isinstance(g, dict):
-            out += [f"{n}.{k}: want {w[k]!r:.90}, got {g[k]!r:.90}" for k in w if w[k] != g.get(k)]
+            for k in w:
+                if w[k] != g.get(k):
+                    a, b = repr(w[k]), repr(g.get(k))
+                    i = max(0, len(os.path.commonprefix([a, b])) - 30)      # from where they differ
+                    out.append(f"{n}.{k}: want {a[i:i + 90]}, got {b[i:i + 90]}")
         elif w != g:
             out.append(f"{n}: want {w!r:.60}, got {g!r:.60}")
     return out
