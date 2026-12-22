@@ -40,6 +40,28 @@ def _ids_with_uid() -> list:
     return out
 
 
+def drop_second_copies() -> None:
+    """Blender 5 copies the custom properties of a file from Blender 4 into its system properties and saves both.
+    Nothing brings that copy up to date, and Blender 4.5 lays it over the custom properties when it opens the file:
+    the history and the ids were those of before Blender 5. Hindsight's own go from the copy."""
+    from . import persistence, rigmark
+    from .adapters.idprops import _sys_group
+    if not hasattr(bpy.types.ID, "bl_system_properties_get"):
+        return
+    keys = (idmap.UID_PROP, rigmark.RIG_PROP)
+    for col in _id_collections():
+        for idb in col:
+            copy = _sys_group(idb) if idb.library is None else None
+            if copy:
+                for key in keys:
+                    copy.pop(key, None)
+    text = bpy.data.texts.get(persistence.TEXT_NAME)
+    copy = _sys_group(text) if text is not None else None
+    if copy:
+        for key in persistence.OWN_PROPS:
+            copy.pop(key, None)
+
+
 def _movie_fcurves(scene) -> list:
     from .movie import DATA_PATH
     ad = scene.animation_data

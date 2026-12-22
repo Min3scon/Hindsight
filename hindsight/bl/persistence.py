@@ -412,6 +412,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     drop_default_settings()
     _FALLBACK["kept"] = False
     _MOVED_IN["folder"] = False
+    _drop_second_copies()
     if not _writes_anything(_handler_path(args)):
         _UNSAVED[:] = _default_ids_off()
         return
@@ -494,6 +495,15 @@ def on_save_pre(*args, turning_off=False) -> None:
 
 
 _STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP)      # what a save replaces on the Text
+OWN_PROPS = (*_STORED, SIDECAR_PROP, UNREADABLE_PROP, UNREADABLE_PARTS_PROP)        # all Hindsight keeps on it
+
+
+def _drop_second_copies() -> None:
+    from . import cleanup
+    try:
+        cleanup.drop_second_copies()
+    except Exception as e:
+        log.error_once(("second_copies", str(e)), f"could not remove Blender 5's second copy of the history: {e}", e)
 
 
 def _holds_history(text) -> bool:
@@ -882,6 +892,7 @@ def on_load_post(*args) -> None:
     _J["unsaved"] = False
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
+    _drop_second_copies()
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
