@@ -314,7 +314,6 @@ Known failing tests:
 
 | Test | Where | Why |
 |---|---|---|
-| `test_bl_metadata::test_opens_without_hindsight` | bpy module | needs a Blender binary |
 | `test_core_reference::test_hostile_blobs` | real Blender 5.3, Windows module (random draws) | engine and reference both accept a damaged step but the engine's recompress keeps a header byte the reference writes as 0; with the Rust agent |
 
 Other limits of the verification:

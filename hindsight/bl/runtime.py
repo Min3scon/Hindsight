@@ -252,15 +252,27 @@ def obj_uid(obj, create: bool = False):
     return u
 
 
-def drop_unused_uids() -> int:
-    """D30: entering Sculpt, Vertex Paint or Edit Mode gives an object an id so a first stroke can be
-    recorded. If nothing was ever recorded with it (no history, not switched on, not referred to by
-    recorded data), take it off again, so saving a file without recording adds nothing to it."""
-    if not _FRESH_UIDS:
-        return 0
-    used = set(_REG.everything) | set(_REG.disabled) | set(idmap._owner)
+def ids_in_use() -> set:
+    """The ids a save may not take off for good: of a history (also an empty one), of an object switched on or
+    off, of the object whose mode is being recorded now (its next stroke is compared with the state kept under
+    that id), and, once something is recorded, the ids recorded data refers to."""
+    used = set(_REG.everything) | set(_REG.disabled)
     for h in _REG.histories.values():
         used.update(h.members)
+    if _REG.everything or _REG.disabled or any(h.entries for h in _REG.histories.values()):
+        used.update(idmap._owner)
+    if _TRACK["mode"] in TRACK_MODES:
+        used.add(_TRACK["uid"])
+    return used
+
+
+def drop_unused_uids() -> int:
+    """D30: entering Sculpt, Vertex Paint or Edit Mode gives an object an id so a first stroke can be
+    recorded. If that visit is over and nothing uses the id (ids_in_use), take it off again, so saving a
+    file without recording adds nothing to it."""
+    if not _FRESH_UIDS:
+        return 0
+    used = ids_in_use()
     n = 0
     for ob in bpy.data.objects:
         u = ob.get(UID_PROP) if ob.library is None else None
