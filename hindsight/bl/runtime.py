@@ -874,6 +874,14 @@ def _shared_owner(obj, uid):
     return (best[1], best[2]) if best else None
 
 
+def _share_mesh_state(uid, owner) -> None:
+    """uid's state holds the owner's mesh arrays, but its own values: with one state for both, each object's
+    name and place were compared with the other's and recorded as changes at every operation (#409)."""
+    s, mine = _STATES.get(owner), _STATES.get(uid)
+    if s is not None:
+        _STATES[uid] = MeshState(s.counts, s.arrays, mine.values if mine is not None and mine is not s else None)
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
@@ -912,10 +920,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _share_mesh_state(uid, ou)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            step = commit(o, label=label, mode=mode or obj.mode, full=full)
+            _share_mesh_state(uid, ou)
+            return step
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
