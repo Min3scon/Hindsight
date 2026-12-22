@@ -20,8 +20,13 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-# Files that compare a measured time with a limit: with --jobs they run after the others, one at a time.
-ALONE = {"test_bl_t1_perf.py", "test_bl_create_time_lapse_1m.py", "test_bl_record_file.py", "test_core_codec.py"}
+# Files whose result depends on the clock (a time limit, a comparison of two times) or on a second thread getting
+# its turn: a busy machine makes them fail, so with --jobs they run after the others, one at a time.
+# A new test of that kind belongs in this list.
+ALONE = {"test_bl_adapters.py", "test_bl_create_time_lapse_1m.py", "test_bl_draw_filtering.py",
+         "test_bl_journal_writer.py", "test_bl_record_file.py", "test_bl_t1_perf.py", "test_bl_tier1.py",
+         "test_core_codec.py", "test_core_diff_threads.py", "test_core_global_position.py", "test_core_hash.py",
+         "test_core_history.py", "test_core_reference.py", "test_core_saveload_storage.py", "test_core_store.py"}
 # The longest file starts first, or it would run on by itself at the end.
 FIRST = "test_bl_t1_prop.py"
 

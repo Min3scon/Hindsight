@@ -180,8 +180,6 @@ jobs:
           path: ci-out
           if-no-files-found: warn
 
-  # A real Blender window on a virtual display with Mesa's software OpenGL.
-  # A failed scenario fails the run; the job log and the screenshots say what happened.
   # Not a score: the list of except bodies and raise lines that never ran.
   coverage:
     if: github.event_name == 'workflow_dispatch' && inputs.coverage
@@ -224,6 +222,8 @@ jobs:
           name: unreached-blender
           path: ci-out
 
+  # A real Blender window on a virtual display with Mesa's software OpenGL.
+  # A failed scenario fails the run; the job log and the screenshots say what happened.
   ui:
     name: Window probe, Blender ${{ matrix.version }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
