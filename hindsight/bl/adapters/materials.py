@@ -234,20 +234,21 @@ def write_interface(ng, rows) -> None:
 def _place_items(iface, rows, items) -> None:
     """Each socket and panel into its recorded panel, in the recorded order (a panel's row comes before what is in it)."""
     root = next((x.parent for x in items if x is not None and (x.parent is None or x.parent.index < 0)), None)
-    filled: dict = {}
-    for r, it in zip(rows, items):
-        if it is None:
-            continue
-        pi = r[6] if len(r) > 6 else -1
-        parent = items[pi] if pi >= 0 else root
-        pos = filled.get(pi, 0)
-        filled[pi] = pos + 1
-        try:
-            now = it.parent.index if it.parent is not None else -1
-            if now != (parent.index if pi >= 0 else -1) or it.position != pos:
-                iface.move_to_parent(it, parent, pos)
-        except Exception as e:
-            log.error_once(("iface_place", str(e)), f"could not put a group input or panel in its place: {e}", e)
+    for _ in range(2):              # what isn't in its panel yet takes up places: the first round moves it out
+        filled: dict = {}
+        for r, it in zip(rows, items):
+            if it is None:
+                continue
+            pi = r[6] if len(r) > 6 else -1
+            parent = items[pi] if pi >= 0 else root
+            pos = filled.get(pi, 0)
+            filled[pi] = pos + 1
+            try:
+                now = it.parent.index if it.parent is not None else -1
+                if now != (parent.index if pi >= 0 else -1) or it.position != pos:
+                    iface.move_to_parent(it, parent, pos)
+            except Exception as e:
+                log.error_once(("iface_place", str(e)), f"could not put a group input or panel in its place: {e}", e)
 
 
 def write_groups(values: dict) -> None:

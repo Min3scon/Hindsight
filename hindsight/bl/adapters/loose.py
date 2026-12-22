@@ -564,15 +564,26 @@ def flush_loose_removals() -> bool:
         return stays
     todo = dict(_LOOSE_GONE)
     _LOOSE_GONE.clear()
+    while (used := _remove_unused(todo)) and len(used) < len(todo):
+        todo = used               # removing a node group frees the groups inside it: look at those again
+    for uid, kind in used.items():
+        idb = idmap.find(uid)
+        if not _kept_by_record(idb, kind):
+            log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")
+            stays = True
+    return stays
+
+
+def _remove_unused(todo: dict) -> dict:
+    """Remove the datablocks in todo (uid -> kind) that nothing uses; returns those something uses."""
+    used = {}
     for uid, kind in todo.items():
         idb = idmap.find(uid)
         if idb is None:
             continue
         try:
             if not _unused(idb):
-                if not _kept_by_record(idb, kind):
-                    log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")
-                    stays = True
+                used[uid] = kind
                 continue
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);
@@ -586,7 +597,7 @@ def flush_loose_removals() -> bool:
             _remove(_LOOSE_COLL.get(kind, kind), idb)
         except Exception as e:
             log.error_once(("loose_rm", uid, str(e)), f"could not take away {getattr(idb, 'name', uid)}: {e}", e)
-    return stays
+    return used
 
 
 def forget_loose_data() -> None:
