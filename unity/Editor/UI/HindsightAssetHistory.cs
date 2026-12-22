@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
@@ -35,6 +36,8 @@ namespace Hindsight.Editor
         internal static long MaxUnpacked = 1L << 30;
         public readonly string Root;
         private readonly Dictionary<string, byte[]> writing = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        // hash -> the size and date its file had when it was read back whole in this session
+        private readonly Dictionary<string, (long Size, long Date)> sound = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         private readonly List<Task> tasks = new List<Task>();
 
         public AssetBlobStore(string root)
@@ -45,13 +48,15 @@ namespace Hindsight.Editor
 
         public static string Hash(byte[] bytes) => Hash128.Compute(bytes).ToString();
 
-        /// <summary>Stores the bytes unless the same content is already stored; returns their hash.</summary>
+        /// <summary>Stores the bytes unless the same content is already stored; returns their hash. A file that only has
+        /// the right name is not trusted: the first time in a session, and when its size or date changed since, it is read
+        /// back, and written again if damaged (#365).</summary>
         public string Put(byte[] bytes)
         {
             string hash = Hash(bytes);
             lock (writing)
             {
-                if (writing.ContainsKey(hash) || File.Exists(PathOf(hash))) return hash;
+                if (writing.ContainsKey(hash) || (sound.TryGetValue(hash, out var was) && was == Stamp(hash))) return hash;
                 writing[hash] = bytes;
                 tasks.RemoveAll(t => t.IsCompleted);
                 tasks.Add(Task.Run(() => Write(hash, bytes)));
@@ -84,6 +89,30 @@ namespace Hindsight.Editor
             Task.WaitAll(pending);
         }
 
+        private (long Size, long Date) Stamp(string hash)
+        {
+            var file = new FileInfo(PathOf(hash));
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1, 0);
+        }
+
+        /// <summary>The version is on disk, whole: read back, unpacked and hashed, unless its file still has the size and date
+        /// it had the last time (a 500 MB asset would hold up every jump).</summary>
+        internal bool Holds(string hash)
+        {
+            bool whole = false;
+            (long, long) stamp = Stamp(hash); // before the read: a change during it is seen the next time
+            lock (writing)
+                if (sound.TryGetValue(hash, out var was) && was == stamp) return true;
+            try { whole = Hash(Decode(File.ReadAllBytes(PathOf(hash)))) == hash; }
+            catch (Exception) { } // missing, damaged or not readable: not something to rely on
+            lock (writing)
+            {
+                if (whole) sound[hash] = stamp;
+                else sound.Remove(hash);
+            }
+            return whole;
+        }
+
         private string PathOf(string hash) => Path.Combine(Root, hash.Substring(0, 2), hash);
 
         /// <summary>The bytes a stored version takes on disk; 0 when there is none (#273).</summary>
@@ -106,16 +135,29 @@ namespace Hindsight.Editor
 
         private void Write(string hash, byte[] bytes)
         {
-            try
+            string why = "it did not read back whole";
+            bool held = false;
+            for (int attempt = 0; attempt < 3 && !(held = Holds(hash)); attempt++)
             {
-                string path = PathOf(hash), temp = path + ".tmp";
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllBytes(temp, Encode(bytes));
-                if (File.Exists(path)) File.Delete(temp);
-                else File.Move(temp, path);
+                if (attempt > 0) Thread.Sleep(200 * attempt); // a virus scanner's lock is gone by then
+                try
+                {
+                    string path = PathOf(hash), temp = path + ".tmp";
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    byte[] blob = Encode(bytes);
+                    using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write))
+                    {
+                        file.Write(blob, 0, blob.Length);
+                        file.Flush(true); // on the disk before it gets its name: a power cut leaves no empty copy
+                    }
+                    File.Delete(path); // only a damaged copy can be there
+                    File.Move(temp, path);
+                }
+                catch (Exception exception) { why = exception.Message; }
             }
-            catch (Exception exception) { Debug.LogWarning("Hindsight could not store an asset version: " + exception.Message); }
-            finally { lock (writing) writing.Remove(hash); }
+            if (!held && !Holds(hash))
+                Debug.LogWarning("Hindsight could not store a version of an asset, so the history can't go back to that version: " + why);
+            lock (writing) writing.Remove(hash);
         }
 
         // shortcut: the C ABI has no codec yet, so this is zlib in C#; switch to the engine's zstd when the ABI exposes it.
@@ -364,6 +406,21 @@ namespace Hindsight.Editor
             }
         }
 
+        // Before a jump or preview writes over an asset, its version on disk is read back from the store, and stored once
+        // more if it isn't whole there. If that fails too, the asset is left as it is and this is said (#365).
+        private static bool Kept(string path, (string File, string Meta) now)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                Store.Flush();
+                if ((now.File == Absent || Store.Holds(now.File)) && (now.Meta == Absent || now.Meta == "" || Store.Holds(now.Meta))) return true;
+                if (!TryRead(path, out (string, string) again) || again != now) break;
+            }
+            Tell("Hindsight left " + path + " as it is: its version of now could not be stored, so writing the older one over it would lose it. "
+                + "Check the free space and your rights in " + Store.Root + ", then try again.");
+            return false;
+        }
+
         private sealed class Imports : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
@@ -503,6 +560,7 @@ namespace Hindsight.Editor
                     }
                     (string File, string Meta) version = toLive || pair.Value.File == null ? live[guid] : pair.Value;
                     if (!toLive && version != now && Held(guid, path, now.File, version.File)) version = now;
+                    if (!toLive && version != now && now == live[guid] && !Kept(path, now)) version = now;
                     if (!exists && version.File != Absent && File.Exists(path))
                     {
                         // Another asset was made at the deleted one's path since: never written over (#183).
@@ -548,8 +606,12 @@ namespace Hindsight.Editor
                     }
                     else if (version.after != Absent && File.Exists(path)) continue; // another asset is at its path now (#183)
                     string meta = string.IsNullOrEmpty(version.metaAfter) ? now.Meta : version.metaAfter;
+                    if (now.File != version.after || now.Meta != meta)
+                    {
+                        if (!Kept(path, now)) continue;
+                        writes.Add((path, version.after, meta));
+                    }
                     known[version.guid] = (version.after, meta);
-                    if (now.File != version.after || now.Meta != meta) writes.Add((path, version.after, meta));
                 }
                 WriteVersions(writes);
             }
@@ -570,9 +632,11 @@ namespace Hindsight.Editor
                 {
                     if (file == Absent) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    // Both are read, and so checked, before either is written.
+                    byte[] metaBytes = meta != "" && meta != Absent ? Store.Get(meta) : null, bytes = Store.Get(file);
                     // The .meta first: an asset made again keeps its GUID, so every reference to it reconnects.
-                    if (meta != "" && meta != Absent) File.WriteAllBytes(path + ".meta", Store.Get(meta));
-                    File.WriteAllBytes(path, Store.Get(file));
+                    if (metaBytes != null) File.WriteAllBytes(path + ".meta", metaBytes);
+                    File.WriteAllBytes(path, bytes);
                     AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
                 }
             }

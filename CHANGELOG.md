@@ -12,6 +12,7 @@ This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blende
 
 New:
 
+- Unity: the first save of a new scene and Save As keep the whole history: every step, its number and name, and all branches (#522). The save itself is no step.
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.
 - Lighting when the scene has none: three sun lamps around the model, added only while the scene has no light of its own, and taken out again with Movie Mode.
 - Use this view points the Movie Mode camera from the direction your viewport looks. Frame the model places it again after the model has changed.

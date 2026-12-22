@@ -336,6 +336,14 @@ namespace Hindsight.Editor
             return jumps ?? new Jumps();
         }
 
+        /// <summary>The open scene got a new ID (#522): Undo of a jump from before still finds it.</summary>
+        internal static void Renamed(string from, string to)
+        {
+            Jumps jumps = Load();
+            foreach (Jump jump in jumps.items) if (jump.scene == from) jump.scene = to;
+            SessionState.SetString(JumpsKey, JsonUtility.ToJson(jumps));
+        }
+
         private static void Save(Jump jump)
         {
             Jumps jumps = Load();

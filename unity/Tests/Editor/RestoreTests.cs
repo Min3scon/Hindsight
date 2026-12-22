@@ -42,6 +42,7 @@ namespace Hindsight.Editor.Tests
         public void TearDown()
         {
             EngineStepWriter.CheckpointEvery = savedEvery;
+            HindsightSceneCapture.RecordCaptured -= NoteCatchUp; // left on, the next test counts each step twice
             catchUps.Clear();
             if (HindsightSceneCapture.StepWriter is EngineStepWriter own) { HindsightSceneCapture.StepWriter = null; own.Dispose(); }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -326,6 +327,35 @@ namespace Hindsight.Editor.Tests
 
         private readonly List<KeyValuePair<string, int>> catchUps = new List<KeyValuePair<string, int>>();
 
+        // c under b under a, then a under c: b stays under a, and each way one object goes below its own child (#366).
+        [UnityTest]
+        public IEnumerator AJumpAcrossSwappedParentsRestoresBothWays()
+        {
+            yield return RecordThreeCubes();
+            Transform a = GameObject.Find("HS269_0").transform, b = GameObject.Find("HS269_1").transform, c = GameObject.Find("HS269_2").transform;
+            string Parents() => string.Join(" ", Array.ConvertAll(new[] { a, b, c }, t => (t.parent != null ? t.parent.name : "-") + t.localPosition));
+            IEnumerator Under(Transform child, Transform parent)
+            {
+                int before = writer.StepCount(sceneId);
+                Undo.IncrementCurrentGroup();
+                Undo.SetTransformParent(child, parent, "Parent");
+                yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the step of a new parent");
+                yield return Quiet(writer, sceneId);
+            }
+            yield return Under(b, a);
+            yield return Under(c, b);
+            int first = writer.Position(sceneId);
+            string wasFirst = Parents();
+            yield return Under(c, null);
+            yield return Under(a, c);
+            int last = writer.Position(sceneId);
+            string wasLast = Parents();
+            Jumps.JumpTo(sceneId, first);
+            string back = Parents();
+            Jumps.JumpTo(sceneId, last);
+            Assert.AreEqual(wasFirst + " | " + wasLast, back + " | " + Parents());
+        }
+
         /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
         private void NoteCatchUp(Hindsight.Data.HistoryRecord record)
         {
@@ -574,11 +604,11 @@ namespace Hindsight.Editor.Tests
             paths.Add(path);
             writer = new EngineStepWriter(path);
             HindsightSceneCapture.StepWriter = writer;
-            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var all = new List<GameObject>();
             HindsightSceneCapture.Suspended = true; // made without steps: saving adopts the scene as it is
             try
             {
+                scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 for (int i = 0; i < 5000; i++)
                 {
                     GameObject go = GameObject.CreatePrimitive(i % 2 == 0 ? PrimitiveType.Cube : PrimitiveType.Sphere);
@@ -591,8 +621,7 @@ namespace Hindsight.Editor.Tests
             finally { HindsightSceneCapture.Suspended = false; }
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, BudgetPath));
             sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-            Assert.AreEqual(1, writer.StepCount(sceneId), "saving adopted the scene: its only step is the save under a new path (#183)");
-            Assert.AreEqual(HindsightSceneEvents.Saved, writer.RecordAt(sceneId, 0).Kind);
+            Assert.AreEqual(0, writer.StepCount(sceneId), "saving adopted the scene; the save is no step (#522)");
             SceneState baseline = writer.StateAt(sceneId, 0, out _);
             var random = new System.Random(5000);
             for (int i = 1; i <= 1000; i++)

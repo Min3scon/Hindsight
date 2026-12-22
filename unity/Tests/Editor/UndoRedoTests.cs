@@ -266,7 +266,7 @@ namespace Hindsight.Editor.Tests
             EditorSceneManager.sceneSaving += saving;
             try { Assert.IsTrue(EditorSceneManager.SaveScene(scene, Folder + "/Titled.unity")); }
             finally { EditorSceneManager.sceneSaving -= saving; }
-            Assert.AreEqual(first, atSave, "the save names the untitled scene's own ID (#183's scene-saved step)");
+            Assert.AreEqual(first, atSave, "the save names the untitled scene's own ID (its history moves from there, #522)");
             Assert.AreEqual(AssetDatabase.AssetPathToGUID(Folder + "/Titled.unity"), HindsightSceneCapture.GetSceneIdForHistory(scene));
             yield return null;
         }
@@ -291,7 +291,264 @@ namespace Hindsight.Editor.Tests
             yield return Quiet();
             yield return MakeObject("HS_New");
             yield return WaitUntil(() => Kinds(guid).Contains("object-created"), "the new scene's step (the deleted scene's GUID must not remove it)");
-            CollectionAssert.AreEqual(new[] { "scene-saved", "object-created" }, Kinds(guid), "the new scene's steps only");
+            CollectionAssert.AreEqual(new[] { "scene-created", "object-created" }, Kinds(guid), "the new scene's steps only");
+        }
+
+        // ---- The first save and Save As (#522).
+
+        private static List<Guid> Ids(string sceneId)
+        {
+            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(sceneId))
+            {
+                var ids = new List<Guid>();
+                for (int i = 0; i < history.Count; i++) ids.Add(history.ReadAt(i).Id);
+                return ids;
+            }
+        }
+
+        /// <summary>The journal as it is on disk now, as after a kill, opened by a new writer.</summary>
+        private static void AfterAKill(Action<EngineStepWriter> look)
+        {
+            string copy = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
+            using (var from = new System.IO.FileStream(HindsightSceneCapture.EngineJournalPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete))
+            using (var to = System.IO.File.Create(copy)) from.CopyTo(to);
+            try { using (var writer = new EngineStepWriter(copy, null, null)) look(writer); }
+            finally { System.IO.File.Delete(copy); }
+        }
+
+        /// <summary>A new untitled scene whose steps are counted from its first one.</summary>
+        private IEnumerator NewUntitled()
+        {
+            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            start = 0;
+            yield return Quiet();
+        }
+
+        private static void SetRecording(HindsightPreferences prefs, bool on)
+        {
+            prefs.recordingEnabled = on;
+            HindsightSettings.Save();
+        }
+
+        private string SaveAs(string name)
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "HS_UndoRedoTests");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, Folder + "/" + name + ".unity"));
+            return HindsightSceneCapture.GetSceneIdForHistory(scene);
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveKeepsEveryStepAndUndoGoesOn()
+        {
+            yield return NewUntitled();
+            string untitled = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            for (int i = 0; i < 5; i++) yield return MakeObject("HS_First" + i);
+            yield return Quiet();
+            List<Guid> before = Ids(untitled);
+            List<string> kinds = Kinds(untitled);
+            Assert.GreaterOrEqual(before.Count, 5);
+
+            string saved = SaveAs("First");
+            Assert.AreNotEqual(untitled, saved);
+            CollectionAssert.AreEqual(before, Ids(saved), "every step from before, in order, and no step for the save");
+            CollectionAssert.AreEqual(kinds, Kinds(saved));
+            Assert.AreEqual(0, Count(untitled), "the history moved: it is not stored twice");
+            AfterAKill(w => Assert.AreEqual(before.Count, w.StepCount(saved), "after a kill right after the save"));
+            // On another PC there is only the scene's own file, no journal.
+            string empty = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
+            try
+            {
+                using (var elsewhere = new EngineStepWriter(empty, null, null))
+                {
+                    Assert.AreEqual(before.Count, elsewhere.StepCount(saved), "the scene's own file holds it all");
+                    GameObject one = GameObject.Find("HS_First0");
+                    Assert.AreEqual(HindsightSceneCapture.GetObjectIdForHistory(one), elsewhere.AliasOf(GlobalObjectId.GetGlobalObjectIdSlow(one).ToString()), "and the names its objects were recorded under");
+                }
+            }
+            finally { System.IO.File.Delete(empty); }
+
+            Undo.PerformUndo();
+            yield return Quiet();
+            AssertAt(saved, before.Count, before.Count - 1);
+            Undo.PerformRedo();
+            yield return Quiet();
+            AssertAt(saved, before.Count, before.Count);
+            yield return MakeObject("HS_AfterSave");
+            yield return Quiet();
+            Assert.AreEqual(before.Count + 1, Count(saved), "the next change is one step, no catch-up");
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveKeepsTheBranchAndAnUndoBeforeIt()
+        {
+            yield return NewUntitled();
+            string untitled = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Line" + i);
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            yield return MakeObject("HS_Other");
+            yield return MakeObject("HS_Undone");
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            int count = Count(untitled), branches = 0;
+            AfterAKill(w => branches = w.BranchesOf(untitled).Count);
+            Assert.AreEqual(2, branches, "the test made a branch");
+
+            string saved = SaveAs("Branched");
+            AssertAt(saved, count, count - 1);
+            AfterAKill(w =>
+            {
+                Assert.AreEqual(2, w.BranchesOf(saved).Count, "both branches");
+                Assert.AreEqual(count - 1, w.Position(saved), "still behind the undone step");
+            });
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveAfterGoingBackKeepsThePositionAndTheStepsAhead()
+        {
+            yield return NewUntitled();
+            string untitled = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            for (int i = 0; i < 4; i++) yield return MakeObject("HS_Back" + i);
+            List<Guid> before = Ids(untitled);
+            Jumps.JumpTo(untitled, before.Count - 2);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Back2"), "the test went back");
+
+            string saved = SaveAs("Back");
+            yield return Quiet();
+            AssertAt(saved, before.Count, before.Count - 2);
+            Jumps.JumpTo(saved, before.Count);
+            yield return Quiet();
+            for (int i = 0; i < 4; i++) Assert.IsNotNull(GameObject.Find("HS_Back" + i), "forward again: HS_Back" + i);
+            CollectionAssert.AreEqual(before, Ids(saved), "no step for the jumps or the save");
+        }
+
+        [UnityTest]
+        public IEnumerator ADomainReloadAfterTheFirstSaveKeepsEveryStepAndUndo()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Reloaded" + i);
+            SessionState.SetInt("HS_StepsBeforeSave", Count(HindsightSceneCapture.GetSceneIdForHistory(scene)));
+            SaveAs("Reloaded");
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start after the reload");
+            yield return Quiet();
+            // Fields and locals don't survive the reload.
+            int count = SessionState.GetInt("HS_StepsBeforeSave", -1);
+            string saved = HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene());
+            start = 0;
+            AssertAt(saved, count, count);
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Reloaded2"));
+            AssertAt(saved, count, count - 1);
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveKeepsTheObjectsHistoryWhenTheSceneIsClosedAndOpenedAgain()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Again" + i);
+            string recorded = HindsightSceneCapture.GetObjectIdForHistory(GameObject.Find("HS_Again1"));
+            List<Guid> before = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
+            string saved = SaveAs("Again");
+            HindsightSceneCapture.WhileStopped(() => // as closing Unity: the journal is read from disk again, the objects are new instances
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                scene = EditorSceneManager.OpenScene(Folder + "/Again.unity", OpenSceneMode.Single);
+                return 0;
+            });
+            yield return Quiet();
+            CollectionAssert.AreEqual(before, Ids(saved), "the same steps, and no catch-up step for objects it doesn't know");
+            Assert.AreEqual(recorded, HindsightSceneCapture.GetObjectIdForHistory(GameObject.Find("HS_Again1")), "the object is still the one in the steps");
+            Jumps.JumpTo(saved, before.Count - 1);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Again2"), "the step that made it is taken back");
+            Assert.IsNotNull(GameObject.Find("HS_Again1"));
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveOfOneOfTwoOpenScenesKeepsBothHistories()
+        {
+            string first = SaveAs("Left");
+            yield return MakeObject("HS_Left");
+            List<Guid> left = Ids(first);
+            Scene right = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            SceneManager.SetActiveScene(right);
+            yield return Quiet();
+            yield return MakeObject("HS_Right0");
+            yield return MakeObject("HS_Right1");
+            List<Guid> before = Ids(HindsightSceneCapture.GetSceneIdForHistory(right));
+            Assert.GreaterOrEqual(before.Count, 2);
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(right, Folder + "/Right.unity"));
+            CollectionAssert.AreEqual(before, Ids(HindsightSceneCapture.GetSceneIdForHistory(right)));
+            CollectionAssert.AreEqual(left, Ids(first), "the other open scene is untouched");
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveAndSaveAsWithRecordOffKeepEveryStep()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Off" + i);
+            List<Guid> before = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            string saved, second;
+            try
+            {
+                SetRecording(prefs, false);
+                saved = SaveAs("Off");
+                // Unity may be closed before Record goes on again, so it must be on disk now.
+                AfterAKill(w => Assert.AreEqual(before.Count, w.StepCount(saved), "the first save"));
+                second = SaveAs("OffTwo");
+                AfterAKill(w => Assert.AreEqual(before.Count, w.StepCount(second), "Save As"));
+            }
+            finally { SetRecording(prefs, true); }
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start again");
+            yield return Quiet();
+            CollectionAssert.AreEqual(before, Ids(second), "nothing changed while Record was off");
+            CollectionAssert.AreEqual(before, Ids(saved));
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveWhileAPastStepIsPreviewedKeepsEveryStep()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Seen" + i);
+            List<Guid> before = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
+            Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, 1), "preview opens");
+            yield return WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");
+            string saved = SaveAs("Seen");
+            HindsightTimelineReplay.EndPreview();
+            yield return Quiet();
+            CollectionAssert.AreEqual(before, Ids(saved));
+            yield return MakeObject("HS_AfterSeen");
+            Assert.AreEqual(before.Count + 1, Count(saved));
+        }
+
+        [UnityTest]
+        public IEnumerator SaveAsGivesBothScenesTheHistoryAndThenEachItsOwn()
+        {
+            string first = SaveAs("One");
+            yield return MakeObject("HS_Shared");
+            yield return Quiet();
+            List<Guid> shared = Ids(first);
+            string second = SaveAs("Two");
+            Assert.AreNotEqual(first, second);
+            CollectionAssert.AreEqual(shared, Ids(second), "the new scene has the history so far");
+            yield return MakeObject("HS_OnlyInTwo");
+            yield return Quiet();
+            Assert.AreEqual(shared.Count + 1, Count(second));
+            CollectionAssert.AreEqual(shared, Ids(first), "the old scene keeps its own");
+
+            // Saved over the first scene: its own lines stay, as a branch.
+            string over = SaveAs("One");
+            Assert.AreEqual(first, over);
+            Assert.AreEqual(shared.Count + 1, Count(over));
+            AfterAKill(w => Assert.AreEqual(2, w.BranchesOf(over).Count, "the steps of the scene saved over are still there"));
         }
 
         // ---- Helpers.

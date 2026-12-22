@@ -226,6 +226,24 @@ namespace Hindsight.Editor
             EditorApplication.delayCall += Configure;
             AssemblyReloadEvents.beforeAssemblyReload += Shutdown;
             EditorApplication.quitting += Shutdown;
+            // Hooked with Record off too: a first save or Save As then keeps the steps from before as well (#522).
+            EditorSceneManager.sceneSaving += (scene, path) => idsBeforeSave[SessionId.Of(scene)] = GetSceneId(scene);
+            EditorSceneManager.sceneSaved += OnSavedWhileOff;
+        }
+
+        private static readonly Dictionary<SessionId, string> idsBeforeSave = new Dictionary<SessionId, string>();
+
+        private static void OnSavedWhileOff(Scene scene)
+        {
+            if (defaultWriter != null || !idsBeforeSave.TryGetValue(SessionId.Of(scene), out string from)) return;
+            string to = GetSceneId(scene);
+            if (string.Equals(from, to, StringComparison.Ordinal) || !IsCaptureScene(scene) || !File.Exists(EngineJournalPath)) return;
+            WhileStopped(() =>
+            {
+                using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
+                    if (writer.HasSteps(from)) ContinueHistory(scene, from, to, writer);
+                return 0;
+            });
         }
 
         private static bool configuring, configureAgain;
@@ -276,7 +294,6 @@ namespace Hindsight.Editor
                 EditorSceneManager.sceneOpened += OnSceneOpened;
                 EditorSceneManager.sceneClosing += OnSceneClosing;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
-                EditorSceneManager.sceneSaving += OnSceneSaving;
                 EditorSceneManager.sceneSaved += OnSceneSaved;
                 EditorApplication.update += CompactWhenIdle;
                 EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
@@ -483,6 +500,11 @@ namespace Hindsight.Editor
         private static void SeedScene(Scene scene)
         {
             string sceneId = GetSceneId(scene);
+            // Saved for the first time while an error had stopped the capture: the steps are still under the untitled scene's ID.
+            string untitled = string.IsNullOrEmpty(scene.path) ? string.Empty
+                : SessionState.GetString("Hindsight.SceneSession.handle:" + SessionId.Of(scene), string.Empty);
+            if (untitled.Length > 0 && ((StepWriter ?? defaultWriter) as EngineStepWriter)?.HasSteps("session:" + untitled) == true)
+                ContinueHistory(scene, "session:" + untitled, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
             knownSceneIds[SessionId.Of(scene)] = sceneId;
             knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
             // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene. A scene
@@ -632,15 +654,20 @@ namespace Hindsight.Editor
             {
                 CommitPending();
                 if (!IsCaptureScene(scene)) { ForgetScene(SessionId.Of(scene)); return; }
-                if (keepIfSameId && knownSceneIds.TryGetValue(SessionId.Of(scene), out string known)
-                    && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
+                string sceneId = GetSceneId(scene), known = null;
+                bool continues = keepIfSameId && knownSceneIds.TryGetValue(SessionId.Of(scene), out known);
+                if (continues && string.Equals(known, sceneId, StringComparison.Ordinal))
                 {
                     ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SceneFileFingerprint(scene.path));
                     WriteAliases(scene, known);
                     return;
                 }
+                if (continues) ContinueHistory(scene, known, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
                 ForgetScene(SessionId.Of(scene));
                 SeedScene(scene);
+                if (!continues) return;
+                ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, file: SceneFileFingerprint(scene.path));
+                HistoryChanged?.Invoke();
             });
         }
 
@@ -672,33 +699,44 @@ namespace Hindsight.Editor
             WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Opened, GetSceneId(scene), scene, HindsightSceneEvents.ModeName(mode)));
         }
 
-        // A scene's ID, name and path before a save, so a save under a new path (a new ID) names where it came from.
-        private static readonly Dictionary<SessionId, SceneEvent> savingScenes = new Dictionary<SessionId, SceneEvent>();
-        private static void OnSceneSaving(Scene scene, string path)
-        {
-            if (Active && scene.IsValid()) savingScenes[SessionId.Of(scene)] = new SceneEvent { sceneId = GetSceneId(scene), name = scene.name, path = scene.path };
-        }
-
         private static void OnSceneSaved(Scene scene)
         {
+            // A preview pauses the capture; a save that gives the scene a new ID must move its history all the same (#522).
+            if (HindsightTimelineReplay.IsPreviewing && knownSceneIds.TryGetValue(SessionId.Of(scene), out string known) && known != GetSceneId(scene))
+                HindsightTimelineReplay.EndPreview();
             Rebaseline(scene, true);
-            if (savingScenes.TryGetValue(SessionId.Of(scene), out SceneEvent before))
-            {
-                savingScenes.Remove(SessionId.Of(scene));
-                // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here.
-                string sceneId = GetSceneId(scene);
-                if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
-                {
-                    SceneStep step = HindsightSceneEvents.Step(HindsightSceneEvents.Saved, sceneId, scene);
-                    step.Scene.previousSceneId = before.sceneId;
-                    step.Scene.previousName = before.name;
-                    step.Scene.previousPath = before.path;
-                    WriteSceneStep(step);
-                    // The file holds the scene as at this step: reopened after closing without saving, it is here (#229).
-                    if (Active && !scene.isDirty) ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, opened: true, file: SceneFileFingerprint(scene.path));
-                }
-            }
             if (Active) CompactNow();
+        }
+
+        /// <summary>The scene got a new ID by its first save or Save As (#522): its history goes on under it, and its objects
+        /// keep the IDs they were recorded with, so no step, branch or undo is lost and the save is no step.</summary>
+        private static void ContinueHistory(Scene scene, string from, string to, EngineStepWriter writer)
+        {
+            if (writer == null) return;
+            bool untitled = from.StartsWith("session:", StringComparison.Ordinal);
+            try { writer.Continue(from, to, untitled); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogError("Hindsight could not carry the steps of " + scene.name + " over to its new file (" + e.Message + "). They are kept in " + EngineJournalPath + ".");
+                return;
+            }
+            foreach (GameObject root in scene.GetRootGameObjects())
+                foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
+                {
+                    GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(transform.gameObject);
+                    if (globalId.identifierType != 2 || globalId.targetObjectId == 0) continue;
+                    string own = globalId.ToString();
+                    SessionId instanceId = SessionId.Of(transform.gameObject);
+                    if (!objectIds.TryGetValue(instanceId, out string recorded)) recorded = SessionState.GetString(RestoredKey + instanceId, string.Empty);
+                    if (recorded.Length == 0)
+                    {
+                        string before = own.Replace(to, from);
+                        recorded = untitled ? SessionState.GetString("Hindsight.ObjectSession." + from + "." + instanceId, string.Empty) : writer.AliasOf(before) ?? before;
+                    }
+                    if (recorded.Length > 0) writer.Alias(to, own, recorded);
+                }
+            HindsightUndoSteps.instance.Renamed(from, to);
+            HindsightRestore.Renamed(from, to);
         }
 
         /// <summary>Writes a scene step (#183) in order with the object steps. Not while the scene is behind its newest step
@@ -1746,7 +1784,7 @@ namespace Hindsight.Editor
             }
 
             // Every untitled scene's name is empty, so an unsaved one is keyed by its handle, which Unity keeps for the
-            // session (domain reloads too) and through its first save, whose scene-saved step names this ID (#183, #178).
+            // session (domain reloads too) and through its first save, which moves this ID's history to the saved scene (#178, #522).
             string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : "handle:" + SessionId.Of(scene);
             string key = "Hindsight.SceneSession." + sceneKey;
             string sessionId = SessionState.GetString(key, string.Empty);
@@ -1882,7 +1920,6 @@ namespace Hindsight.Editor
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneClosing -= OnSceneClosing;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
-            EditorSceneManager.sceneSaving -= OnSceneSaving;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
             EditorApplication.update -= CompactWhenIdle;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
