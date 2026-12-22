@@ -713,6 +713,9 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
         name = split_key(k)[0]
         if full or name in meshio.SCULPT_NAMES or split_key(k)[2] in ("FLOAT_COLOR", "BYTE_COLOR"):
             keys.append(k)
+    if wp and any(k not in st.light for k in extra_vals):
+        # a group is new: one that is gone was renamed, and its weights belong to this step. Gone alone is no step.
+        keys += [k for k in st.light if k.startswith(meshio.VG_PREFIX) and k not in present]
     deltas = []
     for key in keys:
         new = extra_vals.get(key) if meshio.is_extra(key) else meshio.read_channel(me, key, reuse=True)
@@ -1089,7 +1092,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
 
 
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
-    keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
+    keys = _keys_to_put_back(st, step)
     if obj.mode == "EDIT":
         keys = {"__TOPO__"}       # in Edit Mode the edit mesh is written by leaving and entering it
     name = obj.name
@@ -1110,11 +1113,17 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         flash_status("Hindsight: " + text, 10.0)
 
 
+def _keys_to_put_back(st: MeshState, step: Step) -> set:
+    """What to write so that nothing of this step, which is not kept, stays: a layer it made goes too."""
+    if step.kind != DELTA:
+        return {"__TOPO__"}
+    keys = {d.key for d in step.deltas}
+    st.removed.update(k for k in keys if k not in st.light)
+    return keys | set(st.removed)
+
+
 def _revert(obj, st: MeshState, step: Step) -> None:
-    if step.kind == DELTA:
-        _write_state(obj, st, {d.key for d in step.deltas} | set(st.removed))
-    else:
-        _write_state(obj, st, {"__TOPO__"})
+    _write_state(obj, st, _keys_to_put_back(st, step))
 
 
 def _ask_truncate(n: int) -> None:

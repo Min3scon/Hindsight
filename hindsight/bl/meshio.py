@@ -373,8 +373,13 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
     """Weights and shape key positions back onto ob's mesh (rebuilt: the mesh was just rebuilt, so
     every shape key is made again at its new size, with its settings kept)."""
     n = len(me.vertices)
+    # a group renamed between two strokes: the one that goes takes the name of the one that comes back
+    going = [k for k in removed if split_key(k)[0].startswith(VG_PREFIX)]
+    going = [g for g in (ob.vertex_groups.get(split_key(k)[0][len(VG_PREFIX):]) for k in going) if g is not None]
     for key, arr in arrays.items():
         name = split_key(key)[0]
+        if going and name.startswith(VG_PREFIX) and ob.vertex_groups.get(name[len(VG_PREFIX):]) is None:
+            going.pop(0).name = name[len(VG_PREFIX):]
         if name.startswith(IMG_PREFIX):
             _write_image(name[len(IMG_PREFIX):], arr)
             continue
