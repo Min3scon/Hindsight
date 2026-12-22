@@ -1892,7 +1892,9 @@ def follow(h, was: int, members) -> None:
     """The cursor went from was to where it is: so do the states of the members that aren't in Blender now (deleted),
     or the undo that brings one back finds the state of another position. Values and mesh, nothing is written."""
     rt, at = _rt(), h.cursor
-    gone = {m: rt._STATES[m] for m in members if m in rt._STATES and m not in h.loose and rt._find_any(m) is None}
+    # a state without values was never read (deleted before the file was opened): it is read whole when it comes back
+    gone = {m: st for m in members if (st := rt._STATES.get(m)) is not None and st.values and m not in h.loose
+            and rt._find_any(m) is None}
     if not gone or was == at or not rt._plays_alone(h, min(was, at), max(was, at)):
         return
     loose = set(h.loose)
