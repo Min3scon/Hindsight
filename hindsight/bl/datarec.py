@@ -1913,7 +1913,7 @@ def forget_gone(h, was: int) -> None:
                     h.cursor = here
                 h.loose.discard(m)
                 h.off.pop(m, None)
-                if any(h.own_mesh(e, m) for e in h.entries):
+                if any(e.target == m and e.meta.get("kind", DELTA) != DATA for e in h.entries):
                     h.half.add(m)
 
 
@@ -2030,7 +2030,7 @@ def _walk(h, found: dict, off: dict, away: set, sums: dict, way: int):
                         off[u].pop(k, None)
                     off[u].update(_diff({k: v for k, v in here.items() if v is not MISSING},
                                         {k: vals[k] for k in here if k in vals}))
-            if h.own_mesh(e, u):
+            if h.own_mesh(e, u) and (kind != DATA or u in away):     # which mesh it uses is among the values
                 fits = _is_one_of(h.mesh_at(u, p), sums[u])
                 if not fits and kind != DATA and u in first and mesh_step is not None:
                     fits = _rt()._inverse_matches(mesh_step, e.load(), st, way < 0)     # a position not seen this session
