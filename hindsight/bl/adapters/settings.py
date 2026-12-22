@@ -172,12 +172,19 @@ def complete(path: str, old, new):
     return _complete(old, new, _ADDED)
 
 
+def _same_path(key, a, b) -> bool:
+    """Blender turns the slashes of a path round when a file comes from another system."""
+    return (key.endswith(("path", "directory")) and isinstance(a, str) and isinstance(b, str)
+            and a.replace("\\", "/") == b.replace("\\", "/"))
+
+
 def _complete(old, new, names=()):
     if old == new:
         return old
     if isinstance(old, dict) and isinstance(new, dict):
         own = struct_keys(new) if old.keys() != new.keys() else ()
-        out = {k: _complete(v, new[k]) if k in new else v for k, v in old.items()}
+        out = {k: v if k not in new else new[k] if _same_path(k, v, new[k]) else _complete(v, new[k])
+               for k, v in old.items()}
         out.update((k, v) for k, v in new.items() if k not in old and (k in own or k in names))
         gone = [k for k in old if k not in new]     # a property this Blender doesn't have (any more)
         if own and gone and not any(isinstance(old[k], dict) and "ref" not in old[k] for k in gone):

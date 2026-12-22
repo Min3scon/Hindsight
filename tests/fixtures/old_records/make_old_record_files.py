@@ -29,6 +29,8 @@ C.scene.render.bake.margin = 5
 C.view_layer.update()
 if hasattr(datarec, "FORCE_SCOPE"):
     datarec.FORCE_SCOPE[0] = "EVERYTHING"       # beta 2
+    from hindsight.core.types import SETTINGS
+    SETTINGS.save_mode = "EMBED"                # its default is a folder beside the file
 else:
     prefs.FORCE["record_scope"] = "EVERYTHING"
 for x in (o, lamp, C.scene):
