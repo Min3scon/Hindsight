@@ -22,25 +22,22 @@ def damaged(filled):
 
 
 def _recorded():
-    H.reset(verify=False)
+    H.fresh()
     mat = bpy.data.materials.new("Kept")
     mat.use_fake_user = True
     mat.diffuse_color = (0.25, 0.5, 0.75, 1.0)
-    return idmap.ensure(mat), mat, loose._take("materials", mat, None, False)
+    return idmap.uid_of(mat, create=True), mat, loose._take("materials", mat, None, False)
 
 
 def _reread(uid, c):
     """_same_as_recorded, made to read the snapshot through Blender. Returns its answer and what it damaged."""
-    filled, digest, blocks, first = [], loose._digest, multires.blend_blocks, []
-
-    def differs_at_first(*a):
-        return digest(*a) if first else first.append(1)
+    filled, blocks = [], multires.blend_blocks
 
     def and_fill(raw):
         filled.append(fill())
         return blocks(raw)
-    with mock.patch.object(loose, "_digest", differs_at_first), mock.patch.object(multires, "blend_blocks", and_fill):
-        same = loose._same_as_recorded(uid, c, c[1], lambda path: loose._DNA.get(path[len(loose.DNA_PREFIX):]))
+    with mock.patch.object(loose, "_digest", return_value=None), mock.patch.object(multires, "blend_blocks", and_fill):
+        same = loose._same_as_recorded(uid, c, c[1], None)
     return same, [d for f in filled for d in damaged(f)]
 
 
