@@ -41,11 +41,11 @@ def test_an_undo_that_leaves_the_mesh_does_not_undo_a_jump_made_in_sculpt_mode()
     h = stroked(ob)
     datarec.PUSH_IN_BACKGROUND[0] = True
     try:
-        runtime.goto(ob, 0)
+        runtime.goto(C, 0)
         assert datarec._JUMPS and h.cursor == 0, (datarec._JUMPS, h.cursor)
         datarec.on_undo("undo")                             # of a change of mode: the mesh is as the jump left it
         assert h.cursor == 0, h.cursor
-        runtime.goto(ob, 1)
+        runtime.goto(C, 1)
         assert h.cursor == 1
     finally:
         datarec.PUSH_IN_BACKGROUND[0] = False
