@@ -199,7 +199,14 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "Volume": lambda n, v: bpy.data.volumes.new(n),
            "Curve": lambda n, v: bpy.data.curves.new(n, type="CURVE"),
            "SurfaceCurve": lambda n, v: bpy.data.curves.new(n, type="SURFACE"),
-           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT")}
+           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT"),
+           "Armature": lambda n, v: bpy.data.armatures.new(n),
+           "Curves": lambda n, v: bpy.data.hair_curves.new(n),
+           "PointCloud": lambda n, v: bpy.data.pointclouds.new(n)}
+_REMAKE["GreasePencil"] = _REMAKE["GreasePencilv3"] = (     # Blender 4.3 to 4.5 have both kinds
+    lambda n, v: getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils).new(n))
+# their shape is only in what their object records: a second copy in each body would double big hair and drawings
+_SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM, "GreasePencil": GEOM, "GreasePencilv3": GEOM}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
@@ -212,17 +219,22 @@ def _data_body(d) -> dict:
     t = d.bl_rna.identifier
     out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
            "data_props": id_props(d)}
-    geo = geometry_of(d)
+    geo = geometry_of(d) if t not in _SHAPE_RECORDED else None
     if geo is not None:
         out["data_geom"] = geo
     return out
 
 
-def _remake_data(body):
+def _remake_data(body, uid):
+    from .. import runtime
     t = body.get("data_type")
     make = _REMAKE.get(t)
     if make is None:
         return None
+    if t in _SHAPE_RECORDED:        # finish_remade writes it; without it the object would come back empty, unsaid
+        st = runtime._STATES.get(uid)
+        if st is None or not isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict):
+            return None
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):
@@ -260,6 +272,33 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+_REMADE: dict = {}         # uid of object data _recreate_object made again -> its mesh snapshot (None: no mesh)
+
+
+def finish_remade(obs) -> None:
+    """#360: the data of these objects, just made again, may be new too: a body holds its settings and shape only.
+    The rest (shape keys, vertex groups, custom properties, drivers and animation) is what the object that records
+    the data holds. After every object is there: drivers and modifiers point to others. A material, node group,
+    action or particle settings still in the file stay as they are: they may have been changed since."""
+    from .. import datarec, meshio, runtime
+    remade = dict(_REMADE)
+    _REMADE.clear()
+    for ob in obs:
+        du = idmap.uid_of(ob.data) if ob.data is not None else None
+        st = runtime._STATES.get(idmap.uid_of(ob))
+        if du not in remade or st is None or st.values.get(("rna", "data")) != du:
+            continue
+        paths: dict = {}
+        for aid, path in st.values:
+            if aid != "rna" and not (path.startswith("@") and
+                                     idmap.find(path.partition(":")[2].partition("|")[0]) is not None):
+                paths.setdefault(aid, set()).add(path)
+        datarec.write(ob, st, paths)
+        if remade[du] is not None:
+            meshio.write_extras(ob, ob.data, {k: a for k, a in remade[du].arrays.items()
+                                              if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))})
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
@@ -276,9 +315,12 @@ def _recreate_object(scene, uid, body, snap):
         if body.get("data"):
             data[idmap.UID_PROP] = body["data"]
             idmap.note(data, body["data"])
+            _REMADE[body["data"]] = snap
     if data is None and body.get("data_type"):
         try:
-            data = _remake_data(body)                # D122: its data left the file: made again
+            data = _remake_data(body, uid)                # D122: its data left the file: made again
+            if data is not None and body.get("data"):
+                _REMADE[body["data"]] = None
         except Exception as e:
             log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None

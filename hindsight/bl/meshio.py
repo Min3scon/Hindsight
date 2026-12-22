@@ -398,7 +398,11 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
         me.attributes["position"].data.foreach_get("vector", pos)
         keep = [(kb.name, kb.value, kb.slider_min, kb.slider_max, kb.mute, kb.relative_key.name,
                  kb.vertex_group, kb.interpolation) for kb in blocks]
-        use_relative = key.use_relative
+        use_relative, eval_time = key.use_relative, key.eval_time
+        # #362: clearing deletes the Key itself, and with it its drivers, action, NLA tracks, properties and id
+        from . import adapters, idmap
+        anim = adapters.anim_of(key) if key.animation_data is not None else None
+        props, uid = adapters.id_props(key), key.get(idmap.UID_PROP)
         ob.shape_key_clear()
         made = {}
         for name, *_rest in keep:
@@ -414,7 +418,14 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
             if rel in made:
                 kb.relative_key = made[rel]
             kb.vertex_group, kb.interpolation = vgroup, interp
-        me.shape_keys.use_relative = use_relative
+        key = me.shape_keys
+        key.use_relative, key.eval_time = use_relative, eval_time
+        adapters.write_id_props(key, props)
+        if uid:
+            key[idmap.UID_PROP] = uid
+            idmap.note(key, uid)
+        if anim is not None:
+            adapters.write_anim_of(key, anim)
         return
     for kb in blocks:
         co = sk_arrays.get(kb.name)
