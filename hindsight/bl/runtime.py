@@ -1583,18 +1583,9 @@ def _multires_stops(h, pos: int) -> list:
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
 
 
-MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
-
-
-def _check_steps(h, pos: int) -> None:
-    """Every whole mesh a jump to pos crosses is looked at once, before anything is written (h.step remembers one that
-    can't be crossed). Strokes: h.goto stops beside one that can't be read (looking first would unpack them twice)."""
-    for i in (range(h.cursor, pos) if pos > h.cursor else range(h.cursor - 1, pos - 1, -1)):
-        e = h.entries[i]
-        if e.kind != DELTA and e.sound is None and h.step(i) is None:
-            return
 
 
 def _put_right(h, at: dict) -> None:
@@ -1680,6 +1671,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         return _jump(h, pos, final, acc, at)
     except Exception:
         if at:
+            if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
+                with contextlib.suppress(Exception):
+                    _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
+                                                   "object_mode": True}, {})
             _put_right(h, at)
         raise
 
@@ -1689,7 +1684,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
     pos = max(0, min(int(pos), len(h.entries)))
     multires.flush()
-    _check_steps(h, pos)
     lo, hi = h.reach()
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = _multires_stops(h, max(lo, min(pos, hi)))
@@ -1800,7 +1794,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-    why = _refused(h, pos) or (MEMORY_TEXT.format(n=h.cursor + (h.cursor < pos)) if h.cursor != pos else "")
+    why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor + (h.cursor < pos)) if h.cursor != pos else "")
     if why and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
         _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
         log.warn(why)
@@ -2806,13 +2800,19 @@ def commit_paused(h) -> int:
     if h.future_count() and not h.held() and any(_changed_while_paused(o, m) for m, o in found.items()):
         from . import joinsep
         states = {m: ensure_state(o) for m, o in found.items()}
-        was = h.cursor
-        h.goto(len(h.entries), states, join_hook=joinsep.join_states)
-        if h.future_count():        # a step there can't be read: recording now would cut the later ones
-            h.goto(was, states, join_hook=joinsep.join_states)
+        was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+        try:
+            h.goto(len(h.entries), states, join_hook=joinsep.join_states)
+            if h.future_count():        # a step there can't be read: recording now would cut the later ones
+                raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor + 1))
+        except Exception:
+            h.cursor = was
+            for m, (snap, values) in kept.items():
+                states[m].set_snapshot(snap)
+                states[m].values = values
             if h.held():
                 return 0
-            raise MemoryError(MEMORY_TEXT.format(n=was + 1))
+            raise
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
         for m, st in states.items():
             if multires.MR_KEY in st.light:
@@ -2892,9 +2892,13 @@ def turn_on(context, obj) -> None:
     h = _REG.history_for(uid)
     if h is not None:
         h.enabled = True
+        try:
+            commit_paused(h)
+        except Exception:
+            h.enabled = False           # still paused, so the change stays one to record
+            raise
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": h.morph_target})
-        commit_paused(h)
         multires._PLAIN.difference_update(h.members)
         ensure_state(obj)
     else:
