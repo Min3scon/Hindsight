@@ -224,7 +224,11 @@ def flush() -> None:
         _ENDING.discard(uid)
         ob = runtime.find_object(uid)
         if ob is not None and ob.mode != "SCULPT" and active(ob):
-            end_visit(ob)
+            try:
+                end_visit(ob)
+            except Exception:
+                _ENDING.add(uid)        # its step isn't taken yet: the next flush tries again
+                raise
 
 
 def end_visit(obj, label: str = "Multires Sculpt"):
