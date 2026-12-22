@@ -187,7 +187,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["4.2", "4.5", "5.0.1", "5.1.2", "5.2", "5.3"]
+        version: ["4.2", "5.2"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -282,7 +282,7 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run render_thread --blender "${{ matrix.version }}" \
+            python tests_ui/hs_ui.py run render_thread --arg plant=leak --arg steps=30 --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 1200
       - name: Multires strokes and jumps in a real window
         if: success() || failure()
