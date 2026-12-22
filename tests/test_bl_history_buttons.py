@@ -6,10 +6,11 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import re
 import tempfile
 from types import SimpleNamespace
+import bmesh
 import bpy
 import tests.harness as H
 from tests.fake_layout import FakeLayout
-from hindsight.bl import idmap, persistence, runtime, ui_panel
+from hindsight.bl import cleanup, idmap, persistence, runtime, ui_menu, ui_panel
 
 C = bpy.context
 
@@ -37,17 +38,34 @@ def step_line():
     return next(((int(m[1]), int(m[2])) for m in found if m), None)
 
 
+class Asking:
+    """The context a click gives a button. Blender has no dialogs without a window, so the two that ask are answered here:
+    the question is written down and the button waits, as it does until the user picks OK or Cancel."""
+    def __init__(self):
+        self.asked = []
+        ask = lambda *a, **kw: self.asked.append(kw.get("message", "")) or {'RUNNING_MODAL'}
+        self.window_manager = SimpleNamespace(invoke_confirm=ask, invoke_props_dialog=ask)
+
+    def __getattr__(self, name):
+        return getattr(C, name)
+
+
 def press(text, answer="OK", **ticked):
     """Click a button. answer: what the user does with the question, "OK" or "Cancel". Returns whether it asked."""
-    op = getattr(bpy.ops.hindsight, sidebar()[1][text].split(".")[1])
-    before = everything_recorded()
+    idname = sidebar()[1][text].split(".")[1]
+    op, cls = getattr(bpy.ops.hindsight, idname), next(c for c in (*ui_menu.classes, *cleanup.classes)
+                                                       if c.bl_idname == "hindsight." + idname)
+    run = lambda *_: op('EXEC_DEFAULT', **ticked)
+    before, context = everything_recorded(), Asking()
     with view3d():
-        if op('INVOKE_DEFAULT') == {'FINISHED'}:
-            return False
-        assert everything_recorded() == before, f"{text}: something went before the question was answered"
-        if answer == "OK":
-            assert op('EXEC_DEFAULT', **ticked) == {'FINISHED'}
-    return True
+        assert op.poll(), f"{text} is grey"
+        done = cls.invoke(SimpleNamespace(report=lambda *a: None, execute=run), context, None) \
+            if hasattr(cls, "invoke") else run()
+        if context.asked:
+            assert everything_recorded() == before, f"{text}: something went before the question was answered"
+            done = run() if answer == "OK" else None
+    assert done in ({'FINISHED'}, None), done
+    return bool(context.asked)
 
 
 def everything_recorded():
@@ -74,6 +92,8 @@ def sculpt(ob, *seeds):
 
 
 def cube(name="Cube", strokes=0, first_seed=0):
+    if C.active_object is not None:
+        H.enter(C.active_object, "OBJECT")
     ob = H.make_mesh(1500, name=name)
     H.enter(ob, "SCULPT")
     return ob, [H.snapshot(ob)] + sculpt(ob, *range(first_seed, first_seed + strokes))
@@ -117,14 +137,13 @@ def test_clear_history_in_edit_mode():
     H.enter(ob, "EDIT")
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.transform.translate(value=(1, 0, 0))
-    ob.update_from_editmode()
-    now = H.snapshot(ob)["position"]
+    now = [tuple(v.co) for v in bmesh.from_edit_mesh(ob.data).verts]
     press("Clear history")
     H.enter(ob, "SCULPT")
     sculpt(ob, 20)
     while step_line()[0]:
         bpy.ops.hindsight.step_back()
-    assert (H.snapshot(ob)["position"] == now).all(), "the new start is the mesh as it was when Clear was pressed"
+    assert [tuple(v.co) for v in ob.data.vertices] == now, "the new start is the mesh as it was when Clear was pressed"
 
 
 # ---- 2 and 7. Delete earlier steps
