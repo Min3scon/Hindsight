@@ -227,6 +227,7 @@ def test_driver_with_missing_target_makes_no_step():
     evaluated. What that leaves isn't the user's change (no step), but an edit made after it is (#295)."""
     ob = setup()
     datarec.set_tracked(ob, True)
+    datarec.commit("baseline", [idmap.uid_of(ob)])
     fc = ob.driver_add("scale", 1)
     var = fc.driver.variables.new()
     var.targets[0].id = ob
