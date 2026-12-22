@@ -498,6 +498,66 @@ def moved_then_undone(move, let_go=lambda: None, **kw):
         d.close()
 
 
+def failed_on_the_way(names, everywhere, special, drag):
+    """A jump to the start whose second write raises, after the first one moved something: Blender's one undo takes that
+    back, its redo makes it again, and the next jump arrives."""
+    d = Desk(names, everywhere)
+    try:
+        for i in range(4):
+            if i == 2 and special:
+                special(bpy.data.objects[names[0]], d)
+                C.view_layer.update()
+                bpy.ops.ed.undo_push(message="special")
+                datarec.finish_operation("special")
+                d.learn()
+            d.change("mesh", names[i % len(names)])
+        C.scene.hindsight.use_global = everywhere
+        end = {n: d.hist(n).cursor for n in names}
+        if drag:
+            runtime.begin_drag()
+            runtime.goto(C, 3, False)
+        real, calls = runtime._write_state, []
+
+        def second(ob, *a, **k):
+            calls.append(ob.name)
+            if len(calls) == 2:
+                raise OSError("planted")
+            return real(ob, *a, **k)
+        runtime._write_state = second
+        try:
+            runtime.goto(C, 0)
+        except OSError:
+            calls.append("raised")
+        finally:
+            runtime._write_state = real
+        assert "raised" in calls, calls
+        d.check("failed jump")
+        there = {n: d.hist(n).cursor for n in names}
+        assert there != end and any(there.values()), (there, end)
+        d.native("undo")
+        assert {n: d.hist(n).cursor for n in names} == end, (there, end, d.log[-4:])
+        d.native("redo")
+        assert {n: d.hist(n).cursor for n in names} == there, (there, end, d.log[-4:])
+        for p in (0, 99, 0):
+            runtime.goto(C, p)
+            d.check(f"slider to {p}")
+        assert not any(d.hist(n).cursor for n in names), d.log[-4:]
+    finally:
+        C.scene.hindsight.use_global = False
+        d.close()
+
+
+def test_a_jump_that_fails_after_something_moved_is_one_undo_step():
+    bad = []
+    for case in ((("Ball", "Cube"), True, None, False), (("Ball", "Cube"), True, None, True),
+                 (("Ball",), False, another_mesh, False), (("Ball",), False, another_mesh, True)):
+        try:
+            failed_on_the_way(*case)
+        except Exception as e:
+            bad.append(f"{case[0]} drag={case[3]}: {type(e).__name__}: {e}"[:400])
+    assert not bad, " ## ".join(bad)
+
+
 def test_undo_after_the_sidebar_slider():
     """The sidebar's and the header popover's slider: one property, each value a finished jump on Blender's undo"""
     moved_then_undone(lambda p: setattr(C.window_manager, "hindsight_step", p))
