@@ -220,17 +220,31 @@ def other_setting():
     C.scene.render.resolution_x = 777
 
 
+def all_of(cases):
+    """Every case, then one line for each that fails (the runner shows only the end of a log)."""
+    bad = []
+    for name, case in cases:
+        try:
+            case()
+        except Exception as e:
+            bad.append(f"{name}: {type(e).__name__} {str(e)[:170]}")
+    assert not bad, f"{len(bad)} of {len(cases)}\n" + "\n".join(bad)
+
+
+def test_every_reference_comes_back_without_a_step():
+    all_of([(f"{r.__name__[2:]}, {'+'.join(gone)} deleted", lambda r=r, gone=gone: there_and_back(r, gone))
+            for r in REFS for gone in (("Target",), ("Target", "User"))])
+
+
+def test_a_change_right_after_a_jump_is_recorded():
+    def camera():
+        return C.scene.camera
+    all_of([("another camera", lambda: changed_after_a_jump(other_camera, camera)),
+            ("no camera", lambda: changed_after_a_jump(no_camera, camera)),
+            ("another setting", lambda: changed_after_a_jump(other_setting, lambda: C.scene.render.resolution_x))])
+
+
 if __name__ == "__main__":
-    for ref in REFS:
-        for gone in (("Target",), ("Target", "User")):
-            def case(ref=ref, gone=gone):
-                there_and_back(ref, gone)
-            case.__name__ = f"{ref.__name__[2:]}: {' and '.join(gone)} deleted"
-            H.run(case)
-    for change in (other_camera, no_camera, other_setting):
-        def case(change=change):
-            read = (lambda: C.scene.render.resolution_x) if change is other_setting else (lambda: C.scene.camera)
-            changed_after_a_jump(change, read)
-        case.__name__ = f"a change right after a jump is recorded: {change.__name__}"
-        H.run(case)
+    H.run(test_every_reference_comes_back_without_a_step)
+    H.run(test_a_change_right_after_a_jump_is_recorded)
     H.finish()
