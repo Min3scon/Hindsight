@@ -159,6 +159,50 @@ def raising():
         "the next one writes the mesh whole, in the recorded shape")
 
 
+def half_way():
+    """A jump that raises leaves the state part of the way and the mesh as it was: nothing half done is written later."""
+    pos = KEYS[0]
+
+    def same(st, want):
+        return np.array_equal(D.view_bits(st.light[pos]), D.view_bits(want))
+
+    def broken(h, st):
+        good, h.entries[0].blob = h.entries[0].blob, b"damaged"
+        try:
+            h.goto(0, {"u": st})
+        except ValueError:
+            h.entries[0].blob = good
+            return
+        raise AssertionError("a damaged step was crossed")
+
+    for loose in (False, True):
+        h, st, at = recorded(pos)
+        h.goto(3, {"u": st})
+        if loose:
+            h.loose.add("u")
+        broken(h, st)
+        changed = h.goto(3, {"u": st})
+        if loose:
+            say("__TOPO__" in changed["u"] and same(st, at[3]), "written whole after a raise: the recorded shape")
+        else:
+            say(not changed, "the mesh wasn't touched, so nothing is written")
+        broken(h, st)
+        changed = h.goto(2, {"u": st})
+        say(same(st, at[2]) and changed == {"u": {pos}}, "the jump after a raise starts from the recorded shape")
+
+    h, st, at = recorded(pos)
+    h.goto(3, {"u": st})
+    h.sums["u"].pop(2)                       # position 2 only passed in a drag
+    h.goto(2, {"u": st}, final=False)
+    broken(h, st)
+    left = st.light[pos].copy()
+    try:
+        h.goto(3, {"u": st})
+        say(False, "a half crossed state at a position not remembered is refused")
+    except WrongBase:
+        say(same(st, left) and h.cursor == 2, "refused, and nothing changed")
+
+
 def walks():
     """The time lapse's walks and the Morph target start from the state too."""
     pos = KEYS[0]
@@ -172,7 +216,7 @@ def walks():
     say(ENGINE.morph_target_positions(h, none, "u") is None, "Morph target from no step's shape: none")
 
 
-for part in (every_call, raising, walks):
+for part in (every_call, raising, half_way, walks):
     part()
 print("RESULT", "FAIL" if failed else "PASS", failed, "wrong")
 sys.exit(1 if failed else 0)

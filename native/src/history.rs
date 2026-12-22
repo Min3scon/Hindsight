@@ -510,6 +510,8 @@ pub struct History {
     #[pyo3(get, set)] first: PyObject,   // id of position 0: the seq of the last step dropped before it
 }
 
+const NO_BASE: &str = "the data isn't what the steps to cross were made from";
+
 /// Does the data with checksums `now` hold every channel of `want`?
 fn holds(want: &Bound<'_, PyAny>, now: &Bound<'_, PyDict>) -> PyResult<bool> {
     for item in want.call_method0(intern!(want.py(), "items"))?.iter()? {
@@ -556,8 +558,13 @@ impl History {
         Ok(PyTuple::new_bound(slf.py(), [g!(slf, uid), Self::id_of(slf, pos)?]).into_any())
     }
 
-    /// The mesh of a loose target holds something else than its state: it counts as changed whole. It stays loose until
-    /// the jump is over: one that raises writes nothing.
+    /// `at` of a state that a jump which raised left part of the way: the mesh, not written, still holds position `pos`.
+    fn half_mark<'py>(slf: &Bound<'py, Self>, pos: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(PyTuple::new_bound(slf.py(), [g!(slf, uid), Self::id_of(slf, pos)?, false.into_py(slf.py()).into_bound(slf.py())]).into_any())
+    }
+
+    /// The mesh of a loose target holds something else than its state: it counts as changed whole, once its state is
+    /// the cursor's data. It stays loose until the jump is over: one that raises writes nothing.
     fn mark_loose(slf: &Bound<'_, Self>, states: &Bound<'_, PyAny>, changed: &Bound<'_, PyDict>) -> PyResult<()> {
         let py = slf.py();
         let loose = g!(slf, loose);
@@ -567,6 +574,9 @@ impl History {
         for t in py.get_type_bound::<PyList>().call1((&loose,))?.iter()? {
             let t = t?;
             if states.contains(&t)? {
+                if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {
+                    Self::check(slf, &t, st)?;
+                }
                 keys_of(changed, &t)?.call_method1(intern!(py, "add"), (intern!(py, TOPO_MARK),))?;
             }
         }
@@ -1031,7 +1041,7 @@ impl History {
     /// The one check before differences are applied (#446): is `st` the data of the cursor's position? If it isn't,
     /// that data is made again in `st`, from the nearest position whose whole data is at hand (`st` itself when it is
     /// another position's, or a step's snapshot), and target is loose. WrongBase, with `st` as it was, if it can't be.
-    /// A position never seen in this session is trusted.
+    /// A position never seen in this session is trusted, unless a jump that raised left `st` part of the way.
     fn check(slf: &Bound<'_, Self>, target: &Bound<'_, PyAny>, st: &Bound<'_, MeshState>) -> PyResult<()> {
         guard(|| {
             let (py, cursor) = (slf.py(), g!(slf, cursor));
@@ -1044,8 +1054,9 @@ impl History {
                 return Ok(());
             }
             let want = seen.call_method1(intern!(py, "get"), (Self::id_of(slf, &cursor)?,))?;
+            let half = g!(st, at).eq(Self::half_mark(slf, &cursor)?)?;
             if want.is_none() {
-                return Ok(());
+                return if half { Err(crate::WrongBase::new_err(NO_BASE)) } else { Ok(()) };
             }
             if holds(&want, &MeshState::sums_now(st)?)? {
                 st.borrow_mut().at = mark.unbind();
@@ -1074,10 +1085,12 @@ impl History {
                 let snap = eng(py)?.getattr(intern!(py, "Snapshot"))?.call1((g!(tmp, counts), MeshState::get_arrays(&tmp)?))?;
                 MeshState::set_snapshot(st, &snap)?;
                 st.borrow_mut().at = mark.unbind();
-                g!(slf, loose).call_method1(intern!(py, "add"), (target,))?;
+                if !half {
+                    g!(slf, loose).call_method1(intern!(py, "add"), (target,))?;
+                }
                 return Ok(());
             }
-            Err(crate::WrongBase::new_err("the data isn't what the steps to cross were made from"))
+            Err(crate::WrongBase::new_err(NO_BASE))
         })
     }
 
@@ -1140,7 +1153,22 @@ impl History {
                 Self::mark_loose(slf, states, &changed)?;
                 let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
                 let none = py.None().into_bound(py);
-                cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed)?;
+                if let Err(err) = cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed) {
+                    // the bases were right and nothing is written, so the meshes still are (a join's hook may write)
+                    let half = Self::half_mark(slf, &cur)?.unbind();
+                    let mut joins = false;
+                    for e in &entries {
+                        joins |= kind_is(e, &["JOIN"])?;
+                    }
+                    for t in checked.iter() {
+                        if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {
+                            if !joins && g!(st, at).is_none() {
+                                st.borrow_mut().at = half.clone_ref(py);
+                            }
+                        }
+                    }
+                    return Err(err);
+                }
             } else {
                 Self::mark_loose(slf, states, &changed)?;
             }
