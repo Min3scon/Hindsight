@@ -196,8 +196,61 @@ def test_the_next_edit_after_a_failed_jump_is_recorded_rightly():
     H.assert_same(H.snapshot(obs[2]), b, "redone")
 
 
+def test_the_mode_of_an_object_that_is_not_active():
+    obs = _scene()
+    vl = bpy.context.view_layer
+    H.enter(obs[1], "EDIT")
+    vl.objects.active = obs[0]
+    for mode in ("OBJECT", "EDIT", "OBJECT"):
+        runtime._set_mode(obs[1], mode)
+        got = obs[1].mode, obs[0].mode, vl.objects.active.name
+        assert got == (mode, "OBJECT", "A"), (mode, got)
+
+
+def test_a_jump_over_an_object_in_edit_mode_that_is_not_active():
+    obs = _scene()
+    before = _look(obs)
+    _jump(0)
+    done = _look(obs)
+    runtime.goto(bpy.context, before["timeline"]["pos"])
+    H.enter(obs[1], "EDIT")
+    bpy.context.view_layer.objects.active = obs[0]
+    runtime.goto(bpy.context, 0)
+    assert runtime.scrub_info(bpy.context)["pos"] == 0
+    for ob in obs:
+        if ob.mode != "OBJECT":
+            bpy.context.view_layer.objects.active = ob
+            bpy.ops.object.mode_set(mode="OBJECT")
+    now = _look(obs)
+    d = [k for k in now if "mesh" in k and now[k] != done.get(k)]
+    assert not d, d[:6]
+
+
+def test_what_always_fails_after_a_mesh_write_stops_one_jump_only():
+    obs = _scene()
+    before = _look(obs)
+
+    def boom(_ob):
+        raise Thrown("always")
+    real, warn, told = runtime.adapters.after_mesh_write, log.warn, []
+    runtime.adapters.after_mesh_write, log.warn = boom, told.append
+    try:
+        runtime.goto(bpy.context, 0)
+        now = _look(obs)
+        d = [k for k in now if now[k] != before[k]]
+        assert not d and len(told) == 1, (d[:6], told)
+        runtime.goto(bpy.context, 0)
+        assert runtime.scrub_info(bpy.context)["pos"] == 0 and len(told) == 1, told
+    finally:
+        runtime.adapters.after_mesh_write, log.warn = real, warn
+        guard.reset()
+
+
 if __name__ == "__main__":
     for t in (test_error_at_every_line_of_a_jump_over_three_objects,
-              test_the_next_edit_after_a_failed_jump_is_recorded_rightly):
+              test_the_next_edit_after_a_failed_jump_is_recorded_rightly,
+              test_the_mode_of_an_object_that_is_not_active,
+              test_a_jump_over_an_object_in_edit_mode_that_is_not_active,
+              test_what_always_fails_after_a_mesh_write_stops_one_jump_only):
         H.run(t)
     H.finish()

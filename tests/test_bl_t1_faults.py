@@ -79,8 +79,12 @@ def check_fault(aid, where):
     setattr(a, attr, boom)
     try:
         if where == "apply":
-            runtime._goto_history(hist("A") if aid == "rna" else (hist("B") if aid == "object" else scene_hist()),
-                                  0, True)
+            try:
+                runtime._goto_history(hist("A") if aid == "rna" else (hist("B") if aid == "object" else scene_hist()),
+                                      0, True)
+                raise AssertionError("the fault did not stop the jump")
+            except RuntimeError as e:       # all of the jump goes back, also through the adapter that fails
+                assert str(e) == "injected fault", e
         else:
             T.translate("A", (0, 1, 0)).run()
             T.add_constraint("B", "LIMIT_LOCATION").run()
