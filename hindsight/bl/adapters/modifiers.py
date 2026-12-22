@@ -14,7 +14,20 @@ from .settings import _id_props
 MOD_PREFIX = "mod:"
 _MOD_SKIP = frozenset(_UI_PROPS | {"execution_time", "persistent_uid", "is_override_data", "show_expanded",
                                    "is_active", "use_pin_to_last"}) - {"show_in_editmode", "show_on_cage"}
-_NOT_REMADE = {"MULTIRES"}       # its subdivision data can't be made again from settings
+_NOT_REMADE = {"MULTIRES"}       # not from its settings alone: _remake_multires
+
+
+def _remake_multires(ob, name: str, rec) -> None:
+    """#467: a jump back over the step that added it took it away. Left out on the way forward, its absence was
+    recorded as a change by the user and dropped every later step. Blender reads the levels the mesh has; the missing
+    ones are subdivided again (what was sculpted on them comes with the mesh of its own step).
+    shortcut: Catmull-Clark, the step doesn't say how it was subdivided; record it if Simple or Linear matter"""
+    m = ob.modifiers.new(name, "MULTIRES")
+    want = max((rec["values"].get(k, 0) for k in ("levels", "sculpt_levels", "render_levels")), default=0) if rec else 0
+    with bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob]):
+        while m.total_levels < want:
+            if "FINISHED" not in bpy.ops.object.multires_subdivide(modifier=m.name, mode="CATMULL_CLARK"):
+                break
 
 
 def modifier_values(ob) -> dict:
@@ -59,13 +72,17 @@ def write_modifiers(ob, values: dict, recorded=None) -> None:
                       (m.name, m.type) not in {(n, t) for t, n in want}]:
                 ob.modifiers.remove(m)
             for t, n in want:
-                if ob.modifiers.get(n) is None and t not in _NOT_REMADE:
-                    m = ob.modifiers.new(n, t)
-                    if m is not None and m.name != n:
-                        m.name = n
+                if ob.modifiers.get(n) is None:
                     rec = values.get(MOD_PREFIX + n)
                     if rec is None and recorded is not None:
                         rec = recorded(MOD_PREFIX + n)
+                    if t in _NOT_REMADE:
+                        _remake_multires(ob, n, rec if isinstance(rec, dict) else None)
+                        m = ob.modifiers.get(n)
+                    else:
+                        m = ob.modifiers.new(n, t)
+                    if m is not None and m.name != n:
+                        m.name = n
                     if isinstance(rec, dict) and m is not None:
                         _set_modifier(ob, m, rec)
             present = [n for _t, n in want if ob.modifiers.get(n) is not None]

@@ -386,6 +386,29 @@ def test_deleted_after_a_multires_step():
         multires.SETTLE[0] = was
 
 
+def test_a_jump_over_the_step_that_added_multires():
+    """Nothing deleted, no Ctrl+Z: every position one after the other. The modifier is there again with its levels, and
+    no step is gone."""
+    was, d = multires.SETTLE[0], Desk(("Ball",), everywhere=True)
+    try:
+        d.change("location")
+        multires_visit(bpy.data.objects["Ball"], d)
+        d.change("scale")
+        h = d.hist("Ball")
+        ids = [e.seq for e in h.entries]
+        there = []
+        for p in range(len(ids) + 1):
+            runtime.goto(C, p)
+            there.append(sum(m.total_levels for m in bpy.data.objects["Ball"].modifiers if m.type == "MULTIRES"))
+        assert [e.seq for e in h.entries] == ids, f"{len(ids)} steps, now {len(h.entries)}"
+        assert there == [0, 0, 1, 1, 1], f"levels at each position: {there}"
+        d.every_position()
+    finally:
+        prefs.FORCE["record_multires"] = None
+        multires.SETTLE[0] = was
+        d.close()
+
+
 def test_a_deleted_scene_after_a_jump():
     """The same for a scene: made, changed, deleted, a jump before all of it, Ctrl+Z twice, one more change."""
     d = Desk(("Ball",), everywhere=True)

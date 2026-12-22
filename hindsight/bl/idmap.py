@@ -170,6 +170,17 @@ def uid_of(idb, create: bool = False) -> str | None:
     return u
 
 
+def uid_seen(idb) -> str | None:
+    """uid_of() for Blender's update handler. After Blender's undo or redo that one runs before restore_after_undo(),
+    when a copy can still carry its original's id: an id known for this session is never replaced by what is read."""
+    with contextlib.suppress(Exception):
+        u = idb.get(UID_PROP)
+        if u is not None:
+            _session.setdefault(idb.session_uid, u)
+        return u
+    return None
+
+
 def claim(idb) -> str | None:
     """The datablock's id after resolving copies: if another datablock that still exists already
     owns this id in this session, this one gets a new id. Call when a datablock is about to be

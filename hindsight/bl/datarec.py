@@ -565,7 +565,7 @@ def on_update(depsgraph) -> None:
             if ou in uids:
                 _DIRTY[ou] = now
             continue
-        uid = idmap.uid_of(orig)
+        uid = idmap.uid_seen(orig)
         if uid in uids:
             _DIRTY[uid] = now
         if isinstance(orig, bpy.types.Mesh) and u.is_updated_geometry:
