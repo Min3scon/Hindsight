@@ -1749,6 +1749,7 @@ def _on_undo(direction: str):
         st = _state(uid)
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in jumped:
+            _STRAYED.pop(uid, None)
             st.values = vals                # its mesh state was read again above
             h.off.pop(uid, None)
             continue
@@ -1761,6 +1762,20 @@ def _on_undo(direction: str):
             mesh_step = _observe_undone(idb, st, me)
             read = True
             rt._NATIVE_PENDING.discard(uid)
+        if h is not None and _STRAYED.pop(uid, None) is not None:
+            # back, but its state is of another position: no position can be searched from it. The cursor stays, the
+            # values are the screen's, and a mesh that isn't the cursor's is written whole by the next jump
+            st.values = vals
+            h.off.pop(uid, None)
+            if mesh_step is None:
+                if read:
+                    h.settle(uid, st)
+            elif me is not None or h.seen(uid) and h.fits(uid, h.cursor, _after(st, mesh_step)):
+                rt._apply_to_state(st, mesh_step)
+                h.note(uid, st)
+            else:
+                leave_loose(h, uid, st, mesh_step, idb)
+            continue
         if h is not None:
             if not st.values and not rt._scene_history(h):
                 st.values = vals                # never read: nothing to compare with yet (a scene: it wasn't there)
@@ -1843,6 +1858,10 @@ def _after(st, step):
     return new
 
 
+# uid of a deleted object -> id of the position its state is of, while the cursor is at another (follow couldn't cross)
+_STRAYED: dict = {}
+
+
 def leave_loose(h, uid: str, st, step, ob) -> None:
     """Blender's undo left ob with a mesh no step has: its state stays the recorded one, the next jump writes it whole."""
     h.loose.add(uid)
@@ -1895,17 +1914,23 @@ def follow(h, was: int, members) -> None:
     or the undo that brings one back finds the state of another position. Values and mesh, nothing is written."""
     rt, at = _rt(), h.cursor
     # a state without values was never read (deleted before the file was opened): it is read whole when it comes back
-    gone = {m: st for m in members if (st := rt._STATES.get(m)) is not None and st.values and m not in h.loose
-            and rt._find_any(m) is None}
-    if not gone or was == at or not rt._plays_alone(h, min(was, at), max(was, at)):
+    gone = {m: st for m in members if (st := rt._STATES.get(m)) is not None and st.values and rt._find_any(m) is None}
+    for m in [m for m in gone if m in _STRAYED]:
+        if _STRAYED[m] == h._id(at):
+            del _STRAYED[m]             # the cursor is back where its state stayed
+        del gone[m]
+    if was == at:
         return
-    loose = set(h.loose)
-    h.cursor = was
-    try:
-        h.goto(at, gone, final=False)
-    except WrongBase:
-        pass                            # its state stays where it was: compared when it comes back, and said if off
-    h.cursor, h.loose = at, loose
+    behind = {m for m in gone if m in h.loose or not rt._plays_alone(h, min(was, at), max(was, at))}
+    along, loose = {m: st for m, st in gone.items() if m not in behind}, set(h.loose)
+    if along:
+        h.cursor = was
+        try:
+            h.goto(at, along, final=False)
+        except WrongBase:
+            behind |= set(along)
+        h.cursor, h.loose = at, loose
+    _STRAYED.update(dict.fromkeys(behind, h._id(was)))
 
 
 def _off(st, vals: dict) -> dict:
@@ -2113,6 +2138,7 @@ def forget() -> None:
     _RECENT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
+    _STRAYED.clear()
     adapters.loose.forget_snapshots()
     _BODIES.clear()
     _BODY_DIRTY.clear()

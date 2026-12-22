@@ -1910,6 +1910,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
+    for m in states:
+        datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
