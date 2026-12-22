@@ -23,18 +23,19 @@ pub const WRITE_BUF: usize = 8192; // io.DEFAULT_BUFFER_SIZE, what open(path, "a
 
 // ------------------------------------------------------------------------------------ fault hook
 pub struct Fault {
-    pub op: Option<usize>, // 0 write, 1 flush, 2 fsync
+    pub op: Option<usize>, // an index of OPS
     pub n: u64,
     pub errno: i32,
     pub short: bool,
-    pub calls: [u64; 3],
+    pub then: Option<(usize, i32)>, // armed when `op` fails: its next call of this op fails too, with this errno
+    pub calls: [u64; 4],
     pub scans: Vec<u64>,
     pub encoded: u64, // steps the writer thread encoded
 }
 
 pub static ON: AtomicBool = AtomicBool::new(false);
-pub static FAULT: Mutex<Fault> = Mutex::new(Fault { op: None, n: 0, errno: 0, short: false, calls: [0; 3], scans: Vec::new(), encoded: 0 });
-pub const OPS: [&str; 3] = ["write", "flush", "fsync"];
+pub static FAULT: Mutex<Fault> = Mutex::new(Fault { op: None, n: 0, errno: 0, short: false, then: None, calls: [0; 4], scans: Vec::new(), encoded: 0 });
+pub const OPS: [&str; 4] = ["write", "flush", "fsync", "set_len"];
 
 pub fn hook() -> MutexGuard<'static, Fault> {
     FAULT.lock().unwrap_or_else(|e| e.into_inner())
@@ -50,8 +51,12 @@ pub fn fault(op: usize) -> Option<(i32, bool)> {
     if f.op == Some(op) {
         f.n -= 1;
         if f.n == 0 {
+            let hit = (f.errno, f.short);
             f.op = None;
-            return Some((f.errno, f.short));
+            if let Some((op, errno)) = f.then.take() {
+                (f.op, f.n, f.errno, f.short) = (Some(op), 1, errno, false);
+            }
+            return Some(hit);
         }
     }
     None
@@ -111,6 +116,9 @@ pub fn open_append(path: &str) -> io::Result<BufWriter<Out>> {
 }
 
 pub fn set_len(path: &str, n: u64) -> io::Result<()> {
+    if let Some((e, _)) = fault(3) {
+        return Err(hooked(e));
+    }
     OpenOptions::new().write(true).open(path)?.set_len(n)
 }
 
@@ -330,7 +338,7 @@ pub fn open<R: Records>(path: &str, discard: bool, recs: Option<&mut R>) -> Resu
 /// Sets the test-only fault hook: the nth `op` (an index of OPS) from now fails with `errno`; None turns it off.
 pub fn set_fault(op: Option<usize>, n: u64, errno: i32, short: bool) {
     let mut f = hook();
-    (f.op, f.n, f.errno, f.short) = (op, n, errno, short);
+    (f.op, f.n, f.errno, f.short, f.then) = (op, n, errno, short, None);
     ON.store(op.is_some(), Ordering::Relaxed);
 }
 
@@ -453,5 +461,26 @@ mod tests {
         set_fault(None, 1, 0, false);
         assert_eq!((j.size, fs::metadata(&p).unwrap().len()), (first, first));
         assert_eq!(read_all(&p).1.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_cut_back_never_hides_later_records() {
+        let (p, _g) = tmp("cut");
+        let (mut j, _) = open::<VecRecords>(&p, false, None).unwrap().unwrap();
+        let put = |j: &mut Inner, b: &[u8]| {
+            let pre = record_prefix(1, b"{}", b.len());
+            j.append(&p, &pre, b, record_crc(&pre, b)).and_then(|_| j.flush(&p, false)).is_ok()
+        };
+        assert!(put(&mut j, b"first"));
+        set_fault(Some(1), 1, 28, true); // half a record reaches the file
+        hook().then = Some((3, 5)); // and can't be cut off
+        assert!(!put(&mut j, &[7u8; 100]));
+        hook().op = Some(3); // still not at the next append: it says so
+        hook().n = 1;
+        assert!(!put(&mut j, b"refused"));
+        assert!(put(&mut j, b"later"));
+        set_fault(None, 1, 0, false);
+        let got: Vec<_> = read_all(&p).1.into_iter().map(|r| r.2).collect();
+        assert_eq!(got, vec![b"first".to_vec(), b"later".to_vec()]);
     }
 }

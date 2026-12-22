@@ -16,6 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  rust-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The Rust core's own tests
+        working-directory: native
+        run: cargo test -p hindsight_core
+
   core-tests:
     strategy:
       fail-fast: false

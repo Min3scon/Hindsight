@@ -60,7 +60,7 @@ fn journal_calls(py: Python<'_>) -> PyResult<PyObject> {
     }
     d.set_item("scans", std::mem::take(&mut f.scans))?;
     d.set_item("encoded", std::mem::take(&mut f.encoded))?;
-    f.calls = [0; 3];
+    f.calls = [0; 4];
     Ok(d.into_any().unbind())
 }
 
