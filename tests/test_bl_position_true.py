@@ -198,14 +198,17 @@ def test_the_recipe_in_the_global_history():
 
 
 def test_undos_past_a_jump_whose_steps_were_cut():
-    for kinds in (("location", "scale", "rotation_euler", "location"), ("mesh",) * 4):
+    for kinds, share, then in ((("location", "scale", "rotation_euler", "location"), 0, ("scale", "mesh")),
+                               (("mesh",) * 4, 0, ("scale", "mesh")),
+                               (KINDS, 3 / 4, ("location",)),          # as many steps as before the jump
+                               (("mesh",) * 4, 3 / 4, ("mesh",))):
         d = Desk()
         try:
             for k in kinds:
                 d.change(k)
-            d.jump(0)
-            d.change("scale")
-            d.change("mesh")
+            d.jump(share)
+            for k in then:
+                d.change(k)
             d.native("undo", 4)
             d.change("location")
             d.every_position()

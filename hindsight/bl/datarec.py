@@ -1612,7 +1612,7 @@ def push_undo(message: str = "Hindsight jump") -> bool:
 
 def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
-    -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
+    -> [cursor before, cursor after, the ids of those positions] for every history the jump moved; meshes: object uid ->
     [mesh fingerprint before, after] for every recorded mesh it wrote. Jumps undone in Blender and
     not redone are dropped: a new jump starts a new line of redo."""
     drop_undone_jumps()
@@ -1658,10 +1658,12 @@ def _jump_matches(j, seen: dict) -> bool:
     where j left it, the recorded values and every mesh it wrote match."""
     rt = _rt()
     back = not j["undone"]
-    for hid, (cb, ca, n) in j["hists"].items():
+    for hid, (cb, ca, *ids) in j["hists"].items():
         h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb):
+        if h is None or h.cursor != (ca if back else cb):
             return False
+        if max(cb, ca) > len(h.entries) or [h._id(cb), h._id(ca)] != ids:
+            return False                # cut since: another step has that number now
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False
@@ -1720,7 +1722,7 @@ def _on_undo(direction: str):
     # meshes) is exactly the state on its other side.
     j = _jump_candidate(direction)
     if j is not None and _jump_matches(j, seen):
-        for hid, (cb, ca, _n) in j["hists"].items():
+        for hid, (cb, ca, *_ids) in j["hists"].items():
             h = rt.reg().histories[hid]
             h.cursor = cb if not j["undone"] else ca
             moved.add(hid)

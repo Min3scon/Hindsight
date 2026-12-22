@@ -1910,8 +1910,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 datarec.write(ob, st, data_keys)
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
-        entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
-        entry[1] = h.cursor
+        entry = acc["hists"].setdefault(h.uid, [before, h.cursor, h._id(before), h._id(h.cursor)])
+        entry[1::2] = h.cursor, h._id(h.cursor)
         for k, v in vb.items():
             acc["vb"].setdefault(k, v)
         acc["va"].update(va)
