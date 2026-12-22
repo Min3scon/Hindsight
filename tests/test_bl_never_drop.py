@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
@@ -127,41 +128,37 @@ def saved_and_reopened(n):
           f" history {runtime.memory_stats()['total_bytes'] / 2**20:.1f} MB")
 
 
-def killed_and_recovered(n):
-    path = os.path.join(TMP, f"killed_{n}.blend")
-    t = time.perf_counter()
+def start_child(n):
+    """Another process that records n strokes, half of them after its last save, and is killed at the last one."""
     exe = bpy.app.binary_path        # empty in the bpy module
     cmd = [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", os.path.abspath(__file__), "--"] \
         if exe else [sys.executable, os.path.abspath(__file__)]
-    child = subprocess.Popen([*cmd, "child", str(n), path], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, encoding="utf-8", errors="replace")
-    out = []
-    for line in child.stdout:        # ends when the child does, too
-        out.append(line)
-        if line.startswith("READY"):
-            break
-    alive = child.poll() is None
-    child.kill()                     # no exit handler runs: what a crash or the Task Manager does
-    child.wait()
-    assert out and out[-1].startswith("READY") and alive, "".join(out[-30:])
-    z = np.load(path + ".npz")
-    truth = [(*map(int, p), sa, sb) for p, sa, sb in zip(z["pos"], z["a"], z["b"])]
-    H.fresh()
-    H.beta2_limits()
-    SETTINGS.memory_limit_mb = 1
-    prefs.FORCE["record_scope"] = "SCULPT"
-    SETTINGS.crash_recovery = "INTERRUPTED"
-    bpy.ops.wm.open_mainfile(filepath=path)
-    check(truth, z["sums"].tolist(), n, "after the kill")
-    print(f"  {n} steps, killed and recovered: {time.perf_counter() - t:.1f} s")
+    path = os.path.join(TMP, f"killed_{n}.blend")
+    return path, subprocess.Popen([*cmd, "child", str(n), path])
 
 
 def child(n, path):
     truth, sums = record(n, path, save_at=n // 2)
     np.savez(path + ".npz", pos=[t[:3] for t in truth], a=[t[3] for t in truth], b=[t[4] for t in truth],
              sums=sums)
-    print("READY", flush=True)
-    time.sleep(120)                  # killed here
+    # no exit handler runs: what a crash or the Task Manager does
+    os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
+def killed_and_recovered(n):
+    path, process = CHILDREN[n]
+    code = process.wait()
+    assert code == (15 if os.name == "nt" else -9), f"the recording process ended by itself: {code}"
+    t = time.perf_counter()
+    z = np.load(path + ".npz")
+    truth = [(*map(int, p), sa, sb) for p, sa, sb in zip(z["pos"], z["a"], z["b"])]
+    H.fresh()
+    H.beta2_limits()
+    prefs.FORCE["record_scope"] = "SCULPT"
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    bpy.ops.wm.open_mainfile(filepath=path)
+    check(truth, z["sums"].tolist(), n, "after the kill")
+    print(f"  {n} steps, recovered and checked: {time.perf_counter() - t:.1f} s")
 
 
 def test_10001_steps_saved_and_reopened():
@@ -185,6 +182,7 @@ if __name__ == "__main__":
         os.rmdir(TMP)
         child(int(sys.argv[-2]), sys.argv[-1])
         sys.exit()
+    CHILDREN = {n: start_child(n) for n in (10_001, 25_000)}     # they record while the first tests run
     try:
         for f in (test_10001_steps_saved_and_reopened, test_25000_steps_saved_and_reopened,
                   test_10001_steps_after_a_kill, test_25000_steps_after_a_kill):

@@ -120,7 +120,9 @@ as the only persistent state. Decisions taken for that plan:
   state, files on disk (image files, baked caches), preferences and window layout.
 - No recorded step ever goes by itself: not by number, size or memory, in neither app, and there is no option for it
   (owner, 2026-12-22, #468; before: a step cap, default 10,000). Near a big size Hindsight only warns. Steps go only
-  when the person chooses it at that moment. A limit set in an older version is ignored.
+  when the person chooses it at that moment. Still open (#470): going back and then changing something replaces
+  the later steps; only a stroke that would replace 10 or more (the default) asks first, up to 9 go without a
+  question. A limit set in an older version is ignored.
 - Names: swaps inside one jump are resolved; an
   object the user didn't scrub is never renamed. Collections are recorded with Record > Everything.
 - The site is changed only by a release (the download and the generated changelog page). A line of the
@@ -161,7 +163,7 @@ use the Ponytail and CodeOptiX repositories to optimise; rewrite in Rust.
   rule for every recovered history is: the saved state is at its cursor, and what the session recorded
   since is ahead of it. Everything in replay follows from that.
 - Steps the session dropped (Delete earlier steps; in beta 2 also its step cap and memory limit) that lie at or after the saved
-  state are kept. The recovered history can be longer than the cap; it is trimmed once its cursor moves on.
+  state are kept.
 - A session that went back past the saved state and recorded there removed the steps that lead to the
   file's mesh. Those new steps are left out, with a note. They could be kept only by adding steps that
   undo the removed ones first, and those would need step numbers between existing ones: the global
