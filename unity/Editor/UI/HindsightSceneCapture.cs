@@ -174,13 +174,15 @@ namespace Hindsight.Editor
                     string id = AssetDatabase.AssetPathToGUID(scene, AssetPathToGUIDOptions.OnlyExistingAssets);
                     if (string.IsNullOrEmpty(id) || writer.StepCount(id) == 0) copies.Add(file); // StepCount reads the scene's file
                 }
-                writer.PurgeAssets(assetGuids);
+                var dropped = new List<byte[]>();
+                writer.PurgeAssets(assetGuids, dropped);
                 foreach (string file in copies)
-                    try { EngineStepWriter.PurgeCopy(file, assetGuids); }
+                    try { EngineStepWriter.PurgeCopy(file, assetGuids, dropped); }
                     catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
                     {
                         Debug.LogError("Hindsight could not remove deleted assets from " + file + " (" + e.Message + "). It is left as it is.");
                     }
+                DeleteLeftovers(writer, dropped);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
             {
@@ -191,6 +193,19 @@ namespace Hindsight.Editor
                 temporary?.Dispose();
                 snapshot = null;
                 HistoryChanged?.Invoke();
+            }
+        }
+
+        /// <summary>After steps were taken out: deletes the stored asset copies only they named, and a damaged old history
+        /// file, whose unreadable part can hold any step.</summary>
+        private static void DeleteLeftovers(EngineStepWriter writer, List<byte[]> dropped)
+        {
+            HindsightHistoryLimits.Collect(writer, HindsightAssetHistory.Store, Path.GetDirectoryName(Application.dataPath), dropped, HindsightAssetHistory.HeldVersions());
+            foreach (string file in new[] { OldJournalPath + ".damaged", writer.OldFileRead })
+            {
+                if (file == null || !File.Exists(file)) continue;
+                File.Delete(file);
+                Debug.LogWarning("Hindsight deleted the damaged old history file " + file + ", because it could still hold what was just deleted. Every step it could read is in the history.");
             }
         }
 
@@ -205,10 +220,13 @@ namespace Hindsight.Editor
             return WhileStopped(() =>
             {
                 snapshot = null;
-                if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)) return 0;
+                if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)
+                    && !File.Exists(HindsightFile.SiblingOf(AssetDatabase.GUIDToAssetPath(sceneId)))) return 0; // a project from git has only the scene's file
                 using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
                 {
-                    int cleared = writer.ClearScene(sceneId, keepLastSteps, seen);
+                    var dropped = new List<byte[]>();
+                    int cleared = writer.ClearScene(sceneId, keepLastSteps, seen, dropped);
+                    if (cleared > 0) DeleteLeftovers(writer, dropped);
                     HindsightUndoSteps.instance.Forget(sceneId);
                     return cleared;
                 }

@@ -215,6 +215,29 @@ namespace Hindsight.Editor
             return own;
         }
 
+        /// <summary>The other files under Assets that hold the history of the scene with this file: this editor's own ones
+        /// (<see cref="OwnPathBeside"/>), also after the scene was renamed, and the <c>.tmp</c> copies a crash left.</summary>
+        internal static List<string> OthersOf(string sceneId, string path)
+        {
+            var others = new List<string>();
+            if (File.Exists(path + ".tmp")) others.Add(path + ".tmp");
+            string beside = Path.GetFullPath(Path.ChangeExtension(path, null) + " (yours");
+            foreach (string file in Directory.GetFiles(Application.dataPath, "* (yours*." + Extension, SearchOption.AllDirectories))
+            {
+                if (File.Exists(Path.ChangeExtension(file, ".unity"))) continue; // a scene with that name: its own history
+                bool its;
+                try { its = Read(file).SceneId == sceneId; }
+                catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException)
+                {
+                    its = Path.GetFullPath(file).StartsWith(beside, StringComparison.OrdinalIgnoreCase);
+                }
+                if (!its) continue;
+                others.Add(file);
+                if (File.Exists(file + ".tmp")) others.Add(file + ".tmp");
+            }
+            return others;
+        }
+
         public static HindsightFileContents Read(string path) => Read(File.ReadAllBytes(path));
 
         /// <summary>The file's history; <see cref="InvalidDataException"/> for anything damaged, cut short or crafted,

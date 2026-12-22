@@ -17,6 +17,8 @@ namespace Hindsight.Editor
         public const string MenuPath = "Window/Hindsight/Remove Hindsight Data...";
         public const string Folder = ".hindsight";
         private const string AssetCopies = "assets";
+        internal const string ShareNote = "The history also holds what was deleted since: names, texts and values. To share the scene without it, leave this file out. "
+            + "To share a project without it, copy the project and choose Window > Hindsight > Remove Hindsight Data in the copy.";
 
         [MenuItem(MenuPath, false, 100)]
         private static void RemoveFromMenu() => Remove();
@@ -50,7 +52,8 @@ namespace Hindsight.Editor
         /// <summary>A saved scene's history file next to it (#224), or that file's .meta.</summary>
         private static bool IsSceneFile(string file)
             => file.EndsWith("." + HindsightFile.Extension, StringComparison.OrdinalIgnoreCase)
-               || file.EndsWith("." + HindsightFile.Extension + ".meta", StringComparison.OrdinalIgnoreCase);
+               || file.EndsWith("." + HindsightFile.Extension + ".meta", StringComparison.OrdinalIgnoreCase)
+               || file.EndsWith("." + HindsightFile.Extension + ".tmp", StringComparison.OrdinalIgnoreCase); // a crash left it
 
         /// <summary>Deletes <see cref="Files"/>, then the folders that leaves empty; returns how many files went.</summary>
         public static int Delete(string projectRoot)
@@ -83,7 +86,8 @@ namespace Hindsight.Editor
                   + " (" + EditorUtility.FormatBytes(bytes) + "): the steps in " + Folder + ", " + sceneFiles + " scene history "
                   + (sceneFiles == 1 ? "file" : "files") + " (." + HindsightFile.Extension + ") next to the scenes, and " + copies
                   + " stored asset " + (copies == 1 ? "copy" : "copies") + ". This can't be undone.\n\n"
-                  + "Your scenes, assets, Hindsight settings and time lapses are kept. If recording is on, a new history starts.";
+                  + "Your scenes, assets, Hindsight settings and time lapses are kept. If recording is on, a new history starts.\n\n"
+                  + "To share this project without its history and keep the history yourself, do this in a copy of the project.";
             confirm = confirm ?? ((t, m) => EditorUtility.DisplayDialog(t, m, files.Count == 0 ? "OK" : "Remove", files.Count == 0 ? "" : "Cancel"));
             if (!confirm(Title, message) || files.Count == 0) return false;
 

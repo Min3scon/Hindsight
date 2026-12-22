@@ -53,6 +53,9 @@ namespace Hindsight.Editor
         /// repeats the move.</summary>
         // shortcut: old-only steps go after this journal's own, wrong only if HINDSIGHT_BASELINE_WRITER recorded them
         // before the engine writer did on the same project; interleave by ticks if that ever matters.
+        /// <summary>The old history file, when it is still in place though every step it can give is in the journal.</summary>
+        internal string OldFileRead { get; private set; }
+
         private List<EngineRecord> Migrate(List<EngineRecord> records, string oldJournal)
         {
             if (string.IsNullOrEmpty(oldJournal) || !File.Exists(oldJournal)) return records;
@@ -101,13 +104,14 @@ namespace Hindsight.Editor
             {
                 // Out of the way, so it is neither read nor reported at every start (#369).
                 string aside = oldJournal + ".damaged";
-                if (File.Exists(aside)) aside = oldJournal; else File.Move(oldJournal, aside);
+                if (File.Exists(aside)) aside = OldFileRead = oldJournal; else File.Move(oldJournal, aside);
                 Debug.LogWarning("Hindsight: the last " + unread + " bytes of the old history file are damaged (" + damage + ") and could not be read"
                     + (left > 0 ? "; " + left + " steps before them are damaged too" : "") + ". The other steps were moved; the old file is kept as " + aside + ".");
                 return records;
             }
             if (left > 0)
             {
+                OldFileRead = oldJournal;
                 Debug.LogWarning("Hindsight: " + left + " steps of the old history file " + oldJournal + " are damaged and were left out; the file is kept.");
                 return records;
             }
@@ -172,7 +176,7 @@ namespace Hindsight.Editor
         /// before the last ones of the branch it is on. The other branches stay then (#311), and so does every step from
         /// where the scene is on (#314). Nothing goes when the scene's file is not the one <paramref name="seen"/>
         /// (<see cref="FileSeen"/>) names, or can't be read. How many steps went.</summary>
-        public int ClearScene(string sceneId, int keepLast = -1, long? seen = null)
+        public int ClearScene(string sceneId, int keepLast = -1, long? seen = null, List<byte[]> dropped = null)
         {
             if (keepLast < -1) throw new ArgumentOutOfRangeException(nameof(keepLast));
             Settle();
@@ -183,7 +187,7 @@ namespace Hindsight.Editor
             if (keepLast >= 0)
             {
                 if (h.FileDamaged) throw new InvalidOperationException("The history file " + file + " is damaged, so its earlier steps can't be taken out. Nothing was cleared.");
-                return TrimOldest(sceneId, h.Steps.Count - keepLast, null, null, true);
+                return TrimOldest(sceneId, h.Steps.Count - keepLast, dropped, null, true);
             }
             if (file != null && File.Exists(file) && !IsOurs(h, file))
                 throw new InvalidOperationException("The history file " + file + " is not one Hindsight has read, so it is not deleted. Nothing was cleared. Delete the file yourself if it should go.");
@@ -193,7 +197,14 @@ namespace Hindsight.Editor
             foreach (string id in gone)
                 foreach (Branch b in scenes[id].Branches.Values) count += b.Steps.Count - (b.From != null ? b.At : 0);
             if (count == 0) return 0;
-            if (file != null && File.Exists(file)) DeleteFile(file);
+            if (dropped != null)
+                foreach (string id in gone)
+                    foreach (Branch b in scenes[id].Branches.Values) dropped.AddRange(b.Steps);
+            if (file != null)
+            {
+                foreach (string other in HindsightFile.OthersOf(sceneId, file)) DeleteFile(other);
+                if (File.Exists(file)) DeleteFile(file);
+            }
             foreach (string id in gone) scenes.Remove(id);
             Rewrite(gone);
             checkpointsSeen = -1;
@@ -500,7 +511,7 @@ namespace Hindsight.Editor
         /// history stays in the journal, for when the scene and its file come back (#310); each step that holds a deleted asset (or doesn't say which assets it holds) keeps only its
         /// identity, as an empty <c>asset-deleted</c> step, in the file and the journal. Checkpoints stay (they hold
         /// the scene's values, not the asset).</summary>
-        public void PurgeAssets(IEnumerable<string> assets)
+        public void PurgeAssets(IEnumerable<string> assets, List<byte[]> dropped = null)
         {
             HashSet<string> gone = GuidsOf(assets);
             if (gone.Count == 0) return;
@@ -515,6 +526,7 @@ namespace Hindsight.Editor
                 // A branch shares its parent's payloads; each one's marker is shared the same way.
                 var markers = new Dictionary<byte[], KeyValuePair<byte[], string>>();
                 foreach (Branch b in h.Branches.Values) changed |= Purge(b.Steps, b.Metas, gone, markers);
+                dropped?.AddRange(markers.Keys);
                 if (!changed) continue;
                 h.Cached = h.Decoded = null;
                 h.CachedAt = -1;
@@ -524,13 +536,15 @@ namespace Hindsight.Editor
         }
 
         /// <summary>The same for a .hindsight file that no scene reads, such as a copy beside a scene's own file.</summary>
-        internal static void PurgeCopy(string path, IEnumerable<string> assets)
+        internal static void PurgeCopy(string path, IEnumerable<string> assets, List<byte[]> dropped = null)
         {
             HashSet<string> gone = GuidsOf(assets);
             HindsightFileContents contents = HindsightFile.Read(path);
             if (contents.Damage != null) throw new InvalidDataException(contents.Damage);
-            if (!Purge(contents.Steps, contents.Metas, gone, new Dictionary<byte[], KeyValuePair<byte[], string>>())) return;
+            var markers = new Dictionary<byte[], KeyValuePair<byte[], string>>();
+            if (!Purge(contents.Steps, contents.Metas, gone, markers)) return;
             HindsightFile.Write(path, contents);
+            dropped?.AddRange(markers.Keys);
             string asset = AssetPath(path);
             if (asset != null) AssetDatabase.ImportAsset(asset, ImportAssetOptions.ForceUpdate);
         }
@@ -575,6 +589,14 @@ namespace Hindsight.Editor
         {
             string asset = AssetPath(path);
             if (asset == null || !AssetDatabase.DeleteAsset(asset)) File.Delete(path);
+        }
+
+        /// <summary>Moves a history file to the recycle bin; a .tmp copy, which Unity doesn't know, is deleted.</summary>
+        internal static bool Trash(string path)
+        {
+            if (!path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return AssetDatabase.MoveAssetToTrash(AssetPath(path));
+            try { File.Delete(path); return true; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
         }
 
         /// <summary>The project path of a file under Assets, or null.</summary>

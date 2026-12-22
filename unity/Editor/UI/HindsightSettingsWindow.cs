@@ -358,7 +358,8 @@ namespace Hindsight.Editor
                 if (GUILayout.Button(new GUIContent(buttonLabel, buttonTooltip), GUILayout.Height(26))
                     && EditorUtility.DisplayDialog("Clear history?",
                         retentionText + " The scene '" + scene.name
-                        + "' stays as it is now, and other scenes keep their history. This can't be undone.",
+                        + "' stays as it is now, and other scenes keep their history."
+                        + (keepLastSteps > 0 ? "" : " Copies of this history named \"(yours)\" are deleted too.") + " This can't be undone.",
                         "Clear history", "Cancel"))
                 {
                     try

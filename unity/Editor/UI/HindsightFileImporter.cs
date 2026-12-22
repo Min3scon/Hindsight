@@ -61,6 +61,7 @@ namespace Hindsight.Editor
             EditorGUILayout.LabelField("Size", EditorUtility.FormatBytes(asset.bytes));
             EditorGUILayout.LabelField("Steps", asset.steps.ToString("N0"));
             EditorGUILayout.LabelField("Full scene copies", asset.checkpoints.ToString("N0"));
+            EditorGUILayout.HelpBox(HindsightData.ShareNote, MessageType.Info);
             if (asset.preview.Length == 0) return;
             EditorGUILayout.LabelField("Newest steps", EditorStyles.boldLabel);
             foreach (string line in asset.preview) EditorGUILayout.LabelField(line);
@@ -89,9 +90,13 @@ namespace Hindsight.Editor
                 string guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.IncludeRecentlyDeletedAssets);
                 // A delete #226 keeps walkable is a step, not the end of the asset's history (the review on #173, problem 2).
                 if (!AssetHistoryCleanup.Walkable(guid)) gone.Add(guid);
+                if (!IsScene(path)) continue;
                 string history = HindsightFile.SiblingOf(path);
-                if (IsScene(path) && File.Exists(history) && !AssetDatabase.MoveAssetToTrash(history))
-                    Debug.LogWarning("Hindsight could not move the history " + history + " to the recycle bin with its scene; it is left where it is.");
+                List<string> files = HindsightFile.OthersOf(guid, history);
+                if (File.Exists(history)) files.Add(history);
+                foreach (string file in files)
+                    if (!EngineStepWriter.Trash(file))
+                        Debug.LogWarning("Hindsight could not move the history " + file + " to the recycle bin with its scene; it is left where it is.");
             }
             if (gone.Count > 0) HindsightSceneCapture.PurgeAssets(gone);
         }
