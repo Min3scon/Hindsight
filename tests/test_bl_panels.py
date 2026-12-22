@@ -8,6 +8,7 @@ import bpy
 
 from hindsight.core import types as T
 from hindsight.bl import filtering, prefs, ui_panel
+from tests.fake_layout import FakeLayout
 
 _tests = []
 
@@ -41,25 +42,6 @@ def ensure_scene_props():
     bpy.utils.register_class(HINDSIGHT_PG_coll_item_test)
     bpy.utils.register_class(HINDSIGHT_PG_scene_test)
     bpy.types.Scene.hindsight = PointerProperty(type=HINDSIGHT_PG_scene_test)
-
-
-class FakeLayout:
-    """Accepts any UILayout call, records labels/operators/props, returns another FakeLayout."""
-
-    def __init__(self, log=None):
-        self.__dict__["log"] = log if log is not None else []
-
-    def __setattr__(self, k, v):
-        self.__dict__[k] = v
-
-    def __getattr__(self, name):
-        def fn(*args, **kw):
-            self.log.append((name, args, kw))
-            return FakeLayout(self.log)
-        return fn
-
-    def texts(self, kind="label"):
-        return [kw.get("text", "") for n, a, kw in self.log if n == kind]
 
 
 def draw_panel(cls, context, header=False):
