@@ -739,14 +739,24 @@ def test_global_joined_ahead_and_values_changed_while_back():
     global_back_and_opened_again(join, 1, move_outside)
 
 
+def weights():
+    op(T.translate("A", (1, 0, 0)))
+    bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+        op(o)
+
+
 def test_global_weights_and_mesh_steps_ahead():
-    def weights():
-        op(T.translate("A", (1, 0, 0)))
-        bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
-        L.tick_like("weights")
-        for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
-            op(o)
     global_back_and_opened_again(weights, 2, move_outside)
+
+
+def test_global_weights_nothing_changed():
+    global_back_and_opened_again(weights, 2, lambda: None, new=False)
+
+
+def test_global_shape_keys_nothing_changed():
+    global_back_and_opened_again(shape_keys(), 2, lambda: None, new=False)
 
 
 def deleted(name):
@@ -896,7 +906,8 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_two_scenes, test_global_shape_keys,
            test_global_shape_keys_and_mesh_steps_ahead, test_global_opening_with_many_objects,
            test_global_joined_ahead_and_values_changed_while_back,
-           test_global_weights_and_mesh_steps_ahead,
+           test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
+           test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back):
     H.run(fn)
 H.finish()
