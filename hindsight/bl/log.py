@@ -106,7 +106,7 @@ _BLENDER_WORDS = {"position", "radius", "material_index", "sharp_face", "sharp_e
                   "bevel_weight_edge", "bevel_weight_vert"}
 # Names Blender quotes that no list has any more: key "X" not found, Object 'X' can't be ..., modifiers["X"].
 _QUOTED_NAME = re.compile(r"""(\bkey |\[|\b(?!File )[A-Z][a-z]\w* )(["'])(.+?)\2(?!\w)""")
-_KEY_ERROR = re.compile(r"""(: )(?!["'][a-z_]+["']$)(["'])((?:(?!\2 ).)+)\2$""")     # the whole message is a name
+_KEY_ERROR = re.compile(r"""(: )(?!["'][a-z_]+["']$)(["'])((?:(?!\2 |: ).)+)\2$""")     # the whole message is a name
 _CODE_LINE = re.compile(r"\s*[\d:]{8} TRACE   ")       # file, line and code of a traceback: our own words
 
 
@@ -171,7 +171,9 @@ def report(lines):
             for form in (name, repr(name)[1:-1]):
                 known.setdefault(unicodedata.normalize("NFC", form), (name, kind))
     # shortcut: an object and its mesh with one name get one label, the object's.
-    names = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(known, key=len, reverse=True))) + r")(?!\w)")
+    either = "(?:" + "|".join(map(re.escape, sorted(known, key=len, reverse=True))) + ")"
+    names = re.compile(rf"(?<!\w){either}(?!\w)")
+    literals = re.compile(rf"(?<=[\"']){either}(?=[\"'])")      # in code only a quoted name can be one
     labels, count = {}, Counter()
 
     def label(m):
@@ -187,8 +189,10 @@ def report(lines):
     out = []
     for line in lines:
         line = unicodedata.normalize("NFC", line)
-        if not _CODE_LINE.match(line):
-            line = names.sub(label, line) if known else line
+        code = _CODE_LINE.match(line)
+        if known:
+            line = (literals if code else names).sub(label, line)
+        if not code:
             line = _KEY_ERROR.sub(quoted, _QUOTED_NAME.sub(quoted, line))
         out.append(line)
     return scrub("\n".join(out))

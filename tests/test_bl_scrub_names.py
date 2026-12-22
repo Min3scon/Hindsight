@@ -72,7 +72,7 @@ def report(want=()):
     text = selfcheck.diagnostics_text()
     assert_no_secret(text)
     missing = [w for w in want if not re.search(w, text)]
-    assert not missing, (missing, text[-3000:])
+    assert not missing, (missing, text[-700:])
     return text
 
 
@@ -85,6 +85,7 @@ def test_no_name_in_the_file_reaches_the_report():
             text = report([rf"could not restore {'' if kind == 'other' else kind}[a-z ]* ?\d+: step 12 of 40", "ValueError: bad value in"])
             assert f"Blender {bpy.app.version_string}" in text and "  objects with history: " in text, text
             log._LINES.clear()
+            log.forget()
 
 
 def test_the_same_name_has_the_same_number():
@@ -112,9 +113,10 @@ def test_what_was_deleted_before_it_failed_is_hidden():
     """The add-on's own lines about things only its history still knows, and Blender's words for a missing name."""
     from hindsight.bl.adapters import objects
     scene_of_secrets()
-    objects._recreate_object(C.scene, 987654, {"name": "Klant alt", "type": "MESH"}, None)
-    for i, look in enumerate((lambda: bpy.data.objects["Klant weg"], lambda: {}["Prototype weg"],
-                              lambda: C.scene.path_resolve('["Klant weg"]'))):
+    objects._recreate_object(C.scene, "987654", {"name": "Klant alt", "type": "MESH"}, None)
+    gone = "Klant weg"
+    for i, look in enumerate((lambda: bpy.data.objects[gone], lambda: {}[gone],
+                              lambda: C.scene.path_resolve(f'["{gone}"]'))):
         try:
             look()
         except Exception as e:
