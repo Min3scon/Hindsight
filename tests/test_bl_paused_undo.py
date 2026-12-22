@@ -118,13 +118,15 @@ def reopen():
     bpy.ops.wm.open_mainfile(filepath=bpy.data.filepath)
 
 
-def everything_is_there(states, move=None):
+def everything_is_there(states, move=None, new=1):
+    """new: steps the paused work gets (two in Sculpt Mode, the mesh and the values, as without an undo)."""
     h = runtime.history_of(cube())
     labels = [e.meta.get("label") for e in h.entries]
-    assert len(labels) == len(states) - 1 and labels[-1] == "Changes While Off", labels
-    for i in [*range(len(states) - 1, -1, -1), len(states) - 1]:
+    assert len(labels) == len(states) - 2 + new and labels[-new:] == ["Changes While Off"] * new, labels
+    places = [*enumerate(states[:-1]), (len(labels), states[-1])]
+    for i, there in [*reversed(places), places[-1]]:
         (move or (lambda p: runtime.goto(C, p)))(i)
-        assert state() == states[i], f"position {i} isn't as it was"
+        assert state() == there, f"position {i} isn't as it was"
 
 
 def paused_work(works, keys, end, **kw):
@@ -152,9 +154,10 @@ def every(cases):
 
 
 def test_one_undo_one_redo():
-    every([(f"{w.__name__}, {end.__name__}", lambda w=w, end=end: everything_is_there(paused_work([w], "zy", end)))
+    every([(f"{w.__name__}, {keys or 'no undo'}, {end.__name__}", lambda w=w, keys=keys, end=end:
+            everything_is_there(paused_work([w], keys, end), new=1 + (w is sculpt_and_value)))
            for w in (geometry, edit, sculpt, sculpt_and_value, value, modifier)
-           for end in (resume, save, slider, reopen)])
+           for keys in ("", "zy") for end in (resume, save, slider, reopen)])
 
 
 def test_several_and_past_the_pause():
