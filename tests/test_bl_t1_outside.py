@@ -723,20 +723,32 @@ def test_global_between_the_steps_of_the_copy():
 
 
 def test_global_joined_ahead_and_values_changed_while_back():
-    """A join ahead can't be crossed while the file opens: no history moves, so the slider stays where the file was saved."""
-    back_before_a_join()
+    def join():
+        for o in (T.translate("A", (1, 0, 0)), T.Op("join A+B", T._sel_then(["A", "B"], bpy.ops.object.join), ["A"]),
+                  T.translate("A", (0, 1, 0))):
+            op(o)
+    global_back_and_opened_again(join, 1, move_outside)
+
+
+def test_global_steps_that_cant_be_played_while_opening():
+    """Weights with mesh steps ahead: A can't go to its end while the file opens, so no history does. The slider stays where
+    the file was saved, not between two positions, and the person is told."""
+    setup()
     runtime.set_global(C, True)
-    runtime.global_goto(C, 1)
+    op(T.translate("A", (1, 0, 0)))
+    ob = bpy.data.objects["A"]
+    ob.vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    p = where()[1]
+    for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+        op(o)
+    runtime.global_goto(C, p)
     before = where()
+    assert before[0] == p < before[1]
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
-    save_and_change_outside(path, move_outside)
-    saved = scene_states()
-    assert where() == before == (1, 3), (where(), before)
+    outside = save_and_change_outside(path, move_outside)
+    assert (where(), state()) == (before, outside), (where(), before)
     assert any("no step for the change" in text for _level, text in runtime.load_notes), runtime.load_notes
-    runtime.global_goto(C, 3)
-    assert "B" not in bpy.data.objects
-    runtime.global_goto(C, 1)
-    assert sorted(scene_states()) == sorted(saved), "both objects are back"
 
 
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
@@ -765,6 +777,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_objects_added_and_deleted_ahead_with_their_own_steps,
            test_global_the_object_deleted_ahead_is_the_one_changed,
            test_global_between_the_steps_of_the_copy,
-           test_global_joined_ahead_and_values_changed_while_back):
+           test_global_joined_ahead_and_values_changed_while_back,
+           test_global_steps_that_cant_be_played_while_opening):
     H.run(fn)
 H.finish()
