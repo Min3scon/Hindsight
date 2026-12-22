@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import sys
 import time
 
 import bpy
@@ -172,6 +173,7 @@ def set_registry(r: Registry) -> None:
     _GEN[0] += 1
     _STATES.clear()
     multires._BASE.clear()
+    multires._PLAIN.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
@@ -825,7 +827,7 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
                 if is_paused(obj_uid(obj)):
-                    multires.hold(obj)
+                    multires.hold(obj)     # also without the modifier (applied while paused)
                 me = obj.data
                 _read_back(obj, st)
             elif "__TOPO__" in keys:
@@ -843,6 +845,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                     bpy.ops.sculpt.dynamic_topology_toggle()
                 if uid is not None:
                     _DYN_LAST[uid] = dyntopo_active(obj)
+            if multires.MR_KEY not in st.light and multires.active(obj) and is_paused(obj_uid(obj)):
+                multires.hold(obj)         # added while paused, and this is the mesh from before it
             if obj.mode == "SCULPT" and multires.active(obj):
                 multires.begin_visit(obj)
         else:
@@ -2430,7 +2434,11 @@ def turn_off(context, obj) -> None:
     multires.flush()
     for m in h.members:
         o = find_object(m)
-        multires._BASE.pop(m, None) if o is None or not multires.active(o) else multires.hold(o)
+        if o is not None and multires.active(o):
+            multires.hold(o)
+        else:
+            multires._BASE.pop(m, None)
+            multires._PLAIN.add(m)
     h.enabled = False
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": False,
                       "morph_target": h.morph_target})
@@ -2480,6 +2488,23 @@ def bridge_paused(hists) -> int:
     return n
 
 
+_DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
+
+
+def drag_goto(context, pos: int, what, held: bool, **kw) -> None:
+    """goto for a value Blender drags without saying when the drag began (sidebar slider, Movie Mode): the paused
+    objects are compared at its first jump. held: the mouse button is down, so only the drag itself can have moved
+    anything in the last 0.3 s. A longer rest compares again."""
+    same = held and _DRAG[0] == what and time.monotonic() - _DRAG[1] < 0.3
+    goto(context, pos, final=True, compared=same, **kw)
+    _DRAG[:] = what if held else None, time.monotonic()
+
+
+def from_ui() -> bool:
+    """For a property's own set or update function: did Blender's interface call it? A script leaves a frame."""
+    return sys._getframe(1).f_back is None
+
+
 def _changed_while_paused(obj, uid) -> bool:
     st = _STATES.get(uid)
     if obj.type == "MESH" and multires.changed(obj):
@@ -2513,6 +2538,7 @@ def turn_on(context, obj) -> None:
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": h.morph_target})
         commit_paused(h)
+        multires._PLAIN.difference_update(h.members)
         ensure_state(obj)
     else:
         if obj.mode != "EDIT":

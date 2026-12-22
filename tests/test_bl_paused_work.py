@@ -6,7 +6,7 @@ import tempfile
 import bpy
 import tests.harness as H
 import tests.test_bl_multires as MR
-from hindsight.bl import joinsep, multires, runtime, scrubber
+from hindsight.bl import joinsep, runtime, scrubber, slider_prop
 from hindsight.core import native, step
 from tests.test_bl_no_silent_loss import everything_is_there, paused_in_the_middle
 
@@ -127,26 +127,35 @@ def test_three_objects_two_joins():
 def multires_paused(steps, at):
     ob = MR.setup()
     tops = [MR.top_hash(ob)]
-    raws = [digest(ob)]
     for s in range(steps):
         MR.visit(ob, s)
         tops.append(MR.top_hash(ob))
-        raws.append(digest(ob))
     h = runtime.history_of(ob)
     assert len(h.entries) == steps, len(h.entries)
     runtime.goto(C, at)
     runtime.turn_off(C, ob)
-    return ob, h, tops, raws
+    return ob, h, tops
 
 
-def digest(ob):
-    return multires.hash_of(multires.snapshot_bytes(ob.data))
+def top_with_multires(ob):
+    """The sculpted shape in the mesh of an object that has no Multires modifier now: a copy gets one, which takes its
+    levels from the mesh."""
+    with runtime.suspended():
+        o = ob.copy()
+        o.data = ob.data.copy()
+        C.collection.objects.link(o)
+        o.modifiers.new("Multires", "MULTIRES")
+        top = MR.top_hash(o)
+        me = o.data
+        bpy.data.objects.remove(o)
+        bpy.data.meshes.remove(me)
+    return top
 
 
 def test_multires():
     for at in (2, 4):
         for work in (True, False):
-            ob, h, tops, _ = multires_paused(4, at)
+            ob, h, tops = multires_paused(4, at)
             if work:
                 MR.visit(ob, 9)
                 MR.visit(ob, 10)
@@ -161,7 +170,7 @@ def test_multires():
 
 def test_multires_applied_or_removed():
     for how in ("apply", "remove"):
-        ob, h, _, raws = multires_paused(3, 1)
+        ob, h, tops = multires_paused(3, 1)
         if how == "apply":
             bpy.ops.object.modifier_apply(modifier=ob.modifiers[0].name)
         else:
@@ -172,12 +181,35 @@ def test_multires_applied_or_removed():
         assert (h.cursor, len(h.entries)) == (4, 4), (how, h.cursor, len(h.entries))
         for i in (3, 2, 1, 0, 1, 2, 3):
             runtime.goto(C, i)
-            assert digest(ob) == raws[i], (how, i)
+            top = top_with_multires(ob)
+            assert top == tops[i], (how, i, [t == top for t in tops])
         runtime.goto(C, 4)
         H.assert_same(H.snapshot(ob), want, how)
         H.enter(ob, "SCULPT")
         H.fake_stroke(ob, 6, n=40)
         assert runtime.commit(ob) is not None and len(h.entries) == 5, (how, "a stroke afterwards")
+
+
+def test_multires_added():
+    """Work on the plain mesh, then a Multires modifier with strokes on it, all while paused."""
+    ob, h, states = paused_in_the_middle(3, 3)
+    MR.prefs.FORCE["record_multires"], MR.multires.SETTLE[0] = True, 0.0
+    H.enter(ob, "OBJECT")
+    m = ob.modifiers.new("Multires", "MULTIRES")
+    for _ in range(2):
+        bpy.ops.object.multires_subdivide(modifier=m.name)
+    MR.visit(ob, 7)
+    want = MR.top_hash(ob)
+    before = len(h.entries)
+    runtime.turn_on(C, ob)
+    assert len(h.entries) == before + 1, (before, len(h.entries))
+    for i in (1, 0, 3, 2):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), states[i], f"position {i}")
+    runtime.goto(C, len(h.entries))
+    assert MR.top_hash(ob) == want
+    MR.visit(ob, 8)
+    assert len(h.entries) == before + 2, "a visit afterwards"
 
 
 def test_blenders_own_undo():
@@ -219,11 +251,43 @@ def test_a_drag_compares_once():
     everything_after_a_jump(h, ob, states)
 
 
+def test_the_sidebar_slider_compares_once_a_drag():
+    ob, h, states = paused_in_the_middle(5, 2)
+    seen, real, ui = [], runtime._changed_while_paused, runtime.from_ui
+    runtime._changed_while_paused = lambda *a: seen.append(1) or real(*a)
+    try:
+        runtime.from_ui = lambda: True
+        for t in (1, 3, 4, 0):
+            slider_prop._set(None, t)
+        assert len(seen) == 1, len(seen)
+        runtime._DRAG[1] -= 1              # the mouse rested: anything can have happened since
+        slider_prop._set(None, 2)
+        assert len(seen) == 2, len(seen)
+        runtime.from_ui = ui               # a script: compared every time
+        slider_prop._set(None, 3)
+        slider_prop._set(None, 1)
+        assert len(seen) == 4, len(seen)
+    finally:
+        runtime._changed_while_paused, runtime.from_ui = real, ui
+    everything_after_a_jump(h, ob, states)
+
+
 def everything_after_a_jump(h, ob, states):
     assert len(h.entries) == len(states) - 1, len(h.entries)
     for i, st in enumerate(states):
         runtime.goto(C, i)
         H.assert_same(H.snapshot(ob), st, f"position {i}")
+
+
+def test_encoding_32_is_only_an_unjoin_step():
+    from hindsight.core import step as S
+    b = S.step_to_bytes(S.Step(seq=1, label="x", mode="SCULPT", target="t", time=1.0, kind=S.DELTA))
+    for read in (S.step_from_bytes, S.read_header):
+        try:
+            read(S._numbered(b, S.UNJOIN_ENCODING))
+        except S.CorruptStep:
+            continue
+        raise AssertionError(f"{read.__name__} accepted it")
 
 
 def test_an_older_version_keeps_the_unjoin_step_and_never_plays_it():
@@ -249,7 +313,8 @@ def test_an_older_version_keeps_the_unjoin_step_and_never_plays_it():
 if __name__ == "__main__":
     for t in (test_leaving_and_entering_the_mode, test_a_jump_while_paused, test_edit_mode, test_weight_paint,
               test_three_objects_two_joins, test_multires, test_multires_applied_or_removed,
-              test_blenders_own_undo, test_a_drag_compares_once,
+              test_multires_added, test_blenders_own_undo, test_a_drag_compares_once,
+              test_the_sidebar_slider_compares_once_a_drag, test_encoding_32_is_only_an_unjoin_step,
               test_an_older_version_keeps_the_unjoin_step_and_never_plays_it):
         H.run(t)
     H.finish()
