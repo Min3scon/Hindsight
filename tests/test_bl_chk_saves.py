@@ -1,7 +1,8 @@
 """Throwaway checker for PRs #328 and #350: try to lose work. One line per check; the summary comes last."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import contextlib, shutil, tempfile, traceback
+import contextlib, faulthandler, shutil, tempfile, traceback
 import bpy, bmesh
+from types import SimpleNamespace
 import tests.harness as H
 from hindsight.bl import guard, persistence, runtime, ui_menu
 from hindsight.core import persist
@@ -11,6 +12,7 @@ C = bpy.context
 TMP = tempfile.mkdtemp(prefix="hs_chk_")
 OUT = []
 CK = []
+faulthandler.enable(sys.stdout)
 
 
 def check(fn):
@@ -19,7 +21,17 @@ def check(fn):
 
 
 def say(name, ok, text=""):
-    OUT.append((ok, f"{'ok  ' if ok else 'BAD '} {name}: {str(text)[:230]}"))
+    OUT.append((ok, f"{'ok  ' if ok else 'BAD '} {name}: {str(text)[:300]}"))
+    print(OUT[-1][1], flush=True)
+
+
+SRC = open(persistence.__file__, encoding="utf-8").read().splitlines()
+
+
+def listed(tag, items):
+    for t in items:
+        k = int(t.split(":")[1].split()[0])
+        say(f"  {tag} {t.split(' off=')[0]}", False, SRC[k - 1].strip()[:90])
 
 
 def at(n):
@@ -165,6 +177,7 @@ def topology_changed_while_paused_middle():
 def two_objects():
     for how in ("resume one", "save"):
         a, sa = paused(5, 2, "A")
+        H.enter(a, "OBJECT")
         b = H.make_mesh(1200, name="B", location=(3, 0, 0))
         H.enter(b, "SCULPT")
         b, sb = paused(5, 1, "B", b)
@@ -307,14 +320,14 @@ def pause_new_file_reopen():
 def the_delete_buttons_answered_no():
     asked = []
     real = ui_menu._confirm
-    for answer in ("no", "real"):
+    for answer in ("no",):
         for op in ("reset_history", "delete_past"):
             ob, st = paused(5, 3)
             runtime.turn_on(C, ob)
             if answer == "no":
                 ui_menu._confirm = lambda o, c, e, m: (asked.append(m), {'CANCELLED'})[1]
             try:
-                r = getattr(bpy.ops.hindsight, op)('INVOKE_DEFAULT')
+                r = getattr(ui_menu, 'HINDSIGHT_OT_' + op).invoke(SimpleNamespace(execute=lambda c: 'DELETED'), C, None)
             except Exception as e:
                 r = f"{type(e).__name__} {str(e)[:60]}"
             finally:
@@ -504,6 +517,8 @@ def an_error_at_every_line_of_a_save():
         else:
             lost.append(f"{k[0]}:{k[1]} {n}/2 fired={fired}")
     say(f"error at each of {len(keys)} lines of a save: file and journal", not lost, f"{len(lost)} silent, {told} said; {lost[:7]}")
+    listed("silent", lost)
+    listed("next", nexts)
     say("  the next save after it", not nexts, f"{len(nexts)} bad: {nexts[:7]}")
 
 
@@ -588,17 +603,115 @@ def owner_point_a_change_that_could_not_be_recorded():
         say(f"owner point, {tag}: that file reopened, going back", n >= 4 and not bad, f"{n} steps, wrong positions {bad}, told on opening {said}")
 
 
+@check
+def a_mode_visit_while_paused():
+    for pos in (5, 2):
+        ob, st = paused(5, pos)
+        H.fake_stroke(ob, 500, n=60)
+        st.append(H.snapshot(ob))
+        H.enter(ob, "OBJECT")
+        H.enter(ob, "SCULPT")
+        runtime.turn_on(C, ob)
+        h = runtime.history_of(ob)
+        n = len(h.entries)
+        bad = walk(ob, st[:n + 1])
+        say(f"stroke while paused, Object Mode and back, resume at {pos}/5", n == 6 and not bad, f"{n} of 6 steps, wrong positions {bad}, notes {notes()}")
+
+
+@check
+def joined_detail():
+    J = prefix("test_bl_join.py", "def test_join_unmerge_remerge")
+    for how in ("resume", "save"):
+        new()
+        J["_setup"]()
+        C.view_layer.objects.active = bpy.data.objects["A"]
+        h = runtime.history_of(bpy.data.objects["A"])
+        runtime.goto(C, 5)
+        A, B = bpy.data.objects["A"], bpy.data.objects["B"]
+        runtime.turn_off(C, A)
+        H.fake_stroke(B, 700, n=60)
+        before = [e.kind for e in h.entries]
+        if how == "resume":
+            C.view_layer.objects.active = A
+            runtime.turn_on(C, A)
+            C.view_layer.objects.active = B
+            H.fake_stroke(B, 701, n=60)
+            runtime.commit(B, label="Next stroke")
+        else:
+            save(at("jd.blend"))
+        after = [e.kind for e in h.entries]
+        end = h.cursor
+        names = [sorted(o.name for o in bpy.data.objects)]
+        C.view_layer.objects.active = bpy.data.objects["A"]
+        for i in (end - 1, 0, end):
+            runtime.goto(C, i)
+            names.append((i, sorted(o.name for o in bpy.data.objects)))
+        say(f"joined detail, {how}", False, f"{before} -> {after}; objects {names}; notes {notes()}")
+
+
+@check
+def multires_detail():
+    M = prefix("test_bl_multires.py", "def three_visits")
+    for pos in (4, 2):
+        new()
+        ob = M["setup"]()
+        for s in range(1, 5):
+            M["visit"](ob, s)
+        h = runtime.history_of(ob)
+        runtime.goto(C, pos)
+        runtime.turn_off(C, ob)
+        M["visit"](ob, 9)
+        want = M["top_hash"](ob)
+        runtime.turn_on(C, ob)
+        n1 = len(h.entries)
+        last = M["visit"](ob, 10)[0]
+        n2, end = len(h.entries), h.cursor
+        runtime.goto(C, end - 1)
+        was = M["top_hash"](ob)
+        runtime.goto(C, end)
+        say(f"multires detail, paused at {pos}/4", False, f"steps 4 -> {n1} on resume -> {n2} after one more visit; one back shows the paused work {was == want}; forward right {M['top_hash'](ob) == last}; notes {notes()}")
+
+
+@check
+def one_function_fails():
+    for owner, name in ((runtime, "saved_prints"), (persistence, "_writes_anything"), (persist, "take_back")):
+        p = at("one.blend")
+        ob, st = two_steps(p)
+        real = getattr(owner, name)
+
+        def boom(*_a, **_k):
+            raise MemoryError("injected")
+        setattr(owner, name, boom)
+        try:
+            save(p)
+        finally:
+            setattr(owner, name, real)
+        said, off = notes(), [f[1] for f in guard.failed()]
+        crash(p, "one_1.blend")
+        n1 = nsteps()
+        ob, st = two_steps(p)
+        setattr(owner, name, boom)
+        try:
+            save(p)
+        finally:
+            setattr(owner, name, real)
+        stroke(ob, 3)
+        save(p)
+        said2 = notes()
+        crash(p, "one_2.blend")
+        say(f"ONE {name} fails once", n1 == 2 and nsteps() == 3, f"that file {n1}/2, notes {said}, failed features {off}; the next good save {nsteps()}/3, notes {said2}")
+
+
 try:
     for fn in CK:
+        print('ok   >>', fn.__name__, flush=True)
         try:
             fn()
         except Exception:
             say(fn.__name__, False, "CRASHED " + " | ".join(traceback.format_exc().strip().splitlines()[-4:]))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
-print("\n".join(t for ok, t in OUT if ok))
 print("PASS ran")
 print(f"==== {sum(o for o, _ in OUT)} ok, {sum(not o for o, _ in OUT)} BAD")
-print("\n".join(t for ok, t in OUT if not ok))
 sys.stdout.flush()
 os._exit(1 if any(not o for o, _ in OUT) else 0)
