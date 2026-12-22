@@ -122,7 +122,7 @@ def main():
         skip.append(args[i + 1])
         del args[i:i + 2]
     pat = args[0] if args else ""
-    files = test_files(pat, skip)
+    files = test_files(pat, skip) or sys.exit(f"no test file matches {pat!r}")
 
     failed = []
     if blender is None:

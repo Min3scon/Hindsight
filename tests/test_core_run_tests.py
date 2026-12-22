@@ -120,6 +120,8 @@ def test_green_red_and_nothing():
         code, out, _s = run("tests/run_tests.py", "good")
         assert code == 0 and "1/1 files passed" in out, (code, out)
         assert run("tests/run_tests.py", "known")[0] == 1
+        code, out, _s = run("tests/run_tests.py", "nosuch")
+        assert code == 1 and "no test file matches 'nosuch'" in out, (code, out)
 
 
 def test_runner_that_stops_early_is_red():
