@@ -365,6 +365,7 @@ namespace Hindsight.Editor.Tests
                     writer.Write(JournalTests.Move(guid, "o1", 1));
                     writer.Write(JournalTests.Move(guid, "o1", 2));
                     writer.Saved(guid);
+                    LogAssert.Expect(LogType.Error, new Regex("changed on disk.*not overwritten.*Level \\(yours\\)\\.hindsight"));
                     File.Delete(history); // "Replace the file in the destination"
                     Assert.AreEqual(1, PutBackFromTheRecycleBin(Path.GetFullPath(history)));
                     byte[] old = File.ReadAllBytes(history);

@@ -91,10 +91,9 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
-        // Per scene the objects named by the steps it moved over, and the objects Unity reported changed by it.
+        // Per scene the objects named by the steps it moved over.
         private static int undoGroup;
         private static readonly Dictionary<string, HashSet<string>> undoCrossed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        private static readonly HashSet<string> undoReported = new HashSet<string>(StringComparer.Ordinal);
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -943,7 +942,6 @@ namespace Hindsight.Editor
                 undoName = (redo ? "Redo " : "Undo ") + name;
                 undoGroup = group;
                 undoCrossed.Clear();
-                undoReported.Clear();
                 undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
@@ -975,8 +973,7 @@ namespace Hindsight.Editor
 
         /// <summary>A change made without Undo is a step of its own, or part of one, but Unity's undo leaves it in the scene
         /// while the position moves back over it: what stayed becomes one step at the new position, or the history would
-        /// lose it. shortcut: looked for only when an object the steps name was not changed by the undo at all, so an object
-        /// changed both with and without Undo in one step is missed; compare every crossed object if that shows up.</summary>
+        /// lose it. Every object those steps name is compared: one may be changed both with and without Undo (#394).</summary>
         private static void RecordKeptByUndo()
         {
             if ((StepWriter ?? defaultWriter) is EngineStepWriter writer)
@@ -985,7 +982,7 @@ namespace Hindsight.Editor
                     Scene scene = SceneManager.GetSceneAt(i);
                     if (!IsCaptureScene(scene)) continue;
                     string sceneId = SceneIdOf(scene);
-                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed) || crossed.IsSubsetOf(undoReported)) continue;
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed)) continue;
                     try
                     {
                         SceneState recorded = writer.StateNow(sceneId);
@@ -1227,11 +1224,7 @@ namespace Hindsight.Editor
             bool replay = pendingSerial == undoSerial;
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
-            if (replay && undoMatched)
-            {
-                foreach (SceneStep step in steps.Values) foreach (ObjectChange change in step.Objects) undoReported.Add(change.ObjectId);
-                steps.Clear();
-            }
+            if (replay && undoMatched) steps.Clear();
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             foreach (SceneStep step in steps.Values)
             {

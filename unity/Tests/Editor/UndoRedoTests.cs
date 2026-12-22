@@ -115,6 +115,32 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator UndoKeepsWhatTheSameStepChangedWithoutUndoOnTheSameObject()
+        {
+            GameObject go = null;
+            yield return OneEdit("HS_Both", g => go = g, 2);
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(go.transform, "Move HS_Both");
+            go.transform.localPosition = new Vector3(5, 0, 0);
+            go.name = "HS_NamedWithoutUndo";
+            yield return Quiet();
+            AssertAt(sceneId, 3, 3);
+
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(2, go.transform.localPosition.x, "Unity undid the move");
+            Assert.AreEqual("HS_NamedWithoutUndo", go.name, "and left the name set without Undo");
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "the recorded state is the scene");
+
+            Undo.PerformRedo();
+            yield return Quiet();
+            Assert.AreEqual(5, go.transform.localPosition.x, "Unity redid the move");
+            CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "after redo too");
+        }
+
+        [UnityTest]
         public IEnumerator UndoThenCreateThenUndoAndRedoTheCreation()
         {
             Undo.IncrementCurrentGroup();
