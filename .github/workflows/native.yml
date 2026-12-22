@@ -115,7 +115,7 @@ jobs:
         run: |
           python -m pip install numpy zstandard==0.25.0 lz4==4.4.5
           python -m pip install --no-index --find-links hindsight/wheels hindsight_native
-          python tests/reference/make_step_corpus.py . "$RUNNER_TEMP/steps.zip"
+          python -P tests/reference/make_step_corpus.py . "$RUNNER_TEMP/steps.zip"
           python native/core/fuzz/seeds.py "$RUNNER_TEMP/steps.zip" native/core/fuzz/seeds
       - name: cargo-fuzz
         run: |
@@ -136,14 +136,14 @@ jobs:
           TMPDIR: /dev/shm
           HS_PLANT: "1"
         run: |
-          mkdir -p fuzz/planted
-          log="$RUNNER_TEMP/planted.txt"
+          mkdir -p fuzz/planted "fuzz/artifacts/$TARGET"
+          log="fuzz/artifacts/$TARGET/planted.txt"
           cargo "+$NIGHTLY" fuzz run "$TARGET" "fuzz/seeds/$TARGET" -- $LIMITS -runs=0 > "$log" 2>&1 || { echo "a seed fails by itself, or the build does"; exit 1; }
           SECONDS=0
           if cargo "+$NIGHTLY" fuzz run "$TARGET" fuzz/planted "fuzz/seeds/$TARGET" -- $LIMITS -max_total_time=900 > "$log" 2>&1; then
             echo "not found in 15 minutes"; exit 1
           fi
-          grep -q "the planted bug was found" "$log" || { echo "it stopped for another reason"; mkdir -p "fuzz/artifacts/$TARGET"; cp "$log" "fuzz/artifacts/$TARGET/"; exit 1; }
+          grep -q "the planted bug was found" "$log" || { echo "it stopped for another reason"; exit 1; }
           echo "found after $SECONDS s"
           rm -rf fuzz/artifacts
       - name: Fuzz

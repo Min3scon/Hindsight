@@ -1,6 +1,6 @@
 """Writes the fuzz targets' first inputs, from real steps.
 
-    python tests/reference/make_step_corpus.py ROOT STEPS.zip
+    python -P tests/reference/make_step_corpus.py ROOT STEPS.zip     (-P: its folder has a types.py)
     python native/core/fuzz/seeds.py STEPS.zip OUT
 
 OUT/<target>/ gets the files. Each step is there as written and with its body stored as it is: a changed byte inside
