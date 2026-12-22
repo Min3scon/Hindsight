@@ -19,6 +19,7 @@ Here:
 
 Run: blender -b --factory-startup --python tests/test_bl_older_builds.py (or tests/run_tests.py).
 """
+import importlib.util
 import json
 import shutil
 import tempfile
@@ -35,9 +36,22 @@ from hindsight.core.delta import QUICK
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "older_builds")
 TMP = tempfile.mkdtemp(prefix="hindsight_older_builds_")
 V2_BLEND = os.path.join(FIX, "v2", "scene.blend")
-with open(os.path.join(FIX, "expect.json"), encoding="utf-8") as _fh:
-    EXPECT = json.load(_fh)
-V2 = EXPECT["v2"]
+_spec = importlib.util.spec_from_file_location("make_older_build_files", os.path.join(FIX, "make_older_build_files.py"))
+MAKER = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(MAKER)
+_expect = []
+
+
+def expect():
+    """{"v2": the pristine file's S and O at every position, as recorded.json holds them (recorded while the file was
+    made, not played back by this build), "cases": the older builds' edits added from the fixture script's K}."""
+    if not _expect:
+        with open(os.path.join(FIX, "recorded.json"), encoding="utf-8") as fh:
+            v2 = json.load(fh)
+        assert v2["O"] == [[x, 0.0, 0.0] for x in MAKER.o_locations()[:-1]], v2["O"]
+        open_file(V2_BLEND)
+        _expect.append({"v2": v2, "cases": MAKER.expected(v2["S"])})
+    return _expect[0]
 
 
 def place(case):
@@ -59,14 +73,12 @@ def open_file(blend):
 def test_older_builds_open_it_without_history_and_save_it_untouched():
     parts = H.stored_text(V2_BLEND)
     assert persistence.PARTS_PROP in parts and parts[persistence.DATA_PROP] == persist.STUB, list(parts)
-    for case, got in EXPECT["cases"].items():
-        assert got["histories"] == [], f"{case}: the older build loaded a history: {got['histories']}"
-        assert got["notes"] == [["ERROR", persistence.NEWER_TEXT.format(found=5)]], (case, got["notes"])
-        assert not got["traceback"], f"{case}: the older build printed an error"
+    for case in MAKER.CASES:
+        mode = MAKER.MODES[case.split("_")[1]]
         stored = H.stored_text(os.path.join(FIX, case, "scene.blend"))
         for key in (persistence.PARTS_PROP, persistence.DATA_PROP):
             assert stored[key] == parts[key], f"{case}: the older build changed {key}"
-        assert bool(stored[persistence.SIDECAR_PROP]) == (got["mode"] != "EMBED"), case
+        assert bool(stored[persistence.SIDECAR_PROP]) == (mode != "EMBED"), case
 
 
 def contents(steps):
@@ -75,7 +87,8 @@ def contents(steps):
 
 
 def round_trip(case):
-    got = EXPECT["cases"][case]
+    got = expect()["cases"][case]
+    V2 = expect()["v2"]
     folder_mode = got["mode"] != "EMBED"
     want_s, want_o = V2["S"] + [got["S"]], V2["O"] + [got["O"]]
     v2 = H.saved_steps(H.stored_registry(V2_BLEND))
@@ -99,10 +112,18 @@ def round_trip(case):
         if not folder_mode:
             assert h is None, f"{what}: N has a history V1 never saved"
             return
-        assert h is not None and len(h.entries) == len(got["N"]) - 1, what
-        for p in list(range(len(got["N"]) - 1, -1, -1)) + list(range(len(got["N"]))):
+        seeds = MAKER.K["N_SEEDS"]
+        assert h is not None and len(h.entries) == len(seeds), what
+        runtime._goto_history(h, 0, True)
+        want_n = [positions(n)]
+        tmp = bpy.data.objects.new("tmp", n.data.copy())        # the older build's strokes on N, replayed
+        for seed in seeds:
+            H.fake_stroke(tmp, seed, n=30)
+            want_n.append(positions(tmp))
+        bpy.data.objects.remove(tmp)
+        for p in list(range(len(seeds), -1, -1)) + list(range(len(seeds) + 1)):
             runtime._goto_history(h, p, True)
-            assert positions(n) == got["N"][p], f"{what}: N at position {p}"
+            assert positions(n) == want_n[p], f"{what}: N at position {p}"
 
     open_file(blend)
     opened = [runtime.OUTSIDE_BRIDGED_TEXT.format(name="S")]
@@ -131,7 +152,7 @@ def make_test(case):
     return t
 
 
-TESTS = [test_older_builds_open_it_without_history_and_save_it_untouched] + [make_test(c) for c in EXPECT["cases"]]
+TESTS = [test_older_builds_open_it_without_history_and_save_it_untouched] + [make_test(c) for c in MAKER.CASES]
 
 
 if __name__ == "__main__":

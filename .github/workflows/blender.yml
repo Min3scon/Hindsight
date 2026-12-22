@@ -7,10 +7,6 @@
 #   filter      substring of test file names (tests/run_tests.py): "core_codec", "t1_gate", ...; empty = all.
 #   bpy_version the bpy wheel the Windows and macOS jobs install (default 5.3.0).
 #   run_module / run_ui   switch the module job and the window probe off.
-#
-# Known failures that come from the machine, not from the code (the files still run, their logs are kept,
-# and the job summary lists them):
-#   test_bl_t1_migrate.py  needs .tmp/old/b1.zip, the beta 1 release zip, which is not in the repository.
 name: Blender tests
 
 on:
@@ -59,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0            # test_bl_t1_migrate builds an old commit from history
+          fetch-depth: 0            # test_bl_t1_migrate builds two old commits from history
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -94,7 +90,7 @@ jobs:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --known-fail test_bl_t1_migrate.py --log ci-out/suite.log "$FILTER"
+            --log ci-out/suite.log "$FILTER"
       - name: Whole suite again under flush-to-zero (5.3's Linux binary starts Python that way; tests/runner.py)
         if: ${{ !cancelled() && matrix.version == '5.3' }}     # also after a red first run: its own results
         env:
@@ -102,7 +98,6 @@ jobs:
           HINDSIGHT_FTZ: "1"
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --known-fail test_bl_t1_migrate.py \
             --log ci-out/suite-ftz.log "$FILTER"
       - name: Collect per-file results
         if: always()
@@ -169,11 +164,10 @@ jobs:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
           python tools/ci/run_suite.py --python python \
-            --known-fail test_bl_t1_migrate.py \
             --log ci-out/suite.log "$FILTER"
       # The case passes quietly when Grease Pencil renders nothing; here it must really render (no skip).
       - name: Grease Pencil really rendered (Windows, Mesa)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()     # also when another test file failed
         run: |
           HS_RENDER_GP=1 python tests/test_bl_camrig_render_proof.py 2>&1 | tee gp.log
           grep -q "Grease Pencil: .* steps rendered" gp.log
