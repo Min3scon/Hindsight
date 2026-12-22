@@ -304,6 +304,35 @@ def _where():
     return "; ".join(out)
 
 
+def _trace_steps():
+    """Who records a step, who remembers a second shape for a place, and what each Blender undo made of the histories."""
+    import traceback
+    rt, dr = C.mod("runtime"), C.mod("datarec")
+    H = type(next(iter(rt._REG.histories.values()))) if rt._REG.histories else importlib.import_module(C.PKG + ".core.history").History
+    name = lambda u: getattr(rt.find_object(u), "name", u)
+    fr = lambda: " < ".join(f"{f.name}:{f.lineno}" for f in reversed(traceback.extract_stack()[:-2]) if "hindsight" in f.filename)[:420]
+    push, note, undo = H.push, H.note, rt._after_native_undo
+
+    def w_push(self, step, *a, **k):
+        print("TRACE push", name(step.target), (step.meta if hasattr(step, "meta") else {}) and step.meta.get("label"), getattr(step, "label", ""),
+              "tracked", [name(u) for u in dr.tracked_uids()], "track", rt._TRACK, "<<", fr(), flush=True)
+        return push(self, step, *a, **k)
+
+    def w_note(self, target, st):
+        had = len(self.sums.get(target, {}).get(self._id(self.cursor), ()))
+        note(self, target, st)
+        now = len(self.sums.get(target, {}).get(self._id(self.cursor), ()))
+        if now != had and had:
+            print("TRACE second shape", name(target), "at", self.cursor, "<<", fr(), flush=True)
+
+    def w_undo():
+        undo()
+        print("TRACE undo", rt.UNDO_DIRECTION[0], "jumps", [(j["undone"], list(j["hists"].values())) for j in dr._JUMPS][-3:], _where(),
+              "pending", [name(u) for u in rt._NATIVE_PENDING][:4], flush=True)
+
+    H.push, H.note, rt._after_native_undo = w_push, w_note, w_undo
+
+
 def _random(d, seed):
     broken, seen, wrong, count = [], {}, [], {"compared": 0, "loose": 0, "strokes": 0}
     acts = ("dup", "tab", "tab", "tab", "drag", "drag", "undo", "undo", "redo", "sculpt", "move", "delete")
@@ -311,6 +340,7 @@ def _random(d, seed):
         acts += ("stroke",) * 4
     if not d.args.get("plain"):
         _watch_jumps(broken)
+        _trace_steps()
     rnd = random.Random(seed)
     fixed = [a.partition("*") for a in d.args.get("seq", "").split(",") if a]       # seq=sculpt,stroke*1,drag*1,undo*3 (drag*1: to step 0)
     for n in range(len(fixed) or 200):
