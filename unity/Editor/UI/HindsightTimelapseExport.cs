@@ -29,6 +29,7 @@ namespace Hindsight.Editor
         private static GifAnimationEncoder gifEncoder;
         private static string outputPath;
         private static string outputAssetPath;
+        private static string folderNotice;
         private static string videoPath;
         private static string partialVideoPath;
         private static int totalSteps;
@@ -148,21 +149,13 @@ namespace Hindsight.Editor
         /// <summary>Called before each frame renders, with the frame's index; tests check the framing here and can fail an export.</summary>
         internal static event Action<Camera, int> FrameRendering;
 
-        public static bool TrySetOutputFolder(string absolutePath, out string projectRelativePath)
-        {
-            projectRelativePath = null;
-            if (string.IsNullOrEmpty(absolutePath)) return false;
+        private static string ProjectRoot => Directory.GetParent(Application.dataPath).FullName;
+        // Prefs/DefaultPreferences.asset is in it, wherever the user moved it.
+        private static string PackageFolder => string.IsNullOrEmpty(HindsightSettings.PreferencesPath) ? null
+            : Path.GetDirectoryName(Path.GetDirectoryName(HindsightSettings.PreferencesPath))?.Replace('\\', '/');
 
-            string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-            string assetsRoot = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            string selectedPath = Path.GetFullPath(absolutePath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            if (!selectedPath.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase)) return false;
-
-            projectRelativePath = selectedPath.Substring(projectRoot.TrimEnd(Path.DirectorySeparatorChar).Length + 1)
-                .TrimEnd(Path.DirectorySeparatorChar).Replace('\\', '/');
-            return projectRelativePath.Equals("Assets", StringComparison.OrdinalIgnoreCase)
-                || projectRelativePath.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase);
-        }
+        public static bool TrySetOutputFolder(string path, out string projectRelativePath)
+            => HindsightTimelapseFolder.TryChoose(ProjectRoot, PackageFolder, path, out projectRelativePath);
 
         public static void Start()
         {
@@ -190,11 +183,6 @@ namespace Hindsight.Editor
                 if (!string.Equals(sourceSceneId, HindsightTimelineReplay.PreviewSceneId, StringComparison.Ordinal))
                 { Fail("Exit the current preview before capturing a different Scene."); return; }
             }
-
-            string relativeFolder;
-            if (!TryNormalizeProjectFolder(prefs.timelapseOutputFolder, out relativeFolder, out outputPath))
-            { Fail("Choose an output folder inside this Unity project's Assets folder."); return; }
-            outputAssetPath = relativeFolder;
 
             try
             {
@@ -227,11 +215,9 @@ namespace Hindsight.Editor
 
             try
             {
-                string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-                string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                string safeSceneName = SanitizeFileName(sourceScene.name);
-                outputPath = Path.Combine(projectRoot, outputAssetPath, safeSceneName + "-" + stamp + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-                Directory.CreateDirectory(outputPath);
+                outputPath = HindsightTimelapseFolder.Create(ProjectRoot, PackageFolder, prefs.timelapseOutputFolder,
+                    SanitizeFileName(sourceScene.name) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), out outputAssetPath, out folderNotice);
+                if (folderNotice != null) Debug.LogWarning("Hindsight: " + folderNotice);
                 videoPath = Path.Combine(outputPath, GetOutputFileName());
                 partialVideoPath = Path.Combine(outputPath, GetPartialOutputFileName());
                 CreateRenderResources(sourceScene.name, captureCameraPreset);
@@ -265,27 +251,7 @@ namespace Hindsight.Editor
 
         private static bool TryNormalizeProjectFolder(string configuredPath, out string relativePath, out string absolutePath)
         {
-            relativePath = null;
-            absolutePath = null;
-            if (string.IsNullOrWhiteSpace(configuredPath)) return false;
-
-            string normalized = configuredPath.Replace('\\', '/').TrimEnd('/');
-            if ((!normalized.Equals("Assets", StringComparison.OrdinalIgnoreCase)
-                    && !normalized.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
-                || normalized.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
-            foreach (char c in normalized) if (c < 32 || ":*?\"<>|".IndexOf(c) >= 0) return false; // no name Unity or Windows takes
-            string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-            string full;
-            try { full = Path.GetFullPath(Path.Combine(projectRoot, normalized.Replace('/', Path.DirectorySeparatorChar))); }
-            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is IOException) { return false; }
-            if (full.Length > 259) return false; // past Windows' MAX_PATH, where Unity's file calls fail
-            string assetsRoot = Path.GetFullPath(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar);
-            if (!full.Equals(assetsRoot, StringComparison.OrdinalIgnoreCase)
-                && !full.StartsWith(assetsRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
-
-            relativePath = normalized;
-            absolutePath = full;
-            return true;
+            return HindsightTimelapseFolder.TryNormalize(ProjectRoot, PackageFolder, configuredPath, out relativePath, out absolutePath);
         }
 
         private static void CreateRenderResources(string sourceSceneName, HindsightCaptureCamera cameraPreset)
@@ -452,7 +418,7 @@ namespace Hindsight.Editor
                     WriteManifest();
                     AssetDatabase.Refresh();
                     LastOutputPath = outputAssetPath + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
-                    Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : ""), true);
+                    Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : "") + (folderNotice != null ? ". " + folderNotice : ""), true);
                     return;
                 }
 
