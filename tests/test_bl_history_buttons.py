@@ -6,8 +6,8 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import re
 import tempfile
 from types import SimpleNamespace
-import bmesh
 import bpy
+import bmesh  # after bpy: the bpy module brings it
 import tests.harness as H
 from tests.fake_layout import FakeLayout
 from hindsight.bl import cleanup, idmap, persistence, runtime, ui_menu, ui_panel
