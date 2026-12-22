@@ -103,7 +103,10 @@ def test_arms():
         shown = 0
         for k, path, wh, a, la, b, lb in res:
             ka, kb = kind(a), kind(b)
-            if "crash" in (ka, kb) or k in (147, 171, 275, 280, 283, 208, 220):
+            if "crash" in (ka, kb):
+                if all("CRASH" in off("open", path) for _ in range(3)):
+                    print("  OPEN CRASHES WITHOUT HINDSIGHT 3 of 3:", k, wh)
+                    continue
                 print("  ARMS", k, ka, kb, wh)
                 for arm in ("open", "keys", "cycles", "add", "save"):
                     got = list(pool.map(lambda _i: off(arm, path), range(8)))
@@ -112,11 +115,11 @@ def test_arms():
                 print("     on crashed", sum(on), "of 8")
             elif ka != kb or ka == "silent":
                 shown += 1
-                if shown <= 5:
+                if shown <= 3:
                     print("  TWICE", k, ka, "->", kb, wh)
                     print("     first ", json.dumps({x: a[x] for x in ("n", "said", "text", "ids") if x in a})[:500])
                     print("     second", json.dumps({x: b[x] for x in ("n", "said", "text", "ids") if x in b})[:500])
-                    for l in lb[:12]:
+                    for l in lb[:6]:
                         print("       log2", l[:220])
         print("  TWICE all", shown, "of", T.N)
     raise AssertionError("diagnosis: the log is shown only when it fails")
