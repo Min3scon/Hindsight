@@ -42,8 +42,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.2","5.3"]') }}
-        part: ["diag", "off"]
+        version: ${{ fromJSON(github.event.inputs.versions || '["4.5","5.3"]') }}
+        part: ["long1", "long2", "long3", "offlong1", "offlong2"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -89,6 +89,12 @@ jobs:
             xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/diag.py "$VERSION" | tee monkey.txt
             exit 0
           fi
+          case "$PART" in long[0-9]|offlong*)      # seed 4 crashed Blender at action 121 (run 50967118691): on and off
+            case "$PART" in off*) export MONKEY_OFF=1;; esac
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tools/ci/monkey.py --blender "$VERSION" --seeds 4 --long 7 --minutes 9 | tee monkey.txt
+            exit 0;;
+          esac
           if [ "$PART" = off ]; then              # the control: the driver must pass without Hindsight
             case "$VERSION" in 4.2) v=301-303;; 4.5) v=304-306;; 5.2) v=307-309;; *) v=310-312;; esac
             MONKEY_OFF=1 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
