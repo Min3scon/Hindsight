@@ -1,63 +1,31 @@
-# Proves the native engine's committed wheels (hindsight/wheels, built from native/) on real
-# machines: each runner installs the wheel for its platform from that folder only, then runs every
-# core test (a missing or broken module is an error: there is no Python path).
-# tests/test_core_native.py compares native and Python results bit for bit.
-# cargo-tests runs the crates' own Rust tests (the engine core and its C ABI, #203), which no wheel reaches.
+# CI-only branch of v2/engine-libs: builds the binding here and proves it. Never merge.
 name: Native engine
-
 on:
-  push:
-    paths:
-      - "native/**"
-      - "hindsight/wheels/**"
-      - "hindsight/core/**"
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  core-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest, windows-11-arm, ubuntu-24.04-arm]   # macos-latest is arm64, macos-15-intel x86_64; the two arm runners prove the win_arm64 and manylinux2014_aarch64 wheels
-        python: ["3.11", "3.13"]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+  check:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install numpy, zstandard and the committed wheel
-        run: |
-          python -m pip install numpy zstandard==0.25.0 lz4==4.4.5 hypothesis==6.170.15   # the reference oracle (tests/reference) needs lz4; property tests need hypothesis; zstandard 0.25.0 is zstd 1.5.7, the engine's (zstd-sys in Cargo.lock), so the reference packs the same bytes
-          python -m pip install --no-index --find-links hindsight/wheels hindsight_native
-      - name: The native module loads
-        run: python -c "import platform, sys; from hindsight.core import native; print(platform.platform(), sys.version, native.ENGINE.__file__)"
-      - name: Core tests, native required
-        env:
-          HINDSIGHT_VERIFY: "1"
-        run: |
-          failed=0
-          for t in $(grep -L harness tests/test_core_*.py); do   # harness.py imports bpy: those files need Blender
-            echo "::group::$t"
-            python -u "$t" || failed=1   # unbuffered: a test file killed by the OS still shows its PASS and FAIL lines
-            echo "::endgroup::"
-          done
-          exit $failed
-
-  cargo-tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Rust tests of the core and the C ABI
+        with: {python-version: "3.11"}
+      - name: lock
         working-directory: native
-        run: cargo test --locked --no-fail-fast -p hindsight_core -p hindsight_cabi   # the runners come with stable Rust; the binding needs a Python to link, so not --workspace
+        run: |
+          cargo update -p serde -p serde_core -p serde_derive -p serde_json 2>&1 | tail -8
+          cargo metadata --format-version 1 > /dev/null
+      - uses: actions/upload-artifact@v4
+        with: {name: lock, path: native/Cargo.lock}
+      - name: clippy
+        working-directory: native
+        run: |
+          cargo clippy --locked --message-format short 2> ../clippy.txt || bad=1
+          grep -E "^(src|core|cabi)/.*(error|warning)" ../clippy.txt | sort -u > ../msgs.txt || true
+          grep -cE "error" ../msgs.txt || true
+          tail -3 ../clippy.txt
+          exit ${bad:-0}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: msgs, path: "*.txt"}
