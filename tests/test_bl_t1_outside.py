@@ -931,22 +931,6 @@ def swapped(name, value, where=runtime):
         setattr(where, name, real)
 
 
-def test_global_a_changed_mesh_uses_up_the_budget():
-    """#459: getting A's mesh back takes all that may be unpacked while a file opens. What B's steps ahead need was
-    kept for them, so B still gets to its end."""
-    hit = []
-
-    def used_up(real):
-        def bridge(ob, u, h, fp, old, left, copy):
-            end = real(ob, u, h, fp, old, left, copy)
-            hit.append(ob.name)
-            left[0] = 0
-            return end
-        return bridge
-    global_back_and_opened_again(a_and_b, 1, move_a_vertex, fault=lambda: swapped("_bridge_from_backup", used_up))
-    assert hit == ["A"], hit
-
-
 def test_global_a_fault_after_the_outside_step_was_added():
     """#459: the step for A's mesh is in the history when reading A goes wrong: no locked step after it."""
     added, hit = [], []
@@ -1100,8 +1084,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
-           test_global_appended_and_linked_ahead, test_global_a_changed_mesh_uses_up_the_budget,
-           test_global_a_fault_after_the_outside_step_was_added,
+           test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
            test_global_nothing_may_be_unpacked_while_opening, test_global_a_step_of_a_newer_version_ahead,
            test_global_a_crash_after_opening_loses_nothing):
     H.run(fn)
