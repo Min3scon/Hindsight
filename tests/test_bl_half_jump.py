@@ -31,7 +31,7 @@ def _scene():
     bm.faces.remove(bm.faces[0])
     bm.to_mesh(obs[1].data)
     bm.free()
-    runtime.commit_edit(obs[1])
+    assert H.commit(obs[1]) is not None
     H.enter(obs[2], "SCULPT")
     H.fake_stroke(obs[2], 9)
     H.commit(obs[2])
