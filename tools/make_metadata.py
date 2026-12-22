@@ -36,7 +36,8 @@ DESCRIBE = {
         "only once one of its settings is changed (Blender doesn't store unchanged defaults)",
         "Remove Hindsight data from this file"),
     "WindowManager.hindsight_step": (
-        "slider property (computed, never stored)", "nowhere: it reads and sets the history position",
+        "slider property (computed, never stored), with one `hindsight_step_<last step>` per range the slider "
+        "has had", "nowhere: it reads and sets the history position",
         "never", "nothing to remove"),
     ".hindsight_history": (
         "Text datablock (fake user, empty text)", "in the .blend",

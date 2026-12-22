@@ -297,8 +297,8 @@ def _draw_slider(layout, context, info, units=None):
     back = row.row(align=True)
     back.enabled = pos > 0
     _operator(back, "hindsight.step_back", "", 'TRIA_LEFT', native_fallback=False)
-    if hasattr(wm, "hindsight_step"):
-        row.prop(wm, "hindsight_step", text="", slider=True)
+    if hasattr(wm, slider_prop.shown()):
+        row.prop(wm, slider_prop.shown(), text="", slider=True)
     else:
         row.label(text=f"{pos} / {n}")
     fwd = row.row(align=True)
