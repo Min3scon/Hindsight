@@ -945,6 +945,10 @@ def on_load_post(*args) -> None:
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
+    try:
+        runtime.note_memory()
+    except Exception as e:
+        guard.fail("loading", e, "could not measure the history")
     runtime.tag_redraw_all()
     problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"]
     if problems:

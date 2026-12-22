@@ -160,7 +160,7 @@ def reg() -> Registry:
 def set_registry(r: Registry) -> None:
     global _REG
     _REG = r
-    MEMORY.update(estimate=0, over=False, warned=False)
+    MEMORY.update(bytes=0, steps=0, past=None, warned=False)
     _GEN[0] += 1
     _STATES.clear()
     _DIRTY.clear()
@@ -1096,15 +1096,31 @@ def confirm_truncate(obj) -> int:
 
 
 _ENFORCE_COUNT = [0]
-MEMORY = {"estimate": 0, "over": False, "warned": False}
+# bytes: at most what the steps hold (measured, plus each commit since; packing and deleting only make it less).
+# steps: how many steps that counts. past: the limit they were last measured to be past. warned: said once per file.
+MEMORY = {"bytes": 0, "steps": 0, "past": None, "warned": False}
 MEMORY_TEXT = ("Memory limit passed: the history is using more than {limit} MB. Nothing is dropped. "
                "Raise the limit in Preferences, or save and delete earlier steps to free memory")
 
 
-def _note_over_limit(over: bool) -> None:
-    """The exact size was measured: remember if it is over the limit; say so once."""
-    MEMORY["over"] = over
-    if over and not MEMORY["warned"]:
+def over_memory_limit() -> bool:
+    """The one place that decides if the memory warning shows: the steps held now against the limit now.
+    Asked on every redraw, so the steps are only measured when the count can't answer: steps came in without a
+    commit (a file opened), or it is past the limit and the steps or the limit are not the ones measured.
+    shortcut: past the limit, steps the packer makes smaller count at the next full pass (64 commits)."""
+    limit = int(SETTINGS.memory_limit_mb) * (1 << 20)
+    hs = _REG.all()
+    steps = sum(len(h.entries) for h in hs)
+    if steps > MEMORY["steps"] or (MEMORY["bytes"] > limit and (steps < MEMORY["steps"] or MEMORY["past"] != limit)):
+        MEMORY["bytes"] = store.total_bytes(hs)
+    over = MEMORY["bytes"] > limit
+    MEMORY.update(steps=steps, past=limit if over else None)
+    return over
+
+
+def note_memory() -> None:
+    """After a commit or a file opened: say once per file that the history is past the limit."""
+    if over_memory_limit() and not MEMORY["warned"]:
         MEMORY["warned"] = True
         text = MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
         log.warn(text)
@@ -1113,26 +1129,26 @@ def _note_over_limit(over: bool) -> None:
 
 
 def _enforce(h=None) -> None:
-    """Keep tiers (packing). Incremental per commit (O(1)); a full pass every 64 commits or when
-    the memory estimate crosses the limit, so recording cost does not grow with history length.
+    """Keep tiers (packing). Incremental per commit (O(1)); a full pass every 64 commits, so
+    recording cost does not grow with history length.
     Nothing is ever dropped: past the memory limit only a warning shows (decision 3, #283)."""
     try:
         _ENFORCE_COUNT[0] += 1
         if h is not None and h.entries:
-            MEMORY["estimate"] += h.entries[-1].nbytes()
-        crossed = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20) and not MEMORY["over"]
-        if h is not None and _ENFORCE_COUNT[0] % 64 and not crossed:
+            MEMORY["bytes"] += h.entries[-1].nbytes()
+            MEMORY["steps"] += 1
+        if h is not None and _ENFORCE_COUNT[0] % 64:
             k = len(h.entries) - max(0, SETTINGS.raw_steps) - 1
             if k >= 0 and not h.entries[k].is_packed():
                 if packer is not None:
                     packer.submit(h.entries[k], SETTINGS.compression)
                 else:
                     h.entries[k].pack(SETTINGS.compression)
-            return
-        stats = {}
-        store.enforce(_REG.all(), SETTINGS, packer, stats)
-        MEMORY["estimate"] = stats["total"]
-        _note_over_limit(stats["over_limit"])
+        else:
+            stats = {}
+            store.enforce(_REG.all(), SETTINGS, packer, stats)
+            MEMORY["bytes"] = stats["total"]
+        note_memory()
     except Exception as e:
         log.error_once(("store", str(e)), f"history store error: {e}", e)
 
@@ -2306,7 +2322,7 @@ def warnings_for(context, obj) -> list:
     if missing_message[0]:
         out.append(("ERROR", missing_message[0]))
     out.extend(load_notes)
-    if MEMORY["over"]:
+    if over_memory_limit():
         out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))))
     with contextlib.suppress(Exception):
         out.extend(_warn.collect(context, obj))
