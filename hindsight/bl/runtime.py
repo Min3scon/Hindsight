@@ -1596,7 +1596,8 @@ def _check_steps(h, pos: int) -> None:
             if e.kind != DELTA:
                 step = e.load()
                 held = [step.before, step.after, *((step.extra or {}).get(SNAPSHOTS_KEY) or {}).values()]
-                e.sound = all(meshio.adds_up(x.counts, x.arrays) for x in held if isinstance(x, Snapshot))
+                e.sound = all(x.arrays.keys() == {multires.MR_KEY} or meshio.adds_up(x.counts, x.arrays)
+                              for x in held if isinstance(x, Snapshot))     # D221: Multires is a mesh datablock
                 if not e.sound:
                     h.unknown += 1
                     return
@@ -1665,6 +1666,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     pos = max(0, min(int(pos), len(h.entries)))
     multires.flush()
     _check_steps(h, pos)
+    lo, hi = h.reach()
+    pos = max(lo, min(pos, hi))              # a stop out of reach would never be got to
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
@@ -2645,7 +2648,7 @@ def _check_outside(ob, u, rec, left, changed, copy) -> bool:
     another one than its note says? copy: see _bridge_from_backup. Was it changed?"""
     h = _mesh_history(ob, u)
     fp = rec.get("mesh") if isinstance(rec, dict) else None
-    if rec is None and u in _REG.unnoted:
+    if rec is None and _REG.unnoted.get(u):
         if h is None or _fits_steps(ob, u, h, left):
             return False
         _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
@@ -2689,7 +2692,8 @@ def check_outside_changes(saved: dict) -> None:
     changed in a session without Hindsight become one step, and so does a changed mesh when the saved one can be
     had again; when it can't, the steps stay behind one that can't be crossed (#309), never played back onto it."""
     outside, left, changed, copies = set(), [OPENING_MAX], {}, []
-    for u, rec in (saved or {}).items():        # R045: each mesh is hashed once, before anything is changed here
+    saved = {**dict.fromkeys(_REG.unnoted), **(saved or {})}       # a missing note is one that can't be read
+    for u, rec in saved.items():        # R045: each mesh is hashed once, before anything is changed here
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
         fp = rec.get("mesh") if isinstance(rec, dict) else None
         if isinstance(fp, str) and _mesh_history(ob, u) is not None:
@@ -2703,7 +2707,7 @@ def check_outside_changes(saved: dict) -> None:
         if not copies:                          # once per opening, for the first object that needs it
             copies.append(_copy_meshes([u for u, c in changed.items() if c]))
         return copies[0]
-    for u, rec in (saved or {}).items():
+    for u, rec in saved.items():
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
         if ob is None:
             continue

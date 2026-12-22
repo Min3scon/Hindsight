@@ -792,7 +792,7 @@ def _take_folder_histories(reg, folder) -> None:
                 if m in folder.saved:
                     reg.saved[m] = folder.saved[m]
                 if m in folder.unnoted:
-                    reg.unnoted.add(m)
+                    reg.unnoted[m] = folder.unnoted[m]
     reg.everything |= folder.everything - have
     # shortcut: step numbers aren't made unique, so the global timeline may take a folder step and a .blend
     # step as one operation; renumber the packed steps if that matters
