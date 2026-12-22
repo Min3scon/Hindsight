@@ -248,8 +248,8 @@ def test_the_other_object_goes_on():
 
 
 if __name__ == "__main__":
-    for t in (test_one_undo_one_redo, test_several_and_past_the_pause, test_what_the_undo_took_back_gets_no_step,
-              test_resumed_before_the_pause, test_a_jump_while_paused_undone_and_redone, test_global_history,
-              test_joined_history, test_the_other_object_goes_on):
+    for t in (test_what_the_undo_took_back_gets_no_step, test_resumed_before_the_pause,
+              test_a_jump_while_paused_undone_and_redone, test_global_history, test_joined_history,
+              test_the_other_object_goes_on, test_several_and_past_the_pause, test_one_undo_one_redo):
         H.run(t)
     H.finish()
