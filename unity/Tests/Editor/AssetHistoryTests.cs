@@ -292,6 +292,15 @@ namespace Hindsight.Editor.Tests
             found(index);
         }
 
+        [Test]
+        public void AnExportsOwnFilesAreNeverAnAssetChange()
+        {
+            string output = Folder + "/Level 1-20261222-101500-0a1b2c3d/timelapse.";
+            foreach (string end in new[] { "mp4", "gif", "json", "partial.mp4", "partial.gif" })
+                Assert.IsFalse(HindsightAssetHistory.Recordable(output + end), end);
+            Assert.IsTrue(HindsightAssetHistory.Recordable(Folder + "/timelapse.mp4"), "the user's own video");
+        }
+
         // #218 x #224: saving a scene writes its .hindsight file under Assets, which is history, not an asset change.
         [Test]
         public void TheHistoryFileIsNeverAnAssetChange() => Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/Level.hindsight"));

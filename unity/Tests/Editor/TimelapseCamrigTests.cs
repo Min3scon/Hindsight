@@ -311,8 +311,71 @@ namespace Hindsight.Editor.Tests
             yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
         }
 
-        private void OnCaptured(HistoryRecord record) => captured.Add(record);
+        [UnityTest]
+        public IEnumerator AnExportDrawsSeveralFramesInOneEditorUpdate()
+        {
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            yield return Change(() => Undo.RegisterCreatedObjectUndo(cube, "Create"));
+            for (int i = 0; i < 4; i++)
+                yield return Change(() => { Undo.RecordObject(cube.transform, "Move"); cube.transform.position += Vector3.right; });
+            int inThisUpdate = 0, most = 0;
+            void Tick() => inThisUpdate = 0;
+            hook = (camera, frame) => most = Math.Max(most, ++inThisUpdate);
+            EditorApplication.update += Tick;
+            try { yield return Export(); }
+            finally { EditorApplication.update -= Tick; }
+            Assert.Greater(most, 1, "the export should not wait for an editor update after every frame");
+        }
 
+        /// <summary>One line a frame: its hash and whether it went into the video.</summary>
+        private IEnumerator ExportHashes(List<string> lines)
+        {
+            void Added(Texture2D frame, bool kept) => lines.Add(Hash128.Compute(frame.GetRawTextureData<uint>()) + (kept ? " kept" : " dropped"));
+            HindsightTimelapseExport.FrameAdded += Added;
+            try { yield return Export(); }
+            finally { HindsightTimelapseExport.FrameAdded -= Added; }
+        }
+
+        [UnityTest]
+        public IEnumerator OverlappedFramesAreTheSameAsOneAtATime()
+        {
+            if (HindsightTimelapseVideo.FindFfmpeg() == null) Assert.Ignore("needs ffmpeg on PATH");
+            GameObject cube = Cube("Mover", Vector3.zero, 1f);
+            yield return Change(() => Undo.RegisterCreatedObjectUndo(cube, "Create"));
+            for (int i = 0; i < 11; i++)   // every third step moves nothing
+                yield return Change(() => { Undo.RecordObject(cube.transform, "Move"); Undo.RecordObject(cube, "Name"); cube.name = "Mover " + i; if (i % 3 != 2) cube.transform.position += new Vector3(1f, 0.5f, 0f); });
+            List<string> one = new List<string>(), overlapped = new List<string>();
+            HindsightTimelapseExport.OneAtATime = true;
+            try { yield return ExportHashes(one); }
+            finally { HindsightTimelapseExport.OneAtATime = false; }
+            yield return ExportHashes(overlapped);
+            Assert.AreEqual(13, one.Count, "a frame for the start and for every step");
+            CollectionAssert.AreEqual(one, overlapped);
+            StringAssert.EndsWith(" kept", overlapped[overlapped.Count - 1], "the last frame is always in the video");
+        }
+
+        [UnityTest]
+        public IEnumerator CancellingInTheMiddleLeavesNoFileAndNoFfmpeg()
+        {
+            if (HindsightTimelapseVideo.FindFfmpeg() == null) Assert.Ignore("needs ffmpeg on PATH");
+            GameObject cube = Cube("Mover", Vector3.zero, 1f);
+            yield return Change(() => Undo.RegisterCreatedObjectUndo(cube, "Create"));
+            for (int i = 0; i < 7; i++)
+                yield return Change(() => { Undo.RecordObject(cube.transform, "Move"); cube.transform.position += Vector3.right; });
+            var before = new HashSet<int>();
+            foreach (var process in System.Diagnostics.Process.GetProcessesByName("ffmpeg")) before.Add(process.Id);
+            string folder = HindsightSettings.Preferences.timelapseOutputFolder;
+            int files() => Directory.Exists(folder) ? Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Length : 0;
+            int filesBefore = files();
+            hook = (camera, frame) => { if (frame == 5) HindsightTimelapseExport.Cancel(); };
+            yield return Export();
+            StringAssert.Contains("cancelled", HindsightTimelapseExport.Status);
+            Assert.AreEqual(filesBefore, files(), "a cancelled export leaves nothing behind");
+            foreach (var process in System.Diagnostics.Process.GetProcessesByName("ffmpeg"))
+                Assert.IsTrue(before.Contains(process.Id), "an ffmpeg outlived the export");
+        }
+
+        private void OnCaptured(HistoryRecord record) => captured.Add(record);
         private IEnumerator Change(Action change)
         {
             captured.Clear();

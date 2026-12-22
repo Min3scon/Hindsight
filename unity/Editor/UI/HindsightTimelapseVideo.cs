@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using UnityEditor;
 using UnityEditor.Media;
 using UnityEngine;
@@ -38,6 +41,17 @@ namespace Hindsight.Editor
         private readonly string path, ffmpegPath, codecArguments;
         private readonly int width, height;
         private readonly bool fitToBudget;
+
+        // The queue: frames in order to the encoder's thread, and back with whether they were kept. Only the main thread
+        // lends and takes back buffers; the thread touches no Unity object.
+        private const int MaxBuffers = 6;
+        private readonly Stack<uint[]> free = new Stack<uint[]>();
+        private readonly BlockingCollection<(uint[] Pixels, bool MustKeep)> queue = new BlockingCollection<(uint[], bool)>();
+        private readonly BlockingCollection<(uint[] Pixels, bool Kept)> done = new BlockingCollection<(uint[], bool)>();
+        private Thread encoding;
+        private volatile Exception failure;
+        private int buffers;
+        private uint[] lastKept;
 
         internal int EncodedFrames { get; private set; }
         internal string Encoder { get; private set; }
@@ -92,17 +106,82 @@ namespace Hindsight.Editor
             Unity.Collections.NativeArray<uint> pixels = frame.GetRawTextureData<uint>();
             if (current == null || current.Length != pixels.Length) current = new uint[pixels.Length];
             pixels.CopyTo(current);
-            if (!mustKeep && IsNearDuplicate(current, kept)) return false;
+            bool drop = !mustKeep && IsNearDuplicate(current, kept);
+            HindsightExportClock.Lap(ExportStage.Compare);
+            if (drop) return false;
             if (ffmpeg != null)
             {
-                try { input.Write(MemoryMarshal.AsBytes(current.AsSpan())); }
-                catch (IOException exception) { throw new IOException("ffmpeg stopped: " + Errors(exception.Message)); }
+                Write(current);
             }
             else if (media == null || !media.AddFrame(frame))
                 throw new IOException("Unity's MP4 encoder rejected frame " + (EncodedFrames + 1) + ".");
             (current, kept) = (kept, current);
             EncodedFrames++;
             return true;
+        }
+
+        private void Write(uint[] pixels)
+        {
+            try { input.Write(MemoryMarshal.AsBytes(pixels.AsSpan())); }
+            catch (IOException exception) { throw new IOException("ffmpeg stopped: " + Errors(exception.Message)); }
+        }
+
+        /// <summary>MediaEncoder wants its frames on the main thread, so only ffmpeg takes them from the queue.</summary>
+        internal bool CanQueue => ffmpeg != null;
+
+        /// <summary>A buffer for the next frame, or null while all are in use: <see cref="Take"/> frees them.</summary>
+        internal uint[] Rent()
+        {
+            if (free.Count > 0) return free.Pop();
+            if (buffers == MaxBuffers) return null;
+            buffers++;
+            return new uint[width * height];
+        }
+
+        /// <summary>The next frame, in order; null pixels: the frame before it again.</summary>
+        internal void Enqueue(uint[] pixels, bool mustKeep)
+        {
+            if (encoding == null)
+            {
+                encoding = new Thread(EncodeQueue) { IsBackground = true, Name = "Hindsight time-lapse encoder" };
+                encoding.Start();
+            }
+            queue.Add((pixels, mustKeep));
+        }
+
+        internal void CloseQueue() => queue.CompleteAdding();
+
+        /// <summary>Hands the next frame the encoder is done with to <paramref name="added"/> and takes its buffer back.
+        /// False when there is none (yet, unless <paramref name="wait"/>); throws what stopped the encoder.</summary>
+        internal bool Take(bool wait, Action<uint[], bool> added)
+        {
+            if (encoding == null || !done.TryTake(out (uint[] Pixels, bool Kept) frame, wait ? Timeout.Infinite : 0))
+            {
+                if (failure != null) throw new IOException(failure.Message, failure);
+                return false;
+            }
+            added(frame.Pixels, frame.Kept);
+            // The thread compares with the last kept frame until the next one is kept.
+            uint[] unused = frame.Kept ? lastKept : frame.Pixels;
+            if (frame.Kept) { lastKept = frame.Pixels; EncodedFrames++; }
+            if (unused != null) free.Push(unused);
+            return true;
+        }
+
+        private void EncodeQueue()
+        {
+            try
+            {
+                uint[] last = null;
+                foreach ((uint[] pixels, bool mustKeep) in queue.GetConsumingEnumerable())
+                {
+                    bool keep = pixels != null && (mustKeep || !IsNearDuplicate(pixels, last));
+                    if (keep) { Write(pixels); last = pixels; }
+                    done.Add((pixels, keep));
+                }
+            }
+            catch (Exception exception) { failure = exception; }
+            finally { done.CompleteAdding(); }
         }
 
         /// <summary>Finishes the file; throws when the encoder did not write a complete video.</summary>
@@ -172,12 +251,18 @@ namespace Hindsight.Editor
             }
         }
 
-        /// <summary>Stops the encoder so its partial file can be deleted. ffmpeg is ended by closing its input: a launcher
-        /// on PATH (Chocolatey's shim) would survive a Kill as an orphan that holds the pipes and the file.</summary>
+        /// <summary>Stops the encoder so its partial file can be deleted. An ffmpeg that still runs is not wanted any more
+        /// (<see cref="Complete"/> waits for its end): it is ended with what it started, because behind a launcher on PATH
+        /// (Chocolatey's shim) the real one would survive a Kill as an orphan that holds the pipes and the file.</summary>
         public void Dispose()
         {
             if (ffmpeg != null)
             {
+                try { if (!ffmpeg.HasExited) KillTree(); }
+                catch (Exception exception) { Debug.LogWarning("Hindsight could not end ffmpeg early: " + exception.Message); }
+                queue.CompleteAdding();
+                encoding?.Join(30000);   // its write failed with the pipe
+                encoding = null;
                 try { input?.Dispose(); } catch (IOException) { }   // the pipe is already broken
                 try { if (!ffmpeg.WaitForExit(30000)) ffmpeg.Kill(); }
                 catch (Exception exception) { Debug.LogWarning("Hindsight could not stop ffmpeg: " + exception.Message); }
@@ -188,6 +273,14 @@ namespace Hindsight.Editor
             MediaEncoder encoder = media;
             media = null;
             encoder?.Dispose();
+        }
+
+        private void KillTree()
+        {
+            if (Application.platform != RuntimePlatform.WindowsEditor) { ffmpeg.Kill(); return; }
+            using (Process kill = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/PID " + ffmpeg.Id + " /T /F")
+                { UseShellExecute = false, CreateNoWindow = true }))
+                kill.WaitForExit(10000);
         }
 
         private string Errors(string fallback)

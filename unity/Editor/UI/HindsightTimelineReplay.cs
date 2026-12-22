@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-
+using Stopwatch = System.Diagnostics.Stopwatch;
 namespace Hindsight.Editor
 {
     /// <summary>Read-only scene stage used to preview recorded object and Transform history.</summary>
@@ -32,8 +32,13 @@ namespace Hindsight.Editor
         public static string PreviewSceneId => activePreview != null ? activePreview.sourceSceneId : null;
         public static bool IsSettled => activePreview != null && activePreview.sceneCloneComplete
             && activePreview.currentStep == activePreview.targetStep;
+        internal static bool IsCopied => activePreview != null && activePreview.sceneCloneComplete;
         internal static Scene PreviewScene => activePreview != null ? activePreview.scene : default;
         internal static Scene SourceScene => activePreview != null ? activePreview.sourceScene : default;
+
+        /// <summary>Goes up with every replayed step that can change the picture: the same number, the same scene.</summary>
+        internal static int PictureVersion => activePreview != null ? activePreview.pictureVersion : 0;
+        private int pictureVersion;
 
         internal static bool TryGetPreviewObject(string objectId, out GameObject previewObject)
         {
@@ -221,6 +226,7 @@ namespace Hindsight.Editor
                 string objectId = HindsightSceneCapture.GetObjectIdForHistory(sourceObject);
                 objects[objectId] = clone;
 
+                if (clone.TryGetComponent(out SkinnedMeshRenderer skinned)) skinned.forceMatrixRecalculationPerRender = true;   // an export draws several steps in one editor update
                 foreach (MonoBehaviour behaviour in clone.GetComponents<MonoBehaviour>())
                     if (behaviour != null) behaviour.enabled = false;
 
@@ -331,30 +337,9 @@ namespace Hindsight.Editor
                 EditorApplication.update -= ProcessStepChunk;
                 return;
             }
-
             int batchSize = HindsightSettings.Preferences != null
                 ? Mathf.Clamp(HindsightSettings.Preferences.previewOperationsPerUpdate, 16, 4096) : 256;
-            int applied = 0;
-            try
-            {
-                while (currentStep != targetStep && applied < batchSize)
-                {
-                    if (currentStep > targetStep)
-                    {
-                        HistoryRecord record = records.ReadAt(currentStep - 1);
-                        ApplyReverse(record);
-                        currentStep--;
-                    }
-                    else
-                    {
-                        HistoryRecord record = records.ReadAt(currentStep);
-                        ApplyForward(record);
-                        currentStep++;
-                    }
-                    applied++;
-                }
-                HindsightAssetHistory.ShowWalked(currentStep == records.Count);
-            }
+            try { Walk(batchSize, long.MaxValue); }
             catch (Exception exception)
             {
                 EditorApplication.update -= ProcessStepChunk;
@@ -366,11 +351,45 @@ namespace Hindsight.Editor
             SceneView.RepaintAll();
         }
 
+        private void Walk(int batchSize, long deadline)
+        {
+            for (int applied = 0; currentStep != targetStep && applied < batchSize
+                 && (applied == 0 || Stopwatch.GetTimestamp() < deadline); applied++)
+            {
+                if (currentStep > targetStep)
+                {
+                    ApplyReverse(records.ReadAt(currentStep - 1));
+                    currentStep--;
+                }
+                else
+                {
+                    ApplyForward(records.ReadAt(currentStep));
+                    currentStep++;
+                }
+            }
+            HindsightAssetHistory.ShowWalked(currentStep == records.Count);
+        }
+
+        /// <summary>Walks to the selected step now, not one chunk per editor update, until <paramref name="deadline"/>
+        /// (Stopwatch ticks). False while it is not there yet or the scene is still being copied; throws when a step
+        /// cannot be replayed, so an export fails instead of waiting for ever.</summary>
+        internal static bool Settle(long deadline)
+        {
+            HindsightTimelineReplay preview = activePreview;
+            if (preview == null || !preview.sceneCloneComplete) return false;
+            EditorApplication.update -= preview.ProcessStepChunk;
+            if (preview.currentStep == preview.targetStep) return true;
+            preview.Walk(int.MaxValue, deadline);
+            SceneView.RepaintAll();
+            HindsightExportClock.Lap(ExportStage.Replay);
+            return preview.currentStep == preview.targetStep;
+        }
         private void ApplyReverse(HistoryRecord record)
         {
             if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;   // a scene step changes no object
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            if (ChangesPicture(payload)) pictureVersion++;
             HindsightAssetHistory.Walk(payload.assets, false, currentStep - 1);
             if (payload.objects != null && payload.objects.Length > 0)
             {
@@ -402,6 +421,7 @@ namespace Hindsight.Editor
             if (HindsightSceneEvents.IsSceneEvent(record.Kind)) return;
             SceneChangePayload payload = ReadPayload(record);
             if (payload == null) return;
+            if (ChangesPicture(payload)) pictureVersion++;
             HindsightAssetHistory.Walk(payload.assets, true, currentStep);
             if (payload.objects != null && payload.objects.Length > 0)
             {
@@ -431,6 +451,10 @@ namespace Hindsight.Editor
             try { return HindsightJson.FromJson<SceneChangePayload>(System.Text.Encoding.UTF8.GetString(record.CopyPayload())); }
             catch { return null; }
         }
+
+        private static bool ChangesPicture(SceneChangePayload payload)
+            => payload.assets != null && payload.assets.Length > 0 || payload.objects == null || payload.objects.Length == 0
+               || Array.Exists(payload.objects, entry => !IsSceneSettings(entry));
 
         // Scene lighting and render settings are recorded, never replayed: the user's lighting stays untouched.
         private static bool IsSceneSettings(ObjectEntry entry)
@@ -564,6 +588,7 @@ namespace Hindsight.Editor
                 {
                     Component added = gameObject.AddComponent(type);
                     if (added is MonoBehaviour behaviour) behaviour.enabled = false;
+                    if (added is SkinnedMeshRenderer skinned) skinned.forceMatrixRecalculationPerRender = true;
                 }
                 catch { }
             }

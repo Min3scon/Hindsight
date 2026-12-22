@@ -1,0 +1,15 @@
+// The bench's block compare: one thread group per 16x16 block, 1 where any pixel differs.
+#pragma kernel Diff
+Texture2D<float4> Now, Before;
+RWStructuredBuffer<uint> Changed;
+groupshared uint differs;
+
+[numthreads(16, 16, 1)]
+void Diff(uint3 pixel : SV_DispatchThreadID, uint3 block : SV_GroupID, uint thread : SV_GroupIndex)
+{
+    if (thread == 0) differs = 0;
+    GroupMemoryBarrierWithGroupSync();
+    if (any(Now[pixel.xy] != Before[pixel.xy])) InterlockedOr(differs, 1);
+    GroupMemoryBarrierWithGroupSync();
+    if (thread == 0) Changed[block.y * 240 + block.x] = differs;
+}
