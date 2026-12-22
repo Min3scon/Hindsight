@@ -51,6 +51,8 @@ def values(rng, key, n):
         return bits.view(np.float32)
     if dt == np.int8:
         return bits.astype(np.uint8).view(np.int8)
+    if dt == np.int16:
+        return bits.astype(np.uint16).view(np.int16)
     return bits.view(np.int32)
 
 
@@ -285,7 +287,7 @@ except Exception:
 
 def test_damaged_blobs():
     """A damaged step in the middle of a run: the same exception and the same state on every
-    engine (steps before it applied, cursor kept)."""
+    engine (the cursor's, whole: a jump that raises changes nothing, #446)."""
     rng = np.random.default_rng(77)
     entries, start, cur = build(9, n_steps=40, n=200, targets=("A",), mix=False)
     n = 0
@@ -314,6 +316,28 @@ def test_damaged_blobs():
         kinds[twins[0][2].cursor == 40] = kinds.get(twins[0][2].cursor == 40, 0) + 1
         n += 1
     print(f"  test_damaged_blobs ({n} damaged steps; reached the end {kinds.get(True, 0)} times)")
+
+
+def test_raises_change_nothing():
+    """Two objects, steps of every kind and one damaged: a jump that raises leaves cursor, channels, values and
+    removed channels of both as they were (#446), and the jumps after it agree too."""
+    raised = 0
+    for seed in range(24):
+        rng = np.random.default_rng(3000 + seed)
+        entries, start, cur = build(seed)
+        at = int(rng.integers(20, 100))
+        entries[at] = Entry(blob=b"damaged", meta=dict(entries[at].meta))
+        run_twins(entries, start, 0, plan_for(rng, 120, 24), f"raises {seed}")
+        for cls in (History, RefHistory):
+            h, st = twin(entries, start, 0, cls)
+            h.goto(at, st)
+            for pos in (120, 0, 120):
+                was = h.cursor, state_key(st)
+                if outcome(lambda: h.goto(pos, st))[0] == "err":
+                    raised += 1
+                    assert (h.cursor, state_key(st)) == was, (seed, at, pos, cls.__module__, "a raise changed something")
+    assert raised >= 48, raised
+    print(f"  test_raises_change_nothing ({raised} jumps raised)")
 
 
 def _crafted(st):
@@ -559,7 +583,7 @@ def test_old_module_and_loader():
 
 def main():
     tests = [test_old_module_and_loader, test_ends_are_exact, test_threads_agree, test_mixed_histories,
-             test_damaged_blobs, test_crafted_blobs, test_empty_records_count_as_changed, test_hostile_calls,
+             test_raises_change_nothing, test_damaged_blobs, test_crafted_blobs, test_empty_records_count_as_changed, test_hostile_calls,
              test_property]
     for t in tests:
         R.run(t)

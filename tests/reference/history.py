@@ -1,5 +1,5 @@
 """REFERENCE COPY (tests only; nothing under hindsight/ may import it). hindsight/core/history.py at abb16a2, unchanged
-but for its imports and goto (24.4, #132): goto crosses one step at a time in Python (decode, then apply), the loop
+but for its imports and goto (24.4, #132; #446: a jump that raises changes nothing): goto crosses one step at a time in Python (decode, then apply), the loop
 tests/reference/history_goto.py held, instead of handing runs of packed steps to the engine's apply_steps. The
 oracle of the engine's MeshState and History.
 
@@ -284,9 +284,18 @@ class History:
             forward = pos > cur
             order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
             entries = [self.entries[i] for i in order]
-            for e in entries:
-                if e.target in states:      # else: object not being moved, skipped without unpacking
-                    self._cross(e, e.load(), forward, states, join_hook, changed)
+            # #446: a jump that raises leaves every state as it was at the cursor, from a copy made before it
+            kept = {t: (dict(s.counts), {k: a.copy() for k, a in s.arrays.items()}, set(s.removed), dict(s.values),
+                        dict(s.snaps)) for t, s in states.items()}
+            try:
+                for e in entries:
+                    if e.target in states:      # else: object not being moved, skipped without unpacking
+                        self._cross(e, e.load(), forward, states, join_hook, changed)
+            except BaseException:
+                for t, was in kept.items():
+                    s = states[t]
+                    s.counts, s.arrays, s.removed, s.values, s.snaps = was
+                raise
         self.cursor = pos
         return changed
 

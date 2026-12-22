@@ -375,12 +375,18 @@ impl MeshState {
         guard(|| {
             let py = slf.py();
             let key = d.getattr(intern!(py, "key"))?;
+            let had = g!(slf, arr).contains(&key)?;
             let arr = Self::ensure(slf, &key)?;
             g!(slf, sums).call_method1(intern!(py, "pop"), (&key, py.None()))?;
             slf.borrow_mut().at = py.None();
             if d.getattr(intern!(py, "idx"))?.len()? != 0 {
                 // idx is unique, so the fancy-index read/modify/write is exact
-                delta_fn(py, intern!(py, "apply"))?.call1((arr, d, forward))?;
+                if let Err(e) = delta_fn(py, intern!(py, "apply"))?.call1((arr, d, forward)) {
+                    if !had {
+                        g!(slf, arr).call_method1(intern!(py, "pop"), (&key, py.None()))?;
+                    }
+                    return Err(e);
+                }
             }
             let ex = d.getattr(intern!(py, "exists"))?;
             let exists = if forward.is_truthy()? { ex.get_item(1)? } else { ex.get_item(0)? };
@@ -612,7 +618,7 @@ impl History {
         let states = PyDict::new_bound(py);
         states.set_item(target, &tmp)?;
         let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
-        cross_runs(py, &run, &path, from < cur, &states, &py.None().into_bound(py), &PyDict::new_bound(py))?;
+        cross_runs(py, &run, &path, from < cur, &states, &py.None().into_bound(py), &PyDict::new_bound(py), &mut 0)?;
         Ok(if holds(want, &MeshState::sums_now(&tmp)?)? { Some(tmp) } else { None })
     }
 }
@@ -647,7 +653,8 @@ fn share_chain<'py>(py: Python<'py>, prev: &Bound<'py, PyAny>, step: &Bound<'py,
 }
 
 fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'py, PyAny>], forward: bool,
-                   states: &Bound<'py, PyAny>, join_hook: &Bound<'py, PyAny>, changed: &Bound<'py, PyDict>) -> PyResult<()> {
+                   states: &Bound<'py, PyAny>, join_hook: &Bound<'py, PyAny>, changed: &Bound<'py, PyDict>,
+                   i: &mut usize) -> PyResult<()> {
     let (target_s, step_s, meta_s) = (intern!(py, "target"), intern!(py, "step"), intern!(py, "meta"));
     let delta_s = intern!(py, "DELTA");
     // An exact Entry's fields (and a MeshState's) are read directly, a subclass's through getattr: per entry, the
@@ -662,16 +669,16 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
             Err(_) => meta.call_method1(intern!(py, "get"), (intern!(py, "kind"), delta_s)),
         }
     };
-    let (n, mut i) = (entries.len(), 0usize);
-    while i < n {
-        let mut e = entries[i].clone();
+    let n = entries.len();
+    while *i < n {
+        let mut e = entries[*i].clone();
         let target = target_of(&e)?;
         if !states.contains(&target)? {
-            i += 1;                     // object not being moved: skipped without unpacking
+            *i += 1;                    // object not being moved: skipped without unpacking
             continue;
         }
         let mut blobs = Vec::new();
-        let mut j = i;
+        let mut j = *i;
         while j < n {
             let x = &entries[j];
             let b = match Entry::fields(x) {
@@ -708,7 +715,9 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
                 m.sums = PyDict::new_bound(py).into_any().unbind();
                 m.at = py.None();
             }
+            let from = std::mem::replace(i, usize::MAX);      // how far isn't known if it raises
             let r = run.call1((PyList::new_bound(py, &blobs), light, forward))?;
+            *i = from;
             let (done, keys) = unpack2(py, &r)?;     // deltas: channels only (R069)
             if let (Some(m), Some(kept)) = (ms, kept) {
                 for k in keys.iter()? {
@@ -725,16 +734,16 @@ fn cross_runs<'py>(py: Python<'py>, run: &Bound<'py, PyAny>, entries: &[Bound<'p
                 removed.call_method1(intern!(py, "difference_update"), (&keys,))?;
             }
             let done: usize = done.extract()?;
-            i += done;
+            *i += done;
             if done < blobs.len() {
-                e = entries[i].clone();  // the step it stopped at, crossed below
+                e = entries[*i].clone();  // the step it stopped at, crossed below
             } else {
                 continue;
             }
         }
         let step = e.call_method0(intern!(py, "load"))?;
         cross(py, &e, &step, forward, states, join_hook, changed)?;
-        i += 1;
+        *i += 1;
     }
     Ok(())
 }
@@ -748,6 +757,10 @@ fn cross<'py>(py: Python<'py>, entry: &Bound<'py, PyAny>, step: &Bound<'py, PyAn
         // reverse order of how it was done
         if forward {
             records(py, step, true, states, changed)?;
+            return mesh(py, entry, step, true, &st, states, join_hook, changed).or_else(|e| {
+                records(py, step, false, states, &PyDict::new_bound(py))?;
+                Err(e)
+            });
         } else {
             mesh(py, entry, step, false, &st, states, join_hook, changed)?;
             return records(py, step, false, states, changed);
@@ -794,10 +807,17 @@ fn mesh<'py>(py: Python<'py>, entry: &Bound<'py, PyAny>, step: &Bound<'py, PyAny
         let deltas = step.getattr(intern!(py, "deltas"))?;
         if deltas.is_truthy()? {
             let keys = keys_of(changed, &target)?;
+            let mut crossed = Vec::new();
             for d in deltas.iter()? {
                 let d = d?;
-                st.call_method1(intern!(py, "apply_delta"), (&d, forward))?;
+                if let Err(e) = st.call_method1(intern!(py, "apply_delta"), (&d, forward)) {
+                    for d in crossed.iter().rev() {           // a step is crossed whole or not at all
+                        st.call_method1(intern!(py, "apply_delta"), (d, !forward))?;
+                    }
+                    return Err(e);
+                }
                 keys.call_method1(intern!(py, "add"), (d.getattr(intern!(py, "key"))?,))?;
+                crossed.push(d);
             }
         }
         return Ok(());
@@ -1153,12 +1173,21 @@ impl History {
                 Self::mark_loose(slf, states, &changed)?;
                 let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
                 let none = py.None().into_bound(py);
-                if let Err(err) = cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed) {
-                    // the bases were right and nothing is written, so the meshes still are (a join's hook may write)
+                let mut done = 0;
+                let hook = join_hook.unwrap_or(&none);
+                if let Err(err) = cross_runs(py, &run, &entries, forward, states, hook, &changed, &mut done) {
+                    // The steps crossed are taken back: the states are the cursor's data again, whole. Where that can't
+                    // be done the bases were still right and nothing is written, so the meshes are (a join's hook may write)
                     let half = Self::half_mark(slf, &cur)?.unbind();
                     let mut joins = false;
-                    for e in &entries {
+                    for e in entries.iter().take(done.saturating_add(1)) {
                         joins |= kind_is(e, &["JOIN"])?;
+                    }
+                    if !joins && done < entries.len() {
+                        let back: Vec<_> = entries[..done].iter().rev().cloned().collect();
+                        if cross_runs(py, &run, &back, !forward, states, &none, &PyDict::new_bound(py), &mut 0).is_ok() {
+                            return Err(err);
+                        }
                     }
                     for t in checked.iter() {
                         if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {

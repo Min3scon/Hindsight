@@ -160,7 +160,7 @@ def raising():
 
 
 def half_way():
-    """A jump that raises leaves the state part of the way and the mesh as it was: nothing half done is written later."""
+    """A jump that raises leaves state and mesh as they were: nothing half done is written later."""
     pos = KEYS[0]
 
     def same(st, want):
@@ -181,6 +181,7 @@ def half_way():
         if loose:
             h.loose.add("u")
         broken(h, st)
+        say(same(st, at[3]) and h.cursor == 3, "a jump that raised changed nothing")
         changed = h.goto(3, {"u": st})
         if loose:
             say("__TOPO__" in changed["u"] and same(st, at[3]), "written whole after a raise: the recorded shape")
@@ -195,12 +196,9 @@ def half_way():
     h.sums["u"].pop(2)                       # position 2 only passed in a drag
     h.goto(2, {"u": st}, final=False)
     broken(h, st)
-    left = st.light[pos].copy()
-    try:
-        h.goto(3, {"u": st})
-        say(False, "a half crossed state at a position not remembered is refused")
-    except WrongBase:
-        say(same(st, left) and h.cursor == 2, "refused, and nothing changed")
+    say(same(st, at[2]) and h.cursor == 2, "nor at a position not remembered")
+    h.goto(3, {"u": st})
+    say(same(st, at[3]), "and the next jump is right")
 
 
 def walks():
