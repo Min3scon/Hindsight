@@ -345,6 +345,17 @@ mod tests {
         assert_eq!(rows.iter().map(|r| (r.0, (r.1).0)).collect::<Vec<_>>(), vec![(0, begin), (2, begin + s[0].len() + s[1].len())]);
     }
 
+    /// `begin` comes from the index part, a number nobody checked: past the end nothing is found.
+    #[test]
+    fn salvage_from_a_begin_past_the_end_finds_nothing() {
+        let s = step(b"one");
+        let (mut part, _, _) = part_build(0, &[&s], &[crc(&s)], b"").unwrap();
+        part[13] ^= 1; // a damaged table: `begin` is used
+        for begin in [part.len() + 1, usize::MAX - 7, usize::MAX] {
+            assert_eq!(part_salvage(&part, 1, begin), (None, Vec::new()));
+        }
+    }
+
     /// The search takes time in proportion to the part: many small steps, found forward, found backward after a
     /// damaged first one, or not found at all.
     #[test]
