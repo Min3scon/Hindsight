@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using UnityEditor;
 using UnityEngine;
 
 namespace Hindsight.Editor
@@ -23,7 +24,18 @@ namespace Hindsight.Editor
             ".inputactions", ".gradle", ".properties", ".config",
             ".blend", ".ma", ".mb", ".max", ".c4d", ".jas", ".lxo"
         };
-        internal static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Hindsight");
+        internal static readonly string UserFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Hindsight");
+        // Tests put their own here (null: the user's again); it stays over a domain reload and ends with the editor.
+        internal static string Folder
+        {
+            get => SessionState.GetString("Hindsight.RecordedAssets.Folder", UserFolder);
+            set
+            {
+                if (value != null) SessionState.SetString("Hindsight.RecordedAssets.Folder", value);
+                else SessionState.EraseString("Hindsight.RecordedAssets.Folder");
+                lines.Clear();
+            }
+        }
         private static string ListPath => Path.Combine(Folder, "recorded-assets.txt");
         // One line per version: SHA-256 of where it is, a space, SHA-256 of its file and .meta.
         private static readonly HashSet<string> lines = new HashSet<string>(StringComparer.Ordinal);

@@ -188,6 +188,38 @@ namespace Hindsight.Editor.Tests
             Assert.Throws<InvalidDataException>(() => store.Get(hash));
         }
 
+        // "empty", "zeros": what a power cut leaves under the right name. "blocked": it can't be written (full disk, no rights).
+        [TestCase("sound")] [TestCase("empty")] [TestCase("zeros")] [TestCase("blocked")]
+        public void AJumpNeverLosesTheVersionItWritesOver(string how)
+        {
+            string path = Folder + "/kept.txt", hash, folder, block = null;
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            byte[] old = Encoding.UTF8.GetBytes("old " + Guid.NewGuid()), now;
+            do
+            {
+                now = Encoding.UTF8.GetBytes("now " + Guid.NewGuid());
+                hash = AssetBlobStore.Hash(now);
+                folder = Path.Combine(store.Root, hash.Substring(0, 2));
+            } while (Directory.Exists(folder));
+            try
+            {
+                if (how == "blocked") File.WriteAllBytes(block = folder, new byte[0]);
+                else if (how != "sound")
+                {
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllBytes(Path.Combine(folder, hash), new byte[how == "zeros" ? 64 : 0]);
+                }
+                File.WriteAllBytes(path, now);
+                AssetDatabase.ImportAsset(path);
+                string guid = AssetDatabase.AssetPathToGUID(path), before = store.Put(old);
+                HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { { guid, new AssetChange { guid = guid, path = path, after = before, metaAfter = "" } } });
+                store.Flush();
+                CollectionAssert.AreEqual(how == "blocked" ? now : old, File.ReadAllBytes(path), "the asset in the project");
+                if (how != "blocked") CollectionAssert.AreEqual(now, store.Get(hash), "the version the jump wrote over");
+            }
+            finally { if (block != null) File.Delete(block); }
+        }
+
         // ---- Helpers
 
         private IEnumerator RecordAndWalk(string path, Action edit, Func<object> read)
@@ -303,16 +335,19 @@ namespace Hindsight.Editor.Tests
         [TestCase("Sub /Name.txt", false)]
         [TestCase(".Sub/Name.txt", false)]
         [TestCase("Name.txt.meta", false)]
-        [TestCase("Name.so", false)]
+        [TestCase("Name.so", true)]
+        [TestCase("Name.xex", true)]
+        [TestCase("Name.dll", false)]
+        [TestCase("Name.cs", false)]
         [TestCase("Name.bundle/Contents/Name", false)]
         [TestCase("Name.txt\u00a0", false)]
         [TestCase("Name.xcframework/Info.plist", false)]
-        [TestCase("Name.inputactions", false)]
-        [TestCase("Name.gradle", false)]
-        [TestCase("Name.config", false)]
-        [TestCase("Name.blend", false)]
-        [TestCase("Name.ma", false)]
-        [TestCase("Name.max", false)]
+        [TestCase("Name.inputactions", true)]
+        [TestCase("Name.gradle", true)]
+        [TestCase("Name.config", true)]
+        [TestCase("Name.blend", true)]
+        [TestCase("Name.ma", true)]
+        [TestCase("Name.max", true)]
         [TestCase("Name.v2.txt", true)]
         [TestCase("Name~1.txt", true)]
         [TestCase("Console.mat", true)]
@@ -366,23 +401,41 @@ namespace Hindsight.Editor.Tests
                 { [guid] = new AssetChange { guid = guid, path = path, after = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text")), metaAfter = "" } });
         }
 
-        // The list of a closed preview's assets is replayed only on the computer that wrote it.
-        [Test]
-        public void AnotherComputersClosedPreviewIsNotReplayed()
+        // One question per jump: canceled, it changes nothing; Undo and Redo of it ask nothing.
+        [UnityTest]
+        public IEnumerator AJumpAsksOnce()
         {
-            string list = Path.Combine(HindsightAssetHistory.Store.Root, "live.json"), text = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text"));
-            string Closed(string owner) => "{\"owner\":\"" + owner + "\",\"assets\":[{\"guid\":\"" + Guid.NewGuid().ToString("N") + "\",\"path\":\"" + Folder + "/Closed.txt\",\"after\":\"" + text + "\",\"metaAfter\":\"\"}]}";
-            Assert.IsFalse(File.Exists(list), "no preview is open");
+            string path = Folder + "/A.gradle", folder = HindsightRecordedAssets.Folder, sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Func<string, int> ask = HindsightAssetHistory.Ask;
+            int asked = 0, answer = 1;
+            foreach (string text in new[] { "one", "two" })
+            {
+                File.WriteAllText(path, text);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                yield return Quiet();
+            }
+            int last = HindsightRestore.Instance.Position(sceneId);
+            Assert.GreaterOrEqual(last, 2, "a step for each version");
             try
             {
-                File.WriteAllText(list, Closed("another"));
-                HindsightAssetHistory.RecoverLive();
-                Assert.IsFalse(File.Exists(Folder + "/Closed.txt"), "another computer's");
-                File.WriteAllText(list, Closed(EditorPrefs.GetString("Hindsight.Owner")));
-                HindsightAssetHistory.RecoverLive();
-                Assert.IsTrue(File.Exists(Folder + "/Closed.txt"), "this computer's own");
+                HindsightAssetHistory.Ask = files => { asked++; return answer; };
+                HindsightRecordedAssets.Folder = OwnRecordedAssets.NewFolder(); // as on another computer
+                HindsightRestore.Instance.JumpTo(sceneId, last - 1);
+                Assert.AreEqual((1, last, "two"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "canceled");
+                answer = 2;
+                HindsightRestore.Instance.JumpTo(sceneId, last - 1);
+                Assert.AreEqual((2, last - 1, "one"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "written back");
+                Undo.PerformUndo();
+                Assert.AreEqual((2, last, "two"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "undone");
+                HindsightRecordedAssets.Folder = OwnRecordedAssets.NewFolder();
+                Undo.PerformRedo();
+                Assert.AreEqual((2, last - 1, "two"), (asked, HindsightRestore.Instance.Position(sceneId), File.ReadAllText(path)), "redone on another computer: left, no question");
             }
-            finally { File.Delete(list); }
+            finally
+            {
+                HindsightAssetHistory.Ask = ask;
+                HindsightRecordedAssets.Folder = folder;
+            }
         }
 
         [Test]

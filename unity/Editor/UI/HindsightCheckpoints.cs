@@ -1516,6 +1516,11 @@ namespace Hindsight.Editor
                 }
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
+            void SetParent(Transform child, Transform to)
+            {
+                if (live) Undo.SetTransformParent(child, to, UndoName);
+                else child.SetParent(to, false);
+            }
             var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
             // object ID -> the keys of its components made again: only theirs are written whole (#187)
             var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -1529,8 +1534,14 @@ namespace Hindsight.Editor
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
                 {
-                    if (live) Undo.SetTransformParent(gameObject.transform, parentTransform, UndoName);
-                    else gameObject.transform.SetParent(parentTransform, false);
+                    // Unity refuses a parent that is still below the object: every link that changes is cut first (#366).
+                    if (parentTransform != null && parentTransform.IsChildOf(gameObject.transform))
+                        foreach (KeyValuePair<string, RecordedObject> other in changed)
+                        {
+                            GameObject child = Find(other.Key), its = Find(other.Value.State.parentId);
+                            if (child.transform.parent != null && child.transform.parent != (its != null ? its.transform : null)) SetParent(child.transform, null);
+                        }
+                    SetParent(gameObject.transform, parentTransform);
                 }
                 moved.Add(pair.Value.State.parentId ?? string.Empty);
                 if (old != null) moved.Add(old.State.parentId ?? string.Empty);
