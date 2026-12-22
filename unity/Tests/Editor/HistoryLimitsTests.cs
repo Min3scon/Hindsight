@@ -341,8 +341,8 @@ namespace Hindsight.Editor.Tests
             var size = new HindsightHistoryLimits.HistorySize { Journal = 100 };
             string warning = HindsightHistoryLimits.Warning(size, 100, limited: false);
             StringAssert.Contains("100%", warning);
-            StringAssert.DoesNotContain("go", warning.Replace("good", ""), "nothing is dropped, so it does not say steps go");
-            StringAssert.Contains("go", HindsightHistoryLimits.Warning(size, 100, limited: true), "with the limits on, the oldest steps go");
+            StringAssert.DoesNotContain("are deleted", warning, "nothing is dropped, so it does not say steps go");
+            StringAssert.Contains("the oldest steps are deleted", HindsightHistoryLimits.Warning(size, 100, limited: true), "with the limits on, the oldest steps go");
         }
         private static void AssertSame(SceneState expected, SceneState actual, string what)
         {
