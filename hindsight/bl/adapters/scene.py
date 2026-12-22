@@ -162,6 +162,8 @@ def scene_settings(sc) -> dict:
         st = _scene_struct(sc, path)
         if st is not None:
             out[path] = struct_values(st, anim=anim or None)
+    if out["render"].get("threads_mode") == "AUTO":
+        out["render"].pop("threads", None)          # this computer's number of cores, no setting
     out["anim"] = anim_of(sc)           # D125: the scene's own animation (frame range keys, ...)
     vls = {}
     for vl in sc.view_layers:           # D128: passes, overrides, filters, add-ons' view layer data
