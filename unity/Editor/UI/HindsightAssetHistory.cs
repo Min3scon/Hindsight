@@ -378,7 +378,7 @@ namespace Hindsight.Editor
             if (busy || !Recordable(path) || !HindsightSceneCapture.AssetChanged()) return false;
             // The edit is in memory: the file still holds the version before it.
             Baseline(path);
-            changed.Add(path);
+            Mark(path);
             return true;
         }
 
@@ -391,7 +391,13 @@ namespace Hindsight.Editor
         private static void Changed(string path)
         {
             // The capture commits the operation before this one first, so the asset joins its own step.
-            if (HindsightSceneCapture.AssetChanged()) changed.Add(path);
+            if (HindsightSceneCapture.AssetChanged()) Mark(path);
+        }
+
+        private static void Mark(string path)
+        {
+            changed.Add(path);
+            if (HindsightSceneCapture.OffAfterError) SaveMissed();
         }
 
         /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits.</summary>
@@ -442,6 +448,7 @@ namespace Hindsight.Editor
                 busy = false;
                 changed.IntersectWith(left);
                 foreach (string path in new List<string>(deleting.Keys)) if (!left.Contains(path)) deleting.Remove(path);
+                if (left.Count > 0 || File.Exists(MissedPath)) SaveMissed();
             }
             return result;
         }
@@ -455,6 +462,54 @@ namespace Hindsight.Editor
                 if (before.File == "") known.Remove(asset.guid); else known[asset.guid] = before;
                 if (asset.after == Absent) deleting[asset.path] = (asset.guid, before);
                 changed.Add(asset.path);
+            }
+            if (assets.Count > 0) SaveMissed();
+        }
+
+        internal static string MissedPath => LivePath + ".missed";
+        private static bool recovered;
+
+        /// <summary>The assets the catch-up step still has to take, on disk (#411): a script reload, quitting or a crash can come before it.</summary>
+        private static void SaveMissed()
+        {
+            try
+            {
+                if (changed.Count == 0) { if (File.Exists(MissedPath)) File.Delete(MissedPath); return; }
+                var missed = new List<AssetChange>();
+                foreach (string path in changed)
+                {
+                    bool gone = deleting.TryGetValue(path, out (string Guid, (string File, string Meta) Last) deleted);
+                    string guid = gone ? deleted.Guid : AssetDatabase.AssetPathToGUID(path);
+                    (string File, string Meta) was = deleted.Last;
+                    if (!gone) known.TryGetValue(guid, out was);
+                    missed.Add(new AssetChange { guid = guid, path = path, before = was.File ?? "", metaBefore = was.Meta ?? "", after = gone ? Absent : "", metaAfter = "" });
+                }
+                Directory.CreateDirectory(HindsightRecordedAssets.Folder);
+                File.WriteAllText(MissedPath, JsonUtility.ToJson(new LiveVersions { assets = missed.ToArray() }));
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+            {
+                HindsightSceneCapture.Say("Hindsight could not note the assets changed since the error; closing Unity before recording works again loses those changes from the history: " + exception.Message, false);
+            }
+        }
+
+        /// <summary>Takes up what <see cref="SaveMissed"/> kept, once after each load. True when there was something.</summary>
+        internal static bool RecoverMissed()
+        {
+            if (recovered) return false;
+            recovered = true;
+            if (!File.Exists(MissedPath)) return false;
+            try
+            {
+                var missed = new List<AssetChange>(HindsightJson.FromJson<LiveVersions>(File.ReadAllText(MissedPath)).assets);
+                missed.RemoveAll(asset => string.IsNullOrEmpty(asset.guid) || !UnderAssets(asset.path));
+                NotWritten(missed);
+                return missed.Count > 0;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning("Hindsight could not read which assets changed after an error: " + exception.Message);
+                return false;
             }
         }
 
@@ -528,7 +583,7 @@ namespace Hindsight.Editor
             // Unity is about to write an asset or its import settings (its .meta): read the version it replaces.
             private static string[] OnWillSaveAssets(string[] paths)
             {
-                if (busy || !HindsightSceneCapture.IsRecording) return paths;
+                if (busy || !HindsightSceneCapture.IsRecording && !HindsightSceneCapture.OffAfterError) return paths;
                 foreach (string saved in paths)
                 {
                     string path = saved.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? saved.Substring(0, saved.Length - 5) : saved;
@@ -541,7 +596,7 @@ namespace Hindsight.Editor
             // not purged as a deleted asset's, so walking back past the delete makes the asset again.
             private static AssetDeleteResult OnWillDeleteAsset(string path, RemoveAssetOptions options)
             {
-                if (busy || !HindsightSceneCapture.IsRecording) return AssetDeleteResult.DidNotDelete;
+                if (busy || !HindsightSceneCapture.IsRecording && !HindsightSceneCapture.OffAfterError) return AssetDeleteResult.DidNotDelete;
                 string[] files = AssetDatabase.IsValidFolder(path) ? Array.ConvertAll(AssetDatabase.FindAssets("", new[] { path }), AssetDatabase.GUIDToAssetPath) : new[] { path };
                 foreach (string file in files)
                 {
@@ -549,7 +604,7 @@ namespace Hindsight.Editor
                     if (!Recordable(file) || string.IsNullOrEmpty(guid) || !File.Exists(file) || !HindsightSceneCapture.AssetChanged()) continue;
                     if (!TryRead(file, out (string File, string Meta) last)) continue;
                     deleting[file] = (guid, last);
-                    changed.Add(file);
+                    Mark(file);
                     Hindsight.Data.AssetHistoryCleanup.KeepHistoryOf(guid);
                 }
                 return AssetDeleteResult.DidNotDelete;

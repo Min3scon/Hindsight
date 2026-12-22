@@ -129,11 +129,14 @@ namespace Hindsight.Editor
         /// <summary>The name of the step that records what changed on an object while it was left out (#271).</summary>
         public const string ChangesWhileExcluded = "Changes While Excluded";
 
+        /// <summary>An error keeps the recorder off: a changed asset is remembered for the catch-up step (#411).</summary>
+        internal static bool OffAfterError => retryAt > 0 && !IsRecording && !HindsightTimelineReplay.IsPreviewing && !Suspended
+            && !PlayModeChanging && !EditorApplication.isPlayingOrWillChangePlaymode;
+
         /// <summary>An asset changed (#195): it joins the current operation's step. False when nothing is being recorded.</summary>
         internal static bool AssetChanged()
         {
-            // While an error keeps the recorder off, the asset is remembered for the catch-up step (#411).
-            if (!Active) return defaultWriter == null && retryAt > 0 && !Suspended && !PlayModeChanging && !EditorApplication.isPlayingOrWillChangePlaymode;
+            if (!Active) return OffAfterError;
             Timed(Touch);
             return true;
         }
@@ -275,6 +278,7 @@ namespace Hindsight.Editor
             if (shouldRecord == (defaultWriter != null)) return;
             if (!shouldRecord) { StopCapture(); return; }
             if (captureError != null && retryAt > 0) return; // tried again when it is due, not on every project change
+            if (HindsightAssetHistory.RecoverMissed()) SessionState.SetBool(RecordErrorKey, true);
             bool missed = SessionState.GetBool(RecordErrorKey, false);
             // Play Mode's scenes are adopted without a step, which would hide what an error missed: after it.
             if (missed && (PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode)) { WaitForRetry(EditorApplication.timeSinceStartup); return; }
@@ -400,9 +404,9 @@ namespace Hindsight.Editor
                 {
                     GameObject gameObject = find(id);
                     if (gameObject == null) continue;
-                    Values(gameObject);
+                    Each(gameObject, () => Values(gameObject));
                     foreach (Component component in gameObject.GetComponents<Component>())
-                        if (component != null) Values(component);
+                        if (component != null) Each(component, () => Values(component));
                 }
             });
         }
@@ -1084,9 +1088,9 @@ namespace Hindsight.Editor
                 {
                     if (warmed++ >= SelectionWarmLimit) break;
                     if (gameObject == null || !IsCaptureScene(gameObject.scene)) continue;
-                    Values(gameObject);
+                    Each(gameObject, () => Values(gameObject));
                     foreach (Component component in gameObject.GetComponents<Component>())
-                        if (component != null) Values(component);
+                        if (component != null) Each(component, () => Values(component));
                 }
             });
         }
@@ -1676,7 +1680,7 @@ namespace Hindsight.Editor
             for (int i = 0; i < transform.childCount; i++) Walk(transform.GetChild(i), visit);
         }
 
-        private static void Timed(Action action)
+        internal static void Timed(Action action)
         {
             bool outer = !recorderClock.IsRunning;
             if (outer) recorderClock.Start();
@@ -1978,7 +1982,7 @@ namespace Hindsight.Editor
         private const int SayLimit = 20;
         private static readonly HashSet<string> said = new HashSet<string>(StringComparer.Ordinal);
         private static int failures;
-        private static double failedAt, retryAt;
+        private static double failedAt, retryAt, saidAt;
         private static bool unreadAtStart;
 
         /// <summary>What the Hindsight window says about the last error, until recording works again; null when it does.</summary>
@@ -2009,9 +2013,12 @@ namespace Hindsight.Editor
             catch (Exception exception) { Say("A window that shows Hindsight's history failed; recording goes on: " + exception.Message, true); }
         }
 
-        /// <summary>One Console line per cause, and at most <see cref="SayLimit"/>. True when it was written now.</summary>
+        /// <summary>One Console line per cause, and at most <see cref="SayLimit"/>, until ten minutes pass without any. True when it was written now.</summary>
         internal static bool Say(string text, bool error)
         {
+            double now = EditorApplication.timeSinceStartup;
+            if (now - saidAt > 600) said.Clear(); // over since: the same error hours later is news
+            saidAt = now;
             if (said.Count >= SayLimit || !said.Add(text)) return false;
             if (error) Debug.LogError(text); else Debug.LogWarning(text);
             return true;
@@ -2066,7 +2073,7 @@ namespace Hindsight.Editor
             SessionState.EraseBool(RecordErrorKey);
         }
 
-        private static void Shutdown()
+        internal static void Shutdown()
         {
             EditorApplication.delayCall -= Configure;
             EditorApplication.quitting -= Shutdown;

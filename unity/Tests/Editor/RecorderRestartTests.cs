@@ -19,7 +19,7 @@ namespace Hindsight.Editor.Tests
     /// it stay as they were, stepping back over it gives the scene from before, and the next edit is recorded.</summary>
     public class RecorderRestartTests
     {
-        private const string ScenePath = "Assets/HSRestart_Scene.unity", OtherPath = "Assets/HSRestart_Other.unity", AssetPath = "Assets/HSRestart_Mat.mat";
+        private const string ScenePath = "Assets/HSRestart_Scene.unity", OtherPath = "Assets/HSRestart_Other.unity", AssetPath = "Assets/HSRestart_Mat.mat", GonePath = "Assets/HSRestart_Gone.mat";
         private static readonly double[] secondsWere = HindsightSceneCapture.RetrySeconds;
         private static EngineStepWriter Writer => (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
         private static bool Works => HindsightSceneCapture.IsRecording && HindsightSceneCapture.LastError == null && Writer != null;
@@ -41,7 +41,7 @@ namespace Hindsight.Editor.Tests
             HindsightSettings.Preferences.recordingEnabled = true;
             HindsightSceneCapture.Configure();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            foreach (string path in new[] { ScenePath, OtherPath, AssetPath }) AssetDatabase.DeleteAsset(path);
+            foreach (string path in new[] { ScenePath, OtherPath, AssetPath, GonePath }) AssetDatabase.DeleteAsset(path);
         }
 
         private static void Heal()
@@ -133,6 +133,89 @@ namespace Hindsight.Editor.Tests
 
         [UnityTest] public IEnumerator ADiskThatIsFull_ThenSaved()
             => Gap(() => FailAt("append"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+
+        [UnityTest] public IEnumerator AnErrorInACallback()
+            => Gap(() => HindsightSceneCapture.Timed(() => throw new InvalidOperationException("a callback failed")));
+
+        [UnityTest] public IEnumerator AnErrorInACallback_ThenSaved()
+            => Gap(() => HindsightSceneCapture.Timed(() => throw new InvalidOperationException("a callback failed")), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+
+        [UnityTest] public IEnumerator AJournalThatCannotBeOpenedOrWritten_ThenSaved()
+            => Gap(() => EngineStepWriter.Fault = _ => throw new IOException("locked"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+
+        [UnityTest] public IEnumerator AnObjectThatCannotBeRead_ThenSaved()
+            => Gap(() => Unreadable("HS_a"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+
+        [UnityTest] public IEnumerator ADiskThatIsFull_AndAnObjectThatCannotBeRead()
+            => Gap(() => { FailAt("append"); Unreadable("HS_a"); });
+
+        [UnityTest]
+        public IEnumerator SelectingAnObjectThatCannotBeRead_DoesNotStopRecording()
+        {
+            yield return Begin();
+            Unreadable("HS_b");
+            Selection.activeGameObject = GameObject.Find("HS_b");
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            Assert.IsNull(HindsightSceneCapture.LastError, "it goes on recording");
+            Selection.activeGameObject = null;
+            Heal();
+            Move("HS_a", 2);
+            yield return Recovered(0);
+        }
+
+        [UnityTest]
+        public IEnumerator QuittingBeforeTheNextTry_KeepsWhatWasMissed()
+        {
+            yield return Begin();
+            HindsightSceneCapture.RetrySeconds = new[] { 600.0 };
+            FailAt("append", 1);
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null, "the error");
+            Move("HS_a", 3);
+            HindsightSceneCapture.Shutdown(); // what EditorApplication.quitting calls
+            SessionState.EraseBool("Hindsight.RecordError"); // the next session knows nothing: only Shutdown can have named the step
+            EditorUtility.RequestScriptReload(); // hooks everything again
+            yield return new WaitForDomainReload();
+            LogAssert.ignoreFailingMessages = true;
+            yield return Recovered();
+        }
+
+        /// <summary>One asset changed and one deleted between the error and the next try, and the scripts reload while the error
+        /// lasts. The session's note is erased: what a crash leaves is the file alone.</summary>
+        [UnityTest]
+        public IEnumerator AssetsChangedWhileTheErrorLasts_SurviveAReload()
+        {
+            yield return Begin();
+            foreach (string path in new[] { AssetPath, GonePath })
+                AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")) { renderQueue = 2001 }, path);
+            yield return Quiet(Writer, sceneId);
+            before = Writer.StepCount(sceneId);
+            HindsightSceneCapture.RetrySeconds = new[] { 600.0 };
+            FailAt("append");
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null, "the error");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(AssetPath);
+            material.renderQueue = 2002;
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+            AssetDatabase.ImportAsset(AssetPath, ImportAssetOptions.ForceUpdate);
+            AssetDatabase.DeleteAsset(GonePath);
+            string noted = File.ReadAllText(HindsightAssetHistory.MissedPath);
+            StringAssert.Contains(AssetPath, noted, "on disk at once");
+            StringAssert.Contains(GonePath, noted, "on disk at once");
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            LogAssert.ignoreFailingMessages = true;
+            yield return WaitUntil(() => Works && Writer.StepCount(sceneId) > before, "the catch-up step");
+            yield return Quiet(Writer, sceneId);
+            string step = Steps().Single(s => s.Contains(HindsightSceneCapture.ChangesAfterError));
+            StringAssert.Contains(AssetPath, step);
+            StringAssert.Contains(GonePath, step);
+            Assert.IsFalse(File.Exists(HindsightAssetHistory.MissedPath), "nothing left to take");
+            HindsightRestore.Instance.JumpTo(sceneId, before);
+            Assert.IsTrue(File.Exists(GonePath), "the deleted asset, stepped back over the gap");
+            Assert.AreEqual(2001, AssetDatabase.LoadAssetAtPath<Material>(AssetPath).renderQueue, "the changed asset, stepped back over the gap");
+        }
 
         [UnityTest]
         public IEnumerator AnObjectThatCannotBeRead()
