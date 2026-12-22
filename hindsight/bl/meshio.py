@@ -536,8 +536,8 @@ def digest(c: dict, readers: dict, algo: str) -> str:
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
         a = readers[key]()
-        if a is None or (key == POSITION_KEY and not len(a) and me.attributes.get("position") is None):
-            continue               # the second: as older builds hashed it, or their files' prints no longer compare
+        if a is None or (key == POSITION_KEY and not len(a)):
+            continue               # no points: older builds had no such array, their files' prints must still compare
         a = np.ascontiguousarray(a)
         h.update(key.encode() + b"\0" + str(a.dtype).encode() + b"\0")
         h.update(a.view(np.uint8))
