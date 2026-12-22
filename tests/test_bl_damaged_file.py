@@ -5,9 +5,11 @@ damages it a few hundred times (seeded, spread evenly over the whole file) and a
 doesn't have without Hindsight, no step lost without a note, and no wrong shape. HS_DAMAGE_N sets how many.
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import faulthandler
 import json
 import random
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -108,10 +110,11 @@ def look(path, on, again=""):
             if "A" in C.view_layer.objects:     # damage can leave it in no collection
                 C.view_layer.objects.active = ob
             same = len(ob.data.vertices) * 3 == shapes.shape[1] and np.array_equal(co(ob), shapes[-1])
+            left_alone = any("so Hindsight doesn't read or record it" in t for t in got["said"])
             if n and (n == STEPS or got["said"]):
                 for i in range(n, -1, -1) if n <= STEPS and same else ():
                     runtime.goto(C, i)
-                    if not np.array_equal(co(ob), shapes[STEPS - n + i]):
+                    if not np.array_equal(co(ob), shapes[-1 if left_alone else STEPS - n + i]):
                         got["wrong"] = f"position {i} of {n}"
                         break
     if again:
@@ -170,7 +173,7 @@ def child(*args):
     cmd = [exe, "-b", "--factory-startup", "--python"] if exe else [sys.executable]
     with open(err, "wb") as fh:
         p = subprocess.Popen(cmd + [os.path.abspath(__file__), "--", "child", GOOD, out, *args],
-                             stdout=subprocess.DEVNULL, stderr=fh, env=dict(os.environ, PYTHONFAULTHANDLER="1"))
+                             stdout=subprocess.DEVNULL, stderr=fh)
         try:
             p.wait(timeout=120)
         except subprocess.TimeoutExpired:
@@ -263,6 +266,22 @@ def test_the_unreadable_history_is_found_in_the_file():
     assert persistence._history_blocks(plain) == b""
 
 
+def where(raw, at):
+    """What byte `at` of the .blend belongs to: the datablock, and the block of it with the place in the block."""
+    new = raw[7:9] == b"17"
+    pos, size, fmt, owner = 17 if new else 12, 32 if new else 24, "<q" if new else "<i", ""
+    while pos < len(raw):
+        code, n = raw[pos:pos + 4], struct.unpack_from(fmt, raw, pos + (16 if new else 4))[0]
+        body = raw[pos + size:pos + size + n]
+        if code != b"DATA":
+            owner = code.strip(b"\0").decode() + " " + body[40:80].split(b"\0")[0].decode("ascii", "replace")
+        if at < pos + size + n:
+            prop = body[20:84].split(b"\0")[0].decode("ascii", "replace") if n in (136, 144) else ""
+            return f"{owner}: {code.strip(bytes(1)).decode()} of {n} bytes {prop!r}, at {at - pos - size}"
+        pos += size + n
+    return "after the last block"
+
+
 def one(k, raw):
     """Damage number k: its place in the file, and what is wrong with the result ("" if nothing is)."""
     rng = random.Random(k)
@@ -283,13 +302,13 @@ def one(k, raw):
             why = CRASHES[-1]
             if any(child("look", path, "off") is None for _ in range(2)):
                 return "blender", ""
-            return "crash", why
+            return "crash", where(raw, at) + "\n" + why
         if not got["opened"]:
             return "refused", ""
         if got["n"] < STEPS and not got["said"]:
-            return "silent", json.dumps(got)
+            return "silent", where(raw, at) + " " + json.dumps(got)
         if got["wrong"]:
-            return "wrong", json.dumps(got)
+            return "wrong", where(raw, at) + " " + json.dumps(got)
         return "said" if got["said"] else "whole", ""
     finally:
         os.remove(path)
@@ -308,7 +327,7 @@ def test_damage_everywhere_in_the_file():
         count[what] = count.get(what, 0) + 1
     print(f"  {N} damaged files: {count} (blender: it crashes without Hindsight too)")
     bad = [(k, what, why) for k, what, why in res if what in ("crash", "silent", "wrong")]
-    for b in bad[:6]:
+    for b in sorted(bad, key=lambda b: b[1])[:12]:
         print("   ", *b)
     assert not bad, f"{len(bad)} of {N}: {count}"
     assert count.get("not done", 0) <= N // 3 and count.get("said", 0) + count.get("whole", 0) > N // 4, count
@@ -318,6 +337,7 @@ if __name__ == "__main__":
     if "child" in sys.argv:
         _c, GOOD_FROM, out_path, what, *rest = sys.argv[sys.argv.index("child"):]
         GOOD = GOOD_FROM
+        faulthandler.enable()       # Blender itself ignores PYTHONFAULTHANDLER
         try:
             res_ = {"change": change, "look": look, "broken": broken}[what](*rest) or {}
         except Exception:
