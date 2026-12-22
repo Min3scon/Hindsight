@@ -239,6 +239,16 @@ def test_remove_data_in_sculpt_mode():
     assert stored == {"Cube": None}, f"ids in the saved file: {stored}"
 
 
+def test_save_before_the_first_stroke():
+    """Saving in Sculpt Mode takes the unused id off (D30); the strokes after the save are recorded all the same."""
+    H.fresh()
+    ob, states = cube()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_buttons_"), "work.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    runtime.tick()
+    walk(ob, states + sculpt(ob, 20, 21))
+
+
 def test_remove_data_then_hindsight_off():
     """#339: taking the data out and then turning Hindsight off leaves nothing of it for the next save."""
     H.fresh()
