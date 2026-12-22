@@ -76,6 +76,19 @@ def test_blenders_undo_lands_on_a_shape_no_step_has():
         every_jump_right(want, (first, 1, 3, 0, 4))
 
 
+def test_the_same_in_sculpt_mode():
+    for extra, at in ((0, 3), (0.77, 1)):
+        want = scene()["E"]
+        runtime._goto_history(hist(), 1, True)
+        C.view_layer.objects.active = bpy.data.objects["E"]
+        bpy.ops.object.mode_set(mode="SCULPT")
+        runtime._WROTE.discard(runtime.obj_uid(C.object))       # with it the mesh is put back, another rule
+        undone_to(want[3] + np.float32(extra))
+        assert hist().cursor == at and len(hist().entries) == 4, (extra, hist().cursor, len(hist().entries))
+        every_jump_right(want, (4, 1, 3, 0))
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
 def test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape():
     want = scene()["E"]
     runtime._goto_history(hist(), 1, True)
@@ -110,6 +123,7 @@ def test_a_jump_that_cant_be_right_moves_no_object():
 if __name__ == "__main__":
     H.run(test_blenders_undo_lands_two_steps_away)
     H.run(test_blenders_undo_lands_on_a_shape_no_step_has)
+    H.run(test_the_same_in_sculpt_mode)
     H.run(test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape)
     H.run(test_a_jump_that_cant_be_right_moves_no_object)
     H.finish()

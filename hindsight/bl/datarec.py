@@ -1680,7 +1680,8 @@ def _written(ob, written):
 def on_undo(direction: str = "undo") -> None:
     """After Blender's undo or redo: re-read tracked datablocks. If they now match the state before
     (undo) or after (redo) a Hindsight jump, the cursor follows; if they match a neighbouring step,
-    the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
+    the cursor moves there, or to the step whose recorded shape the mesh has; anything else
+    leaves state and cursor, and the next jump writes the mesh whole (nothing is recorded)."""
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
@@ -1764,7 +1765,7 @@ def _on_undo(direction: str):
         elif mesh_step is not None and not held:
             # over more than one step, or to a shape no step has: its state stays the recorded one, so that no
             # difference is ever added to the other, and the next jump writes the mesh whole
-            p = None if h.uid in moved else _undone_to(h, uid, st, mesh_step, vals)
+            p = None if h.uid in moved else undone_to(h, uid, st, mesh_step, vals)
             if p is None:
                 h.loose.add(uid)
             else:
@@ -1789,7 +1790,7 @@ def _on_undo(direction: str):
     return moved
 
 
-def _undone_to(h, uid: str, st, mesh_step, vals: dict) -> int | None:
+def undone_to(h, uid: str, st, mesh_step, vals: dict) -> int | None:
     """The position whose recorded data Blender's undo or redo put back by crossing more than one step: the mesh by its
     checksums, the values by crossing the records. None if there is none, or other objects' steps are in between."""
     new = st.copy()

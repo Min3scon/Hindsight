@@ -934,8 +934,10 @@ def _leave_shared(obj, uid) -> None:
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = ()):
-    """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = (),
+           _undo: bool = False):
+    """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: Blender's undo
+    or redo changed it, not the user: never a step."""
     if obj is None or obj.type != "MESH":
         return None
     uid = obj_uid(obj, create=True)
@@ -960,7 +962,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _STATES[uid] = _STATES[ou]
                 return None
             _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid))
+            return commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
     if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1048,6 +1050,15 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
+        p = datarec.undone_to(h, uid, st, step, st.values)     # over more than one step
+        if p is not None:
+            h.cursor = p
+            UNDO_MOVES[0] += 1
+            _apply_to_state(st, step)
+            h.note(uid, st)
+            _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+            tag_redraw_all()
+            return None
         if uid in _WROTE and mode in RECORD_MODES:
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
@@ -1058,6 +1069,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # Global Undo off a jump isn't on Blender's undo). Blender's undo never records a step
             # or drops later ones: put the mesh back and say so.
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
+            return None
+        if _undo:
+            h.loose.add(uid)      # its state stays the recorded one: the next jump writes the mesh whole
             return None
     if h is not None:
         fut = h.future_count()
@@ -1479,7 +1493,7 @@ def _after_native_undo() -> None:
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
-            commit(obj)
+            commit(obj, _undo=True)
     elif obj is not None and obj.type == "MESH" and obj.mode == "EDIT" and edit_steps_on(obj):
         if obj_uid(obj) in _STATES:
             commit_edit(obj, "Edit")
