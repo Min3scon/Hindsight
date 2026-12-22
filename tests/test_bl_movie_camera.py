@@ -8,6 +8,7 @@ The model glows red, so its pixels are told from the floor's.
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil
 import tempfile
+import types
 
 import bpy
 import numpy as np
@@ -15,7 +16,7 @@ from bpy_extras.object_utils import world_to_camera_view
 
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import camrig, runtime
+from hindsight.bl import camrig, movie, runtime
 
 C = bpy.context
 TMP = tempfile.mkdtemp(prefix="hs_moviecam_")
@@ -61,6 +62,17 @@ def start():
     runtime.set_global(C, True)
 
 
+def _camera(sc):
+    """The camera as the render has it: the render plays its keys on a copy, the object itself stays put."""
+    cam = sc.camera
+    m = cam.matrix_world.copy()
+    if cam.animation_data is not None:
+        for fc in movie.action_fcurves(cam.animation_data):
+            if fc.data_path == "location":
+                m[fc.array_index][3] = fc.evaluate(sc.frame_current)
+    return types.SimpleNamespace(matrix_world=m, data=cam.data)
+
+
 def film(name, frames_per_step):
     """Render the time lapse. Per frame: the camera's place, what is projected where, and the picture."""
     sc = C.scene
@@ -76,7 +88,7 @@ def film(name, frames_per_step):
     seen = []
 
     def look(scene, *_):
-        cam, box = scene.camera, {}
+        cam, box = _camera(scene), {}
         for ob in scene.objects:
             if ob.type == "MESH":
                 p = [world_to_camera_view(scene, cam, ob.matrix_world @ v.co) for v in ob.data.vertices]
@@ -117,12 +129,15 @@ def film(name, frames_per_step):
 
 
 def check(seen, moves):
+    """`moves`: the camera must move (True), stand still (False), or either (None)."""
     for s in seen:                                      # the whole model, with a margin, in every frame
         if "model" in s:
             assert s["model"][0] >= 0.03, f"frame {s['f']}: the model is cut or has no margin: {s['model']}"
             if s["model"][1] > 0.05:
                 assert s["model px"] is not None and s["model px"][0] >= 1, f"frame {s['f']}: picture {s['model px']}"
     zoom = np.diff(np.log([s["far"] for s in seen]))    # by which factor the distance changes per frame
+    if moves is None:
+        return
     if not moves:
         assert all((s["at"] == seen[0]["at"]).all() for s in seen), "the camera moves"
         return
@@ -145,7 +160,11 @@ def test_still_while_the_size_changes_less_than_3_times():
         shape("Model", lambda c: c * 1.25)
     seen = film("still", 6)
     check(seen, moves=False)
-    assert max(s["model px"][1] for s in seen) > 0.6
+    assert max(s["model px"][1] for s in seen if s["model px"]) > 0.6
+
+
+def _first(seen):
+    return next(s for s in seen if "model" in s)        # the movie starts before the model is there
 
 
 def _thousand(name, factor):
@@ -159,7 +178,7 @@ def _thousand(name, factor):
     seen = film(name, 24)
     check(seen, moves=True)
     assert turns(seen) == 0, "the camera goes back and forth"
-    for s in (seen[0], seen[-1]):                       # filled again once the ease is over
+    for s in (_first(seen), seen[-1]):                  # filled again once the ease is over
         assert s["model px"] is not None and s["model px"][1] > 0.5, (s["f"], s["model px"])
     return seen
 
@@ -180,7 +199,7 @@ def test_grows_steadily():
     seen = film("steady", 12)
     check(seen, moves=True)
     assert turns(seen) == 0, "the camera goes back and forth"
-    assert min(s["model px"][1] for s in seen) > 0.05
+    assert min(s["model px"][1] for s in seen if "model" in s) > 0.05
 
 
 def test_floor():
@@ -201,9 +220,32 @@ def test_floor():
             assert s["floor"][0] >= 0.03, f"frame {s['f']}: the floor is not whole: {s['floor']}"
             if s["step"] == first:
                 assert s["any px"] is not None and s["any px"][0] >= 1 and s["any px"][1] > 0.5, (s["f"], s["any px"])
-    near = [s for s in seen if s["step"] == first + 4]
+    near = [s for s in seen if s["step"] == first + 3]   # 2 s after the floor, 2 s before its edit
     assert near[0]["model px"] is not None and near[0]["model px"][1] > 0.4, f"not eased in: {near[0]['model px']}"
     assert seen[-1]["model px"][1] > 0.4, f"not eased in again: {seen[-1]['model px']}"
+
+
+def test_moves_far():
+    """The same size all the time, 30 times its size further on: not a speck in the picture."""
+    start()
+    add("Model", "primitive_uv_sphere_add", segments=12, ring_count=8)
+    shape("Model", lambda c: c * 1.1)
+    shape("Model", lambda c: c + (60, 0, 0))
+    shape("Model", lambda c: c * 1.1)
+    shape("Model", lambda c: c * 1.1)
+    seen = film("far", 30)
+    check(seen, moves=None)
+    for s in (_first(seen), seen[-1]):
+        assert s["model px"] is not None and s["model px"][1] > 0.4, (s["f"], s["model px"])
+
+
+def test_a_table_top_is_no_floor():
+    start()
+    add("Top", "primitive_cube_add", size=1, scale=(6, 4, 0.2), location=(0, 0, 3))
+    add("Cup", "primitive_uv_sphere_add", segments=12, ring_count=8, radius=0.3, location=(2, 1, 3.4))
+    shape("Cup", lambda c: c * 1.1)
+    add("Leg", "primitive_cube_add", size=1, scale=(0.2, 0.2, 2.9), location=(-2, -1, 1.45))
+    check(film("table", 30), moves=False)
 
 
 def test_what_counts_as_a_floor():
@@ -231,7 +273,8 @@ def test_what_counts_as_a_floor():
 
 
 for f in [test_what_counts_as_a_floor, test_still_while_the_size_changes_less_than_3_times, test_grows_1000_times,
-          test_shrinks_1000_times, test_grows_steadily, test_floor]:
+          test_shrinks_1000_times, test_grows_steadily, test_floor,
+          test_moves_far, test_a_table_top_is_no_floor]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()

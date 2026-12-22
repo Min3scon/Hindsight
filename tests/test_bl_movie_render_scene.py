@@ -189,6 +189,43 @@ def test_render_with_the_users_camera_and_lights():
     same(before, written(sc))
 
 
+def _pictures(sc):
+    assert render(sc) == {"FINISHED"}
+    folder, out = os.path.dirname(sc.render.filepath), []
+    for f in sorted(os.listdir(folder)):
+        img = bpy.data.images.load(os.path.join(folder, f))
+        a = np.empty(len(img.pixels), np.float32)
+        img.pixels.foreach_get(a)
+        bpy.data.images.remove(img)
+        out.append(a)
+    return np.array(out)
+
+
+def test_the_users_lights_and_world_do_not_tint_it():
+    """A red lamp and a bright blue world: the pictures are those of a scene that never had them."""
+    pics = []
+    for tinted in (True, False):
+        sc = scene()
+        w = sc.world
+        if bpy.app.version < (5, 0, 0):
+            w.use_nodes = True
+        nt = w.node_tree
+        nt.nodes.clear()
+        bg, out = nt.nodes.new("ShaderNodeBackground"), nt.nodes.new("ShaderNodeOutputWorld")
+        bg.inputs[0].default_value, bg.inputs[1].default_value = (0.0, 0.1, 1.0, 1.0), 3.0
+        nt.links.new(bg.outputs[0], out.inputs[0])
+        bpy.data.objects["MyLight"].data.color = (1.0, 0.0, 0.0)
+        if not tinted:
+            sc.world = None
+            for ob in [o for o in bpy.data.objects if o.type == "LIGHT"]:
+                bpy.data.objects.remove(ob)
+        before = written(sc)
+        pics.append(_pictures(sc))
+        same(before, written(sc))
+    assert pics[1].max() > 0.2, "nothing lit"
+    assert abs(pics[0] - pics[1]).max() < 0.02, f"tinted: {abs(pics[0] - pics[1]).max():.2f}"
+
+
 def test_render_that_fails():
     sc = scene()
     blocker = os.path.join(TMP, "a_file")
@@ -312,7 +349,8 @@ def test_huge():
 
 
 def test_flat():
-    _whole_in_every_frame("flat", [lambda c: c * (1.0, 1.0, 0.0), lambda c: c * (1.5, 1.0, 1.0)])
+    # not squashed to 0: front and back faces in one place render black in Cycles, whatever lights them
+    _whole_in_every_frame("flat", [lambda c: c * (1.0, 1.0, 0.001), lambda c: c * (1.5, 1.0, 1.0)])
 
 
 def test_growing():
@@ -324,7 +362,8 @@ def test_off_centre():
 
 
 for f in [test_create_time_lapse_adds_nothing_and_keeps_the_range, test_movie_mode_on_and_off_leaves_the_scene, test_render_that_finishes,
-          test_render_with_the_users_camera_and_lights, test_render_that_fails, test_setting_up_that_fails,
+          test_render_with_the_users_camera_and_lights, test_the_users_lights_and_world_do_not_tint_it,
+          test_render_that_fails, test_setting_up_that_fails,
           test_render_job_cancelled, test_save_right_after_the_render, test_crash_then_open, test_no_undo_step,
           test_tiny, test_huge, test_flat, test_growing, test_off_centre]:
     H.run(f)
