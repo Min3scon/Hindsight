@@ -32,6 +32,8 @@ namespace Hindsight.Editor
                     preferences = HindsightSettingsStore.Load(StorePath, AssetDatabase.LoadAssetAtPath<HindsightPreferences>(PreferencesPath));
                     preferences.name = LiveName;
                 }
+                if (preferences.timelapseOutputFolder == HindsightTimelapseFolder.OldDefault)
+                    preferences.timelapseOutputFolder = HindsightTimelapseFolder.Default;
                 return preferences;
             }
         }

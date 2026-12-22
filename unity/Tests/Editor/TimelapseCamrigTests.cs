@@ -509,6 +509,7 @@ namespace Hindsight.Editor.Tests
             savedFrames = prefs.timelapseFrameCount;
             savedFormat = prefs.timelapseFormat;
             savedCamera = prefs.captureCamera;
+            Directory.CreateDirectory(OutputFolder);   // a chosen folder that is gone is not made again
             prefs.timelapseOutputFolder = OutputFolder;
             prefs.timelapseCenterPointId = string.Empty;
             prefs.timelapseFrameCount = 1000;             // one frame per step

@@ -60,8 +60,8 @@ namespace Hindsight.Editor
         public int previewOperationsPerUpdate = 256;
         [Range(1, 128), Tooltip("Maximum scene root objects cloned during each Editor update when opening a preview.")]
         public int previewRootsPerUpdate = 8;
-        [Tooltip("Project-relative folder where Hindsight timelapses are saved.")]
-        public string timelapseOutputFolder = "Assets/Plugins/Hindsight/Exports";
+        [Tooltip("Project-relative folder where Hindsight timelapses are saved: Timelapses, beside Assets, unless you choose another. For a folder outside the project use Hindsight Settings.")]
+        public string timelapseOutputFolder = HindsightTimelapseFolder.Default;
         /// <summary>#185: 10 minutes at 30 fps; every step of a shorter history is a frame.</summary>
         internal const int MaxTimelapseFrames = 18000;
         [Range(2, MaxTimelapseFrames), Tooltip("Every step is a frame up to this limit; past it, steps are sampled evenly across the history.")]

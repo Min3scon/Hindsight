@@ -112,6 +112,34 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void AnOutputFolderOutsideTheProjectIsKeptInTheUsersOwnPreferencesOnly()
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            string saved = prefs.timelapseOutputFolder, savedOutside = HindsightTimelapseExport.OutsideFolder;
+            string outside = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "hs-outside-" + System.Guid.NewGuid().ToString("N")));
+            Directory.CreateDirectory(outside);
+            try
+            {
+                Assert.IsTrue(HindsightTimelapseExport.TrySetOutputFolder(prefs, outside));
+                HindsightSettings.Save();
+                Assert.AreEqual(outside, Path.GetFullPath(HindsightTimelapseExport.OutsideFolder));
+                Assert.AreEqual(saved, prefs.timelapseOutputFolder);
+                StringAssert.DoesNotContain(Path.GetFileName(outside), File.ReadAllText(HindsightSettings.StorePath));
+
+                Assert.IsTrue(HindsightTimelapseExport.TrySetOutputFolder(prefs, "Timelapses"), "back into the project");
+                Assert.IsNull(HindsightTimelapseExport.OutsideFolder);
+                Assert.AreEqual("Timelapses", prefs.timelapseOutputFolder);
+            }
+            finally
+            {
+                HindsightTimelapseExport.OutsideFolder = savedOutside;
+                prefs.timelapseOutputFolder = saved;
+                HindsightSettings.Save();
+                Directory.Delete(outside);
+            }
+        }
+
+        [Test]
         public void AnUnreadableStoreFallsBackToTheDefaults()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));

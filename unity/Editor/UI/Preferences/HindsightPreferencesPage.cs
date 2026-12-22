@@ -92,6 +92,12 @@ namespace Hindsight.Editor.Preferences
                     var pf = field == "recordingEnabled" ? new PropertyField(prop, HindsightSettings.RecordLabel.text) : new PropertyField(prop);
                     pf.BindProperty(prop);
                     root.Add(pf);
+                    if (field == nameof(prefs.timelapseOutputFolder) && HindsightTimelapseExport.OutsideFolder != null)
+                    {
+                        var outside = new Label("Time lapses are saved in " + HindsightTimelapseExport.OutsideFolder + " until you change this folder.");
+                        root.Add(outside);
+                        outside.TrackPropertyValue(prop, _ => { HindsightTimelapseExport.OutsideFolder = null; outside.style.display = DisplayStyle.None; });
+                    }
                 }
                 if (section.Title == "History") root.Add(HindsightHistoryLimits.ReadoutLabel());
             }
