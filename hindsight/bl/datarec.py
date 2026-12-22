@@ -920,6 +920,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if fast and _same_values(st.values, new):
                 changes = {}
             else:
+                st.values.update(adapters.groups.as_now(st.values, new))    # (an older build's records)
                 _settle_driven(st, new)
                 changes = _diff(st.values, new)
         if changes and not (made or gone):

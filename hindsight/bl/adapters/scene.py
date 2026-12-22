@@ -15,7 +15,7 @@ from .keys import (
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, scene_loose, write_loose
 from .snapshots import _snapshots_back
 from .materials import capture_tree, group_owner_map, write_material, write_tree
-from .groups import group_record, write_groups
+from .groups import group_record, groups_written, write_groups
 from .objects import _recreate_object, _remove_object, reparent
 
 
@@ -47,6 +47,7 @@ class SceneAdapter(Adapter):
         return out
 
     def write(self, idb, values: dict, recorded=None) -> None:
+        groups_written()
         write_id_props(idb, values)             # D114: custom properties and add-on data
         st = values.get("settings")
         uses = st.get("scene", {}).get("world") if isinstance(st, dict) else None

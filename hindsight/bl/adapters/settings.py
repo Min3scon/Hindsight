@@ -6,7 +6,7 @@ import contextlib
 from .. import idmap, log
 from .core import ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .keys import (
-    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
+    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _EXT_GROUPS, _GEOM_CACHE, _MAT_CACHE,
     _OBMAT_CACHE, _VAL_CACHE)
 from .materials import group_owner_map
 
@@ -126,6 +126,7 @@ def value_changed(idb) -> None:
         _EXT_CACHE.pop(idb.session_uid, None)
         for o in _EXT_DEPS.pop(idb.session_uid, ()):
             _EXT_CACHE.pop(o, None)
+            _EXT_GROUPS.pop(o, None)
         if isinstance(idb, (bpy.types.Material, bpy.types.NodeTree)) and _OBMAT_CACHE:
             _OBMAT_CACHE.clear()        # its users' records are read again (cheap: records are kept)
 

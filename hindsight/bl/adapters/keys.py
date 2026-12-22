@@ -15,6 +15,7 @@ ANIMATED = "~animated"    # stands in for a value an animation or driver sets (n
 # object until the object or something it depends on changes (datarec.on_update calls
 # value_changed), an operator ends with it selected, or Hindsight writes it.
 _EXT_CACHE: dict = {}        # object session_uid -> values
+_EXT_GROUPS: dict = {}       # object session_uid -> (what brings it node groups, what it records of them)
 _EXT_DEPS: dict = {}         # session_uid of a datablock -> session_uids of the objects using it
 
 

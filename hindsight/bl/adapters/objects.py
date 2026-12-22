@@ -17,11 +17,11 @@ from .idprops import (
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
 from .keys import (
     ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
-    NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
+    NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _EXT_GROUPS, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_material, write_material_slots)
-from .groups import note_groups, write_groups
+from .groups import groups_written, note_groups, write_groups
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, constraint_row, users_collection
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
@@ -84,6 +84,8 @@ class ObjectAdapter(Adapter):
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
         _EXT_CACHE.pop(idb.session_uid, None)
+        _EXT_GROUPS.pop(idb.session_uid, None)
+        groups_written()
         from .loose import _make_loose_again
         _make_loose_again(values, recorded, {"ng": NG_PREFIX})       # #253: a jump back deleted the groups made in a step
         write_groups(values)                    # D126: node groups before the modifiers using them

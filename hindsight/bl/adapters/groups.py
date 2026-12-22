@@ -1,9 +1,12 @@
 """Data adapters: node groups, their sockets and panels (see ADAPTERS.md)."""
 from __future__ import annotations
+
+import bpy
 from .. import idmap, log
-from .core import _UI_PROPS, _note_ref, set_struct_values, struct_values
+from .core import _UI_PROPS, _note_ref, same, set_struct_values, struct_values
 from .idprops import anim_of, id_props, write_id_props
-from .keys import META_PREFIX, NGA_PREFIX, NG_PREFIX, _MAT_CACHE
+from .keys import (
+    META_PREFIX, NGA_PREFIX, NG_PREFIX, _EXT_CACHE, _EXT_DEPS, _EXT_GROUPS, _MAT_CACHE)
 from .materials import _MAT_OWNER_OF, capture_tree, group_owner_map, groups_of, write_tree
 
 
@@ -56,6 +59,84 @@ def group_record(ng, owner=None) -> dict:
         if p != rec.get("props"):
             rec = _MAT_CACHE[k] = {**rec, "props": p}
     return rec
+
+
+_SEEN: dict = {}             # node group session_uid -> what look_at_groups found last
+
+
+def _look(g, owners) -> tuple:
+    own = None
+    for k in g.keys():
+        if k != idmap.UID_PROP:
+            own = id_props(g)
+            break
+    else:
+        five = getattr(g, "bl_system_properties_get", None)
+        if g.asset_data is not None or (five is not None and five() is not None):
+            own = id_props(g)
+    return (g.users, g.use_fake_user, owners and owners.get(g.as_pointer()), g.name, own,
+            None if g.animation_data is None else anim_of(g))
+
+
+def look_at_groups() -> None:
+    """Once per frame: what of a node group can change without the depsgraph saying so (#256: its name, fake user and
+    properties; its animation; who records it). The objects using one that changed are read again, all others keep
+    their values."""
+    fc = idmap.frame_cache()
+    if fc is not None:
+        if "ng_seen" in fc:
+            return
+        fc["ng_seen"] = True
+    now, owners = {}, None
+    for g in bpy.data.node_groups:
+        if g.library is None:
+            shared = g.users > 1 + g.use_fake_user
+            if shared and owners is None:
+                owners = group_owner_map()
+            now[g.session_uid] = _look(g, owners if shared else None)
+    if now == _SEEN:
+        return
+    if now.keys() != _SEEN.keys() or any(v[0] != _SEEN[k][0] for k, v in now.items()):
+        _EXT_GROUPS.clear()                 # made, removed, or used somewhere else: whose it is may be new
+    else:
+        for k, v in now.items():
+            if v != _SEEN[k]:
+                _forget_users(k)
+    _SEEN.clear()
+    _SEEN.update(now)
+
+
+def _forget_users(sid) -> None:
+    for o in _EXT_DEPS.pop(sid, ()):
+        _EXT_CACHE.pop(o, None)
+        _EXT_GROUPS.pop(o, None)
+
+
+def groups_written() -> None:
+    """A jump wrote values: node groups are looked at again in the same frame."""
+    fc = idmap.frame_cache()
+    if fc is not None:
+        fc.pop("ng_seen", None)
+
+
+def as_now(old: dict, new: dict) -> dict:
+    """What of new says the same as old, which a build from before #253 and #256 recorded: that one left out a group's
+    properties, which panel its rows are in, and what making it again needs."""
+    out = {}
+    for k, v in new.items():
+        aid, p = k
+        if p.startswith(NG_PREFIX) and isinstance(v, dict) and isinstance(o := old.get(k), dict):
+            rows, was = v.get("iface") or [], o.get("iface") or []
+            older = any(r[0] == "PANEL" and len(r) < 7 for r in was)
+            if older or "props" not in o:
+                w = {**v, "iface": [r[:6] for r in rows]} if older else dict(v)
+                if "props" not in o:
+                    w.pop("props", None)
+                if same(o, w):
+                    out[k] = v
+        elif p.startswith(META_PREFIX) and k not in old and (aid, NG_PREFIX + p[len(META_PREFIX):]) in old:
+            out[k] = v
+    return out
 
 
 def owned_groups(ob) -> dict:
@@ -167,6 +248,7 @@ def write_group(gu: str, rec) -> None:
     if ng is None or not isinstance(rec, dict):
         return
     _MAT_CACHE.pop(ng.session_uid, None)
+    _forget_users(ng.session_uid)
     try:
         write_interface(ng, rec.get("iface"))
         if rec.get("tree"):

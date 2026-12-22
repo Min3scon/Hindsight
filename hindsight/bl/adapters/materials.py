@@ -8,7 +8,7 @@ from .core import _UI_PROPS, _note_ref, animated_paths, set_struct_values, struc
 from .addons import _SEEN as _ADDON_SEEN, note_type
 from .idprops import anim_of, id_props
 from .keys import (
-    ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS,
+    ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _EXT_GROUPS,
     _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 
 
@@ -48,6 +48,7 @@ def material_changed(idb) -> str | None:
 def forget_materials() -> None:
     _EXT_CACHE.clear()
     _EXT_DEPS.clear()
+    _EXT_GROUPS.clear()
     _OBMAT_CACHE.clear()
     _BONES_CACHE.clear()
     _MAT_GROUPS.clear()
