@@ -20,7 +20,7 @@ from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
-from . import adapters, guard, idmap, log, rigmark
+from . import adapters, guard, idmap, log, naming, rigmark
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -758,7 +758,8 @@ def _last_ops_info():
 def _last_label(default: str = "Change") -> str:
     with contextlib.suppress(Exception):
         ops = bpy.context.window_manager.operators
-        if len(ops):
+        # an operator of Hindsight changes nothing itself: what is found now is named after what changed
+        if len(ops) and not ops[-1].bl_idname.startswith("HINDSIGHT_OT_"):
             return ops[-1].bl_label or default
     return default
 
@@ -1199,13 +1200,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 step.extra = dict(step.extra or {}, **extra)
         else:
             mode = getattr(idb, "mode", "OBJECT") or "OBJECT"
+            name = naming.step_name(idb, changes, label) if label == "Change" else label
             if settled and label == "Change" and not extra and group is None:
-                cont = _continue(h, uid, records, began)
+                cont = _continue(h, uid, records, began, name)
                 if cont is not None:
                     _apply_continued(h, st, uid, cont, records)
                     steps.append(cont)
                     continue
-            step = Step(seq=rt.reg().new_seq(), label=label, mode=mode, target=uid, time=_now(),
+            step = Step(seq=rt.reg().new_seq(), label=name, mode=mode, target=uid, time=_now(),
                         kind=DATA, records=records, extra=extra)
             if settled and label == "Change" and not extra and group is None:
                 _RECENT[uid] = (step.seq, _now())
@@ -1290,8 +1292,8 @@ def _same_value(a, b) -> bool:
         return False
 
 
-def _continue(h, uid, records, began=None):
-    """D147: the step this change continues, merged with it: a "Change" step committed by the settle
+def _continue(h, uid, records, began=None, name="Change"):
+    """D147: the step this change continues, merged with it: a step of the same name committed by the settle
     timer less than CONTINUE seconds ago, still the newest step of the history (a UI drag whose redraws
     were slow enough for the timer to commit in the middle of it). The merged step goes from the older
     step's old values to the new values; None when this change is not a continuation."""
@@ -1305,7 +1307,7 @@ def _continue(h, uid, records, began=None):
         prev = h.entries[-1].load()
     except Exception:
         return None
-    if prev.kind != DATA or prev.label != "Change" or prev.extra or prev.target != uid:
+    if prev.kind != DATA or prev.label != name or prev.extra or prev.target != uid:
         return None
     by = {}
     for r in prev.records:
@@ -1321,7 +1323,7 @@ def _continue(h, uid, records, began=None):
         d = {p: (o, n) for p, (o, n) in d.items() if not _same_value(o, n)}
         if d:
             out.append(DataChange(a, uid, d))
-    return Step(seq=prev.seq, label="Change", mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
+    return Step(seq=prev.seq, label=name, mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
 
 
 def _apply_continued(h, st, uid, step, records) -> None:
