@@ -357,7 +357,8 @@ namespace Hindsight.Editor.Tests
         private static readonly string[] Paces =
         {
             "scene 0", "scene 1", "scene 2", "scene 3", "scene slow", "scene dragged 0", "scene dragged 1", "scene dragged slow",
-            "object 0", "object 1", "object 2", "object slow", "scene two 0", "scene two 1", "scene two slow", "object two 1"
+            "object 0", "object 1", "object 2", "object slow", "scene two 0", "scene two 1", "scene two slow", "object two 1",
+            "scene elsewhere 0", "scene elsewhere 1", "scene elsewhere 2", "scene elsewhere slow", "object elsewhere 0", "object elsewhere 1"
         };
 
         /// <summary>Seven steps, back to step 3 (the scene, or the object alone as its own view does), then Ctrl+Z and
@@ -382,6 +383,9 @@ namespace Hindsight.Editor.Tests
             yield return Edit(cube.GetComponent<MeshRenderer>(), r => r.enabled = false);
             AssertAt(sceneId, 7, 7);
 
+            // A selection or a window's setting is an Undo group too, one the recorder has no step for.
+            var elsewhere = new TextAsset { hideFlags = HideFlags.DontSave };
+            if (pace.Contains("elsewhere")) yield return Edit(elsewhere, t => t.name = "before");
             if (pace.StartsWith("object")) Jumps.RestoreObject(sceneId, HindsightSceneCapture.GetObjectIdForHistory(cube), start + 3);
             else
                 for (int step = pace.Contains("dragged") ? 6 : 3; step >= 3; step--)
@@ -390,6 +394,7 @@ namespace Hindsight.Editor.Tests
                     yield return Settled();
                 }
             yield return Settled();
+            if (pace.Contains("elsewhere")) yield return Edit(elsewhere, t => t.name = "after");
             int length = Jumps.Length(sceneId), position = Jumps.Position(sceneId);
 
             for (int i = 0; i < 5; i++) { Undo.PerformUndo(); yield return Wait(pace); }
