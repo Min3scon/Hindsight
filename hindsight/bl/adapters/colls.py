@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from .. import idmap, log
 from .core import _UI_PROPS, set_struct_values, struct_values
-from .keys import COLL_NAMES, _RECREATED
+from .keys import COLL_NAMES, COLL_SETTINGS, _RECREATED
 from .meshlists import _give_name
 from .settings import _ID_SKIP
 
@@ -38,7 +38,7 @@ def collection_settings(sc) -> dict:
         stack = list(vl.layer_collection.children)
         while stack:
             lc = stack.pop()
-            cu = idmap.uid_of(lc.collection)
+            cu = idmap.ref_of(lc.collection)
             if cu:
                 rows[cu] = [bool(getattr(lc, f)) for f in _LC_FLAGS]
             stack.extend(lc.children)
@@ -55,7 +55,7 @@ def write_collection_settings(sc, rec) -> None:
             if c is not None and isinstance(v, dict):
                 set_struct_values(c, v)
         for vl in sc.view_layers:
-            rows = (rec.get("layers") or {}).get(vl.name)
+            rows = idmap.refs_now((rec.get("layers") or {}).get(vl.name))
             if not rows:
                 continue
             if vl.layer_collection is None:
@@ -63,7 +63,7 @@ def write_collection_settings(sc, rec) -> None:
             stack = list(vl.layer_collection.children)
             while stack:
                 lc = stack.pop()
-                want = rows.get(idmap.uid_of(lc.collection))
+                want = rows.get(idmap.ref_of(lc.collection))
                 if want:
                     for f, w in zip(_LC_FLAGS, want):     # Exclude first: it changes the others
                         if bool(getattr(lc, f)) != w:
@@ -74,24 +74,77 @@ def write_collection_settings(sc, rec) -> None:
 
 
 def collection_tree(scene) -> list:
-    """The scene's collections as [[id, name, parent id or "scene"], ...] in tree order."""
+    """The scene's collections as [[id, name, parent id or "scene"], ...] in tree order. A collection
+    linked from another file is a row (#359); what is inside it belongs to that file and is not."""
     rows = []
 
     def walk(c, parent):
         for ch in c.children:
-            u = idmap.claim(ch)
+            u = idmap.ref_of(ch)
             rows.append([u, ch.name, parent])
             if u:
                 COLL_NAMES[u] = ch.name
-            walk(ch, u)
+            if ch.library is None:
+                walk(ch, u)
     walk(scene.collection, "scene")
     return rows
+
+
+def _row_id(u, name: str):
+    """The id of a recorded row. Before #359 a linked collection was recorded with the id it has in its
+    own file, or None: such a row means the linked collection of that name."""
+    if idmap.find(u) is None:
+        for c in bpy.data.collections:
+            if c.library is not None and c.name == name and c.get(idmap.UID_PROP) == u:
+                return idmap.ref_of(c)
+    return idmap.refs_now(u)
+
+
+def _rows_now(rows: list) -> list:
+    """Recorded rows as collection_tree gives them now: before #359 what is inside a linked collection had rows too."""
+    out, linked = [], {None}
+    for u, name, p in rows:
+        if p in linked:
+            linked.add(u)
+            continue
+        new = _row_id(u, name)
+        if new != u:
+            linked.add(u)
+        out.append([new, name, p])
+    return out
+
+
+def update_older_rows(values: dict, new: dict, changes: dict) -> None:
+    """The first comparison after a file from before #359 is opened: its rows for linked collections become
+    those of now in the baseline (values) and in changes, so they are no step."""
+    k, ks = ("scene", "collections"), ("scene", COLL_SETTINGS)
+    old = values.get(k)
+    rows = _rows_now(old) if isinstance(old, list) and isinstance(new.get(k), list) else old
+    if rows == old:
+        return
+    values[k] = rows
+    sets, now = values.get(ks), new.get(ks)
+    if isinstance(sets, dict) and isinstance(now, dict):
+        refs = {c.get(idmap.UID_PROP): idmap.ref_of(c) for c in bpy.data.collections if c.library is not None}
+        layers = {}
+        for vl, flags in (sets.get("layers") or {}).items():
+            # not recorded before (the library's file was made without Hindsight): as it is now
+            layers[vl] = {u: f for u, f in now["layers"].get(vl, {}).items() if u.startswith(idmap.LIB_PREFIX)}
+            layers[vl].update((refs.get(u, u) if idmap.find(u) is None else u, f) for u, f in flags.items())
+        values[ks] = dict(sets, layers=layers)
+    for key in (k, ks):
+        if key in changes:
+            changes[key] = (values.get(key), new[key])
+            if values.get(key) == new[key]:
+                del changes[key]
 
 
 def _write_collection_tree(scene, want: list) -> None:
     """Make the scene's collection tree match: collections taken out are only unlinked (their
     objects and the datablock stay, so an object step can still put objects back in them),
-    collections that no longer exist are made again with their id and name."""
+    collections that no longer exist are made again with their id and name. A linked one that is no
+    longer in the file can't be made here: a note says so."""
+    want = _rows_now(want)
     if collection_tree(scene) == want:
         return
 
@@ -101,19 +154,24 @@ def _write_collection_tree(scene, want: list) -> None:
     for u, _n, p in collection_tree(scene)[::-1]:            # children before parents
         if (u, p) not in want_links:
             par, ch = coll(p), idmap.find(u)
-            if par is not None and ch is not None and ch.name in par.children:
+            if par is not None and ch is not None and ch in par.children[:]:
                 par.children.unlink(ch)
     names = {u: name for u, name, _p in want}
     for u, name, p in want:
-        ch = idmap.find(u)
+        ch, par = idmap.find(u), coll(p)
+        if par is None:
+            continue
+        if ch is None and (not u or u.startswith(idmap.LIB_PREFIX)):
+            log.error_once(("linked_gone", name), f"the linked collection {name} is no longer in this file: "
+                                                  "link it again to see it at these steps")
+            continue
         if ch is None:
             ch = bpy.data.collections.new(name)
             ch[idmap.UID_PROP] = u
             idmap.note(ch, u)
             _RECREATED.add(u)
         _give_name(ch, name, names)
-        par = coll(p)
-        if par is not None and ch.name not in par.children:
+        if ch not in par.children[:]:         # not by name: a linked and a local one can share it
             par.children.link(ch)
     # child order: relink the children of a parent whose order differs
     order = {}
@@ -123,10 +181,10 @@ def _write_collection_tree(scene, want: list) -> None:
         par = coll(p)
         if par is None:
             continue
-        have = [idmap.uid_of(c) for c in par.children]
+        have = [idmap.ref_of(c) for c in par.children]
         if [k for k in have if k in kids] != kids:
             for k in kids:
                 c = idmap.find(k)
-                if c is not None and c.name in par.children:
+                if c is not None and c in par.children[:]:
                     par.children.unlink(c)
                     par.children.link(c)

@@ -659,9 +659,11 @@ def _inverse_matches(new: Step, old: Step, st: MeshState, inverse: bool) -> bool
             if s1.counts != s2.counts:
                 return False
             for k in set(s1.arrays) | set(s2.arrays):
-                if k not in s1.arrays or k not in s2.arrays:
+                a, b = s1.arrays.get(k), s2.arrays.get(k)      # bit for bit, without a bytes copy of each mesh
+                if a is None or b is None:
+                    if tuple(split_key(k)) in meshio.ZERO_IF_ABSENT and not np.any(b if a is None else a):
+                        continue        # Edit Mode dropped it: the same mesh (_observe makes no step of it either)
                     return False
-                a, b = s1.arrays[k], s2.arrays[k]      # bit for bit, without a bytes copy of each mesh
                 if a.dtype != b.dtype or not np.array_equal(view_bits(a), view_bits(b)):
                     return False
             return True
@@ -735,7 +737,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
             if old.size != new.size:
                 continue
             d = D.diff(key, old, new, (True, True))
-        if d is not None:
+        if d is not None and (len(d.idx) or (name, domain, dtn) not in meshio.ZERO_IF_ABSENT):
             deltas.append(d)
     meshio.keep_buffers(keys)
     if not deltas:
@@ -2191,16 +2193,13 @@ OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so its 
 
 
 def _override_key(idb):
-    """[library file, name of the linked datablock] of a library override, else None."""
+    """The reference to the linked datablock of a library override, else None."""
     ol = getattr(idb, "override_library", None)
     ref = getattr(ol, "reference", None) if ol is not None else None
-    lib = getattr(ref, "library", None) if ref is not None else None
-    if lib is None:
-        return None
-    return [type(idb).__name__, idmap.lib_path(lib), ref.name]
+    return idmap.ref_of(ref) if getattr(ref, "library", None) is not None else None
 
 
-OVERRIDES_KEY = "~overrides"   # D109: in Registry.saved, {id: [type, library file, name]} of overrides
+OVERRIDES_KEY = "~overrides"   # D109: in Registry.saved, {id: reference to the linked datablock} of overrides
 
 
 def override_ids() -> dict:
@@ -2226,15 +2225,17 @@ def restamp_overrides(saved) -> int:
         return 0
     want = {}
     for u, k in m.items():
-        if isinstance(k, list) and len(k) == 3 and idmap.find(u) is None:
-            want.setdefault(tuple(k), []).append(u)
+        if isinstance(k, list) and len(k) == 3:      # older files: [type, library file, name]
+            k = idmap.LIB_PREFIX + idmap._LIB_SEP.join(("collections" if k[0] == "Collection" else "objects", *k[1:]))
+        if isinstance(k, str) and idmap.find(u) is None:
+            want.setdefault(idmap.refs_now(k), []).append(u)
     n = 0
     for col in (bpy.data.objects, bpy.data.collections):
         for idb in col:
             k = _override_key(idb)
-            if k is None or tuple(k) not in want or idb.get(UID_PROP) is not None:
+            if k is None or k not in want or idb.get(UID_PROP) is not None:
                 continue
-            us = want[tuple(k)]
+            us = want[k]
             if len(us) != 1:
                 continue                  # two overrides of one datablock: can't tell them apart
             idb[UID_PROP] = us[0]
