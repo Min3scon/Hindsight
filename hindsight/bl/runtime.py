@@ -1126,6 +1126,8 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         ob = bpy.data.objects.get(name)
         if ob is not None:
             _write_state(ob, st, keys)
+            if (h := history_of(ob)) is not None:
+                h.loose.discard(obj_uid(ob))
             tag_redraw_all()
         return None
     # Never write meshes or switch modes inside Blender's undo handler: do it right after.
@@ -1497,7 +1499,9 @@ def _after_native_undo() -> None:
         if obj_uid(obj) in _STATES:
             commit(obj, _undo=True)
     elif obj is not None and obj.type == "MESH" and obj.mode == "EDIT" and edit_steps_on(obj):
-        if obj_uid(obj) in _STATES and not (h is not None and obj_uid(obj) in h.loose):
+        if obj_uid(obj) in _STATES:
+            if h is not None and obj_uid(obj) in h.loose:
+                _NATIVE_PENDING.add(obj_uid(obj))      # every edit is a step here, so this one is Blender's: put back (D40)
             commit_edit(obj, "Edit")
 
 
@@ -1744,7 +1748,7 @@ def _bases_right(moves, final: bool) -> bool:
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
-        for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose:
+        for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
             st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
             if st is None:
@@ -2172,7 +2176,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     # an object whose mesh isn't its cursor's is written too when its own cursor doesn't move
     going = {hid for hid, _cur in moves}
     moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
-                       if h.loose and h.uid not in going)]
+                       if (h.loose or h.half) and h.uid not in going)]
     if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
         _reenter_edit(context, held)
         return

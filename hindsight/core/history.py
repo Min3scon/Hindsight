@@ -223,6 +223,7 @@ class History:
         self.morph_target = None
         self.sums = {}          # target -> {position id: [{channel: checksum}, one per mesh its state was of there]}, this session
         self.loose = set()      # targets whose mesh isn't what their state says: the next jump writes them whole
+        self.half = set()       # targets a jump that raised can have left half crossed: checked before anything else
         self.first = 0          # id of position 0: the seq of the last step dropped before it
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
@@ -290,7 +291,7 @@ class History:
         self.entries = []
         self.cursor = 0
         self.morph_target = None
-        self.sums, self.loose = {}, set()
+        self.sums, self.loose, self.half = {}, set(), set()
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]
@@ -306,13 +307,17 @@ class History:
         order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
         entries = [self.entries[i] for i in order]
         moving = {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states)
-        for target in moving:
+        for target in moving | (self.loose | self.half) & set(states):     # what is written whole is checked too
             self.check(target, states[target])
         whole = self.loose & set(states)
         for target in whole:
             changed[target] = {TOPO_MARK}        # the mesh holds something else: written whole
         if entries:
-            self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
+            try:
+                self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
+            except Exception:
+                self.half |= {e.target for e in entries if self.sums.get(e.target)}
+                raise
         self.loose -= whole                      # only now: a crossing that raises leaves the mark
         self.cursor = pos
         for target in changed.keys() & set(states):
@@ -352,10 +357,12 @@ class History:
         data is made again in st, from the nearest position whose whole data is at hand (st itself when it is another
         position's, or a step's snapshot), and target is loose. WrongBase, with st as it was, if it can't be."""
         cur, here = self.cursor, self._id(self.cursor)
-        if st.at == (self.uid, here) or not self.seen(target):
+        if st.at == (self.uid, here) or not self.seen(target) and target not in self.half:
+            self.half.discard(target)
             return
         if self.fits(target, cur, st):
             st.at = (self.uid, here)
+            self.half.discard(target)
             return
         p = self.find(target, st)
         starts = [] if p is None else [(abs(p - cur), p, None)]
@@ -378,6 +385,7 @@ class History:
             if self.fits(target, cur, tmp):
                 st.set_snapshot(Snapshot(dict(tmp.counts), tmp.arrays))
                 st.at = (self.uid, here)
+                self.half.discard(target)
                 self.loose.add(target)
                 return
         raise WrongBase(f"{target}: the data is not that of step {cur}")
