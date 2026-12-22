@@ -238,8 +238,12 @@ def _fcurve_coll(action, ident, create: bool):
             if not create or not ident:
                 return None, None
             slot = action.slots.new(id_type=_SLOT_TYPES.get(ident[:2], "OBJECT"), name=ident[2:])
-        cb = (anim_utils.action_ensure_channelbag_for_slot(action, slot) if create
-              else anim_utils.action_get_channelbag_for_slot(action, slot))
+        if create:      # (anim_utils.action_ensure_channelbag_for_slot, which 4.4 and 4.5 don't have)
+            layer = action.layers[0] if action.layers else action.layers.new("Layer")
+            strip = layer.strips[0] if layer.strips else layer.strips.new(type="KEYFRAME")
+            cb = strip.channelbag(slot, ensure=True)
+        else:
+            cb = anim_utils.action_get_channelbag_for_slot(action, slot)
         return (cb.fcurves if cb is not None else None), cb
     return action.fcurves, None
 
