@@ -10,6 +10,7 @@ import bmesh
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
+from tests import t1_real_undo as RU
 from hindsight.bl import idmap, log, meshio, prefs, runtime
 from hindsight.bl.adapters import colls
 from hindsight.core import globaltl
@@ -433,6 +434,35 @@ def uv_map_added_and_removed():
            lambda: D.objects["Odd"].data.uv_layers.remove(D.objects["Odd"].data.uv_layers["E"])])
 
 
+def raise_first():
+    bm = bmesh.from_edit_mesh(D.objects["Odd"].data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].co.z += 1.0
+    bmesh.update_edit_mesh(D.objects["Odd"].data)
+
+
+def undo_over_a_deleted_mesh():
+    """Blender's own undo and redo over 'all points deleted': the step before it is found again"""
+    for parts in ((CUBE[0], [(0, 1), (1, 3)]), (CUBE[0], (), CUBE[1])):
+        H.fresh()
+        mesh("Odd", *parts)
+        mesh("Z", CUBE[0], (), CUBE[1])
+        L.track_all()
+        L.tick_like("start")
+        r = RU.RealUndo()
+        try:
+            for i, op in enumerate((lambda: move("Odd"), lambda: in_edit("Odd", raise_first), lambda: move("Z"),
+                                    lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="VERT")), lambda: move("Odd"))):
+                r.op(f"op{i}", op)
+            n = length()
+            for d in ["undo"] * r.at + ["redo"] * r.at:
+                _label, problems = r.move(d)
+                L.tick_like("after")
+                assert not problems and length() == n, f"{len(parts)} parts, {d} to {r.at}: {n} -> {length()} steps, {str(problems)[:250]}"
+        finally:
+            r.close()
+
+
 def empty_material_slot():
     mats = lambda: D.objects["Odd"].data.materials
     jumps(lambda: mesh("Odd", CUBE[0], (), CUBE[1]),
@@ -464,7 +494,7 @@ def own_zero_attribute():
 
 
 try:
-    for fn in (moved_folder, other_library_of_one_name, no_folder_names, own_zero_attribute, uv_map_added_and_removed, empty_material_slot,
+    for fn in (moved_folder, other_library_of_one_name, no_folder_names, own_zero_attribute, undo_over_a_deleted_mesh, uv_map_added_and_removed, empty_material_slot,
                no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
                linked_and_local_of_one_name, linked_rows_of_older_files,
                older_file_first_comparison, linked_one_gone):
