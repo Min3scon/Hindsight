@@ -34,7 +34,7 @@ class _Defaults:
 def settings(scene):
     """A scene's settings to read, never to write: write to scene.hindsight."""
     if scene is None or not _DEFAULTS:
-        return None
+        return getattr(scene, "hindsight", None)
     return scene.hindsight if stored(scene) else _Defaults()
 
 
@@ -43,7 +43,7 @@ def ui_settings(context):
     Blender never writes to a file; a setting changed there goes to the scene (_on)."""
     scene = getattr(context, "scene", None)
     if scene is None or not _DEFAULTS:
-        return None
+        return getattr(scene, "hindsight", None)
     return scene.hindsight if stored(scene) and not _IN_HAND[0] else bpy.context.window_manager.hindsight_unset
 
 
