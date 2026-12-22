@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
+        version: ["4.2","5.3"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -175,10 +175,11 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
           HS_UI_XSHOT: "1"
         run: |
-          git worktree add -q ../base 126cc57
-          cp tests_ui/scenarios/s_first_setting.py ../base/tests_ui/scenarios/
-          cd ../base && python tests_ui/hs_ui.py build
-          echo "=== BASE first_setting"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run first_setting --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 200 || true
+          echo "=== TL hands3"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || true
+          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-330 | head -70 || true
+          rm -rf .tmp/ui/hands3
+          export HS_NO_TL=1; echo "=== NOTL hands3"; xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run hands3 --blender "${{ matrix.version }}" --fresh --geometry 0,0,1600,900 --timeout 600 || true
+          grep -rhI "PROBE" .tmp/ui/hands3 | sort -u | cut -c1-330 | head -70 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
