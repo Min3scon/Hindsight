@@ -1016,6 +1016,8 @@ def unregister() -> None:
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
+        if runtime._TRACK["uid"] not in runtime._DIRTY:     # nothing waits to be recorded: the visit ends here
+            runtime._TRACK.update(name=None, uid=None, mode=None)
         runtime.drop_unused_uids()                # #339: without Hindsight no save takes them off
         if bpy.data.texts.get(TEXT_NAME) is not None:
             on_save_pre(turning_off=True)
