@@ -26,7 +26,7 @@ namespace Hindsight.Editor.Timeline
         private readonly Dictionary<string, List<KeyValuePair<int, int>>> restores = new Dictionary<string, List<KeyValuePair<int, int>>>();
         private string indexedScene;
         private int indexed;
-        private (bool, int) last;
+        private (bool, int, int) last;
 
         public event Action Changed;
 
@@ -56,10 +56,10 @@ namespace Hindsight.Editor.Timeline
         {
             HindsightSceneHistory history = History(out int length, out int position);
             string lockReason = HindsightTimelapseExport.IsRunning ? CaptureLock : null;
-            if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason);
+            if (history == null || scope.IsGlobal) return new TimelineSnapshot(position, length, lockReason, indexedScene);
             List<int> steps = StepsOf(history, scope.ObjectId);
             int at = steps.BinarySearch(Shown(scope.ObjectId, steps, position));
-            return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason);
+            return new TimelineSnapshot(at >= 0 ? at + 1 : ~at, steps.Count, lockReason, indexedScene);
         }
 
         public string StepLabel(TimelineScope scope, int step)
@@ -184,7 +184,14 @@ namespace Hindsight.Editor.Timeline
                 case "object-deleted": verb = "Deleted"; break;
                 case "transform-changed": verb = "Moved"; break;
                 case "object-state-changed": verb = "Changed"; break;
-                default: return record.Kind;
+                case "scene-created": return "Created the scene";
+                case "scene-opened": return "Opened the scene";
+                case "scene-closed": return "Closed the scene";
+                case "scene-saved": return "Saved the scene";
+                case "scene-renamed": return "Renamed the scene";
+                case "asset-changed": return "Changed assets";
+                case "asset-deleted": return "Removed with its asset";
+                default: return "Changed the scene"; // a kind from a newer version
             }
             int count = payload?.objects != null && payload.objects.Length > 0 ? payload.objects.Length : 1;
             string name = payload == null ? null : NameOf(payload.after) ?? NameOf(payload.before);
@@ -277,8 +284,8 @@ namespace Hindsight.Editor.Timeline
         private void Poll()
         {
             if (Changed == null) return;
-            // New steps raise HistoryChanged; the preview opening, closing or catching up raises nothing, so watch it.
-            var now = (HindsightTimelineReplay.IsPreviewing, HindsightTimelineReplay.SelectedStep);
+            // New steps raise HistoryChanged; the preview opening, closing or catching up raises nothing, nor does another scene opening (#432), so watch them.
+            var now = (HindsightTimelineReplay.IsPreviewing, HindsightTimelineReplay.SelectedStep, scene().GetHashCode());
             if (now.Equals(last)) return;
             last = now;
             RaiseChanged();

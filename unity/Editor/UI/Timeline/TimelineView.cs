@@ -20,7 +20,7 @@ namespace Hindsight.Editor.Timeline
         private readonly VisualElement stepsSection;
         private readonly List<Button> rows = new List<Button>(2 * RowsAround + 1);
         private readonly List<TimelineMessage> shownMessages = new List<TimelineMessage>();
-        private (int pos, int len, TimelineScope scope, bool shown) rowsKey;
+        private (int pos, int len, TimelineScope scope, bool shown, string history) rowsKey;
         private bool rowsKeySet;
 
         public Toggle GlobalToggle { get; }
@@ -40,6 +40,7 @@ namespace Hindsight.Editor.Timeline
             vm = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
             name = "hindsight-timeline";
             style.flexGrow = 1;
+            style.flexShrink = 0;
             style.paddingLeft = style.paddingRight = 6;
             style.paddingTop = style.paddingBottom = 4;
 
@@ -47,18 +48,25 @@ namespace Hindsight.Editor.Timeline
             bar.style.flexDirection = FlexDirection.Row;
             bar.style.alignItems = Align.Center;
             bar.style.flexShrink = 0;
+            bar.style.flexWrap = Wrap.Wrap;     // narrow: the step buttons go under the tick box (#434)
             GlobalToggle = new NotifyingToggle(TimelineTexts.GlobalToggle, v => vm.UseGlobal = v) { tooltip = TimelineTexts.GlobalTooltip };
             GlobalToggle.style.flexGrow = 1;
-            GlobalToggle.style.flexShrink = 1;
+            GlobalToggle.style.flexShrink = 0;
+            GlobalToggle.labelElement.style.minWidth = 0;
             bar.Add(GlobalToggle);
             back = new Button(vm.StepBack) { text = "◀", tooltip = TimelineTexts.StepBack };
             forward = new Button(vm.StepForward) { text = "▶", tooltip = TimelineTexts.StepForward };
             Counter = new Label { name = "counter" };
             Counter.style.minWidth = 72;
             Counter.style.unityTextAlign = TextAnchor.MiddleCenter;
-            bar.Add(back);
-            bar.Add(Counter);
-            bar.Add(forward);
+            var buttons = new VisualElement { name = "step-buttons" };
+            buttons.style.flexDirection = FlexDirection.Row;
+            buttons.style.alignItems = Align.Center;
+            buttons.style.flexShrink = 0;
+            buttons.Add(back);
+            buttons.Add(Counter);
+            buttons.Add(forward);
+            bar.Add(buttons);
             Add(bar);
 
             // Go to step (#274): shown by the History Menu, Enter jumps, Escape closes.
@@ -90,6 +98,8 @@ namespace Hindsight.Editor.Timeline
 
             stepsSection = new ScrollView(ScrollViewMode.Vertical) { name = "steps" };
             stepsSection.style.flexGrow = 1;
+            stepsSection.style.flexBasis = 0;
+            stepsSection.style.minHeight = 40;  // two rows; a lower window scrolls
             stepsSection.style.marginTop = 4;
             for (int i = 0; i < 2 * RowsAround + 1; i++)
             {
@@ -167,7 +177,7 @@ namespace Hindsight.Editor.Timeline
 
         private void RefreshRows()
         {
-            var key = (vm.DisplayPosition, vm.Length, vm.Scope, vm.ShowTrack);
+            var key = (vm.DisplayPosition, vm.Length, vm.Scope, vm.ShowTrack, vm.Snapshot.HistoryId);
             if (rowsKeySet && key.Equals(rowsKey)) return;
             rowsKey = key;
             rowsKeySet = true;

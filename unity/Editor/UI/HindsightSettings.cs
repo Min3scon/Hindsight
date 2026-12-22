@@ -139,8 +139,8 @@ namespace Hindsight.Editor
             if (prefs.colours == null) prefs.colours = ScriptableObject.CreateInstance<HindsightColours>();
             prefs.name = "Hindsight Settings";
             prefs.colours.name = "Hindsight Colours";
-            prefs.hideFlags = HideFlags.HideAndDontSave;
-            prefs.colours.hideFlags = HideFlags.HideAndDontSave;
+            // HideAndDontSave includes NotEditable, which greys out every setting (#431).
+            prefs.hideFlags = prefs.colours.hideFlags = HideFlags.HideAndDontSave & ~HideFlags.NotEditable;
         }
     }
 }
