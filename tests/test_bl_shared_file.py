@@ -8,7 +8,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import multires
+from hindsight.bl import multires, runtime
 from hindsight.core import codec
 
 FOLDER = "HsClientFolder"
@@ -101,6 +101,14 @@ def _shared():
     _op("no image", lambda: D.images.remove(D.images["HsGoneImage"]))
     _op("no text", lambda: D.texts.remove(D.texts["Notes"]))
     _op("no object", lambda: D.objects.remove(ob))
+    before = L.max_seq()
+    _op("undone", lambda: H.make_mesh(50, "HsRedoObj"))
+    L.goto_after(before)
+    _op("cleared", lambda: H.make_mesh(50, "HsClearedObj"))      # cuts the step gone back over
+    ob = D.objects["HsClearedObj"]
+    ob.name = "Plain"
+    L.tick_like("rename")
+    runtime.reset_history(bpy.context, ob)
     bpy.ops.wm.save_as_mainfile(filepath=second, compress=False)
     return second
 
