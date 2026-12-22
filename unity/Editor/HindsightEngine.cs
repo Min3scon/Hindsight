@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
+using UnityEditor;
+using UnityEngine;
 
 namespace Hindsight.Data
 {
@@ -68,6 +70,13 @@ namespace Hindsight.Data
     [StructLayout(LayoutKind.Sequential)]
     internal struct HsArray { public IntPtr key; public nuint key_len; public IntPtr data; public nuint len; public nuint isz; public byte changed; }
 
+    /// <summary>Hindsight was updated while its engine was loaded.</summary>
+    public sealed class EngineOutdatedException : DllNotFoundException
+    {
+        public const string Sentence = "Restart Unity to finish updating Hindsight.";
+        public EngineOutdatedException() : base(Sentence) { }
+    }
+
     internal abstract class EngineHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         protected EngineHandle() : base(true) { }
@@ -95,7 +104,9 @@ namespace Hindsight.Data
         public const int Ok = 0, ErrArg = 1, ErrIo = 2, ErrClosed = 3, ErrDamaged = 4, ErrPanic = 5;
 
         private static long released;
-        private static bool loaded;
+        private static bool loaded, outdated;
+
+        private const string EngineFileKey = "Hindsight.EngineFile";
 
         /// <summary>Native handles released so far in this domain (disposed or finalized).</summary>
         public static long HandlesReleased => Interlocked.Read(ref released);
@@ -123,10 +134,30 @@ namespace Hindsight.Data
             }
         }
 
-        /// <summary>Throws a clear error when the plugin is missing or does not load, naming its file and platform.</summary>
+        /// <summary>Unity keeps a loaded engine until it restarts. SessionState lives just as long, so a file that differs
+        /// from the session's first one means these scripts could run on an older engine.</summary>
+        [InitializeOnLoadMethod]
+        private static void CheckEngineFile()
+        {
+            outdated = false;
+            string scripts = UnityEditor.Compilation.CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName("Hindsight.Data");
+            if (string.IsNullOrEmpty(scripts)) return;
+            string root = Path.GetDirectoryName(Path.GetDirectoryName(FileUtil.GetPhysicalPath(scripts)));
+            string now;
+            try { now = Hash128.Compute(File.ReadAllBytes(Path.Combine(root, PluginFile.Substring(0, PluginFile.IndexOf(" ("))))).ToString(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return; } // EnsureLoaded names a missing file
+            string first = SessionState.GetString(EngineFileKey, now);
+            SessionState.SetString(EngineFileKey, first);
+            outdated = first != now;
+            if (outdated) loaded = false;
+        }
+
+        /// <summary>Throws a clear error when the plugin is missing or does not load, naming its file and platform,
+        /// and <see cref="EngineOutdatedException"/> after an update until Unity restarts.</summary>
         public static void EnsureLoaded()
         {
             if (loaded) return;
+            if (outdated) throw new EngineOutdatedException();
             try { HindsightNative.hs_crc32(null, 0); }
             catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException)
             {

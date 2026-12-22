@@ -285,6 +285,7 @@ namespace Hindsight.Editor
 
             try
             {
+                HindsightEngine.EnsureLoaded(); // before anything touches the history
                 // Run the persisted deletion policy before taking a fresh baseline. Otherwise
                 // objects that already reference a deleted asset could be recorded as clean.
                 AssetHistoryCleanup.ValidatePendingDeletions();
@@ -321,7 +322,8 @@ namespace Hindsight.Editor
             {
                 StopCapture();
                 captureError = exception;
-                Debug.LogError("Hindsight could not start recording: " + exception.Message);
+                if (exception is EngineOutdatedException) Debug.LogWarning(exception.Message);
+                else Debug.LogError("Hindsight could not start recording: " + exception.Message);
                 NotifyStatusChanged();
             }
         }

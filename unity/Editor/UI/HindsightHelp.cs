@@ -69,6 +69,7 @@ namespace Hindsight.Editor
             {
                 results.Add(new Check(false, "Engine", "the engine doesn't match this version of Hindsight (" + e.Message + "). Reinstall the package."));
             }
+            catch (EngineOutdatedException e) { results.Add(new Check(false, "Engine", e.Message)); }
             catch (Exception e) when (e is DllNotFoundException || e is BadImageFormatException)
             {
                 results.Add(new Check(false, "Engine", HindsightEngine.PluginFile + " is missing or doesn't load on this computer. Reinstall the package."));
