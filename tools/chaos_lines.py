@@ -300,8 +300,8 @@ def worker(a):
         return bad
 
     def expected(w):
-        """The step each mesh stands at now; its shape if it is none of them. Not the shape itself: run 1 showed that two
-        runs of the same preparation don't always give the same bytes."""
+        """The step each mesh stands at now; its shape if it is none of them. Not the shape itself: two runs
+        of the same preparation need not give the same bytes."""
         return {n: w.shapes[n].index(now) if (now := shape(n)) in w.shapes[n] else now for n in ("A", "B")}
 
     def told(out, texts):
