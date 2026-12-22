@@ -12,6 +12,7 @@ throwaway folder under .tmp/ and --factory-startup is passed.
 """
 import glob
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -29,6 +30,13 @@ ALONE = {"test_bl_adapters.py", "test_bl_create_time_lapse_1m.py", "test_bl_draw
          "test_core_history.py", "test_core_reference.py", "test_core_saveload_storage.py", "test_core_store.py"}
 # The longest file starts first, or it would run on by itself at the end.
 FIRST = "test_bl_t1_prop.py"
+# Seconds one file may take, then it is stopped and reported as rc=TIMEOUT. The longest ever seen on CI is 829 s.
+LIMIT = float(os.environ.get("HINDSIGHT_TEST_LIMIT", 3600))
+
+
+def test_files(pat="", skip=()):
+    return sorted(f for f in glob.glob(os.path.join(HERE, "test_*.py"))
+                  if pat in os.path.basename(f) and not any(s in os.path.basename(f) for s in skip))
 
 
 def _sandbox_env(tag):
@@ -45,6 +53,26 @@ def _sandbox_env(tag):
     return env
 
 
+def _run(cmd, env):
+    """(exit code or "TIMEOUT", output)"""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                         encoding="utf-8", errors="replace", start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=LIMIT)
+        return p.returncode, out + err
+    except subprocess.TimeoutExpired:
+        # With everything it started: a program left over keeps the pipes open, and reading them would never end.
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+        try:
+            out, err = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:           # the file had ended, what it left running is out of reach
+            out, err = "", "a program it started is still running"
+        return "TIMEOUT", f"{out}{err}\nstopped at the time limit of {LIMIT:g} s"
+
+
 def run_suite(cmd_for, env, files, label, jobs=1):
     failed = []
     t0 = time.time()
@@ -53,14 +81,12 @@ def run_suite(cmd_for, env, files, label, jobs=1):
         t = time.time()
         # Files that run at the same time must not see each other's journals and settings.
         e = env if jobs == 1 else dict(env, **_sandbox_env(f"{label}-{os.path.basename(f)[:-3]}"))
-        r = subprocess.run(cmd_for(f), capture_output=True, text=True, timeout=3600, env=e,
-                           encoding="utf-8", errors="replace")
-        out = r.stdout + r.stderr
+        rc, out = _run(cmd_for(f), e)
         npass = out.count("PASS ")
         nfail = out.count("FAIL ")
-        ok = r.returncode == 0 and nfail == 0 and npass > 0
+        ok = rc == 0 and nfail == 0 and npass > 0
         line = (f"{'ok  ' if ok else 'FAIL'} [{label}] {os.path.basename(f):32s} pass={npass} fail={nfail} "
-                f"rc={r.returncode} {time.time() - t:.1f}s")
+                f"rc={rc} {time.time() - t:.1f}s")
         if not ok:
             failed.append(f)
             line += "\n" + "\n".join("    " + s for s in out.strip().splitlines()[-30:])
@@ -77,6 +103,8 @@ def run_suite(cmd_for, env, files, label, jobs=1):
 
 
 def main():
+    # A failed file's output may hold any character; Windows' own encoding would end the whole run at one it lacks.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = sys.argv[1:]
     blender = None
     if "--blender" in args:
@@ -94,8 +122,7 @@ def main():
         skip.append(args[i + 1])
         del args[i:i + 2]
     pat = args[0] if args else ""
-    files = sorted(f for f in glob.glob(os.path.join(HERE, "test_*.py"))
-                   if pat in os.path.basename(f) and not any(s in os.path.basename(f) for s in skip))
+    files = test_files(pat, skip)
 
     failed = []
     if blender is None:

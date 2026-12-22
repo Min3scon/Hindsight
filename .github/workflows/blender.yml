@@ -204,11 +204,13 @@ jobs:
         with:
           python-version: "3.13"
       - name: System libraries, bpy, the test dependencies and coverage
+        env:
+          BPY: ${{ github.event.inputs.bpy_version || '5.3.0' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
             libgl1 libegl1 libgl1-mesa-dri
-          python -m pip install "bpy==${{ github.event.inputs.bpy_version || '5.3.0' }}" coverage==7.11.0
+          python -m pip install "bpy==$BPY" coverage==7.11.0
           python tools/ci/install_deps.py --python python
       - name: Whole suite, every test process measured
         continue-on-error: true      # the other jobs judge the tests, this one only needs what they reached
