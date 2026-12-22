@@ -338,6 +338,7 @@ class _Drag:
         self.applied = self.start_pos     # last position sent to runtime.goto
         self.target = self.start_pos      # latest position under the mouse
         self.last_t = -1.0e9
+        self.compared = False            # paused objects are compared once a drag, at its first jump
         self.timer = None
 
     def begin(self, context, x):
@@ -362,7 +363,8 @@ class _Drag:
         if not force and now - self.last_t < THROTTLE:
             return
         rt = _runtime()
-        rt.goto(context, self.target, final=False)
+        rt.goto(context, self.target, final=False, compared=self.compared)
+        self.compared = True
         self.applied = self.target
         self.last_t = now
         rt.tag_redraw_all()
@@ -375,8 +377,8 @@ class _Drag:
         if self.applied != self.start_pos:
             # Only a final jump goes onto Blender's undo stack, and only with what it writes itself: start it
             # where the drag started, or Ctrl+Z skips the whole drag
-            rt.goto(context, self.start_pos, final=False)
-        rt.goto(context, pos, final=True)
+            rt.goto(context, self.start_pos, final=False, compared=self.compared)
+        rt.goto(context, pos, final=True, compared=self.compared)
         self.applied = pos
         rt.tag_redraw_all()
         return pos

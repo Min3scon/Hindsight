@@ -5,7 +5,9 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import tempfile
 import bpy
 import tests.harness as H
-from hindsight.bl import joinsep, multires, runtime
+import tests.test_bl_multires as MR
+from hindsight.bl import joinsep, multires, runtime, scrubber
+from hindsight.core import native, step
 from tests.test_bl_no_silent_loss import everything_is_there, paused_in_the_middle
 
 C = bpy.context
@@ -122,40 +124,132 @@ def test_three_objects_two_joins():
                     H.assert_same(now[n], there[n], f"{what}: {n} at {i}")
 
 
+def multires_paused(steps, at):
+    ob = MR.setup()
+    tops = [MR.top_hash(ob)]
+    raws = [digest(ob)]
+    for s in range(steps):
+        MR.visit(ob, s)
+        tops.append(MR.top_hash(ob))
+        raws.append(digest(ob))
+    h = runtime.history_of(ob)
+    assert len(h.entries) == steps, len(h.entries)
+    runtime.goto(C, at)
+    runtime.turn_off(C, ob)
+    return ob, h, tops, raws
+
+
+def digest(ob):
+    return multires.hash_of(multires.snapshot_bytes(ob.data))
+
+
 def test_multires():
-    for work in (True, False):
-        H.fresh()
-        ob = H.make_mesh(60, name="M")
-        ob.modifiers.new("Multires", "MULTIRES")
-        bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
-        assert multires.active(ob)
+    for at in (2, 4):
+        for work in (True, False):
+            ob, h, tops, _ = multires_paused(4, at)
+            if work:
+                MR.visit(ob, 9)
+                MR.visit(ob, 10)
+                tops.append(MR.top_hash(ob))
+            runtime.turn_on(C, ob)
+            assert len(h.entries) == len(tops) - 1, (at, work, len(h.entries))
+            assert h.cursor == (5 if work else at), (at, work, h.cursor)
+            for i in [*range(len(tops) - 1, -1, -1), *range(len(tops))]:
+                runtime.goto(C, i)
+                assert MR.top_hash(ob) == tops[i], (at, work, i)
 
-        def visit(seed):
-            H.enter(ob, "SCULPT")
-            H.enter(ob, "OBJECT")
-            H.fake_stroke(ob, seed, n=20)                  # the visit's result: the mesh differs once it has ended
-            multires.flush()
 
-        states = [H.snapshot(ob)]
-        for s in range(4):
-            visit(s)
-            states.append(H.snapshot(ob))
-        h = runtime.history_of(ob)
-        assert len(h.entries) == 4, len(h.entries)
-        runtime.goto(C, 2)
-        runtime.turn_off(C, ob)
-        if work:
-            visit(9)
-            visit(10)
-            states.append(H.snapshot(ob))
+def test_multires_applied_or_removed():
+    for how in ("apply", "remove"):
+        ob, h, _, raws = multires_paused(3, 1)
+        if how == "apply":
+            bpy.ops.object.modifier_apply(modifier=ob.modifiers[0].name)
+        else:
+            ob.modifiers.remove(ob.modifiers[0])
+            H.fake_stroke(ob, 5, n=40)
+        want = H.snapshot(ob)
         runtime.turn_on(C, ob)
-        assert len(h.entries) == len(states) - 1, (work, len(h.entries))
-        if work:
+        assert (h.cursor, len(h.entries)) == (4, 4), (how, h.cursor, len(h.entries))
+        for i in (3, 2, 1, 0, 1, 2, 3):
+            runtime.goto(C, i)
+            assert digest(ob) == raws[i], (how, i)
+        runtime.goto(C, 4)
+        H.assert_same(H.snapshot(ob), want, how)
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, 6, n=40)
+        assert runtime.commit(ob) is not None and len(h.entries) == 5, (how, "a stroke afterwards")
+
+
+def test_blenders_own_undo():
+    for undos in (1, 2):
+        ob, h, states = paused_in_the_middle(5, 2, work=False)
+        H.enter(ob, "OBJECT")
+        bpy.ops.ed.undo_push(message="paused")
+        for s in (500, 501):
+            H.fake_stroke(ob, s, n=60)
+            bpy.ops.ed.undo_push(message="work")
+            if s == 500:
+                states.append(H.snapshot(ob))
+        for _ in range(undos):
+            bpy.ops.ed.undo()
+        ob = bpy.data.objects["Cube"]
+        H.assert_same(H.snapshot(ob), states[-1 if undos == 1 else 2], "Blender's undo itself")
+        runtime._tick_once()
+        assert len(h.entries) == 5, "still paused"
+        runtime.turn_on(C, ob)
+        h = runtime.history_of(ob)
+        if undos == 1:
             everything_is_there(ob, h, states)
+        else:
+            assert (h.cursor, len(h.entries)) == (2, 5), (h.cursor, len(h.entries))
+
+
+def test_a_drag_compares_once():
+    ob, h, states = paused_in_the_middle(5, 2)
+    seen, real = [], runtime._changed_while_paused
+    runtime._changed_while_paused = lambda *a: seen.append(1) or real(*a)
+    try:
+        s = scrubber._Drag(None, {"pos": 2, "len": 5})
+        for t in (1, 3, 4, 0):
+            s.target = t
+            s._apply(C, force=True)
+    finally:
+        runtime._changed_while_paused = real
+    assert len(seen) == 1, len(seen)
+    everything_after_a_jump(h, ob, states)
+
+
+def everything_after_a_jump(h, ob, states):
+    assert len(h.entries) == len(states) - 1, len(h.entries)
+    for i, st in enumerate(states):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), st, f"position {i}")
+
+
+def test_an_older_version_keeps_the_unjoin_step_and_never_plays_it():
+    a, h = two_joins()
+    runtime.goto(C, next(i for i, e in enumerate(h.entries) if e.meta.get("kind") == "JOIN"))
+    a = bpy.data.objects["A"]
+    C.view_layer.objects.active = a
+    runtime.turn_off(C, a)
+    H.enter(bpy.data.objects["B"], "SCULPT")
+    H.fake_stroke(bpy.data.objects["B"], 700, n=30)
+    runtime.turn_on(C, a)
+    st = next(s for s in (e.load() for e in h.entries) if (s.extra or {}).get(step.UNJOIN))
+    b = step.step_to_bytes(st)
+    assert native.ENGINE.step_encoding(b[:11]) not in native.ENGINE.ENCODINGS, "an older build would play it"
+    assert not step.is_unknown(b) and step.same_step(step.step_from_bytes(b), st)
+    try:
+        step.step_from_bytes(b[:-1] + bytes((b[-1] ^ 1,)))
+    except step.CorruptStep:
+        return
+    raise AssertionError("damage not seen")
 
 
 if __name__ == "__main__":
     for t in (test_leaving_and_entering_the_mode, test_a_jump_while_paused, test_edit_mode, test_weight_paint,
-              test_three_objects_two_joins, test_multires):
+              test_three_objects_two_joins, test_multires, test_multires_applied_or_removed,
+              test_blenders_own_undo, test_a_drag_compares_once,
+              test_an_older_version_keeps_the_unjoin_step_and_never_plays_it):
         H.run(t)
     H.finish()

@@ -409,18 +409,22 @@ def _unrecorded(reg) -> dict:
 
 
 def _record_unrecorded(reg, held: dict) -> None:
-    """After opening a file whose last save could not make a step of a change (_unrecorded): it becomes one now."""
+    """After opening a file whose last save could not make a step of a change (_unrecorded): it becomes one now. In the
+    middle of the history it goes after the last step (commit_paused), so no later step is cut."""
     from ..core.history import MeshState
     from ..core.step import snapshot_from_bytes
+    hists = {}
     for u, b in held.items():
-        ob, h = runtime.find_object(u), reg.history_for(u)
-        if ob is None or h is None:
+        h = reg.history_for(u)
+        if h is None or runtime.find_object(u) is None:
             continue
-        snap, st, on = snapshot_from_bytes(b), runtime._STATES.get(u), h.enabled
+        snap, st = snapshot_from_bytes(b), runtime._STATES.get(u)
         runtime._STATES[u] = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
-        h.enabled = True
+        hists[h.uid] = h
+    for h in hists.values():
+        on, h.enabled = h.enabled, True
         try:
-            if runtime.commit(ob, label="Changes While Off", full=True):
+            if runtime.commit_paused(h):
                 _on_journal("META", {"hist": h.uid, "file_at": h.cursor})    # D83: the file is after this step
         finally:
             h.enabled = on
@@ -451,16 +455,17 @@ def on_save_pre(*args, turning_off=False) -> None:
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
         _NESTED[0] += 1
         return
-    _FALLBACK.update(kept=False, missed=False, prints=False, stores=True)
-    _MOVED_IN["folder"] = False
-    # Whatever fails here, the steps recorded so far are still stored below
-    _before_save(runtime.multires.flush, True)          # a Multires visit that has just ended is a step before the save
-    _before_save(lambda: runtime.end_paused(now=True), True)      # D153: and a Dyntopo visit that paused recording
-    _before_save(runtime.drop_unused_uids)
-    _before_save(drop_default_settings)
+    _FALLBACK["stores"] = True
     text = None
     old = None           # #48: the last save's copy, held until the new one is in
     try:
+        _FALLBACK.update(kept=False, missed=False, prints=False)
+        _MOVED_IN["folder"] = False
+        # Whatever fails here, the steps recorded so far are still stored below
+        _before_save(runtime.multires.flush, True)      # a Multires visit that has just ended is a step before the save
+        _before_save(lambda: runtime.end_paused(now=True), True)      # D153: and a Dyntopo visit that paused recording
+        _before_save(runtime.drop_unused_uids)
+        _before_save(drop_default_settings)
         if any(p.bytes is None for ps in runtime.reg().parts.values() for p in ps):
             _take_parts_back()             # the save before this one could not
         if not _writes_anything(_handler_path(args)):
@@ -623,6 +628,9 @@ def _take_parts_back() -> None:
             raise RuntimeError(f"{lost} steps were lost: Blender no longer had them after saving")
     except Exception as e:
         guard.fail("saving", e, "could not take the history back from Blender's copy")
+        if group is not None and PARTS_PROP in text and all(p.bytes is not None for ps in runtime.reg().parts.values() for p in ps):
+            with contextlib.suppress(Exception):
+                del text[PARTS_PROP]        # what is left of it: an autosave would store it as a damaged history
 
 
 def _parts_all_there() -> bool:
@@ -642,8 +650,8 @@ def on_save_post(*args) -> None:
     if _NESTED[0]:
         _NESTED[0] -= 1
         return
-    _default_ids_back()
     try:
+        _default_ids_back()
         _after_save(_handler_path(args))
     except Exception as e:
         guard.fail("saving", e, "crash recovery file error on save")
@@ -654,6 +662,7 @@ def on_save_post(*args) -> None:
             _note("WARNING", MISSED_TEXT if _FALLBACK["missed"] else NO_JOURNAL_TEXT)
         _close_journal()
     finally:
+        _HANDED[0] = False      # the save is over, also if this fails: the next one takes them back
         _take_parts_back()      # else every later save is taken for a nested one and stores this save's steps again
 
 
@@ -671,6 +680,13 @@ def _after_save(path) -> None:
         try:
             if not _J["unsaved"]:       # else the journal of the path stays as it was, and the session unsaved (#128)
                 _carry_journal(path)
+                if not _FALLBACK["missed"]:
+                    # D83: the .blend's meshes are at these positions, not at the last save's. Without this, opening
+                    # takes the steps since for a change made without Hindsight and leaves the histories out
+                    for h in runtime.reg().histories.values():
+                        if h.entries:
+                            _on_journal("META", {"hist": h.uid, "file_at": h.cursor})
+                    _on_journal("META", {"saved": runtime.saved_prints()})
         except Exception as e:
             guard.fail("saving", e, "crash recovery file error on save")
         return
@@ -714,6 +730,7 @@ def on_save_post_fail(*args) -> None:
         return
     # Blender couldn't write the file: the .blend on disk is as it was and its crash journal stays with it
     _FALLBACK["kept"] = False
+    _HANDED[0] = False
     _take_parts_back()
 
 
@@ -1024,12 +1041,12 @@ def _since_save(recs, save_id=None) -> list:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     # Here and not in load_pre: Blender runs that one also for a file it then refuses, and the open file stays
+    runtime.set_registry(Registry())        # first: whatever fails below, the last file's history isn't this one's
     _close_journal(remove_untitled=True)
     runtime.load_notes.clear()
     _PROTECT["sidecar"] = _PROTECT["embed"] = False
     _new_session()
     _J["unsaved"] = False
-    runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     path = _current_blend()
     text = _history_text()

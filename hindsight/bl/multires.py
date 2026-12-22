@@ -272,14 +272,19 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if digest == base[0]:
         return None
     after = pack(raw)
-    step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
-                before=_snap(obj, base[1]), after=_snap(obj, after), extra={"multires": 1})
     st = runtime._STATES.get(uid)
+    before = _snap(obj, base[1])
+    if not active(obj) and st is not None and st.counts:      # applied while paused: the mesh had other counts
+        before = Snapshot(dict(st.counts), before.arrays)
+    step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
+                before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
     runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
     _BASE[uid] = (digest, after)
+    if not active(obj):
+        del _BASE[uid]             # applied or removed: from here on it is recorded as any mesh
     return r
 
 
