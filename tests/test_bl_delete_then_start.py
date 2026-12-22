@@ -19,9 +19,11 @@ def steps():
 
 def test_steps_are_kept_at_the_start_after_a_delete():
     L.fresh_scene()
+    C.scene.hindsight.use_global = True
     bpy.ops.mesh.primitive_cube_add()
     bpy.ops.object.light_add(type="POINT")
     bpy.ops.object.camera_add()
+    C.scene.camera = C.active_object                              # without it nothing goes wrong
     L.track_all()
     L.tick_like("baseline")
     before = names()
@@ -30,7 +32,7 @@ def test_steps_are_kept_at_the_start_after_a_delete():
     L.tick_like("delete")
     bpy.ops.object.empty_add()
     L.tick_like("add")
-    after, made, n = names(), steps(), len(runtime.step_list(C, 60)) - 1
+    after, made, n = names(), steps(), len(steps())
     runtime.global_goto(C, 0)
     L.tick_like("at the start")                                   # what the timer does after a jump
     assert names() == before, names()
