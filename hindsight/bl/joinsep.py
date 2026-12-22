@@ -86,7 +86,8 @@ def join_with_history(context) -> bool:
     A, others = _members(context)
     if A is None or A.type != "MESH" or not others or any(o.type != "MESH" for o in others):
         return _plain_join(context) and False
-    if not _any_history([A] + others):
+    # a damaged mesh is Blender's alone to join: its history can't follow (#355)
+    if not _any_history([A] + others) or any(o.mode != "EDIT" and not meshio.is_sound(o.data) for o in [A] + others):
         _plain_join(context)
         return False
     R = runtime.reg()

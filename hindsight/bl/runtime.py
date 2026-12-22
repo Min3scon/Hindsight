@@ -358,7 +358,7 @@ def can_record(obj) -> bool:
     uid = obj_uid(obj)
     if uid is None:
         return True
-    if uid in _REG.disabled:
+    if uid in _REG.disabled or _still_damaged(obj, uid):
         return False
     h = _REG.history_for(uid)
     return h is None or (h.enabled and not h.held())
@@ -551,17 +551,22 @@ DAMAGED_MESH_TEXT = ("The mesh of '{obj}' is damaged, so Hindsight doesn't read 
 _DAMAGED = {}       # {uid: how the file saved it, or None}: objects with a damaged mesh
 
 
+def _still_damaged(obj, uid) -> bool:
+    return uid in _DAMAGED and (obj.mode == "EDIT" or not meshio.is_sound(obj.data))
+
+
 def _mesh_damaged(obj, uid) -> bool:
     """Is the object's mesh one not to touch? One that is sound again (the user repaired it) is read, and
     compared with how the file saved it, as after a session without Hindsight."""
+    if _still_damaged(obj, uid):
+        return True
     if uid not in _DAMAGED:
         return False
-    if obj.mode == "EDIT" or not meshio.is_sound(obj.data):
-        return True
     rec = _DAMAGED.pop(uid)
     text = _damage_text(obj)
     load_notes[:] = [n for n in load_notes if n[1] != text]
-    if not _STATES[uid].counts:
+    st = _STATES.get(uid)
+    if st is None or not st.counts:
         ensure_state(obj, refresh=True)
         check_outside_changes({uid: rec})
     return False
