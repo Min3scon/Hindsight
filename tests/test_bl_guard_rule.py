@@ -429,7 +429,8 @@ def test_a_step_that_can_never_be_written_is_named_and_the_others_go_on():
             assert lens[a] == 1 and stopped[a] == 7, (big, lens, stopped)      # never a step on a wrong base
             older = Registry()
             v1_persist.replay(older, j.read())       # an older version reads as much
-            assert {uid: len(h.entries) for uid, h in older.histories.items()} == lens
+            read = {uid: len(h.entries) for uid, h in older.histories.items()}
+            assert read == lens, (big, error, read, lens, a, b)
             j.truncate(0)
             persistence._mark_saved(j, "")
             assert not guard.notice(), guard.notice()
