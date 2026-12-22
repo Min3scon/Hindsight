@@ -14,7 +14,7 @@ def _state():
     if ob.mode == "EDIT":
         ob.update_from_editmode()
     return (ob.mode, len(ob.data.vertices), round(ob.location.x, 3),
-            round(sum(v.co.z for v in ob.data.vertices), 3))
+            round(sum(abs(v.co.z) for v in ob.data.vertices), 3))
 
 
 def run(d):
@@ -24,6 +24,7 @@ def run(d):
     d.check("Global Undo is on (the default)", bpy.context.preferences.edit.use_global_undo)
     win, area, reg, ui, space = d.view3d()
     yield from C.warm_up(d)
+    x, y = reg.x + reg.width // 2, reg.y + reg.height * 2 // 3
     rt = C.mod("runtime")
     said = []
     for name in ("_note", "_put_back_after_native_undo"):
@@ -32,16 +33,22 @@ def run(d):
             setattr(rt, name, lambda *a, _r=real, _n=name, **k: (said.append((_n, [str(x)[:90] for x in a[-1:]])),
                                                                  _r(*a, **k))[1])
     seen = [_state()]
-    for what, keys in (("move", ("G", "X", "ONE", "RET")), ("enter", ("TAB",)), ("extrude", ("E", "ONE", "RET")),
+    for what, keys in (("move", ("G", "drag", "RET")), ("enter", ("TAB",)), ("extrude", ("E", "drag", "RET")),
                        ("leave", ("TAB",)), ("delete", ("DEL",))):
         for k in keys:
-            d.key(k)
+            if k == "drag":
+                for n in range(1, 5):
+                    d.ev("MOUSEMOVE", x=x + n * 12, y=y + n * 12)
+                    yield 0.05
+            else:
+                d.key(k)
             yield 0.15
+        d.ev("MOUSEMOVE", x=x, y=y)
         yield 0.8
         seen.append(_state())
         d.log("DO", what, seen[-1], C.info(d))
     d.shot("deleted")
-    d.check("the object is deleted", seen[-1] is None, seen)
+    d.check("moved, extruded, deleted: six different states", len(set(seen)) == 6 and seen[-1] is None, seen)
     for n in range(1, 6):
         d.key("Z", ctrl=True)
         yield 1.0

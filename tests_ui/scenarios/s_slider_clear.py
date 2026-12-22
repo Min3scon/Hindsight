@@ -27,14 +27,18 @@ def _under(d):
 
 
 def _move(d):
-    """Move the object with real keys: G, X, 1, Enter."""
+    """Move the object with real input: G, the mouse, Enter."""
     win, area, reg, ui, space = d.view3d()
-    d.ev("MOUSEMOVE", x=reg.x + reg.width // 2, y=reg.y + reg.height * 2 // 3)
+    x, y = reg.x + reg.width // 2, reg.y + reg.height * 2 // 3
+    d.ev("MOUSEMOVE", x=x, y=y)
     yield 0.1
-    for k in ("G", "X", "ONE", "RET"):
-        d.key(k)
-        yield 0.1
-    yield 0.6
+    d.key("G")
+    yield 0.1
+    for k in range(1, 5):
+        d.ev("MOUSEMOVE", x=x + k * 10, y=y)
+        yield 0.05
+    d.key("RET")
+    yield 0.8
 
 
 def run(d):
