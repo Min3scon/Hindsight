@@ -1121,9 +1121,12 @@ def _commit(label: str, targets: list, mesh: bool, settled: bool, steps: list) -
         at = h.cursor
         if h.push(step):
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
-        rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
-        rt._enforce(h)
         steps.append(step)
+        try:
+            rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
+            rt._enforce(h)
+        except Exception as e:          # the step is in the history: never recorded a second time
+            guard.fail("saving", e, "journal error")
     for uid in targets:
         _AT[:] = uid, False
         if uid not in tracked:

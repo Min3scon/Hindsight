@@ -61,7 +61,7 @@ def test_once_in_each_part_then_nothing_is_missing():
         with_fault(owner, attr, lambda: move("A", 5.0))
         move("B", 7.0)
         L.tick_like("Later")
-        assert not guard.failed(), (attr, guard.failed())
+        assert {n for n, *_ in guard.failed()} <= {"saving"}, (attr, guard.failed())
         assert count("A") == 1 and count("B") == 1, (attr, count("A"), count("B"))
         assert abs(back_to("A", 0) - x) < 1e-6 and abs(back_to("A", 1) - 5.0) < 1e-6, attr
 
