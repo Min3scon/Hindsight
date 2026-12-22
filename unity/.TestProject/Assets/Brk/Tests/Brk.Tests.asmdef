@@ -1,0 +1,3 @@
+{ "name": "Brk.Tests", "references": ["Brk.Run", "Brk.Snap", "Hindsight.Editor", "Hindsight.Data", "UnityEngine.UI", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
+  "includePlatforms": ["Editor"], "overrideReferences": true, "precompiledReferences": ["nunit.framework.dll"], "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS", "HS_HERE"], "versionDefines": [{ "name": "com.hindsight", "expression": "", "define": "HS_HERE" }] }
