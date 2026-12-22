@@ -1356,6 +1356,35 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+def _refs_in(v):
+    """The ids a recorded value points at, however deep ({"ref": id})."""
+    if isinstance(v, dict):
+        if isinstance(v.get("ref"), str):
+            yield v["ref"]
+        v = v.values()
+    elif not isinstance(v, (list, tuple)):
+        return
+    for x in v:
+        if isinstance(x, (dict, list, tuple)):
+            yield from _refs_in(x)
+
+
+def _note_absent(ou, st: MeshState, aid: str, paths) -> None:
+    """#462: what the values about to be written point at and isn't there yet (the jump brings it back later, or it
+    is deleted at that position): noted, so resolve_missing_refs writes them again and nobody takes it for a change."""
+    if ou is None:
+        return
+    for p in paths:
+        d = adapters.MISSING_REFS.get(ou, {})
+        for path in [k for k, (ref, a, ap) in d.items() if k == f"{p}: {ref}" and (a, ap) == (aid, p)]:
+            del d[path]
+        absent = {r for r in _refs_in(st.values.get((aid, p))) if idmap.find(r) is None}
+        if absent:
+            adapters.MISSING_REFS.setdefault(ou, {}).update({f"{p}: {r}": (r, aid, p) for r in absent})
+        elif not d:
+            adapters.MISSING_REFS.pop(ou, None)
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1368,6 +1397,7 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
             if a is None or not adapter_ok(aid):
                 continue
             try:
+                _note_absent(idmap.uid_of(idb), st, aid, paths)
                 a.write(idb, {p: st.values.get((aid, p), MISSING) for p in paths},
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
