@@ -40,9 +40,11 @@ def run(d):
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
+    C.fresh_sphere(d, NAME, segments=144, rings=72)
+    path = os.path.join(d.out, "scene.blend")
     with d.override():          # a saved file: the undo stack starts clean
-        bpy.ops.wm.open_mainfile(filepath=os.path.join(d.spec["repo"], "test_models", "size_10k.blend"),
-                                 load_ui=False)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
     yield 1.0
     with d.override():
         ob = bpy.data.objects[NAME]
