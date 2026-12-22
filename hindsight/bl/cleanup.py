@@ -46,7 +46,7 @@ def drop_second_copies() -> None:
     the history and the ids were those of before Blender 5. Hindsight's own go from the copy."""
     from . import persistence, rigmark
     from .adapters.idprops import _sys_group
-    if not hasattr(bpy.types.ID, "bl_system_properties_get"):
+    if bpy.app.version < (5, 0, 0):
         return
     keys = (idmap.UID_PROP, rigmark.RIG_PROP)
     for col in _id_collections():

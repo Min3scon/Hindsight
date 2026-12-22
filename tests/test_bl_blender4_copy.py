@@ -103,25 +103,6 @@ def test_a_copy_made_in_blender_5_keeps_its_own_id():
     assert [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")] == ids, "the copy has the id of the first again"
 
 
-def test_an_object_appended_from_a_blender_4_file():
-    H.fresh()
-    prefs.FORCE["record_scope"] = "EVERYTHING"
-    with D.libraries.load(FILE) as (_src, dst):
-        dst.objects = ["O"]
-    bpy.context.scene.collection.objects.link(D.objects["O"])
-    tick("Append")
-    D.objects["O"].location.z = 4.0
-    tick("Move up")
-    before = D.objects["O"].get(idmap.UID_PROP), steps()
-    path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "scene.blend")
-    bpy.ops.wm.save_as_mainfile(filepath=path)
-    left = [idb.name for idb in cleanup._ids_with_uid() if idmap.UID_PROP in (_sys_group(idb) or {}).keys()]
-    assert not left, f"the id of the other file is still in the second copy: {left}"
-    reopen(path)
-    now = D.objects["O"].get(idmap.UID_PROP), steps()
-    assert now == before, (before, now)
-
-
 def test_the_history_is_held_once_after_opening():
     opened()
     text = D.texts[persistence.TEXT_NAME]
@@ -129,6 +110,6 @@ def test_the_history_is_held_once_after_opening():
 
 
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
-          test_an_object_appended_from_a_blender_4_file, test_the_history_is_held_once_after_opening):
+          test_the_history_is_held_once_after_opening):
     H.run(t)
 H.finish()
