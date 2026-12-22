@@ -57,6 +57,55 @@ namespace Hindsight.Editor.Tests
             return string.Join(", ", kinds);
         }
 
+        /// <summary>Unity 6000.7's default, twice in one domain, each time from the middle of a preview (#305).</summary>
+        [UnityTest]
+        public IEnumerator TwiceFromThePreviewWithNothingReloaded()
+        {
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            journalPath = Path.Combine(Path.GetTempPath(), "hsplay-" + Guid.NewGuid().ToString("N") + ".journal");
+            var own = new EngineStepWriter(journalPath);
+            HindsightSceneCapture.StepWriter = own;
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_a";
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            yield return Quiet(own, sceneId);
+            EditorSettings.enterPlayModeOptionsEnabled = true;
+            EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload;
+            for (int round = 1; round <= 2; round++)
+            {
+                int before = own.StepCount(sceneId);
+                Transform a = GameObject.Find("HS_a").transform;
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(a, "Move");
+                a.localPosition = new Vector3(round, 0, 0);
+                Undo.FlushUndoRecordObjects();
+                yield return WaitUntil(() => own.StepCount(sceneId) > before, "the edit of round " + round);
+                yield return Quiet(own, sceneId);
+                Assert.AreEqual(before + 1, own.StepCount(sceneId), "the edit is recorded once in round " + round + "; steps: " + Kinds(own, sceneId));
+                SceneState edited = Live(scene);
+                Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, before), "the preview opens in round " + round);
+
+                yield return new EnterPlayMode(false);
+                bool previewing = HindsightTimelineReplay.IsPreviewing;
+                GameObject.Find("HS_a").transform.position = new Vector3(9, 9, 9);
+                new GameObject("HS_played");
+                double until = EditorApplication.timeSinceStartup + 1; // longer than the settle time
+                while (EditorApplication.timeSinceStartup < until) yield return null;
+                yield return new ExitPlayMode();
+                yield return null;
+                yield return Quiet(own, sceneId);
+
+                Assert.IsFalse(previewing, "the preview is closed in Play Mode, round " + round);
+                Assert.IsNull(HindsightSceneCapture.LastError);
+                scene = SceneManager.GetSceneByPath(ScenePath);
+                Assert.AreEqual(before + 1, own.StepCount(sceneId), "Play Mode is no step in round " + round + "; steps: " + Kinds(own, sceneId));
+                Assert.AreEqual(before + 1, Jumps.Position(sceneId), "the position after round " + round);
+                AssertSame(edited, Live(scene), "the scene after round " + round);
+                AssertSame(edited, own.StateAt(sceneId, before + 1, out _), "the recorded edit of round " + round);
+            }
+        }
+
         private IEnumerator PlayWithoutADomainReload(EnterPlayModeOptions options)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");

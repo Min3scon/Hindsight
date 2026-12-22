@@ -71,7 +71,16 @@ namespace Hindsight.Editor.Tests
         public void ThisUnityStillHasTheSceneSettingsGetters(string field)
         {
             var get = (Func<Object>)typeof(HindsightSceneCapture).GetField(field, BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
-            Assert.IsTrue(get() != null);
+            Assert.IsTrue(get() != null, "Unity " + Application.unityVersion + " has moved the getter behind " + field + ": lighting changes are not recorded");
+        }
+
+        [Test]
+        public void AMissingSceneSettingsGetterIsNotedAndSwitchesOnlyThatOff()
+        {
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("can't record scene lighting changes"));
+            var get = (Func<Object>)typeof(HindsightSceneCapture).GetMethod("SettingsGetter", BindingFlags.NonPublic | BindingFlags.Static)
+                .Invoke(null, new object[] { typeof(RenderSettings), "GetNoSuchThing" });
+            Assert.IsTrue(get() == null);
         }
     }
 }
