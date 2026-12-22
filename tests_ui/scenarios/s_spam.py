@@ -19,8 +19,9 @@ TABS = ("TOOL RENDER OUTPUT VIEW_LAYER SCENE WORLD COLLECTION OBJECT MODIFIER PA
 KINDS = "Mesh Curve Lamp Cam Rig Text Empty".split()
 ONE = {"click", "drag", "ctrl_drag", "reset", "paste"}          # one gesture: at most one step
 NOTHING = {"hover", "menu", "rmb", "tabs", "panel"}              # nobody changed anything on purpose
+STOP = 24                          # as many steps as a full check goes back
 OPS = "modifier material group shape uv constraint remove".split()
-TWO = "key_held two_keys undo_in_drag scrub_typing click_playing slider_out tab_in_drag".split()
+TWO = "key_held two_keys undo_in_drag scrub_typing click_playing slider_out tab_in_drag undo_in_slider tab_in_slider remove_in_drag".split()
 ACTIONS = sorted(ONE | {"hover", "menu", "rmb", "panel"}) * 3 + ["double", "type"] * 4 + ["undo", "save", "slider"] * 2 + OPS + TWO * 2
 DIGITS = {".": "PERIOD", "0": "ZERO", "1": "ONE", "2": "TWO", "3": "THREE", "5": "FIVE"}
 # state of the interface, not of the work
@@ -28,7 +29,7 @@ SKIP = re.compile(r"^(rna_type|name_full|session_uid|users|tag|hindsight.*|is_.*
                   r"use_pin_id|frame_current.*|frame_float|frame_subframe|cursor|original|library.*|asset_data|override_library|preview|"
                   r"animation_data|bl_.*|tool_settings|statistics|execution_time|location_ui|rigidbody_world|depsgraph|view_center|dimensions|color_tag_ui)$")
 COLLS = {"modifiers", "constraints", "vertex_groups", "key_blocks", "uv_layers", "material_slots", "particle_systems",
-         "nodes", "inputs", "materials", "color_attributes", "texture_slots"}
+         "nodes", "inputs", "outputs", "materials", "color_attributes", "texture_slots", "splines", "passes"}
 
 
 def walk(st, path, out, depth=0):
@@ -59,19 +60,53 @@ def walk(st, path, out, depth=0):
             out[key] = tuple(v) if getattr(p, "is_array", False) else sorted(v) if isinstance(v, set) else v
 
 
-def picture(ob):
-    """Everything the Properties editor shows for ob, as {path: value}, and ob's shape."""
-    out, sc = {}, bpy.context.scene
-    ids = [("scene", sc), ("view_layer", bpy.context.view_layer), ("world", sc.world), ("object", ob), ("data", ob.data),
-           ("collection", ob.users_collection[0] if ob.users_collection else None), ("material", ob.active_material)]
-    if getattr(ob.data, "shape_keys", None):
-        ids.append(("keys", ob.data.shape_keys))
-    for name, x in ids:
-        if x is not None:
-            walk(x, name, out)
-    if ob.type == "MESH":
-        out["shape"] = C.mesh_hash(ob)
+def picture():
+    """Every setting of the file as {path: value}, node trees and shapes included (after hands/verify.py)."""
+    out, D = {}, bpy.data
+    for name, ids in (("scene", D.scenes), ("world", D.worlds), ("object", D.objects), ("mesh", D.meshes), ("curve", D.curves),
+                      ("light", D.lights), ("camera", D.cameras), ("rig", D.armatures), ("material", D.materials),
+                      ("keys", D.shape_keys), ("collection", D.collections), ("nodes", D.node_groups)):
+        for x in ids:
+            if x.users:
+                walk(x, f"{name}:{x.name}", out)
+                for link in getattr(x if name == "nodes" else getattr(x, "node_tree", None), "links", ()) or ():
+                    out[f"{name}:{x.name}.link {link.to_node.name}.{link.to_socket.identifier}"] = \
+                        f"{link.from_node.name}.{link.from_socket.identifier}"
+    for vl in bpy.context.scene.view_layers:
+        walk(vl, f"view_layer:{vl.name}", out)
+    for ob in D.objects:
+        if ob.type == "MESH":
+            out[f"object:{ob.name} shape"] = C.mesh_hash(ob)
     return out
+
+
+def goto(d, pos):
+    bpy.context.scene.hindsight.use_global = True
+    with d.override():
+        bpy.ops.hindsight.goto(position=pos)
+
+
+def every_step(d):
+    """All the last steps down and up again: each must show the same settings both times."""
+    i = C.info(d)
+    if not i or not i["pos"]:
+        return []
+    top, low = i["pos"], max(0, i["pos"] - STOP)
+    seen, bad = {top: picture()}, []
+    for k in range(top - 1, low - 1, -1):
+        goto(d, k)
+        seen[k] = picture()
+    for k in range(low, top + 1):
+        goto(d, k)
+        wrong = differ(seen[k], picture())
+        if wrong:
+            bad.append(f"step {top - k} from the end differs coming up: " + " ".join(wrong[:3]))
+    return bad[:3]
+
+
+def labels(d, n):
+    with d.override():
+        return [l for _p, l, _c in C.mod("runtime").step_list(bpy.context, 60)[:n]] if n else []
 
 
 def differ(a, b):
@@ -210,7 +245,7 @@ def act(d, name, ob, R, area, reg):
     elif name == "save":
         with d.override():
             bpy.ops.wm.save_mainfile(filepath=os.path.join(tempfile.gettempdir(), "spam.blend"), check_existing=False)
-    elif name in ("slider", "slider_out", "scrub_typing"):
+    elif name in ("slider", "slider_out", "scrub_typing", "undo_in_slider", "tab_in_slider"):
         if name == "scrub_typing":
             yield from typed()                                   # and no Enter: the number is still open
         i, lay = C.info(d), C.slider_layout(d)
@@ -225,6 +260,10 @@ def act(d, name, ob, R, area, reg):
             d.ev("LEFTMOUSE", "PRESS", x=x0, y=by)
             for k in range(1, 9):
                 d.ev("MOUSEMOVE", x=x0 + (x1 - x0) * k // 8, y=by)
+                if k == 5 and name == "undo_in_slider":
+                    d.key("Z", ctrl=True)
+                if k == 5 and name == "tab_in_slider":
+                    d.key("TAB")
                 yield 0.03
             out = name == "slider_out"
             if out:
@@ -243,6 +282,13 @@ def act(d, name, ob, R, area, reg):
         d.ev(b, "RELEASE")
     elif name == "undo_in_drag":
         yield from held(lambda: d.key("Z", ctrl=True))
+    elif name == "remove_in_drag":                               # X over a modifier's panel is Blender's own key
+        def remove():
+            d.key("X", ctrl=True)
+            if ob.modifiers:
+                with d.override(active_object=ob, object=ob):
+                    bpy.ops.object.modifier_remove("EXEC_DEFAULT", True, modifier=ob.modifiers[0].name)
+        yield from held(remove)
     elif name == "tab_in_drag":
         yield from held(lambda: d.ev("WHEELDOWNMOUSE", "PRESS", ctrl=True))
     elif name == "click_playing":
@@ -308,7 +354,7 @@ def one(d, seed, n, off):
         d.ev("WHEELUPMOUSE" if k < 20 else "WHEELDOWNMOUSE", "PRESS")
     yield 0.6
     bpy.context.scene.hindsight.use_global = True
-    before, had, mark = picture(ob), {id(e): e for _u, e in entries()}, d.console_mark()
+    before, had, mark = picture(), {id(e): e for _u, e in entries()}, d.console_mark()
     yield from act(d, name, ob, R, area, reg)
     yield from tidy(d)
     yield 1.2
@@ -317,16 +363,23 @@ def one(d, seed, n, off):
         text = d.console_since(mark)
         bad.append("traceback " + text[text.index("Traceback"):].strip().splitlines()[-1][:160])
     ob = bpy.data.objects.get(kind)                              # undo makes Blender build its objects again
+    if ob is None and not off:                                   # a jump to before it was made: the end has it
+        goto(d, C.info(d)["len"])
+        yield 0.2
+        ob = bpy.data.objects.get(kind)
     if ob is None:
-        return ("gone", kind, tab, name, "", 0, "", "; ".join(bad + [f"{kind} was removed"]))
-    after = picture(ob)
+        return ("gone", kind, tab, name, "", 0, "", "; ".join(bad + [f"{kind} doesn't come back at the last step"]))
+    if bpy.context.mode != "OBJECT":
+        with d.override():
+            bpy.ops.object.mode_set(mode="OBJECT")
+    after = picture()
     changed = differ(before, after)
     if off:
         return ("ok", kind, tab, name, " ".join(changed[:4]), 0, "", "")
-    made = [e.load().label for _u, e in entries() if id(e) not in had]
+    made = labels(d, sum(id(e) not in had for _u, e in entries()))
     if C.mod("guard").failed():
         bad.append(f"a feature switched itself off: {C.mod('guard').failed()}")
-    if not C.mod("runtime").is_recording(ob):
+    if not C.mod("datarec").file_tracked():
         bad.append("recording is off")
     if name in NOTHING and made and not changed:
         bad.append("a step without a change")
@@ -339,28 +392,75 @@ def one(d, seed, n, off):
             bad.append("a step without a visible change")
     if any(re.search(r"^(Change$|Values\b)|\b[0-9a-f]{16}\b", m, re.I) for m in made):
         bad.append("a name that says nothing")
-    bpy.context.scene.hindsight.use_global = True
-    i = C.info(d)
-    if i and i["pos"] and (made or R.random() < 0.3):
-        pos, mark = i["pos"], d.console_mark()
-        with d.override():
-            bpy.ops.hindsight.goto(position=max(0, pos - max(1, len(made))))
+    i, mark = C.info(d), d.console_mark()
+    if i and i["pos"] and len(made) == 1 and name in ONE and i["pos"] == i["len"]:
+        goto(d, i["pos"] - 1)
         yield 0.2
-        ob = bpy.data.objects.get(kind)
-        if ob is not None and name in ONE and len(made) == 1:
-            wrong = differ(before, picture(ob))
-            if wrong:
-                bad.append("back is wrong: " + " ".join(wrong[:3]))
-        with d.override():
-            bpy.ops.hindsight.goto(position=pos)
-        yield 0.2
-        ob = bpy.data.objects.get(kind)
-        wrong = differ(after, picture(ob)) if ob is not None else [kind + " is missing"]
+        wrong = differ(before, picture())
         if wrong:
-            bad.append("forward is wrong: " + " ".join(f"{k}={after.get(k)!r}->{picture(ob).get(k)!r}"[:120] if ob else k for k in wrong[:3]))
-        if "Traceback (most recent call last)" in d.console_since(mark):
-            bad.append("traceback in a jump " + d.console_since(mark).strip().splitlines()[-1][:160])
+            bad.append("back is wrong: " + " ".join(wrong[:3]))
+        goto(d, i["pos"])
+        yield 0.2
+        wrong = differ(after, picture())
+        if wrong:
+            bad.append("forward is wrong: " + " ".join(wrong[:3]))
+    if n % 10 == 9:                                              # the end of a burst
+        bad += every_step(d)
+    if "Traceback (most recent call last)" in d.console_since(mark):
+        bad.append("traceback in a jump " + d.console_since(mark).strip().splitlines()[-1][:160])
     return ("BAD" if bad else "ok", kind, tab, name, " ".join(changed[:4]), len(made), " | ".join(made[:4]), "; ".join(bad))
+
+
+ROW = []
+
+
+class HSSPAM_PT_panel(bpy.types.Panel):
+    bl_space_type, bl_region_type, bl_category, bl_label = "VIEW_3D", "UI", "HSSpam", "Spam"
+
+    def draw(self, context):
+        for st, prop, index in ROW:                              # one row each, so the mouse finds them
+            self.layout.prop(st, prop, **({} if index is None else {"index": index}))
+
+
+def quick(d):
+    """Seen by hand on 22 Dec: three quick drags, a tick on a modifier, a modifier added. The buttons are
+    Blender's own, in the sidebar. Yields rows for rows.tsv."""
+    ob = bpy.data.objects["Mesh"]
+    bpy.context.view_layer.objects.active = ob
+    wave = ob.modifiers.new("Wave", "WAVE")
+    bpy.utils.register_class(HSSPAM_PT_panel)
+    yield from C.show_sidebar_tab(d, "HSSpam")
+    rows = []
+    for name, buttons, before, want in (
+            ("three quick drags", [(ob, p, 0) for p in ("location", "rotation_euler", "scale")], None, ["Location", "Rotation", "Scale"]),
+            ("cyclic off", [(wave, "use_cyclic", None)], "modifier_set_active", ["Cyclic"]),
+            ("modifier added", [], "modifier_add", ["Subdivision"])):
+        ROW[:] = buttons
+        ui = d.view3d()[3]
+        ui.tag_redraw()
+        yield 1.5
+        had, was = {id(e) for _u, e in entries()}, picture()
+        if before:                                               # what a click in the modifier's panel does first
+            with d.override(active_object=ob, object=ob):
+                getattr(bpy.ops.object, before)("EXEC_DEFAULT", True, **({"modifier": "Wave"} if buttons else {"type": "SUBSURF"}))
+        for k, (_st, prop, index) in enumerate(buttons):
+            x, y = ui.x + ui.width // 2, ui.y + ui.height - 40 - 22 * k
+            d.ev("MOUSEMOVE", x=x, y=y)
+            yield 0.05
+            d.ev("LEFTMOUSE", "PRESS", x=x, y=y)
+            for j in range(6 if index is not None else 0):
+                d.ev("MOUSEMOVE", x=x + 6 * j + 6, y=y)
+                yield 0.02
+            d.ev("LEFTMOUSE", "RELEASE", x=x + (36 if index is not None else 0), y=y)
+            yield 0.05
+        yield 2.0
+        made, changed = labels(d, sum(id(e) not in had for _u, e in entries())), differ(was, picture())
+        missing = [w for w in want if not any(w in m for m in made)]
+        rows.append(("BAD" if missing else "ok", "Mesh", "QUICK", name, " ".join(changed[:4]), len(made), " | ".join(made),
+                     "no step names " + ", ".join(missing) if missing else ""))
+    ROW.clear()
+    bpy.utils.unregister_class(HSSPAM_PT_panel)
+    return rows
 
 
 def run(d):
@@ -382,6 +482,9 @@ def run(d):
     done = changes = 0
     with open(os.path.join(d.out, "rows.tsv"), "w", encoding="utf-8") as f:
         f.write("n\tverdict\tobject\ttab\taction\tchanged\tsteps\tlabels\twhat\n")
+        for row in ((yield from quick(d)) if not off and not only else ()):
+            f.write("q\t" + "\t".join(map(str, row)) + "\n")
+            d.check(row[3], row[0] == "ok", row[7])
         for n in only or range(100000):
             if time.time() > end:
                 break
@@ -394,5 +497,11 @@ def run(d):
             changes += bool(row[4])
             if row[0] not in ("ok", "no tab"):
                 d.check(f"{n}: {row[3]} on {row[1]}, {row[2]}", False, row[7])
+            if row[0] == "gone":                                 # the rest needs all objects again
+                with d.override():
+                    bpy.ops.object.select_all(action="SELECT")
+                    bpy.ops.object.delete()
+                    scene()
+                yield 1.5
     d.shot("spam")
     d.check("the mouse really changed things", off or only or changes > done // 20, (changes, done))

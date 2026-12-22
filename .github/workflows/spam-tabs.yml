@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.2", "5.1.2", "5.3"]
-        args: ["seed=1 minutes=4"]
+        args: ["seed=1", "seed=2", "seed=3"]
     steps:
       - uses: actions/checkout@v4
         with:
