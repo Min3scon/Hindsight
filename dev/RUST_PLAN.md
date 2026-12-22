@@ -272,6 +272,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/runtime.py` `_journal`, `_journal_drop`: hand a record to the crash journal's hook.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
+- `bl/runtime.py` `ids_in_use`: which ids a save may not take off, from the registry's sets and `_TRACK` (#321).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
 - `bl/runtime.py` `_shared`, `settings`, `suspended.__enter__`, `suspended.__exit__`: one kept copy of an equal
   string Blender gives, the settings, recording paused.
