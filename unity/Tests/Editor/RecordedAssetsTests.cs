@@ -311,6 +311,18 @@ namespace Hindsight.Editor.Tests
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
             using (var read = new ManualResetEventSlim())
             {
+                // Every worker is busy when the yes comes, so the version is not on the list yet when the jump looks for it.
+                HindsightAssetHistory.Ask = files =>
+                {
+                    asked.Add(files);
+                    for (bool started = true; started;)
+                    {
+                        var running = new ManualResetEventSlim();
+                        Task.Run(() => { running.Set(); read.Wait(20000); });
+                        started = running.Wait(200);
+                    }
+                    return answer;
+                };
                 Task<List<AssetChange>> history = Task.Run(() => { read.Wait(20000); return new List<AssetChange> { one, two }; });
                 Restore(() => history, one);
                 Assert.IsFalse(history.IsCompleted, "the jump waited for it");

@@ -439,6 +439,7 @@ namespace Hindsight.Editor
                     string guid = AssetDatabase.AssetPathToGUID(path);
                     if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
                     AssetDatabase.SaveAssetIfDirty(new GUID(guid));
+                    lastRead.Remove(path); // Unity says it changed, whatever its size and date say
                     if (!TryRead(path, out (string File, string Meta) after)) continue;
                     known.TryGetValue(guid, out (string File, string Meta) before);
                     if (before == after) continue;
@@ -458,7 +459,7 @@ namespace Hindsight.Editor
             return result;
         }
 
-        // Guarded assets can be big (.blend): path -> size and date of the file and its .meta when last read, and the version then.
+        // Big assets: path -> size and date of the file and its .meta when last read, and the version then.
         private static readonly Dictionary<string, (string Stamp, (string File, string Meta) Version)> lastRead = new Dictionary<string, (string, (string, string))>(StringComparer.Ordinal);
 
         // A small file is read every time: it costs nothing, and two quick edits of one length can share a date.
@@ -477,7 +478,7 @@ namespace Hindsight.Editor
             {
                 string meta = path + ".meta", stamp = null;
                 // Not through a link: its size and date can be the link's own. Before the read: a change during it is read next time.
-                if ((HindsightRecordedAssets.Guards(path) || IsBig(path)) && !HindsightRecordedAssets.ThroughLink(path))
+                if (IsBig(path) && !HindsightRecordedAssets.ThroughLink(path))
                 {
                     stamp = Stamp(path);
                     if (lastRead.TryGetValue(path, out (string Stamp, (string File, string Meta) Version) last) && last.Stamp == stamp
@@ -780,6 +781,7 @@ namespace Hindsight.Editor
                     if (w.File == Absent != deletes) continue;
                     try
                     {
+                        CheckNotReplaced(w.Path, w.Now);
                         // Both are read, and so checked, before either is written.
                         byte[] file = Bytes(w.File), meta = Bytes(w.Meta);
                         if (HindsightRecordedAssets.Guards(w.Path, meta) && !HindsightRecordedAssets.Has(w.Path, file, meta))
@@ -806,6 +808,17 @@ namespace Hindsight.Editor
             finally { AssetDatabase.StopAssetEditing(); }
             if (left.Count > 0) Tell("Hindsight left these assets as they are, because their recorded versions could not be written back: " + Names(left) + ".");
             return again;
+        }
+
+        // Two files from one archive can share size and date, and a copy keeps the date. So a big asset is read once more
+        // before it is written over. A replaced one is left, and imported after the jump: that makes it a step.
+        private static void CheckNotReplaced(string path, (string File, string Meta) now)
+        {
+            if (now.File == Absent || !lastRead.Remove(path)) return; // no file, or read just now
+            if (!TryRead(path, out (string, string) found)) throw new IOException("it could not be read");
+            if (found == now) return;
+            EditorApplication.delayCall += () => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            throw new InvalidDataException("it was replaced by a file of the same size and date, which Hindsight records now");
         }
 
         private static void WriteBoth(string path, byte[] file, byte[] meta, (string File, string Meta) now, (string File, string Meta) version)

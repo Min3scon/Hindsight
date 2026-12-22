@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Hindsight.Data;
 using Hindsight.Tests.Fixtures;
 using NUnit.Framework;
@@ -453,6 +454,38 @@ namespace Hindsight.Editor.Tests
             string guid = Guid.NewGuid().ToString("N");
             HindsightAssetHistory.Restore(new Dictionary<string, AssetChange>
                 { [guid] = new AssetChange { guid = guid, path = path, after = HindsightAssetHistory.Store.Put(Encoding.UTF8.GetBytes("text")), metaAfter = "" } });
+        }
+
+        // Two files from one archive can have the same size and date, and a copy keeps the date.
+        [UnityTest]
+        public IEnumerator ABigAssetReplacedByAFileOfTheSameSizeAndDateIsNotLost([Values("jump", "reimport")] string then)
+        {
+            string path = Folder + "/Big.dat", other = Path.GetTempFileName(), sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            foreach (char version in "12")
+            {
+                File.WriteAllText(path, new string(version, 2 << 20));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                yield return Quiet();
+            }
+            File.WriteAllText(other, new string('3', 2 << 20));
+            File.SetLastWriteTimeUtc(other, File.GetLastWriteTimeUtc(path));
+            File.Copy(other, path, true);
+            File.Delete(other);
+            if (then == "jump")
+            {
+                LogAssert.Expect(LogType.Warning, new Regex(Regex.Escape(path)));
+                HindsightRestore.Instance.JumpTo(sceneId, HindsightRestore.Instance.Position(sceneId) - 1);
+                Assert.AreEqual('3', File.ReadAllText(path)[0], "written over, and in no step");
+            }
+            captured.Clear();
+            if (then == "reimport") AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            yield return Quiet();
+            Assert.AreEqual(AssetBlobStore.Hash(File.ReadAllBytes(path)), OnlyAsset(path).after);
+            int step = HindsightRestore.Instance.Position(sceneId);
+            HindsightRestore.Instance.JumpTo(sceneId, step - 1);
+            Assert.AreNotEqual('3', File.ReadAllText(path)[0]);
+            HindsightRestore.Instance.JumpTo(sceneId, step);
+            Assert.AreEqual('3', File.ReadAllText(path)[0], "its step brings it back");
         }
 
         // One question per jump: canceled, it changes nothing; Undo and Redo of it ask nothing.
