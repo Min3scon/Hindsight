@@ -1,7 +1,6 @@
 """Checker's own test for PR #382 (throwaway). Deletes, brings back, compares every RNA property with an own reader."""
 import os, re, sys, tempfile, traceback; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
-import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, runtime
 
@@ -264,11 +263,15 @@ def zoo_meta():
     ob("Z").modifiers.new("Lat", "LATTICE").object = o
 
 
-def zoo_seen():
+def zoo_pic():
     im = D.images.new("Im", 8, 8)
     e = add("Pic", im, 1.0)
     e.empty_display_type, e.empty_display_size, e.empty_image_offset, e.use_empty_image_alpha = "IMAGE", 2.0, (.1, .2), True
     e.color[3] = 0.5
+
+
+def zoo_cam():
+    im, e = D.images.new("Im", 8, 8), ob("Z")
     c = D.cameras.new("Cam")
     c.lens, c.clip_end, c.shift_x, c.type = 35, 77, 0.1, "PERSP"
     c.dof.use_dof, c.dof.focus_object, c.dof.aperture_fstop = True, ob("Z"), 1.8
@@ -278,6 +281,9 @@ def zoo_seen():
     con(o, "TRACK_TO", e)
     C.scene.camera = o
     C.scene.timeline_markers.new("Cut", frame=5).camera = o
+
+
+def zoo_lamp():
     y = D.lights.new("Lamp", "SPOT")
     y.energy, y.spot_size, y.color, y.use_nodes = 55, 0.9, (1, .5, .2), True
     nt = y.node_tree
@@ -327,7 +333,7 @@ CASES = {"rig": (rig, ["Rig", "Skin"]), "rig_rev": (rig, ["Skin", "Rig"]),
          "keys_bone": (boned_keys, ["Skin", "Rig"]), "keys_bone_rev": (boned_keys, ["Rig", "Skin"]),
          "mutual": (mutual, ["A", "B"]), "mutual_rev": (mutual, ["B", "A", "P"]), "shared": (shared, ["A", "B", "C"]),
          "shared_mid": (shared, ["B", "C", "A"]), "curves": (zoo_curve, ["Path", "Words"]),
-         "meta_lattice": (zoo_meta, ["Ball", "Cage"]), "seen": (zoo_seen, ["Pic", "Cam", "Lamp"]),
+         "meta_lattice": (zoo_meta, ["Ball", "Cage"]), "pic": (zoo_pic, ["Pic"]), "cam": (zoo_cam, ["Cam"]), "lamp": (zoo_lamp, ["Lamp"]),
          "places": (places, ["A", "B", "H"]), "materials": (materials, ["A"])}
 
 
@@ -441,17 +447,14 @@ def check(case):
         except Exception as x:
             line = traceback.extract_tb(x.__traceback__)[-1]
             say(f"EXC {type(x).__name__} {str(x)[:90]} {os.path.basename(line.filename)}:{line.lineno}", "", "")
-    for path, (w, g, where) in sorted(found.items(), key=lambda kv: -len(kv[1][2]))[:40]:
-        print(f"DIFF {case} | {path[-110:]} | {w} | {g} | {len(where)}x {' '.join(where[:6])}", flush=True)
-    assert not found, f"{case}: {len(found)} kinds of difference"
+    # the runner shows the last 30 lines, stderr after stdout: one line per case
+    return "DIFFS " + case + " ## " + " ## ".join(
+        f"{p[-110:]} | {w} | {g} | {len(at)}x {' '.join(at[:6])}".replace("\n", " ")
+        for p, (w, g, at) in sorted(found.items(), key=lambda kv: -len(kv[1][2]))[:60])
 
-
-for _c in CASES:
-    globals()[f"test_{_c}"] = (lambda c: lambda: check(c))(_c)
-    globals()[f"test_{_c}"].__name__ = f"test_{_c}"
 
 if __name__ == "__main__":
-    for n, f in list(globals().items()):
-        if n.startswith("test_"):
-            H.run(f)
-    H.finish()
+    lines = [check(c) for c in CASES]
+    sys.stdout.flush()
+    print("\n".join(lines), file=sys.stderr, flush=True)
+    os._exit(1 if any(" | " in x for x in lines) else 0)
