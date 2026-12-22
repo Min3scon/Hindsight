@@ -104,6 +104,10 @@ def test_a_stroke_leaves_each_object_its_own_values():
     from hindsight.core import globaltl
     for run in range(4):                      # new ids, so both orders come up
         H.fresh()
+        t = H.make_mesh(8, "T")               # Blender 4.2 makes its brushes at a file's first visit to Sculpt
+        H.enter(t, "SCULPT")                  # Mode: a change of the file (an entry in the scene's history),
+        H.enter(t, "OBJECT")                  # not the stroke's. It happens here, before the counting starts
+        bpy.data.objects.remove(t)
         a = H.make_mesh(300, "A")
         b = linked_dup(a)
         b.location = (3, 1, 0)
