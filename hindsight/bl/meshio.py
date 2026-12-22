@@ -15,6 +15,9 @@ from ..core.types import (
 
 TOPO_KEYS = (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY)
 SCULPT_NAMES = {".sculpt_mask", ".sculpt_face_set", ".hide_vert", ".hide_edge", ".hide_poly"}
+# Blender reads these as zero everywhere when the mesh hasn't got them, and leaving Edit Mode drops one that is zero
+# everywhere: there or not is the same mesh then (#407)
+ZERO_IF_ABSENT = {"sharp_face", "sharp_edge", "material_index", "uv_seam", ".uv_seam", ".hide_vert", ".hide_edge", ".hide_poly"}
 _SKIP_PREFIX = (".select", ".vs.", ".es.", ".pn.", ".uv_select", ".edge_verts", ".corner_vert",
                 ".corner_edge", ".sculpt_dyntopo")      # D145: Dyntopo's node ids (5.3), not the sculpt
 
@@ -467,8 +470,8 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
         a = readers[key]()
-        if a is None:
-            continue
+        if a is None or (key == POSITION_KEY and not len(a) and me.attributes.get("position") is None):
+            continue               # the second: as older builds hashed it, or their files' prints no longer compare
         a = np.ascontiguousarray(a)
         h.update(key.encode() + b"\0" + str(a.dtype).encode() + b"\0")
         h.update(a.view(np.uint8))
