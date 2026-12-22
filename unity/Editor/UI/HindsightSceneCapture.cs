@@ -2129,7 +2129,10 @@ namespace Hindsight.Editor
             string text = "Hindsight could not read " + (target != null ? "'" + target.name + "'" : "a setting or asset")
                 + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")";
             Say(text, false, target != null ? "read " + target.name : null); // once per object, also when its message changes
-            if (target != null) unread.Add(target);
+            if (target == null) return text;
+            unread.Add(target);
+            // Its last values are from before Unity's undo: compared with them later, the undo would be a step nobody made.
+            if (undoCrossed.Count > 0) lastValues.Remove(SessionId.Of(target));
             return text;
         }
 

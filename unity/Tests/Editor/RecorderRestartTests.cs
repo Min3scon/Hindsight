@@ -182,21 +182,46 @@ namespace Hindsight.Editor.Tests
         [UnityTest] public IEnumerator SavedClosedAndOpenedWhileUnreadable()
             => Try(() => { Save(); EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); EditorSceneManager.OpenScene(ScenePath); });
 
-        /// <summary>It could be read when it moved, not when Unity's undo moved it back: said, no step of its own, and redo still works.</summary>
+        /// <summary>It could be read when it moved, not when Unity's undo moved it back, and the recorder looks at it again before it
+        /// starts again: said, no step of its own (it would throw away the steps after it), and redo still works.</summary>
         [UnityTest] public IEnumerator UndoneWhileUnreadable()
         {
             yield return Begin();
+            HindsightSceneCapture.RetrySeconds = new[] { 2.0 };
             Unreadable("HS_a");
             Undo.PerformUndo();
             Assert.AreEqual(0, GameObject.Find("HS_a").transform.localPosition.x, "undone");
             yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
             Heal();
+            EditorUtility.SetDirty(GameObject.Find("HS_a").transform);
             yield return Same();
             Assert.AreEqual(before, Writer.StepCount(sceneId), "steps after the undo");
             Undo.PerformRedo();
             yield return Same();
             Assert.AreEqual(1, GameObject.Find("HS_a").transform.localPosition.x, "redone");
             Assert.AreEqual(before, Writer.StepCount(sceneId), "steps after the redo");
+        }
+
+        /// <summary>Unity's undo goes back over a change made without Undo, and only the look at what it left behind can't read that
+        /// object, once: the recorder still comes back for it.</summary>
+        [UnityTest] public IEnumerator UnreadableOnlyWhenTheUndoLooksAtWhatItLeft()
+        {
+            yield return Begin();
+            GameObject b = GameObject.Find("HS_b");
+            Selection.activeGameObject = b;
+            yield return Quiet(Writer, sceneId);
+            Undo.IncrementCurrentGroup();
+            b.layer = 2;
+            EditorUtility.SetDirty(b);
+            yield return WaitUntil(() => Writer.StepCount(sceneId) > before, "the change without Undo");
+            yield return Quiet(Writer, sceneId);
+            b.layer = 3;
+            EditorUtility.SetDirty(b);
+            HindsightPropertyValues.Fault = target => { if (target == b) { Heal(); throw new InvalidOperationException("unreadable once"); } };
+            Undo.PerformUndo();
+            Assert.AreEqual(0, GameObject.Find("HS_a").transform.localPosition.x, "undone");
+            yield return WaitUntil(() => HindsightPropertyValues.Fault == null, "the read that fails");
+            yield return Same();
         }
 
         /// <summary>Deleted after more than one failed try: nothing unreadable is left, so the window stops saying so by itself.</summary>
