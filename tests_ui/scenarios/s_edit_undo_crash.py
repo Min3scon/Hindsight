@@ -299,7 +299,7 @@ def _where():
     for h in rt._REG.histories.values():
         ob = rt.find_object(next(iter(h.members), None))
         if ob is not None and ob.type == "MESH":
-            out.append(f"{ob.name} {ob.mode} {h.cursor}/{len(h.entries)} {[e.label for e in h.entries][-6:]} "
+            out.append(f"{ob.name} {ob.mode} {h.cursor}/{len(h.entries)} {[e.meta.get('label', 'Step') for e in h.entries][-6:]} "
                        f"shape {hash(tuple(_coords(ob.name))) % 9973}{' loose' if getattr(h, 'loose', ()) else ''}")
     return "; ".join(out)
 
