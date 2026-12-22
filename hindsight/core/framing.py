@@ -209,6 +209,68 @@ def fit(ext, basis, tan_x, tan_y, min_distance: float = 1e-3):
     }
 
 
+def _slide(a, reach: int) -> np.ndarray:
+    """Per row, the largest of each column in the rows within `reach` of it."""
+    out = a.copy()
+    for k in range(1, min(reach, len(a) - 1) + 1):
+        np.maximum(out[k:], a[:-k], out=out[k:])
+        np.maximum(out[:-k], a[k:], out=out[:-k])
+    return out
+
+
+STILL = 3.0      # the time-lapse camera doesn't move while the model's size changes less than this many times
+
+
+def camera_path(exts, basis, tan_x, tan_y, reach: int):
+    """The time lapse's camera: its place in the basis' axes, (frames, 3), for the extents of what each
+    frame shows (None: nothing). None when no frame shows anything.
+
+    Every frame has its extents in the picture. The camera stands still while the size changes less than
+    STILL times; for a bigger change it eases over 2 * `reach` frames, before the model grows and after it
+    shrinks. How: the frames are cut into runs of about one size, each with one camera that also holds the
+    frames within `reach` of the run, and a frame's camera is a weighted mean of the ones within `reach` of
+    it. All of those hold the frame, and so does their mean: what a camera must keep to is linear in its place."""
+    n = len(exts)
+    known = [i for i, e in enumerate(exts) if e is not None]
+    if not known:
+        return None
+    rows, last = np.empty((n, 7)), exts[known[0]]
+    for i, e in enumerate(exts):
+        last = last if e is None else e
+        rows[i] = *last, fit(last, basis, tan_x, tan_y)["depth"]
+    rows[:, 4] *= -1.0                                  # zmin: now the largest of every column is the union
+    wide = _slide(rows, reach)
+    at, size, run = np.empty((n, 3)), np.empty(n), np.empty(n, np.int64)
+    a, lo, hi = 0, wide[0, 6], wide[0, 6]
+    for i in range(n + 1):
+        if i < n and max(hi, wide[i, 6]) <= STILL * min(lo, wide[i, 6]):
+            lo, hi = min(lo, wide[i, 6]), max(hi, wide[i, 6])
+            continue
+        e = wide[a:i, :6].max(axis=0)
+        e[4] *= -1.0
+        f = fit(e, basis, tan_x, tan_y)
+        at[a:i], size[a:i], run[a:i] = np.asarray(f["location"]) @ np.asarray(basis, np.float64), f["depth"], a
+        if i < n:
+            a, lo, hi = i, wide[i, 6], wide[i, 6]
+    if reach < 1:
+        return at
+    k = np.hanning(2 * reach + 3)[1:-1]
+    k /= k.sum()
+
+    def mean(v):
+        return np.convolve(np.pad(v, reach, mode="edge"), k, mode="valid")
+
+    # The plain mean of a far and a near camera rushes at the near end, the one weighted by 1 / size at the
+    # far end. The mix of the two whose size is the geometric mean zooms by an even factor.
+    s1, s2, s = mean(size), 1.0 / mean(1.0 / size), np.exp(mean(np.log(size)))
+    mix = np.clip((s - s2) / np.maximum(s1 - s2, 1e-300), 0.0, 1.0)
+    out = np.stack([mix * mean(c) + (1.0 - mix) * mean(c / size) * s2 for c in at.T], axis=1)
+    ends = np.pad(run, reach, mode="edge")
+    still = ends[:n] == ends[2 * reach:]                # one run all around: exactly its camera, no rounding
+    out[still] = at[still]
+    return out
+
+
 def bounds(points):
     """(world min xyz, world max xyz) of the finite points, or None."""
     with contextlib.suppress(TypeError, ValueError):

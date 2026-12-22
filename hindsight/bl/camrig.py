@@ -1,9 +1,10 @@
 """Movie Mode camera and lighting.
 
-While Movie Mode is on, Hindsight keeps its own camera with the whole model in frame and, when the
-scene has no light of its own, three sun lamps. They are ordinary objects marked with rigmark, made
-with bpy.data only (works from a timer, a property update and in any mode). Objects without the mark
-are never moved, hidden or deleted. Nothing here records or moves history.
+Hindsight's own camera and three sun lamps are in the scene only while Render time lapse runs: begin()
+adds them and sets the user's camera, lights, bound markers and frame range aside, finish() takes them
+out and puts the user's back. What to put back is written on the scene first (STATE), so a file saved
+in the middle of a render is put right when it is opened (_on_load_post). They are ordinary objects
+marked with rigmark, made with bpy.data only. Nothing here records or moves history.
 
 What the camera holds (the model as a render shows it, at every step of the history): every
 object with a history that renders (renders()), of any type; other types than meshes as they render
@@ -22,8 +23,8 @@ render copy over COPY_BUDGET is not made; the history walk stops at a Join or a 
 as History.goto does; Simplify's render settings are not read.
 """
 import contextlib
+import json
 import math
-import time
 
 import bpy
 
@@ -34,14 +35,12 @@ from mathutils import Matrix, Vector
 
 from ..core import framing
 from ..core.types import POSITION_KEY
-from . import guard, log, meshio, rigmark, runtime
+from . import log, meshio, rigmark, runtime
 
 NAMES = {"camera": "Hindsight Camera", "key": "Hindsight Key", "fill": "Hindsight Fill", "rim": "Hindsight Rim"}
 LIGHT_ROLES = ("key", "fill", "rim")
-FEATURE = "movie_camera"
-INTERVAL = 0.5
+STATE = "_hindsight_render"      # on the scene while a time-lapse render has it: what to put back
 MARGIN = 0.10          # share of the frame left free around the model
-_LAST = [0.0]          # time.monotonic() of the last real check in tick()
 _ANGLE_RANGE = (-math.pi, math.pi)
 _HEIGHT_RANGE = (-1.5533430342749532, 1.5533430342749532)
 
@@ -164,24 +163,9 @@ def scene_has_own_light(scene) -> bool:
 
 def wanted(scene) -> set:
     sh = _props(scene)
-    if sh is None or not sh.movie_mode:
+    if sh is None:
         return set()
-    out = set()
-    if sh.movie_camera:
-        out.add("camera")
-    if sh.movie_lighting and not scene_has_own_light(scene):
-        out.update(LIGHT_ROLES)
-    return out
-
-
-def needs_attention(scene) -> bool:
-    want = wanted(scene)
-    have = rig(scene)
-    if want != set(have):
-        return True
-    # the scene has no camera (ours was deleted and put back). A camera the user picked while Movie
-    # Mode is on is their choice: it stays.
-    return "camera" in want and scene.camera is None
+    return ({"camera"} if sh.movie_camera else set()) | (set(LIGHT_ROLES) if sh.movie_lighting else set())
 
 
 _RENDERS = {"MESH", "CURVE", "SURFACE", "FONT", "META", "GPENCIL", "GREASEPENCIL", "CURVES", "POINTCLOUD", "VOLUME"}
@@ -227,8 +211,19 @@ def _create(scene, role):
     return ob
 
 
+def _unkey(*ids) -> None:
+    """Take the keys the camera path put on these out, with their actions."""
+    for i in ids:
+        ad = i.animation_data
+        act = ad.action if ad is not None else None
+        i.animation_data_clear()
+        if act is not None and act.users == 0:
+            bpy.data.actions.remove(act)
+
+
 def _delete(ob) -> None:
     data = ob.data
+    _unkey(ob, *([data] if data is not None and data.users == 1 else []))
     bpy.data.objects.remove(ob, do_unlink=True)
     if data is None:
         return
@@ -240,11 +235,8 @@ def _delete(ob) -> None:
                 bpy.data.lights.remove(data)
 
 
-# The user's camera is remembered as the object itself (scene.hindsight.movie_user_camera), so a
-# rename doesn't lose it. That pointer counts as a user of the object: it is cleared as soon as the
-# camera is given back, and as soon as the object is in no scene any more (deleted), so it never
-# keeps a deleted camera alive in a saved file. Files saved by earlier builds only have the name
-# (movie_prev_camera): it is read when the pointer is empty.
+# Files saved by earlier builds can hold Hindsight's camera and lights, and remember the user's camera as
+# the object (movie_user_camera) or by name (movie_prev_camera): read by remove(), never written now.
 
 def _deleted(ob) -> bool:
     try:
@@ -266,123 +258,107 @@ def user_camera(scene):
     return ob
 
 
-def _remember(scene, ob) -> None:
-    sh = scene.hindsight
-    if getattr(sh, "movie_user_camera", None) is not ob:
-        sh.movie_user_camera = ob
-    if sh.movie_prev_camera:
-        sh.movie_prev_camera = ""
-
-
-def _forget(scene) -> None:
-    sh = _props(scene)
-    if sh is None:
-        return
-    if getattr(sh, "movie_user_camera", None) is not None:
-        sh.movie_user_camera = None
-    if sh.movie_prev_camera:
-        sh.movie_prev_camera = ""
-
-
-def keep_user_camera(scene) -> None:
-    """Drop the memory of a camera that was deleted (so the pointer doesn't keep it in the file) and
-    turn a name from an earlier build into the object."""
-    sh = _props(scene)
-    if sh is None:
-        return
-    ob = getattr(sh, "movie_user_camera", None)
-    if ob is not None:
-        if _deleted(ob):
-            sh.movie_user_camera = None
-        return
-    if sh.movie_prev_camera:
-        found = user_camera(scene)
-        if found is not None:
-            _remember(scene, found)
-
-
-def _take_camera(scene, cam, from_user_cam: bool) -> None:
-    """Make our camera the scene camera. The camera the scene had is remembered when Movie Mode (or
-    its Camera switch) was just turned on (`from_user_cam`). Otherwise a camera of the user's that is
-    the scene camera was picked by them while Movie Mode was on, and it stays."""
-    cur = scene.camera
-    if cur is cam:
-        return
-    if cur is not None and not rigmark.is_rig(cur):
-        if not from_user_cam:
-            return
-        _remember(scene, cur)
-    # cur is None: our camera was deleted and is coming back, or there never was one; keep the memory
-    scene.camera = cam
-
-
-def _give_camera_back(scene, restore: bool) -> None:
-    """Forget the user's camera; first make it the scene camera again when `restore` (the scene
-    camera was ours, or empty) and it still exists."""
-    if restore:
-        ob = user_camera(scene)
-        if ob is not None:
-            scene.camera = ob
-    _forget(scene)
-
-
-def ensure(scene, reframe: bool = True, take: bool = False) -> dict:
-    """Create the wanted pieces, remove the others, hand the scene camera over. `take`: a setting
-    was just changed by the user, so a camera created now takes over from the scene's camera."""
+def ensure(scene) -> dict:
+    """Make the wanted pieces, take the others out, place them, and make our camera the scene's."""
     res = {"created": [], "removed": [], "framed": False}
     if _props(scene) is None:
         return res
     want = wanted(scene)
     have = rig(scene)
-    if not want:
-        _PAST.clear()
-        _REACH.clear()
     with runtime.suspended():
-        cam = have.get("camera")
-        ours = scene.camera is None or (cam is not None and scene.camera is cam)
         for role in rigmark.ROLES:
             if role in have and role not in want:
                 _delete(have.pop(role))
                 res["removed"].append(role)
-        if "camera" not in want:
-            sh = scene.hindsight
-            if getattr(sh, "movie_user_camera", None) is not None or sh.movie_prev_camera:
-                _give_camera_back(scene, ours)
-        for role in rigmark.ROLES:
-            if role in want and role not in have:
+            elif role in want and role not in have:
                 have[role] = _create(scene, role)
                 res["created"].append(role)
         if "camera" in have:
-            _take_camera(scene, have["camera"], take and "camera" in res["created"])
-    if have and (reframe or res["created"]):
-        if runtime.IN_HANDLER[0] and not reframe and "camera" not in res["created"]:
-            # #117 review 1: the movie's frame handler made the lamps. It can't walk the history, so the
-            # camera keeps its shot and the lamps go where the last framing put them (a sun lights the
-            # same from anywhere: only their place in the viewport would differ).
-            sh = scene.hindsight
-            basis = np.asarray(framing.view_basis(sh.movie_view_angle, sh.movie_view_height), np.float64)
-            with runtime.suspended():
-                _place_lights(have, basis, *_LIT.get(scene.name_full, ((0.0, 0.0, 0.0), 1.0)))
-        else:
-            res["framed"] = frame(scene)
+            scene.camera = have["camera"]
+    if have:
+        res["framed"] = frame(scene)
     return res
 
 
 def remove(scene) -> int:
-    """Take all of Hindsight's objects out of the scene and give the scene its camera back."""
+    """Take all of Hindsight's objects out of the scene. A file from an earlier build gets the camera
+    it remembers back, unless the user picked another."""
     have = rig(scene)
-    n = 0
     with runtime.suspended():
-        cam = have.get("camera")
-        ours = scene.camera is None or (cam is not None and scene.camera is cam)
+        ours = scene.camera is None or rigmark.is_rig(scene.camera)
         for ob in have.values():
             _delete(ob)
-            n += 1
-        _give_camera_back(scene, ours)
-    return n
+        if _has_settings(scene):
+            sh = scene.hindsight
+            back = user_camera(scene)
+            if ours and back is not None:
+                scene.camera = back
+            if sh.movie_user_camera is not None:
+                sh.movie_user_camera = None
+            if sh.movie_prev_camera:
+                sh.movie_prev_camera = ""
+    return len(have)
 
 
-# ----------------------------------------------------------------------------- framing
+# ----------------------------------------------------------------------------- one render
+def _user_lights() -> list:
+    """Every light of the user's that renders, in the whole file: an instanced collection's too."""
+    return [ob for ob in bpy.data.objects if ob.type == "LIGHT" and not ob.hide_render and not rigmark.is_rig(ob)]
+
+
+def begin(scene, first: int, last: int, step: int) -> None:
+    """Set the scene up for a time-lapse render of frames first to last. `step`: where the history is."""
+    sh = scene.hindsight
+    scene[STATE] = json.dumps({
+        "camera": scene.camera.name_full if scene.camera is not None else "",
+        "markers": [[i, m.camera.name_full] for i, m in enumerate(scene.timeline_markers) if m.camera is not None],
+        "lights": [ob.name_full for ob in _user_lights()] if sh.movie_lighting else [],
+        "range": [scene.frame_start, scene.frame_end],
+        "now": [scene.frame_current, scene.frame_subframe],
+        "lock": scene.render.use_lock_interface,
+        "step": step})
+    if sh.movie_camera:
+        with runtime.suspended():
+            for m in scene.timeline_markers:       # a bound marker switches the camera on any frame change,
+                m.camera = None                    # also on those ensure() makes to frame every step
+    with runtime.suspended():
+        scene.frame_start, scene.frame_end = first, last       # before ensure(): it frames the steps in this range
+        scene.render.use_lock_interface = True     # nobody edits, saves or undoes while it renders
+    ensure(scene)
+    hold(scene)
+
+
+def hold(scene) -> None:
+    """While a time-lapse render has the scene: the user's lights stay off, also one that the step just
+    played brought back."""
+    if STATE in scene and scene.hindsight.movie_lighting:
+        with runtime.suspended():
+            for ob in _user_lights():
+                ob.hide_render = True
+
+
+def finish(scene) -> bool:
+    """The scene as begin() found it. False when no render has it."""
+    raw = scene.get(STATE)
+    if raw is None:
+        return False
+    was = json.loads(raw)
+    with runtime.suspended():
+        remove(scene)
+        obs = {ob.name_full: ob for ob in bpy.data.objects}
+        scene.camera = obs.get(was["camera"])
+        for i, name in was["markers"]:
+            if i < len(scene.timeline_markers):
+                scene.timeline_markers[i].camera = obs.get(name)
+        for name in was["lights"]:
+            if name in obs:
+                obs[name].hide_render = False
+        scene.frame_start, scene.frame_end = was["range"]
+        scene.render.use_lock_interface = was["lock"]
+        del scene[STATE]
+    return True
+
+
 def _np_matrix(m) -> np.ndarray:
     return np.array([list(row) for row in m], dtype=np.float64)
 
@@ -391,7 +367,6 @@ _PAST = {}             # (history uid, object uid) -> (signature, extents of the
 _BOUND_HIT = [False]   # set by a measure that held the object being measured by a safe bound, not exactly
 _BOUNDED = {}          # scene name -> names of the objects the last placement held by a safe bound
 _COUNTED = {}          # scene name -> names of the objects without a history the last walk counted (D181)
-_LIT = {}              # scene name -> (center, radius) the last placement put the lamps around
 
 
 def bounded(scene) -> tuple:
@@ -1039,7 +1014,7 @@ def _at_every_step(measure) -> bool:
     review 4: otherwise every frame cost a step's measure, 17 s instead of 1.5 s at 200 steps of 12 frames).
     shortcut: an object another add-on's frame handler moves isn't seen; measure every frame if one matters."""
     ctx = bpy.context
-    if getattr(ctx, "mode", "OBJECT").startswith("EDIT") or runtime.IN_HANDLER[0] or _render_running() or _playing():
+    if getattr(ctx, "mode", "OBJECT").startswith("EDIT") or runtime.IN_HANDLER[0]:
         return False
     vis = runtime._visible_uids()
     groups = runtime._groups(vis)
@@ -1117,8 +1092,99 @@ def _same_extents(a, b) -> bool:
     return (a is None and b is None) or (a is not None and b is not None and np.array_equal(a, b))
 
 
+HUGE = 5.0       # a floor or backdrop is at least this many times as big as everything else
+
+
+def _is_sheet(ob, dg) -> bool:
+    """A floor or backdrop by its shape: flat, or an open sheet (an L, a curved backdrop, a landscape),
+    whose faces look one way on the whole. Those of a solid model look every way and cancel out."""
+    dims = ob.dimensions
+    if min(dims) <= 0.05 * max(dims):
+        return True
+    if ob.type != "MESH":
+        return False
+    me = ob.evaluated_get(dg).data
+    n = len(me.polygons)
+    if not n:
+        return False
+    normal, area = np.empty(n * 3, np.float32), np.empty(n, np.float32)
+    me.polygons.foreach_get("normal", normal)
+    me.polygons.foreach_get("area", area)
+    return bool(np.linalg.norm(area @ normal.reshape(-1, 3)) > 0.4 * area.sum())
+
+
+def _floors(objs, basis, tx, ty, dg) -> set:
+    """Keys of the floors and backdrops among the objects of one step: {key: (object, extents)}."""
+    def size(e):
+        return framing.fit(e, basis, tx, ty)["depth"]
+    out, rest = set(), None
+    for key, (ob, e) in sorted(((k, v) for k, v in objs.items() if v[1] is not None), key=lambda r: size(r[1][1])):
+        if rest is not None and size(e) >= HUGE * size(rest) and _is_sheet(ob, dg):
+            out.add(key)
+        else:
+            rest = framing.merge(rest, e)
+    return out
+
+
+def _in_view(steps, floors) -> tuple:
+    """Per frame of the movie, (extents to keep in the picture, extents of everything there is). A floor
+    counts on the steps that add or change it, and where there is nothing else.
+    `steps`: per measured frame (frame, step, {key: (extents, history position, counts)})."""
+    keep, every = [], []
+    before, last, at = {}, {}, None
+    for i, (f, step, objs) in enumerate(steps):
+        if step != at:
+            before, at = last, step
+        last = {k: (None if e is None else tuple(e), pos) for k, (e, pos, _c) in objs.items()}
+        main = floor = whole = None
+        for k, (e, _pos, counts) in objs.items():
+            whole = framing.merge(whole, e)
+            if counts and k not in floors:
+                main = framing.merge(main, e)
+            elif counts:
+                floor = framing.merge(floor, e)
+                if before.get(k) != last[k]:
+                    main = framing.merge(main, e)
+        until = steps[i + 1][0] if i + 1 < len(steps) else f + 1
+        keep += [floor if main is None else main] * (until - f)
+        every += [whole] * (until - f)
+    return keep, every
+
+
+def _fly(scene, cam, basis, tx, ty, first: int, keep, every) -> bool:
+    """Key the camera's place on every frame of the movie. False when no frame shows anything."""
+    n = len(keep)
+    fps = scene.render.fps / (scene.render.fps_base or 1.0)
+    # shortcut: every ease is as long; make it longer for a bigger change if 1000 times in 2 s is too fast.
+    reach = min(max(1, round(fps)), n // 6)             # 2 s, or a third of a short movie; under 6 frames: none
+    path = framing.camera_path(keep, basis, tx, ty, reach)
+    if path is None:
+        return False
+    clips = []
+    for at, e, w in zip(path, keep, every):
+        e = w if e is None else e
+        clips.append(_clips(at[2] - e[5], at[2] - w[4]) if w is not None else (clips[-1] if clips else (0.1, 1000.0)))
+    cam.matrix_world = _basis_matrix(basis, basis @ path[0])
+    _camera_data(cam.data, *clips[0])
+    for owner, prop, rows in ((cam, "location", [tuple(p) for p in path @ basis.T]),
+                              (cam.data, "clip_start", [c[0] for c in clips]),
+                              (cam.data, "clip_end", [c[1] for c in clips])):
+        for i, v in enumerate(rows):
+            if 0 < i < n - 1 and rows[i - 1] == v == rows[i + 1]:
+                continue
+            setattr(owner, prop, v)
+            owner.keyframe_insert(prop, frame=first + i)
+    from . import movie as mv
+    for owner in (cam, cam.data):
+        for fc in mv.action_fcurves(owner.animation_data):
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"             # there is a key on every frame it moves
+    return True
+
+
 def frame(scene) -> bool:
-    """Place the camera and lighting around the model. False when there is nothing to frame."""
+    """Place the camera and lighting around the model. False when there is nothing to frame.
+    A time lapse that is keyed gets a camera that follows the model's size; otherwise it stands still."""
     sh = _props(scene)
     if sh is None:
         return False
@@ -1136,6 +1202,9 @@ def frame(scene) -> bool:
             dg[:] = [_depsgraph(scene, refresh)]
         return dg[0]
 
+    from . import movie as mv
+    flown = cam is not None and mv._step_fcurve(scene) is not None
+    steps, floors = [], set()                          # per measured frame of the movie: see _in_view
     walked = []                                        # per step of the walk: {name: (ext, bnd, bound)}
                                                        # of the objects that render without a history
     def measure(now_only=False):
@@ -1143,6 +1212,7 @@ def frame(scene) -> bool:
         if now_only:                                   # a jump changed the scene: evaluate it again
             depsgraph(True)                            # (matrix_world too, which a mesh is placed by)
         obs = model_objects(scene)
+        objs = {}
         for ob in obs:
             _BOUND_HIT[0] = False
             e, b = _measure(ob, basis, tx, ty, depsgraph, scene, now_only)
@@ -1150,6 +1220,7 @@ def frame(scene) -> bool:
                 hit.add(ob.name)
             ext = framing.merge(ext, e)
             bnd = framing.merge_bounds(bnd, b)
+            objs[runtime.any_uid(ob) or ob.name] = (ob, e)
         names = {o.name for o in obs}
         shown = _rendered_objects(scene)               # #117 review 3: not in a collection disabled in renders
         here = {}
@@ -1159,6 +1230,12 @@ def frame(scene) -> bool:
                 _BOUND_HIT[0] = False
                 e, b = _measure(ob, basis, tx, ty, depsgraph, scene, True)
                 here[ob.name] = (e, b, _BOUND_HIT[0])
+        if flown and now_only:
+            pos = {u: h.cursor for h in runtime.reg().histories.values() for u in h.members}
+            floors.update(_floors(objs, basis, tx, ty, depsgraph()))
+            steps.append((scene.frame_current, scene.hindsight.movie_step,
+                          {**{k: (e, pos.get(k), True) for k, (_ob, e) in objs.items()},
+                           **{n: (e, None, n) for n, (e, _b, _hit) in here.items()}}))
 
     walk = _at_every_step(lambda: measure(True))
     if not walk:
@@ -1188,98 +1265,41 @@ def frame(scene) -> bool:
         _COUNTED[scene.name_full] = counted
     _BOUNDED[scene.name_full] = tuple(sorted(hit))
     fitted = framing.fit(ext, basis, tx, ty) if ext is not None else None
+    if cam is not None:
+        _unkey(cam, cam.data)
     with runtime.suspended():
         if fitted is None or bnd is None:
             back = basis[:, 2]
             if cam is not None:
                 cam.matrix_world = _basis_matrix(basis, back * 10.0)
-                _camera_data(cam.data, 1.0, 11.0)
-            _LIT[scene.name_full] = ((0.0, 0.0, 0.0), 1.0)
+                _camera_data(cam.data, *_clips(1.0, 11.0))
             _place_lights(have, basis, (0.0, 0.0, 0.0), 1.0)
             return False
         if cam is not None:
             cam.matrix_world = _basis_matrix(basis, fitted["location"])
-            _camera_data(cam.data, float(fitted["near"]), float(fitted["far"]))
+            _camera_data(cam.data, *_clips(float(fitted["near"]), float(fitted["far"])))
+            if flown and walk:
+                # an object without a history counts when the history plays it back (D181, above)
+                _fly(scene, cam, basis, tx, ty, steps[0][0], *_in_view(
+                    [(f, s, {k: (e, p, c is True or c in counted) for k, (e, p, c) in o.items()})
+                     for f, s, o in steps], floors))
         lo, hi = np.asarray(bnd[0], np.float64), np.asarray(bnd[1], np.float64)
         center = (lo + hi) * 0.5
         radius = max(float(np.linalg.norm(hi - lo)) * 0.5, 1e-3)
-        _LIT[scene.name_full] = (center, radius)
         _place_lights(have, basis, center, radius)
     return True
 
 
-def _camera_data(cd, near, far) -> None:
+def _clips(near, far) -> tuple:
+    start = max(float(near) * 0.1, 1e-4)    # well in front of the model, whatever its size
+    return start, max(float(far) * 2.0, start * 10.0)
+
+
+def _camera_data(cd, clip_start, clip_end) -> None:
     cd.type = 'PERSP'
-    clip_start = max(near * 0.1, 1e-4)      # well in front of the model, whatever its size
-    cd.clip_start = clip_start
-    cd.clip_end = max(far * 2.0, clip_start * 10.0)
+    cd.clip_start, cd.clip_end = clip_start, clip_end
     with contextlib.suppress(AttributeError):
         cd.dof.use_dof = False
-
-
-# ----------------------------------------------------------------------------- entry points
-_HOLD = [False]         # True while several settings are set at once (one framing at the end)
-
-
-@guard.guarded(FEATURE)
-def on_settings_changed(context) -> None:
-    scene = getattr(context, "scene", None)
-    if scene is None or _props(scene) is None or _HOLD[0]:
-        return
-    ensure(scene, reframe=True, take=True)
-    runtime.tag_redraw_all()
-
-
-def _render_running() -> bool:
-    try:
-        return bool(bpy.app.is_job_running('RENDER'))
-    except Exception:
-        return False
-
-
-def _playing() -> bool:
-    try:
-        scr = bpy.context.screen
-        return bool(scr is not None and scr.is_animation_playing)
-    except Exception:
-        return False
-
-
-@guard.guarded(FEATURE)
-def tick() -> None:
-    """Put back missing pieces (deleted by the user or by Blender's undo). Rate limited."""
-    now = time.monotonic()
-    if now - _LAST[0] < INTERVAL:
-        return
-    _LAST[0] = now
-    scene = getattr(bpy.context, "scene", None)
-    sh = _props(scene)
-    if sh is None or not sh.movie_mode:     # nothing to keep in place: costs nothing while off
-        return
-    from . import datarec
-    if runtime.IN_HANDLER[0] or _render_running() or _playing() or datarec._operation_running():
-        return                              # never in the middle of a render, playback, a stroke or a drag
-    keep_user_camera(scene)
-    if needs_attention(scene):
-        res = ensure(scene, reframe=False)
-        if res["created"] or res["removed"]:
-            log.info(f"Movie Mode camera and lighting: added {res['created']}, removed {res['removed']}")
-            runtime.tag_redraw_all()
-
-
-def _timer():
-    try:
-        tick()
-    except Exception as e:                     # Blender drops a timer that raises
-        log.error_once(("camrig_tick", str(e)), f"Movie Mode camera error: {e}", e)
-    return INTERVAL
-
-
-def start() -> None:
-    """#113: the check that puts missing pieces back runs from Movie Mode going on (movie.start), never
-    before. Not persistent: loading a file stops it."""
-    if not bpy.app.timers.is_registered(_timer):
-        bpy.app.timers.register(_timer, first_interval=INTERVAL)
 
 
 def view_from_region(scene, view_rotation) -> None:
@@ -1288,39 +1308,13 @@ def view_from_region(scene, view_rotation) -> None:
     angle = math.atan2(back.x, -back.y)
     height = math.asin(max(-1.0, min(1.0, back.z)))
     sh = scene.hindsight
-    _HOLD[0] = True
-    try:
-        sh.movie_view_angle = max(_ANGLE_RANGE[0], min(_ANGLE_RANGE[1], angle))
-    finally:
-        _HOLD[0] = False
-    sh.movie_view_height = max(_HEIGHT_RANGE[0], min(_HEIGHT_RANGE[1], height))   # frames once
+    sh.movie_view_angle = max(_ANGLE_RANGE[0], min(_ANGLE_RANGE[1], angle))
+    sh.movie_view_height = max(_HEIGHT_RANGE[0], min(_HEIGHT_RANGE[1], height))
 
 
 # ----------------------------------------------------------------------------- operators
-class HINDSIGHT_OT_movie_frame(bpy.types.Operator):
-    """Move the Movie Mode camera so the whole model is in frame"""
-    bl_idname = "hindsight.movie_frame"
-    bl_label = "Frame the model"
-    bl_options = {'REGISTER', 'UNDO'}
-
-    @classmethod
-    def poll(cls, context):
-        sh = _props(getattr(context, "scene", None))
-        if sh is None or not sh.movie_mode:
-            cls.poll_message_set("Turn on Movie Mode first")
-            return False
-        return True
-
-    def execute(self, context):
-        res = ensure(context.scene, reframe=True)
-        runtime.tag_redraw_all()
-        if not res["framed"]:
-            self.report({'WARNING'}, "Nothing to frame yet")
-        return {'FINISHED'}
-
-
 class HINDSIGHT_OT_movie_view_from_viewport(bpy.types.Operator):
-    """Point the Movie Mode camera from the direction this viewport looks"""
+    """Render the time lapse from the direction this viewport looks"""
     bl_idname = "hindsight.movie_view_from_viewport"
     bl_label = "Use this view"
     bl_options = {'REGISTER', 'UNDO'}
@@ -1338,7 +1332,7 @@ class HINDSIGHT_OT_movie_view_from_viewport(bpy.types.Operator):
         return {'FINISHED'}
 
 
-classes = (HINDSIGHT_OT_movie_frame, HINDSIGHT_OT_movie_view_from_viewport)
+classes = (HINDSIGHT_OT_movie_view_from_viewport,)
 
 
 def _has_settings(scene) -> bool:
@@ -1349,18 +1343,6 @@ def _has_settings(scene) -> bool:
 
 
 @persistent
-def _on_save_pre(*_args) -> None:
-    """Before a save: a user camera deleted since the last tick isn't kept in the file by the
-    memory of it."""
-    try:
-        for sc in bpy.data.scenes:
-            if sc.library is None and _has_settings(sc):
-                keep_user_camera(sc)
-    except Exception as e:      # never stop a save
-        log.error_once(("camrig_save_pre", type(e).__name__), f"Movie Mode camera before save: {e}", e)
-
-
-@persistent
 def _on_load_post(*_args) -> None:
     """Another file: its histories may have the same ids, lengths and step numbers as the ones
     the caches were made for, with other shapes."""
@@ -1368,25 +1350,26 @@ def _on_load_post(*_args) -> None:
     _REACH.clear()
     _BOUNDED.clear()                   # its scenes may have the same names
     _COUNTED.clear()
-    _LIT.clear()
+    try:                               # left by a crash, a save during a render, or an earlier build
+        for sc in bpy.data.scenes:
+            if sc.library is None and not finish(sc) and rig(sc):
+                remove(sc)
+        for ob in list(bpy.data.objects):
+            if ob.library is None and rigmark.is_rig(ob):
+                _delete(ob)
+    except Exception as e:             # never stop a file from opening
+        log.error_once(("camrig_load", type(e).__name__), f"Movie Mode camera left in this file: {e}", e)
 
 
 def register():
-    _LAST[0] = 0.0
     _PAST.clear()
     _REACH.clear()
     reg.register_classes(classes)
-    if _on_save_pre not in bpy.app.handlers.save_pre:
-        bpy.app.handlers.save_pre.append(_on_save_pre)
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
 
 
 def unregister():
-    if bpy.app.timers.is_registered(_timer):
-        bpy.app.timers.unregister(_timer)
-    while _on_save_pre in bpy.app.handlers.save_pre:
-        bpy.app.handlers.save_pre.remove(_on_save_pre)
     while _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
     _PAST.clear()
