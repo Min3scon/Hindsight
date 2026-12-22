@@ -1655,7 +1655,7 @@ def _mesh_gap(moves) -> str | None:
     (datarec.remake_mesh; a Scene's record of it, adapters.loose), else None: asked before anything is written"""
     at = {}
     for h, pos in moves:
-        cur = at.get(h.uid, h.cursor)
+        cur, pos = at.get(h.uid, h.cursor), max(0, min(pos, len(h.entries)))
         at[h.uid] = pos
         fwd, es = pos > cur, h.entries
         for i in (range(cur, pos) if fwd else range(cur - 1, pos - 1, -1)):
