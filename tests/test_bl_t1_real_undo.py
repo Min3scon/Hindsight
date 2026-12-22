@@ -11,6 +11,7 @@ from their histories.
 Run: blender -b --factory-startup --python tests/test_bl_t1_real_undo.py (or tests/run_tests.py).
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tempfile
 
 import bpy
 
@@ -135,6 +136,35 @@ def test_a_jump_made_in_edit_mode_is_undone():
         u.close()
 
 
+def test_undo_after_a_reload_and_jumps_there_and_back():
+    """The last three operations of every row are done after a save and reopen (Blender's undo starts anew
+    there), then the slider goes to the start and back: Ctrl+Z takes all of it back, Ctrl+Shift+Z redoes it,
+    and every cursor follows. The state of an object that is deleted at the end went along with every jump."""
+    for row in ROWS:
+        ops = T.sequences()[row]
+        L.Run(ops[:-3])
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_t1_real_"), "row.blend")
+        T.select()
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        u = RealUndo()
+        try:
+            for op in ops[-3:]:
+                u.op(op.label, op.run)
+            end = glen()
+            runtime.global_goto(C, 0, True)
+            runtime.global_goto(C, end, True)
+            n = u.at
+            assert n == 5, (row, [e[0] for e in u.stack])
+            for direction in ("undo", "redo"):
+                for _ in range(n):
+                    label, problems = u.move(direction)
+                    assert not problems, f"{row}: {direction} to '{label}': {problems}"
+        finally:
+            u.close()
+
+
 def test_real_undo_and_redo_for_every_row():
     """Each row's operations, then Blender's undo six times and redo six times, then a jump on the
     global timeline undone and redone, then two more undos and a new operation."""
@@ -164,6 +194,7 @@ def test_real_undo_and_redo_for_every_row():
 
 
 for fn in (test_an_added_object_keeps_its_id, test_an_object_switched_on_keeps_its_id, test_a_jump_made_in_edit_mode_is_undone,
-           test_new_collection_and_duplicate_keep_their_ids, test_real_undo_and_redo_for_every_row):
+           test_new_collection_and_duplicate_keep_their_ids, test_real_undo_and_redo_for_every_row,
+           test_undo_after_a_reload_and_jumps_there_and_back):
     H.run(fn)
 H.finish()
