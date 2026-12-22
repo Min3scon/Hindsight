@@ -203,10 +203,15 @@ def test_mesh_deleted_comes_back_dressed():
 
 
 def test_shared_mesh_deleted():
-    def share():
-        b = cube("B", 9.0)
-        b.data = ob("A").data
-    replay(share, ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
+    """20 times, with ids that sort both ways round: which object the mesh is taken from was up to their random ids."""
+    from hindsight.bl import idmap
+    for n in range(20):
+        def share():
+            b = cube("B", 9.0)
+            b.data = ob("A").data
+            for name, c in zip("AB", "abab"[n % 2:]):
+                ob(name)[idmap.UID_PROP] = f"{c}{n:031d}"
+        replay(share, ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
 
 
 def _other(add, dress):
@@ -288,7 +293,27 @@ def test_node_group_deleted():
         g.nodes.new("ShaderNodeValue").name = "Value"
         drive(g, 'nodes["Value"].outputs[0].default_value')
         ob("A").modifiers.new("GN", "NODES").node_group = g
+        ob("Z").modifiers.new("GN", "NODES").node_group = g
     replay(setup, move("A"), ("Delete the group", lambda: D.batch_remove([D.node_groups["GN"]])), move("Z"))
+    assert not D.node_groups, "forward over its deletion it goes again"
+    seq = L.max_seq()
+    L.tick_like("Nothing")
+    assert L.max_seq() == seq, "a step of its own after the jumps"
+
+
+def test_renaming_a_node_group_is_no_step():
+    """Its name is recorded to make it again with (older files have none): not a change of its own."""
+    def setup():
+        ob("A").modifiers.new("GN", "NODES").node_group = D.node_groups.new("GN", "GeometryNodeTree")
+    replay(setup, move("A"))
+    seq = L.max_seq()
+    D.node_groups["GN"].name = "Renamed"
+    L.tick_like("Rename")
+    assert L.max_seq() == seq
+    D.batch_remove([D.node_groups["Renamed"]])
+    L.tick_like("Delete the group")
+    L.goto_after(seq)
+    assert ob("A").modifiers["GN"].node_group.name == "Renamed"
 
 
 def test_bring_back_keeps_what_was_changed_since():

@@ -23,7 +23,7 @@ from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import queue_left
+from .loose import _make_loose_again, queue_left, queue_left_group
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
@@ -91,9 +91,13 @@ class ObjectAdapter(Adapter):
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
         _EXT_CACHE.pop(idb.session_uid, None)
+        if any(path.startswith(NG_PREFIX) for path in values):
+            _make_loose_again(values, recorded)       # #360: all of them before one is written (a group in a group)
         for path, v in values.items():          # D126: node groups before the modifiers using them
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
                 write_group(path[len(NG_PREFIX):], v)
+            elif path.startswith(NG_PREFIX):
+                queue_left_group(path[len(NG_PREFIX):])
             elif path.startswith(PART_PREFIX) and isinstance(v, dict):     # D137
                 st = idmap.find(path[len(PART_PREFIX):])
                 if st is not None:
@@ -244,6 +248,13 @@ OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE"
                                  "FONT", "LIGHT", "VOLUME"})
 
 
+def _shape_recorded(t, uid) -> bool:
+    """The record of the object uid holds the shape of its data of type t (bones, points, strokes)."""
+    from .. import runtime
+    st = runtime._STATES.get(uid)
+    return st is not None and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict)
+
+
 def _data_body(d) -> dict:
     if d is None or d.library is not None or d.bl_rna.identifier not in _REMAKE:
         return {}
@@ -257,15 +268,12 @@ def _data_body(d) -> dict:
 
 
 def _remake_data(body, uid):
-    from .. import runtime
     t = body.get("data_type")
     make = _REMAKE.get(t)
     if make is None:
         return None
-    if t in _SHAPE_RECORDED:        # finish_remade writes it; without it the object would come back empty, unsaid
-        st = runtime._STATES.get(uid)
-        if st is None or not isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict):
-            return None
+    if t in _SHAPE_RECORDED and not _shape_recorded(t, uid):
+        return None                 # finish_remade writes it; without it the object would come back empty, unsaid
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):

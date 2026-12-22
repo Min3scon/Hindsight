@@ -6,7 +6,7 @@ import contextlib
 import struct
 from ...core.types import MISSING
 from .. import idmap, log
-from .keys import ANIMATED
+from .keys import ANIMATED, NG_PREFIX
 
 
 # ID type (bl_rna identifier) -> ((path, kind, category), ...). kind: "value" or "ref" (ID pointer).
@@ -257,6 +257,10 @@ class Adapter:
 
     def changed(self, path: str, old, new) -> bool:
         """True if a recorded value differs from the one read now (exact by default)."""
+        if path.startswith(NG_PREFIX) and isinstance(old, dict) and isinstance(new, dict) \
+                and old.get("meta") != new.get("meta"):
+            # #360: a group's name and type are no change of their own (older files have none): the record gets them
+            old["meta"] = new.get("meta")
         return not same(old, new)
 
 
