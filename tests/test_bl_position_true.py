@@ -5,13 +5,15 @@ Blender's own undo does the work (ed.undo and ed.redo run with -b too), in a win
 push, Hindsight's timer. Undo History over n steps is n undos with the handler called once, as Blender does it."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import random
+import tempfile
 import time
 
 import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import datarec, runtime
+from hindsight.bl import datarec, idmap, joinsep, runtime
+from hindsight.core import globaltl
 
 C = bpy.context
 FAILED = []      # one short line each: the runner shows only the end of what a file prints
@@ -293,6 +295,136 @@ def test_an_object_deleted_before_a_jump_and_brought_back():
             d.every_position()
         finally:
             d.close()
+
+
+def another_mesh(ob):
+    me = ob.data.copy()
+    me.vertices[0].co.z += 3
+    ob.data = me
+
+
+def join_other(ob):
+    H.make_mesh(60, "Third")
+    bpy.ops.ed.undo_push(message="Add Third")
+    datarec.finish_operation("Add Third")
+    for o in C.view_layer.objects:
+        o.select_set(o.name in ("Ball", "Third"))
+    C.view_layer.objects.active = ob
+    assert joinsep.join_with_history(C) is True
+
+
+def multires_level(ob):
+    C.view_layer.objects.active = ob
+    ob.modifiers.new("Multires", "MULTIRES")
+    bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+
+
+def deleted_after(kind, special):
+    """Move, a step that can't be crossed on the states alone, scale, Delete, a jump before all of it, Ctrl+Z twice, one
+    more change: the position is right or the panel says "changed since", no step is gone, every position is as it was."""
+    d = Desk(("Ball",), everywhere=True)
+    try:
+        d.change("location")
+        special(bpy.data.objects["Ball"])
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message=kind)
+        datarec.finish_operation(kind)
+        d.learn()
+        d.change("scale")
+        h = d.hist("Ball")
+        n, ids, screen = h.cursor, [h._id(p) for p in range(h.cursor + 1)], d.look("Ball")
+        assert not runtime._plays_alone(h, 0, n), f"{kind}: no such step was recorded"
+        with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
+            bpy.ops.object.delete()
+        bpy.ops.ed.undo_push(message="Delete")
+        datarec.finish_operation("Delete")
+        runtime.global_goto(C, 0, True)
+        bpy.ops.ed.undo()
+        assert bpy.data.objects.get("Ball") is None
+        bpy.ops.ed.undo()
+        h = d.hist("Ball")
+        assert d.look("Ball") == screen, f"{kind}: Blender's undo gave something else"
+        print(f"FACT {kind}: cursor {h.cursor} of {len(h.entries)}, want {n}, away {h.away()}, off {list(h.off.values())}"[:300])
+        assert h.away() or h.cursor == n, f"{kind}: cursor {h.cursor}, want {n}, and nothing says so"
+        d.change("location")
+        assert [h._id(p) for p in range(n + 1)] == ids and len(h.entries) == n + 1, \
+            f"{kind}: {n} steps and one change, now {len(h.entries)}"
+        d.every_position()
+    finally:
+        d.close()
+
+
+def test_deleted_after_a_change_of_mesh():
+    deleted_after("change of mesh", another_mesh)
+
+
+def test_deleted_after_a_join():
+    deleted_after("join", join_other)
+
+
+def test_deleted_after_a_multires_step():
+    deleted_after("multires", multires_level)
+
+
+def test_a_deleted_scene_after_a_jump():
+    """The same for a scene: made, changed, deleted, a jump before all of it, Ctrl+Z twice, one more change."""
+    d = Desk(("Ball",), everywhere=True)
+    try:
+        def step(label, do):
+            do()
+            bpy.ops.ed.undo_push(message=label)
+            datarec.finish_operation(label)
+        step("New scene", lambda: bpy.data.scenes.new("Second"))
+        step("Frame end", lambda: setattr(bpy.data.scenes["Second"], "frame_end", 77))
+        h = runtime.reg().history_for(idmap.uid_of(bpy.data.scenes["Second"]))
+        n, ids = h.cursor, [h._id(p) for p in range(h.cursor + 1)]
+        assert n and not runtime._plays_alone(h, 0, n), "no scene step was recorded"
+        step("Delete scene", lambda: bpy.data.scenes.remove(bpy.data.scenes["Second"]))
+        runtime.global_goto(C, 0, True)
+        bpy.ops.ed.undo()
+        bpy.ops.ed.undo()
+        h = runtime.reg().history_for(idmap.uid_of(bpy.data.scenes["Second"]))
+        print(f"FACT scene: cursor {h.cursor} of {len(h.entries)}, want {n}, away {h.away()}, off {list(h.off.values())}"[:300])
+        assert h.away() or h.cursor == n, f"cursor {h.cursor}, want {n}, and nothing says so"
+        step("Frame end", lambda: setattr(bpy.data.scenes["Second"], "frame_end", 99))
+        assert [h._id(p) for p in range(n + 1)] == ids, f"steps were cut, now {len(h.entries)}"
+        for p, want in ((n, 77), (len(h.entries), 99)):
+            runtime._goto_history(h, p, True)
+            got = bpy.data.scenes["Second"].frame_end
+            assert got == want, f"position {p}: frame end {got}, want {want}"
+    finally:
+        d.close()
+
+
+def test_an_object_not_read_since_the_file_was_opened():
+    """Deleted, saved, opened: Hindsight has no values of it. Its history is moved while it is gone; when it comes
+    back it is read whole, and Blender's undo finds its positions."""
+    d = Desk(("Ball",), everywhere=True)
+    try:
+        d.change("location")
+        d.change("scale")
+        uid = runtime.obj_uid(bpy.data.objects["Ball"])
+        with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
+            bpy.ops.object.delete()
+        datarec.finish_operation("Delete")
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_position_"), "gone.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        bpy.ops.ed.undo_push(message="Open")
+        h = runtime.reg().history_for(uid)
+        for p in (1, 0, len(h.entries)):
+            runtime._goto_history(h, p, True)
+        st = runtime._STATES.get(uid)
+        print(f"FACT opened: state while gone {None if st is None else len(st.values)} values")
+        runtime.global_goto(C, globaltl.global_length(runtime.reg(), runtime._visible_uids()) - 1, True)
+        ob = bpy.data.objects["Ball"]
+        off = datarec._off(runtime._STATES[uid], datarec.capture(ob))
+        assert not off, f"{len(off)} values not known, such as {sorted(off)[:4]}"
+        d.change("location")
+        bpy.ops.ed.undo()
+        assert h.cursor == 2 and not h.away(), (h.cursor, len(h.entries), h.away())
+    finally:
+        d.close()
 
 
 def test_a_near_miss_is_no_position():
