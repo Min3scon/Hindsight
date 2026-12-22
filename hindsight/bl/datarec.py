@@ -910,7 +910,7 @@ def _fast_diff_ok() -> bool:
 def _diff(old: dict, new: dict) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal. What an older version didn't record (adapters.complete) is no change: old gets it."""
+    which isn't a removal."""
     out = {}
     failed = set()
     exact = _fast_diff_ok()
@@ -939,7 +939,7 @@ def _diff(old: dict, new: dict) -> dict:
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
             if changed and a is not MISSING and b is not MISSING:
-                whole = adapters.complete(k[1], a, b)
+                whole = adapters.same_paths(a, b)
                 if whole != a:
                     a = old[k] = whole
                     changed = adapters.ADAPTERS[aid].changed(k[1], a, b)
@@ -952,6 +952,44 @@ def _diff(old: dict, new: dict) -> dict:
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
+
+
+# What a file of another version keeps its steps for: the geometry, which data an object uses, which objects there are
+_SHAPES = {("object", adapters.DATA_PREFIX + adapters.GEOM), ("object", adapters.DATA_PREFIX + adapters.BONES),
+           ("rna", "data"), ("scene", "objects")}
+_WROTE: dict = {}       # id -> state of what a jump in such a file wrote (take_over_written)
+
+
+def _same_shape(a, b) -> bool:
+    """The same geometry, going by what both versions recorded of it (a bone's settings and collections are none)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return all(_same_shape(v, b[k]) for k, v in a.items() if k in b and k not in ("values", "colls", "collections"))
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(map(_same_shape, a, b))
+    return a == b
+
+
+def take_over(uid: str, idb, st) -> None:
+    """A file recorded by another version of Blender or Hindsight: settings that differ from the record go into it as
+    they are, without a step (nobody can tell a person's change from the version's). Geometry stays a difference."""
+    changes = _diff(st.values, capture(idb))
+    for k, (a, b) in changes.items():
+        if k in _SHAPES and a is not MISSING and (b is MISSING or not _same_shape(a, b)):
+            continue
+        if b is MISSING:
+            st.values.pop(k, None)
+        else:
+            st.values[k] = b
+    adapters.drop_changed_refs(uid, changes)
+
+
+def take_over_written() -> None:
+    """At the end of a jump: what this version can't hold of an old step's values is no change made since."""
+    while _WROTE:
+        uid, st = _WROTE.popitem()
+        idb = idmap.find(uid)
+        if idb is not None:
+            take_over(uid, idb, st)
 
 
 def _data_diff(old: dict, new: dict) -> dict:
@@ -1399,7 +1437,10 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
-    _DIRTY.pop(idmap.uid_of(idb), None)
+    uid = idmap.uid_of(idb)
+    _DIRTY.pop(uid, None)
+    if rt.other_versions():
+        _WROTE[uid] = st
 
 
 def find_deleted(uid):

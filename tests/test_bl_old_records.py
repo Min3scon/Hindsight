@@ -7,6 +7,7 @@ import tempfile
 
 import bpy
 
+import hindsight
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import prefs, runtime
@@ -97,7 +98,57 @@ def make(name):
     return test
 
 
+OUTSIDE = "Changes Outside Hindsight"
+
+
+def outside_labels() -> list:
+    return [x for _s, x in steps() if x == OUTSIDE]
+
+
+def changed_without_hindsight(name, change):
+    """The file, changed and saved in a session without Hindsight, opened again with it."""
+    at = os.path.join(tempfile.mkdtemp(prefix="hs_old_"), name)
+    shutil.copy(os.path.join(FILES, name), at)
+    H.fresh()
+    hindsight.unregister()
+    try:
+        bpy.ops.wm.open_mainfile(filepath=at)
+        change()
+        bpy.context.view_layer.update()
+        bpy.ops.wm.save_mainfile()
+    finally:
+        hindsight.register()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    prefs.FORCE["record_kinds"] = None
+    bpy.ops.wm.open_mainfile(filepath=at)
+    tick()
+
+
+def test_settings_changed_outside_are_taken_over():
+    def change():
+        D.objects["O"].modifiers["Bevel"].width = 0.7
+        D.objects["Lamp"].data.energy = 90.0
+        bpy.context.scene.render.resolution_x = 800
+
+    def now():
+        return (round(D.objects["O"].modifiers["Bevel"].width, 3), D.objects["Lamp"].data.energy,
+                bpy.context.scene.render.resolution_x)
+    changed_without_hindsight("land_bpy42.blend", change)
+    assert now() == (0.7, 90.0, 800), now()
+    assert len(steps()) == 8 and not outside_labels(), steps()
+
+
+def test_an_object_added_or_deleted_outside_is_one_step():
+    def add():
+        bpy.context.scene.collection.objects.link(D.objects.new("New", None))
+    for change in (add, lambda: D.objects.remove(D.objects["Lamp"])):
+        changed_without_hindsight("land_bpy42.blend", change)
+        assert len(outside_labels()) == 1, steps()
+
+
 if __name__ == "__main__":
+    H.run(test_settings_changed_outside_are_taken_over)
+    H.run(test_an_object_added_or_deleted_outside_is_one_step)
     files = sorted(f for f in os.listdir(FILES) if f.endswith(".blend"))
     assert files, "no files"
     for f in files:

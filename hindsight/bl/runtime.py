@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import MeshState
 from ..core.registry import Registry, new_uid
@@ -1718,6 +1718,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
+            datarec.take_over_written()
         return changes
     states = {}
     for m in list(h.members):
@@ -1814,6 +1815,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 wrote_data = True
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
+    if acc is None:
+        datarec.take_over_written()          # (before va: Blender's undo compares with what is really there)
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
         entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
@@ -2061,6 +2064,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
         if h is not None and h.cursor != cur:
             _goto_history(h, cur, final, acc)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    datarec.take_over_written()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
@@ -2291,6 +2295,19 @@ def _override_key(idb):
 OVERRIDES_KEY = "~overrides"   # D109: in Registry.saved, {id: [type, library file, name]} of overrides
 
 
+BY_KEY = "~by"                 # in Registry.saved: Registry.by (older builds skip what isn't a dict)
+
+
+def _made_by() -> list:
+    return [persist.WRITER, list(bpy.app.version_file)]
+
+
+def other_versions() -> bool:
+    """Whether another version of Blender or Hindsight recorded some of this file's steps."""
+    now = _made_by()
+    return any(b != now for b in _REG.by)
+
+
 def override_ids() -> dict:
     """Every library override (objects and collections) that has a Hindsight id, by its key."""
     out = {}
@@ -2363,6 +2380,8 @@ def saved_prints() -> dict:
     ov = override_ids()
     if ov:
         out[OVERRIDES_KEY] = ov               # D109: their ids, which Blender drops on load
+    now = _made_by()
+    out[BY_KEY] = [b for b in _REG.by if b != now] + [now]
     return out
 
 
@@ -2421,7 +2440,11 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
 def check_outside_changes(saved: dict) -> None:
     """D46: after opening a file, compare every recorded object with how Hindsight saved it. Values
     changed in a session without Hindsight become one step; a changed mesh can't be rebuilt from
-    the history, so that object's history is left out with a message (never played back onto it)."""
+    the history, so that object's history is left out with a message (never played back onto it).
+    In a file saved or recorded by another version, settings are taken over without a step."""
+    by = (saved or {}).get(BY_KEY)
+    _REG.by = list(by) if isinstance(by, list) else [None] if any(h.entries for h in _REG.all()) else []
+    old = _REG.by[-1:] != [_made_by()] or tuple(bpy.data.version) != tuple(bpy.app.version_file)
     outside = set()
     for u, rec in (saved or {}).items():
         ob = idmap.find(u) or find_object(u)
@@ -2458,6 +2481,8 @@ def check_outside_changes(saved: dict) -> None:
             st = datarec._state(u)
             st.values = {(a, p): v for a, p, v in vals}
             _restore_missing_refs(u, rec.get("missing"))
+            if old:
+                datarec.take_over(u, ob, st)
             if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
                 outside.add(u)
     if outside:
