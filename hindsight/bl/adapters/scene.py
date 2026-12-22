@@ -12,8 +12,10 @@ from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (
     ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
-from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
-from .materials import capture_tree, group_owner_map, group_record, write_groups, write_material, write_tree
+from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, scene_loose, write_loose
+from .snapshots import _snapshots_back
+from .materials import capture_tree, group_owner_map, write_material, write_tree
+from .groups import group_record, write_groups
 from .objects import _recreate_object, _remove_object, reparent
 
 

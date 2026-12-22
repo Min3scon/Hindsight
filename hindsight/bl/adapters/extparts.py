@@ -8,7 +8,8 @@ from .bones import bones_of, pose_values
 from .idprops import _owns_data, anim_of
 from .keys import (
     ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _EXT_DEPS)
-from .materials import groups_of, owned_groups
+from .materials import groups_of
+from .groups import owned_groups
 from .particles import owned_particles
 from .settings import DATA_STRUCTS, _DATA_SKIP, _OBJ_SETTINGS_SKIP
 

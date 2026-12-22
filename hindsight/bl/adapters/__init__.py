@@ -50,15 +50,17 @@ from .keys import (  # noqa: F401
     _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE, _NO_SLOTS, _OBMAT_CACHE, _RECREATED,
     _VAL_CACHE)
 from .loose import (  # noqa: F401
-    LOOSE_READ_MAX, _LOOSE_COLL, _LOOSE_GONE, _LOOSE_REC, _LOOSE_TURN, _PROP_COLLS, _TEXT_PROPS,
-    _kept_by_record, _loose_mats, _loose_meta, _loose_owner, _make_loose_again, _queue_loose_removals,
-    _unused, flush_loose_removals, forget_loose_data, scene_loose, write_loose)
+    LOOSE_READ_MAX, _LOOSE_COLL, _LOOSE_REC, _LOOSE_TURN, _PROP_COLLS, _TEXT_PROPS, _kept_by_record, _loose_mats,
+    _loose_meta, _loose_owner, _make_loose_again, _queue_loose_removals, flush_loose_removals, forget_loose_data,
+    scene_loose, write_loose)
+from .snapshots import _LOOSE_GONE, _unused  # noqa: F401
+from .groups import (  # noqa: F401
+    _IFACE_SKIP, group_record, interface_items, owned_groups, write_group, write_groups, write_interface)
 from .materials import (  # noqa: F401
-    _IFACE_SKIP, _ITEM_COLLS_SKIP, _ITEM_SKIP, _MAT_GROUPS, _MAT_OWNER_OF, _MAT_SKIP, _NODE_SKIP, _TREE_MAT,
-    _groups_in_tree, _item_key, _node_items, _owned_refs, _set_socket, _sock_index, _socket_value,
-    _write_items, capture_tree, forget_materials, group_owner_map, group_record, groups_of, interface_items,
-    material_changed, material_owner_map, material_props, material_record, material_slots, owned_groups,
-    owned_materials, ref_of_material, write_group, write_groups, write_interface, write_material, write_material_slots,
+    _ITEM_COLLS_SKIP, _ITEM_SKIP, _MAT_GROUPS, _MAT_OWNER_OF, _MAT_SKIP, _NODE_SKIP, _TREE_MAT, _groups_in_tree,
+    _item_key, _node_items, _owned_refs, _set_socket, _sock_index, _socket_value, _write_items, capture_tree,
+    forget_materials, group_owner_map, groups_of, material_changed, material_owner_map, material_props,
+    material_record, material_slots, owned_materials, ref_of_material, write_material, write_material_slots,
     write_tree)
 from .membership import (  # noqa: F401
     _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)

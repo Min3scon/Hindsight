@@ -756,20 +756,20 @@ def test_a_datablock_that_cant_be_snapshotted_is_kept():
 def test_an_inventory_from_before_snapshots_takes_nothing_away():
     """#102 review 7: an inventory recorded before a kind was snapshotted (an older build: texts, materials and
     worlds only) doesn't hold that kind's datablocks; a jump to it takes none of them away."""
-    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters import snapshots
     from tests import t1_gate_lib as L
     L.fresh_scene()
     D.images.new("Kept", 4, 4).use_fake_user = True
     idmap.claim(D.images["Kept"])
     L.track_all()
-    kinds = loose._SNAP_COLLS
-    loose._SNAP_COLLS = ()                  # recorded as an older build does
+    kinds = snapshots._SNAP_COLLS
+    snapshots._SNAP_COLLS = ()                  # recorded as an older build does
     try:
         L.tick_like("baseline")
         D.texts.new("one")
         L.tick_like("text one")
     finally:
-        loose._SNAP_COLLS = kinds
+        snapshots._SNAP_COLLS = kinds
     D.texts.new("two")
     L.tick_like("text two")
     h = runtime.history_of(bpy.context.scene)
@@ -809,7 +809,7 @@ def test_made_again_uses_the_objects_it_used():
 def test_a_record_from_another_blender_keeps_the_loose_read_going():
     """#102 review 1: a snapshot record kept as it was recorded by another Blender (D156) has a DNA id this
     Blender never wrote: reading the loose data raised KeyError at every operation."""
-    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters import loose, snapshots
     from hindsight.bl.adapters.keys import DNA_PREFIX, SNAP_PREFIX
     _states, _h = _scene_ops([("make", lambda: setattr(D.images.new("Made", 4, 4), "use_fake_user", True))],
                              lambda: "Made" in D.images)
@@ -820,8 +820,8 @@ def test_a_record_from_another_blender_keeps_the_loose_read_going():
     st.values[("scene", DNA_PREFIX + "other")] = st.values[("scene", DNA_PREFIX + rec[1])]
     rec[1] = "other"
     st.values[("scene", SNAP_PREFIX + u)] = rec
-    loose.forget_snapshots()                # as when the file is opened (in another Blender)
-    loose._DNA.clear()
+    snapshots.forget_snapshots()                # as when the file is opened (in another Blender)
+    snapshots._DNA.clear()
     loose._DINFO.pop("other", None)
     out = loose.scene_loose(sc)
     assert u in out[loose.INV_LOOSE] and out.get(DNA_PREFIX + out[SNAP_PREFIX + u][1]), sorted(out)[:6]
@@ -832,7 +832,7 @@ def test_a_dna_record_compressed_by_another_libzstd_reads_as_recorded():
     (its id is a hash of the DNA): the file is opened and the record read is the recorded one, not the same DNA
     compressed again here, which read as a change of the file at the first operation (D156)."""
     import base64
-    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters import loose, snapshots
     from hindsight.bl.adapters.keys import DNA_PREFIX, SNAP_PREFIX
     from hindsight.core import codec
     _states, _h = _scene_ops([("make", lambda: setattr(D.images.new("Made", 4, 4), "use_fake_user", True))],
@@ -840,10 +840,10 @@ def test_a_dna_record_compressed_by_another_libzstd_reads_as_recorded():
     sc = bpy.context.scene
     st = runtime._STATES[idmap.uid_of(sc)]
     key = ("scene", DNA_PREFIX + st.values[("scene", SNAP_PREFIX + idmap.uid_of(D.images["Made"]))][1])
-    other = base64.b64encode(codec.compress(loose._unb64(st.values[key]), "zlib")).decode("ascii")
+    other = base64.b64encode(codec.compress(snapshots._unb64(st.values[key]), "zlib")).decode("ascii")
     st.values[key] = other
-    loose.forget_snapshots()                # as when the file is opened in a new session
-    loose._DNA.clear()
+    snapshots.forget_snapshots()                # as when the file is opened in a new session
+    snapshots._DNA.clear()
     assert loose.scene_loose(sc).get(key[1]) == other
 
 

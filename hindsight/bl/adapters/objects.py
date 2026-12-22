@@ -20,8 +20,8 @@ from .keys import (
     NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
-    _owned_refs, material_props, material_slots, note_groups, owned_materials, write_groups, write_material,
-    write_material_slots)
+    _owned_refs, material_props, material_slots, owned_materials, write_material, write_material_slots)
+from .groups import note_groups, write_groups
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, constraint_row, users_collection
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
