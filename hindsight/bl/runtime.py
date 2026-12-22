@@ -404,7 +404,7 @@ EXTRAS_TOPO_MAX = 300_000    # D106: up to this many vertices, topology steps ke
 _SHAPES_STALE: set = set()   # D106: uids whose kept shape keys may be older than the mesh's
 
 
-def topo_extras_on(obj) -> bool:
+def topo_extras_on(obj, any_size: bool = False) -> bool:
     """D106: an object not recorded with Record everything whose mesh has vertex groups or shape keys:
     its topology steps (remesh, decimate, ...) carry the weights and shape keys from before and after,
     so going back over one gives them back. Strokes don't (they don't change them)."""
@@ -415,7 +415,7 @@ def topo_extras_on(obj) -> bool:
         return False
     if not (len(getattr(obj, "vertex_groups", ())) or getattr(me, "shape_keys", None) is not None):
         return False
-    return len(me.vertices) <= EXTRAS_TOPO_MAX
+    return any_size or len(me.vertices) <= EXTRAS_TOPO_MAX
 
 
 def refresh_extras(obj, st=None, me=None, shapes_only: bool = False) -> None:
@@ -1910,6 +1910,8 @@ def _extend_groups(vis, sigs):
     if groups and last <= groups[-1][-1][0]:
         return None                                      # not after every kept step: build again
     e = h.entries[-1]
+    if h.unknown and is_wall(e._bc[0]):
+        return None                                      # #309: what is before it is out of reach now
     item = (e.seq, h.uid, n - 1)
     gk = globaltl._group_key(e)
     if gk != e.seq:                                      # D52: part of an operation already on it
@@ -2204,6 +2206,28 @@ def _append_outside(h, step) -> None:
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
 
 
+def _outside_step(ob, uid, st, extras: bool) -> Step:
+    """The step from st, the mesh as it was saved, to ob's mesh now: only the difference when the topology is the same.
+    extras: weights and shape keys a stroke's step doesn't hold (D106) are in st, so the step holds both meshes whole."""
+    step = None if extras else _observe(ob, st, True, OUTSIDE_LABEL, "OBJECT")
+    if step is None:
+        step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO,
+                    before=st.to_snapshot(), after=meshio.read_snapshot(ob.data, ob=ob, extras=extras or extras_on(ob)))
+    step.seq = _REG.new_seq()
+    return step
+
+
+def _mesh_steps_elsewhere(ob) -> bool:
+    """ob shares its mesh and only another object's steps hold it (D104: one mesh, one history): a change made
+    outside is noted there, once."""
+    def holds(o):
+        u = obj_uid(o)
+        h = _REG.history_for(u) if u else None
+        return h is not None and any(e.target == u and e.kind != DATA for e in h.entries)
+    return (ob.data.users > 1 and not holds(ob)
+            and any(o != ob and o.data == ob.data and holds(o) for o in bpy.data.objects))
+
+
 def _plays_alone(h, uid, lo: int, hi: int) -> bool:
     """Can uid's mesh be played over entries lo to hi with nothing but its own state?"""
     for e in h.entries[lo:hi]:
@@ -2221,7 +2245,7 @@ def _rebuild_from_history(ob, uid, h, fp, vals) -> dict | None:
     algo = meshio.print_algo(fp)
     c, n = h.cursor, len(h.entries)
     # weights and shape keys the fingerprint doesn't cover can't be checked, so they are never written back
-    if ob.mode == "EDIT" or algo is None or topo_extras_on(ob) or (c < n and len(h.members) > 1):
+    if ob.mode == "EDIT" or algo is None or topo_extras_on(ob, any_size=True) or (c < n and len(h.members) > 1):
         return None
 
     def play(st, a, b):
@@ -2240,8 +2264,7 @@ def _rebuild_from_history(ob, uid, h, fp, vals) -> dict | None:
                 continue
             st.values = dict(vals)
             play(st, c, n)
-            step = Step(seq=_REG.new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO,
-                        before=st.to_snapshot(), after=meshio.read_snapshot(ob.data, ob=ob, extras=extras_on(ob)))
+            step = _outside_step(ob, uid, st, False)
             break
         else:
             return None
@@ -2382,12 +2405,10 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
         algo = meshio.print_algo(fp)
         if algo is None or meshio.fingerprint(loaded, ob if ext else None, algo) != fp:
             return False
-        with_extras = ext or topo_extras_on(ob)
-        before = meshio.read_snapshot(loaded, ob=ob, extras=with_extras)
-        after = meshio.read_snapshot(ob.data, ob=ob, extras=with_extras)
-        step = Step(seq=_REG.new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(),
-                    kind=TOPO, before=before, after=after)
-        _append_outside(h, step)
+        extras = topo_extras_on(ob, any_size=True)
+        st = MeshState({}, {})
+        st.set_snapshot(meshio.read_snapshot(loaded, ob=ob, extras=ext or extras))
+        _append_outside(h, _outside_step(ob, uid, st, extras))
         return True
     except Exception as e:
         log.error_once(("blend1_bridge", str(e)), f"could not read the backup copy of the file: {e}", e)
@@ -2417,7 +2438,11 @@ def check_outside_changes(saved: dict) -> None:
         fp = rec.get("mesh")
         if fp and isinstance(ob, bpy.types.Object) and ob.type == "MESH" and h is not None and h.entries:
             changed = mesh_changed(ob, fp)           # R045: hashed once (it was twice when unchanged)
-            if (changed and h.cursor == len(h.entries) and len(h.members) == 1
+            if changed and _mesh_steps_elsewhere(ob):
+                ensure_state(ob, refresh=ob.mode != "EDIT")
+                outside.add(u)
+            elif (changed and h.cursor == len(h.entries)
+                    and all(getattr(find_object(m), "data", None) == ob.data for m in h.members)
                     and _bridge_from_backup(ob, u, h, fp)):
                 # D107 (only with nothing recovered ahead of the saved position, and for one object):
                 # the file's state is after the new step, for crash recovery as for D83
