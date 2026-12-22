@@ -79,10 +79,10 @@ namespace Hindsight.Editor
             SceneState target = writer.StateAt(sceneId, branch, step, out _);
             var walkedBack = writer.ValuesWalkedBack(sceneId, fromBranch, from, branch, step);
             if (walkedBack.Count > 0) target = target.With(walkedBack);
-            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(sceneId, fromBranch, from, branch, step));
-            var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
+            HashSet<string> touched = LeaveOut(scene, writer.ObjectsBetween(sceneId, fromBranch, from, branch, step));
+            var jump = new Jump { scene = sceneId, handle = scene.handle, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
-            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id);
+            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(scene, id);
             // Objects on one side only: Undo and Redo bring them back with these instance IDs.
             foreach (string id in touched)
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
@@ -156,7 +156,7 @@ namespace Hindsight.Editor
                 if (target.Objects.TryGetValue(id, out RecordedObject wanted)) target.Objects[id] = WithoutDangling(wanted, target);
 
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
-            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id);
+            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(scene, id);
             HindsightSceneCapture.ReadValues(ids, Find);
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -290,16 +290,17 @@ namespace Hindsight.Editor
             Scene scene;
             try { scene = LoadedScene(jump.scene); }
             catch (InvalidOperationException) { return false; }
+            if (scene.handle != jump.handle) return false; // the scene jumped in was saved under a new name since; this is another copy (#367)
             string branch = info.isRedo ? jump.toBranch : jump.fromBranch;
             int step = info.isRedo ? jump.to : jump.from;
-            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
+            HashSet<string> touched = LeaveOut(scene, writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
             touched.UnionWith(jump.ids);
             var instances = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < jump.ids.Count; i++) instances[jump.ids[i]] = jump.instances[i];
             HindsightSceneCapture.Adopt(scene, touched, id =>
             {
                 GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
-                return g != null ? g : HindsightSceneCapture.FindLive(id);
+                return g != null ? g : HindsightSceneCapture.FindLive(scene, id);
             });
             HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
             writer.MoveCursor(jump.scene, branch, step);
@@ -309,9 +310,9 @@ namespace Hindsight.Editor
 
         /// <summary>Without the loaded objects the filter leaves out (#271): a jump leaves them as they are, and they keep
         /// their last recorded state for the step that includes them again.</summary>
-        private static HashSet<string> LeaveOut(HashSet<string> ids)
+        private static HashSet<string> LeaveOut(Scene scene, HashSet<string> ids)
         {
-            ids.RemoveWhere(id => HindsightSceneCapture.FindLive(id) is GameObject g && HindsightRecordFilter.Excludes(g));
+            ids.RemoveWhere(id => HindsightSceneCapture.FindLive(scene, id) is GameObject g && HindsightRecordFilter.Excludes(g));
             return ids;
         }
 
@@ -352,7 +353,7 @@ namespace Hindsight.Editor
         [Serializable]
         private sealed class Jump
         {
-            public int group;
+            public int group, handle;
             public string scene, fromBranch, toBranch;
             public int from, to;
             public List<string> ids = new List<string>();
