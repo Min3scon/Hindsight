@@ -1,14 +1,24 @@
+# A v* tag builds the Blender extension and the Unity package and makes a DRAFT release; publishing it
+# stays a click by the owner. A manual run (Actions tab, "release", Run workflow) builds the same files and
+# uploads them as artifacts without making a release; only a manual run with publish_pages ticked puts the
+# Blender extension repository on GitHub Pages (which replaces whatever the Pages site serves).
 name: release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish_pages:
+        description: 'Also publish the Blender extension repository to GitHub Pages'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +28,7 @@ jobs:
           python-version: '3.11'
 
       - name: Check tag matches manifest version
+        if: github.ref_type == 'tag'
         run: |
           manifest_version="$(python3 -c 'import tomllib; print(tomllib.load(open("hindsight/blender_manifest.toml", "rb"))["version"])')"
           tag_version="${GITHUB_REF_NAME#v}"
@@ -26,10 +37,7 @@ jobs:
             exit 1
           fi
 
-      # Preferred path: the official Blender 4.2 LTS build and validate commands.
-      - name: Blender build
-        id: blender
-        continue-on-error: true
+      - name: Blender extension (one zip, and the repository with one zip per platform)
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -41,14 +49,37 @@ jobs:
           mkdir -p dist
           "$RUNNER_TEMP/blender/blender" --command extension build --source-dir hindsight --output-filepath dist/hindsight.zip
           "$RUNNER_TEMP/blender/blender" --command extension validate dist/hindsight.zip
+          python3 tools/build_blender_repo.py --blender "$RUNNER_TEMP/blender/blender" --out dist/blender-repo
 
-      # Used when the Blender download or run fails (blocked mirror, missing libs, ...).
-      - name: Fallback build
-        if: steps.blender.outcome != 'success'
-        run: python3 scripts/build_zip.py --blender-ext "" --out dist/hindsight.zip
+      - name: Unity package
+        run: python3 tools/build_unitypackage.py
 
-      - name: List zip contents
-        run: python3 -m zipfile -l dist/hindsight.zip
+      - name: Check and list the output
+        run: |
+          python3 tests/test_distribution.py
+          python3 -m zipfile -l dist/hindsight.zip
+          ls -l dist dist/blender-repo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hindsight-release
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: hindsight-release
+          path: dist
 
       - name: Release notes
         id: notes
@@ -61,13 +92,38 @@ jobs:
             echo "path=$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
           fi
 
-      # Tags with a pre-release suffix (v1.0.0-beta.1, v1.1.0-rc.1) become GitHub pre-releases and are
-      # never marked "latest". Notes come from .github/release-notes/<tag>.md when that file exists. If the
-      # release was already created in the GitHub UI, this step attaches the zip to it.
+      # A draft: nobody sees it until the owner publishes it. Tags with a pre-release suffix (v2.1.0-rc.1)
+      # become GitHub pre-releases. Notes come from .github/release-notes/<tag>.md when that file exists.
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/hindsight.zip
+          draft: true
+          files: |
+            dist/hindsight.zip
+            dist/Hindsight.unitypackage
           fail_on_unmatched_files: true
           body_path: ${{ steps.notes.outputs.path }}
           prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
+
+  pages:
+    name: Publish the Blender repository to Pages
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hindsight-release
+          path: dist
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/blender-repo
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

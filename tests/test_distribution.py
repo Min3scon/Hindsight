@@ -61,6 +61,15 @@ class PackageList(unittest.TestCase):
         self.assertTrue(bup.check_paths(ok + ["Assets/Plugins/Hindsight/Tests/Editor/T.cs"]))
         self.assertTrue(bup.check_paths(ok[1:]))  # package.json missing
 
+    def test_export_without_unity(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "Hindsight.unitypackage")
+            bup.build(None, out)  # CI has no Unity licence
+            paths = bup.package_paths(out)
+            self.assertEqual(bup.check_paths(paths), [])
+            self.assertEqual(sorted(paths), sorted(bup.DEST + "/" + r[:-5]
+                                                   for r in bup.package_files() if r.endswith(".meta")))
+
     def test_real_export(self):
         exe = os.environ.get("UNITY_EXE")
         if not exe:

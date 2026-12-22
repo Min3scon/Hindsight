@@ -1,12 +1,13 @@
 """Export unity/ (Editor, Plugins, Prefs, package.json, README; no tests, no test project) as a .unitypackage.
 
-    python tools/build_unitypackage.py --unity PATH_TO_Unity.exe [--out dist/Hindsight.unitypackage]
+    python tools/build_unitypackage.py [--unity PATH_TO_Unity.exe] [--out dist/Hindsight.unitypackage]
 
 Copies those files, with their .meta files (so GUIDs survive), into a scratch Unity project under
 Assets/Plugins/Hindsight (the path the original package used) and runs the editor's batchmode
--exportPackage on it. Nothing is uploaded.
+-exportPackage on it. Without --unity (release CI has no Unity licence) the same archive is written
+directly from the .meta GUIDs. Nothing is uploaded.
 """
-import argparse, os, shutil, subprocess, sys, tarfile, tempfile
+import argparse, io, os, re, shutil, subprocess, tarfile, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNITY = os.path.join(ROOT, "unity")
@@ -43,9 +44,31 @@ def package_paths(pkg):
                 if m.name.endswith("/pathname")]
 
 
-def build(unity, out):
-    out = os.path.abspath(out)
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+def write_package(out):
+    """The same archive without Unity: one <guid>/ folder per .meta file, the GUID read from it."""
+    files = package_files()
+    orphans = [r for r in files if not r.endswith(".meta") and r + ".meta" not in files]
+    if orphans:
+        raise SystemExit("no .meta file for:\n  " + "\n  ".join(orphans))
+    with tarfile.open(out, "w:gz") as t:
+        def add(name, data):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+
+        for r in files:
+            if not r.endswith(".meta"):
+                continue
+            meta = open(os.path.join(UNITY, r), "rb").read()
+            guid = re.search(rb"^guid: ([0-9a-f]{32})\s*$", meta, re.M).group(1).decode()
+            asset = os.path.join(UNITY, r[:-5])
+            if os.path.isfile(asset):
+                add(guid + "/asset", open(asset, "rb").read())
+            add(guid + "/asset.meta", meta)
+            add(guid + "/pathname", f"{DEST}/{r[:-5]}".encode())
+
+
+def export_with_unity(unity, out):
     with tempfile.TemporaryDirectory() as proj:
         for r in package_files():
             dst = os.path.join(proj, DEST, r)
@@ -62,6 +85,16 @@ def build(unity, out):
         if r.returncode or not os.path.isfile(out):
             tail = "".join(open(log, errors="replace").readlines()[-30:]) if os.path.isfile(log) else ""
             raise SystemExit(f"Unity export failed (rc={r.returncode}); log tail:\n{tail}")
+
+
+def build(unity, out):
+    """Exports with the Unity editor at `unity`; without one, writes the archive directly."""
+    out = os.path.abspath(out)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    if unity:
+        export_with_unity(unity, out)
+    else:
+        write_package(out)
     bad = check_paths(package_paths(out))
     if bad:
         raise SystemExit("package problems:\n  " + "\n  ".join(bad))
@@ -72,7 +105,5 @@ if __name__ == "__main__":
     a.add_argument("--unity", default=os.environ.get("UNITY_EXE"))
     a.add_argument("--out", default=os.path.join(ROOT, "dist", "Hindsight.unitypackage"))
     a = a.parse_args()
-    if not a.unity:
-        sys.exit("give --unity or set UNITY_EXE")
     build(a.unity, a.out)
     print("built", a.out)
