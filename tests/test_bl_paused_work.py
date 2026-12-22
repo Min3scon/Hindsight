@@ -127,13 +127,18 @@ def test_three_objects_two_joins():
 def multires_paused(steps, at):
     ob = MR.setup()
     tops = [MR.top_hash(ob)]
-    raws = [digest(ob)]
     for s in range(steps):
         MR.visit(ob, s)
         tops.append(MR.top_hash(ob))
-        raws.append(digest(ob))
     h = runtime.history_of(ob)
     assert len(h.entries) == steps, len(h.entries)
+    raws = []                            # what every position shows before the pause
+    for i in range(steps + 1):
+        runtime.goto(C, i)
+        assert MR.top_hash(ob) == tops[i], i
+        runtime.goto(C, 0 if i else steps)
+        runtime.goto(C, i)
+        raws.append(digest(ob))
     runtime.goto(C, at)
     runtime.turn_off(C, ob)
     return ob, h, tops, raws
@@ -172,7 +177,7 @@ def test_multires_applied_or_removed():
         assert (h.cursor, len(h.entries)) == (4, 4), (how, h.cursor, len(h.entries))
         for i in (3, 2, 1, 0, 1, 2, 3):
             runtime.goto(C, i)
-            assert digest(ob) == raws[i], (how, i)
+            assert digest(ob) == raws[i], (how, i, [d == digest(ob) for d in raws])
         runtime.goto(C, 4)
         H.assert_same(H.snapshot(ob), want, how)
         H.enter(ob, "SCULPT")
