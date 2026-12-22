@@ -121,10 +121,13 @@ def test_every_action_beside_before_and_after_every_such_step():
         ob, h = reopen(path)
         C.view_layer.objects.active = ob
         datarec.set_tracked(ob, True)
-        H.enter(ob, "SCULPT")
-        u, err, want = RealUndo(), "", dict(enumerate(truth))
-        if pos <= AT:                   # what Blender's undo goes back over is on the position's side of the step
+        # what Blender's undo goes back over is on the position's side of the step: a jump (an undo step in Object
+        # Mode) or a stroke
+        jump = pos <= AT and act in ("undo", "redo")
+        H.enter(ob, "OBJECT" if jump else "SCULPT")
+        if jump:
             runtime.goto(C, AT - pos)
+        u, err, want = RealUndo(), "", dict(enumerate(truth))
         for s in (11, 12, 13) if pos > AT else ():
             u.op(f"stroke {s}", lambda: H.fake_stroke(obj(), s, n=80))
             runtime.commit(obj())
@@ -154,6 +157,9 @@ def test_every_action_beside_before_and_after_every_such_step():
         finally:
             u.close()
         off, m = [f[0] for f in guard.failed()], h.cursor
+        # at 4 the undone stroke is from before a jump in Sculpt Mode: the mesh is put back, the position stays
+        if act in ("undo", "redo") and m != {(0, "undo"): AT, (AT, "undo"): 0, (9, "undo"): 8}.get((pos, act), pos):
+            err += " undo went to the wrong place"
         # a change recorded past the step, or before one nobody has seen the damage of yet, replaces the steps after the
         # position, as in every history
         replaces = act in ("stroke", "join") and (pos > AT or kind == "damaged")

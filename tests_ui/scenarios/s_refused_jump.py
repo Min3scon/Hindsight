@@ -198,19 +198,25 @@ def _undo(d, rt, name):
         _w, _a, reg, _ui, _s = d.view3d()
         d.ev("MOUSEMOVE", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
 
+    def differs():
+        """What isn't as it was the first time at this position: same mesh?, place then, place now."""
+        was, now = seen.get(hist().cursor), shape()
+        return () if was == now else (was and was[0] == now[0], was and was[1], now[1])
+
     def walk(what, n):
         yield from C.drag_slider_to(d, 2)       # stops at 4
         seen.setdefault(4, shape())
+        d.check(f"{what}: the slider stops at the step", hist().cursor == 4 and not differs(), (hist().cursor, differs()))
         for way, shift in (("undo", False), ("undo", False), ("redo", True), ("undo", False)):
             over()
             d.key("Z", ctrl=True, shift=shift)
             yield 0.8
             h = hist()
             d.check(f"{what}, slider at the step, {way}: slider and scene agree",
-                    seen.get(h.cursor) == shape() and len(h.entries) == n and not guard.failed(),
-                    (h.cursor, len(h.entries), n, guard.failed()))
+                    not differs() and len(h.entries) == n and not guard.failed(),
+                    (h.cursor, len(h.entries), n, guard.failed(), differs()))
         yield from C.drag_slider_to(d, n)
-        d.check(f"{what}: and to the end again", hist().cursor == n and seen[n] == shape(), hist().cursor)
+        d.check(f"{what}: and to the end again", hist().cursor == n and not differs(), (hist().cursor, differs()))
 
     C.mod("datarec").set_tracked(bpy.data.objects[name], True)
     guard.reset()
@@ -249,5 +255,5 @@ def _undo(d, rt, name):
     d.key("RET")
     yield 1.2
     d.check("a change after it is one more step, nothing is cut", len(hist().entries) == n + 1 == hist().cursor,
-            (len(hist().entries), hist().cursor))
+            (len(hist().entries), hist().cursor, bpy.data.objects[name].select_get(), shape()[1]))
     d.shot("refused_undo")
