@@ -225,15 +225,23 @@ namespace Hindsight.Editor
             return null;
         }
 
-        /// <summary>Where <paramref name="path"/> (PATH's text) can hold the program.</summary>
+        /// <summary>Where <paramref name="path"/> (PATH's text) can hold the program: in folders with a full path, outside
+        /// the project. An empty or relative entry means the current folder, which is the project's.</summary>
         internal static IEnumerable<string> OnPath(string name, string path)
         {
+            char separator = Path.DirectorySeparatorChar;
+            string project = Path.GetDirectoryName(Path.GetFullPath(Application.dataPath)) + separator;
             foreach (string entry in (path ?? string.Empty).Split(Path.PathSeparator))
             {
-                string folder = entry.Trim().Trim('"'), candidate;
-                try { candidate = Path.Combine(folder, name); }
-                catch (ArgumentException) { continue; }
-                yield return candidate;
+                string folder = entry.Trim().Trim('"');
+                try
+                {
+                    // On Windows a path without a drive, or a drive without a slash, has a shorter root: it follows the current folder.
+                    if ((Path.GetPathRoot(folder) ?? string.Empty).Length < (separator == '\\' ? 3 : 1)) continue;
+                    folder = Path.GetFullPath(folder);
+                }
+                catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is IOException) { continue; }
+                if (!(folder + separator).StartsWith(project, StringComparison.OrdinalIgnoreCase)) yield return Path.Combine(folder, name);
             }
         }
 
