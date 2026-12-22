@@ -304,6 +304,15 @@ def test_multires_raises_for_ever_strokes_are_recorded():
     guard.reset()
 
 
+class FullDisk:
+    """The journal's file on a full disk: what is buffered can't be written out."""
+    def __init__(self, fh):
+        self.close = fh.close
+
+    def flush(self):
+        raise OSError(28, "No space left on device")
+
+
 def with_journal(fn):
     old, hook = dict(persistence._J), runtime.journal_hook
     made = []
@@ -341,6 +350,9 @@ def test_the_crash_journal_gets_every_step_when_it_works_again():
 
             def full(*_a, **_k):
                 tried[0] += 1
+                if attr == "flush":              # the journal's own flush, on a full disk
+                    j._fh = FullDisk(j._fh)
+                    return real(fsync=False)
                 raise OSError(28, "No space left on device")
 
             def work():
@@ -349,7 +361,7 @@ def test_the_crash_journal_gets_every_step_when_it_works_again():
                     persistence.drain_journal_writer()
             with_fault(owner, attr, work, full)
             assert getattr(owner, attr) == real
-            if attr == "append":
+            if attr != "step_payload":
                 assert steps(j) == [0] and "save the file" in guard.notice(), (attr, big, guard.notice())
                 assert tried[0] <= 12, tried
             for _ in range(80):                  # the timer alone, nothing more is recorded
