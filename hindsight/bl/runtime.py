@@ -760,9 +760,9 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
     """D43: Blender only takes weights from 0 to 1: the state keeps what Blender now holds, so the
     clamping is never recorded as a change."""
     clamped = False
-    for k, arr in st.light.items():
+    for k in list(st.light):
         if k.startswith(meshio.VG_PREFIX):
-            clamped |= meshio.clamp_weights(arr)
+            clamped |= meshio.clamp_weights(st._ensure(k))
     uid = obj_uid(obj)
     if clamped:
         WEIGHTS_CLAMPED.add(uid)

@@ -124,8 +124,8 @@ class MeshState:
             domain = split_key(key)[1]
             arr = np.zeros(int(self.counts[domain]) * key_width(key), dtype=key_dtype(key))
             arrays[key] = arr
-        elif not arr.flags.c_contiguous:
-            arr = np.ascontiguousarray(arr)
+        elif not (arr.flags.c_contiguous and arr.flags.writeable):     # read-only: a step holds it too (#497)
+            arr = np.array(arr, order="C")
             arrays[key] = arr
         return arr
 

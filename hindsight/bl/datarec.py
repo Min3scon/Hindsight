@@ -662,13 +662,16 @@ def _mesh_snapshot(uid, body, through):
 
 
 def _extras(ob, me, snap, st) -> dict:
-    """The weights and shape key positions of me: from st, what is recorded of it, when that has them all (reading a
-    million vertices' weights takes seconds), else read."""
+    """The weights and shape key positions of me: the arrays of st, what is recorded of it, when that has them all
+    (reading a million vertices' weights takes seconds), else read. Not copied: read-only from now on, so a later
+    change of the state takes its own copy (MeshState._ensure)."""
     from . import meshio
     keys = me.shape_keys.key_blocks if me.shape_keys else ()
     want = [meshio.vg_key(g.name) for g in ob.vertex_groups] + [meshio.sk_key(i, k.name) for i, k in enumerate(keys)]
     if st is not None and st.counts == snap.counts and all(k in st.light for k in want):
-        return {k: st.light[k].copy() for k in want}
+        for k in want:
+            st.light[k].flags.writeable = False
+        return {k: st.light[k] for k in want}
     return meshio.read_extras(ob, me)
 
 
@@ -682,12 +685,12 @@ def _mesh_rest(me, snap, through, st=None) -> list:
     ob = through(me)
     if snap is not None:
         snap.arrays.update(_extras(ob, me, snap, st))
-    lists = adapters.mesh_lists(ob)
+    lists = adapters.group_lists(ob)
     cols = me.color_attributes
     return [[adapters.ref_of_material(m) for m in me.materials], adapters.id_props(me),
             adapters.shape_key_list(keys) if keys else None, adapters.anim_values(me),
             adapters.anim_values(keys) if keys else None, idmap.ref_of(keys),
-            {"vgroups": lists["vgroups"], "uvmaps": lists["uvmaps"],
+            {**lists,
              "colours": [cols[i].name if 0 <= i < len(cols) else None
                          for i in (cols.active_color_index, cols.render_color_index)]}]
 
