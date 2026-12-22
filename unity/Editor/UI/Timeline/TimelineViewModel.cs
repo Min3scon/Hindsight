@@ -350,8 +350,10 @@ namespace Hindsight.Editor.Timeline
             switch (source.State)
             {
                 case TimelineSourceState.EngineMissing:
-                    messages.Add(new TimelineMessage(TimelineMessageKind.Error, TimelineTexts.EngineMissing, source.Problem,
-                        TimelineMessageAction.CopyDiagnostics));
+                    messages.Add(source.Problem == Hindsight.Data.EngineOutdatedException.Sentence
+                        ? new TimelineMessage(TimelineMessageKind.Error, source.Problem, null, TimelineMessageAction.None)
+                        : new TimelineMessage(TimelineMessageKind.Error, TimelineTexts.EngineMissing, source.Problem,
+                            TimelineMessageAction.CopyDiagnostics));
                     RaiseChanged();
                     return;
                 case TimelineSourceState.Failed:
