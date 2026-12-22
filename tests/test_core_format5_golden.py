@@ -7,7 +7,9 @@ and astral characters in the labels; floats of every form, NaN and the infinitie
 extras; an extra with "_snapshots"; a tuple, a numpy value and a non-str key, which json.dumps hands to its default
 or converts), saved twice (the second after two more steps), and the SHA-256 of the index and of every step part
 compared with the digests the engine before R120 wrote (the engine of R119, cb6199f). Quick zstd was level 3 then
-(R116 made it 9), so the engine writes at level 3 here (`_quick_level`). Plain Python plus numpy.
+(R116 made it 9), so the engine writes at level 3 here (`_quick_level`). #175 changed the packaging on purpose (index
+format 6, step encoding 5, metas through zstd): the digests are now its engine's alone (fe9359c), before R116 and
+R120 joined it. Plain Python plus numpy.
 """
 import hashlib
 import numpy as np
@@ -80,37 +82,37 @@ def saves(part_limit):
 
 
 LIMITS = (1, 300, 1 << 20)
-GOLDEN = [(['413b84d3501b42a3', '0123:7e5cac5af8cb8432', '0123:76101cdca0b1b5e3', '0123:c923bb8c3a6bfd1f',
-            '0123:6e794eea729db1ae', '0123:78a97e102a5ecf5a', '0123:385239914353c09e', '0123:fd70c88457596687',
-            '0123:21baff410beacbc2', '0123:52790dd587a6d90f', '0123:a4969c51cfb629f4', '0123:ca0922ee3287e115',
-            '0123:a2bc079ccb18862e', '0123:d3b2f044377433bc', '0123:970e73da679db1cb', '0123:d07b149b61da29c2',
-            '0123:0d4f68b13aafcfdc', '0123:bac46d5bca5bdf97', '0123:577788df77ad04c2', '0123:1f0bd5bbab757a55',
-            '0123:6100efec1ffa25f3', '0123:91c3a33e73e936d7', '0123:3c25ea5b3697ab82', '0123:d212621d90d3b13d',
-            '0123:f31d0336e3c8e275', '0123:bfe96ca060beda6d', '0123:fc3adf217ca6763f', '0123:ca7d760914b08d81',
-            '0123:dd17168b4bd5b438', '0123:102052eef7f99e6a', '0123:8dad2bd4aa372407', 'fedc:232484787674bc58',
-            'fedc:1c04dd6d21e100c7', 'fedc:bad63b61bca026f7', 'fedc:5b9fd13cdd8821c3'],
-           ['3d452e0d408adcce', '0123:7e5cac5af8cb8432', '0123:76101cdca0b1b5e3', '0123:c923bb8c3a6bfd1f',
-            '0123:6e794eea729db1ae', '0123:78a97e102a5ecf5a', '0123:385239914353c09e', '0123:fd70c88457596687',
-            '0123:21baff410beacbc2', '0123:52790dd587a6d90f', '0123:a4969c51cfb629f4', '0123:ca0922ee3287e115',
-            '0123:a2bc079ccb18862e', '0123:d3b2f044377433bc', '0123:970e73da679db1cb', '0123:d07b149b61da29c2',
-            '0123:0d4f68b13aafcfdc', '0123:bac46d5bca5bdf97', '0123:577788df77ad04c2', '0123:1f0bd5bbab757a55',
-            '0123:6100efec1ffa25f3', '0123:91c3a33e73e936d7', '0123:3c25ea5b3697ab82', '0123:d212621d90d3b13d',
-            '0123:f31d0336e3c8e275', '0123:bfe96ca060beda6d', '0123:fc3adf217ca6763f', '0123:ca7d760914b08d81',
-            '0123:dd17168b4bd5b438', '0123:102052eef7f99e6a', '0123:8dad2bd4aa372407', '0123:c1c05da5a413dd20',
-            '0123:d37ba628c6b8ef6d', 'fedc:232484787674bc58', 'fedc:1c04dd6d21e100c7', 'fedc:bad63b61bca026f7',
-            'fedc:5b9fd13cdd8821c3']),
-          (['2b045d584c1b6b03', '0123:5cee77e9bc73db66', '0123:935603f002e99f20', '0123:0c5400a8621222c8',
-            '0123:2d0dd2031df8bc93', '0123:33c041e95eb2083b', '0123:99a1fd6d5cfe87a4', '0123:7cec8ad11cffbc86',
-            '0123:c628290ef163cba3', '0123:20d0e956d5d3dde6', '0123:ef82f56e7af70f0a', '0123:2ebc5cc1bd2bb497',
-            '0123:b7ba83bbe895b46a', '0123:904b61a2d392c380', '0123:c527edcc249a78e8', '0123:a30d9b5020388580',
-            'fedc:06f7718dbdca3755', 'fedc:e241ad60aeb99d6b'],
-           ['10570c1d13343543', '0123:5cee77e9bc73db66', '0123:935603f002e99f20', '0123:0c5400a8621222c8',
-            '0123:2d0dd2031df8bc93', '0123:33c041e95eb2083b', '0123:99a1fd6d5cfe87a4', '0123:7cec8ad11cffbc86',
-            '0123:c628290ef163cba3', '0123:20d0e956d5d3dde6', '0123:ef82f56e7af70f0a', '0123:2ebc5cc1bd2bb497',
-            '0123:b7ba83bbe895b46a', '0123:904b61a2d392c380', '0123:c527edcc249a78e8', '0123:a30d9b5020388580',
-            '0123:9c20a3a7654677db', 'fedc:06f7718dbdca3755', 'fedc:e241ad60aeb99d6b']),
-          (['6a1f1dbc04767b36', '0123:55d7f64a8854d103', 'fedc:e971400b879bbc27'],
-           ['508d2719aded91fc', '0123:0584e8546b473d81', 'fedc:e971400b879bbc27'])]   # the engine of R119 (cb6199f)
+GOLDEN = [(['2c9e9d1fd6040dc1', '0123:7e5cac5af8cb8432', '0123:03364c12d37356c1', '0123:5ae75bcc2eda13f9',
+            '0123:096616a6cac00007', '0123:756a18f3bd176e4e', '0123:6b0776882a6c4470', '0123:9ca42f0dfcc0a67c',
+            '0123:c8e811e63ce04f37', '0123:e5d716a072c78741', '0123:a4969c51cfb629f4', '0123:ca0922ee3287e115',
+            '0123:a951c4e0c1e9835b', '0123:db011b9c88a85838', '0123:d29d2ac87adc32ae', '0123:905d24115161e26e',
+            '0123:0d4f68b13aafcfdc', '0123:c1bcee7cdc3562f6', '0123:fbab40a23100af09', '0123:1f0bd5bbab757a55',
+            '0123:6100efec1ffa25f3', '0123:53fa93f0040f2d0a', '0123:cd1b3187f3563f58', '0123:63c06f52f27cba0d',
+            '0123:517f37c5131eda5c', '0123:bfe96ca060beda6d', '0123:fc3adf217ca6763f', '0123:eb25a176ac5e3d42',
+            '0123:97a728a1e06bd311', '0123:102052eef7f99e6a', '0123:e668e981538d2d87', 'fedc:232484787674bc58',
+            'fedc:1c04dd6d21e100c7', 'fedc:873a8b134574c7cd', 'fedc:2b87176dbce1f6d2'],
+           ['d03f9336766144c2', '0123:7e5cac5af8cb8432', '0123:03364c12d37356c1', '0123:5ae75bcc2eda13f9',
+            '0123:096616a6cac00007', '0123:756a18f3bd176e4e', '0123:6b0776882a6c4470', '0123:9ca42f0dfcc0a67c',
+            '0123:c8e811e63ce04f37', '0123:e5d716a072c78741', '0123:a4969c51cfb629f4', '0123:ca0922ee3287e115',
+            '0123:a951c4e0c1e9835b', '0123:db011b9c88a85838', '0123:d29d2ac87adc32ae', '0123:905d24115161e26e',
+            '0123:0d4f68b13aafcfdc', '0123:c1bcee7cdc3562f6', '0123:fbab40a23100af09', '0123:1f0bd5bbab757a55',
+            '0123:6100efec1ffa25f3', '0123:53fa93f0040f2d0a', '0123:cd1b3187f3563f58', '0123:63c06f52f27cba0d',
+            '0123:517f37c5131eda5c', '0123:bfe96ca060beda6d', '0123:fc3adf217ca6763f', '0123:eb25a176ac5e3d42',
+            '0123:97a728a1e06bd311', '0123:102052eef7f99e6a', '0123:e668e981538d2d87', '0123:ab01d58009eeb7a1',
+            '0123:b2e0c9cf09d9b32f', 'fedc:232484787674bc58', 'fedc:1c04dd6d21e100c7', 'fedc:873a8b134574c7cd',
+            'fedc:2b87176dbce1f6d2']),
+          (['140947c477396252', '0123:b372ecca90eeb074', '0123:3363cd50d11ff822', '0123:5258cd23de54f559',
+            '0123:814e6b9412c8c630', '0123:7b036034c6480fb4', '0123:d5cea9118078a399', '0123:0e0e271ab673e67f',
+            '0123:bd7f2cfe7e8ed6c6', '0123:684abc34631111ee', '0123:d723e4b4e7472646', '0123:dd5a879fe9fb00b3',
+            '0123:19880561ead5009d', '0123:9bac2860fdcd24fb', '0123:db0e50eb1d7f378f', '0123:db43457aa4ac1ec1',
+            'fedc:befac444d917f389', 'fedc:1002783b6d71ab94'],
+           ['f830990b42c224ef', '0123:b372ecca90eeb074', '0123:3363cd50d11ff822', '0123:5258cd23de54f559',
+            '0123:814e6b9412c8c630', '0123:7b036034c6480fb4', '0123:d5cea9118078a399', '0123:0e0e271ab673e67f',
+            '0123:bd7f2cfe7e8ed6c6', '0123:684abc34631111ee', '0123:d723e4b4e7472646', '0123:dd5a879fe9fb00b3',
+            '0123:19880561ead5009d', '0123:9bac2860fdcd24fb', '0123:db0e50eb1d7f378f', '0123:db43457aa4ac1ec1',
+            '0123:29521a6bee2087f8', 'fedc:befac444d917f389', 'fedc:1002783b6d71ab94']),
+          (['f324e6893e7627fa', '0123:cd63a82adaf6be86', 'fedc:3c90e0f28cdf621f'],
+           ['97cfa689b478fda9', '0123:dfdac0ea0fb125f4', 'fedc:3c90e0f28cdf621f'])]   # #175's engine alone (fe9359c)
 
 
 def test_saves_write_the_same_bytes():
