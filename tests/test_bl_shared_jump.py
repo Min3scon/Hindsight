@@ -32,7 +32,7 @@ def do(op: str, i: int) -> None:
     elif op == "B":
         e.data = f.data
     else:
-        me = (e if op == "e" else f).data
+        me = bpy.data.objects[op.upper()].data
         me.vertices[i].co.x += 0.25
         me.update()
 
@@ -52,6 +52,9 @@ def do_menu(op: str, i: int) -> None:
     if op == "L":
         sel("E")
         bpy.ops.object.make_single_user(type="SELECTED_OBJECTS", object=True, obdata=True)
+    elif op == "M":
+        sel("F")
+        bpy.ops.object.make_single_user(type="SELECTED_OBJECTS", object=True, obdata=True)
     elif op == "B":
         sel("E", "F")
         bpy.ops.object.make_links_data(type="OBDATA")
@@ -59,9 +62,10 @@ def do_menu(op: str, i: int) -> None:
         do(op, i)
 
 
-def build(script: str, do=do):
+def build(script: str, do=do, names="F"):
     L.fresh_scene()
-    C.scene.collection.objects.link(bpy.data.objects.new("F", bpy.data.objects["E"].data))
+    for n in names:
+        C.scene.collection.objects.link(bpy.data.objects.new(n, bpy.data.objects["E"].data))
     L.track_all()
     shapes, pos = O.Shapes(), [length()]
     shapes.note(pos[0])
@@ -123,6 +127,38 @@ def test_back_and_then_forward_past_the_copy_without_a_fake_user():
     assert not bad, f"(order, jump to, wrong objects, steps recorded, steps dropped): {bad}"
 
 
+def two_jump_walk(n: int) -> list:
+    """Positions 0..n to jump to one after the other, from n: every path of two jumps between them is in it, once"""
+    left = {(a, b): [c for c in range(n + 1) if c != b] for a in range(n + 1) for b in range(n + 1) if a != b}
+    stack, out = [(n, n - 1)], []       # Hierholzer: a jump goes on from where the one before it ended
+    while stack:
+        if left[stack[-1]]:
+            stack.append((stack[-1][1], left[stack[-1]].pop()))
+        else:
+            out.append(stack.pop()[1])
+    return out[::-1]
+
+
+def test_a_position_has_one_shape_however_it_is_reached():
+    """#303: Blender's own commands, no fake user, every order of up to four operations (and two with a third object G,
+    M: F gets a copy of its own): one walk through every path of two jumps. Each position has the shapes it was made
+    with whatever the path, and no jump records or drops a step. The first fault of an order ends its walk"""
+    bad = {}
+    seqs = lambda: sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+    for script, names in [(s, "F") for s in scripts(4)] + [("eLfMg", "FG"), ("eeLfMg", "FG")]:
+        shapes, pos = build(script, do_menu, names)
+        ends, first, path = sorted(set(pos)), seqs(), [pos[-1]]
+        for i in two_jump_walk(len(ends) - 1):
+            path.append(ends[i])
+            runtime.global_goto(C, ends[i])
+            L.tick_like("tick")
+            wrong = "".join(sorted({d.split("/")[1].split(":")[0] for d in shapes.wrong(ends[i])}))
+            if wrong or seqs() != first:
+                bad[script] = (path[-4:], wrong, len(set(seqs()) - set(first)), len(set(first) - set(seqs())))
+                break
+    assert not bad, f"{len(bad)} orders (last jumps, wrong objects, steps recorded, steps dropped): {bad}"
+
+
 def test_an_open_edit_is_kept_before_the_jump_is_planned():
     """#386: an edit in Edit Mode not recorded yet drops the undone steps when a jump records it: planned before that,
     the jump went past the end of the history (IndexError)"""
@@ -144,5 +180,6 @@ def test_an_open_edit_is_kept_before_the_jump_is_planned():
 if __name__ == "__main__":
     H.run(test_every_jump_gives_both_objects_their_shape)
     H.run(test_back_and_then_forward_past_the_copy_without_a_fake_user)
+    H.run(test_a_position_has_one_shape_however_it_is_reached)
     H.run(test_an_open_edit_is_kept_before_the_jump_is_planned)
     H.finish()
