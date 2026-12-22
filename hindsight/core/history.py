@@ -222,7 +222,7 @@ class History:
                 return lo, hi
 
         def stops(e):
-            return e.step is None and _is_unknown(e._bc[0])
+            return e.sound is False or e.step is None and _is_unknown(e._bc[0])
         c = min(self.cursor, n)
         lo = next((i + 1 for i in range(c - 1, -1, -1) if stops(es[i])), 0)
         hi = next((i for i in range(c, n) if stops(es[i])), n)

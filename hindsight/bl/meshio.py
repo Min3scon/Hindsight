@@ -487,6 +487,9 @@ def adds_up(c: dict, arrays: dict) -> bool:
         return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
     if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
         return False
+    if any(c[d] and k not in arrays for d, k in (("EDGE", EDGE_VERTS_KEY), ("CORNER", CORNER_VERT_KEY),
+                                                 ("CORNER", CORNER_EDGE_KEY), ("FACE", FACE_OFFSETS_KEY))):
+        return False
     for key, a in arrays.items():
         if key.startswith(IMG_PREFIX):
             continue
@@ -527,9 +530,12 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
 
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
-    vertex group weights and shape keys are put back too (D43)."""
+    vertex group weights and shape keys are put back too (D43). ValueError, and nothing written, when it isn't a
+    mesh Blender can hold."""
     c = snap.counts
     a = snap.arrays
+    if not adds_up(c, a):
+        raise ValueError("a recorded mesh doesn't add up")
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0

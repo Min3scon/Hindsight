@@ -1,0 +1,153 @@
+"""#309: what opening a changed file may cost, and that no mesh that doesn't add up and no note that can't be read is
+taken for a good one."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import struct
+import tempfile
+import time
+import bpy
+import tests.harness as H
+from hindsight.bl import meshio, runtime
+from tests.test_bl_no_silent_loss_outside import reopen, saved, walls
+from tests.test_bl_outside_backup import NAME, setup
+from tests.test_bl_outside_change_cases import stroke, without_hindsight
+from tests.test_bl_outside_change_records import edit_copy, first_step, resave
+
+C = bpy.context
+MANY = 300
+
+
+def move_all(_ob):
+    for o in bpy.data.objects:
+        if o.type == "MESH":
+            o.data.vertices[0].co.x += 1.0
+
+
+def drop_ids(_ob):
+    for o in bpy.data.objects:
+        if runtime.UID_PROP in o:
+            del o[runtime.UID_PROP]
+
+
+def test_many_changed_objects_open_as_fast_with_a_copy():
+    took, loads = {}, {}
+    load = runtime._copy_meshes if hasattr(runtime, "_copy_meshes") else None
+    for how in ("no copy", "copy", "copy without ids"):
+        setup()
+        obs = [H.make_mesh(300, name=NAME if not i else f"{NAME}{i}") for i in range(MANY)]
+        for i, ob in enumerate(obs):
+            stroke(ob, i)
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_many_"), "many.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        without_hindsight(path, move_all, backup=how != "no copy")
+        if how == "copy without ids":
+            edit_copy(path, drop_ids)
+        calls = loads[how] = []
+        if load:
+            runtime._copy_meshes = lambda ids, calls=calls: calls.append(1) or load(ids)
+        t = time.perf_counter()
+        try:
+            _ob, h = reopen(path)
+        finally:
+            if load:
+                runtime._copy_meshes = load
+        took[how] = round(time.perf_counter() - t, 2)
+        assert bool(walls(h)) == (how != "copy"), (how, walls(h))
+    print("SECONDS to open", MANY, "changed objects:", took, flush=True)
+    assert max(took.values()) <= took["no copy"] + 0.5, took
+    assert [len(x) for x in loads.values()] == [1, 1, 1], loads
+
+
+def test_a_copy_much_bigger_than_the_file_is_left_alone():
+    path, _s = saved("big")
+    without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60), backup=True)
+    edit_copy(path, lambda _o: bpy.data.meshes.new("Big").vertices.add(4_000_000) or [
+        setattr(m, "use_fake_user", True) for m in bpy.data.meshes])
+    size = runtime._blend_size(path + "1")
+    assert size > 40e6, size
+    _ob, h = reopen(path)
+    assert walls(h) == [3], walls(h)
+
+
+def test_a_table_of_parts_that_blender_refuses_gives_no_size():
+    n = 100                     # more parts than there are bytes for: Blender then unpacks without the table
+    parts = struct.pack("<II", 1, 5) + struct.pack("<II", 0, 5) * (n - 1)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_table_"), "x.blend")
+    with open(path, "wb") as f:
+        f.write(b"\x28" + struct.pack("<II", 0x184D2A5E, 8 * n + 9) + parts + struct.pack("<IBI", n, 0, 0x8F92EAB1))
+    assert runtime._blend_size(path) is None
+
+
+def broken(ob):
+    odd = meshio.read_snapshot(ob.data).copy()
+    odd.arrays[meshio.CORNER_VERT_KEY] = odd.arrays[meshio.CORNER_VERT_KEY].copy()
+    odd.arrays[meshio.CORNER_VERT_KEY][:50] = 5_000_000
+    return odd
+
+
+def test_no_jump_writes_a_mesh_that_does_not_add_up():
+    path, _s = saved("faces")
+    ob, h = reopen(path)
+    first_step(h, runtime.obj_uid(ob), broken(ob))
+    h.entries.append(h.entries.pop(0))          # the last step now, the cursor after it
+    assert h.cursor == 4
+    now = H.snapshot(ob)
+    runtime.goto(C, 1)
+    assert h.cursor == 4 and "damaged" in runtime._refused(h, 1), (h.cursor, runtime._refused(h, 1))
+    after = H.snapshot(ob)
+    assert all((now[k] == after[k]).all() for k in now), "a refused jump wrote the mesh"
+
+
+def test_no_step_after_the_cursor_is_taken_unseen_when_opening():
+    for backup in (False, True):
+        path, _s = saved("later")
+        ob, h = reopen(path)
+        first_step(h, runtime.obj_uid(ob), broken(ob))
+        h.entries.append(h.entries.pop(0))
+        h.cursor -= 1                           # saved before the step
+        bpy.ops.wm.save_mainfile()
+        without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60), backup=backup)
+        ob, h = reopen(path)
+        assert walls(h), (backup, len(h.entries))
+        runtime.goto(C, len(h.entries) - 1)
+        assert int(H.snapshot(ob)[meshio.CORNER_VERT_KEY].max()) < len(ob.data.vertices), backup
+
+
+def test_a_note_that_says_nothing_counts_as_changed():
+    for how in ("unknown kind", "zero", "no mesh", "none", "missing"):
+        path, _s = saved("note")
+        ob, _h = reopen(path)
+        uid = runtime.obj_uid(ob)
+
+        def change(d, how=how, uid=uid):
+            if how == "missing":
+                del d[uid]
+            elif how == "none":
+                d[uid] = None
+            elif how == "no mesh":
+                del d[uid]["mesh"]
+            else:
+                d[uid]["mesh"] = 0 if how == "zero" else "x9:" + "0" * 32
+            return d or {"other": {}}
+        resave(change)
+        without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
+        _ob, h = reopen(path)
+        assert walls(h) == [3], (how, walls(h))
+
+
+def test_an_object_without_a_note_is_compared_with_its_own_steps():
+    for changed in (False, True):
+        path, _s = saved("own", topo=True)
+        ob, _h = reopen(path)
+        uid = runtime.obj_uid(ob)
+        resave(lambda d, uid=uid: d.pop(uid) and {"other": {}})
+        if changed:
+            without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
+        _ob, h = reopen(path)
+        assert bool(walls(h)) == changed, (changed, walls(h))
+
+
+if __name__ == "__main__":
+    for name, t in list(globals().items()):
+        if name.startswith("test_") and t.__module__ == __name__:
+            H.run(t)
+    H.finish()
