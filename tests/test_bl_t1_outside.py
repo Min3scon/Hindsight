@@ -306,6 +306,31 @@ def test_saving_normally_never_raises_the_alarm():
         assert not any("wasn't running" in t for _s, t in runtime.load_notes), (mode, runtime.load_notes)
 
 
+def test_kept_datablocks_saved_normally_never_raise_the_alarm():
+    """#443: Blender itself changes particle settings as it reads them (trail_count 0 to 1), so only the recorded ones
+    read through Blender too tell that nobody changed them. 4.2 takes the fake user off at that, and they read as
+    changed: opening gave a step nobody made. Changed without Hindsight, they do give that step."""
+    for changed in (False, True):
+        setup()
+        bpy.data.particles.new("Kept").use_fake_user = True
+        op(T.translate("A", (1, 0, 0)))
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_kept_"), "kept.blend")
+
+        def change():
+            bpy.data.particles["Kept"].count = 77
+        if changed:
+            save_and_change_outside(path, change)
+        else:
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+        op(T.translate("A", (0, 1, 0)))
+        labels = [e.meta.get("label") for uid in L.lengths() if (h := runtime.reg().history_for(uid)) is not None
+                  for e in h.entries]
+        assert labels.count(runtime.OUTSIDE_LABEL) == changed, (changed, labels)
+        assert bpy.data.particles["Kept"].count == (77 if changed else 1000)
+
+
 def test_blake2b_prints_saved_normally_never_raise_the_alarm():
     """R060: a file saved by a build before R060 (fingerprints blake2b, no tag) in Object, Sculpt and Edit
     Mode, opened with this build: nothing is left out, no step is added. Saved again by this build, the
@@ -395,7 +420,7 @@ def test_an_unknown_tag_is_never_a_change():
 
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
            test_mesh_changed_without_hindsight, test_mesh_changed_without_hindsight_bridged_by_the_backup,
-           test_saving_normally_never_raises_the_alarm,
+           test_saving_normally_never_raises_the_alarm, test_kept_datablocks_saved_normally_never_raise_the_alarm,
            test_excluded_by_collection_filtering, test_hidden_in_another_view_layer,
            test_blake2b_prints_saved_normally_never_raise_the_alarm, test_mesh_changed_without_hindsight_against_blake2b_prints,
            test_bridged_by_the_backup_against_blake2b_prints, test_an_unknown_tag_is_never_a_change):
