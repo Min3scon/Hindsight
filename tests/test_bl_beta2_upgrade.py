@@ -144,10 +144,11 @@ def test_unsaved_strokes_after_a_crash():
 
 def test_beta2s_limits_drop_nothing():
     """#468: beta 2's limit of 3 steps per object, still in the preferences, takes nothing from a beta 2 file: not on
-    opening, not from the crash journal, not in the first save."""
+    opening, not from the crash journal, not at the next stroke (when the limits were applied), not in the save."""
     for case in ("folder", "embed", "both", "crash"):
         blend, want = place(case)
         s = want["S"] + (want["S_unsaved"] if case == "crash" else [])
+        assert len(s) > 3
         SETTINGS.crash_recovery = "INTERRUPTED"
         try:
             H.fresh()
@@ -156,6 +157,11 @@ def test_beta2s_limits_drop_nothing():
             prefs.FORCE["record_scope"] = "SCULPT"
             bpy.ops.wm.open_mainfile(filepath=blend)
             check(s, want["O"], f"{case}, beta 2's limits", opened_at=len(want["S"]) - 1)
+            ob = bpy.data.objects["S"]
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, 468)
+            assert runtime.commit(ob) is not None
+            s = [*s, positions(ob)]
             bpy.ops.wm.save_mainfile()
             bpy.ops.wm.open_mainfile(filepath=blend)
             check(s, want["O"], f"{case}, beta 2's limits, saved", opened_at=len(s) - 1)
