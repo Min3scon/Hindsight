@@ -251,36 +251,39 @@ namespace Hindsight.Editor
             return state;
         }
 
-        /// <summary>This state with the objects <paramref name="ids"/> as <paramref name="find"/> has them in the scene now, for
-        /// <see cref="StepTo"/>. shortcut: each parent's list of children stays as it was, so new sibling order alone is not seen.</summary>
-        internal SceneState WithLive(IEnumerable<string> ids, Func<string, GameObject> find, Func<GameObject, string> idOf)
+        /// <summary>The step from this state to the scene as it is now, for the objects <paramref name="ids"/> only: nothing else is
+        /// looked at (it runs after every undo). shortcut: new sibling order alone is not seen; compare Children if that matters.</summary>
+        internal SceneStep StepToLive(IEnumerable<string> ids, Func<string, GameObject> find, Func<GameObject, string> idOf,
+            Func<UnityEngine.Object, Dictionary<string, string>> read, string sceneId, string name)
         {
-            SceneState state = Clone();
+            SceneState was = new SceneState(), now = new SceneState();
             foreach (string id in ids)
             {
+                if (Objects.TryGetValue(id, out RecordedObject recorded)) was.Objects[id] = recorded;
                 GameObject gameObject = find(id);
-                if (gameObject == null) state.Objects.Remove(id);
-                else if (!HindsightRecordFilter.Excludes(gameObject)) state.ReadObject(gameObject.transform, idOf);
+                if (gameObject == null) continue;
+                if (!HindsightRecordFilter.Excludes(gameObject)) now.Objects[id] = ReadObject(gameObject.transform, idOf, read);
+                else if (recorded != null) now.Objects[id] = recorded;
             }
-            return state;
+            return was.StepTo(now, sceneId, name);
         }
 
         private void ReadTree(Transform transform, Func<GameObject, string> idOf)
         {
             if ((transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0) return; // as the recorder's walk: no step ever names these
-            ReadObject(transform, idOf);
+            Objects[idOf(transform.gameObject)] = ReadObject(transform, idOf, HindsightPropertyValues.Read);
             ChildrenOf(transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty).Add(idOf(transform.gameObject));
             foreach (Transform child in transform) ReadTree(child, idOf);
         }
 
-        private void ReadObject(Transform transform, Func<GameObject, string> idOf)
+        private static RecordedObject ReadObject(Transform transform, Func<GameObject, string> idOf, Func<UnityEngine.Object, Dictionary<string, string>> read)
         {
             GameObject gameObject = transform.gameObject;
             Component[] components = gameObject.GetComponents<Component>();
             var types = new string[components.Length];
             var values = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
             {
-                [HindsightPropertyValues.GameObjectKey] = Recorded(HindsightPropertyValues.Read(gameObject), idOf)
+                [HindsightPropertyValues.GameObjectKey] = Recorded(read(gameObject), idOf)
             };
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < components.Length; i++)
@@ -288,10 +291,10 @@ namespace Hindsight.Editor
                 types[i] = components[i] == null ? "<missing>" : components[i].GetType().FullName;
                 seen.TryGetValue(types[i], out int index);
                 seen[types[i]] = index + 1;
-                if (components[i] != null) values[types[i] + "#" + index] = Recorded(HindsightPropertyValues.Read(components[i]), idOf);
+                if (components[i] != null) values[types[i] + "#" + index] = Recorded(read(components[i]), idOf);
             }
-            string id = idOf(gameObject), parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
-            Objects[id] = new RecordedObject
+            string parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
+            return new RecordedObject
             {
                 State = new SceneObjectState
                 {
@@ -313,7 +316,9 @@ namespace Hindsight.Editor
             List<string> references = null;
             foreach (KeyValuePair<string, string> pair in values)
                 if (HindsightPropertyValues.IsReference(pair.Value)) (references ??= new List<string>()).Add(pair.Key);
-            if (references != null) foreach (string key in references) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
+            if (references == null) return values;
+            values = new Dictionary<string, string>(values, StringComparer.Ordinal); // the ones given may be capture's own
+            foreach (string key in references) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
             return values;
         }
 

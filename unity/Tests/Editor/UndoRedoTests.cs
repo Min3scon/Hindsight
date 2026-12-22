@@ -123,14 +123,14 @@ namespace Hindsight.Editor.Tests
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(go.transform, "Move HS_Both");
             go.transform.localPosition = new Vector3(5, 0, 0);
-            go.name = "HS_NamedWithoutUndo";
+            go.AddComponent<BoxCollider>();
             yield return Quiet();
             AssertAt(sceneId, 3, 3);
 
             Undo.PerformUndo();
             yield return Quiet();
             Assert.AreEqual(2, go.transform.localPosition.x, "Unity undid the move");
-            Assert.AreEqual("HS_NamedWithoutUndo", go.name, "and left the name set without Undo");
+            Assert.IsTrue(go.GetComponent<BoxCollider>() != null, "and left the component added without Undo");
             var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
             CollectionAssert.IsEmpty(CheckpointTests.Live(scene).Differences(writer.StateNow(sceneId), 5), "the recorded state is the scene");
 

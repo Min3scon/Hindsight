@@ -985,8 +985,7 @@ namespace Hindsight.Editor
                     if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed)) continue;
                     try
                     {
-                        SceneState recorded = writer.StateNow(sceneId);
-                        SceneStep step = recorded.StepTo(recorded.WithLive(crossed, FindLive, GetObjectIdForHistory), sceneId, undoName);
+                        SceneStep step = writer.StateNow(sceneId).StepToLive(crossed, FindLive, GetObjectIdForHistory, LiveValues, sceneId, undoName);
                         if (step.Objects.Count == 0) continue;
                         step.UtcTicks = DateTime.UtcNow.Ticks;
                         writer.Write(step);
@@ -1382,6 +1381,14 @@ namespace Hindsight.Editor
             if (!lastValues.TryGetValue(id, out Dictionary<string, string> values))
                 values = Store(id, HindsightPropertyValues.Read(target));
             return values;
+        }
+
+        /// <summary>The values as they are now: the last read ones while Unity's dirty count has not moved since.</summary>
+        private static Dictionary<string, string> LiveValues(UnityEngine.Object target)
+        {
+            int id = target.GetInstanceID();
+            return lastValues.TryGetValue(id, out Dictionary<string, string> values) && dirtyCounts.TryGetValue(id, out int count)
+                && count == EditorUtility.GetDirtyCount(id) ? values : HindsightPropertyValues.Read(target);
         }
 
         /// <summary>Records the values last read, with the dirty count they go with, so the dirty check sees only
