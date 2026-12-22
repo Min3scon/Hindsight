@@ -545,11 +545,16 @@ def _watch_image_paint() -> bool:
     return obj is not None
 
 
+def _in_edit(obj) -> bool:
+    """obj's mesh is in Edit Mode, also when it is so through another object (a linked duplicate)."""
+    return obj.mode == "EDIT" or getattr(obj.data, "is_editmode", False)
+
+
 def read_mesh_snapshot(obj):
     """The object's mesh as a Snapshot. In Edit Mode the mesh attributes are the edit-mode layers,
     so the edit mesh is written back first and a plain copy is read instead."""
     ext = extras_on(obj)
-    if obj.mode != "EDIT":
+    if not _in_edit(obj):
         return meshio.read_snapshot(obj.data, ob=obj, extras=ext)
     with suspended():
         obj.update_from_editmode()
@@ -563,7 +568,7 @@ def read_mesh_snapshot(obj):
 
 def refresh_state_any_mode(obj) -> MeshState:
     """Read the object's mesh into its state again (in Edit Mode from a copy), keeping its values."""
-    if obj.mode != "EDIT":
+    if not _in_edit(obj):
         return ensure_state(obj, refresh=True)
     uid = obj_uid(obj, create=True)
     old = _STATES.get(uid)
@@ -576,7 +581,7 @@ def refresh_state_any_mode(obj) -> MeshState:
 def ensure_state(obj, refresh: bool = False) -> MeshState:
     uid = obj_uid(obj, create=True)
     st = _STATES.get(uid)
-    if obj.mode == "EDIT" and st is not None and st.counts:
+    if _in_edit(obj) and st is not None and st.counts:
         return st  # mesh arrays are not readable in Edit Mode; keep the pre-edit baseline
     if st is None or refresh or not st.counts:
         if dyntopo_active(obj) and not stroke_running():
@@ -927,7 +932,7 @@ def _leave_shared(obj, uid) -> None:
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False):
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = ()):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
     if obj is None or obj.type != "MESH":
         return None
@@ -939,7 +944,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if not _edit and obj.mode != "EDIT":
         _leave_shared(obj, uid)
         shared = _shared_owner(obj, uid)
-        if shared is not None:
+        if shared is not None and shared[1] not in _from:      # two copies can name each other
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
@@ -953,8 +958,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _STATES[uid] = _STATES[ou]
                 return None
             _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
-    if obj.mode == "EDIT" and not _edit:
+            return commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid))
+    if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
         return None

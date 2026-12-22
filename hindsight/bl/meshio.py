@@ -204,7 +204,10 @@ def read_snapshot(me, sculpt_only: bool = False, ob=None, extras: bool = False) 
             arrays[key] = a
     if extras and ob is not None:
         arrays.update(read_extras(ob, me))
-    return Snapshot(counts(me), arrays)
+    c = counts(me)
+    if c["POINT"] and POSITION_KEY not in arrays:      # kept, it would empty the mesh at the next jump
+        raise ValueError(f"the mesh {me.name!r} has no positions to read (is it in Edit Mode?)")
+    return Snapshot(c, arrays)
 
 
 # ----------------------------------------------------------------------------- D43: weights, shape keys
