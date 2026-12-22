@@ -1066,6 +1066,16 @@ namespace Hindsight.Editor
 
         [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
 
+        /// <summary>Every asset change in the histories read so far (all of the journal's scenes and the open ones' files).</summary>
+        internal IEnumerable<AssetChange> AllAssets()
+        {
+            foreach (SceneHistory h in scenes.Values)
+                foreach (Branch branch in h.Branches.Values)
+                    foreach (byte[] step in branch.Steps)
+                        foreach (AssetChange asset in AssetsOf(step))
+                            if (!string.IsNullOrEmpty(asset?.guid)) yield return asset;
+        }
+
         private static AssetChange[] AssetsOf(byte[] payload)
         {
             if (payload.Length == 0) return new AssetChange[0];

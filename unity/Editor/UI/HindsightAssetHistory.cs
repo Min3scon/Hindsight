@@ -259,8 +259,20 @@ namespace Hindsight.Editor
             Undo.postprocessModifications += OnPostprocessModifications;
             EditorApplication.delayCall += RecoverLive;
             // A version a step names must reach the disk before a domain reload or quit ends its write.
-            AssemblyReloadEvents.beforeAssemblyReload += () => store?.Flush();
-            EditorApplication.quitting += () => store?.Flush();
+            AssemblyReloadEvents.beforeAssemblyReload += Flush;
+            EditorApplication.quitting += Flush;
+        }
+
+        private static void Flush()
+        {
+            store?.Flush();
+            HindsightRecordedAssets.Flush();
+        }
+
+        internal static void ForgetSession() // tests: as in a new session
+        {
+            lastRead.Clear();
+            SessionState.EraseBool(LeftScriptImported);
         }
 
         /// <summary>The versions held outside the steps: last recorded or shown, wanted and live while walking, about to be
@@ -292,6 +304,13 @@ namespace Hindsight.Editor
         internal static Func<string, int> Ask = files => Application.isBatchMode ? 0 : EditorUtility.DisplayDialogComplex("Write back these files?",
             "This computer didn't record these versions:\n\n" + files + "\n\nImporting them can run other programs or code, or change files outside this project. "
             + "Write them back only if you trust whoever made this history. Leave them, and everything else still goes to that step. Cancel, and nothing changes.", "Leave them", "Cancel", "Write them back");
+
+        // Part of that question when it is about files a package or script of the project imports: older histories have many
+        // versions of them, so one answer is for all. "Leave them" holds until Unity is started again.
+        internal const string ForAll = "\n\nSome of them (.shadergraph, for example) are read by a script of a package or of this project, not by Unity itself. For that kind you are asked "
+            + "only once: \"Write them back\" also trusts every other version of such files in this project's history as it is now, and \"Leave them\" leaves them all until you start Unity again. "
+            + "A history made on this computer with an older Hindsight is asked about too: then they are your own files.";
+        private const string LeftScriptImported = "Hindsight.LeftScriptImported";
 
         internal static bool Recordable(string path)
         {
@@ -663,6 +682,8 @@ namespace Hindsight.Editor
             finally
             {
                 wanted.Clear();
+                checkedBytes.Clear();
+                checkedSize = 0;
                 busy = false;
             }
         }
@@ -670,8 +691,9 @@ namespace Hindsight.Editor
         /// <summary>A jump (#187): each asset at the version of the step it went to, as the present (unlike a preview,
         /// no live version is kept to go back to). guid -> the change whose after is that version. Versions this computer
         /// didn't record are asked about once, or with <paramref name="ask"/> false (Undo, Redo, a jump that failed) left
-        /// and named. False: the user canceled, and nothing was written.</summary>
-        internal static bool Restore(Dictionary<string, AssetChange> versions, bool ask = true)
+        /// and named. False: the user canceled, and nothing was written. <paramref name="history"/>: every change in the
+        /// project's histories, for a yes that is for all versions of script-imported assets.</summary>
+        internal static bool Restore(Dictionary<string, AssetChange> versions, bool ask = true, Func<IEnumerable<AssetChange>> history = null)
         {
             if (versions.Count == 0) return true;
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
@@ -701,17 +723,41 @@ namespace Hindsight.Editor
                     known[version.guid] = (version.after, meta);
                 }
                 var unknown = writes.FindAll(w => ask && !Recorded(w.Path, w.File, w.Meta));
-                int answer = unknown.Count == 0 ? 0 : Ask(Names(unknown.ConvertAll(w => w.Path)));
+                if (SessionState.GetBool(LeftScriptImported, false)) unknown.RemoveAll(w => !HindsightRecordedAssets.Guards(w.Path));
+                bool scriptImported = unknown.Exists(w => !HindsightRecordedAssets.Guards(w.Path)); // so guarded only for its .meta
+                int answer = unknown.Count == 0 ? 0 : Ask(Names(unknown.ConvertAll(w => w.Path)) + (scriptImported ? ForAll : ""));
                 if (answer == 1)
                 {
                     foreach (var w in writes) known[w.Guid] = w.Now;
                     return false;
                 }
                 if (answer == 2) foreach (var w in unknown) HindsightRecordedAssets.Add(w.Path, Bytes(w.File), Bytes(w.Meta));
+                if (scriptImported && answer == 2 && history != null) HindsightRecordedAssets.AddScriptImported(Versions(history()), Store);
+                if (scriptImported && answer == 0) SessionState.SetBool(LeftScriptImported, true);
                 WriteVersions(writes);
                 return true;
             }
-            finally { busy = false; }
+            finally
+            {
+                checkedBytes.Clear();
+                checkedSize = 0;
+                busy = false;
+            }
+        }
+
+        // Each version these changes name, once, where a jump would write it.
+        private static List<(string Path, string File, string Meta)> Versions(IEnumerable<AssetChange> changes)
+        {
+            var versions = new HashSet<(string, string, string)>();
+            foreach (AssetChange change in changes)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(change.guid);
+                if (string.IsNullOrEmpty(path) || AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) != change.guid) path = change.path;
+                if (!Recordable(path)) continue;
+                foreach ((string file, string meta) in new[] { (change.before, change.metaBefore), (change.after, change.metaAfter) })
+                    if (!string.IsNullOrEmpty(file) && file != Absent && !string.IsNullOrEmpty(meta) && meta != Absent) versions.Add((path, file, meta));
+            }
+            return new List<(string, string, string)>(versions);
         }
 
         // While busy: the walk's or jump's own writes and deletes are not recorded. An asset and its .meta change together
@@ -787,7 +833,12 @@ namespace Hindsight.Editor
         }
 
         // Null for no file: a deleted asset, or one that had no .meta.
-        private static byte[] Bytes(string hash) => string.IsNullOrEmpty(hash) || hash == Absent ? null : Store.Get(hash);
+        private static byte[] Bytes(string hash)
+            => string.IsNullOrEmpty(hash) || hash == Absent ? null : checkedBytes.TryGetValue(hash, out byte[] bytes) ? bytes : Store.Get(hash);
+
+        // What Recorded read, until the jump or preview step has written it: read and hashed once. Above 1 GB in all it is read again.
+        private static readonly Dictionary<string, byte[]> checkedBytes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        private static long checkedSize;
 
         // A version that can't be read is no question: writing it back fails, and that is said.
         private static bool Recorded(string path, string file, string meta)
@@ -795,7 +846,10 @@ namespace Hindsight.Editor
             try
             {
                 byte[] metaBytes = Bytes(meta);
-                return !HindsightRecordedAssets.Guards(path, metaBytes) || HindsightRecordedAssets.Has(path, Bytes(file), metaBytes);
+                if (!HindsightRecordedAssets.Guards(path, metaBytes)) return true;
+                byte[] bytes = Bytes(file);
+                if (bytes != null && (checkedSize += bytes.Length) <= 1 << 30) checkedBytes[file] = bytes;
+                return HindsightRecordedAssets.Has(path, bytes, metaBytes);
             }
             catch (Exception exception) when (exception is IOException || exception is InvalidDataException || exception is UnauthorizedAccessException) { return true; }
         }
@@ -932,6 +986,8 @@ namespace Hindsight.Editor
                         if (!Recordable(path) || (File.Exists(path) && !TryRead(path, out now)) || now != (asset.before, asset.metaBefore)) continue;
                     }
                     live[asset.guid] = (asset.after, asset.metaAfter);
+                    // Checked above: not a later edit, whatever an import has noted of the asset since the project opened.
+                    if (!string.IsNullOrEmpty(asset.before)) known[asset.guid] = (asset.before, asset.metaBefore);
                     if (!string.IsNullOrEmpty(asset.path)) paths[asset.guid] = asset.path;
                 }
                 ShowLive();
