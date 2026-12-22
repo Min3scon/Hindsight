@@ -320,7 +320,7 @@ fn same_values_body(py: Python<'_>, dr: &Bound<'_, PyAny>, old: &Bound<'_, PyAny
     let dumps = marshal_dumps(py)?;
     let side = |d: &Bound<'_, PyAny>| -> PyResult<PyObject> {
         let vals = ks.iter().map(|k| d.get_item(k)).collect::<PyResult<Vec<_>>>()?;
-        Ok(dumps.call1((PyList::new(py, vals), 2))?.unbind())
+        Ok(dumps.call1((PyList::new(py, vals)?, 2))?.unbind())
     };
     let a = side(old)?;
     let b = side(new)?;
@@ -531,9 +531,9 @@ fn moves_fast(py: Python<'_>, dr: &Bound<'_, PyAny>, ch: &Bound<'_, PyDict>) -> 
         }
     }
     // old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set() for v in the slots pair)
-    let slots = match ch.get_item(PyTuple::new(py, [object.as_any(), intern!(py, "slots").as_any()]))? {
+    let slots = match ch.get_item(PyTuple::new(py, [object.as_any(), intern!(py, "slots").as_any()])?)? {
         Some(v) => v.cast_into::<PyTuple>()?, // a 2-tuple (moves_only)
-        None => PyTuple::new(py, [&missing, &missing]),
+        None => PyTuple::new(py, [&missing, &missing])?,
     };
     let mut sets = Vec::with_capacity(2);
     for v in slots.iter() {

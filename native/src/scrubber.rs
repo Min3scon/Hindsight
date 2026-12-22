@@ -183,12 +183,12 @@ fn layout<'py>(defaults: &Bound<'py, PyAny>, region_w: &Bound<'py, PyAny>, regio
     let t = |v: &[f64]| PyTuple::new(py, v.iter().map(|x| PyFloat::new(py, *x)));
     let region = (to_int(&fl(py, region_wf))?, to_int(region_h)?);
     let d = PyDict::new(py);
-    d.set_item(intern!(py, "bar"), t(&[x0, y0, x1, y1]))?;
-    d.set_item(intern!(py, "dot"), t(&[dot_cx, cy, r]))?;
-    d.set_item(intern!(py, "counter"), t(&[x1 + cap + gap, cy - font * 0.35]))?;
-    d.set_item(intern!(py, "extent"), t(&[gx0, gx0 + group]))?;
-    d.set_item(intern!(py, "hint"), t(&[(x0 + x1) / 2.0, y1 + 7.0 * s]))?;
-    d.set_item(intern!(py, "global"), t(&[dot_cx - r * 0.45, cy + r + 4.0 * s]))?;
+    d.set_item(intern!(py, "bar"), t(&[x0, y0, x1, y1])?)?;
+    d.set_item(intern!(py, "dot"), t(&[dot_cx, cy, r])?)?;
+    d.set_item(intern!(py, "counter"), t(&[x1 + cap + gap, cy - font * 0.35])?)?;
+    d.set_item(intern!(py, "extent"), t(&[gx0, gx0 + group])?)?;
+    d.set_item(intern!(py, "hint"), t(&[(x0 + x1) / 2.0, y1 + 7.0 * s])?)?;
+    d.set_item(intern!(py, "global"), t(&[dot_cx - r * 0.45, cy + r + 4.0 * s])?)?;
     d.set_item(intern!(py, "font_size"), font)?;
     d.set_item(intern!(py, "scale"), s)?;
     d.set_item(intern!(py, "hit_pad"), HIT_PAD * s)?;
@@ -228,7 +228,7 @@ fn scrub_layout_cached<'py>(defaults: &Bound<'py, PyAny>, cache: &Bound<'py, PyD
         for n in LAYOUT_PREFS {
             key.push(pref(defaults, prefs_like, n)?);
         }
-        let key = PyTuple::new(py, key);
+        let key = PyTuple::new(py, key)?;
         if let Some(lay) = cache.get_item(&key)? {
             if !lay.is_none() {
                 return Ok(lay);
@@ -349,7 +349,7 @@ fn arc(py: Python<'_>, seg: usize, a0: f64, a1: f64) -> PyResult<Arc4> {
 type Pts<'py> = Vec<Bound<'py, PyAny>>;
 
 fn pt<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> Bound<'py, PyAny> {
-    PyTuple::new(a.py(), [a, b]).into_any()
+    PyTuple::new(a.py(), [a, b]).unwrap().into_any()
 }
 
 fn rect<'py>(out: &mut Pts<'py>, x0: &Bound<'py, PyAny>, y0: &Bound<'py, PyAny>, x1: &Bound<'py, PyAny>,
@@ -406,7 +406,7 @@ fn capsule_edge<'py>(out: &mut Pts<'py>, x0: &Bound<'py, PyAny>, y0: &Bound<'py,
 fn shape<'py>(py: Python<'py>, f: impl FnOnce(&mut Pts<'py>) -> PyResult<()>) -> PyResult<Bound<'py, PyList>> {
     let mut v = Vec::new();
     f(&mut v)?;
-    Ok(PyList::new(py, v))
+    PyList::new(py, v)
 }
 
 fn geo_track<'py>(lay: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {

@@ -272,7 +272,7 @@ impl Journal {
         py: Python<'_>,
         rtype: &Bound<'_, PyAny>,
         header: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with = "given")] payload: Option<Bound<'_, PyAny>>,
+        #[pyo3(from_py_with = given)] payload: Option<Bound<'_, PyAny>>,
     ) -> PyResult<u64> {
         guard(|| {
             if py.detach(|| self.inner().fh.is_none()) {
@@ -330,7 +330,7 @@ impl Journal {
     /// Write the appended records out. Raises OSError if they could not be written (the records since the last good
     /// flush are dropped from the file again) or, with fsync, if the disk did not confirm them.
     #[pyo3(signature = (fsync=None))]
-    fn flush(&self, py: Python<'_>, #[pyo3(from_py_with = "given")] fsync: Option<Bound<'_, PyAny>>) -> PyResult<()> {
+    fn flush(&self, py: Python<'_>, #[pyo3(from_py_with = given)] fsync: Option<Bound<'_, PyAny>>) -> PyResult<()> {
         guard(|| {
             let fsync = match fsync {
                 None => true,

@@ -365,7 +365,7 @@ unsafe fn enc_records(py: Python<'_>, records: *mut ffi::PyObject, out: &mut Vec
             if ffi::Py_TYPE(r.as_ptr()) as *mut ffi::PyObject != dc {
                 return Err(Bail);
             }
-            let attr = |n: &Bound<'_, PyString>| r.getattr(n).map_err(|_| Bail);
+            let attr = |n: &Bound<'py, PyString>| r.getattr(n).map_err(|_| Bail);
             let (a, t, c) = (attr(intern!(py, "adapter"))?, attr(intern!(py, "target"))?, attr(intern!(py, "changes"))?);
             if i > 0 {
                 out.push(b',');
@@ -728,7 +728,7 @@ fn records_fast<'py>(b: &Bound<'py, PyAny>, missing: &Bound<'py, PyAny>, dc: &Bo
             }
             let o = dec(c.get_item(1).map_err(|_| Bail)?, missing)?;
             let n = dec(c.get_item(2).map_err(|_| Bail)?, missing)?;
-            changes.set_item(p, PyTuple::new(py, [o, n])).map_err(|_| Bail)?;
+            changes.set_item(p, PyTuple::new(py, [o, n])?).map_err(|_| Bail)?;
         }
         out.append(dc.call1((a, t, changes)).map_err(|_| Bail)?).map_err(|_| Bail)?;
     }
@@ -864,7 +864,7 @@ pub(crate) fn read_header<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResu
             let l = PyList::empty(py);
             for un in snaps.try_iter()? {
                 let un = un?;
-                l.append(PyList::new(py, [un.get_item(0)?, un.get_item(1)?]))?;
+                l.append(PyList::new(py, [un.get_item(0)?, un.get_item(1)?])?)?;
             }
             out.set_item("snaps", l)?;
         }

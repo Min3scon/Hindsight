@@ -250,7 +250,7 @@ impl<'py> Replay<'py> {
         let mut members = get(self.known_members.as_any(), uid, &self.none())?;
         if !members.is_truthy()? {
             members = match target {
-                Some(t) if t.is_truthy()? => PyList::new(py, [t]).into_any(),
+                Some(t) if t.is_truthy()? => PyList::new(py, [t])?.into_any(),
                 _ => PyList::empty(py).into_any(),
             };
         }
@@ -354,7 +354,7 @@ impl<'py> Replay<'py> {
         let live = PyDict::new(py);      // uid -> the session's own cursor, in the recovered history
         // (history, replayed in full?, file's steps) of those a join cleared just before
         let mut absorbed: Vec<(Bound<'py, PyAny>, bool, Bound<'py, PySet>)> = Vec::new();
-        let kept = PyTuple::new(py, ["RESET", "META", "STEP"]);
+        let kept = PyTuple::new(py, ["RESET", "META", "STEP"])?;
         let mut max_seq: Option<Bound<'py, PyAny>> = None;
         let mut applied = 0usize;
         for r in tail(records, &num(py, start))?.try_iter()? {
@@ -486,7 +486,7 @@ impl<'py> Replay<'py> {
                 for (i, e) in h.getattr(entries)?.try_iter()?.enumerate() {
                     let e = e?;
                     let v = PyTuple::new(py, [num(py, i as isize).rich_compare(h.getattr(cursor)?, CompareOp::Lt)?,
-                                                    PyBool::new(py, clean).to_owned().into_any()]);
+                                                    PyBool::new(py, clean).to_owned().into_any()])?;
                     home.set_item(e.getattr(seq)?, v)?;
                 }
                 let infile = PySet::empty(py)?;
@@ -503,16 +503,16 @@ impl<'py> Replay<'py> {
                 if at.is_none() && !header.contains(s!(py, "mesh"))? {
                     // a join (joinsep writes no "at"): the histories it cleared just before go into this one
                     let whole = clean && absorbed.iter().all(|a| a.1);
-                    let others = PyTuple::new(py, absorbed.iter().map(|a| a.2.clone()));
+                    let others = PyTuple::new(py, absorbed.iter().map(|a| a.2.clone()))?;
                     let need = infile.call_method1(intern!(py, "union"), others)?;
                     let st = PyList::new(py, [synced(py)?, zero.clone(),
-                                                    PyBool::new(py, whole).to_owned().into_any(), need]);
+                                                    PyBool::new(py, whole).to_owned().into_any(), need])?;
                     resets.set_item(&uid, st)?;
                     absorbed.push((uid.clone(), clean, infile));
                 } else {
                     let st = PyList::new(py, [synced(py)?, zero.clone(),
                                                     PyBool::new(py, true).to_owned().into_any(),
-                                                    PySet::empty(py)?.into_any()]);
+                                                    PySet::empty(py)?.into_any()])?;
                     resets.set_item(&uid, st)?;
                 }
                 let prints = get(&header, s!(py, "mesh"), &none)?;  // cleared at load: a mesh changed outside

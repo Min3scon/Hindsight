@@ -202,7 +202,7 @@ impl Registry {
                 Some(m) => m.bind(py).getattr(intern!(py, "new_uid"))?.call0()?,
                 None => new_uid(py)?,
             };
-            let h = py.get_type::<History>().call1((uid, PyList::new(py, [obj_uid])))?;
+            let h = py.get_type::<History>().call1((uid, PyList::new(py, [obj_uid])?))?;
             g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, &h)?;
             g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
             Ok(h)
@@ -494,7 +494,7 @@ fn registry_from_bytes<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<
 
         let reg = Bound::new(py, Registry::fresh(py)?)?.into_any();
         let report = settings_from_doc(py, &reg, &doc, &found)?;
-        let max_seq = PyList::new(py, [0]);
+        let max_seq = PyList::new(py, [0])?;
         let strings = PyDict::new(py);     // per load: label, mode, target and kind values shared between steps
         let mut truncated = false;
         let (uid, members, metas_k, crcs_k, n_k) =

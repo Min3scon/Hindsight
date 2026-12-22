@@ -193,7 +193,7 @@ pub(crate) fn bind<'py>(py: Python<'py>, cls: &str, names: &[&str], nreq: usize,
         let dummy = c.call_method1(intern!(py, "__new__"), (&c,))?;
         let mut full = vec![dummy];
         full.extend(args.iter());
-        let full = PyTuple::new(py, full);
+        let full = PyTuple::new(py, full)?;
         c.getattr(intern!(py, "__init__"))?.call(full, kw)?;
         return Err(PyTypeError::new_err(format!("{cls}(): bad arguments")));
     }
@@ -231,7 +231,7 @@ fn dc_repr(slf: &Bound<'_, PyAny>, cls: &str) -> PyResult<PyObject> {
 fn reduce(slf: &Bound<'_, PyAny>, names: &[&str]) -> PyResult<PyObject> {
     let py = slf.py();
     let vals = names.iter().map(|n| slf.getattr(*n)).collect::<PyResult<Vec<_>>>()?;
-    Ok((slf.get_type(), PyTuple::new(py, vals)).into_py(py))
+    Ok((slf.get_type(), PyTuple::new(py, vals)?).into_py(py))
 }
 
 // The classes are named without their module (tp_name "Step", not "hindsight_native.Step"), so CPython's messages
@@ -240,11 +240,11 @@ fn reduce(slf: &Bound<'_, PyAny>, names: &[&str]) -> PyResult<PyObject> {
 const MODULE: &str = "hindsight_native";
 
 fn slots(py: Python<'_>, names: &[&str]) -> PyObject {
-    PyTuple::new(py, names).into_py(py)
+    PyTuple::new(py, names).unwrap().into_py(py)
 }
 
 fn sum<'py>(py: Python<'py>, items: Vec<Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
-    builtin(py, "sum")?.call1((PyList::new(py, items),))
+    builtin(py, "sum")?.call1((PyList::new(py, items)?,))
 }
 
 // --------------------------------------------------------------------------- ChannelDelta
@@ -847,7 +847,7 @@ fn split<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<[Bound<'py, 
 #[pyfunction]
 fn split_key<'py>(py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
-        Ok(PyTuple::new(py, split(py, key)?))
+        PyTuple::new(py, split(py, key)?)
     })
 }
 
@@ -1014,7 +1014,7 @@ fn same_step<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>)
     guard(|| {
         let head = |s: &Bound<'_, PyAny>| -> PyResult<Py<PyTuple>> {
             let v = ["seq", "label", "mode", "target", "kind"].iter().map(|n| s.getattr(*n)).collect::<PyResult<Vec<_>>>()?;
-            Ok(PyTuple::new(py, v).unbind())
+            Ok(PyTuple::new(py, v)?.unbind())
         };
         if head(a)?.bind(py).ne(head(b)?)? {
             return Ok(false);
@@ -1040,7 +1040,7 @@ fn same_step<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>)
             let id = |d: &Bound<'_, PyAny>| -> PyResult<Py<PyTuple>> {
                 let (k, o) = (d.getattr(intern!(py, "key"))?, d.getattr(intern!(py, "op"))?);
                 let ex = tuple.call1((d.getattr(intern!(py, "exists"))?,))?;
-                Ok(PyTuple::new(py, [k, o, ex]).unbind())
+                Ok(PyTuple::new(py, [k, o, ex])?.unbind())
             };
             if id(&x)?.bind(py).ne(id(&y)?)? {
                 return Ok(false);
