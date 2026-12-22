@@ -94,10 +94,14 @@ namespace Hindsight.Editor
             string name = "Hindsight: go to step " + step;
             Undo.SetCurrentGroupName(name);
             HindsightSceneCapture.Suspended = true;
+            var left = new List<(SessionId scene, string id)>();
+            var arrived = new List<GameObject>();
+            var carried = new List<GameObject>();
             try
             {
                 // Steps that changed only assets leave Unity's Undo nothing to undo: Undo would take back the user's last edit instead.
                 Undo.RegisterCreatedObjectUndo(new TextAsset { name = name, hideFlags = HideFlags.DontSave }, name);
+                Carry(scene, target, touched, Find, made, left, arrived, carried, name);
                 using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
                            (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
                     rebuild.SyncTo(target, touched);
@@ -106,6 +110,7 @@ namespace Hindsight.Editor
             catch (Exception e)
             {
                 Undo.RevertAllDownToGroup(group);
+                foreach (GameObject g in carried) if (g != null) HindsightSceneCapture.ForgetId(g);
                 HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from), false);
                 throw new InvalidOperationException("Hindsight could not go to step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
@@ -115,8 +120,59 @@ namespace Hindsight.Editor
             writer.MoveCursor(sceneId, branch, step);
             jump.group = group;
             Save(jump);
+            HindsightSceneCapture.RecordCarried(left, arrived, group, name);
             Undo.IncrementCurrentGroup();
             Changed?.Invoke();
+        }
+
+        /// <summary>An object that is in another open scene now is moved here, not made a second time; one that came from
+        /// another open scene goes back there, not away. Objects below it that belong to the scene it leaves stay there.</summary>
+        private static void Carry(Scene scene, SceneState target, HashSet<string> touched, Func<string, GameObject> find, Dictionary<string, GameObject> made,
+            List<(SessionId scene, string id)> left, List<GameObject> arrived, List<GameObject> carried, string undo)
+        {
+            var going = new Dictionary<GameObject, (Scene to, string id)>();
+            foreach (string id in touched)
+            {
+                if (id == HindsightSceneCapture.SceneSettingsId) continue;
+                GameObject g = find(id);
+                if (!target.Objects.ContainsKey(id))
+                {
+                    if (g != null && HindsightSceneCapture.FindHome(g, out Scene home, out string there)) going[g] = (home, there);
+                }
+                else if (g == null && HindsightSceneCapture.FindMoved(scene, id) is GameObject moved && !HindsightRecordFilter.Excludes(moved)) going[moved] = (scene, id);
+            }
+            foreach (GameObject g in going.Keys)
+                foreach (Transform t in g.GetComponentsInChildren<Transform>(true))
+                    if (!going.ContainsKey(t.gameObject) && (g.scene != scene || target.Objects.ContainsKey(HindsightSceneCapture.IdOf(t.gameObject)))
+                        && going.ContainsKey(t.parent.gameObject)) Undo.SetTransformParent(t, null, undo);
+            var tops = new List<GameObject>();
+            foreach (GameObject g in going.Keys)
+            {
+                Transform above = g.transform.parent;
+                while (above != null && !going.ContainsKey(above.gameObject)) above = above.parent;
+                if (above == null) tops.Add(g);
+            }
+            foreach (GameObject g in tops)
+            {
+                Scene to = going[g].to;
+                foreach (Transform t in g.GetComponentsInChildren<Transform>(true))
+                {
+                    string id = HindsightSceneCapture.IdOf(t.gameObject);
+                    HindsightSceneCapture.KeepId(t.gameObject, HindsightSceneCapture.GetSceneIdForHistory(g.scene), id);
+                    carried.Add(t.gameObject);
+                    if (to == scene) left.Add((SessionId.Of(g.scene), id));
+                }
+                if (to != scene) arrived.Add(g);
+                if (g.transform.parent != null) Undo.SetTransformParent(g.transform, null, undo);
+                Undo.MoveGameObjectToScene(g, to, undo);
+            }
+            foreach (GameObject g in carried) HindsightSceneCapture.ForgetId(g);
+            foreach (KeyValuePair<GameObject, (Scene to, string id)> pair in going)
+            {
+                if (pair.Key.scene != pair.Value.to) continue;
+                HindsightSceneCapture.Bind(pair.Key, pair.Value.id);
+                if (pair.Value.to == scene) made[pair.Value.id] = pair.Key;
+            }
         }
 
         /// <summary>The start of a restore's step name (#270).</summary>
@@ -303,7 +359,7 @@ namespace Hindsight.Editor
             HindsightSceneCapture.Adopt(scene, touched, id =>
             {
                 GameObject g = instances.TryGetValue(id, out SessionId instance) ? SessionId.Find(instance) as GameObject : null;
-                return g != null ? g : HindsightSceneCapture.FindLive(scene, id);
+                return g != null && g.scene == scene ? g : HindsightSceneCapture.FindLive(scene, id);
             });
             HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step), false);
             writer.MoveCursor(jump.scene, branch, step);
