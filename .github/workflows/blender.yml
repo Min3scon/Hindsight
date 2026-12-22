@@ -58,10 +58,10 @@ jobs:
       matrix:
         version: ${{ fromJSON(github.event.inputs.versions || '["4.2","5.0.1","5.1.1","5.1.2","5.2","5.3"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           fetch-depth: 0            # test_bl_t1_migrate builds an old commit from history
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
       - name: System libraries Blender needs
@@ -73,7 +73,7 @@ jobs:
         id: resolve
         run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
       - name: Cache the tarball
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
         with:
           path: ~/blender-dl
           key: blender-tarball-${{ steps.resolve.outputs.filename }}
@@ -101,7 +101,7 @@ jobs:
         run: |
           mkdir -p ci-out
           cp -r .tmp/results ci-out/results || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: binary-${{ matrix.version }}-log
@@ -121,10 +121,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.13"
       - name: Install bpy, the test dependencies and the committed native wheel
@@ -147,7 +147,7 @@ jobs:
         run: |
           mkdir -p ci-out
           cp -r .tmp/results ci-out/results || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: module-${{ matrix.os }}-log
@@ -167,10 +167,10 @@ jobs:
       matrix:
         version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: "3.12"
       - name: System libraries, Xvfb and Mesa software rendering
@@ -181,7 +181,7 @@ jobs:
       - name: Resolve, cache, install Blender
         id: resolve
         run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
         with:
           path: ~/blender-dl
           key: blender-tarball-${{ steps.resolve.outputs.filename }}
@@ -444,7 +444,7 @@ jobs:
         run: |
           mkdir -p ci-out
           cp -r .tmp/ui ci-out/ui || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: ui-${{ matrix.version }}

@@ -49,7 +49,7 @@ jobs:
       tier: ${{ steps.versions.outputs.tier }}
       mode: ${{ steps.versions.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - name: Is there a Unity licence?
         id: licence
         env:
@@ -92,15 +92,15 @@ jobs:
       matrix:
         unity: ${{ fromJSON(needs.setup.outputs.versions) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - name: Cache the test project's Library
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
         with:
           path: unity/.TestProject/Library
           key: unity-library-${{ matrix.unity }}-${{ hashFiles('unity/**', '!unity/.TestProject/Library/**') }}
           restore-keys: unity-library-${{ matrix.unity }}-
       - name: Edit-mode and play-mode tests
-        uses: game-ci/unity-test-runner@v4
+        uses: game-ci/unity-test-runner@bc6f9fd0366fedf9f18b938c5e7a8e9d9714269a   # v4.4.1
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
@@ -118,7 +118,7 @@ jobs:
       - name: Corpus replay
         if: needs.setup.outputs.tier == 'full'
         run: python3 tools/unity_tests.py corpus --label "${{ matrix.unity }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         if: always()
         with:
           name: unity-${{ matrix.unity }}-results
