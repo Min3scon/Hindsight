@@ -134,8 +134,11 @@ def group_record(ng, owner=None) -> dict:
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
     rec = _MAT_CACHE.get(k)
+    meta = ["ng", ng.name, bool(ng.use_fake_user), ng.bl_idname]        # #360: to make it again with
     if rec is None:
-        rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
+        rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng), "meta": meta}
+    elif rec.get("meta") != meta:
+        rec = _MAT_CACHE[k] = {**rec, "meta": meta}
     return rec
 
 
