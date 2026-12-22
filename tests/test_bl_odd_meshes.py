@@ -494,10 +494,10 @@ def own_zero_attribute():
 
 
 try:
-    for fn in (moved_folder, other_library_of_one_name, no_folder_names, own_zero_attribute, undo_over_a_deleted_mesh, uv_map_added_and_removed, empty_material_slot,
+    for fn in (other_library_of_one_name, no_folder_names, own_zero_attribute, undo_over_a_deleted_mesh, uv_map_added_and_removed, empty_material_slot,
                no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
                linked_and_local_of_one_name, linked_rows_of_older_files,
-               older_file_first_comparison, linked_one_gone):
+               older_file_first_comparison, linked_one_gone, moved_folder):   # last: CI keeps a log's end
         H.run(fn)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
