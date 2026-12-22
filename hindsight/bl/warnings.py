@@ -181,7 +181,7 @@ TXT_EV_EDIT_BIG = ("Edit Mode is recorded as one step per visit on this mesh: it
 TXT_EV_COMEBACK = ("A deleted {kind} can come back only until you close the file or purge unused data. Meshes, "
                    "empties, lights, cameras, curves, text, lattices, metaballs and volumes always can.")
 TXT_EV_NEW_COLLECTIONS = ("Collections you make or delete are undone only when the scene is recorded "
-                          "(Record > Objects added and deleted).")
+                          "(Record > Added/deleted objects).")
 TXT_EV_SHARED_MESH = ("Shares its mesh with {owner} (a linked duplicate): changes to the mesh are recorded "
                       "in {owner}'s history.")
 TXT_EV_WEIGHTS = ("Some vertex weights were outside 0 to 1 (Blender's bevel and inset can leave tiny negative "

@@ -291,7 +291,7 @@ def test_the_file_permission_says_what_is_written():
     import tomllib
     m = tomllib.load(open(os.path.join(H.ROOT, "hindsight", "blender_manifest.toml"), "rb"))
     reason = m["permissions"]["files"]
-    assert "next to" not in reason and "journal" in reason, reason
+    assert "next to" not in reason and "crash" in reason, reason
     assert len(reason) <= 64 and not reason.endswith("."), reason     # Blender's limit for a reason
 
 

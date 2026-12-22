@@ -455,7 +455,7 @@ def test_panel_draw_with_fake_layout():
         # runtime raising everywhere: a short note, nothing raised
         ui_panel._rt = lambda: FakeRuntime(hist, raise_all=True)
         t = _joined(draw_panel(ui_panel.VIEW3D_PT_hindsight, ctx))
-        assert "History unavailable" in t and "Step 4" not in t, t
+        assert "history can't be shown" in t and "Step 4" not in t, t
         assert ui_panel.VIEW3D_PT_hindsight_warnings.poll(ctx) is False
         draw_panel(ui_panel.VIEW3D_PT_hindsight_memory, ctx)
         # no runtime at all

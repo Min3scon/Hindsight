@@ -472,7 +472,7 @@ def test_missing_engine():
     r = run(probe)
     assert r.returncode == 0 and r.stdout.startswith("True"), r
     r = run(fake + probe)
-    assert r.returncode != 0 and "EngineMissing" in r.stderr and "API 999" in r.stderr, r
+    assert r.returncode != 0 and "EngineMissing" in r.stderr and "found 999" in r.stderr, r
     r = run(gone + probe)
     assert r.returncode != 0 and "EngineMissing" in r.stderr and "could not load" in r.stderr, r
     r = run("import sys; sys.modules['hindsight_native'] = None; from hindsight.core import step")

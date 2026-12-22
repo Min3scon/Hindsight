@@ -30,7 +30,7 @@ OBJECTS_OFF = ("Object recording is off: only sculpting is recorded. To record o
                "Everything in the add-on preferences.")
 SWITCHES_TITLE = "Record:"
 SWITCH_OBJECT = "Everything on this object"
-SWITCH_SCENE = "Objects added and deleted"
+SWITCH_SCENE = "Added/deleted objects"
 SWITCH_FILE = "Everything in this file"
 CATEGORY = "Undo History"
 
@@ -322,18 +322,16 @@ def draw_history_options(layout, context):
     sh = _scene_props(context)
     col = layout.column(align=True)
     if sh is not None:
-        col.prop(sh, "use_global", text="Global history (all objects)")
+        col.prop(sh, "use_global", text="Global history")
         sub = col.row()
         sub.active = bool(sh.use_global)
         sub.prop(sh, "preserve_modes", text="Follow object and mode")
     col = layout.column(align=True)
-    row = col.row(align=True)
+    row = col
     _operator(row, "hindsight.set_morph_target", "Set morph target", 'PINNED')
     _operator(row, "hindsight.morph_brush", "Morph brush", 'BRUSH_DATA')
-    row = col.row(align=True)
     _operator(row, "hindsight.delete_past", "Delete earlier steps", 'TRASH')
     _operator(row, "hindsight.reset_history", "Clear history", 'FILE_REFRESH')
-    row = col.row(align=True)
     obj = _ctx_active(context)
     recording = _call("is_recording", obj) if obj is not None else _FAIL
     if recording is False:
@@ -384,7 +382,8 @@ def draw_help(layout, context):
     sub.scale_y = 0.85
     if s:
         sub.label(text="Last self-check: " + s)
-    sub.label(text=f"Hindsight {addon_version()}. Back up your files.")
+    sub.label(text=f"Hindsight {addon_version()}")
+    sub.label(text="Back up your files.")
 
 
 def _draw_memory_readout(layout, stats):
@@ -637,14 +636,13 @@ class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
             _draw_memory_readout(col, stats)
             limit = getattr(prefs, "memory_limit_mb", None) if prefs is not None else None
             if limit:
-                col.label(text=f"Limit: {int(limit)} MB, a warning shows when it is passed")
+                col.label(text=f"Warns above {int(limit)} MB")
         if prefs is not None:
             col = layout.column()
-            col.use_property_split = True
-            col.use_property_decorate = False
-            col.prop(prefs, "memory_limit_mb")
-            col.prop(prefs, "raw_steps")
-            col.prop(prefs, "compression")
+            col.prop(prefs, "memory_limit_mb", text="Limit (MB)")
+            col.prop(prefs, "raw_steps", text="Uncompressed")
+            col.label(text="Compression:")
+            col.prop(prefs, "compression", text="")
 
 
 class VIEW3D_PT_hindsight_scrubber(_SubPanel, bpy.types.Panel):
@@ -684,7 +682,7 @@ class VIEW3D_PT_hindsight_advanced(_SubPanel, bpy.types.Panel):
             col = layout.column(align=True)
             col.prop(prefs, "record_kinds")
             layout.separator()
-        _operator(layout, "hindsight.remove_data", "Remove Hindsight data from this file", 'TRASH')
+        _operator(layout, "hindsight.remove_data", "Remove Hindsight data", 'TRASH')
 
 
 class VIEW3D_PT_hindsight_help(_SubPanel, bpy.types.Panel):
