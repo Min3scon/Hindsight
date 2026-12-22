@@ -1667,8 +1667,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     multires.flush()
     _check_steps(h, pos)
     lo, hi = h.reach()
-    pos = max(lo, min(pos, hi))              # a stop out of reach would never be got to
-    stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
+    # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
+    stops = _multires_stops(h, max(lo, min(pos, hi)))
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
         if own:
