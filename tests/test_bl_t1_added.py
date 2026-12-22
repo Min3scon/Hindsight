@@ -9,7 +9,7 @@ the sidebar says which object it was and that the global history brings it back.
 
 Run: blender -b --factory-startup --python tests/test_bl_t1_added.py (or tests/run_tests.py).
 """
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import bpy
 
