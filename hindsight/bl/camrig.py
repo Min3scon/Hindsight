@@ -1,9 +1,11 @@
 """Movie Mode camera and lighting.
 
-While Movie Mode is on, Hindsight keeps its own camera with the whole model in frame and, when the
-scene has no light of its own, three sun lamps. They are ordinary objects marked with rigmark, made
-with bpy.data only (works from a timer, a property update and in any mode). Objects without the mark
-are never moved, hidden or deleted. Nothing here records or moves history.
+While Movie Mode is on, Hindsight keeps its own camera with the whole model in frame and three sun
+lamps, next to any camera and lights the scene has. They are ordinary objects marked with rigmark in
+a collection of their own (COLLECTION), made with bpy.data only (works from a timer, a property
+update and in any mode). Switching off hides them; only remove() deletes them. A value the user
+changed on them stays (rigmark.PLACED_PROP). Objects without the mark are never moved, hidden or
+deleted. Nothing here records or moves history.
 
 What the camera holds (the model as a render shows it, at every step of the history): every
 object with a history that renders (renders()), of any type; other types than meshes as they render
@@ -37,6 +39,7 @@ from ..core.types import POSITION_KEY
 from . import guard, log, meshio, rigmark, runtime
 
 NAMES = {"camera": "Hindsight Camera", "key": "Hindsight Key", "fill": "Hindsight Fill", "rim": "Hindsight Rim"}
+COLLECTION = "Hindsight Movie Mode"
 LIGHT_ROLES = ("key", "fill", "rim")
 FEATURE = "movie_camera"
 INTERVAL = 0.5
@@ -52,7 +55,12 @@ def _props(scene):
 
 # ----------------------------------------------------------------------------- what exists
 def rig(scene) -> dict:
-    """role -> object for Hindsight's marked objects in this scene. A second object with the same
+    """role -> object for Hindsight's objects in use in this scene: not those hidden while off."""
+    return {role: ob for role, ob in _pieces(scene).items() if rigmark.AWAY_PROP not in ob}
+
+
+def _pieces(scene) -> dict:
+    """role -> object for Hindsight's marked objects in this scene, in use or hidden. A second object with the same
     role (a duplicate the user made) loses its mark and becomes the user's own object."""
     found = {}
     prop = rigmark.RIG_PROP
@@ -169,7 +177,7 @@ def wanted(scene) -> set:
     out = set()
     if sh.movie_camera:
         out.add("camera")
-    if sh.movie_lighting and not scene_has_own_light(scene):
+    if sh.movie_lighting:
         out.update(LIGHT_ROLES)
     return out
 
@@ -213,7 +221,17 @@ def model_objects(scene) -> list:
     return out
 
 
-# ----------------------------------------------------------------------------- create / remove
+# ----------------------------------------------------------------------------- create / hide / remove
+def _collection(scene, make: bool = True):
+    """The collection in this scene that holds Hindsight's camera and lights."""
+    c = next((c for c in scene.collection.children_recursive if rigmark.COLL_PROP in c), None)
+    if c is None and make:
+        c = bpy.data.collections.new(COLLECTION)
+        c[rigmark.COLL_PROP] = 1
+        scene.collection.children.link(c)
+    return c
+
+
 def _create(scene, role):
     name = NAMES[role]
     coll = bpy.data.cameras if role == "camera" else bpy.data.lights
@@ -223,8 +241,19 @@ def _create(scene, role):
         data = bpy.data.cameras.new(name) if role == "camera" else bpy.data.lights.new(name, type="SUN")
     ob = bpy.data.objects.new(name, data)
     rigmark.mark(ob, role)
-    scene.collection.objects.link(ob)
+    _collection(scene).objects.link(ob)
     return ob
+
+
+def _put_away(ob) -> None:
+    """Hide one of Hindsight's objects, remembering the user's own hide settings for it."""
+    ob[rigmark.AWAY_PROP] = [int(ob.hide_viewport), int(ob.hide_render)]
+    ob.hide_viewport = ob.hide_render = True
+
+
+def _bring_back(ob) -> None:
+    ob.hide_viewport, ob.hide_render = (bool(v) for v in ob[rigmark.AWAY_PROP])
+    del ob[rigmark.AWAY_PROP]
 
 
 def _delete(ob) -> None:
@@ -317,69 +346,79 @@ def _take_camera(scene, cam, from_user_cam: bool) -> None:
 
 
 def _give_camera_back(scene, restore: bool) -> None:
-    """Forget the user's camera; first make it the scene camera again when `restore` (the scene
-    camera was ours, or empty) and it still exists."""
+    """Forget the user's camera; first make it the scene camera again (none, when the scene had none)
+    when `restore` (the scene camera was ours, or empty)."""
     if restore:
         ob = user_camera(scene)
-        if ob is not None:
+        if scene.camera is not ob:
             scene.camera = ob
     _forget(scene)
 
 
-def ensure(scene, reframe: bool = True, take: bool = False) -> dict:
-    """Create the wanted pieces, remove the others, hand the scene camera over. `take`: a setting
-    was just changed by the user, so a camera created now takes over from the scene's camera."""
+def ensure(scene, reframe: bool = True, take: bool = False, place: bool = False) -> dict:
+    """Bring the wanted pieces in (made when missing), hide the others, hand the scene camera over.
+    `take`: a setting was just changed by the user, so a camera that comes in now takes over from the
+    scene's camera. `place`: also put pieces the user moved back in place."""
     res = {"created": [], "removed": [], "framed": False}
     if _props(scene) is None:
         return res
     want = wanted(scene)
-    have = rig(scene)
+    pieces = _pieces(scene)
+    have = {r: ob for r, ob in pieces.items() if rigmark.AWAY_PROP not in ob}
     if not want:
         _PAST.clear()
         _REACH.clear()
     with runtime.suspended():
         cam = have.get("camera")
         ours = scene.camera is None or (cam is not None and scene.camera is cam)
+        if want and pieces:                         # an earlier build put them in the scene's own collection
+            top = scene.collection.objects
+            for ob in pieces.values():
+                if top.get(ob.name) == ob:
+                    coll = _collection(scene)
+                    if coll.objects.get(ob.name) != ob:
+                        coll.objects.link(ob)
+                    top.unlink(ob)
         for role in rigmark.ROLES:
             if role in have and role not in want:
-                _delete(have.pop(role))
+                _put_away(have.pop(role))
                 res["removed"].append(role)
         if "camera" not in want:
             sh = scene.hindsight
-            if getattr(sh, "movie_user_camera", None) is not None or sh.movie_prev_camera:
+            if "camera" in res["removed"] or getattr(sh, "movie_user_camera", None) is not None or \
+                    sh.movie_prev_camera:
                 _give_camera_back(scene, ours)
         for role in rigmark.ROLES:
             if role in want and role not in have:
-                have[role] = _create(scene, role)
+                if role in pieces:
+                    _bring_back(pieces[role])
+                    have[role] = pieces[role]
+                else:
+                    have[role] = _create(scene, role)
                 res["created"].append(role)
         if "camera" in have:
             _take_camera(scene, have["camera"], take and "camera" in res["created"])
     if have and (reframe or res["created"]):
-        if runtime.IN_HANDLER[0] and not reframe and "camera" not in res["created"]:
-            # #117 review 1: the movie's frame handler made the lamps. It can't walk the history, so the
-            # camera keeps its shot and the lamps go where the last framing put them (a sun lights the
-            # same from anywhere: only their place in the viewport would differ).
-            sh = scene.hindsight
-            basis = np.asarray(framing.view_basis(sh.movie_view_angle, sh.movie_view_height), np.float64)
-            with runtime.suspended():
-                _place_lights(have, basis, *_LIT.get(scene.name_full, ((0.0, 0.0, 0.0), 1.0)))
-        else:
-            res["framed"] = frame(scene)
+        res["framed"] = frame(scene, place)
     return res
 
 
 def remove(scene) -> int:
-    """Take all of Hindsight's objects out of the scene and give the scene its camera back."""
-    have = rig(scene)
-    n = 0
+    """Delete Hindsight's camera, lights and their collection, and give the scene its camera back."""
+    have = _pieces(scene)
     with runtime.suspended():
         cam = have.get("camera")
         ours = scene.camera is None or (cam is not None and scene.camera is cam)
         for ob in have.values():
             _delete(ob)
-            n += 1
         _give_camera_back(scene, ours)
-    return n
+        coll = _collection(scene, make=False)
+        if coll is not None:
+            if coll.objects or coll.children:       # the user keeps something of theirs in it: theirs now
+                del coll[rigmark.COLL_PROP]
+            else:
+                bpy.data.collections.remove(coll)
+    return len(have)
 
 
 # ----------------------------------------------------------------------------- framing
@@ -391,7 +430,6 @@ _PAST = {}             # (history uid, object uid) -> (signature, extents of the
 _BOUND_HIT = [False]   # set by a measure that held the object being measured by a safe bound, not exactly
 _BOUNDED = {}          # scene name -> names of the objects the last placement held by a safe bound
 _COUNTED = {}          # scene name -> names of the objects without a history the last walk counted (D181)
-_LIT = {}              # scene name -> (center, radius) the last placement put the lamps around
 
 
 def bounded(scene) -> tuple:
@@ -998,7 +1036,40 @@ def _tangents(scene, cam_ob):
     return framing.shrink(tx, ty, MARGIN)
 
 
-def _place_lights(have, basis, center, radius) -> None:
+def _value(owner, attr):
+    """A setting as it can be kept in a custom property."""
+    v = getattr(owner, "matrix_basis" if attr == "matrix_world" else attr)      # basis: never stale
+    if attr == "matrix_world":
+        return [float(x) for row in v for x in row]
+    return [float(x) for x in v] if attr == "color" else v
+
+
+def _is_users(ob, owner, attr) -> bool:
+    """The user changed this setting since Hindsight last set it."""
+    placed = ob.get(rigmark.PLACED_PROP)
+    if placed is None or attr not in placed:
+        return False
+    old = placed[attr]
+    return (list(old) if hasattr(old, "__len__") and not isinstance(old, str) else old) != _value(owner, attr)
+
+
+def _set(ob, owner, attr, value, force=False) -> None:
+    """Set one setting of Hindsight's object, unless the user changed it."""
+    if not force and _is_users(ob, owner, attr):
+        return
+    setattr(owner, attr, value)
+    if rigmark.PLACED_PROP not in ob:
+        ob[rigmark.PLACED_PROP] = {}
+    ob[rigmark.PLACED_PROP][attr] = _value(owner, attr)
+
+
+def camera_moved(scene) -> bool:
+    """The user moved Hindsight's camera, so it isn't placed automatically. Reads only (panel)."""
+    cam = scene.camera
+    return cam is not None and rigmark.role_of(cam) == "camera" and _is_users(cam, cam, "matrix_world")
+
+
+def _place_lights(have, basis, center, radius, force=False) -> None:
     for spec in framing.light_rig(basis, np.asarray(center, np.float64), float(radius)):
         ob = have.get(spec["role"])
         if ob is None or ob.data is None:
@@ -1008,12 +1079,12 @@ def _place_lights(have, basis, center, radius) -> None:
             continue
         m = d.normalized().to_track_quat('-Z', 'Y').to_matrix().to_4x4()
         m.translation = Vector(tuple(float(x) for x in spec["location"]))
-        ob.matrix_world = m
+        _set(ob, ob, "matrix_world", m, force)
         ld = ob.data
-        ld.energy = float(spec["strength"])
+        _set(ob, ld, "energy", float(spec["strength"]))
         if hasattr(ld, "angle"):
-            ld.angle = float(spec["angle"])
-        ld.color = tuple(float(c) for c in spec["color"])[:3]
+            _set(ob, ld, "angle", float(spec["angle"]))
+        _set(ob, ld, "color", tuple(float(c) for c in spec["color"])[:3])
 
 
 def _basis_matrix(basis, location) -> Matrix:
@@ -1117,8 +1188,9 @@ def _same_extents(a, b) -> bool:
     return (a is None and b is None) or (a is not None and b is not None and np.array_equal(a, b))
 
 
-def frame(scene) -> bool:
-    """Place the camera and lighting around the model. False when there is nothing to frame."""
+def frame(scene, force: bool = False) -> bool:
+    """Place the camera and lighting around the model; pieces the user moved only when `force`. False
+    when there is nothing to frame."""
     sh = _props(scene)
     if sh is None:
         return False
@@ -1192,29 +1264,27 @@ def frame(scene) -> bool:
         if fitted is None or bnd is None:
             back = basis[:, 2]
             if cam is not None:
-                cam.matrix_world = _basis_matrix(basis, back * 10.0)
-                _camera_data(cam.data, 1.0, 11.0)
-            _LIT[scene.name_full] = ((0.0, 0.0, 0.0), 1.0)
-            _place_lights(have, basis, (0.0, 0.0, 0.0), 1.0)
+                _set(cam, cam, "matrix_world", _basis_matrix(basis, back * 10.0), force)
+                _camera_data(cam, 1.0, 11.0, force)
+            _place_lights(have, basis, (0.0, 0.0, 0.0), 1.0, force)
             return False
         if cam is not None:
-            cam.matrix_world = _basis_matrix(basis, fitted["location"])
-            _camera_data(cam.data, float(fitted["near"]), float(fitted["far"]))
+            _set(cam, cam, "matrix_world", _basis_matrix(basis, fitted["location"]), force)
+            _camera_data(cam, float(fitted["near"]), float(fitted["far"]), force)
         lo, hi = np.asarray(bnd[0], np.float64), np.asarray(bnd[1], np.float64)
         center = (lo + hi) * 0.5
         radius = max(float(np.linalg.norm(hi - lo)) * 0.5, 1e-3)
-        _LIT[scene.name_full] = (center, radius)
-        _place_lights(have, basis, center, radius)
+        _place_lights(have, basis, center, radius, force)
     return True
 
 
-def _camera_data(cd, near, far) -> None:
-    cd.type = 'PERSP'
+def _camera_data(cam, near, far, force=False) -> None:
+    cd = cam.data
+    _set(cam, cd, "type", 'PERSP', force)
     clip_start = max(near * 0.1, 1e-4)      # well in front of the model, whatever its size
-    cd.clip_start = clip_start
-    cd.clip_end = max(far * 2.0, clip_start * 10.0)
-    with contextlib.suppress(AttributeError):
-        cd.dof.use_dof = False
+    _set(cam, cd, "clip_start", clip_start, force)
+    _set(cam, cd, "clip_end", max(far * 2.0, clip_start * 10.0), force)
+    _set(cam, cd.dof, "use_dof", False, force)
 
 
 # ----------------------------------------------------------------------------- entry points
@@ -1222,11 +1292,11 @@ _HOLD = [False]         # True while several settings are set at once (one frami
 
 
 @guard.guarded(FEATURE)
-def on_settings_changed(context) -> None:
+def on_settings_changed(context, place: bool = False) -> None:
     scene = getattr(context, "scene", None)
     if scene is None or _props(scene) is None or _HOLD[0]:
         return
-    ensure(scene, reframe=True, take=True)
+    ensure(scene, reframe=True, take=True, place=place)
     runtime.tag_redraw_all()
 
 
@@ -1298,7 +1368,7 @@ def view_from_region(scene, view_rotation) -> None:
 
 # ----------------------------------------------------------------------------- operators
 class HINDSIGHT_OT_movie_frame(bpy.types.Operator):
-    """Move the Movie Mode camera so the whole model is in frame"""
+    """Put Hindsight's camera and lights back around the model, with all of it in view at every step"""
     bl_idname = "hindsight.movie_frame"
     bl_label = "Frame the model"
     bl_options = {'REGISTER', 'UNDO'}
@@ -1312,7 +1382,7 @@ class HINDSIGHT_OT_movie_frame(bpy.types.Operator):
         return True
 
     def execute(self, context):
-        res = ensure(context.scene, reframe=True)
+        res = ensure(context.scene, reframe=True, place=True)
         runtime.tag_redraw_all()
         if not res["framed"]:
             self.report({'WARNING'}, "Nothing to frame yet")
@@ -1320,7 +1390,7 @@ class HINDSIGHT_OT_movie_frame(bpy.types.Operator):
 
 
 class HINDSIGHT_OT_movie_view_from_viewport(bpy.types.Operator):
-    """Point the Movie Mode camera from the direction this viewport looks"""
+    """Make Hindsight's camera look at the model from the same side as this viewport"""
     bl_idname = "hindsight.movie_view_from_viewport"
     bl_label = "Use this view"
     bl_options = {'REGISTER', 'UNDO'}
@@ -1338,7 +1408,29 @@ class HINDSIGHT_OT_movie_view_from_viewport(bpy.types.Operator):
         return {'FINISHED'}
 
 
-classes = (HINDSIGHT_OT_movie_frame, HINDSIGHT_OT_movie_view_from_viewport)
+class HINDSIGHT_OT_movie_remove_rig(bpy.types.Operator):
+    """Delete the camera and lights Hindsight added, and switch Movie Mode off. Your own stay"""
+    bl_idname = "hindsight.movie_remove_rig"
+    bl_label = "Delete Hindsight's camera and lights"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        scene = getattr(context, "scene", None)
+        if scene is None or _collection(scene, make=False) is None:
+            cls.poll_message_set("Hindsight hasn't added a camera or lights to this scene")
+            return False
+        return True
+
+    def execute(self, context):
+        if context.scene.hindsight.movie_mode:
+            context.scene.hindsight.movie_mode = False
+        remove(context.scene)
+        runtime.tag_redraw_all()
+        return {'FINISHED'}
+
+
+classes = (HINDSIGHT_OT_movie_frame, HINDSIGHT_OT_movie_view_from_viewport, HINDSIGHT_OT_movie_remove_rig)
 
 
 def _has_settings(scene) -> bool:
@@ -1368,7 +1460,6 @@ def _on_load_post(*_args) -> None:
     _REACH.clear()
     _BOUNDED.clear()                   # its scenes may have the same names
     _COUNTED.clear()
-    _LIT.clear()
 
 
 def register():

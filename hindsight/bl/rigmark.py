@@ -5,6 +5,9 @@ takes them away or brings them back. The mark is a custom property, so it surviv
 """
 import contextlib
 RIG_PROP = "_hindsight_rig"
+COLL_PROP = "_hindsight_rig_collection"     # on the collection that holds them
+AWAY_PROP = "_hindsight_rig_away"           # switched off: [hide_viewport, hide_render] to put back
+PLACED_PROP = "_hindsight_rig_placed"       # the values Hindsight set last: any other value is the user's
 ROLES = ("camera", "key", "fill", "rim")
 
 
@@ -29,5 +32,6 @@ def mark(ob, role: str) -> None:
 
 def unmark(ob) -> None:
     with contextlib.suppress(AttributeError, ReferenceError, TypeError):
-        if RIG_PROP in ob.keys():
-            del ob[RIG_PROP]
+        for k in (RIG_PROP, AWAY_PROP, PLACED_PROP):
+            if k in ob.keys():
+                del ob[k]

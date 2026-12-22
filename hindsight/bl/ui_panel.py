@@ -518,13 +518,13 @@ def _movie_length(context):
 
 
 def draw_movie_camera(layout, context, sh):
-    """Movie Mode's own camera and lighting: two switches and the two things you can do with them."""
+    """Movie Mode's own camera and lights: two switches and what you can do with them."""
     col = layout.column(align=True)
     col.active = bool(sh.movie_mode)
-    col.label(text="Camera and lighting")
+    col.label(text="Hindsight's camera and lights")
     row = col.row(align=True)
     row.prop(sh, "movie_camera", text="Camera", toggle=True)
-    row.prop(sh, "movie_lighting", text="Lighting", toggle=True)
+    row.prop(sh, "movie_lighting", text="Lights", toggle=True)
     row = col.row(align=True)
     _operator(row, "hindsight.movie_frame", "Frame the model", 'CAMERA_DATA')
     _operator(row, "hindsight.movie_view_from_viewport", "Use this view", 'VIEW3D')
@@ -535,10 +535,13 @@ def draw_movie_camera(layout, context, sh):
         except Exception:
             own = False
         if own:
-            wrap(layout, context, "This scene has a light of its own, so Hindsight adds none.", 'INFO')
+            wrap(layout, context, "Your own lights are on too. Switch Lights off to use only yours.", 'INFO')
     if sh.movie_mode and sh.movie_camera:
         try:
             from . import camrig
+            if camrig.camera_moved(context.scene):
+                wrap(layout, context, "You moved this camera, so it stays there. Frame the model puts it back.",
+                     'INFO')
             names = camrig.bounded(context.scene)
         except Exception:
             names = ()
@@ -587,6 +590,7 @@ class VIEW3D_PT_hindsight_movie(_SubPanel, bpy.types.Panel):
             # measured at 100k vertices: Blender spends 15 ms per frame in Sculpt Mode, 0.3 ms in Object Mode
             wrap(layout, context, "Playback and rendering are quicker in Object Mode.", 'INFO')
         draw_movie_camera(layout, context, sh)
+        _operator(layout, "hindsight.movie_remove_rig", "Delete Hindsight's camera and lights", 'TRASH')
 
 
 class VIEW3D_PT_hindsight_filter(_SubPanel, bpy.types.Panel):

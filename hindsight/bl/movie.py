@@ -127,28 +127,12 @@ def _apply(context, value) -> bool:
                 runtime.goto(context, target, final=True, vis=vis)
             else:
                 runtime.goto(context, target, final=True)
-        _lamps_follow(context.scene)   # #112: still in the handler, so placing them doesn't walk the history
     finally:
         runtime.goto._movie = prev
         runtime.IN_HANDLER[0] = False
         _BUSY[0] = False
     _SHOWN.update(want=want, histories=_histories_key(vis), seq=_seq())
     return True
-
-
-def _lamps_follow(scene) -> None:
-    """#104: a jump can bring the user's light back or take it away. Movie lighting's lamps follow in
-    the same frame, in a render too (the timer waits for it to end); one lamp the user deleted is left
-    to the timer."""
-    try:
-        from . import camrig
-    except ImportError:
-        return
-    if not scene.hindsight.movie_lighting:
-        return
-    roles = set(camrig.LIGHT_ROLES)
-    if bool(camrig.wanted(scene) & roles) != bool(set(camrig.rig(scene)) & roles):
-        camrig.ensure(scene, reframe=False)
 
 
 @guard.guarded("movie")
@@ -236,8 +220,8 @@ def movie_length(scene) -> dict | None:
 
 
 class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
-    """Key the global history on the timeline and add a camera that keeps all of it in frame, with lighting
-    when the scene has none"""
+    """Key the global history on the timeline and show it with a camera and lights of Hindsight's own.
+    Your camera and lights stay as they are"""
     bl_idname = "hindsight.create_time_lapse"
     bl_label = "Create time lapse"
     bl_options = {'REGISTER', 'UNDO'}
@@ -286,6 +270,8 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
                     kp.interpolation = 'LINEAR'
                 fc.update()
             if scene.frame_end < f1 or old_end is not None and scene.frame_end == old_end:
+                if sh.movie_user_frame_end < 0:
+                    sh.movie_user_frame_end = scene.frame_end
                 scene.frame_end = f1     # also shorter, when the range ended at the old last key
             value = fc.evaluate(scene.frame_current) if fc is not None else sh.movie_step
             sh.movie_step = max(0, int(round(value)))
@@ -297,6 +283,20 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
         runtime.tag_redraw_all()
         self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}")
         return {'FINISHED'}
+
+
+def give_range_back(scene) -> None:
+    """Movie Mode went off: the scene's end frame is what it was before Create time lapse moved it,
+    unless the user changed it since."""
+    sh = scene.hindsight
+    if sh.movie_user_frame_end < 0:
+        return
+    fc = _step_fcurve(scene)
+    last = max((kp.co[0] for kp in fc.keyframe_points), default=None) if fc is not None else None
+    with runtime.suspended():
+        if scene.frame_end == last:
+            scene.frame_end = sh.movie_user_frame_end
+        sh.movie_user_frame_end = -1
 
 
 classes = (HINDSIGHT_OT_create_time_lapse,)
