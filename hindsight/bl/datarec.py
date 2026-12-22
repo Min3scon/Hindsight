@@ -1620,7 +1620,8 @@ def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict
     not redone are dropped: a new jump starts a new line of redo."""
     drop_undone_jumps()
     _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
-                   "va": values_after, "meshes": dict(meshes or {}), "undone": False})
+                   "va": values_after, "meshes": dict(meshes or {}), "undone": False,
+                   "at": {k: _jump_at(_rt().reg().histories.get(k), v[0], v[1]) for k, v in hists.items()}})
     del _JUMPS[:-_jumps_max()]
 
 
@@ -1649,6 +1650,13 @@ def drop_undone_jumps() -> None:
     _JUMPS[:] = [j for j in _JUMPS if not j["undone"]]
 
 
+def _jump_at(h, cb: int, ca: int):
+    """#380: the step that makes the later of a jump's two positions. While it is there, both positions are the
+    states they were: an edit after going back replaces steps, and the count can be the same again."""
+    i = max(cb, ca)
+    return h.entries[i - 1].seq if h is not None and 0 < i <= len(h.entries) else None
+
+
 def _jump_candidate(direction: str):
     """The jump Blender's undo (the newest not undone) or redo (the oldest undone) would reach."""
     if direction == "redo":
@@ -1661,13 +1669,16 @@ def _jump_matches(j, seen: dict) -> bool:
     where j left it, the recorded values and every mesh it wrote match."""
     rt = _rt()
     back = not j["undone"]
-    for hid, (cb, ca, n) in j["hists"].items():
+    for hid, (cb, ca, _n) in j["hists"].items():
         h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb):
+        if h is None or _jump_at(h, cb, ca) != j["at"][hid] or h.cursor != (ca if back else cb):
             return False
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False
+    if j["vb"].keys() == j["va"].keys() and not any(_data_diff(v, j["va"][u]) for u, v in j["vb"].items()) \
+            and all(fb == fa for fb, fa, *_ in j["meshes"].values()):
+        return False        # #380: both sides read the same, so this can't be told from an undo of something else
     if not all(uid in seen and not _data_diff(vals, seen[uid]) for uid, vals in want.items()):
         return False
     # a datablock that exists on the other side of the jump only (brought back or removed by it)
@@ -1779,8 +1790,10 @@ def _on_undo(direction: str):
                     moved.add(h.uid)
                     break
             else:
-                lost.append((uid, h, st, vals, mesh_step))
-                continue
+                if mesh_step is not None or not _recorded_here(h, uid, diff):
+                    lost.append((uid, h, st, vals, mesh_step))
+                    continue
+                rt._OFF.pop(uid, None)
         elif not diff and mesh_step is None and not (isinstance(idb, bpy.types.Object) and idb.mode != "OBJECT"):
             rt._OFF.pop(uid, None)      # back at the cursor
         _take(uid, st, vals, mesh_step)
@@ -1864,6 +1877,22 @@ def _step_matches(step, uid, diff: dict, mesh_step, st, inverse: bool) -> bool:
     if has_mesh and not _rt()._inverse_matches(mesh_step, step, st, inverse):
         return False
     return _records_match(step, uid, diff, inverse)
+
+
+def _recorded_here(h, uid, diff: dict) -> bool:
+    """Each value that differs is what the steps have at the cursor (the state had lost it: a parent that was deleted
+    reads None until Blender's undo brings it back). A value no step has is the same at every position, so a scene
+    with another one (of a step that was cut) is no position (#380)."""
+    left = {k: new for k, (_old, new) in diff.items()}
+    for idx, after in [*((i, 1) for i in range(h.cursor - 1, -1, -1)), *((i, 0) for i in range(h.cursor, len(h.entries)))]:
+        if not left:
+            break
+        for r in h.entries[idx].load().records:
+            for p, pair in r.changes.items() if r.target == uid else ():
+                k = (r.adapter, p)
+                if k in left and _data_diff({k: left.pop(k)}, {k: pair[after]}):
+                    return False
+    return not left
 
 
 def _records_match(step, uid, diff: dict, inverse: bool) -> bool:

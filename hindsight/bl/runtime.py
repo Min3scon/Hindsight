@@ -1098,7 +1098,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
-        if place(h, {uid: datarec.capture(obj)}, UNDO_DIRECTION[0]):
+        if mode != "EDIT" and place(h, {uid: datarec.capture(obj)}, UNDO_DIRECTION[0]):     # D40: Edit Mode stays
             UNDO_MOVES[0] += 1
             _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
             tag_redraw_all()
