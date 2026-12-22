@@ -388,8 +388,6 @@ def on_save_pre(*args, turning_off=False) -> None:
         return
     runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
     runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
-    if runtime.datarec._WAITS or runtime._LOST:
-        runtime.datarec.flush_pending()       # #309: a change that waits for memory is tried once more
     runtime.drop_unused_uids()
     drop_default_settings()
     _FALLBACK["kept"] = False

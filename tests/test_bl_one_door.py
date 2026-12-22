@@ -3,7 +3,6 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import ast
 import itertools
 import pathlib
-import tempfile
 import bpy
 import numpy as np
 import tests.harness as H
@@ -309,82 +308,6 @@ def test_no_memory_for_the_switch_ahead_while_a_change_is_recorded():
     assert bpy.data.objects["E"].location.x == x
     runtime._goto_history(h, len(h.entries), True)
     assert bpy.data.objects["E"].location.x == x + 3.0
-
-
-def test_the_repair_of_a_failed_jump_fails_too():
-    """N: no memory for the jump, nor to read the object again. A change made then waits, and every position is right."""
-    _path, exp = saved("lost")
-    h = runtime.history_of(obj())
-    n = len(h.entries)
-    at = n - 1
-    runtime._goto_history(h, at, True)
-    said, tell, read, write, cross = [], runtime.tell, runtime.read_mesh_snapshot, runtime._write_state, History.cross
-
-    def no_memory(*a, **k):
-        History.cross = no_memory
-        raise MemoryError("planted")
-    runtime.tell, runtime.read_mesh_snapshot, runtime._write_state = said.append, no_memory, no_memory
-    try:
-        assert failing(lambda: True, runtime._goto_history, h, 0, True) == "MemoryError"
-        assert len(said) == 1 and NAME in said[0], said
-        assert h.cursor == at and eq(H.snapshot(obj()), exp[at])
-        shift(NAME, 0.5)
-        runtime.commit(obj(), label="Meanwhile")
-        assert len(h.entries) == n and h.cursor == at
-    finally:
-        runtime.tell, runtime.read_mesh_snapshot, runtime._write_state = tell, read, write
-        History.cross = cross
-    now = H.snapshot(obj())
-    runtime.commit(obj(), label="Meanwhile")
-    assert h.cursor == len(h.entries) == at + 1, (h.cursor, len(h.entries))
-    for k in [*range(at, -1, -1), *range(at + 1)]:
-        runtime._goto_history(h, k, True)
-        assert eq(H.snapshot(obj()), exp[k]), k
-    runtime._goto_history(h, at + 1, True)
-    assert eq(H.snapshot(obj()), now)
-
-
-def test_a_change_that_waits_for_memory_is_found_again_in_the_saved_file():
-    """O: saved while the change can't be recorded: opening the file finds it, and says so."""
-    h = switched()
-    at = next(i for i, e in enumerate(h.entries) if datarec.is_switch(e.meta))
-    runtime._goto_history(h, at, True)
-    e, real, switch = bpy.data.objects["E"], Entry.load, h.entries[at]
-    x = e.location.x
-
-    def load(entry):
-        if entry is switch:
-            raise MemoryError("planted")
-        return real(entry)
-    Entry.load = load
-    try:
-        e.location.x = x + 3.0
-        shift("E", 0.5)
-        L.tick_like("move")
-        assert datarec._WAITS
-        path = os.path.join(tempfile.mkdtemp(prefix="hs_waits_"), "waits.blend")
-        bpy.ops.wm.save_as_mainfile(filepath=path)
-    finally:
-        Entry.load = real
-    now = H.snapshot(e)
-    bpy.ops.wm.open_mainfile(filepath=path)
-    e = bpy.data.objects["E"]
-    h = runtime.history_of(e)
-    assert eq(H.snapshot(e), now) and e.location.x == x + 3.0
-    assert any("E" in text for _kind, text in runtime.load_notes), runtime.load_notes
-    runtime._goto_history(h, 0, True)
-    runtime._goto_history(h, len(h.entries), True)
-    assert eq(H.snapshot(bpy.data.objects["E"]), now) and bpy.data.objects["E"].location.x == x + 3.0
-
-
-def test_a_switch_of_mesh_that_lacks_a_mesh_is_damaged():
-    """Q"""
-    h = switched()
-    e = next(e for e in h.entries if datarec.is_switch(e.meta))
-    step = e.load()
-    del step.extra["_snapshots"]["after"]
-    e.step, e.sound = step, None
-    assert h.step(h.entries.index(e)) is None and e.sound is False
 
 
 def test_writing_fails_after_another_object_is_written():

@@ -1007,8 +1007,6 @@ def flush_pending() -> bool | None:
     recorded before a jump moves any history. Kept for later, it would count as made at the new
     position and throw away every step after it. #309: True when one still waits for memory: no jump then."""
     _WAITS.clear()
-    if _rt().settle_lost():
-        return True
     tick(flush=True)
     return bool(_WAITS)
 
@@ -1056,10 +1054,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         steps.append(step)
     for uid in targets:
         if uid not in tracked:
-            continue
-        if rt._LOST and rt.settle_lost() and uid in rt._LOST:
-            _DIRTY[uid] = _now()
-            _WAITS.add(uid)
             continue
         idb = idmap.find(uid)
         gone = idb is None and _scene_deleted(uid)      # #110: every value of the scene goes with it
@@ -1702,8 +1696,6 @@ def on_undo(direction: str = "undo") -> None:
 
 def _on_undo(direction: str):
     rt = _rt()
-    if rt.settle_lost():
-        return set()             # an object has no state: nothing to compare Blender's undo with
     left, queued = _left_crossed(direction), set(_SWITCHES)
     _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
     seen = {}
