@@ -494,28 +494,62 @@ namespace Hindsight.Editor.Tests
 
         // ---- Links
 
+        // Outside the project or onto another asset: a yes doesn't allow it, and there is no question about what is never written.
         [Test]
         [Platform(Include = "Win")]
-        public void AFileBehindALinkIsWrittenOnlyWhereItWasRecorded()
+        public void AFileBehindALinkIsNeverWritten([Values("theirs", "mine", "absent")] string version, [Values(true, false)] bool outOfTheProject)
         {
-            string target = Outside(), elsewhere = Outside(), path = Folder + "/Link/Name.txt";
-            File.WriteAllText(target + "/Name.txt", "mine");
+            string target = outOfTheProject ? Outside() : Path.GetFullPath(Folder + "/Real"), path = Folder + "/Link/Name.txt", other = Folder + "/B.txt", otherGuid = Asset(other, "now");
+            Directory.CreateDirectory(target);
+            if (outOfTheProject) File.WriteAllText(target + "/Name.txt", "mine");
             Link(Folder + "/Link", target);
-            string guid = AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets);
+            string guid = outOfTheProject ? AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) : NewGuid();
             Assert.IsNotEmpty(guid, "Unity imports through the link");
-            Restore(To(guid, path, Put("theirs")));
-            Assert.AreEqual("mine", File.ReadAllText(target + "/Name.txt"));
-            Assert.AreEqual(1, asked.Count);
-            File.WriteAllText(path, "later"); // "mine" was read here by the restore above
-            Restore(To(guid, path, Put("mine")));
-            Assert.AreEqual("mine", File.ReadAllText(target + "/Name.txt"), "an own version");
-            Assert.AreEqual(1, asked.Count, "an own version needs no question");
-            File.Copy(target + "/Name.txt.meta", elsewhere + "/Name.txt.meta");
-            File.WriteAllText(elsewhere + "/Name.txt", "other");
-            Directory.Delete(Path.GetFullPath(Folder + "/Link"));
-            Link(Folder + "/Link", elsewhere);
-            Restore(To(guid, path, Put("mine")));
-            Assert.AreEqual("other", File.ReadAllText(elsewhere + "/Name.txt"), "the link leads elsewhere now");
+            if (version == "mine" && outOfTheProject) File.WriteAllText(path, "later");
+            string[] files = Directory.GetFiles(target);
+            string before = string.Join("|", Array.ConvertAll(files, File.ReadAllText));
+            answer = 2;
+            if (outOfTheProject || version != "absent") LogAssert.Expect(LogType.Warning, new Regex(Regex.Escape(path) + ".*linked to another place"));
+            Restore(version == "absent" ? To(guid, path, "absent", "absent") : To(guid, path, Put(version)), To(otherGuid, other, Put("then")));
+            CollectionAssert.AreEqual(files, Directory.GetFiles(target));
+            Assert.AreEqual(before, string.Join("|", Array.ConvertAll(files, File.ReadAllText)));
+            Assert.AreEqual("then", File.ReadAllText(other), "the jump goes on");
+            Assert.IsFalse(asked.Exists(files_ => files_.Contains("Name.txt")), "no question about it");
+        }
+
+        [Test]
+        [Platform(Include = "Win")]
+        public void ALinkMadeWhileTheQuestionIsOpenIsNotWrittenThrough()
+        {
+            string target = Outside(), path = Folder + "/Link/Name.gradle";
+            HindsightAssetHistory.Ask = files => { Link(Folder + "/Link", target); return 2; };
+            LogAssert.Expect(LogType.Warning, new Regex("linked to another place"));
+            Restore(To(NewGuid(), path, Put("theirs")));
+            Assert.IsTrue(Directory.Exists(Folder + "/Link"), "the link was made");
+            Assert.IsEmpty(Directory.GetFiles(target));
+        }
+
+        // A hard link: two names of one file, so a write to one changes the other.
+        [TestCase("")] [TestCase(".meta")]
+        [Platform(Include = "Win")]
+        public void AFileWithASecondNameIsNotWritten(string half)
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), second = Path.GetFullPath("Temp/hs-" + NewGuid());
+            using (var made = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /H \"" + second + "\" \"" + Path.GetFullPath(path + half) + "\"") { UseShellExecute = false, CreateNoWindow = true }))
+                made.WaitForExit();
+            Assert.IsTrue(File.Exists(second), "the second name was made");
+            try
+            {
+                answer = 2;
+                LogAssert.Expect(LogType.Warning, new Regex("linked to another place"));
+                Restore(To(guid, path, Put("then"), Put(meta + "# older\n")));
+                Assert.AreEqual(half == "" ? "now" : meta, File.ReadAllText(second), "the other name");
+                Assert.AreEqual("now", File.ReadAllText(path));
+                Assert.AreEqual(0, asked.Count);
+            }
+            finally { File.Delete(second); }
+            Restore(To(guid, path, Put("then")));
+            Assert.AreEqual("then", File.ReadAllText(path), "one name again: written");
         }
 
         // ---- An asset and its .meta: both or neither, and the others go on

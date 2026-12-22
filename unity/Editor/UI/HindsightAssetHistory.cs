@@ -833,8 +833,11 @@ namespace Hindsight.Editor
             else if (version.Meta != now.Meta)
                 try { if (!HindsightRecordedAssets.IsMetaOf(Bytes(version.Meta, MostMeta), guid)) return "its .meta belongs to another asset or is damaged"; }
                 catch (Exception e) { return "its .meta can't be read: " + e.Message; }
-            return !gone && version.Meta == "" && File.Exists(path + ".meta") ? "another .meta is at its path" : null;
+            if (!gone && version.Meta == "" && File.Exists(path + ".meta")) return "another .meta is at its path";
+            return version != now && HindsightRecordedAssets.ThroughLink(path) ? Linked : null;
         }
+
+        private const string Linked = "it is linked to another place, so writing it would change a file there";
 
         // Each version these changes name, once, where a jump would write it.
         private static List<(string Path, string File, string Meta)> Versions(IEnumerable<AssetChange> changes)
@@ -873,6 +876,7 @@ namespace Hindsight.Editor
                         if ((deletes ? HindsightRecordedAssets.Guards(w.Path) : HindsightRecordedAssets.Guards(w.Path, meta)) && !HindsightRecordedAssets.Has(w.Path, file, meta))
                             throw new InvalidDataException("this computer didn't record that version");
                         CheckNotChanged(w.Path, w.Now, meta);
+                        if (HindsightRecordedAssets.ThroughLink(w.Path)) throw new InvalidDataException(Linked); // again: a link can be made while the question is open
                         // Not a deletion of the asset's history (its history is kept).
                         if (!deletes) WriteBoth(w.Path, file, meta, w.Now, (w.File, w.Meta));
                         else if (!AssetDatabase.DeleteAsset(w.Path)) throw new IOException("Unity could not delete it");

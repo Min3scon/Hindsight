@@ -372,12 +372,29 @@ namespace Hindsight.Editor
         // Behind a link, a place is also where the link leads: one pointed elsewhere later is another place.
         private static string Place(string path) => ThroughLink(path) ? path + "\n" + Real(path) + "\n" + Real(path + ".meta") : path;
 
-        /// <summary>The file, its .meta or a folder on its path under Assets is a link, so a write lands where it leads.</summary>
-        internal static bool ThroughLink(string path)
+        /// <summary>A write to the file or its .meta lands somewhere else: a link on its path under Assets leads away, or the
+        /// file has a second name (a hard link). Assets itself may be a link. The mark alone says nothing: OneDrive sets it too.</summary>
+        internal static bool ThroughLink(string path) => LeadsAway(path) || LeadsAway(path + ".meta");
+
+        private static bool LeadsAway(string path)
         {
-            if (IsLink(path + ".meta")) return true;
-            for (; !string.IsNullOrEmpty(path) && path != "Assets"; path = Path.GetDirectoryName(path)?.Replace('\\', '/')) if (IsLink(path)) return true;
-            return false;
+            bool marked = false;
+            for (string at = path; !string.IsNullOrEmpty(at) && at != "Assets"; at = Path.GetDirectoryName(at)?.Replace('\\', '/')) marked |= IsLink(at);
+            if (!marked) return HasSecondName(path);
+            string own = Real("Assets") + path.Substring("Assets".Length);
+            bool exact = RuntimeInformation.IsOSPlatform(OSPlatform.Linux); // elsewhere a and A are one file
+            return !string.Equals(Real(path).Replace('\\', '/'), own.Replace('\\', '/'), exact ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase) || HasSecondName(path);
+        }
+
+        // shortcut: only on Windows; macOS and Linux need stat, whose layout differs per system. Add it if hard links turn up there.
+        private static bool HasSecondName(string path)
+        {
+            if (Path.DirectorySeparatorChar == '/') return false;
+            using (SafeFileHandle handle = CreateFileW(path, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+            {
+                var about = new uint[13]; // BY_HANDLE_FILE_INFORMATION; 10 is nNumberOfLinks
+                return handle.IsInvalid || !GetFileInformationByHandle(handle, about) ? File.Exists(path) : about[10] > 1;
+            }
         }
 
         private static bool IsLink(string path)
@@ -423,5 +440,8 @@ namespace Hindsight.Editor
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, [Out] uint[] about);
     }
 }
