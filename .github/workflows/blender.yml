@@ -6,7 +6,10 @@
 #               download.blender.org, "5.1.2" exactly that one. Default: all seven.
 #   filter      substring of test file names (tests/run_tests.py): "core_codec", "t1_gate", ...; empty = all.
 #   bpy_version the bpy wheel the Windows and macOS jobs install (default 5.3.0).
-#   run_module / run_ui   switch the module job and the window probe off.
+#   run_module / run_ui   true or false: the module job, the window probe. auto (the default) runs them only
+#               without a filter; a job left out is listed as skipped, so a filtered run says nothing about it.
+# A run with a filter cancels an older one of the same branch with the same inputs, also on the same commit:
+# to repeat a small run, wait for the first. A run without a filter, or of a push, is never cancelled.
 name: Blender tests
 
 on:
@@ -22,17 +25,19 @@ on:
         description: 'bpy wheel for the Windows and macOS jobs'
         default: '5.3.0'
       run_module:
-        description: 'Run the bpy module job (Windows, macOS)'
-        type: boolean
-        default: true
+        description: 'Run the bpy module job (Windows, macOS); auto = only without a filter'
+        type: choice
+        options: ['auto', 'true', 'false']
+        default: 'auto'
       coverage:
         description: 'List the error branches in saving and recovery that no test reaches'
         type: boolean
         default: false
       run_ui:
-        description: 'Run the window probe (Xvfb, software OpenGL)'
-        type: boolean
-        default: true
+        description: 'Run the window probe (Xvfb, software OpenGL); auto = only without a filter'
+        type: choice
+        options: ['auto', 'true', 'false']
+        default: 'auto'
   push:
     paths:
       - "hindsight/**"
@@ -42,6 +47,12 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: >-
+    blender ${{ inputs.filter && format('{0} {1} {2} {3} {4} {5} {6}', github.ref, inputs.filter, inputs.versions,
+    inputs.bpy_version, inputs.run_module, inputs.run_ui, inputs.coverage) || github.run_id }}
+  cancel-in-progress: true
 
 env:
   HINDSIGHT_VERIFY: "1"
@@ -109,7 +120,7 @@ jobs:
 
   module:
     name: bpy module on ${{ matrix.os }}
-    if: github.event_name == 'push' || github.event.inputs.run_module != 'false'
+    if: github.event_name == 'push' || inputs.run_module == 'true' || (inputs.run_module == 'auto' && !inputs.filter)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
@@ -226,7 +237,7 @@ jobs:
   # A failed scenario fails the run; the job log and the screenshots say what happened.
   ui:
     name: Window probe, Blender ${{ matrix.version }}
-    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
+    if: github.event_name == 'push' || inputs.run_ui == 'true' || (inputs.run_ui == 'auto' && !inputs.filter)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
