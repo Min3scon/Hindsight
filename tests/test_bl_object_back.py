@@ -186,5 +186,5 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
 
 
 for fn in (test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
-    H.run(fn.__name__, fn)
-H.finish("test_bl_object_back")
+    H.run(fn)
+H.finish()
