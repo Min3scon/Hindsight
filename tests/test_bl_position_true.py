@@ -298,13 +298,13 @@ def test_an_object_deleted_before_a_jump_and_brought_back():
             d.close()
 
 
-def another_mesh(ob):
+def another_mesh(ob, d=None):
     me = ob.data.copy()
     me.vertices[0].co.z += 3
     ob.data = me
 
 
-def join_other(ob):
+def join_other(ob, d):
     H.make_mesh(60, "Third")
     bpy.ops.ed.undo_push(message="Add Third")
     datarec.finish_operation("Add Third")
@@ -314,7 +314,7 @@ def join_other(ob):
     assert joinsep.join_with_history(C) is True
 
 
-def multires_visit(ob):
+def multires_visit(ob, d):
     """One visit of Sculpt Mode on a Multires mesh (tests/test_bl_multires.py), and its step"""
     prefs.FORCE["record_multires"] = True
     multires.SETTLE[0] = 0.0
@@ -325,6 +325,7 @@ def multires_visit(ob):
     runtime._tick_once()
     H.enter(ob, "OBJECT")
     runtime._tick_once()
+    d.learn()                               # the modifier's own step
     visit(ob, 1)
     assert any((e.meta.get("extra") or {}).get("multires") for e in runtime.history_of(ob).entries), "no multires step"
 
@@ -335,7 +336,7 @@ def deleted_after(kind, special):
     d = Desk(("Ball",), everywhere=True)
     try:
         d.change("location")
-        special(bpy.data.objects["Ball"])
+        special(bpy.data.objects["Ball"], d)
         C.view_layer.update()
         bpy.ops.ed.undo_push(message=kind)
         datarec.finish_operation(kind)
@@ -379,6 +380,41 @@ def test_deleted_after_a_multires_step():
     finally:
         prefs.FORCE["record_multires"] = None
         multires.SETTLE[0] = was
+
+
+def test_the_slider_while_a_deleted_object_is_gone():
+    """Delete, a jump before all of it, one Ctrl+Z (the jump), then the slider brings the object back at any position."""
+    for kinds in (("location", "scale"), ("location", "swap", "scale"), ("mesh", "swap", "mesh", "scale")):
+        for first in range(len(kinds) + 1):
+            d = Desk(("Ball",), everywhere=True)
+            try:
+                for k in kinds:
+                    if k != "swap":
+                        d.change(k)
+                        continue
+                    another_mesh(bpy.data.objects["Ball"])
+                    C.view_layer.update()
+                    bpy.ops.ed.undo_push(message=k)
+                    datarec.finish_operation(k)
+                    d.learn()
+                with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
+                    bpy.ops.object.delete()
+                bpy.ops.ed.undo_push(message="Delete")
+                datarec.finish_operation("Delete")
+                runtime.global_goto(C, 0, True)
+                bpy.ops.ed.undo()
+                assert bpy.data.objects.get("Ball") is None
+                for g in (first, *range(len(kinds), -1, -1), *range(len(kinds) + 1)):
+                    runtime.global_goto(C, g, True)
+                    h = d.hist("Ball")
+                    if h is None:
+                        continue
+                    want = d.truth[("Ball", h._id(h.cursor))]
+                    if h.away() or h.cursor != g or d.look("Ball") != want:
+                        d.fail(f"{kinds}, first {first}, slider {g}: cursor {h.cursor}, changed since {h.away()}, "
+                               f"right {d.look('Ball') == want}")
+            finally:
+                d.close()
 
 
 def test_a_deleted_scene_after_a_jump():

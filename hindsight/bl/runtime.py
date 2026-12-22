@@ -1830,13 +1830,15 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if not states[m].values:            # never read (it was gone when the file was opened): whole, not only
                 states[m] = datarec.baseline(ob, m)     # the few values of the steps crossed
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
+    before, left = h.cursor, [m for m in states if m in h.at]
+    if left and datarec.rejoin(h, states):              # Blender kept them as they were when they were deleted: put back whole
+        h.off.update(dict.fromkeys(left, {}))
+        h.loose.update(m for m in left if states[m].counts)
     datarec.put_back(h)
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
         log.warn(STOPPED_TEXT)
-    before = h.cursor
-    datarec.rejoin(h, states)
     changes = {}
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
