@@ -55,7 +55,16 @@ and predictor tag it may use. A build that knows encoding 3 can decode every enc
 coding or tag comes with a new encoding number, never inside an old one; so an unknown codec id inside a known encoding
 (today the engine's `unknown codec id`) can only mean damage, and is read as damage.
 
-Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
+**32** is a JOIN step played the other way round (`unjoin` in its header, #308): encoding 3 under another number,
+written and read by `hindsight/core/step.py`. A build without it keeps the step untouched and never crosses it.
+The other numbers from 5 to 253 are free for later encodings.
+
+**255 is never given out**: tests use it to make an unknown step.
+
+**254 is the wall (#309), and no build may ever decode it.** It is the step "Changed outside Hindsight": the mesh was
+changed in a session without Hindsight and the one saved can't be rebuilt, so the steps before it stay in the file and
+the cursor can't cross it. Its header is encoding 3's (label, target, time), with no mesh in it. A build that doesn't know the number carries
+it as an unknown step, which keeps every step too.
 
 ## Today's steps are encodings 1, 3 and 4
 
@@ -64,7 +73,8 @@ Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests
 | `HSS1` | (JSON header) | 1 | every step of a format 1 or 2 history (beta 1, beta 2 work in progress); no longer written | `decode_v1`: JSON header, XOR delta records `HD`, compressed body |
 | `HSS3` | 3 | 3 | format 3 and 4 histories: steps without data records | `decode_v3`: binary header, `HE` delta records (wrapping difference, predictors, byte planes), compressed body |
 | `HSS3` | 4 | 4 | format 4 histories: steps with data records (adapters other than the mesh recorder) | `decode_v3`, with the data records section |
-| `HSS3` | 5 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
+| `HSS3` | 254 | the wall | "Changed outside Hindsight" (#309) | none, on purpose |
+| `HSS3` | 5 to 253 | later | written by later builds | the build's decoder for it, or carried unread |
 
 (Decoders in `native/src/step.rs`.) Packed steps and steps written quickly (the crash journal and saving, header flag
 8: values stored as they are) are the same encodings; the flag marks a step written with its recipe's quick settings,

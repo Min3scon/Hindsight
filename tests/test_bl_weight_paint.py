@@ -215,6 +215,58 @@ def test_group_removed_between_strokes():
     print("PASS test_group_removed_between_strokes")
 
 
+def test_group_renamed_between_strokes():
+    """The step after a rename holds the old name's weights too: going back puts name and weights back."""
+    for everything in (False, True):
+        ob, nv = setup()
+        if everything:
+            from tests import t1_gate_lib as L
+            L.track_all()
+            L.tick_like("baseline")
+        ob.vertex_groups.active_index = 0
+        states = [weights(ob)]
+        ob.vertex_groups["Arm"].add(list(range(0, 60, 3)), 0.8, "REPLACE")
+        assert H.commit(ob) is not None
+        states.append(weights(ob))
+        ob.vertex_groups["Arm"].name = "Forearm"
+        ob.vertex_groups["Forearm"].add(list(range(300, 330)), 0.3, "REPLACE")
+        assert H.commit(ob) is not None
+        states.append(weights(ob))
+        h = runtime.history_of(ob)
+        assert len(h.entries) == 2, len(h.entries)
+        for pos in [1, 0, 2, 0, 1, 2]:
+            runtime.goto(C, pos)
+            assert weights(ob) == states[pos], f"position {pos}, everything {everything}"
+            assert ob.vertex_groups.active_index == 0 and len(ob.vertex_groups) == 3
+        assert len(h.entries) == 2 and h.cursor == 2, "a jump recorded a step"
+    print("PASS test_group_renamed_between_strokes")
+
+
+def test_a_refused_stroke_leaves_no_new_layer():
+    """Hindsight asks before many later steps are dropped and puts the mesh back: also a layer the stroke made."""
+    for channel in ("mask", "fset"):
+        H.fresh()
+        ob = H.make_mesh(1500, name="Refused")
+        H.enter(ob, "SCULPT")
+        old, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 2
+        try:
+            for i in range(2):
+                H.fake_stroke(ob, i)
+                assert H.commit(ob) is not None
+            runtime.goto(C, 0)
+            before = {a.name for a in ob.data.attributes}
+            H.fake_stroke(ob, 9, channel=channel)
+            assert {a.name for a in ob.data.attributes} != before, "the stroke made no layer: the test tests nothing"
+            assert H.commit(ob) is None
+            assert {a.name for a in ob.data.attributes} == before, channel
+            assert H.commit(ob) is None, "the leftover became a change"
+            assert len(runtime.history_of(ob).entries) == 2
+        finally:
+            SETTINGS.truncation_threshold = old
+            runtime._PENDING_TRUNCATE.clear()
+    print("PASS test_a_refused_stroke_leaves_no_new_layer")
+
+
 def test_crash_recovery_replays_weight_steps():
     from hindsight.core.types import SETTINGS as S
     ob, nv = setup()
@@ -246,7 +298,8 @@ if __name__ == "__main__":
     for t in (test_weight_paint_strokes_are_steps_and_exact, test_a_stroke_after_going_back_branches_like_other_modes,
               test_save_and_reload, test_journal_replay_restores_weight_steps, test_native_undo_moves_the_cursor,
               test_without_vertex_groups_nothing_breaks, test_group_added_between_strokes,
-              test_group_removed_between_strokes, test_crash_recovery_replays_weight_steps):
+              test_group_removed_between_strokes, test_group_renamed_between_strokes,
+              test_a_refused_stroke_leaves_no_new_layer, test_crash_recovery_replays_weight_steps):
         H.run(t)
     H.finish()
     shutil.rmtree(TMP, ignore_errors=True)

@@ -26,6 +26,7 @@ from .prefs import SCRUB_DEFAULTS
 
 MENU_NAME = "HINDSIGHT_MT_history"
 THROTTLE = 1.0 / 60.0      # min seconds between live (final=False) gotos during a drag
+DOT_GAP = 20.0             # px (x ui_scale) between the dot and the bar: at step 0 the handle is beside the dot
 HIT_PAD = 10.0             # bar hit area extends this many px (x ui_scale) above/below the bar
 FONT_SIZE = 11.0           # counter font size in px (x ui_scale)
 MORPH_COLOR = (0.35, 0.85, 1.0, 1.0)
@@ -121,7 +122,8 @@ def layout(region_w, region_h, ui_scale, prefs_like, insets=(0.0, 0.0, 0.0), dig
     r = max(5.0, float(_pref(prefs_like, "scrub_height")) / 2.0 + 3.0) * s
     gap = 8.0 * s
     font = FONT_SIZE * s
-    left_extra = cap + gap + 2.0 * r    # the dot
+    dot_gap = DOT_GAP * s
+    left_extra = cap + dot_gap + 2.0 * r    # the dot
     right_extra = cap                   # the counter: "pos / length", digits about 0.6 em wide
     if _pref(prefs_like, "scrub_show_counter"):
         right_extra += gap + font * (1.2 * max(1, int(digits)) + 1.0)
@@ -138,18 +140,20 @@ def layout(region_w, region_h, ui_scale, prefs_like, insets=(0.0, 0.0, 0.0), dig
     y0 = float(round(m))
     y1 = y0 + float(round(h))
     cy = (y0 + y1) / 2.0
-    dot_cx = x0 - cap - gap - r
+    dot_cx = x0 - cap - dot_gap - r
     return {
         "bar": (x0, y0, x1, y1),
         "dot": (dot_cx, cy, r),
         "counter": (x1 + cap + gap, cy - font * 0.35),
         "extent": (gx0, gx0 + group),
+        "free": (left, region_w - right),
         "hint": ((x0 + x1) / 2.0, y1 + 7.0 * s),
         "global": (dot_cx - r * 0.45, cy + r + 4.0 * s),
         "font_size": font,
         "scale": s,
         "hit_pad": HIT_PAD * s,
         "hit_pad_x": cap + 2.0 * s,
+        "hit_pad_left": cap + dot_gap - 5.0 * s,    # up to the dot's own hit area: a near miss drags
         "dot_pad": 3.0 * s,
         "handle_r": cap + 3.0 * s,
         "region": (int(region_w), int(region_h)),
@@ -187,7 +191,7 @@ def hit_test(x, y, lay):
     x0, y0, x1, y1 = lay["bar"]
     pad = lay.get("hit_pad", HIT_PAD)
     padx = lay.get("hit_pad_x", 0.0)
-    if x0 - padx <= x <= x1 + padx and y0 - pad <= y <= y1 + pad:
+    if x0 - lay.get("hit_pad_left", padx) <= x <= x1 + padx and y0 - pad <= y <= y1 + pad:
         return "bar"
     return None
 
@@ -334,9 +338,13 @@ class _Drag:
         self.applied = self.start_pos     # last position sent to runtime.goto
         self.target = self.start_pos      # latest position under the mouse
         self.last_t = -1.0e9
+        self.compared = False            # paused objects are compared once a drag, at its first jump
         self.timer = None
 
     def begin(self, context, x):
+        region = getattr(context, "region", None)
+        if region is not None:
+            _HELD[0] = (region.as_pointer(), self.lay)
         self._add_timer(context)
         self.target = pos_from_x(x, self.lay, self.length)
         self._apply(context, force=True)
@@ -355,16 +363,22 @@ class _Drag:
         if not force and now - self.last_t < THROTTLE:
             return
         rt = _runtime()
-        rt.goto(context, self.target, final=False)
+        rt.goto(context, self.target, final=False, compared=self.compared)
+        self.compared = True
         self.applied = self.target
         self.last_t = now
         rt.tag_redraw_all()
 
     def end(self, context, cancel=False):
+        _HELD[0] = None
         self._remove_timer(context)
         pos = self.start_pos if cancel else self.target
         rt = _runtime()
-        rt.goto(context, pos, final=True)
+        if self.applied != self.start_pos:
+            # Only a final jump goes onto Blender's undo stack, and only with what it writes itself: start it
+            # where the drag started, or Ctrl+Z skips the whole drag
+            rt.goto(context, self.start_pos, final=False, compared=self.compared)
+        rt.goto(context, pos, final=True, compared=self.compared)
         self.applied = pos
         rt.tag_redraw_all()
         return pos
@@ -449,11 +463,34 @@ def _layout_cached(region_w, region_h, ui_scale, prefs_like, insets, digits):
     return lay
 
 
+_HELD = [None]             # (region pointer, layout) of the drag in progress: the slider stays put under it
+
+
+def _layout_clear(area, region, ui_scale, prefs_like, digits):
+    """The layout in this viewport, clear of its panels and of Blender's "Adjust Last Operation" box
+    (the HUD region), which is drawn over the viewport and takes its clicks."""
+    if _HELD[0] is not None and _HELD[0][0] == region.as_pointer():
+        return _HELD[0][1]
+    left, right, bottom = insets = region_insets(area, region)
+    w, h = region.width, region.height
+    lay = _layout_cached(w, h, ui_scale, prefs_like, insets, digits)
+    box = next((r for r in getattr(area, "regions", ()) if r.type == "HUD" and r.width > 1 and r.height > 1), None)
+    if box is None:
+        return lay
+    x0, x1, top = box.x - region.x, box.x + box.width - region.x, box.y + box.height - region.y
+    pad = lay["handle_r"]
+    if x1 + pad <= lay["extent"][0] or x0 - pad >= lay["extent"][1] or top + pad <= lay["bar"][1]:
+        return lay
+    insets = (left, right, float(max(bottom, top)))
+    if top > h * 0.7:                        # an unfolded box in a low viewport: beside it, not above it
+        insets = (float(max(left, x1)), right, bottom)
+    return _layout_cached(w, h, ui_scale, prefs_like, insets, digits)
+
+
 def _layout_for(context, region=None):
     region = region if region is not None else context.region
-    area = getattr(context, "area", None)
-    return _layout_cached(region.width, region.height, _ui_scale(context), _prefs(context),
-                          region_insets(area, region), _DIGITS.get(region.as_pointer(), MIN_DIGITS))
+    return _layout_clear(getattr(context, "area", None), region, _ui_scale(context), _prefs(context),
+                         _DIGITS.get(region.as_pointer(), MIN_DIGITS))
 
 
 def slider_info(context):
@@ -608,8 +645,7 @@ def _draw(context):
     ptr = region.as_pointer()
     digits = counter_digits(length)
     _note_digits(ptr, digits)
-    lay = _layout_cached(region.width, region.height, _ui_scale(context), prefs,
-                         region_insets(context.area, region), digits)
+    lay = _layout_clear(context.area, region, _ui_scale(context), prefs, digits)
     pos = int(info.get("pos") or 0)
     locked = bool(info.get("locked"))
     hover = None if locked else _hover_for(region, ptr)
@@ -649,9 +685,11 @@ def _draw(context):
     if empty:
         tw, _ = blf.dimensions(font, HINT)
         hx, hy = lay["hint"]
-        blf.color(font, 1.0, 1.0, 1.0, 0.6)
-        blf.position(font, hx - tw / 2.0, hy, 0)
-        blf.draw(font, HINT)
+        lo, hi = lay["free"]
+        if tw <= hi - lo:               # #336: all of it or none, never under a panel
+            blf.color(font, 1.0, 1.0, 1.0, 0.6)
+            blf.position(font, max(lo, min(hx - tw / 2.0, hi - tw)), hy, 0)
+            blf.draw(font, HINT)
     elif show_counter:
         x, y = lay["counter"]
         blf.color(font, *(TEXT_COL_LOCKED if locked else TEXT_COL))
@@ -839,6 +877,7 @@ classes = (HINDSIGHT_GT_scrubber, HINDSIGHT_GGT_scrubber, HINDSIGHT_OT_scrub)
 @bpy.app.handlers.persistent
 def _on_load_post(*_a):
     """A loaded file has new regions (whose pointers may equal old ones): forget what was kept."""
+    _HELD[0] = None
     _forget_cache()
 
 

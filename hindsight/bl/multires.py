@@ -195,17 +195,45 @@ def hash_of(raw: bytes) -> bytes:
 
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
-    raw = snapshot_bytes(obj.data)
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
+    if uid in _BASE and runtime.is_paused(uid):
+        return                         # compared with the mesh as it was when the recording was paused
+    raw = snapshot_bytes(obj.data)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
 
 
+def hold(obj) -> None:
+    """The recording is paused: what is changed from here on (or since this visit began) is compared with this."""
+    from . import runtime
+    uid = runtime.obj_uid(obj, create=True)
+    if uid not in _BASE or obj.mode != "SCULPT":
+        raw = snapshot_bytes(obj.data)
+        rebase(uid, pack(raw), raw)
+    _PENDING.pop(uid, None)
+
+
+def rebase(uid, arr, raw=None) -> None:
+    _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
+
+
+def changed(obj) -> bool:
+    from . import runtime
+    base = _BASE.get(runtime.obj_uid(obj))
+    return base is not None and hash_of(snapshot_bytes(obj.data)) != base[0]
+
+
 _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken at the next flush, when the
                           # mesh has settled (inside the mode change Blender hasn't written sculpt data back)
+
+
+def forget() -> None:
+    """Another file is opened: a visit ends with its file."""
+    for d in (_BASE, _LEVEL, _PENDING, _ENDING):
+        d.clear()
 
 
 def leave(obj) -> None:
@@ -224,7 +252,11 @@ def flush() -> None:
         _ENDING.discard(uid)
         ob = runtime.find_object(uid)
         if ob is not None and ob.mode != "SCULPT" and active(ob):
-            end_visit(ob)
+            try:
+                end_visit(ob)
+            except Exception:
+                _ENDING.add(uid)        # its step isn't taken yet: the next flush tries again
+                raise
 
 
 def end_visit(obj, label: str = "Multires Sculpt"):
@@ -233,21 +265,26 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     from . import runtime
     uid = runtime.obj_uid(obj)
     base = _BASE.get(uid)
-    if uid is None or base is None:
+    if uid is None or base is None or runtime.is_paused(uid):
         return None
     raw = snapshot_bytes(obj.data)
     digest = hash_of(raw)
     if digest == base[0]:
         return None
     after = pack(raw)
-    step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
-                before=_snap(obj, base[1]), after=_snap(obj, after), extra={"multires": 1})
     st = runtime._STATES.get(uid)
+    before = _snap(obj, base[1])
+    if not active(obj) and st is not None and st.counts:      # applied while paused: the mesh had other counts
+        before = Snapshot(dict(st.counts), before.arrays)
+    step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
+                before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
     runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
     _BASE[uid] = (digest, after)
+    if not active(obj):
+        del _BASE[uid]             # applied or removed: from here on it is recorded as any mesh
     return r
 
 

@@ -8,6 +8,7 @@ import bpy
 
 from hindsight.core import types as T
 from hindsight.bl import filtering, prefs, ui_panel
+from tests.fake_layout import FakeLayout
 
 _tests = []
 
@@ -41,25 +42,6 @@ def ensure_scene_props():
     bpy.utils.register_class(HINDSIGHT_PG_coll_item_test)
     bpy.utils.register_class(HINDSIGHT_PG_scene_test)
     bpy.types.Scene.hindsight = PointerProperty(type=HINDSIGHT_PG_scene_test)
-
-
-class FakeLayout:
-    """Accepts any UILayout call, records labels/operators/props, returns another FakeLayout."""
-
-    def __init__(self, log=None):
-        self.__dict__["log"] = log if log is not None else []
-
-    def __setattr__(self, k, v):
-        self.__dict__[k] = v
-
-    def __getattr__(self, name):
-        def fn(*args, **kw):
-            self.log.append((name, args, kw))
-            return FakeLayout(self.log)
-        return fn
-
-    def texts(self, kind="label"):
-        return [kw.get("text", "") for n, a, kw in self.log if n == kind]
 
 
 def draw_panel(cls, context, header=False):
@@ -455,7 +437,7 @@ def test_panel_draw_with_fake_layout():
         # runtime raising everywhere: a short note, nothing raised
         ui_panel._rt = lambda: FakeRuntime(hist, raise_all=True)
         t = _joined(draw_panel(ui_panel.VIEW3D_PT_hindsight, ctx))
-        assert "History unavailable" in t and "Step 4" not in t, t
+        assert "history can't be shown" in t and "Step 4" not in t, t
         assert ui_panel.VIEW3D_PT_hindsight_warnings.poll(ctx) is False
         draw_panel(ui_panel.VIEW3D_PT_hindsight_memory, ctx)
         # no runtime at all
@@ -469,7 +451,7 @@ def test_panel_draw_with_fake_layout():
         ui_panel._rt = lambda: FakeRuntime(None, recording=False)
         lay = draw_panel(ui_panel.VIEW3D_PT_hindsight, ctx)
         assert "hindsight.turn_on" in [a[0] for n, a, kw in lay.log if n == "operator"]
-        assert "Enable for this object" in lay.texts("operator")
+        assert "Record this object" in lay.texts("operator")
         # no active object / not a mesh
         ctx.active_object = None
         assert "Select a mesh object to see its history." in _joined(draw_panel(ui_panel.VIEW3D_PT_hindsight, ctx))
@@ -491,8 +473,8 @@ def test_record_texts_follow_the_everything_default():
     from hindsight.bl import ops_core
     root = os.path.join(os.path.dirname(__file__), "..")
     texts = {"Record choices": " ".join(i[2] for i in items),
-             "Record Everything on This Object": ops_core.HINDSIGHT_OT_record_everything.bl_description,
-             "Record Everything in This File": ops_core.HINDSIGHT_OT_record_file.bl_description}
+             "Record everything on this object": ops_core.HINDSIGHT_OT_record_everything.bl_description,
+             "Record everything in this file": ops_core.HINDSIGHT_OT_record_file.bl_description}
     for name in ("README.md", "GLOSSARY.md", "COVERAGE.md"):
         with open(os.path.join(root, name), encoding="utf-8") as f:
             texts[name] = f.read()

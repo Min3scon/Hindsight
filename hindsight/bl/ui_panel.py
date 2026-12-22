@@ -23,14 +23,14 @@ from .ctx import active_object as _ctx_active
 _FAIL = object()
 
 NO_HISTORY = "Hindsight is on. Make a stroke in Sculpt Mode to start recording."
-NO_HISTORY_EDIT = "Hindsight is on. Edits are recorded once this object has a history."
+NO_HISTORY_EDIT = "Hindsight is on. Make a stroke in Sculpt Mode first, then Edit Mode changes are recorded too."
 NO_HISTORY_EVERYTHING = "Hindsight is on. Changes to this object are recorded from here on."
 NO_HISTORY_OTHER = "To record this object, switch on Record > Everything on this object."
 OBJECTS_OFF = ("Object recording is off: only sculpting is recorded. To record objects, set Record to "
                "Everything in the add-on preferences.")
 SWITCHES_TITLE = "Record:"
 SWITCH_OBJECT = "Everything on this object"
-SWITCH_SCENE = "Objects added and deleted"
+SWITCH_SCENE = "Added/deleted objects"
 SWITCH_FILE = "Everything in this file"
 CATEGORY = "Undo History"
 
@@ -178,7 +178,7 @@ def _draw_problems(layout, context, units=None):
     if off:
         wrap(box, context, "Switched off after an error: " + ", ".join(off) + ".", 'ERROR', units)
     if soft:
-        wrap(box, context, "Last error: " + ", ".join(soft) + ". Your history is safe in memory.", 'INFO', units)
+        wrap(box, context, "Last error: " + ", ".join(soft) + ". Steps made in this session are still in memory.", 'INFO', units)
     col = box.column(align=True)
     _operator(col, "hindsight.self_check", "Run self-check", 'CHECKMARK')
     _operator(col, "hindsight.copy_diagnostics", "Copy diagnostics", 'COPYDOWN')
@@ -236,17 +236,18 @@ def draw_main(layout, context, units=None):
         return
     paused = _call("blocking_reason", obj)
     if paused not in (None, _FAIL):
-        wrap(layout, context, f"Recording is paused: {paused}. Hindsight doesn't support that yet.",
+        wrap(layout, context, f"Recording is paused: {paused}. To record it, switch on Record Dyntopo (up to "
+                              "200,000 faces) or Record Multires in the add-on preferences.",
              'PAUSE', units)
     recording = _call("is_recording", obj)
     has_uid = _call("obj_uid", obj)
     if recording is False and has_uid not in (None, _FAIL):
         wrap(layout, context, "Recording is off for this object.", 'PAUSE', units)
-        _operator(layout, "hindsight.turn_on", "Enable for this object", 'REC')
+        _operator(layout, "hindsight.turn_on", "Record this object", 'REC')
 
     info = _call("scrub_info", context, True)
     if info is _FAIL:
-        wrap(layout, context, "History unavailable. Run self-check.", 'ERROR', units)
+        wrap(layout, context, "The history can't be shown. Run self-check to find out why.", 'ERROR', units)
         return
     if not info or not info.get("len"):
         if paused in (None, _FAIL) and (recording is not False or has_uid in (None, _FAIL)):
@@ -321,18 +322,16 @@ def draw_history_options(layout, context):
     sh = _scene_props(context)
     col = layout.column(align=True)
     if sh is not None:
-        col.prop(sh, "use_global", text="Global history (all objects)")
+        col.prop(sh, "use_global", text="Global history")
         sub = col.row()
         sub.active = bool(sh.use_global)
         sub.prop(sh, "preserve_modes", text="Follow object and mode")
     col = layout.column(align=True)
-    row = col.row(align=True)
+    row = col
     _operator(row, "hindsight.set_morph_target", "Set morph target", 'PINNED')
     _operator(row, "hindsight.morph_brush", "Morph brush", 'BRUSH_DATA')
-    row = col.row(align=True)
     _operator(row, "hindsight.delete_past", "Delete earlier steps", 'TRASH')
     _operator(row, "hindsight.reset_history", "Clear history", 'FILE_REFRESH')
-    row = col.row(align=True)
     obj = _ctx_active(context)
     recording = _call("is_recording", obj) if obj is not None else _FAIL
     if recording is False:
@@ -383,7 +382,8 @@ def draw_help(layout, context):
     sub.scale_y = 0.85
     if s:
         sub.label(text="Last self-check: " + s)
-    sub.label(text=f"Hindsight {addon_version()}. Back up your files.")
+    sub.label(text=f"Hindsight {addon_version()}")
+    sub.label(text="Back up your files.")
 
 
 def _draw_memory_readout(layout, stats):
@@ -619,7 +619,7 @@ class VIEW3D_PT_hindsight_filter(_SubPanel, bpy.types.Panel):
         elif mode == 'WHITELIST':
             wrap(layout, context, "Only objects in these collections are recorded.")
         else:
-            wrap(layout, context, "Every mesh object is recorded.")
+            wrap(layout, context, "No collection is left out.")
 
 
 class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
@@ -636,14 +636,13 @@ class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
             _draw_memory_readout(col, stats)
             limit = getattr(prefs, "memory_limit_mb", None) if prefs is not None else None
             if limit:
-                col.label(text=f"Limit: {int(limit)} MB, a warning shows when it is passed")
+                col.label(text=f"Warns above {int(limit)} MB")
         if prefs is not None:
             col = layout.column()
-            col.use_property_split = True
-            col.use_property_decorate = False
-            col.prop(prefs, "memory_limit_mb")
-            col.prop(prefs, "raw_steps")
-            col.prop(prefs, "compression")
+            col.prop(prefs, "memory_limit_mb", text="Limit (MB)")
+            col.prop(prefs, "raw_steps", text="Uncompressed")
+            col.label(text="Compression:")
+            col.prop(prefs, "compression", text="")
 
 
 class VIEW3D_PT_hindsight_scrubber(_SubPanel, bpy.types.Panel):
@@ -683,7 +682,7 @@ class VIEW3D_PT_hindsight_advanced(_SubPanel, bpy.types.Panel):
             col = layout.column(align=True)
             col.prop(prefs, "record_kinds")
             layout.separator()
-        _operator(layout, "hindsight.remove_data", "Remove Hindsight data from this file", 'TRASH')
+        _operator(layout, "hindsight.remove_data", "Remove Hindsight data", 'TRASH')
 
 
 class VIEW3D_PT_hindsight_help(_SubPanel, bpy.types.Panel):

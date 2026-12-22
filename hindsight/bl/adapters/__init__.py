@@ -23,7 +23,7 @@ from .bones import (  # noqa: F401
     _BONE_SKIP, _POSE_FIELDS, _bone_shape, _edit_bones, bones_of, pose_values, write_bones, write_pose)
 from .colls import (  # noqa: F401
     _COLL_SKIP, _LC_FLAGS, _walk_colls, _write_collection_tree, collection_settings, collection_tree,
-    write_collection_settings)
+    update_older_rows, write_collection_settings)
 from .core import (  # noqa: F401
     ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, REF_NAMES, RNAAdapter,
     WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
@@ -60,14 +60,15 @@ from .materials import (  # noqa: F401
     owned_materials, ref_of_material, write_group, write_interface, write_material, write_material_slots,
     write_tree)
 from .membership import (  # noqa: F401
-    _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)
+    _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, recorded_collections, refs_in, scenes_there, users_collection,
+    write_collections)
 from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
     after_mesh_write, drop_recreated_orphans, mesh_lists, shape_key_list, write_mesh_lists)
 from .modifiers import (  # noqa: F401
     MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401
-    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data,
+    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data, finish_remade,
     _remove_object, object_body)
 from .particles import (  # noqa: F401
     _PART_SKIP, _particles, _physics, _set_physics, _set_physics_modifier, owned_particles,

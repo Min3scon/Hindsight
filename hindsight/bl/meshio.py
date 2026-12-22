@@ -69,6 +69,8 @@ def read_channel(me, key: str, out: np.ndarray | None = None, reuse: bool = Fals
     """Read a channel as a flat native array. None if the attribute does not exist."""
     name, domain, dtype_name = split_key(key)
     attr = me.attributes.get(name)
+    if attr is None and key == POSITION_KEY and not len(me.vertices):
+        return np.empty(0, np.float32)     # without points Blender keeps the attribute or not: the same mesh
     if attr is None or attr.data_type != dtype_name or attr.domain != domain:
         return None
     native, width, prop = CHANNEL_TYPES[dtype_name]
@@ -145,6 +147,49 @@ def _set_ints(me, name: str, domain: str, dtype: str, count: int, arr, legacy, l
         a.data.foreach_set("value", arr)
     else:
         legacy.foreach_set(legacy_prop, arr)
+
+
+class DamagedMesh(RuntimeError):
+    """The mesh's own numbers point outside it, and Blender's repair didn't help."""
+
+
+_SOUND = set()      # session_uids of the meshes sound() has looked at
+
+
+def _in_range(a, top: int) -> bool:
+    return not len(a) or (int(a.min()) >= 0 and int(a.max()) < top)
+
+
+def _is_sound(me) -> bool:
+    """Every edge, corner and face number points inside the mesh. Reads the stored numbers only: Blender
+    follows them without a check in all it derives (triangles, normals, BMesh)."""
+    c = counts(me)
+    n, corners = c["FACE"], c["CORNER"]
+    if n:
+        fo = np.empty(n + 1, np.int64)
+        starts = np.empty(n, np.int32)
+        me.polygons.foreach_get("loop_start", starts)
+        fo[:-1] = starts
+        fo[-1] = fo[-2] + me.polygons[n - 1].loop_total
+        if fo[0] != 0 or fo[-1] != corners or int(np.diff(fo).min()) < 3:
+            return False
+    return (_in_range(_edge_verts(me, c["EDGE"]), c["POINT"])
+            and _in_range(_corner_ints(me, ".corner_vert", "vertex_index", corners), c["POINT"])
+            and _in_range(_corner_ints(me, ".corner_edge", "edge_index", corners), c["EDGE"]))
+
+
+def sound(me) -> bool:
+    """Called before a mesh is first read, as a damaged file can hold any number. False: it was damaged, and
+    Blender's own repair (Mesh.validate) made it safe to read. DamagedMesh: it still isn't."""
+    if me.session_uid in _SOUND:
+        return True
+    ok = _is_sound(me)
+    if not ok:
+        me.validate(clean_customdata=False)
+        if not _is_sound(me):
+            raise DamagedMesh(f"the mesh '{me.name}' is damaged")
+    _SOUND.add(me.session_uid)
+    return ok
 
 
 def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
@@ -373,8 +418,13 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
     """Weights and shape key positions back onto ob's mesh (rebuilt: the mesh was just rebuilt, so
     every shape key is made again at its new size, with its settings kept)."""
     n = len(me.vertices)
+    # a group renamed between two strokes: the one that goes takes the name of the one that comes back
+    going = [k for k in removed if split_key(k)[0].startswith(VG_PREFIX)]
+    going = [g for g in (ob.vertex_groups.get(split_key(k)[0][len(VG_PREFIX):]) for k in going) if g is not None]
     for key, arr in arrays.items():
         name = split_key(key)[0]
+        if going and name.startswith(VG_PREFIX) and ob.vertex_groups.get(name[len(VG_PREFIX):]) is None:
+            going.pop(0).name = name[len(VG_PREFIX):]
         if name.startswith(IMG_PREFIX):
             _write_image(name[len(IMG_PREFIX):], arr)
             continue
@@ -394,11 +444,14 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
         return
     blocks = list(key.key_blocks)
     if rebuilt or any(len(sk_points(kb)) != n for kb in blocks):
-        pos = np.empty(n * 3, np.float32)
-        me.attributes["position"].data.foreach_get("vector", pos)
+        pos = read_channel(me, POSITION_KEY)
         keep = [(kb.name, kb.value, kb.slider_min, kb.slider_max, kb.mute, kb.relative_key.name,
                  kb.vertex_group, kb.interpolation) for kb in blocks]
-        use_relative = key.use_relative
+        use_relative, eval_time = key.use_relative, key.eval_time
+        # #362: clearing deletes the Key itself, and with it its drivers, action, NLA tracks, properties and id
+        from . import adapters, idmap
+        anim = adapters.anim_of(key) if key.animation_data is not None else None
+        props, uid = adapters.id_props(key), key.get(idmap.UID_PROP)
         ob.shape_key_clear()
         made = {}
         for name, *_rest in keep:
@@ -414,7 +467,14 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
             if rel in made:
                 kb.relative_key = made[rel]
             kb.vertex_group, kb.interpolation = vgroup, interp
-        me.shape_keys.use_relative = use_relative
+        key = me.shape_keys
+        key.use_relative, key.eval_time = use_relative, eval_time
+        adapters.write_id_props(key, props)
+        if uid:
+            key[idmap.UID_PROP] = uid
+            idmap.note(key, uid)
+        if anim is not None:
+            adapters.write_anim_of(key, anim)
         return
     for kb in blocks:
         co = sk_arrays.get(kb.name)
@@ -462,6 +522,11 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         readers[key] = lambda key=key: read_channel(me, key)
     if ob is not None:
         readers.update({k: (lambda a=a: a) for k, a in read_extras(ob, me).items()})
+    return digest(c, readers, algo)
+
+
+def digest(c: dict, readers: dict, algo: str) -> str:
+    """The fingerprint of a mesh with counts c whose arrays readers ({key: function}) give."""
     h = _hasher(algo)
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
@@ -513,7 +578,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     me.edges.add(c["EDGE"])
     me.loops.add(c["CORNER"])
     me.polygons.add(c["FACE"])
-    me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
+    if c["POINT"]:                 # #361: a mesh without points has no "position" attribute
+        me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
     if c["EDGE"]:
         _set_ints(me, ".edge_verts", "EDGE", "INT32_2D", c["EDGE"], a[EDGE_VERTS_KEY], me.edges, "vertices")
     if c["CORNER"]:

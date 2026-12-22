@@ -1,68 +1,46 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import tests.runner as R
-"""History menu operators: each calls the right runtime function, polls follow history/recording state.
+"""History menu operators with the real recorder: what each one changes, and when it is grey.
 
-Uses a FAKE runtime (the real one is not required) and a minimal scene PropertyGroup when the add-on's
-own props are not registered.
-"""
+The questions, the mesh and the saved file after the buttons that delete steps: test_bl_history_buttons.py."""
 import types
 
 import bpy
 
-import hindsight.bl as hb
+import tests.harness as H
+from tests.fake_layout import FakeLayout
+from hindsight.bl import runtime, ui_menu
 
-# --- fake runtime -------------------------------------------------------------------------------
-calls = []
-state = {"history": False, "recording": True, "deleted": 3}
-
-
-def _rec(name):
-    def fn(*args):
-        calls.append((name,) + args)
-        if name == "delete_past":
-            return state["deleted"]
-        return None
-    return fn
-
-
-fake = types.ModuleType("hindsight.bl.runtime")
-for _n in ("set_global", "set_preserve_modes", "set_morph_target", "delete_past", "reset_history",
-           "turn_off", "turn_on", "reset_and_turn_off", "reset_all"):
-    setattr(fake, _n, _rec(_n))
-fake.history_of = lambda obj: (object() if state["history"] else None)
-fake.is_recording = lambda obj: state["recording"]
-sys.modules["hindsight.bl.runtime"] = fake
-hb.runtime = fake
-
-# --- minimal scene settings if the add-on's props are not registered -----------------------------
-if "hindsight" not in bpy.types.Scene.bl_rna.properties:
-    class HINDSIGHT_PG_test_scene(bpy.types.PropertyGroup):
-        use_global: bpy.props.BoolProperty(default=False)
-        preserve_modes: bpy.props.BoolProperty(default=True)
-
-    bpy.utils.register_class(HINDSIGHT_PG_test_scene)
-    bpy.types.Scene.hindsight = bpy.props.PointerProperty(type=HINDSIGHT_PG_test_scene)
-
-from hindsight.bl import ui_menu  # noqa: E402
-
-ui_menu.register()
-
-for o in list(bpy.data.objects):
-    bpy.data.objects.remove(o, do_unlink=True)
-bpy.ops.mesh.primitive_cube_add()
-OBJ = bpy.context.active_object
-assert OBJ is not None and OBJ.type == 'MESH'
-
+C = bpy.context
 ops = bpy.ops.hindsight
 HISTORY_OPS = ("set_morph_target", "delete_past", "reset_history", "turn_off", "reset_and_turn_off")
 
 
-def last():
-    assert calls, "no runtime call recorded"
-    return calls[-1]
+def sculpted(strokes, name="Cube"):
+    """An object in Sculpt Mode with that many steps."""
+    if C.active_object is not None:
+        H.enter(C.active_object, "OBJECT")
+    ob = H.make_mesh(500, name=name)
+    H.enter(ob, "SCULPT")
+    for s in range(strokes):
+        H.fake_stroke(ob, s)
+        runtime.commit(ob)
+    assert steps(ob) == strokes
+    return ob
+
+
+def steps(ob):
+    h = runtime.history_of(ob)
+    return len(h.entries) if h is not None else 0
+
+
+def run(name):
+    op = getattr(ops, name)
+    assert op.poll(), f"{name} is grey"
+    assert op('EXEC_DEFAULT') == {'FINISHED'}, name
 
 
 def test_registered():
+    H.fresh()
     for name in HISTORY_OPS + ("toggle_global", "toggle_preserve_modes", "morph_brush", "turn_on",
                                "reset_all"):
         assert hasattr(bpy.types, "HINDSIGHT_OT_" + name), name
@@ -83,8 +61,8 @@ def test_registered():
 
 
 def test_poll_without_history():
-    state["history"] = False
-    state["recording"] = True
+    H.fresh()
+    sculpted(0)
     for name in HISTORY_OPS + ("morph_brush",):
         assert not getattr(ops, name).poll(), name
     assert not ops.turn_on.poll()           # recording is on
@@ -94,102 +72,86 @@ def test_poll_without_history():
 
 
 def test_poll_without_active_mesh():
-    state["history"] = True
-    vl = bpy.context.view_layer
-    vl.objects.active = None
-    try:
-        for name in HISTORY_OPS + ("turn_on",):
-            assert not getattr(ops, name).poll(), name
-    finally:
-        vl.objects.active = OBJ
+    H.fresh()
+    H.enter(sculpted(1), "OBJECT")
+    C.view_layer.objects.active = None
+    for name in HISTORY_OPS + ("turn_on",):
+        assert not getattr(ops, name).poll(), name
 
 
 def test_toggle_global():
-    sc = bpy.context.scene
-    sc.hindsight.use_global = False
-    del calls[:]
-    assert ops.toggle_global('EXEC_DEFAULT') == {'FINISHED'}
-    assert last()[0] == "set_global" and last()[2] is True
-    sc.hindsight.use_global = True
-    assert ops.toggle_global('EXEC_DEFAULT') == {'FINISHED'}
-    assert last()[0] == "set_global" and last()[2] is False
-    sc.hindsight.use_global = False
+    H.fresh()
+    sculpted(1, "Other")
+    sculpted(2)
+    for on, shown in ((True, 3), (False, 2)):
+        run("toggle_global")
+        assert C.scene.hindsight.use_global is on and runtime.use_global(C) is on
+        info = runtime.scrub_info(C)
+        assert info["len"] == shown, f"global {on}: the slider has {info['len']} steps, expected {shown}"
 
 
 def test_toggle_preserve_modes():
-    sc = bpy.context.scene
-    sc.hindsight.preserve_modes = True
-    del calls[:]
-    assert ops.toggle_preserve_modes('EXEC_DEFAULT') == {'FINISHED'}
-    assert last()[0] == "set_preserve_modes" and last()[2] is False
-    sc.hindsight.preserve_modes = False
-    ops.toggle_preserve_modes('EXEC_DEFAULT')
-    assert last()[0] == "set_preserve_modes" and last()[2] is True
+    H.fresh()
+    for _ in range(2):
+        was = C.scene.hindsight.preserve_modes
+        run("toggle_preserve_modes")
+        assert C.scene.hindsight.preserve_modes is not was and runtime.reg().preserve_modes is not was
 
 
-def test_object_ops_call_runtime():
-    state["history"] = True
-    state["recording"] = True
-    for name in HISTORY_OPS:
-        assert getattr(ops, name).poll(), name
-        del calls[:]
-        assert getattr(ops, name)('EXEC_DEFAULT') == {'FINISHED'}, name
-        assert len(calls) == 1, calls
-        c = last()
-        assert c[0] == name, c
-        assert c[2] == OBJ if name != "set_morph_target" else len(c) == 2, c
-    del calls[:]
-    state["deleted"] = 0
-    ops.delete_past('EXEC_DEFAULT')
-    assert last()[0] == "delete_past"
-    state["deleted"] = 3
+def test_set_morph_target():
+    H.fresh()
+    ob = sculpted(3)
+    ops.step_back()
+    run("set_morph_target")
+    assert runtime.history_of(ob).morph_target == 2
+
+
+def test_object_ops():
+    """name: (steps left, still recording) after pressing it at step 2 of 3."""
+    for name, after in {"delete_past": (1, True), "reset_history": (0, True), "turn_off": (3, False),
+                        "reset_and_turn_off": (0, False)}.items():
+        H.fresh()
+        other = sculpted(1, "Other")
+        ob = sculpted(3)
+        ops.step_back()
+        run(name)
+        assert (steps(ob), runtime.is_recording(ob)) == after, f"{name}: {steps(ob)}, {runtime.is_recording(ob)}"
+        assert (steps(other), runtime.is_recording(other)) == (1, True), f"{name} changed the other object"
 
 
 def test_turn_on_off_polls():
-    state["history"] = True
-    state["recording"] = False
+    H.fresh()
+    ob = sculpted(1)
+    run("turn_off")
     assert not ops.turn_off.poll()
-    assert ops.turn_on.poll()
-    assert ops.reset_and_turn_off.poll()
-    # Turn On works even when the history was removed (after Reset and Turn Off)
-    state["history"] = False
-    assert ops.turn_on.poll()
-    del calls[:]
-    assert ops.turn_on('EXEC_DEFAULT') == {'FINISHED'}
-    assert last()[0] == "turn_on" and last()[2] == OBJ
-    state["recording"] = True
-    assert not ops.turn_on.poll()
+    run("turn_on")
+    assert runtime.is_recording(ob) and steps(ob) == 1 and not ops.turn_on.poll()
+    run("turn_off")
+    run("reset_and_turn_off")               # also while paused
+    for name in HISTORY_OPS:
+        assert not getattr(ops, name).poll(), name
+    run("turn_on")                          # Turn On works even when the history was removed
+    assert runtime.is_recording(ob) and not ops.turn_on.poll()
 
 
 def test_reset_all():
-    del calls[:]
-    assert ops.reset_all('EXEC_DEFAULT') == {'FINISHED'}
-    assert len(calls) == 1 and last()[0] == "reset_all" and len(last()) == 2
-
-
-class _Layout:
-    def __init__(self):
-        self.items = []
-
-    def operator(self, idname, text=None, icon='NONE', **kw):
-        self.items.append((idname, text, icon))
-
-    def separator(self, **kw):
-        pass
+    H.fresh()
+    obs = [sculpted(2, "Other"), sculpted(3)]
+    run("reset_all")
+    assert [steps(o) for o in obs] == [0, 0]
 
 
 def _draw():
-    lay = _Layout()
-    ui_menu.HINDSIGHT_MT_history.draw(types.SimpleNamespace(layout=lay), bpy.context)
-    return lay.items
+    lay = FakeLayout()
+    ui_menu.HINDSIGHT_MT_history.draw(types.SimpleNamespace(layout=lay), C)
+    return [(a[0], kw.get("text"), kw.get("icon")) for n, a, kw in lay.log if n == "operator"]
 
 
 def test_menu_draw():
-    sc = bpy.context.scene
-    state["history"] = True
-    state["recording"] = True
-    sc.hindsight.use_global = False
-    sc.hindsight.preserve_modes = True
+    H.fresh()
+    sculpted(1)
+    C.scene.hindsight.use_global = False
+    C.scene.hindsight.preserve_modes = True
     items = _draw()
     ids = [i[0] for i in items]
     assert ids == ["hindsight.toggle_global", "hindsight.toggle_preserve_modes", "hindsight.set_morph_target",
@@ -197,47 +159,38 @@ def test_menu_draw():
                    "hindsight.turn_off", "hindsight.reset_and_turn_off"], ids
     assert items[0][1] == "Use global history"
     assert items[1][2] == 'CHECKBOX_HLT'
-    sc.hindsight.use_global = True
-    sc.hindsight.preserve_modes = False
-    state["recording"] = False
+    for name in ("toggle_global", "toggle_preserve_modes", "turn_off"):
+        run(name)
     items = _draw()
     assert items[0][1] == "Use per-object history"
     assert items[1][2] == 'CHECKBOX_DEHLT'
     assert "hindsight.turn_on" in [i[0] for i in items]
     assert "hindsight.turn_off" not in [i[0] for i in items]
-    sc.hindsight.use_global = False
-    state["recording"] = True
 
 
 def test_morph_brush():
-    state["history"] = True
+    H.fresh()
+    ob = sculpted(1)
+    assert ops.morph_brush.poll()
+    try:
+        res = ops.morph_brush('EXEC_DEFAULT')
+        assert res in ({'FINISHED'}, {'CANCELLED'}), res
+    except RuntimeError as e:   # error reports become exceptions headless
+        assert "Morph History brush is not available" in str(e), e
+    H.enter(ob, "OBJECT")
     assert not ops.morph_brush.poll()        # object mode
-    bpy.ops.object.mode_set(mode='SCULPT')
-    try:
-        assert ops.morph_brush.poll()
-        try:
-            res = ops.morph_brush('EXEC_DEFAULT')
-            assert res in ({'FINISHED'}, {'CANCELLED'}), res
-        except RuntimeError as e:   # error reports become exceptions headless
-            assert "Morph History brush not available" in str(e), e
-    finally:
-        bpy.ops.object.mode_set(mode='OBJECT')
-    state["history"] = False
-    bpy.ops.object.mode_set(mode='SCULPT')
-    try:
-        assert not ops.morph_brush.poll()
-    finally:
-        bpy.ops.object.mode_set(mode='OBJECT')
 
 
 def test_unregister():
+    H.fresh()
     ui_menu.unregister()
     assert not hasattr(bpy.types, "HINDSIGHT_MT_history")
     ui_menu.register()
     assert hasattr(bpy.types, "HINDSIGHT_MT_history")
 
 
-for _name, _fn in list(globals().items()):
-    if _name.startswith("test_") and callable(_fn):
-        R.run(_fn)
-R.finish()
+if __name__ == "__main__":
+    for name, t in list(globals().items()):
+        if name.startswith("test_"):
+            H.run(t)
+    H.finish()

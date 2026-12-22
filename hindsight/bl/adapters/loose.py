@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import os
 
 import bpy
@@ -104,6 +105,14 @@ def _unb64(s: str) -> bytes:
     return codec.decompress(base64.b64decode(s))
 
 
+def _is_dna(record, did) -> bool:
+    """A recorded DNA block is the one its id names: the id is the hash of the bytes it unpacks to (_dna_digest)."""
+    try:
+        return hashlib.blake2b(_unb64(record), digest_size=8).hexdigest() == did
+    except Exception:
+        return False
+
+
 def _take(name, idb, prev, new) -> list:
     """D154: snapshot the datablock (multires.snapshot_bytes: it and what it uses, as a .blend). Its DNA
     block, most of the bytes and the same for every snapshot this Blender writes, is kept once in _DNA.
@@ -170,7 +179,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
     for u, c in seen.items():
         out[SNAP_PREFIX + u] = c[1]
         did = c[1][1]
-        if did and did not in _DNA and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
+        if did and did not in _DNA and recorded is not None and _is_dna(dna := recorded(DNA_PREFIX + did), did):
             _DNA[did] = dna             # a record kept as another Blender wrote it (D156)
         if did in _DNA:
             out[DNA_PREFIX + did] = _DNA[did]
@@ -181,22 +190,26 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
 
 def forget_snapshots() -> None:
     _SNAPS.clear()
+    _DNA.clear()
     _LEFT.clear()
     _UNMATCHED.clear()
     _SNAP_READ[0] = False
 
 
 def _with_dna(rec, values, recorded):
-    """The recorded snapshot as a .blend (its DNA block put back), or None when that DNA wasn't recorded."""
+    """The recorded snapshot as a .blend (its DNA block put back), or None when that DNA wasn't recorded or isn't the one
+    its id names."""
     from .. import multires
     raw = _unb64(rec[2])
     if rec[1]:
-        dna = _DNA.get(rec[1]) or values.get(DNA_PREFIX + rec[1])
-        if dna is None and recorded is not None:
-            dna = recorded(DNA_PREFIX + rec[1])
-        if not isinstance(dna, str):
-            return None
-        _DNA.setdefault(rec[1], dna)
+        dna = _DNA.get(rec[1])
+        if dna is None:
+            dna = values.get(DNA_PREFIX + rec[1])
+            if dna is None and recorded is not None:
+                dna = recorded(DNA_PREFIX + rec[1])
+            if not _is_dna(dna, rec[1]):
+                return None
+            _DNA[rec[1]] = dna
         end = multires.blend_blocks(raw)[-1][0]
         raw = raw[:end] + _unb64(dna) + raw[end:]
     return raw
@@ -227,7 +240,7 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change
-        log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
+        log.error_once(("snap_reread", str(e)), f"could not check {rec[3]} against its history: {e}", e)
         return False
     finally:
         for f in (src_path, out):
@@ -243,7 +256,7 @@ def _load_snapshot(uid, rec, values, recorded):
     name = rec[0]
     raw = _with_dna(rec, values, recorded)
     if raw is None:
-        log.warn(f"{rec[3]} can't be made again: the snapshot's DNA wasn't recorded")
+        log.warn(f"{rec[3]} can't be made again: the history doesn't hold enough of it")
         return None
     colls = _SNAP_COLLS + ("materials", "node_groups", "texts", "worlds", "objects", "collections", "meshes",
                            "curves", "metaballs", "lattices", "armatures", "cameras", "lights", "lightprobes",
@@ -437,7 +450,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 continue
             meta = _loose_meta(uid, values, recorded)
             if meta is None or meta[0] != kind:
-                log.warn(f"a {kind} datablock can't be made again: its details weren't recorded")
+                log.warn(f"deleted data ({kind}) can't be made again: its details weren't recorded")
                 continue
             try:
                 coll = getattr(bpy.data, _LOOSE_COLL[kind])

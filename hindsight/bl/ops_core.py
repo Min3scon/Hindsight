@@ -24,7 +24,7 @@ def _fallback(op, context, native, edge_text):
 
 class HINDSIGHT_OT_step_back(bpy.types.Operator):
     bl_idname = "hindsight.step_back"
-    bl_label = "Hindsight: Step Back"
+    bl_label = "Hindsight: Step back"
     bl_description = "Go back one step in the history"
 
     native_fallback: bpy.props.BoolProperty(
@@ -34,12 +34,12 @@ class HINDSIGHT_OT_step_back(bpy.types.Operator):
     def execute(self, context):
         if runtime.step(context, -1):
             return {'FINISHED'}
-        return _fallback(self, context, bpy.ops.ed.undo, "Start of the history")
+        return _fallback(self, context, bpy.ops.ed.undo, "This is the start of the history.")
 
 
 class HINDSIGHT_OT_step_forward(bpy.types.Operator):
     bl_idname = "hindsight.step_forward"
-    bl_label = "Hindsight: Step Forward"
+    bl_label = "Hindsight: Step forward"
     bl_description = "Go forward one step in the history"
 
     native_fallback: bpy.props.BoolProperty(
@@ -49,14 +49,14 @@ class HINDSIGHT_OT_step_forward(bpy.types.Operator):
     def execute(self, context):
         if runtime.step(context, +1):
             return {'FINISHED'}
-        return _fallback(self, context, bpy.ops.ed.redo, "End of the history")
+        return _fallback(self, context, bpy.ops.ed.redo, "This is the end of the history.")
 
 
 class HINDSIGHT_OT_goto(bpy.types.Operator):
     bl_idname = "hindsight.goto"
-    bl_label = "Go to Step"
+    bl_label = "Go to step"
     bl_description = "Jump to a step in the history"
-    position: bpy.props.IntProperty(name="Position", default=0, min=0)
+    position: bpy.props.IntProperty(name="Step", default=0, min=0)
 
     def execute(self, context):
         runtime.goto(context, self.position, final=True)
@@ -65,8 +65,8 @@ class HINDSIGHT_OT_goto(bpy.types.Operator):
 
 class HINDSIGHT_OT_confirm_truncate(bpy.types.Operator):
     bl_idname = "hindsight.confirm_truncate"
-    bl_label = "Start a new branch"
-    bl_description = "Drop the steps after the current one so you can sculpt from here"
+    bl_label = "Delete later steps"
+    bl_description = "Delete the steps after the current one so you can sculpt from here. Can't be undone"
     count: bpy.props.IntProperty(default=0)
 
     def invoke(self, context, event):
@@ -74,18 +74,18 @@ class HINDSIGHT_OT_confirm_truncate(bpy.types.Operator):
 
     def draw(self, context):
         col = self.layout.column()
-        col.label(text=f"Sculpting here drops {self.count} later steps.", icon='ERROR')
-        col.label(text="Your stroke was not applied. Click OK, then repeat it.")
+        col.label(text=f"This deletes {self.count} later step{'' if self.count == 1 else 's'} for good.", icon='ERROR')
+        col.label(text="Your stroke was not applied. Click OK, then make it again.")
 
     def execute(self, context):
         n = runtime.confirm_truncate(_ctx_active(context))
-        self.report({'INFO'}, f"Dropped {n} steps. Repeat your stroke to continue.")
+        self.report({'INFO'}, f"Deleted {n} later step{'' if n == 1 else 's'}. Make your stroke again.")
         return {'FINISHED'}
 
 
 class HINDSIGHT_OT_record_everything(bpy.types.Operator):
     bl_idname = "hindsight.record_everything"
-    bl_label = "Record Everything on This Object"
+    bl_label = "Record everything on this object"
     bl_description = ("Record changes other than sculpting on this object, such as moving it. "
                       "On by default when Record is set to Everything in the preferences")
     bl_options = {'REGISTER'}
@@ -110,7 +110,7 @@ class HINDSIGHT_OT_record_everything(bpy.types.Operator):
 
 class HINDSIGHT_OT_record_scene(bpy.types.Operator):
     bl_idname = "hindsight.record_scene"
-    bl_label = "Record Added and Deleted Objects"
+    bl_label = "Record added and deleted objects"
     bl_description = ("Record objects being added, duplicated and deleted in this scene, so scrubbing the "
                       "global history brings them back or removes them. Needs Record set to Everything")
     bl_options = {'REGISTER'}
@@ -138,19 +138,18 @@ class HINDSIGHT_OT_bring_back(bpy.types.Operator):
         ob = datarec.bring_back(self.uid)
         runtime.tag_redraw_all()
         if ob is None:
-            self.report({'WARNING'}, "It can't be brought back: Hindsight has no record of it being deleted")
+            self.report({'WARNING'}, "This object can't be brought back. Hindsight has no record of it being deleted.")
             return {'CANCELLED'}
-        self.report({'INFO'}, f"Brought back {ob.name}")
+        self.report({'INFO'}, f"Brought back {ob.name}.")
         return {'FINISHED'}
 
 
 class HINDSIGHT_OT_record_file(bpy.types.Operator):
     bl_idname = "hindsight.record_file"
-    bl_label = "Record Everything in This File"
-    bl_description = ("Record everything on every object in this file, and objects being added and deleted. "
-                      "Objects added later are recorded too. On by default when Record is set to Everything. "
-                      "Never recorded: data linked from another .blend file, files on disk, the window layout "
-                      "(workspaces, screens) and Blender's preferences")
+    bl_label = "Record everything in this file"
+    bl_description = ("Record everything on every object in this file, and objects being added and deleted, now "
+                      "and later. Never recorded: data linked from another .blend file, files on disk, the "
+                      "window layout (workspaces, screens) and Blender's preferences")
     bl_options = {'REGISTER'}
 
     on: bpy.props.BoolProperty(default=True, options={'SKIP_SAVE'})
@@ -160,7 +159,7 @@ class HINDSIGHT_OT_record_file(bpy.types.Operator):
         n = datarec.set_file_tracked(self.on)
         runtime.tag_redraw_all()
         if self.on:
-            self.report({'INFO'}, f"Recording everything on {n} objects")
+            self.report({'INFO'}, f"Recording everything on {n} objects.")
         return {'FINISHED'}
 
 

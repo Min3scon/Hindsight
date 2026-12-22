@@ -1,0 +1,232 @@
+"""Data with a part missing (no points, no edges, no faces, no splines: #361) and collections linked from another file
+(#359): every direct jump between two steps must give the scene as it was there, read from Blender itself."""
+import itertools
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import shutil
+import tempfile
+
+import bpy
+import tests.harness as H
+from tests import t1_gate_lib as L
+from hindsight.bl import idmap, log, runtime
+from hindsight.bl.adapters import colls
+from hindsight.core import globaltl
+
+C, D = bpy.context, bpy.data
+TMP = tempfile.mkdtemp(prefix="hs_odd_")
+CUBE = ([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)],
+        [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+
+
+def add(name, data):
+    ob = D.objects.new(name, data)
+    C.scene.collection.objects.link(ob)
+    return ob
+
+
+def mesh(name, verts=(), edges=(), faces=()):
+    me = D.meshes.new(name)
+    me.from_pydata(list(verts), list(edges), list(faces))
+    return add(name, me)
+
+
+def move(name):
+    D.objects[name].location.x += 1.0
+
+
+def in_edit(name, op):
+    for o in C.scene.objects:
+        o.select_set(o.name == name)
+    C.view_layer.objects.active = D.objects[name]
+    bpy.ops.object.mode_set(mode="EDIT")
+    (bpy.ops.curve if D.objects[name].type == "CURVE" else bpy.ops.mesh).select_all(action="SELECT")
+    op()
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def tree(c):
+    return sorted((ch.name, bool(ch.library), sorted(o.name for o in ch.objects), tree(ch)) for ch in c.children)
+
+
+def seen():
+    out = {"tree": tree(C.scene.collection)}
+    for o in C.scene.objects:
+        d, row = o.data, [tuple(o.location)]
+        if o.type == "MESH":
+            row += [len(d.vertices), len(d.edges), len(d.polygons), len(d.loops), [tuple(v.co) for v in d.vertices],
+                    [tuple(e.vertices) for e in d.edges], [tuple(p.vertices) for p in d.polygons],
+                    sorted(g.name for g in o.vertex_groups),
+                    sorted((a.name, a.domain, a.data_type) for a in d.attributes if a.name[0] != "." and a.name != "position"),
+                    [(k.name, len(k.data)) for k in (d.shape_keys.key_blocks if d.shape_keys else ())]]
+        elif o.type == "CURVE":
+            row += [[tuple(p.co) for p in (s.bezier_points or s.points)] for s in d.splines]
+        out[o.name] = row
+    return out
+
+
+def length():
+    return globaltl.global_length(runtime.reg(), runtime._visible_uids())
+
+
+def jumps(setup, ops, check=lambda: None):
+    """Every direct jump between two steps, on the global timeline; check() after each one"""
+    H.fresh()
+    setup()
+    L.track_all()
+    L.tick_like("start")
+    want = {length(): seen()}
+    for i, op in enumerate(ops):
+        op()
+        L.tick_like(f"op{i}")
+        want[length()] = seen()
+    assert len(want) == len(ops) + 1, f"{len(want) - 1} steps for {len(ops)} operations"
+    end = length()
+    for a, b in itertools.permutations(sorted(want), 2):
+        for p in (a, b):
+            runtime.global_goto(C, p)
+            L.tick_like("tick")
+            got = seen()
+            bad = [k for k in sorted(set(want[p]) | set(got)) if want[p].get(k) != got.get(k)]
+            assert not bad, f"{a} -> {b}, at {p}: {[(k, str(want[p].get(k))[:90], str(got.get(k))[:90]) for k in bad[:2]]}"
+            check()
+            assert length() == end, f"{a} -> {b}: the jump added a step"
+
+
+def no_points():
+    kinds = {"points": ([(i, 0, 0) for i in range(20)],), "edges": (CUBE[0], [(0, 1), (1, 3)]), "faces": (CUBE[0], (), CUBE[1]),
+             "keys": (CUBE[0], (), CUBE[1])}
+    for kind, parts in kinds.items():
+        def setup():
+            ob = mesh("Odd", *parts)
+            ob.vertex_groups.new(name="G").add([0], 0.5, "REPLACE")
+            if kind in ("faces", "keys"):
+                ob.data.uv_layers.new(name="UV")
+                for dtype, domain in (("FLOAT", "POINT"), ("BOOLEAN", "EDGE"), ("INT", "FACE"), ("BYTE_COLOR", "CORNER")):
+                    ob.data.attributes.new(f"my_{domain}", dtype, domain)
+            for name in ("Basis", "K") if kind == "keys" else ():
+                ob.shape_key_add(name=name)
+            mesh("Z", CUBE[0], (), CUBE[1])
+        jumps(setup, [lambda: move("Odd"), lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="VERT")),
+                      lambda: move("Z"), lambda: move("Odd")])
+
+
+def starts_empty():
+    jumps(lambda: (mesh("Odd"), mesh("Z", CUBE[0], (), CUBE[1])),
+          [lambda: move("Odd"), lambda: in_edit("Odd", lambda: bpy.ops.mesh.primitive_cube_add()), lambda: move("Z")])
+
+
+def only_faces_gone():
+    jumps(lambda: (mesh("Odd", CUBE[0], (), CUBE[1]), mesh("Z", CUBE[0], (), CUBE[1])),
+          [lambda: move("Odd"), lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="ONLY_FACE")), lambda: move("Z"),
+           lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="EDGE_FACE")), lambda: move("Odd")])
+
+
+def curve_without_splines():
+    def setup():
+        cu = D.curves.new("Cu", "CURVE")
+        cu.splines.new("POLY").points.add(3)
+        add("Cu", cu)
+        mesh("Z", CUBE[0], (), CUBE[1])
+    jumps(setup, [lambda: move("Cu"), lambda: in_edit("Cu", lambda: bpy.ops.curve.delete(type="VERT")), lambda: move("Z")])
+
+
+def link_library(uid=None):
+    path = os.path.join(TMP, f"lib_{uid}.blend")
+    inner, outer = D.collections.new("Inner"), D.collections.new("LibColl")
+    outer.children.link(inner)
+    outer.objects.link(D.objects.new("LibA", D.meshes.new("LibAMesh")))
+    if uid:
+        outer[idmap.UID_PROP] = uid
+    D.libraries.write(path, {outer}, fake_user=True)
+    for c in (inner, outer):
+        D.collections.remove(c)
+    D.objects.remove(D.objects["LibA"])
+    with D.libraries.load(path, link=True) as (_src, dst):
+        dst.collections = ["LibColl"]
+    C.scene.collection.children.link(dst.collections[0])
+    mesh("Local", CUBE[0], (), CUBE[1])
+
+
+def linked():
+    return next(c for c in D.collections if c.library is not None and c.name == "LibColl")
+
+
+def linked_collection():
+    for uid in (None, "0123456789abcdef"):       # the library's file was made without Hindsight, or with it
+        n = []
+
+        def same_count():
+            n.append(len(D.collections))
+            assert n[-1] == n[0], f"collections: {[(c.name, bool(c.library)) for c in D.collections]}"
+        jumps(lambda: link_library(uid), [lambda: move("Local"), lambda: C.scene.collection.children.unlink(linked()),
+                                          lambda: move("Local")], same_count)
+
+
+def linked_and_local_of_one_name():
+    def setup():
+        link_library()
+        C.scene.collection.children.link(D.collections.new("LibColl"))
+    jumps(setup, [lambda: move("Local"), lambda: C.scene.collection.children.unlink(linked()), lambda: move("Local")])
+
+
+def linked_rows_of_older_files():
+    H.fresh()
+    link_library()
+    top = C.scene.collection
+    old = [[None, "LibColl", "scene"], [None, "Inner", None]]
+    n = len(D.collections)
+    colls._write_collection_tree(C.scene, old)
+    assert [c.library is not None for c in top.children] == [True], "taken out by a step of an older file"
+    c = linked()
+    top.children.unlink(c)
+    colls._write_collection_tree(C.scene, old)
+    assert list(top.children) == [c] and len(D.collections) == n, tree(top)
+
+
+def older_file_first_comparison():
+    for uid in (None, "0123456789abcdef"):
+        H.fresh()
+        link_library(uid)
+        L.track_all()
+        L.tick_like("start")
+        st = runtime._STATES[idmap.uid_of(C.scene)]
+        tree_now, sets = st.values["scene", "collections"], st.values["scene", "coll_settings"]
+        # as builds before #359 recorded them: the id in the library's file, or none; and what is inside
+        st.values["scene", "collections"] = [[uid, "LibColl", "scene"], [None, "Inner", uid]]
+        st.values["scene", "coll_settings"] = dict(sets, layers={
+            vl: {uid: f for u, f in rows.items() if u.endswith("LibColl") and uid} for vl, rows in sets["layers"].items()})
+        n = length()
+        L.tick_like("first")
+        assert length() == n, "the first comparison of an older file made a step"
+        assert st.values["scene", "collections"] == tree_now and st.values["scene", "coll_settings"] == sets
+        move("Local")
+        L.tick_like("move")
+        lc = next(c for c in C.view_layer.layer_collection.children if c.collection == linked())
+        lc.exclude = True
+        L.tick_like("exclude")
+        assert length() == n + 2, length() - n
+
+
+def linked_one_gone():
+    H.fresh()
+    link_library()
+    row, top, said = colls.collection_tree(C.scene), C.scene.collection, []
+    for c in [c for c in D.collections if c.library is not None]:
+        D.collections.remove(c)
+    was, log.error_once = log.error_once, lambda key, text, exc=None: said.append(text)
+    try:
+        colls._write_collection_tree(C.scene, row)
+    finally:
+        log.error_once = was
+    assert not list(top.children) and not len(D.collections), tree(top)
+    assert len(said) == 1 and "LibColl" in said[0], said
+
+
+try:
+    for fn in (no_points, starts_empty, only_faces_gone, curve_without_splines, linked_collection,
+               linked_and_local_of_one_name, linked_rows_of_older_files,
+               older_file_first_comparison, linked_one_gone):
+        H.run(fn)
+finally:
+    shutil.rmtree(TMP, ignore_errors=True)
+H.finish()

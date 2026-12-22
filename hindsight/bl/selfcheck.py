@@ -44,7 +44,7 @@ def _gpu_lines():
         return [f"GPU: {p.renderer_get()} ({p.vendor_get()})", f"GPU driver: {p.version_get()}",
                 f"GPU backend: {backend}"]
     except Exception as exc:
-        return [f"GPU: unknown ({exc})"]
+        return [log.scrub(f"GPU: unknown ({exc})")]
 
 
 def _settings_lines():
@@ -67,7 +67,7 @@ def _history_lines():
         return [f"  objects with history: {st.get('objects', 0)}",
                 f"  steps in total: {st.get('steps', 0)} (longest history: {longest})",
                 f"  history size: {st.get('total_bytes', 0) / 2**20:.1f} MB "
-                f"(in RAM with baselines: {st.get('ram_bytes', 0) / 2**20:.1f} MB)",
+                f"(in memory now: {st.get('ram_bytes', 0) / 2**20:.1f} MB)",
                 f"  global history: {runtime.use_global()}"]
     except Exception as exc:
         return [f"  unreadable: {exc}"]
@@ -86,7 +86,7 @@ def diagnostics_text() -> str:
     lines = [f"Hindsight {addon_version()}",
              f"Blender {bpy.app.version_string} ({getattr(bpy.app, 'build_hash', b'?').decode(errors='replace')})",
              f"OS: {platform.platform()}"]
-    lines += _gpu_lines()
+    gpu = _gpu_lines()      # the driver's own words ("RTX 3060/PCIe/SSE2"): nothing private, not scrubbed
     lines.append(_engine_line())
     with contextlib.suppress(Exception):
         ui = bpy.context.preferences.system
@@ -108,7 +108,7 @@ def diagnostics_text() -> str:
         lines.append(f"  {mark} {name}: {detail}")
     lines.append("Last 50 log lines:")
     lines += ["  " + ln for ln in log.tail(50)]
-    return log.scrub("\n".join(lines))
+    return "\n".join([log.scrub("\n".join(lines[:3])), *gpu, log.scrub("\n".join(lines[3:]))])
 
 
 # ----------------------------------------------------------------------------- checks
@@ -228,7 +228,7 @@ def _check_round_trip():
             if _positions(me).tobytes() != frames[pos].tobytes():
                 return False, "Record and scrub", f"step {pos} did not match after a jump"
         ms = (time.perf_counter() - t0) * 1000
-        return True, "Record and scrub", f"2 steps recorded, 5 jumps bit-exact ({ms:.0f} ms)"
+        return True, "Record and scrub", f"2 steps recorded, 5 jumps exact ({ms:.0f} ms)"
     finally:
         (runtime._REG, states, dirty, cache, track, runtime.journal_hook, runtime.is_excluded) = saved
         runtime._STATES.clear()
@@ -260,7 +260,7 @@ def run_checks(retry_failed=True):
                 from . import datarec, runtime
                 from ..core.types import SETTINGS
                 thr = SETTINGS.truncation_threshold
-                SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back), as _bridge_paused
+                SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back)
                 try:
                     for uid in list(runtime._STATES):
                         ob = None
@@ -319,8 +319,8 @@ def summary():
 # ----------------------------------------------------------------------------- operators
 class HINDSIGHT_OT_self_check(bpy.types.Operator):
     bl_idname = "hindsight.self_check"
-    bl_label = "Hindsight: Run Self-check"
-    bl_description = "Check that every part of Hindsight is working and show the result"
+    bl_label = "Hindsight: Run self-check"
+    bl_description = "Check that every part of Hindsight works, and switch back on anything that was switched off after an error"
 
     def execute(self, context):
         res = run_checks()
@@ -352,7 +352,7 @@ class HINDSIGHT_OT_self_check(bpy.types.Operator):
 
 class HINDSIGHT_OT_copy_diagnostics(bpy.types.Operator):
     bl_idname = "hindsight.copy_diagnostics"
-    bl_label = "Copy Diagnostics"
+    bl_label = "Copy diagnostics"
     bl_description = "Copy versions, settings and recent log lines to the clipboard for a bug report"
 
     def execute(self, context):
@@ -365,7 +365,7 @@ class HINDSIGHT_OT_copy_diagnostics(bpy.types.Operator):
 class HINDSIGHT_OT_open_history_menu(bpy.types.Operator):
     bl_idname = "hindsight.open_history_menu"
     bl_label = "Hindsight: Open History Menu"
-    bl_description = "Open the History Menu (global history, morph target, reset and more)"
+    bl_description = "Open the History Menu (global history, morph target, Clear history and more)"
 
     def execute(self, context):
         bpy.ops.wm.call_menu(name="HINDSIGHT_MT_history")
@@ -383,7 +383,8 @@ class HINDSIGHT_OT_notice(bpy.types.Operator):
         return {'FINISHED'}
 
 
-WELCOME = "Hindsight is on. Press N and open the Undo History tab, or make a stroke in Sculpt Mode."
+WELCOME = ("Hindsight is on. Make a stroke in Sculpt Mode, then press N and open the Undo History tab to see your "
+           "steps.")
 
 
 _STATUS_WS = []

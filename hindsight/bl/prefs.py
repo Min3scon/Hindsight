@@ -69,8 +69,8 @@ def _update_appearance(self, context):
 _KIND_ITEMS = [(k.upper(), v, f"Record {v.lower()}") for k, v in (
     ("transforms", "Transforms"), ("parenting", "Parenting"), ("visibility", "Visibility"),
     ("names", "Names"), ("collections", "Collections"), ("constraints", "Constraints"),
-    ("edit_steps", "Edit Mode step by step"), ("objects", "Adding and deleting objects"),
-    ("scene_collections", "Making and deleting collections"))]
+    ("edit_steps", "Edit Mode step by step"), ("objects", "Add/delete objects"),
+    ("scene_collections", "Add/delete collections"))]
 _KIND_DEFAULT = {k for k, _l, _d in _KIND_ITEMS}
 
 
@@ -92,11 +92,11 @@ CRASH_RECOVERY_ITEMS = (
 )
 
 COMPRESSION_ITEMS = (
-    ('AUTO', "Auto", "Use the best codec available"),
+    ('AUTO', "Auto", "Let Hindsight choose the best one on this computer"),
     ('ZSTD', "Zstandard", "Smallest history, a little slower"),
     ('LZ4', "LZ4", "Fastest, a little larger"),
-    ('ZLIB', "Zlib", "Always available"),
-    ('NONE', "None", "No compression"),
+    ('ZLIB', "Zlib", "Works on every computer"),
+    ('NONE', "None", "No compression, uses the most memory"),
 )
 
 
@@ -110,21 +110,21 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
 
     # History
     truncation_threshold: IntProperty(
-        name="Ask before dropping",
-        description="Ask before a new stroke drops at least this many later steps",
+        name="Ask before deleting steps",
+        description="Ask before a new stroke deletes at least this many later steps. Fewer are deleted without asking",
         default=10, min=1, soft_max=1000, update=_update)
 
     # Memory
     memory_limit_mb: IntProperty(
         name="Memory limit (MB)",
-        description="Total size of all histories. A warning shows when it is passed; no steps are dropped",
+        description="Total size of all histories. A warning shows when it is passed; no steps are deleted",
         default=4096, min=16, soft_max=65536, update=_update)
     raw_steps: IntProperty(
         name="Uncompressed steps",
         description="Most recent steps per object kept uncompressed, for instant scrubbing",
         default=64, min=0, soft_max=1024, update=_update)
     compression: EnumProperty(
-        name="Compression", description="How older steps are packed",
+        name="Compression", description="How older steps are made smaller in memory",
         items=COMPRESSION_ITEMS, default='AUTO', update=_update)
 
     # On-screen slider

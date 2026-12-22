@@ -85,6 +85,12 @@ Faster and lighter:
 
 Fixed:
 
+- Pausing a recording and changing the object no longer loses anything: when you resume, save or move the slider, what you changed while paused becomes one step at the end, and the later steps stay. This also holds for every object of a joined history, for Edit Mode and Multires, and after Blender's own undo.
+- Clear history and Delete earlier steps ask first, with the number of steps and the object's name.
+- Going into Sculpt Mode and saving before the first stroke: the first stroke after the save wasn't recorded.
+- Clear all histories also clears the steps of objects you have deleted.
+- Clear history in Edit Mode: the new start is the mesh as it is at that moment, not as it was before you entered Edit Mode.
+- Turning Hindsight off right after Remove Hindsight data in Sculpt Mode left Hindsight's id on the object.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.

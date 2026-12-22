@@ -1,0 +1,286 @@
+"""A damaged .blend never closes Blender because of Hindsight, and never loses its history without a word.
+
+Every damaged file is opened in a Blender of its own. The loop at the end takes a file with a real history,
+damages it a few hundred times (seeded, spread evenly over the whole file) and allows no crash that Blender
+doesn't have without Hindsight, no step lost without a note, and no wrong shape. HS_DAMAGE_N sets how many.
+"""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import json
+import random
+import shutil
+import subprocess
+import tempfile
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+
+import bpy
+import numpy as np
+
+import tests.harness as H
+from hindsight.bl import persistence, runtime
+
+C = bpy.context
+STEPS = 6
+N = int(os.environ.get("HS_DAMAGE_N", "300"))
+LIMIT = 480             # seconds for the loop: what isn't done by then is left out, and the count says so
+TMP = tempfile.mkdtemp(prefix="hs_damaged_")
+GOOD = os.path.join(TMP, "good.blend")
+
+
+def co(ob):
+    a = np.empty(len(ob.data.vertices) * 3, np.float32)
+    ob.data.vertices.foreach_get("co", a)
+    return a
+
+
+def save(path, **kw):
+    bpy.ops.wm.save_as_mainfile(filepath=path, compress=False, **kw)
+
+
+def steps(ob):
+    h = runtime.history_of(ob)
+    return len(h.entries) if h is not None else 0
+
+
+def make_good():
+    H.fresh()
+    ob = H.make_mesh(400, name="A")
+    shapes = [co(ob)]
+    for i in range(STEPS):
+        bpy.ops.object.mode_set(mode="SCULPT")
+        a = co(ob)
+        a[i * 9:i * 9 + 90] += 0.1 * (i + 1)
+        ob.data.vertices.foreach_set("co", a)
+        ob.data.update()
+        runtime.commit(ob, label=f"Stroke {i}", mode="SCULPT")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        shapes.append(co(ob))
+    assert steps(ob) == STEPS, steps(ob)
+    ob["faces"] = len(ob.data.polygons)
+    save(GOOD)
+    np.save(os.path.join(TMP, "shapes.npy"), np.array(shapes))
+
+
+# ------------------------------------------------------------------- in a Blender of its own
+def change(kind, path):
+    """The good file, changed and saved by a Blender without Hindsight."""
+    H.fresh(register=False)
+    bpy.ops.wm.open_mainfile(filepath=GOOD)
+    ob, text = bpy.data.objects["A"], bpy.data.texts[persistence.TEXT_NAME]
+    me = ob.data
+    if kind == "faces":
+        me.polygons[len(me.polygons) // 2].loop_start += 1 << 22
+    elif kind == "corners":
+        me.loops[5].vertex_index = 1 << 22
+    elif kind == "edges":
+        me.edges[5].vertices = (0, 1 << 22)
+    elif kind == "emptied":
+        for k in list(text.keys()):
+            del text[k]
+    elif kind == "renamed":
+        text.name = "other"
+    elif kind == "unlinked":
+        for k in [k for k in ob.keys() if k != "faces"]:
+            del ob[k]
+    save(path)
+
+
+def look(path, on, again=""):
+    """What opening the file gives: the steps, the notes, and whether every position plays its own shape."""
+    H.fresh(register=on == "on")
+    got = {"opened": False, "there": False, "n": 0, "said": [], "wrong": ""}
+    shapes = np.load(os.path.join(os.path.dirname(GOOD_FROM), "shapes.npy"))
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path)
+        got["opened"] = True
+    except RuntimeError:
+        return got
+    ob = bpy.data.objects.get("A")
+    if on == "on":
+        got["said"] = [t for _s, t in runtime.load_notes]
+        got["there"] = ob is not None
+        if ob is not None:
+            got["n"] = n = steps(ob)
+            C.view_layer.objects.active = ob
+            same = len(ob.data.vertices) * 3 == shapes.shape[1] and np.array_equal(co(ob), shapes[-1])
+            if n and (n == STEPS or got["said"]):
+                for i in range(n, -1, -1) if n <= STEPS and same else ():
+                    runtime.goto(C, i)
+                    if not np.array_equal(co(ob), shapes[STEPS - n + i]):
+                        got["wrong"] = f"position {i} of {n}"
+                        break
+            got["back"] = False
+            if n > STEPS:               # the repaired mesh is a step of its own: the one before is the saved shape
+                runtime.goto(C, STEPS)
+                got["back"] = bool(np.array_equal(co(ob), shapes[-1])) and len(ob.data.polygons) == ob["faces"]
+    if again:
+        save(again)
+        bpy.ops.wm.open_mainfile(filepath=again)
+        text = bpy.data.texts.get(persistence.TEXT_NAME)
+        got["kept"] = len(text.get(persistence.LOST_PROP, b"")) if text is not None else 0
+        got["said again"] = [t for _s, t in runtime.load_notes]
+    return got
+
+
+def child(*args):
+    """The child's result, or None when its Blender ended before it had one."""
+    d = tempfile.mkdtemp(dir=TMP)
+    out, err = os.path.join(d, "out.json"), os.path.join(d, "err.txt")
+    exe = bpy.app.binary_path
+    cmd = [exe, "-b", "--factory-startup", "--python"] if exe else [sys.executable]
+    with open(err, "wb") as fh:
+        p = subprocess.Popen(cmd + [os.path.abspath(__file__), "--", "child", GOOD, out, *args],
+                             stdout=subprocess.DEVNULL, stderr=fh, env=dict(os.environ, PYTHONFAULTHANDLER="1"))
+        try:
+            p.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    try:
+        if os.path.exists(out):
+            with open(out, encoding="utf-8") as fh:
+                return json.load(fh)
+        with open(err, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+        at = text.find("Current thread")
+        CRASHES.append(text[at:at + 700] if at >= 0 else text[-300:])
+        return None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+CRASHES = []
+
+
+def changed(kind, again=False):
+    path = os.path.join(TMP, kind + ".blend")
+    assert child("change", kind, path) == {}, CRASHES[-1:]
+    got = child("look", path, "on", *([os.path.join(TMP, kind + "2.blend")] if again else []))
+    assert got is not None, f"Blender closed: {CRASHES[-1]}"
+    assert got["opened"], got
+    return got
+
+
+# --------------------------------------------------------------------------------- the tests
+def damaged_mesh(kind):
+    got = changed(kind)
+    assert len(got["said"]) == 1 and "'A' is damaged" in got["said"][0], got
+    assert got["n"] == STEPS + 1 and got["back"], got
+
+
+def test_damaged_faces_are_repaired_before_they_are_read():
+    damaged_mesh("faces")
+
+
+def test_damaged_corners_are_repaired_before_they_are_read():
+    damaged_mesh("corners")
+
+
+def test_damaged_edges_are_repaired_before_they_are_read():
+    damaged_mesh("edges")
+
+
+def test_a_lost_history_is_said_once():
+    got = changed("emptied", again=True)
+    assert got["n"] == 0 and got["said"] == [persistence.LOST_TEXT], got
+    assert got["said again"] == [], got
+
+
+def test_a_history_under_another_name_is_found():
+    got = changed("renamed")
+    assert got["n"] == STEPS and not got["said"] and not got["wrong"], got
+
+
+def test_a_history_without_its_object_is_said():
+    got = changed("unlinked")
+    assert len(got["said"]) == 1 and "no object in this file" in got["said"][0], got
+
+
+def test_the_unreadable_history_is_found_in_the_file():
+    with open(GOOD, "rb") as fh:
+        raw = fh.read()
+    left = persistence._history_blocks(GOOD)
+    assert persistence.PARTS_PROP.encode() in left and left in raw and len(left) < len(raw) // 2, len(left)
+    packed, cut, plain = (os.path.join(TMP, n) for n in ("packed.blend", "cut.blend", "plain.blend"))
+    H.fresh()
+    bpy.ops.wm.open_mainfile(filepath=GOOD)
+    bpy.ops.wm.save_as_mainfile(filepath=packed, compress=True)
+    assert persistence.PARTS_PROP.encode() in persistence._history_blocks(packed)
+    with open(cut, "wb") as fh:
+        fh.write(raw[:raw.find(left) + len(left) // 2])
+    assert persistence._history_blocks(cut), "a file cut inside the history gives what is left of it"
+    H.fresh(register=False)
+    save(plain)
+    assert persistence._history_blocks(plain) == b""
+
+
+def one(k, raw):
+    """Damage number k: its place in the file, and what is wrong with the result ("" if nothing is)."""
+    rng = random.Random(k)
+    at = int((k + rng.random()) * (len(raw) - 20) / N)
+    data = bytearray(raw)
+    if k % 3 == 0:
+        data[at] ^= 1 << rng.randrange(8)
+    elif k % 3 == 1:
+        data[at:at + 4] = rng.randbytes(4)
+    else:
+        data[at:at + 16] = bytes(16)
+    path = os.path.join(TMP, f"d{k}.blend")
+    with open(path, "wb") as fh:
+        fh.write(data)
+    try:
+        got = child("look", path, "on")
+        if got is None:
+            why = CRASHES[-1]
+            if any(child("look", path, "off") is None for _ in range(2)):
+                return "blender", ""
+            return "crash", why
+        if not got["opened"]:
+            return "refused", ""
+        if got["n"] < STEPS and not got["said"]:
+            return "silent", json.dumps(got)
+        if got["wrong"]:
+            return "wrong", json.dumps(got)
+        return "said" if got["said"] else "whole", ""
+    finally:
+        os.remove(path)
+
+
+def test_damage_everywhere_in_the_file():
+    with open(GOOD, "rb") as fh:
+        raw = fh.read()
+    end = time.time() + LIMIT
+    order = list(range(N))
+    random.Random(0).shuffle(order)         # stopped early, the ones done are still from the whole file
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        res = list(pool.map(lambda k: (k, *one(k, raw)) if time.time() < end else (k, "not done", ""), order))
+    count = {}
+    for _k, what, _why in res:
+        count[what] = count.get(what, 0) + 1
+    print(f"  {N} damaged files: {count} (blender: it crashes without Hindsight too)")
+    bad = [(k, what, why) for k, what, why in res if what in ("crash", "silent", "wrong")]
+    for b in bad[:6]:
+        print("   ", *b)
+    assert not bad, f"{len(bad)} of {N}: {count}"
+    assert count.get("not done", 0) <= N // 3 and count.get("said", 0) + count.get("whole", 0) > N // 4, count
+
+
+if __name__ == "__main__":
+    if "child" in sys.argv:
+        _c, GOOD_FROM, out_path, what, *rest = sys.argv[sys.argv.index("child"):]
+        GOOD = GOOD_FROM
+        try:
+            res_ = (change if what == "change" else look)(*rest) or {}
+        except Exception:
+            res_ = {"opened": True, "there": False, "n": 0, "said": [], "wrong": traceback.format_exc()[-600:]}
+        with open(out_path + ".part", "w", encoding="utf-8") as fh_:
+            json.dump(res_, fh_)
+        os.replace(out_path + ".part", out_path)
+        os._exit(0)
+    make_good()
+    for name_, fn_ in list(globals().items()):
+        if name_.startswith("test_"):
+            H.run(fn_)
+    H.finish()
+    shutil.rmtree(TMP, ignore_errors=True)

@@ -122,13 +122,13 @@ class HINDSIGHT_OT_filter_add(bpy.types.Operator):
                 name = ""
         coll = bpy.data.collections.get(name) if name else None
         if coll is None and self.collection_name:
-            self.report({'WARNING'}, f'No collection named "{self.collection_name}"')
+            self.report({'WARNING'}, f'There is no collection named "{self.collection_name}".')
             return {'CANCELLED'}
         if coll is not None:
             for i, item in enumerate(sh.filter_collections):
                 if item.collection == coll:
                     sh.filter_index = i
-                    self.report({'INFO'}, f'"{coll.name}" is already in the list')
+                    self.report({'INFO'}, f'"{coll.name}" is already in the list.')
                     return {'CANCELLED'}
         # coll None here = the scene's master collection is active: add an empty row to pick into
         item = sh.filter_collections.add()
@@ -142,7 +142,7 @@ class HINDSIGHT_OT_filter_add(bpy.types.Operator):
 class HINDSIGHT_OT_filter_remove(bpy.types.Operator):
     bl_idname = "hindsight.filter_remove"
     bl_label = "Remove collection"
-    bl_description = "Remove the selected collection from the filter list"
+    bl_description = "Take the selected collection off the filter list. The collection itself stays in the scene"
     bl_options = {'REGISTER', 'INTERNAL'}
 
     @classmethod
