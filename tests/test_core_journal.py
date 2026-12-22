@@ -983,6 +983,50 @@ def test_replay_file_changed_without_hindsight():
     assert reg.saved["objA"] == {"mesh": "m1", "values": [["a", "p", 1]]}, reg.saved
 
 
+def test_truncate_leaves_exactly_what_was_kept():
+    """After a cut the file holds the records before it and those appended since, byte for byte, also when
+    the records cut away were still in the file object's buffer."""
+    from hindsight.core.journal import Journal
+    recs = [("STEP", {"n": i}, bytes([65 + i]) * 50) for i in range(4)]
+    d = tempfile.mkdtemp()
+    try:
+        def written(name, some):
+            p = os.path.join(d, name)
+            with Journal(p) as j:
+                for r in some:
+                    j.append(*r)
+            with open(p, "rb") as f:
+                return f.read()
+
+        for keep in (0, 1, 2, 3):
+            for flushed in (False, True):
+                for reopened in (False, True):
+                    what = f"keep {keep}, flushed {flushed}, reopened {reopened}"
+                    p = os.path.join(d, f"{keep}{flushed}{reopened}.hsj")
+                    j = Journal(p)
+                    ends = [0]
+                    for r in recs[:3]:
+                        j.append(*r)
+                        ends.append(j.size())
+                    if flushed:
+                        j.flush()
+                    if reopened:
+                        j.close()
+                        j = Journal(p)
+                    j.truncate(ends[keep])
+                    assert j.size() == ends[keep], what
+                    assert [r[1]["n"] for r in j.read()] == list(range(keep)), what
+                    at = j.append(*recs[3])
+                    assert at == ends[keep], what
+                    j.flush()
+                    assert [r[1]["n"] for r in j.read()] == list(range(keep)) + [3], what
+                    j.close()
+                    with open(p, "rb") as f:
+                        assert f.read() == written("want.hsj", recs[:keep] + recs[3:]), what
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_embed_base64():
     from hindsight.core.persist import registry_to_bytes, registry_from_bytes
     reg, originals = _build_registry()
@@ -1006,6 +1050,7 @@ TESTS = [
     test_replay_stops_where_the_saved_state_is_left_behind,
     test_replay_join_rewrite_and_resync,
     test_replay_file_changed_without_hindsight,
+    test_truncate_leaves_exactly_what_was_kept,
     test_embed_base64,
     test_sidecar_streamed_both_ways,
     test_open_keeping_records,

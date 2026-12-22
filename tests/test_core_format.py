@@ -165,6 +165,24 @@ def test_header_checksum_trailer():
         raise AssertionError("damaged header was accepted")
 
 
+def test_any_flipped_bit_in_the_header_is_noticed():
+    """With and without steps after the header (an empty registry is a header and a trailer only)."""
+    missed = []
+    for reg in (Registry(), _reg(2)):
+        blob = persist.registry_to_bytes(reg)
+        end = 8 + int.from_bytes(blob[4:8], "little")
+        for at in range(8, end):
+            for bit in range(8):
+                bad = bytearray(blob)
+                bad[at] ^= 1 << bit
+                try:
+                    persist.registry_from_bytes(bytes(bad))
+                except (ValueError, persist.NewerFormatError):
+                    continue
+                missed.append((len(reg.histories), at, bit, bytes(blob[max(8, at - 12):at + 4]), chr(bad[at])))
+    assert not missed, (len(missed), missed[:6])
+
+
 def test_two_histories_stay_aligned_after_damage():
     rng = np.random.default_rng(7)
     reg = _reg(3)
@@ -209,6 +227,7 @@ def test_not_a_history():
 for fn in (test_writes_current_format_with_checksums, test_reads_format_1, test_damaged_step_is_never_applied,
            test_damage_after_the_saved_step_keeps_what_comes_before,
            test_cut_off_file_keeps_complete_steps, test_header_checksum_trailer,
+           test_any_flipped_bit_in_the_header_is_noticed,
            test_two_histories_stay_aligned_after_damage, test_newer_format_is_refused, test_not_a_history):
     R.run(fn)
 R.finish()

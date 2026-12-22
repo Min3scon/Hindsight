@@ -308,6 +308,29 @@ def test_record_everything_takes_no_mesh_step_after_a_visit():
     print("PASS test_record_everything_takes_no_mesh_step_after_a_visit")
 
 
+def test_a_change_made_while_paused_is_not_in_the_next_step():
+    """Record Multires off: the object isn't recorded while it has Multires. What was done to its mesh meanwhile
+    is where recording goes on from, so stepping back over the next change must not undo it."""
+    from tests import t1_gate_lib as L
+    ob, states = start()
+    prefs.FORCE["record_multires"] = False
+    n = len(labels(ob) or ())
+    paused = move(ob, 1.0)
+    assert paused != states[0] and len(labels(ob) or ()) == n, labels(ob)
+    ob.modifiers.clear()
+    L.tick_like("Remove Modifier")
+    settle(ob)
+    n = len(labels(ob) or ())
+    moved = move(ob, 2.0)
+    assert len(labels(ob)) == n + 1, labels(ob)
+    for pos in range(n, -1, -1):
+        runtime.goto(C, pos)
+        assert mesh_hash(ob) == paused[1], f"at {pos} of {labels(ob)}: not the mesh recording went on from"
+    runtime.goto(C, n + 1)
+    assert mesh_hash(ob) == moved[1]
+    print("PASS test_a_change_made_while_paused_is_not_in_the_next_step")
+
+
 def settle(ob):
     """What the depsgraph handler notes for a mesh update, then the settle timer's commit, without the wait."""
     from hindsight.bl import datarec, idmap
@@ -512,7 +535,8 @@ if __name__ == "__main__":
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
-              test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
+              test_record_everything_takes_no_mesh_step_after_a_visit,
+              test_a_change_made_while_paused_is_not_in_the_next_step, test_record_everything_keeps_an_object_mode_change,
               test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change):
         H.run(t)
     prefs.FORCE["record_multires"] = None

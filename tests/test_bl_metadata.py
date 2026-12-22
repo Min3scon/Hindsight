@@ -370,6 +370,19 @@ def test_remove_hindsight_data():
         assert done["ids"] == r["ids"]
 
 
+def test_removed_data_stays_gone_after_an_undo():
+    """Ctrl+Z after "remove Hindsight's data" runs the handler that puts lost ids back: not these."""
+    path = os.path.join(TMP, "remove_undo", "scene.blend")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    full_session(path)
+    assert cleanup.remove()["ids"]
+    for handler in (runtime.on_undo, runtime.on_redo):
+        handler()
+        assert not found_in_blend(), (handler.__name__, found_in_blend())
+    bpy.ops.wm.save_mainfile()
+    assert not found_in_blend(), found_in_blend()
+
+
 def test_the_list_says_no_save_writes_a_folder():
     """#52: METADATA.md has no Save mode (gone, #51) and says this version never writes the history
     folder or its files (#48); the set-aside copy of an unreadable V1 history file is the one exception."""
@@ -425,6 +438,7 @@ for fn in (test_session_writes_only_what_is_listed, test_saving_an_unrecorded_fi
            test_a_save_during_a_mode_visit_misses_nothing, test_a_save_during_an_edit_mode_visit_changes_no_step,
            test_saving_an_untouched_file_with_the_default_adds_nothing,
            test_opening_a_file_changes_nothing, test_opens_without_hindsight, test_remove_hindsight_data,
+           test_removed_data_stays_gone_after_an_undo,
            test_the_list_says_no_save_writes_a_folder, test_the_file_permission_says_what_is_written,
            test_movie_mode_objects_are_listed_and_removed):
     H.run(fn)

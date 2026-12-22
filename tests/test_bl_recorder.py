@@ -155,6 +155,49 @@ def test_branch_silent_and_confirm():
     SETTINGS.truncation_threshold = 10
 
 
+def test_a_refused_change_of_shape_is_put_back():
+    """A change that would drop many later steps is taken back until the user confirms. test_branch_silent_and_confirm
+    does it with a stroke; an Edit Mode visit can also change the number of points and faces."""
+    changes = {"delete": lambda: bpy.ops.mesh.delete(type="FACE"),
+               "subdivide": lambda: bpy.ops.mesh.subdivide(),
+               "move": lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))}
+    try:
+        for name, change in changes.items():
+            H.fresh()
+            SETTINGS.truncation_threshold = 3
+            ob = H.make_mesh(400)
+            H.enter(ob, "SCULPT")
+            record(ob, ["position"] * 5, range(10, 15))
+            h = runtime.history_of(ob)
+            runtime.goto(C, 1)
+            steps, before = [e.seq for e in h.entries], H.snapshot(ob)
+
+            def visit():
+                H.enter(ob, "EDIT")
+                bpy.ops.mesh.select_all(action="DESELECT")
+                bpy.ops.object.mode_set(mode="OBJECT")
+                for f in ob.data.polygons[:20]:
+                    f.select = True
+                bpy.ops.object.mode_set(mode="EDIT")
+                change()
+                H.enter(ob, "OBJECT")
+                runtime._tick_once()
+
+            visit()
+            H.assert_same(H.snapshot(ob), before, f"{name}: must be put back")
+            assert [e.seq for e in h.entries] == steps and h.cursor == 1, (name, len(h.entries), h.cursor)
+            assert runtime.confirm_truncate(ob) == 4, name
+            visit()                       # the user does it again
+            after = H.snapshot(ob)
+            assert len(h.entries) == 2 and h.cursor == 2, (name, len(h.entries), h.cursor)
+            runtime.goto(C, 1)
+            H.assert_same(H.snapshot(ob), before, f"{name}: back")
+            runtime.goto(C, 2)
+            H.assert_same(H.snapshot(ob), after, f"{name}: forward")
+    finally:
+        SETTINGS.truncation_threshold = 10
+
+
 def test_native_undo_sync_and_f9_replace():
     H.fresh()
     ob = H.make_mesh(1500)
@@ -493,7 +536,7 @@ def test_materials_warning():
 
 for f in [test_stroke_end_debounce, test_materials_warning, test_first_stroke_starts_history, test_all_channels_scrub_exact, test_vertex_paint_starts_history,
           test_vertex_paint_layer_added_late, test_restored_colour_layer_is_active,
-          test_step_back_forward_ops, test_branch_silent_and_confirm, test_native_undo_sync_and_f9_replace,
+          test_step_back_forward_ops, test_branch_silent_and_confirm, test_a_refused_change_of_shape_is_put_back, test_native_undo_sync_and_f9_replace,
           test_edit_mode_grouping, test_topology_snapshot, test_topology_step_owns_its_before,
           test_fingerprint_streamed_same_digest, test_turn_off_on_and_reset, test_turn_on_in_sculpt_mode_with_record_everything,
           test_delete_past_keeps_later, test_per_object_and_global, test_excluded_objects,

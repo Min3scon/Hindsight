@@ -118,6 +118,39 @@ def test_a_save_waits_for_the_helper():
     assert recs and recs[0][0] == "SAVE" and not [r for r in recs if r[0] == "STEP"], [r[0] for r in recs]
 
 
+def test_a_save_is_on_the_disk_when_it_returns():
+    """A power cut keeps only what was forced to the disk (os.fsync). Right after a save the crash journal on the
+    disk must already say which save it follows, or recovery would replay the old session's steps onto it."""
+    setup(big=0)
+    ob, _after, path = start("powercut", 3)
+    H.enter(ob, "OBJECT")
+    jp, on_disk, real = persistence.journal_path(path), [], os.fsync
+
+    def fsync(fd):
+        real(fd)
+        if os.path.isfile(jp) and os.path.samestat(os.fstat(fd), os.stat(jp)):
+            with open(jp, "rb") as f:
+                on_disk.append(f.read())
+    os.fsync = fsync
+    try:
+        for save in ("first save", "second save"):
+            on_disk.clear()
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            assert on_disk, f"{save}: the journal was never forced to the disk"
+            left = os.path.join(TMP, "left_by_power_cut.hsj")
+            with open(left, "wb") as f:
+                f.write(on_disk[-1])
+            recs = J.Journal(left).read()
+            assert [r[0] for r in recs] == ["SAVE"], (save, [r[0] for r in recs])
+            assert recs[0][1]["save_id"] == runtime.reg().save_id, (save, recs[0][1])
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, 50, n=80)
+            assert H.commit(ob) is not None
+            H.enter(ob, "OBJECT")
+    finally:
+        os.fsync = real
+
+
 def test_crash_in_the_middle_of_a_save_loses_no_step():
     """dev/FORMAT5_JOURNAL.md (PR #103's point 9): big records still on the helper thread when a save starts, then a
     crash while the save builds the parts (the last save's .blend and the journal are what is left on disk):
@@ -185,6 +218,7 @@ if __name__ == "__main__":
     try:
         for t in (test_big_records_are_encoded_off_the_main_thread_in_order,
                   test_recovery_after_records_written_by_the_helper, test_a_save_waits_for_the_helper,
+                  test_a_save_is_on_the_disk_when_it_returns,
                   test_small_records_stay_on_the_main_thread, test_crash_in_the_middle_of_a_save_loses_no_step):
             H.run(t)
     finally:

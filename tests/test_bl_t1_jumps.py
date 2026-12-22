@@ -264,7 +264,129 @@ def test_blender_undo_never_records_a_step():
     assert _digest(got) == _digest(at_one), "the mesh is back at the history's place"
 
 
+def _mesh_now(name):
+    ob = bpy.data.objects[name]
+    if ob.mode == "EDIT":
+        ob.update_from_editmode()
+    return _digest(meshio.read_snapshot(ob.data))
+
+
+def test_an_undone_jump_is_forgotten_at_the_next_step():
+    """Blender can't redo a jump once something new was done. A new step that gives the same mesh as that jump
+    did must be redone as itself, not as the jump."""
+    stack, orig = setup()
+    try:
+        T.select("E")
+        low = gpos()
+
+        def grab(z):
+            T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, z)), 3).run()
+            L.tick_like("grab")
+            stack.push()
+        grab(0.25)
+        grab(0.25)
+        T.select("E")
+        high, mesh = gpos(), _mesh_now("E")
+        assert high == low + 2
+        runtime.global_goto(C, low, True)
+        runtime.global_goto(C, high, True)
+        stack.move("undo")
+        check_follows(stack, "undo of the jump forward")
+        grab(0.5)
+        T.select("E")
+        assert _mesh_now("E") == mesh, "the new step gives the mesh the jump gave"
+        grab(0.5)
+        for way in ("undo", "undo", "redo", "redo"):
+            stack.move(way)
+            check_follows(stack, f"{way} of a new step")
+    finally:
+        teardown(orig)
+
+
+def test_any_edit_mode_change_survives_a_jump():
+    """A jump from Edit Mode first keeps what was done there, also what moves no point."""
+    def uv():
+        bpy.context.object.update_from_editmode()
+        bpy.ops.uv.cube_project(cube_size=3.0)
+    changes = {"seam": lambda: bpy.ops.mesh.mark_seam(), "sharp": lambda: bpy.ops.mesh.mark_sharp(),
+               "crease": lambda: bpy.ops.transform.edge_crease(value=0.5), "uv": uv,
+               "smooth": lambda: bpy.ops.mesh.faces_shade_smooth(),
+               "move": lambda: bpy.ops.transform.translate(value=(0, 0, 0.5)),
+               "delete": lambda: bpy.ops.mesh.delete(type="FACE")}
+    for name, change in changes.items():
+        stack, orig = setup()
+        try:
+            T.select("E")
+            n, before = glen(), _mesh_now("E")
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            change()
+            after = _mesh_now("E")
+            assert after != before, f"{name}: the test changed nothing"
+            runtime.global_goto(C, n - 1, True)
+            assert glen() == n + 1, f"{name}: {glen() - n} steps for one change"
+            runtime.global_goto(C, n, True)
+            assert _mesh_now("E") == before, f"{name}: before it"
+            runtime.global_goto(C, n + 1, True)
+            assert _mesh_now("E") == after, f"{name}: lost by the jump"
+        finally:
+            teardown(orig)
+
+
+def test_blender_undo_of_a_material_change_is_followed():
+    """Blender's undo puts the old value back without telling: Hindsight has to read the material again."""
+    stack, orig = setup()
+    try:
+        T.select("A")
+        ob = C.object
+        mat = bpy.data.materials.new("M")
+        ob.data.materials.append(mat)
+        L.tick_like("add a material")
+        values = [0.25, 0.5, 0.75]
+        at = []
+        for v in values:
+            mat.roughness = v
+            mat["note"] = v
+            L.tick_like("roughness")
+            at.append(cursors())
+        assert at[0] != at[1] != at[2], at
+        for i, way in ((1, "undo"), (0, "undo"), (1, "redo"), (2, "redo")):
+            n = lengths()
+            mat.roughness = values[i]
+            mat["note"] = values[i]
+            runtime.UNDO_DIRECTION[0] = way
+            datarec.on_undo(way)
+            assert cursors() == at[i] and lengths() == n, (way, values[i], cursors(), at[i])
+    finally:
+        teardown(orig)
+
+
+def test_panel_jumps_go_on_blenders_undo():
+    """Ctrl+Z after a click on a step, Step Back or Step Forward returns to where the click was made."""
+    stack, orig = setup()
+    try:
+        T.select("B")                    # its only step is the newest of all
+        ops = bpy.ops.hindsight
+        for name, click in (("goto 0", lambda: ops.goto(position=0)), ("goto 1", lambda: ops.goto(position=1)),
+                            ("back", lambda: ops.step_back()), ("forward", lambda: ops.step_forward())):
+            before, n = cursors(), len(stack.entries)
+            assert click() == {"FINISHED"}, name
+            after = cursors()
+            assert after != before, name
+            assert len(stack.entries) == n + 1 and stack.at == n, f"{name}: not one entry on Blender's undo"
+            stack.move("undo")
+            check_follows(stack, f"undo of {name}")
+            assert cursors() == before, name
+            stack.move("redo")
+            check_follows(stack, f"redo of {name}")
+            assert cursors() == after, name
+    finally:
+        teardown(orig)
+
+
 for fn in (test_undo_and_redo_across_a_global_walk, test_a_jump_from_edit_mode_is_undone_in_one_go,
-           test_a_redo_is_matched_on_meshes_too, test_blender_undo_never_records_a_step):
+           test_a_redo_is_matched_on_meshes_too, test_blender_undo_never_records_a_step,
+           test_an_undone_jump_is_forgotten_at_the_next_step, test_any_edit_mode_change_survives_a_jump,
+           test_blender_undo_of_a_material_change_is_followed, test_panel_jumps_go_on_blenders_undo):
     H.run(fn)
 H.finish()
