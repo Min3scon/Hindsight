@@ -244,7 +244,7 @@ class HINDSIGHT_OT_reset_all(bpy.types.Operator):
         return getattr(context, "scene", None) is not None
 
     def invoke(self, context, event):
-        return _confirm(self, context, event, "Delete the history of every object? This can't be undone.")
+        return _confirm(self, context, event, "Delete every history in this file, also those kept without their object? This can't be undone.")
 
     def execute(self, context):
         _rt().reset_all(context)

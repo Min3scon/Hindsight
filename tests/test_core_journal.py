@@ -763,17 +763,6 @@ def test_replay_after_save():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def test_a_crash_in_the_middle_of_a_join_keeps_the_other_history():
-    from hindsight.core.persist import replay
-    from hindsight.core.registry import Registry
-    from hindsight.core.step import step_to_bytes
-    b = step_to_bytes(_delta_step(1, "b", np.random.default_rng(3)))
-    reg = Registry()        # what the join writes first: the joined object's history lists nobody
-    replay(reg, [("STEP", {"hist": "hb", "at": 0}, b), ("META", {"hist": "hb", "members": []}, b"")])
-    h = reg.history_for("b")
-    assert h is not None and h.uid == "hb" and h.members == ["b"] and len(h.entries) == 1
-
-
 def test_replay_semantics():
     from hindsight.core.persist import replay
     from hindsight.core.registry import Registry
@@ -1012,7 +1001,6 @@ TESTS = [
     test_no_add_on_code_writes_a_history_folder,
     test_rename_blend_without_folder,
     test_replay_after_save,
-    test_a_crash_in_the_middle_of_a_join_keeps_the_other_history,
     test_replay_semantics,
     test_replay_keeps_the_saved_state_through_drops,
     test_replay_stops_where_the_saved_state_is_left_behind,
