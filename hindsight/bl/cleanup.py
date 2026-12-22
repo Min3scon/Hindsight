@@ -45,6 +45,7 @@ def drop_second_copies(imported=None) -> None:
     Nothing brings that copy up to date, and Blender 4.5 lays it over the custom properties when it opens the file:
     the history and the ids were those of before Blender 5. Hindsight's own go from the copy, and nobody else's.
     The copy is made only while Blender 5 reads a file from Blender 4: opened, or appended from (imported: those)."""
+    # shortcut: linked data can't be changed, so what is made local later keeps its copy, cure in #460
     from . import persistence, rigmark
     from .adapters.idprops import _sys_group
     if bpy.app.version < (5, 0, 0):
