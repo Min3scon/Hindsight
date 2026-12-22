@@ -72,12 +72,12 @@ namespace Hindsight.Editor.Tests
                 bool Write(string field, Type type) => HindsightPropertyValues.TryWrite(data, field, "type:" + type.Assembly.GetName().Name + " " + type.FullName.Replace('+', '/'), null, out _);
                 ReferenceHolder.Made = 0;
                 Assert.IsFalse(Write("shape", typeof(ReferenceHolder.Counted)), "not a Shape");
-                Assert.IsFalse(Write("any", typeof(ReferenceHolder.Plain)), "not [Serializable]");
                 Assert.IsFalse(Write("any", typeof(HindsightFieldFixture.Shape)), "abstract");
                 foreach (Type type in new[] { typeof(int), typeof(int[]), typeof(string), typeof(Action), typeof(System.Collections.Generic.List<>), typeof(ReferenceHolder.Failing) })
                     Assert.IsFalse(Write("any", type), type.Name);
                 Assert.AreEqual(0, ReferenceHolder.Made, "no constructor ran");
                 Assert.IsTrue(Write("shape", typeof(HindsightFieldFixture.Circle)));
+                Assert.IsTrue(Write("any", typeof(ReferenceHolder.Plain)), "Unity takes a type without [Serializable] too");
                 Assert.IsTrue(Write("any", typeof(ReferenceHolder.Counted)));
                 Assert.IsTrue(Write("generic", typeof(ReferenceHolder.OfInt)));
                 data.ApplyModifiedPropertiesWithoutUndo();

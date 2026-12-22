@@ -210,7 +210,7 @@ namespace Hindsight.Editor
             instance = null;
             if (fullTypename.Length == 0) return true;
             Type type = LoadedType(fullTypename), field = LoadedType(fieldTypename);
-            if (type == null || field == null || !field.IsAssignableFrom(type) || !type.IsSerializable || type.IsAbstract
+            if (type == null || field == null || !field.IsAssignableFrom(type) || type.IsAbstract
                 || !type.IsClass || type.IsArray || type == typeof(string) || type.ContainsGenericParameters
                 || typeof(Delegate).IsAssignableFrom(type) || typeof(UnityEngine.Object).IsAssignableFrom(type)) return false;
             try { instance = Activator.CreateInstance(type, true); return true; }
