@@ -176,6 +176,63 @@ def test_saving_an_unrecorded_file_adds_nothing():
         assert not found_in_blend(), (mode, "after reopening", found_in_blend())
 
 
+def _two_strokes(ob):
+    s0 = H.snapshot(ob)
+    for seed in (3, 4):
+        H.fake_stroke(ob, seed)
+        assert H.commit(ob) is not None, f"stroke {seed - 2} was not recorded"
+    h = runtime.history_of(ob)
+    assert len(h.entries) == 2, len(h.entries)
+    runtime._goto_history(h, 0, True)
+    H.assert_same(H.snapshot(ob), s0)
+
+
+def test_a_save_during_a_mode_visit_misses_nothing():
+    """Scope Sculpting only: a save in Sculpt or Edit Mode, or of an emptied history, takes no id from an
+    object that is being recorded: its next change is a step (#321). A file without steps still gets no id."""
+    bad = []
+    for case in ("visit", "tick", "reset", "edit", "recorded"):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "SCULPT"
+        T.build_scene()
+        a = bpy.data.objects["A"]
+        if case == "recorded":             # another object has a step: the file is a recorded one
+            b = bpy.data.objects.new("Other", a.data.copy())
+            C.scene.collection.objects.link(b)
+            H.enter(b, "SCULPT")
+            H.fake_stroke(b, 2)
+            assert H.commit(b) is not None
+            H.enter(b, "OBJECT")
+        H.enter(a, "EDIT" if case == "edit" else "SCULPT")
+        if case == "reset":
+            H.fake_stroke(a, 2)
+            assert H.commit(a) is not None
+            runtime.reset_history(C, a)
+            assert not runtime.history_of(a).entries
+        path = os.path.join(TMP, f"visit_{case}", "visit.blend")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        if case == "tick":
+            runtime.tick()
+        try:
+            if case == "edit":
+                bpy.ops.mesh.select_all(action="SELECT")
+                bpy.ops.transform.translate(value=(0, 0, 1))
+                H.enter(a, "OBJECT")
+                h = runtime.history_of(a)
+                assert h is not None and len(h.entries) == 1, h and len(h.entries)
+            else:
+                _two_strokes(a)
+        except AssertionError as e:
+            bad.append(f"{case}: {e}")
+        if case != "recorded":
+            H.fresh(register=False)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            if found_in_blend():
+                bad.append(f"{case}: in the file: {found_in_blend()}")
+    assert not bad, bad
+
+
 def test_saving_an_untouched_file_with_the_default_adds_nothing():
     """#60, D29: with the default preferences everything in a file is recorded from the moment it
     opens; saved unchanged, the file still gets nothing of Hindsight's, and recording goes on."""
@@ -326,6 +383,7 @@ def test_movie_mode_objects_are_listed_and_removed():
 
 
 for fn in (test_session_writes_only_what_is_listed, test_saving_an_unrecorded_file_adds_nothing,
+           test_a_save_during_a_mode_visit_misses_nothing,
            test_saving_an_untouched_file_with_the_default_adds_nothing,
            test_opening_a_file_changes_nothing, test_opens_without_hindsight, test_remove_hindsight_data,
            test_the_list_says_no_save_writes_a_folder, test_the_file_permission_says_what_is_written,
