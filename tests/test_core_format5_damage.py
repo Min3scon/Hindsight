@@ -294,6 +294,27 @@ def test_a_swapped_step_part_is_never_read_as_another():
     assert [e.blob for e in reg.histories[B].entries] == want[B][:3]
 
 
+def test_a_swapped_step_part_that_is_damaged_too_is_never_read_as_another():
+    """Of the same sizes as the listed one, with a damaged step or a damaged step table: the index part lists a
+    checksum of each step table. A file without it (an older build's) opens as before."""
+    index, parts, want = _saved()
+    a, b = parts[A], parts[B]
+    off, _len = _step_at(a[1], 1)
+    for other in (_flip(a[1], off + 9), _flip(a[1], 24 + 3)):
+        reg = _open(index, {A: [a[0], a[1], other], B: b})
+        _check(reg, want, list(range(6)), 6)
+        assert [(d["uid"], d["lost"]) for d in reg.load_report["damaged"]] == [(A, 3)]
+    doc = P.index_doc(index, index)
+    for hd in doc["histories"]:
+        for pd in hd["parts"]:
+            assert pd.pop("steps") is not None
+    was, P.index_doc = P.index_doc, lambda *_a: doc
+    try:
+        _check(_open(index, {A: [a[0], a[1], _flip(a[2], 24 + 3)], B: b}), want, list(range(9)), 6, 7)
+    finally:
+        P.index_doc = was
+
+
 def test_a_part_that_is_no_bytes_costs_only_itself():
     """A damaged type byte makes Blender hand over text, a number or a list instead of bytes."""
     index, parts, want = _saved()
@@ -326,7 +347,9 @@ for fn in (test_damaged_metas_lose_nothing, test_damaged_step_table_loses_nothin
            test_one_index_copy_damaged_loses_nothing, test_damaged_step_after_the_cursor,
            test_damaged_step_and_step_table_before_the_cursor, test_step_part_cut_short_keeps_the_steps_before_the_cut,
            test_step_part_missing_loses_its_steps, test_damage_in_two_histories_each_loses_its_own,
-           test_a_swapped_step_part_is_never_read_as_another, test_a_part_that_is_no_bytes_costs_only_itself,
+           test_a_swapped_step_part_is_never_read_as_another,
+           test_a_swapped_step_part_that_is_damaged_too_is_never_read_as_another,
+           test_a_part_that_is_no_bytes_costs_only_itself,
            test_step_count_too_big_for_its_step_part_is_damage):
     R.run(fn)
 R.finish()

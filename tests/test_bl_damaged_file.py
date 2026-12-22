@@ -251,6 +251,78 @@ def test_a_damaged_shape_is_never_written():
             raise AssertionError(f"{key} was written")
 
 
+def test_a_saved_array_of_the_wrong_size_is_never_written():
+    """Cut or oversized, in a whole shape and in a stroke's channels: refused before the mesh is touched."""
+    H.fresh()
+    ob = H.make_mesh(400, name="B")
+    me = ob.data
+    me.attributes.new("extra", "FLOAT", "POINT")
+    snap = meshio.read_snapshot(me)
+
+    def now():
+        return {k: v.tobytes() for k, v in meshio.read_snapshot(me).arrays.items()}
+    was = now()
+    for key in snap.arrays:
+        for bad in (snap.arrays[key].reshape(-1)[:-1].copy(), np.append(snap.arrays[key], snap.arrays[key]), None):
+            arrays = {k: v.copy() for k, v in snap.arrays.items()}
+            arrays[key] = bad
+            if bad is None:
+                if key != meshio.POSITION_KEY and key not in meshio.TOPO_KEYS:
+                    continue                    # a channel that isn't there is a channel less
+                del arrays[key]
+            calls = [lambda: meshio.write_snapshot(me, type(snap)(dict(snap.counts), arrays), ob=ob)]
+            if bad is not None and key not in meshio.TOPO_KEYS:
+                first = {k: v + 1 for k, v in arrays.items() if k == meshio.POSITION_KEY and k != key}
+                calls.append(lambda: meshio.write_changes(me, {**first, key: bad}, [*first, key], ob=ob))
+            for call in calls:
+                try:
+                    call()
+                except meshio.DamagedMesh:
+                    assert now() == was, key
+                else:
+                    raise AssertionError(f"{key} was written")
+
+
+def test_a_damaged_multires_step_is_never_loaded():
+    """Cut, random, and a .blend without a mesh: the object keeps its mesh, and nothing is left behind."""
+    from hindsight.bl import multires
+    H.fresh()
+    ob = H.make_mesh(400, name="B")
+    me, was = ob.data, numbers(ob.data)
+    raw = multires.snapshot_bytes(me)
+    good = multires.pack(raw)
+    noise = np.random.default_rng(1).integers(-128, 128, 500).astype(np.int8)
+    for bad in (good[:-9], good[:0], noise, multires.pack(raw[:len(raw) // 2]), multires.pack(b"no blend file"),
+                multires.pack(raw.replace(b"ME\x00\x00", b"XX\x00\x00"))):
+        try:
+            multires.restore(ob, bad)
+        except meshio.DamagedMesh:
+            assert ob.data == me and numbers(me) == was and len(bpy.data.meshes) == 1
+        else:
+            raise AssertionError("a damaged snapshot was loaded")
+    multires.restore(ob, good)
+    assert numbers(ob.data) == was
+
+
+def test_a_picture_or_shape_key_of_another_size_is_said_once():
+    H.fresh()
+    ob = H.make_mesh(400, name="B")
+    ob.shape_key_add(name="Basis")
+    ob.shape_key_add(name="Smile")
+    img = bpy.data.images.new("Skin", 4, 4)
+    px = np.empty(64, np.float32)
+    img.pixels.foreach_get(px)
+    runtime.load_notes.clear()
+    extra = {meshio.img_key("Skin"): np.ones(16, np.float32), meshio.sk_key(1, "Smile"): np.ones(9, np.float32)}
+    for _ in range(2):
+        meshio.write_changes(ob.data, extra, list(extra), ob=ob)
+    said = [t for _s, t in runtime.load_notes]
+    assert len(said) == 2 and "'Skin'" in said[0] and "'Smile'" in said[1], said
+    after = np.empty(64, np.float32)
+    img.pixels.foreach_get(after)
+    assert after.tobytes() == px.tobytes()
+
+
 def test_a_jump_refused_at_a_damaged_shape_keeps_state_and_mesh_together():
     """The jump can't write one saved shape: history, kept state and mesh stay where they were, and it is said."""
     H.fresh()
