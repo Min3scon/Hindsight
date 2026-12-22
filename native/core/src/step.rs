@@ -730,30 +730,31 @@ pub fn snap5(s: &[u8], refs: &Refs) -> Result<Option<(Vec<u8>, bool)>, StepErr> 
 }
 
 /// An encoding 5 section back to the plain snapshot, appended to `out`.
-pub fn unsnap5(c: &[u8], refs: &Refs, out: &mut Vec<u8>) -> Result<(), StepErr> {
+/// Into `out`, which has room for `c.len()` bytes; how many it wrote.
+pub fn unsnap5(c: &[u8], refs: &Refs, out: &mut [u8]) -> Result<usize, StepErr> {
     let bad = |e: String| StepErr::Corrupt(format!("step blob: damaged ({e})"));
     let d = parse_snap(c, true).map_err(bad)?;
     let head = 8 + u32le(c, 4).unwrap();
-    out.try_reserve(c.len()).map_err(|_| StepErr::Mem)?;
-    out.extend_from_slice(&c[..head]);
-    let mut end = head;
+    out[..head].copy_from_slice(&c[..head]);
+    let (mut at, mut end) = (head, head);
     for (key, dt, r) in &d.arrays {
         let (x, w, tag) = (&c[r.clone()], dtype_size(dt).unwrap(), c[r.start - 1]);
         if tag != 0 && tag != tag_for(dt) {
             return Err(bad(format!("snapshot section: tag {tag} for a {dt} array")));
         }
-        let at = out.len();
+        let to = &mut out[at..at + x.len()];
         if tag == 0 {
-            out.extend_from_slice(x);
+            to.copy_from_slice(x);
         } else {
-            out.resize(at + x.len(), 0);
             let rf = if tag == 2 { ref_for(refs, key, dt) } else { &[][..] };
-            uncode(tag, x, w, rf, &mut out[at..]);
+            uncode(tag, x, w, rf, to);
         }
+        at += x.len();
         end = r.end;
     }
-    out.extend_from_slice(&c[end..]);
-    Ok(())
+    let n = at + c.len() - end;
+    out[at..n].copy_from_slice(&c[end..]);
+    Ok(n)
 }
 
 /// The layout and body of a step in encoding 5, or None when a section isn't a snapshot or no array is coded (then
@@ -801,33 +802,22 @@ fn unsnap_body(body: &[u8], dl: usize, before: Option<Range>, after: Option<Rang
                records: Option<Range>) -> Result<Sects, StepErr> {
     let mut p = try_vec(body.len())?;
     p.extend_from_slice(&body[..dl]);
-    let none = Refs::new();
-    let b = match &before {
-        Some(r) => {
-            let at = p.len();
-            unsnap5(&body[r.clone()], &none, &mut p)?;
-            Some(at..p.len())
-        }
-        None => None,
+    // each section goes straight into p, reserved above: no third copy of a big snapshot
+    let unsnap = |p: &mut Vec<u8>, r: Range, before: Option<Range>| -> Result<Range, StepErr> {
+        let at = p.len();
+        p.resize(at + r.len(), 0);
+        let (done, out) = p.split_at_mut(at);
+        let n = unsnap5(&body[r], &refs_of(before.map(|b| &done[b])), out)?;
+        p.truncate(at + n);
+        Ok(at..at + n)
     };
-    let a = match &after {
-        Some(r) => {
-            let mut v = Vec::new();
-            unsnap5(&body[r.clone()], &refs_of(b.clone().map(|r| &p[r])), &mut v)?;
-            let at = p.len();
-            p.try_reserve(v.len()).map_err(|_| StepErr::Mem)?;
-            p.extend_from_slice(&v);
-            Some(at..p.len())
-        }
-        None => None,
-    };
+    let b = before.map(|r| unsnap(&mut p, r, None)).transpose()?;
+    let a = after.map(|r| unsnap(&mut p, r, b.clone())).transpose()?;
     let s = match snaps {
         Some(v) => {
             let mut o = Vec::with_capacity(v.len());
             for (uid, r) in v {
-                let at = p.len();
-                unsnap5(&body[r], &none, &mut p)?;
-                o.push((uid, at..p.len()));
+                o.push((uid, unsnap(&mut p, r, None)?));
             }
             Some(o)
         }
@@ -888,19 +878,20 @@ pub const BOTH_WAYS: usize = 1 << 18;
 /// The whole blob for a body (`raw`, uncompressed): header, codec, checksum. A step with snapshots that is not
 /// written quickly, nor stored as it is, goes out in encoding 5 (its snapshot sections coded by `snap5`; the
 /// smaller of the two up to BOTH_WAYS), any other in 3 or 4.
-pub fn assemble(l: &Layout, raw: &[u8], codec_id: u8, strong: bool) -> Result<Vec<u8>, StepErr> {
+pub fn assemble(l: &Layout, raw: Vec<u8>, codec_id: u8, strong: bool) -> Result<Vec<u8>, StepErr> {
     let ver = if l.records.is_some() { 4 } else { 3 };
     if !l.quick && codec_id != codec::NONE && (l.before.is_some() || l.after.is_some() || l.snaps.is_some()) {
-        if let Some((l5, raw5)) = to_enc5(l, raw)? {
-            let b5 = assemble_as(&l5, &raw5, codec_id, strong, ENC5)?;
+        if let Some((l5, raw5)) = to_enc5(l, &raw)? {
             if raw.len() > BOTH_WAYS {
-                return Ok(b5);
+                drop(raw); // a big body: not both copies while it is packed
+                return assemble_as(&l5, &raw5, codec_id, strong, ENC5);
             }
-            let b = assemble_as(l, raw, codec_id, strong, ver)?;
+            let b5 = assemble_as(&l5, &raw5, codec_id, strong, ENC5)?;
+            let b = assemble_as(l, &raw, codec_id, strong, ver)?;
             return Ok(if b5.len() < b.len() { b5 } else { b });
         }
     }
-    assemble_as(l, raw, codec_id, strong, ver)
+    assemble_as(l, &raw, codec_id, strong, ver)
 }
 
 /// assemble in encoding `ver` (3, 4, or 5 when `raw`'s snapshot sections are coded already).
@@ -952,7 +943,11 @@ pub fn assemble_as(l: &Layout, raw: &[u8], codec_id: u8, strong: bool, ver: u8) 
     head.extend_from_slice(&nd.to_le_bytes());
     head.extend_from_slice(&tail);
     let hl = u16::try_from(head.len()).map_err(|_| val("step header too long".into()))?;
-    let body = codec::compress(raw, codec_id, strong)?;
+    let mut body = codec::compress(raw, codec_id, strong)?;
+    if !codec::fits(raw.len() as u64, body.len() as u64 - 1) {
+        drop(body);
+        body = codec::compress(raw, codec::NONE, false)?; // packed so small that the reader would refuse its size
+    }
     let mut hasher = crc32fast::Hasher::new();
     hasher.update(&hl.to_le_bytes());
     hasher.update(&head);
@@ -1114,8 +1109,7 @@ fn reencode(b: &[u8], codec_id: Option<u8>, strong: bool) -> Result<Option<Vec<u
         kind: &d.kind, seq: d.seq, time: d.time, label: &d.label, mode: &d.mode, target: &d.target, extra: &d.extra,
         n_deltas: d.deltas.len(), before, after, snaps, records, quick: false,
     };
-    let new = assemble(&l, &raw, codec_id, strong)?;
-    drop(raw);
+    let new = assemble(&l, raw, codec_id, strong)?;
     if new.len() >= b.len() {
         return Ok(None);
     }
@@ -1176,7 +1170,7 @@ mod enc5_tests {
             before: b.map(|x| x.len()), after: a.map(|x| x.len()), snaps: s.map(|x| vec![("u1", x.len())]),
             records: rec.map(|x| x.len()), quick,
         };
-        assemble(&l, &raw, codec::ZSTD, false).ok().unwrap()
+        assemble(&l, raw, codec::ZSTD, false).ok().unwrap()
     }
     fn sections(d: &Dec) -> Vec<Option<Vec<u8>>> {
         let mut v = vec![sect(d, &d.before).map(|x| x.to_vec()), sect(d, &d.after).map(|x| x.to_vec())];

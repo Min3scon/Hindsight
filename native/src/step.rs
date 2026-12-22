@@ -380,7 +380,7 @@ fn record<'py>(
                 return Ok(None);
             }
             let l = Layout { kind, seq, time, label, mode, target, extra: exb, n_deltas: n, before: None, after: None, snaps: None, records: None, quick };
-            assemble(&l, &raw, id, strong).map(Some)
+            assemble(&l, raw, id, strong).map(Some)
         });
         Ok(out.map_err(err)?.map(|v| PyBytes::new_bound(py, &v)))
     })
@@ -505,7 +505,7 @@ impl Enc {
             records,
             quick: self.quick,
         };
-        assemble(&l, &raw, self.codec, self.strong)
+        assemble(&l, raw, self.codec, self.strong)
     }
 }
 
