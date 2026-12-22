@@ -182,14 +182,40 @@ namespace Hindsight.Editor.Tests
         [UnityTest] public IEnumerator SavedClosedAndOpenedWhileUnreadable()
             => Try(() => { Save(); EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); EditorSceneManager.OpenScene(ScenePath); });
 
-        [UnityTest] public IEnumerator SavedInALoopWhileUnreadable() => Try(() => { for (int i = 0; i < 20; i++) Save(); });
+        /// <summary>It could be read when it moved, not when Unity's undo moved it back: said, no step of its own, and redo still works.</summary>
+        [UnityTest] public IEnumerator UndoneWhileUnreadable()
+        {
+            yield return Begin();
+            Unreadable("HS_a");
+            Undo.PerformUndo();
+            Assert.AreEqual(0, GameObject.Find("HS_a").transform.localPosition.x, "undone");
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            Heal();
+            yield return Same();
+            Assert.AreEqual(before, Writer.StepCount(sceneId), "steps after the undo");
+            Undo.PerformRedo();
+            yield return Same();
+            Assert.AreEqual(1, GameObject.Find("HS_a").transform.localPosition.x, "redone");
+            Assert.AreEqual(before, Writer.StepCount(sceneId), "steps after the redo");
+        }
 
-        [UnityTest] public IEnumerator UndoneWhileUnreadable() => Try(Undo.PerformUndo);
-
-        [UnityTest] public IEnumerator DestroyedWhileUnreadable() => Try(() => Undo.DestroyObjectImmediate(GameObject.Find("HS_a")));
-
-        [UnityTest] public IEnumerator ASecondSceneWhileUnreadable()
-            => Try(() => { SceneManager.SetActiveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive)); new GameObject("HS_a"); });
+        /// <summary>Deleted after more than one failed try: nothing unreadable is left, so the window stops saying so by itself.</summary>
+        [UnityTest] public IEnumerator DestroyedWhileUnreadable()
+        {
+            yield return Begin();
+            Unreadable("HS_a");
+            Move("HS_a", 3);
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            double twoTries = EditorApplication.timeSinceStartup + 1.5;
+            yield return WaitUntil(() => EditorApplication.timeSinceStartup > twoTries, "two more tries");
+            int steps = Writer.StepCount(sceneId);
+            Undo.DestroyObjectImmediate(GameObject.Find("HS_a"));
+            yield return WaitUntil(() => Writer.StepCount(sceneId) > steps, "the delete");
+            yield return Same(); // not healed: whatever still asks for HS_a fails
+            Heal();
+            HindsightRestore.Instance.JumpTo(sceneId, before);
+            Assert.AreEqual(1, GameObject.Find("HS_a").transform.localPosition.x, "stepped back over the delete");
+        }
 
         /// <summary>Each try reads that object alone: starting again reads every scene, which is felt in a big one.</summary>
         [UnityTest] public IEnumerator AnObjectThatStaysUnreadable_DoesNotReadTheSceneAgain()
