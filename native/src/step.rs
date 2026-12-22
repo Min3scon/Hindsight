@@ -13,6 +13,7 @@
 //! writes it. Everything else, including the records of every delta, is decoded and encoded here.
 //! All lengths from the data are checked in u128 (or with `get`) before they size an allocation.
 
+use crate::{IntoPy, PyObject};
 use super::*;
 use crate::codec;
 pub(crate) use hindsight_core::step::*;
@@ -58,7 +59,7 @@ impl In<'_> {
 }
 
 pub(crate) fn input<'a>(obj: &'a Bound<'_, PyAny>) -> PyResult<In<'a>> {
-    if let Ok(b) = obj.downcast::<PyBytes>() {
+    if let Ok(b) = obj.cast::<PyBytes>() {
         return Ok(In::B(b.as_bytes()));
     }
     let buf = Buf::new(obj, false)?;
@@ -89,8 +90,8 @@ fn codec_compress<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, name: &str, st
         let inp = input(data)?;
         let b = inp.get();
         let id = resolve_name(name);
-        let out = py.allow_threads(|| codec::compress(b, id, strong)).map_err(codec_err)?;
-        Ok(PyBytes::new_bound(py, &out))
+        let out = py.detach(|| codec::compress(b, id, strong)).map_err(codec_err)?;
+        Ok(PyBytes::new(py, &out))
     })
 }
 
@@ -105,21 +106,21 @@ fn codec_decompress<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, expected: Op
             Some(e) => Some(e as u64),
             None => None,
         };
-        let out = py.allow_threads(|| codec::decompress(b, exp)).map_err(codec_err)?;
-        Ok(PyBytes::new_bound(py, &out))
+        let out = py.detach(|| codec::decompress(b, exp)).map_err(codec_err)?;
+        Ok(PyBytes::new(py, &out))
     })
 }
 
 fn snap_obj(py: Python<'_>, body: &[u8], r: &Range) -> PyResult<PyObject> {
     let b = &body[r.clone()];
     let d = parse_snapshot(b).map_err(PyValueError::new_err)?;
-    let counts = PyList::empty_bound(py);
+    let counts = PyList::empty(py);
     for (k, v) in &d.counts {
         counts.append((k, *v))?;
     }
-    let arrays = PyList::empty_bound(py);
+    let arrays = PyList::empty(py);
     for (k, dt, rg) in &d.arrays {
-        arrays.append((k, dt, PyByteArray::new_bound(py, &b[rg.clone()])))?;
+        arrays.append((k, dt, PyByteArray::new(py, &b[rg.clone()])))?;
     }
     Ok((counts, arrays).into_py(py))
 }
@@ -150,19 +151,19 @@ fn step_decode(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
         let inp = input(blob)?;
         let b = inp.get();
-        let d = py.allow_threads(|| decode(b)).map_err(err)?;
-        let deltas = PyList::empty_bound(py);
+        let d = py.detach(|| decode(b)).map_err(err)?;
+        let deltas = PyList::empty(py);
         for x in &d.deltas {
             let (ib, vb) = if x.k == 0 {
                 (py.None(), py.None())
             } else {
-                (PyByteArray::new_bound(py, &x.idx).into_py(py), PyByteArray::new_bound(py, &x.vals).into_py(py))
+                (PyByteArray::new(py, &x.idx).into_py(py), PyByteArray::new(py, &x.vals).into_py(py))
             };
             deltas.append((x.key.as_str(), x.add as u8, x.exists.0, x.exists.1, x.k, x.w, x.isz, ib, vb))?;
         }
         let snaps = match &d.snaps {
             Some(v) => {
-                let l = PyList::empty_bound(py);
+                let l = PyList::empty(py);
                 for (uid, r) in v {
                     l.append((uid.as_str(), snap_obj(py, &d.body, r)?))?;
                 }
@@ -171,7 +172,7 @@ fn step_decode(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyObject> {
             None => py.None(),
         };
         let records = match &d.records {
-            Some(r) => PyBytes::new_bound(py, &d.body[r.clone()]).into_py(py),
+            Some(r) => PyBytes::new(py, &d.body[r.clone()]).into_py(py),
             None => py.None(),
         };
         let out: Vec<PyObject> = vec![
@@ -182,7 +183,7 @@ fn step_decode(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyObject> {
             d.label.as_str().into_py(py),
             d.mode.as_str().into_py(py),
             d.target.as_str().into_py(py),
-            PyBytes::new_bound(py, &d.extra).into_py(py),
+            PyBytes::new(py, &d.extra).into_py(py),
             d.quick.into_py(py),
             deltas.into_py(py),
             opt_snap(py, &d.body, &d.before)?,
@@ -190,7 +191,7 @@ fn step_decode(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyObject> {
             snaps,
             records,
         ];
-        Ok(PyTuple::new_bound(py, out).into_py(py))
+        Ok(PyTuple::new(py, out).into_py(py))
     })
 }
 
@@ -206,7 +207,7 @@ pub(crate) fn step_info(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyO
             Some(m) if m == MAGIC_V1 => {
                 let hl = u32le(b, 4).ok_or_else(|| CorruptStep::new_err("step blob: too short"))?;
                 let hj = b.get(8..8 + hl).ok_or_else(|| CorruptStep::new_err("step blob: header cut short"))?;
-                Ok((1u8, PyBytes::new_bound(py, hj)).into_py(py))
+                Ok((1u8, PyBytes::new(py, hj)).into_py(py))
             }
             Some(m) if m == MAGIC_V3 => {
                 let h = parse_head(b).map_err(err)?;
@@ -222,7 +223,7 @@ pub(crate) fn step_info(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyO
                     h.label.into_py(py),
                     h.mode.into_py(py),
                     h.target.into_py(py),
-                    PyBytes::new_bound(py, h.extra).into_py(py),
+                    PyBytes::new(py, h.extra).into_py(py),
                     h.n_deltas.into_py(py),
                     h.before.into_py(py),
                     h.after.into_py(py),
@@ -231,7 +232,7 @@ pub(crate) fn step_info(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyO
                     h.quick.into_py(py),
                     h.records.into_py(py),
                 ];
-                Ok(PyTuple::new_bound(py, out).into_py(py))
+                Ok(PyTuple::new(py, out).into_py(py))
             }
             _ => Err(CorruptStep::new_err("step blob: not a Hindsight step (wrong header)")),
         }
@@ -270,7 +271,7 @@ impl InDelta {
 /// never do).
 fn take_deltas(deltas: &Bound<'_, PyAny>) -> PyResult<Vec<InDelta>> {
     let mut out = Vec::new();
-    for it in deltas.iter()? {
+    for it in deltas.try_iter()? {
         let (key, idx, vals, isz, w, e0, e1, add): (String, Bound<'_, PyAny>, Bound<'_, PyAny>, usize, usize, bool, bool, bool) = it?.extract()?;
         let row = check_size(isz, w)?;
         if w > MAX_WIDTH {
@@ -317,7 +318,7 @@ fn record<'py>(
             e: (bool, bool),
         }
         let mut chs = Vec::new();
-        for it in channels.iter()? {
+        for it in channels.try_iter()? {
             let (key, old, new, isz, w, e0, e1): (String, Bound<'_, PyAny>, Bound<'_, PyAny>, usize, usize, bool, bool) = it?.extract()?;
             let row = check_size(isz, w)?;
             if w > MAX_WIDTH {
@@ -341,7 +342,7 @@ fn record<'py>(
         // plain slices of the borrowed arrays: what the GIL-free part gets
         let views: Vec<(&str, Option<&[u8]>, Option<&[u8]>, usize, usize, (bool, bool))> =
             chs.iter().map(|c| (c.key.as_str(), c.old.as_ref().map(|b| b.bytes()), c.new.as_ref().map(|b| b.bytes()), c.isz, c.w, c.e)).collect();
-        let out = py.allow_threads(|| -> Result<Option<Vec<u8>>, StepErr> {
+        let out = py.detach(|| -> Result<Option<Vec<u8>>, StepErr> {
             let mut raw = Vec::new();
             let mut n = 0usize;
             for &(key, old, new, isz, w, e) in &views {
@@ -382,7 +383,7 @@ fn record<'py>(
             let l = Layout { kind, seq, time, label, mode, target, extra: exb, n_deltas: n, before: None, after: None, snaps: None, records: None, quick };
             assemble(&l, &raw, id, strong).map(Some)
         });
-        Ok(out.map_err(err)?.map(|v| PyBytes::new_bound(py, &v)))
+        Ok(out.map_err(err)?.map(|v| PyBytes::new(py, &v)))
     })
 }
 
@@ -408,7 +409,7 @@ pub(crate) struct Enc {
 }
 
 fn bufs(parts: &Bound<'_, PyAny>) -> PyResult<Vec<Buf>> {
-    parts.iter()?.map(|p| Buf::new(&p?, false)).collect()
+    parts.try_iter()?.map(|p| Buf::new(&p?, false)).collect()
 }
 
 /// The bytes of pinned buffers, joined into `out`; also their total length.
@@ -449,7 +450,7 @@ impl Enc {
             None
         } else {
             let mut v = Vec::new();
-            for it in snaps.iter()? {
+            for it in snaps.try_iter()? {
                 let (uid, sparts): (String, Bound<'_, PyAny>) = it?.extract()?;
                 v.push((uid, bufs(&sparts)?));
             }
@@ -546,8 +547,8 @@ fn step_encode<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     guard(|| {
         let e = Enc::take(kind, seq, time, label, mode, target, extra, deltas, before, after, snaps, records, quick, name, strong)?;
-        let out = py.allow_threads(|| e.encode()).map_err(err)?;
-        Ok(PyBytes::new_bound(py, &out))
+        let out = py.detach(|| e.encode()).map_err(err)?;
+        Ok(PyBytes::new(py, &out))
     })
 }
 
@@ -593,8 +594,8 @@ fn recompress<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>) -> PyResult<Option
     guard(|| {
         let inp = input(blob)?;
         let b = inp.get();
-        let r = py.allow_threads(|| recompress_core(b)).map_err(err)?;
-        Ok(r.map(|v| PyBytes::new_bound(py, &v)))
+        let r = py.detach(|| recompress_core(b)).map_err(err)?;
+        Ok(r.map(|v| PyBytes::new(py, &v)))
     })
 }
 
@@ -627,8 +628,8 @@ fn pack_record_py<'py>(
         let (iv, vv) = (ib.bytes(), vb.bytes());
         let rec = RecRef { key, exists: (e0, e1), add, isz, w, k: iv.len() / 4, idx: iv, vals: vv };
         let mut out = Vec::new();
-        py.allow_threads(|| pack_record(&rec, predict, &mut out)).map_err(err)?;
-        Ok(PyBytes::new_bound(py, &out))
+        py.detach(|| pack_record(&rec, predict, &mut out)).map_err(err)?;
+        Ok(PyBytes::new(py, &out))
     })
 }
 
@@ -643,7 +644,7 @@ fn unpack_record(py: Python<'_>, buf: &Bound<'_, PyAny>, off: usize) -> PyResult
         if off > body.len() {
             return Err(CorruptDelta::new_err("delta: too short"));
         }
-        let r = py.allow_threads(|| -> Result<(DDelta, usize), DErr> {
+        let r = py.detach(|| -> Result<(DDelta, usize), DErr> {
             let (p, next) = plan_record(body, off).map_err(DErr::Msg)?;
             Ok((decode_plan(&p)?, next))
         });
@@ -655,7 +656,7 @@ fn unpack_record(py: Python<'_>, buf: &Bound<'_, PyAny>, off: usize) -> PyResult
         let (ib, vb) = if d.k == 0 {
             (py.None(), py.None())
         } else {
-            (PyByteArray::new_bound(py, &d.idx).into_py(py), PyByteArray::new_bound(py, &d.vals).into_py(py))
+            (PyByteArray::new(py, &d.idx).into_py(py), PyByteArray::new(py, &d.vals).into_py(py))
         };
         Ok((d.key.as_str(), d.add as u8, d.exists.0, d.exists.1, d.k, d.w, d.isz, ib, vb, next).into_py(py))
     })
@@ -678,10 +679,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_strong_level, m)?)?;
     m.add_function(wrap_pyfunction!(_quick_level, m)?)?;
     let py = m.py();
-    m.add("CorruptStep", py.get_type_bound::<CorruptStep>())?;
-    m.add("UnknownEncoding", py.get_type_bound::<UnknownEncoding>())?;
-    m.add("ENCODINGS", PyTuple::new_bound(py, ENCODINGS))?;
-    m.add("CorruptBlob", py.get_type_bound::<CorruptBlob>())?;
-    m.add("CorruptDelta", py.get_type_bound::<CorruptDelta>())?;
+    m.add("CorruptStep", py.get_type::<CorruptStep>())?;
+    m.add("UnknownEncoding", py.get_type::<UnknownEncoding>())?;
+    m.add("ENCODINGS", PyTuple::new(py, ENCODINGS))?;
+    m.add("CorruptBlob", py.get_type::<CorruptBlob>())?;
+    m.add("CorruptDelta", py.get_type::<CorruptDelta>())?;
     Ok(())
 }

@@ -6,6 +6,7 @@
 //! one at a time when the thread is ready for it. Its results wait in `done` until the main thread takes them in, at
 //! its next call into the packer (provisional owner point 6, dev/RUST_PLAN.md), where the entries change as the
 //! Python worker changed them. The Python it replaces is tests/reference/store.py's `Packer`.
+use crate::PyObject;
 use std::collections::{HashSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -259,7 +260,7 @@ struct Main {
 impl Main {
     fn fail(&mut self, py: Python<'_>, e: PyErr) {
         self.errors += 1;
-        self.last_error = Some(e.value_bound(py).repr().map(|s| s.to_string()).unwrap_or_default());
+        self.last_error = Some(e.value(py).repr().map(|s| s.to_string()).unwrap_or_default());
     }
 }
 
@@ -312,7 +313,7 @@ impl Packer {
     fn take_strong(&self, py: Python<'_>, m: &mut Main, e: &Bound<'_, PyAny>, bc: &Bound<'_, PyAny>, r: Res<Option<Vec<u8>>>) {
         let r = r.map_err(py_err).and_then(|new| match new {
             Some(v) if e.getattr(intern!(py, "_bc"))?.is(bc) => {
-                e.setattr(intern!(py, "blob"), PyBytes::new_bound(py, &v))?;
+                e.setattr(intern!(py, "blob"), PyBytes::new(py, &v))?;
                 m.recompressed += 1;
                 Ok(())
             }
@@ -327,7 +328,7 @@ impl Packer {
         let r = r.map_err(py_err).and_then(|v| {
             if e.getattr(intern!(py, "step"))?.is(step) {
                 // not replaced or packed meanwhile
-                e.setattr(intern!(py, "blob"), PyBytes::new_bound(py, &v))?;
+                e.setattr(intern!(py, "blob"), PyBytes::new(py, &v))?;
                 e.setattr(intern!(py, "step"), py.None())?;
                 m.packed += 1;
                 if self.recompress {
@@ -459,7 +460,7 @@ impl Packer {
             user_idle,
             strong_max,
             step_parts,
-            wref: py.import_bound("weakref")?.getattr("ref")?.unbind(),
+            wref: py.import("weakref")?.getattr("ref")?.unbind(),
         })
     }
 
@@ -471,7 +472,7 @@ impl Packer {
             }
             {
                 let mut m = self.main()?;
-                for e in entries.iter()? {
+                for e in entries.try_iter()? {
                     let e = e?;
                     let b = e.getattr(intern!(py, "_bc"))?.get_item(0)?; // a Slice is read by index, not copied (#125)
                     if !b.is_none() && store_can_gain(py, &b)? {
@@ -542,7 +543,7 @@ impl Packer {
                 self.sh.poke(g);
             }
             let sh = &*self.sh;
-            py.allow_threads(|| {
+            py.detach(|| {
                 let g = sh.lock();
                 let mut g = match timeout {
                     None => sh.cv.wait_while(g, |s| s.pending > 0).unwrap_or_else(|e| e.into_inner()),
@@ -568,13 +569,13 @@ impl Packer {
                 self.sh.poke(g);
             }
             let sh = &*self.sh;
-            let gone = py.allow_threads(|| {
+            let gone = py.detach(|| {
                 let g = sh.lock();
                 !sh.cv.wait_timeout_while(g, Duration::from_secs(10), |s| s.alive).unwrap_or_else(|e| e.into_inner()).0.alive
             });
             if gone {
                 if let Some(t) = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    let _ = py.allow_threads(|| t.join());
+                    let _ = py.detach(|| t.join());
                 }
             }
             self.take_in(py);
@@ -635,7 +636,7 @@ impl Packer {
                 out.push(self.wref.call1(py, (e,)).unwrap_or_else(|_| py.None()));
             }
             out.extend(m.strong.iter().map(|w| w.clone_ref(py)));
-            Ok(PyList::new_bound(py, out))
+            Ok(PyList::new(py, out))
         })
     }
 
@@ -676,7 +677,7 @@ impl Packer {
             };
             self.sh.lock().tried += 1;
             let b = buf.bytes();
-            let r = py.allow_threads(|| catch_unwind(AssertUnwindSafe(|| recompress_core(b))));
+            let r = py.detach(|| catch_unwind(AssertUnwindSafe(|| recompress_core(b))));
             let r = r.map_err(|_| None).and_then(|r| r.map_err(Some));
             drop(buf);
             self.take_strong(py, &mut m, &e, &bc, r);

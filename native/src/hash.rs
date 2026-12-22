@@ -35,7 +35,7 @@ impl Hasher128 {
             }
             let (p, n) = (b.bytes().as_ptr() as usize, b.len());
             let st = &mut self.st;
-            py.allow_threads(|| {
+            py.detach(|| {
                 // SAFETY: `data` is an immutable bytes object kept alive by the caller, `b` holds its view.
                 st.update(unsafe { std::slice::from_raw_parts(p as *const u8, n) });
             });

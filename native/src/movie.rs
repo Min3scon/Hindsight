@@ -6,12 +6,13 @@
 //! BLAS and LAPACK, whose sums are their own), so results and exceptions are the reference's; only arithmetic on
 //! Python floats is done here, where IEEE gives the same bits. The arrays, histories, entries and steps stay Python
 //! objects.
+use crate::{IntoPy, PyObject};
 use pyo3::exceptions::{PyException, PyKeyError, PyIndexError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::pyclass::CompareOp;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyDict, PyFloat, PyList, PyLong, PySlice, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyDict, PyFloat, PyList, PyInt, PySlice, PyString, PyTuple};
 
 use crate::history::MeshState;
 use crate::types::unpack2;
@@ -35,15 +36,15 @@ const LIGHTS: [(&str, f64, f64, f64, f64, [f64; 3]); 3] = [
     ("rim", 140.0, 30.0, 2.4, 10.0, [1.0, 1.0, 1.0]),
 ];
 
-static NP: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static LA: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static MATH: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static OP: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static BI: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static WR: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static NP: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static LA: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static MATH: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static OP: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static BI: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static WR: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 
-fn module<'py>(py: Python<'py>, cell: &'static GILOnceCell<Py<PyModule>>, name: &str) -> PyResult<&'py Bound<'py, PyModule>> {
-    Ok(cell.get_or_try_init(py, || py.import_bound(name).map(Bound::unbind))?.bind(py))
+fn module<'py>(py: Python<'py>, cell: &'static PyOnceLock<Py<PyModule>>, name: &str) -> PyResult<&'py Bound<'py, PyModule>> {
+    Ok(cell.get_or_try_init(py, || py.import(name).map(Bound::unbind))?.bind(py))
 }
 fn np<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
     module(py, &NP, "numpy")?.getattr(name)
@@ -57,7 +58,7 @@ fn op<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
 fn math<'py>(py: Python<'py>, name: &str, x: f64) -> PyResult<f64> {
     module(py, &MATH, "math")?.getattr(name)?.call1((x,))?.extract()
 }
-fn range<'py>(py: Python<'py>, args: impl IntoPy<Py<PyTuple>>) -> PyResult<Bound<'py, PyAny>> {
+fn range<'py>(py: Python<'py>, args: impl pyo3::call::PyCallArgs<'py>) -> PyResult<Bound<'py, PyAny>> {
     module(py, &BI, "builtins")?.getattr(intern!(py, "range"))?.call1(args)
 }
 fn f64t(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
@@ -68,17 +69,17 @@ fn f32t(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
 }
 /// Python's float(x).
 fn fl(x: &Bound<'_, PyAny>) -> PyResult<f64> {
-    x.py().get_type_bound::<PyFloat>().call1((x,))?.extract()
+    x.py().get_type::<PyFloat>().call1((x,))?.extract()
 }
 /// Python's int(x).
 fn int<'py>(x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    x.py().get_type_bound::<PyLong>().call1((x,))
+    x.py().get_type::<PyInt>().call1((x,))
 }
 fn axis(py: Python<'_>, n: i64) -> PyResult<Bound<'_, PyDict>> {
     kw(py, &[("axis", n.into_py(py).into_bound(py))])
 }
 fn kw<'py>(py: Python<'py>, items: &[(&str, Bound<'py, PyAny>)]) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     for (k, v) in items {
         d.set_item(*k, v)?;
     }
@@ -90,8 +91,8 @@ fn asarray<'py>(x: &Bound<'py, PyAny>, dtype: Bound<'py, PyAny>) -> PyResult<Bou
 }
 /// np.array(values, np.float64), shaped.
 fn arr<'py>(py: Python<'py>, v: &[f64], shape: &[usize]) -> PyResult<Bound<'py, PyAny>> {
-    let a = np(py, "array")?.call1((PyList::new_bound(py, v), f64t(py)?))?;
-    if shape.len() == 1 { Ok(a) } else { a.call_method1(intern!(py, "reshape"), PyTuple::new_bound(py, shape)) }
+    let a = np(py, "array")?.call1((PyList::new(py, v), f64t(py)?))?;
+    if shape.len() == 1 { Ok(a) } else { a.call_method1(intern!(py, "reshape"), PyTuple::new(py, shape)) }
 }
 fn matmul<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     op(a.py(), "matmul")?.call1((a, b))
@@ -99,13 +100,13 @@ fn matmul<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'
 /// tuple(float(v) for v in x)
 fn floats<'py>(x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     let mut v = Vec::new();
-    for i in x.iter()? {
+    for i in x.try_iter()? {
         v.push(fl(&i?)?);
     }
-    Ok(PyTuple::new_bound(x.py(), v))
+    Ok(PyTuple::new(x.py(), v))
 }
 fn pf(py: Python<'_>, x: f64) -> Bound<'_, PyAny> {
-    PyFloat::new_bound(py, x).into_any()
+    PyFloat::new(py, x).into_any()
 }
 fn pmax(a: f64, b: f64) -> f64 {
     if b > a { b } else { a } // Python's max(a, b)
@@ -116,7 +117,7 @@ fn pmin(a: f64, b: f64) -> f64 {
 /// `a, b, c = (conv(v) for v in it)`: the item past the n-th is converted before the unpacking fails.
 fn unpack<'py>(it: &Bound<'py, PyAny>, n: usize, conv: &dyn Fn(Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>)
     -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let mut iter = it.iter()?;
+    let mut iter = it.try_iter()?;
     let mut out = Vec::with_capacity(n);
     while out.len() < n {
         match iter.next() {
@@ -136,7 +137,7 @@ fn pair<'py>(x: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, P
 }
 /// `with np.errstate(**kw): f()`
 fn errstate<'py, T>(py: Python<'py>, keys: &[&str], f: impl FnOnce() -> PyResult<T>) -> PyResult<T> {
-    let ign = PyString::new_bound(py, "ignore").into_any();
+    let ign = PyString::new(py, "ignore").into_any();
     let d = kw(py, &keys.iter().map(|k| (*k, ign.clone())).collect::<Vec<_>>())?;
     let cm = np(py, "errstate")?.call((), Some(&d))?;
     cm.call_method0(intern!(py, "__enter__"))?;
@@ -148,13 +149,13 @@ fn is_exc<E: pyo3::PyTypeInfo>(py: Python<'_>, e: &PyErr) -> bool {
     e.is_instance_of::<E>(py)
 }
 fn d_true() -> PyObject {
-    Python::with_gil(|py| true.into_py(py))
+    Python::attach(|py| true.into_py(py))
 }
 fn d_f(x: f64) -> PyObject {
-    Python::with_gil(|py| x.into_py(py))
+    Python::attach(|py| x.into_py(py))
 }
 fn d_i(x: i64) -> PyObject {
-    Python::with_gil(|py| x.into_py(py))
+    Python::attach(|py| x.into_py(py))
 }
 
 // ------------------------------------------------------------------ camera
@@ -168,8 +169,8 @@ fn view_basis<'py>(py: Python<'py>, azimuth: &Bound<'py, PyAny>, elevation: &Bou
         let (ce, se) = (pf(py, math(py, "cos", el)?), pf(py, math(py, "sin", el)?));
         // Python floats and numpy for the arithmetic: a NaN's sign and payload come out as theirs
         let array = np(py, "array")?;
-        let back = array.call1((PyList::new_bound(py, [sa.mul(&ce)?, ca.neg()?.mul(&ce)?, se]), f64t(py)?))?;
-        let right = array.call1((PyList::new_bound(py, [ca, sa, pf(py, 0.0)]), f64t(py)?))?;
+        let back = array.call1((PyList::new(py, [sa.mul(&ce)?, ca.neg()?.mul(&ce)?, se]), f64t(py)?))?;
+        let right = array.call1((PyList::new(py, [ca, sa, pf(py, 0.0)]), f64t(py)?))?;
         let up = np(py, "cross")?.call1((&back, &right))?;
         let up = op(py, "itruediv")?.call1((&up, la(py, "norm")?.call1((&up,))?))?;
         np(py, "column_stack")?.call1(((right, up, back),))
@@ -187,7 +188,7 @@ fn lens_tangents<'py>(py: Python<'py>, lens_mm: &Bound<'py, PyAny>, sensor_width
     let fx = pf(py, pmax(fl(res_x)?, 1.0)).mul(pmax(fl(aspect_x.bind(py))?, 1e-6))?;
     let fy = pf(py, pmax(fl(res_y)?, 1.0)).mul(pmax(fl(aspect_y.bind(py))?, 1e-6))?;
     // compared as a Python str: a lone surrogate has no Rust String
-    let fit = py.get_type_bound::<PyString>().call1((sensor_fit,))?.call_method0(intern!(py, "upper"))?;
+    let fit = py.get_type::<PyString>().call1((sensor_fit,))?.call_method0(intern!(py, "upper"))?;
     let (horizontal, sensor) = if fit.eq("VERTICAL")? {
         (false, fl(sensor_height)?)
     } else if fit.eq("HORIZONTAL")? {
@@ -283,7 +284,7 @@ fn extents<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, basis: &Bound<'py, 
         let _ = chunk; // unused, kept for callers
         let Some(p) = flat_points(py, points)? else { return Ok(py.None()) };
         let b = asarray(basis, f64t(py)?)?.get_item(py.None())?;
-        let tt = PyList::new_bound(py, [(fl(tan_x)?, fl(tan_y)?)]);
+        let tt = PyList::new(py, [(fl(tan_x)?, fl(tan_y)?)]);
         let (b, t, out) = views(py, &b, &tt)?;
         if crate::framing::extents_into(py, &p, None, &b, &t, &out)? == 0 {
             return Ok(py.None());
@@ -300,13 +301,13 @@ fn shifted<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>, offset: &Bound<'py, Py
         if ext.is_none() {
             return Ok(py.None());
         }
-        let o = unpack(offset, 3, &|v| Ok(PyFloat::new_bound(v.py(), fl(&v)?).into_any()))?;
+        let o = unpack(offset, 3, &|v| Ok(PyFloat::new(v.py(), fl(&v)?).into_any()))?;
         let (ox, oy, oz) = (&o[0], &o[1], &o[2]);
         let (tx, ty) = (fl(tan_x)?, fl(tan_y)?);
         let e = asarray(ext, f64t(py)?)?;
         let v = [ox.add(oz.mul(tx)?)?, ox.neg()?.add(oz.mul(tx)?)?, oy.add(oz.mul(ty)?)?, oy.neg()?.add(oz.mul(ty)?)?,
                  oz.clone(), oz.clone()]; // Python floats: a NaN's sign comes out as theirs
-        let add = np(py, "array")?.call1((PyList::new_bound(py, v), f64t(py)?))?;
+        let add = np(py, "array")?.call1((PyList::new(py, v), f64t(py)?))?;
         Ok(e.add(add)?.unbind())
     })
 }
@@ -397,9 +398,9 @@ fn fit<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>, basis: &Bound<'py, PyAny>,
         let cz = pmax(pmax((a + b) / (2.0 * tx), (c + d) / (2.0 * ty)), zmax + md);
         let m = asarray(basis, f64t(py)?)?;
         let zmid = (zmin + zmax) * 0.5;
-        let loc = matmul(&m, &np(py, "array")?.call1((PyList::new_bound(py, [cx, cy, cz]),))?)?;
-        let ctr = matmul(&m, &np(py, "array")?.call1((PyList::new_bound(py, [cx, cy, zmid]),))?)?;
-        let out = PyDict::new_bound(py);
+        let loc = matmul(&m, &np(py, "array")?.call1((PyList::new(py, [cx, cy, cz]),))?)?;
+        let ctr = matmul(&m, &np(py, "array")?.call1((PyList::new(py, [cx, cy, zmid]),))?)?;
+        let out = PyDict::new(py);
         out.set_item("location", floats(&loc)?)?;
         out.set_item("near", cz - zmax)?;
         out.set_item("far", cz - zmin)?;
@@ -427,7 +428,7 @@ fn bounds<'py>(py: Python<'py>, points: &Bound<'py, PyAny>) -> PyResult<PyObject
                     && fin.call1((&hi,))?.call_method0(intern!(py, "all"))?.is_truthy()? {
                     let lo = lo.call_method1(intern!(py, "astype"), (f64t(py)?,))?;
                     let hi = hi.call_method1(intern!(py, "astype"), (f64t(py)?,))?;
-                    return Ok(Some(PyTuple::new_bound(py, [lo, hi]).into_any().unbind()));
+                    return Ok(Some(PyTuple::new(py, [lo, hi]).into_any().unbind()));
                 }
             }
             Ok(None)
@@ -442,7 +443,7 @@ fn bounds<'py>(py: Python<'py>, points: &Bound<'py, PyAny>) -> PyResult<PyObject
         let ax = axis(py, 0)?;
         let lo = p.call_method(intern!(py, "min"), (), Some(&ax))?;
         let hi = p.call_method(intern!(py, "max"), (), Some(&ax))?;
-        Ok(PyTuple::new_bound(py, [lo, hi]).into_any().unbind())
+        Ok(PyTuple::new(py, [lo, hi]).into_any().unbind())
     })
 }
 
@@ -454,7 +455,7 @@ fn merge_bounds<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAn
         let two = |x: &Bound<'py, PyAny>| -> PyResult<PyObject> {
             let lo = array.call1((x.get_item(0)?, f64t(py)?))?;
             let hi = array.call1((x.get_item(1)?, f64t(py)?))?;
-            Ok(PyTuple::new_bound(py, [lo, hi]).into_any().unbind())
+            Ok(PyTuple::new(py, [lo, hi]).into_any().unbind())
         };
         if a.is_none() {
             return if b.is_none() { Ok(py.None()) } else { two(b) };
@@ -464,7 +465,7 @@ fn merge_bounds<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, b: &Bound<'py, PyAn
         }
         let lo = np(py, "minimum")?.call1((asarray(&a.get_item(0)?, f64t(py)?)?, asarray(&b.get_item(0)?, f64t(py)?)?))?;
         let hi = np(py, "maximum")?.call1((asarray(&a.get_item(1)?, f64t(py)?)?, asarray(&b.get_item(1)?, f64t(py)?)?))?;
-        Ok(PyTuple::new_bound(py, [lo, hi]).into_any().unbind())
+        Ok(PyTuple::new(py, [lo, hi]).into_any().unbind())
     })
 }
 
@@ -475,16 +476,16 @@ fn light_rig<'py>(py: Python<'py>, basis: &Bound<'py, PyAny>, center: &Bound<'py
     -> PyResult<Bound<'py, PyList>> {
     guard(|| {
         let m = asarray(basis, f64t(py)?)?;
-        let col = |j: usize| m.get_item((PySlice::full_bound(py), j));
+        let col = |j: usize| m.get_item((PySlice::full(py), j));
         let (right, up, back) = (col(0)?, col(1)?, col(2)?);
         let c = asarray(center, f64t(py)?)?.call_method1(intern!(py, "reshape"), (3,))?;
         let mut r = fl(radius)?;
         if !(r.is_finite() && r > 0.0) {
             r = 1.0;
         }
-        let out = PyList::empty_bound(py);
+        let out = PyList::empty(py);
         let (itruediv, norm) = (op(py, "itruediv")?, la(py, "norm")?);
-        let f = |x: f64| PyFloat::new_bound(py, x);
+        let f = |x: f64| PyFloat::new(py, x);
         for (role, az, el, strength, angle, color) in LIGHTS {
             let (az, el) = (az * DEG, el * DEG);
             // unit vector from the model toward the lamp; az 0 el 0 = toward the camera
@@ -492,13 +493,13 @@ fn light_rig<'py>(py: Python<'py>, basis: &Bound<'py, PyAny>, center: &Bound<'py
             let toward = f(math(py, "cos", el)?).mul(inner)?.add(f(math(py, "sin", el)?).mul(&up)?)?;
             let toward = itruediv.call1((&toward, norm.call1((&toward,))?))?;
             let d = toward.neg()?;
-            let lamp = PyDict::new_bound(py);
+            let lamp = PyDict::new(py);
             lamp.set_item("role", role)?;
             lamp.set_item("direction", floats(&d)?)?;
             lamp.set_item("location", floats(&c.sub(d.mul(LIGHT_DISTANCE)?.mul(r)?)?)?)?;
             lamp.set_item("strength", strength)?;
             lamp.set_item("angle", angle * DEG)?;
-            lamp.set_item("color", PyTuple::new_bound(py, color))?;
+            lamp.set_item("color", PyTuple::new(py, color))?;
             out.append(lamp)?;
         }
         Ok(out)
@@ -546,7 +547,7 @@ fn ball_extents<'py>(py: Python<'py>, radius: &Bound<'py, PyAny>, basis: &Bound<
         let (tx, ty) = (fl(tan_x)?, fl(tan_y)?);
         let n = row_norms(py, &b, tx, ty)?.mul(r)?;
         let v = [n.get_item(0)?, n.get_item(1)?, n.get_item(2)?, n.get_item(3)?, n.get_item(4)?.neg()?, n.get_item(4)?];
-        np(py, "array")?.call1((PyList::new_bound(py, v), f64t(py)?))
+        np(py, "array")?.call1((PyList::new(py, v), f64t(py)?))
     })
 }
 
@@ -556,20 +557,20 @@ fn box_from_extents<'py>(py: Python<'py>, ext: &Bound<'py, PyAny>) -> PyResult<B
     guard(|| {
         let e = asarray(ext, f64t(py)?)?;
         let array = np(py, "array")?;
-        let lo = array.call1((PyList::new_bound(py, [e.get_item(1)?.neg()?, e.get_item(3)?.neg()?, e.get_item(4)?]),))?;
-        let hi = array.call1((PyList::new_bound(py, [e.get_item(0)?, e.get_item(2)?, e.get_item(5)?]),))?;
-        Ok(PyTuple::new_bound(py, [lo, hi]))
+        let lo = array.call1((PyList::new(py, [e.get_item(1)?.neg()?, e.get_item(3)?.neg()?, e.get_item(4)?]),))?;
+        let hi = array.call1((PyList::new(py, [e.get_item(0)?, e.get_item(2)?, e.get_item(5)?]),))?;
+        Ok(PyTuple::new(py, [lo, hi]))
     })
 }
 
 // ------------------------------------------------------------------ modifiers
 fn corners<'py>(py: Python<'py>, lo: &Bound<'py, PyAny>, hi: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let v = [lo.get_item(0)?, hi.get_item(0)?, lo.get_item(1)?, hi.get_item(1)?, lo.get_item(2)?, hi.get_item(2)?];
-    let rows = PyList::empty_bound(py);
+    let rows = PyList::empty(py);
     for x in 0..2 {
         for y in 0..2 {
             for z in 0..2 {
-                rows.append(PyList::new_bound(py, [&v[x], &v[2 + y], &v[4 + z]]))?;
+                rows.append(PyList::new(py, [&v[x], &v[2 + y], &v[4 + z]]))?;
             }
         }
     }
@@ -607,8 +608,8 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
         let lo0 = asarray(base_lo, f64t(py)?)?;
         let hi0 = asarray(base_hi, f64t(py)?)?;
         let (minimum, maximum, vstack) = (np(py, "minimum")?, np(py, "maximum")?, np(py, "vstack")?);
-        let s3 = PySlice::new_bound(py, 0, 3, 1);
-        for m in stack.iter()? {
+        let s3 = PySlice::new(py, 0, 3, 1);
+        for m in stack.try_iter()? {
             let m = m?;
             let kind = m.get_item(0)?;
             if kind.eq("MIRROR")? {
@@ -616,7 +617,7 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
                 let fr = asarray(&m.get_item(2)?, f64t(py)?)?;
                 let inv = match la(py, "inv")?.call1((&fr,)) {
                     Ok(v) => v,
-                    Err(e) if e.is_instance_bound(py, &la(py, "LinAlgError")?) => continue, // a flat mirror object
+                    Err(e) if e.is_instance(py, &la(py, "LinAlgError")?) => continue, // a flat mirror object
                     Err(e) => return Err(e),
                 };
                 for ax in 0..3usize {
@@ -675,8 +676,8 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
                 let shifts = count.sub(1)?.mul(cnst.add(corners(py, &rel.mul(&low)?, &rel.mul(&size)?)?)?)?;
                 let mut next = Vec::with_capacity(groups.len());
                 for (l, z) in groups {
-                    let parts = PyList::new_bound(py, [&z]);
-                    for s in shifts.iter()? {
+                    let parts = PyList::new(py, [&z]);
+                    for s in shifts.try_iter()? {
                         parts.append(z.add(s?)?)?;
                     }
                     next.push((l, vstack.call1((parts,))?));
@@ -684,16 +685,16 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
                 groups = next;
             }
             // anything else: left to the reach
-            let merged = PyDict::new_bound(py);
+            let merged = PyDict::new(py);
             for (l, z) in &groups {
                 let key = np(py, "round")?.call1((l, 9))?.call_method0(intern!(py, "tobytes"))?;
                 match merged.get_item(&key)? {
                     Some(had) => {
                         let had0 = had.get_item(0)?;
-                        let joined = vstack.call1((PyList::new_bound(py, [had.get_item(1)?, z.clone()]),))?;
-                        merged.set_item(&key, PyTuple::new_bound(py, [had0, joined]))?;
+                        let joined = vstack.call1((PyList::new(py, [had.get_item(1)?, z.clone()]),))?;
+                        merged.set_item(&key, PyTuple::new(py, [had0, joined]))?;
                     }
-                    None => merged.set_item(&key, PyTuple::new_bound(py, [l, z]))?,
+                    None => merged.set_item(&key, PyTuple::new(py, [l, z]))?,
                 }
             }
             if merged.len() > MAX_GROUPS {
@@ -705,9 +706,9 @@ fn envelope<'py>(py: Python<'py>, stack: &Bound<'py, PyAny>, base_lo: &Bound<'py
             }
             groups = next;
         }
-        let out = PyList::empty_bound(py);
+        let out = PyList::empty(py);
         for (l, z) in groups {
-            out.append(PyTuple::new_bound(py, [l, z]))?;
+            out.append(PyTuple::new(py, [l, z]))?;
         }
         Ok(out.into_any().unbind())
     })
@@ -728,7 +729,7 @@ fn directions_<'py>(py: Python<'py>, extra: &Bound<'py, PyAny>) -> PyResult<Boun
     let mut d = arr(py, &v, &[v.len() / 3, 3])?;
     if !extra.is_none() {
         let e = asarray(extra, f64t(py)?)?.call_method1(intern!(py, "reshape"), (-1, 3))?;
-        d = np(py, "vstack")?.call1((PyList::new_bound(py, [d, e]),))?;
+        d = np(py, "vstack")?.call1((PyList::new(py, [d, e]),))?;
     }
     let n = la(py, "norm")?.call((&d,), Some(&axis(py, 1)?))?;
     let keep = n.rich_compare(1e-12, CompareOp::Gt)?;
@@ -763,21 +764,21 @@ fn support<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, dirs: &Bound<'py, P
     let m = d.getattr(intern!(py, "shape"))?.get_item(1)?;
     let out = np(py, "full")?.call1((&m, f64::NEG_INFINITY))?;
     let (cont, f32c, iadd) = (np(py, "ascontiguousarray")?, f32t(py)?, op(py, "iadd")?);
-    for a in range(py, (0, p.len()?, chunk))?.iter()? {
+    for a in range(py, (0, p.len()?, chunk))?.try_iter()? {
         let a: usize = a?.extract()?;
-        let c = p.get_item(PySlice::new_bound(py, a as isize, (a + chunk) as isize, 1))?;
-        let cols = [0usize, 1, 2].map(|i| c.get_item((PySlice::full_bound(py), i)).and_then(|x| cont.call1((x,))));
+        let c = p.get_item(PySlice::new(py, a as isize, (a + chunk) as isize, 1))?;
+        let cols = [0usize, 1, 2].map(|i| c.get_item((PySlice::full(py), i)).and_then(|x| cont.call1((x,))));
         let [x, y, z] = cols;
         let (x, y, z) = (x?, y?, z?);
         errstate(py, &["invalid", "over"], || {
-            for j in range(py, (&m,))?.iter()? {
+            for j in range(py, (&m,))?.try_iter()? {
                 let j = j?;
-                let dj = unpack(&d.get_item((PySlice::full_bound(py), &j))?, 3, &|v| f32c.call1((v,)))?;
+                let dj = unpack(&d.get_item((PySlice::full(py), &j))?, 3, &|v| f32c.call1((v,)))?;
                 let v = x.mul(&dj[0])?;
                 let v = iadd.call1((v, y.mul(&dj[1])?))?;
                 let v = iadd.call1((v, z.mul(&dj[2])?))?;
                 let o = out.get_item(&j)?;
-                let vm = PyFloat::new_bound(py, fl(&v.call_method0(intern!(py, "max"))?)?).into_any();
+                let vm = PyFloat::new(py, fl(&v.call_method0(intern!(py, "max"))?)?).into_any();
                 out.set_item(&j, if vm.gt(&o)? { vm } else { o })?;
             }
             Ok(())
@@ -802,9 +803,9 @@ fn reach<'py>(py: Python<'py>, evaluated: &Bound<'py, PyAny>, base: &Bound<'py, 
         };
         let m = u.getattr(intern!(py, "shape"))?.get_item(1)?;
         let s_ev = support(py, &ev, &u)?;
-        let parts = PyList::empty_bound(py);
+        let parts = PyList::empty(py);
         let mut k = 0usize;
-        for g in groups.iter()? {
+        for g in groups.try_iter()? {
             let (l, _z) = pair(&g?)?;
             parts.append(matmul(&asarray(&l, f64t(py)?)?.getattr(intern!(py, "T"))?, &u)?)?;
             k += 1;
@@ -812,8 +813,8 @@ fn reach<'py>(py: Python<'py>, evaluated: &Bound<'py, PyAny>, base: &Bound<'py, 
         let wide = np(py, "concatenate")?.call((parts,), Some(&axis(py, 1)?))?;
         let s_b = support(py, &bs, &wide)?.call_method1(intern!(py, "reshape"), (groups.len()?, &m))?;
         let _ = k;
-        let zs = PyList::empty_bound(py);
-        for g in groups.iter()? {
+        let zs = PyList::empty(py);
+        for g in groups.try_iter()? {
             let (_l, z) = pair(&g?)?;
             zs.append(matmul(&asarray(&z, f64t(py)?)?, &u)?.call_method1(intern!(py, "max"), (0,))?)?;
         }
@@ -856,10 +857,10 @@ fn extents_radii<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, radii: &Bound
         let g = row_norms(py, &b, tx, ty)?; // |b @ f_i|: what a unit ball adds along f_i
         let mut out = py.None().into_bound(py);
         let (maxf, minf, fin) = (np(py, "max")?, np(py, "min")?, np(py, "isfinite")?);
-        for a in range(py, (0, p.len()?, chunk.bind(py)))?.iter()? {
+        for a in range(py, (0, p.len()?, chunk.bind(py)))?.try_iter()? {
             let a = a?;
             let end = a.add(chunk.bind(py))?;
-            let sl = py.get_type_bound::<PySlice>().call1((&a, &end))?; // Python ints: a chunk may pass 64 bits
+            let sl = py.get_type::<PySlice>().call1((&a, &end))?; // Python ints: a chunk may pass 64 bits
             let (mut c, mut rr) = errstate(py, &["invalid", "over"], || {
                 let c = matmul(&p.get_item(&sl)?.call_method1(intern!(py, "astype"), (f64t(py)?,))?, &b)?;
                 let rr = np(py, "maximum")?.call1((r.get_item(&sl)?.call_method1(intern!(py, "astype"), (f64t(py)?,))?, 0.0))?;
@@ -874,7 +875,7 @@ fn extents_radii<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, radii: &Bound
             if c.len()? == 0 {
                 continue;
             }
-            let col = |i: usize| c.get_item((PySlice::full_bound(py), i));
+            let col = |i: usize| c.get_item((PySlice::full(py), i));
             let (x, y, z) = (col(0)?, col(1)?, col(2)?);
             let zx = z.mul(tx)?;
             let zy = z.mul(ty)?;
@@ -887,7 +888,7 @@ fn extents_radii<'py>(py: Python<'py>, points: &Bound<'py, PyAny>, radii: &Bound
                 minf.call1((z.sub(rg(4)?)?,))?,
                 maxf.call1((z.add(rg(4)?)?,))?,
             ];
-            let e = np(py, "array")?.call1((PyList::new_bound(py, e), f64t(py)?))?;
+            let e = np(py, "array")?.call1((PyList::new(py, e), f64t(py)?))?;
             out = if out.is_none() { e } else { merge_(py, &out, &e)? };
         }
         Ok(out.unbind())
@@ -909,7 +910,7 @@ fn cross<'py>(py: Python<'py>, ms: &Bound<'py, PyAny>, step: &Bound<'py, PyAny>,
     }
     if kind.eq(DELTA)? {
         let nverts = int(&ms.getattr(intern!(py, "counts"))?.call_method1(intern!(py, "get"), ("POINT", 0))?)?;
-        for d in step.getattr(intern!(py, "deltas"))?.iter()? {
+        for d in step.getattr(intern!(py, "deltas"))?.try_iter()? {
             let d = d?;
             if d.getattr(intern!(py, "key"))?.ne(pos_key(py))? {
                 continue;
@@ -943,13 +944,13 @@ fn cross<'py>(py: Python<'py>, ms: &Bound<'py, PyAny>, step: &Bound<'py, PyAny>,
 
 /// dict(x)
 fn dict<'py>(py: Python<'py>, x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    py.get_type_bound::<PyDict>().call1((x,))
+    py.get_type::<PyDict>().call1((x,))
 }
 
 /// {POSITION_KEY: np.array(p, dtype=np.float32, copy=True).reshape(-1)}
 fn copy_arrays<'py>(py: Python<'py>, p: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     let a = np(py, "array")?.call((p,), Some(&kw(py, &[("dtype", f32t(py)?), ("copy", true.into_py(py).into_bound(py))])?))?;
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item(pos_key(py), a.call_method1(intern!(py, "reshape"), (-1,))?)?;
     Ok(d)
 }
@@ -976,10 +977,10 @@ fn walk<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<'py, PyAny>, 
              pos0: &Bound<'py, PyAny>, n: isize, cur: isize,
              each: &mut dyn FnMut(&Bound<'py, PyAny>, Vec<Bound<'py, PyAny>>) -> PyResult<Option<PyObject>>)
     -> PyResult<Option<PyObject>> {
-    let ms_t = py.get_type_bound::<MeshState>();
+    let ms_t = py.get_type::<MeshState>();
     for (forward, order) in [(false, range(py, (cur - 1, -1, -1))?), (true, range(py, (cur, n))?)] {
         let ms = ms_t.call1((dict(py, &state.getattr(intern!(py, "counts"))?)?, copy_arrays(py, pos0)?))?;
-        for i in order.iter()? {
+        for i in order.try_iter()? {
             let i = i?;
             let r = (|| -> PyResult<Option<Option<PyObject>>> {
                 let e = h.getattr(intern!(py, "entries"))?.get_item(&i)?;
@@ -1033,7 +1034,7 @@ fn history_vertex_reach<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bou
                 return Ok(Some(py.None()));
             }
             for idx in changed {
-                let sel = if idx.is_none() { PySlice::full_bound(py).into_any() } else { idx };
+                let sel = if idx.is_none() { PySlice::full(py).into_any() } else { idx };
                 let d = errstate(py, &["invalid", "over"], || {
                     let diff = a.get_item(&sel)?.sub(rf.get_item(&sel)?)?.call_method1(intern!(py, "astype"), (f64t(py)?,))?;
                     sqrt.call1((diff.pow(2, py.None())?.call_method(intern!(py, "sum"), (), Some(&ax1))?,))
@@ -1104,9 +1105,9 @@ fn target_positions_<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<
     if mt.lt(0)? || mt.gt(n)? {
         return Ok(py.None());
     }
-    let arrays = PyDict::new_bound(py);
+    let arrays = PyDict::new(py);
     arrays.set_item(pos_key(py), np(py, "array")?.call((&pos,), Some(&kw(py, &[("dtype", f32t(py)?), ("copy", true.into_py(py).into_bound(py))])?))?)?;
-    let ms = py.get_type_bound::<MeshState>().call1((dict(py, &state.getattr(intern!(py, "counts"))?)?, arrays))?;
+    let ms = py.get_type::<MeshState>().call1((dict(py, &state.getattr(intern!(py, "counts"))?)?, arrays))?;
     let cur = int(&h.getattr(intern!(py, "cursor"))?)?;
     let (order, forward) = if mt.lt(&cur)? {
         (range(py, (cur.sub(1)?, mt.sub(1)?, -1))?, false)
@@ -1115,7 +1116,7 @@ fn target_positions_<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<
     };
     let nverts = ms.getattr(intern!(py, "arrays"))?.get_item(pos_key(py))?.getattr(intern!(py, "size"))?.floor_div(3)?;
     let r = (|| -> PyResult<bool> {
-        for i in order.iter()? {
+        for i in order.try_iter()? {
             let e = h.getattr(intern!(py, "entries"))?.get_item(i?)?;
             let kind = e.getattr(intern!(py, "kind"))?;
             if kind.eq(JOIN)? {
@@ -1131,7 +1132,7 @@ fn target_positions_<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<
             if step.getattr(intern!(py, "kind"))?.ne(DELTA)? {
                 return Ok(false);
             }
-            for d in step.getattr(intern!(py, "deltas"))?.iter()? {
+            for d in step.getattr(intern!(py, "deltas"))?.try_iter()? {
                 let d = d?;
                 if d.getattr(intern!(py, "key"))?.ne(pos_key(py))? {
                     continue;
@@ -1192,7 +1193,7 @@ fn cached_target<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, st: &Bound<'py, Py
             } else {
                 py.None().into_bound(py)
             };
-            Ok(Some((mt.clone(), PyTuple::new_bound(py, [mt, at, first, pts]).into_any())))
+            Ok(Some((mt.clone(), PyTuple::new(py, [mt, at, first, pts]).into_any())))
         })();
         let (mt, key) = match k {
             Ok(Some(v)) => v,
@@ -1205,8 +1206,8 @@ fn cached_target<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, st: &Bound<'py, Py
         if !hit.is_none() && hit.get_item(0)?.call0()?.is(h) && hit.get_item(1)?.eq(&key)? {
             let cur = int(&h.getattr(intern!(py, "cursor"))?)?;
             let (lo, hi) = if mt.lt(&cur)? { (mt, cur) } else { (cur, mt) };
-            let span = h.getattr(intern!(py, "entries"))?.get_item(py.get_type_bound::<PySlice>().call1((lo, hi))?)?;
-            for e in span.iter()? {
+            let span = h.getattr(intern!(py, "entries"))?.get_item(py.get_type::<PySlice>().call1((lo, hi))?)?;
+            for e in span.try_iter()? {
                 let e = e?;
                 if e.getattr(intern!(py, "kind"))?.eq(JOIN)?
                     || (e.getattr(intern!(py, "kind"))?.eq(TOPO)? && e.getattr(intern!(py, "target"))?.eq(uid)?) {
@@ -1223,7 +1224,7 @@ fn cached_target<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, st: &Bound<'py, Py
         let target = np(py, "ascontiguousarray")?.call((target,), Some(&kw(py, &[("dtype", f32t(py)?)])?))?;
         target.getattr(intern!(py, "flags"))?.setattr(intern!(py, "writeable"), false)?;
         let wref = module(py, &WR, "weakref")?.getattr(intern!(py, "ref"))?.call1((h,))?;
-        targets.set_item(uid, PyTuple::new_bound(py, [wref, key, target.clone()]))?;
+        targets.set_item(uid, PyTuple::new(py, [wref, key, target.clone()]))?;
         Ok(target.unbind())
     })
 }
@@ -1235,7 +1236,7 @@ fn bad(xs: &[&Bound<'_, PyAny>]) -> PyResult<bool> {
     for x in xs {
         let py = x.py();
         let kind = np(py, "asarray")?.call1((*x,))?.getattr(intern!(py, "dtype"))?.getattr(intern!(py, "kind"))?;
-        if PyString::new_bound(py, "fc").contains(kind)?
+        if PyString::new(py, "fc").contains(kind)?
             && !np(py, "isfinite")?.call1((*x,))?.call_method0(intern!(py, "all"))?.is_truthy()?
         {
             return Ok(true);
@@ -1253,8 +1254,8 @@ fn bone_scale<'py>(py: Python<'py>, pairs: &Bound<'py, PyAny>) -> PyResult<f64> 
     guard(|| {
         let mut s = 1.0f64;
         let (pinv, norm) = (la(py, "pinv")?, la(py, "norm")?);
-        let s3 = PySlice::new_bound(py, 0, 3, 1);
-        for p in pairs.iter()? {
+        let s3 = PySlice::new(py, 0, 3, 1);
+        for p in pairs.try_iter()? {
             let (pose, rest) = pair(&p?)?;
             if bad(&[&pose, &rest])? {
                 return Ok(f64::INFINITY);
@@ -1284,7 +1285,7 @@ fn similarity_error<'py>(py: Python<'py>, arm: &Bound<'py, PyAny>, ob: &Bound<'p
         if bad(&[&m])? {
             return Ok(f64::INFINITY);
         }
-        let s3 = PySlice::new_bound(py, 0, 3, 1);
+        let s3 = PySlice::new(py, 0, 3, 1);
         let no_uv = kw(py, &[("compute_uv", false.into_py(py).into_bound(py))])?;
         let sv = la(py, "svd")?.call((m.get_item((&s3, &s3))?,), Some(&no_uv))?;
         // indexed in the Python's order (sv[-1] first), so an empty sv raises the same IndexError

@@ -9,13 +9,14 @@
 //! persist.py calls `format5_setup(itself)` at import: its PART_LIMIT, WRITER, SAVE_WORK, ENCODED_ON_THREADS,
 //! _ENCODE_THREADS, _PAR_MIN_BYTES, NEWER_STEP_LABEL, NewerFormatError, Slice, crc32, _is_unknown and _N (the engine)
 //! are read from it at each call, as the Python read its globals (tests set them).
+use crate::{IntoPy, PyObject};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PyModule, PySet, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
@@ -31,8 +32,8 @@ const MOST_STEPS: usize = 1 << 22;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
-static MODS: [GILOnceCell<Py<PyModule>>; 5] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
-                                               GILOnceCell::new(), GILOnceCell::new()];
+static MODS: [PyOnceLock<Py<PyModule>>; 5] = [PyOnceLock::new(), PyOnceLock::new(), PyOnceLock::new(),
+                                               PyOnceLock::new(), PyOnceLock::new()];
 const NAMES: [&str; 5] = ["builtins", "numpy", "weakref", "concurrent.futures", "itertools"];
 const BUILTINS: usize = 0;
 const NUMPY: usize = 1;
@@ -41,7 +42,7 @@ const FUTURES: usize = 3;
 const ITERTOOLS: usize = 4;
 
 fn imp(py: Python<'_>, k: usize) -> PyResult<&Bound<'_, PyModule>> {
-    Ok(MODS[k].get_or_try_init(py, || py.import_bound(NAMES[k]).map(Bound::unbind))?.bind(py))
+    Ok(MODS[k].get_or_try_init(py, || py.import(NAMES[k]).map(Bound::unbind))?.bind(py))
 }
 
 fn builtin<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
@@ -107,7 +108,7 @@ fn meta_json_default<'py>(py: Python<'py>, o: &Bound<'py, PyAny>) -> PyResult<Bo
 }
 
 fn dumps<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let kw = PyDict::new_bound(py);
+    let kw = PyDict::new(py);
     kw.set_item(intern!(py, "separators"), (",", ":"))?;
     kw.set_item(intern!(py, "default"), engine(py)?.getattr(intern!(py, "meta_json_default"))?)?;
     crate::stepjson::exact(py)?.getattr(intern!(py, "dumps"))?.call((obj,), Some(&kw))?.call_method1(intern!(py, "encode"), ("utf-8",))
@@ -122,12 +123,12 @@ fn loads<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyA
 #[pyfunction]
 fn meta_for_json<'py>(py: Python<'py>, meta: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     guard(|| {
-        let src = if meta.is_truthy()? { meta.clone() } else { PyDict::new_bound(py).into_any() };
+        let src = if meta.is_truthy()? { meta.clone() } else { PyDict::new(py).into_any() };
         let m = builtin(py, intern!(py, "dict"))?.call1((src,))?;
         let extra = m.call_method1(intern!(py, "get"), (intern!(py, "extra"),))?;
-        if let Ok(x) = extra.downcast::<PyDict>() {
+        if let Ok(x) = extra.cast::<PyDict>() {
             if x.contains(intern!(py, "_snapshots"))? {
-                let kept = PyDict::new_bound(py);
+                let kept = PyDict::new(py);
                 for (k, v) in x.iter() {
                     if k.ne(intern!(py, "_snapshots"))? {
                         kept.set_item(k, v)?;
@@ -145,7 +146,7 @@ fn meta_for_json<'py>(py: Python<'py>, meta: &Bound<'py, PyAny>) -> PyResult<Bou
 fn hist_doc<'py>(py: Python<'py>, h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     guard(|| {
         let mt = h.getattr(intern!(py, "morph_target"))?;
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item(intern!(py, "uid"), h.getattr(intern!(py, "uid"))?)?;
         d.set_item(intern!(py, "members"), builtin(py, intern!(py, "list"))?.call1((h.getattr(intern!(py, "members"))?,))?)?;
         d.set_item(intern!(py, "cursor"), int(py, &h.getattr(intern!(py, "cursor"))?)?)?;
@@ -167,9 +168,9 @@ fn registry_doc<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, fmt: &Bound<'py, 
                      -> PyResult<Bound<'py, PyAny>> {
     guard(|| {
         let none = || py.None().into_bound(py);
-        let empty = || PyTuple::empty_bound(py).into_any();
+        let empty = || PyTuple::empty(py).into_any();
         let sorted = builtin(py, intern!(py, "sorted"))?;
-        let doc = PyDict::new_bound(py);
+        let doc = PyDict::new(py);
         doc.set_item(intern!(py, "version"), fmt)?;
         doc.set_item(intern!(py, "format"), fmt)?;
         doc.set_item(intern!(py, "writer"), md(py)?.getattr(intern!(py, "WRITER"))?)?;
@@ -182,7 +183,7 @@ fn registry_doc<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, fmt: &Bound<'py, 
             doc.set_item(k, sorted.call1((if v.is_truthy()? { v } else { empty() },))?)?;
         }
         let saved = getattr_or(py, reg, intern!(py, "saved"), none())?;
-        doc.set_item(intern!(py, "saved"), if saved.is_truthy()? { saved } else { PyDict::new_bound(py).into_any() })?;
+        doc.set_item(intern!(py, "saved"), if saved.is_truthy()? { saved } else { PyDict::new(py).into_any() })?;
         doc.set_item(intern!(py, "histories"), hjson)?;
         if getattr_or(py, reg, intern!(py, "everything_chosen"), false.into_py(py).into_bound(py))?.is_truthy()? {
             doc.set_item(intern!(py, "everything_chosen"), true)?;
@@ -224,7 +225,7 @@ fn new_part<'py>(py: Python<'py>, part: &Bound<'py, PyAny>, first: &Bound<'py, P
     let (offs, lens, crcs) = (list.call1((offs,))?, list.call1((lens,))?, list.call1((crcs,))?);
     let size = builtin(py, intern!(py, "sum"))?.call1((&lens,))?;
     Bound::new(py, Part { bytes: part.clone().unbind(), first: first.unbind(), listed: listed.clone().unbind(),
-                          keys: PyList::empty_bound(py).into_any().unbind(), offs: offs.unbind(), lens: lens.unbind(),
+                          keys: PyList::empty(py).into_any().unbind(), offs: offs.unbind(), lens: lens.unbind(),
                           crcs: crcs.unbind(), size: size.unbind(), stale: false })
 }
 
@@ -233,14 +234,14 @@ fn new_part<'py>(py: Python<'py>, part: &Bound<'py, PyAny>, first: &Bound<'py, P
 /// looked at once: the first save after the file is opened
 /// rebuilds such a step part, re-packing those steps, and keeps any other as it is.
 fn stale_old(p: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let Ok(part) = p.downcast::<Part>() else { return Ok(false) };
+    let Ok(part) = p.cast::<Part>() else { return Ok(false) };
     if !part.borrow().stale {
         return Ok(false);
     }
     part.borrow_mut().stale = false;
     let py = p.py();
     let b = field(p, intern!(py, "bytes"))?;
-    let Ok(b) = b.downcast::<PyBytes>() else { return Ok(false) };
+    let Ok(b) = b.cast::<PyBytes>() else { return Ok(false) };
     let b = b.as_bytes();
     let (offs, lens) = (field(p, intern!(py, "offs"))?, field(p, intern!(py, "lens"))?);
     for k in 0..offs.len()? {
@@ -259,8 +260,8 @@ fn field<'py>(p: &Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<Bo
 
 fn hold<'py>(py: Python<'py>, p: &Bound<'py, PyAny>, entries: &Bound<'py, PyAny>) -> PyResult<()> {
     let wref = imp(py, WEAKREF)?.getattr(intern!(py, "ref"))?;
-    let keys = PyList::empty_bound(py);
-    for e in entries.iter()? {
+    let keys = PyList::empty(py);
+    for e in entries.try_iter()? {
         let e = e?;
         keys.append((wref.call1((&e,))?, id(&e.getattr(intern!(py, "_bc"))?)))?;
     }
@@ -313,7 +314,7 @@ impl Part {
     }
 
     #[classattr]
-    fn __slots__(py: Python<'_>) -> PyObject { PyTuple::new_bound(py, PA.iter()).into_any().unbind() }
+    fn __slots__(py: Python<'_>) -> PyObject { PyTuple::new(py, PA.iter()).into_any().unbind() }
 
     fn __traverse__(&self, v: PyVisit<'_>) -> Result<(), PyTraverseError> {
         for o in [&self.bytes, &self.first, &self.listed, &self.keys, &self.offs, &self.lens, &self.crcs, &self.size] {
@@ -323,7 +324,7 @@ impl Part {
     }
 
     fn __clear__(&mut self) {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             for o in [&mut self.bytes, &mut self.first, &mut self.listed, &mut self.keys, &mut self.offs, &mut self.lens,
                       &mut self.crcs, &mut self.size] {
                 *o = py.None();
@@ -336,9 +337,9 @@ type Loc<'py> = HashMap<usize, (Bound<'py, PyAny>, usize)>;
 
 fn located_map<'py>(py: Python<'py>, cached: &Bound<'py, PyAny>) -> PyResult<Loc<'py>> {
     let mut loc = HashMap::new();
-    for p in cached.iter()? {
+    for p in cached.try_iter()? {
         let p = p?;
-        for (k, kv) in field(&p, intern!(py, "keys"))?.iter()?.enumerate() {
+        for (k, kv) in field(&p, intern!(py, "keys"))?.try_iter()?.enumerate() {
             let kv = kv?;
             let e = kv.get_item(0)?.call0()?;
             if !e.is_none() && id(&e.getattr(intern!(py, "_bc"))?) == kv.get_item(1)?.extract::<usize>()? {
@@ -353,7 +354,7 @@ fn located_map<'py>(py: Python<'py>, cached: &Bound<'py, PyAny>) -> PyResult<Loc
 #[pyfunction]
 fn located<'py>(py: Python<'py>, cached: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     guard(|| {
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         for (k, (p, i)) in located_map(py, cached)? {
             d.set_item(k, (p, i))?;
         }
@@ -381,7 +382,7 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
     let eng = engine(py)?;
     let limit: i64 = m.getattr(intern!(py, "PART_LIMIT"))?.extract()?;
     let save_work = m.getattr(intern!(py, "SAVE_WORK"))?;
-    let ents: Vec<Bound<'py, PyAny>> = h.getattr(intern!(py, "entries"))?.iter()?.collect::<PyResult<_>>()?;
+    let ents: Vec<Bound<'py, PyAny>> = h.getattr(intern!(py, "entries"))?.try_iter()?.collect::<PyResult<_>>()?;
     let n_ents = ents.len();
     let first_of = |p: &Bound<'py, PyAny>| -> PyResult<i64> { field(p, intern!(py, "first"))?.extract() };
     // numbered from the first step still in a step part: the steps before it may be from a damaged one (#69)
@@ -405,7 +406,7 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
             }
         }
         let (mut j, mut size) = (i, 0i64);
-        let (blobs, crcs) = (PyList::empty_bound(py), PyList::empty_bound(py));
+        let (blobs, crcs) = (PyList::empty(py), PyList::empty(py));
         let mut lens = Vec::new();
         while j < n_ents {
             let (b, c) = step_bytes(&ents[j])?;
@@ -419,7 +420,7 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
             size += len as i64;
             j += 1;
         }
-        let metas = PyList::empty_bound(py);
+        let metas = PyList::empty(py);
         for e in &ents[i..j] {
             metas.append(meta_for_json(py, &e.getattr(intern!(py, "meta"))?)?)?;
         }
@@ -430,19 +431,19 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
         save_work.set_item(intern!(py, "built"), save_work.get_item(intern!(py, "built"))?.add(1)?)?;
         drop(blobs);
         let mut off: u64 = begin.extract()?;
-        let offs = PyList::empty_bound(py);
+        let offs = PyList::empty(py);
         for l in &lens {
             offs.append(off)?;
             off += *l as u64;
         }
-        let listed = PyDict::new_bound(py);
+        let listed = PyDict::new(py);
         listed.set_item(intern!(py, "n"), j - i)?;
         listed.set_item(intern!(py, "len"), part.len()?)?;
         listed.set_item(intern!(py, "crc"), crc)?;
         listed.set_item(intern!(py, "begin"), &begin)?;
         let p = new_part(py, &part, &first.into_py(py).into_bound(py), listed.as_any(), offs.as_any(),
-                         PyList::new_bound(py, &lens).as_any(), crcs.as_any())?.into_any();
-        hold(py, &p, PyList::new_bound(py, &ents[i..j]).as_any())?;
+                         PyList::new(py, &lens).as_any(), crcs.as_any())?.into_any();
+        hold(py, &p, PyList::new(py, &ents[i..j]).as_any())?;
         out.push(p.clone());
         built.push(p);
         i = j;
@@ -468,7 +469,7 @@ fn history_parts<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<'py
         for p in b {
             built.call_method1(intern!(py, "append"), (p,))?;
         }
-        Ok(PyList::new_bound(py, out))
+        Ok(PyList::new(py, out))
     })
 }
 
@@ -481,7 +482,7 @@ fn encode_one<'py>(py: Python<'py>, e: &Bound<'py, PyAny>, codec: &Bound<'py, Py
     guard(|| {
         let b = e.call_method1(intern!(py, "to_bytes"), (codec, RAW_EFFORT))?;
         let c = crc(py, &b)?;
-        Ok(PyTuple::new_bound(py, [b, c]))
+        Ok(PyTuple::new(py, [b, c]))
     })
 }
 
@@ -504,19 +505,19 @@ fn encode_raw_map<'py>(py: Python<'py>, raw: &[Bound<'py, PyAny>], codec: &Bound
     }
     let n = raw.len().into_py(py).into_bound(py);
     let workers = if threads.lt(&n)? { threads } else { n };
-    let kw = PyDict::new_bound(py);
+    let kw = PyDict::new(py);
     kw.set_item(intern!(py, "max_workers"), workers)?;
     let pool = imp(py, FUTURES)?.getattr(intern!(py, "ThreadPoolExecutor"))?.call((), Some(&kw))?;
     let enc = engine(py)?.getattr(intern!(py, "encode_one"))?;
     let rep = imp(py, ITERTOOLS)?.getattr(intern!(py, "repeat"))?.call1((codec,))?;
-    let res = pool.call_method1(intern!(py, "map"), (enc, PyList::new_bound(py, raw), rep))
+    let res = pool.call_method1(intern!(py, "map"), (enc, PyList::new(py, raw), rep))
         .and_then(|it| builtin(py, intern!(py, "list"))?.call1((it,)));
     let shut = pool.call_method1(intern!(py, "shutdown"), (true,));   // `with` waits for the threads, error or not
     let done = res?;
     shut?;
     on_threads.set_item(0, raw.len())?;
     let mut out = HashMap::new();
-    for (e, r) in raw.iter().zip(done.iter()?) {
+    for (e, r) in raw.iter().zip(done.try_iter()?) {
         let r = r?;
         out.insert(id(e), (r.get_item(0)?, r.get_item(1)?));
     }
@@ -528,8 +529,8 @@ fn encode_raw_map<'py>(py: Python<'py>, raw: &[Bound<'py, PyAny>], codec: &Bound
 #[pyfunction]
 fn encode_raw<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>, codec: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     guard(|| {
-        let raw: Vec<Bound<'py, PyAny>> = raw.iter()?.collect::<PyResult<_>>()?;
-        let d = PyDict::new_bound(py);
+        let raw: Vec<Bound<'py, PyAny>> = raw.try_iter()?.collect::<PyResult<_>>()?;
+        let d = PyDict::new(py);
         for (k, v) in encode_raw_map(py, &raw, codec)? {
             d.set_item(k, v)?;
         }
@@ -545,16 +546,16 @@ fn encode_raw<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>, codec: &Bound<'py, 
 fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Option<Bound<'py, PyAny>>)
                             -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
-        let codec = codec.unwrap_or_else(|| PyString::new_bound(py, "auto").into_any());
+        let codec = codec.unwrap_or_else(|| PyString::new(py, "auto").into_any());
         let m = md(py)?;
         let slice_t = m.getattr(intern!(py, "Slice"))?;
         let hists: Vec<Bound<'py, PyAny>> = reg.getattr(intern!(py, "histories"))?.call_method0(intern!(py, "values"))?
-            .iter()?.collect::<PyResult<_>>()?;
+            .try_iter()?.collect::<PyResult<_>>()?;
         let old = getattr_or(py, reg, intern!(py, "parts"), py.None().into_bound(py))?;
-        let old = if old.is_truthy()? { old } else { PyDict::new_bound(py).into_any() };
-        let cached_of = |uid: &Bound<'py, PyAny>| old.call_method1(intern!(py, "get"), (uid, PyTuple::empty_bound(py)));
+        let old = if old.is_truthy()? { old } else { PyDict::new(py).into_any() };
+        let cached_of = |uid: &Bound<'py, PyAny>| old.call_method1(intern!(py, "get"), (uid, PyTuple::empty(py)));
         // locs[slot[uid]]: a dict keyed by uid, as the reference's, so a save is linear in the histories (#135 review 1)
-        let (mut locs, slot): (Vec<Loc<'py>>, _) = (Vec::new(), PyDict::new_bound(py));
+        let (mut locs, slot): (Vec<Loc<'py>>, _) = (Vec::new(), PyDict::new(py));
         for h in &hists {
             let uid = h.getattr(intern!(py, "uid"))?;
             let l = located_map(py, &cached_of(&uid)?)?;
@@ -570,7 +571,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
         let mut raw = Vec::new();
         for h in &hists {
             let k = slot_of(&h.getattr(intern!(py, "uid"))?)?;
-            for e in h.getattr(intern!(py, "entries"))?.iter()? {
+            for e in h.getattr(intern!(py, "entries"))?.try_iter()? {
                 let e = e?;
                 if !e.getattr(intern!(py, "step"))?.is_none() && !locs[k].contains_key(&id(&e)) {
                     raw.push(e);
@@ -578,13 +579,13 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
             }
         }
         let save_work = m.getattr(intern!(py, "SAVE_WORK"))?;
-        let kw = PyDict::new_bound(py);
+        let kw = PyDict::new(py);
         kw.set_item(intern!(py, "encoded"), raw.len())?;
         kw.set_item(intern!(py, "built"), 0)?;
         save_work.call_method(intern!(py, "update"), (), Some(&kw))?;
         let mut done = encode_raw_map(py, &raw, &codec)?;
         drop(raw);
-        let (hjson, out, new) = (PyList::empty_bound(py), PyDict::new_bound(py), PyDict::new_bound(py));
+        let (hjson, out, new) = (PyList::empty(py), PyDict::new(py), PyDict::new(py));
         let mut built = Vec::new();
         for h in &hists {
             let uid = h.getattr(intern!(py, "uid"))?;
@@ -594,21 +595,21 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 let (b, c) = (bc.get_item(0)?, bc.get_item(1)?);
                 if !b.is_none() {
                     let b = if b.get_type().is(&slice_t) { b.call_method0(intern!(py, "view"))? } else { b };
-                    if loc.get(&id(e)).is_some_and(|(p, _)| p.downcast::<Part>().is_ok_and(|p| p.borrow().stale)) {
+                    if loc.get(&id(e)).is_some_and(|(p, _)| p.cast::<Part>().is_ok_and(|p| p.borrow().stale)) {
                         // #175 phase 3: re-packed; phase 4: a step a save before #175 wrote quick goes out as a save
                         // writes a raw step today (a step it can't write smaller, or damaged, stays as it is)
                         let inp = crate::step::input(&b)?;
                         let bs = inp.get();
                         let new = if hindsight_core::step::old_strong(bs) {
-                            py.allow_threads(|| hindsight_core::step::repack_core(bs)).ok().flatten()
+                            py.detach(|| hindsight_core::step::repack_core(bs)).ok().flatten()
                         } else if hindsight_core::step::old_quick(bs) {
                             let id = hindsight_core::codec::resolve_name(&codec.extract::<String>().unwrap_or_default());
-                            py.allow_threads(|| hindsight_core::step::refresh_core(bs, id)).ok().flatten()
+                            py.detach(|| hindsight_core::step::refresh_core(bs, id)).ok().flatten()
                         } else {
                             None
                         };
                         if let Some(v) = new {
-                            let nb = PyBytes::new_bound(py, &v).into_any();
+                            let nb = PyBytes::new(py, &v).into_any();
                             let nc = crc(py, &nb)?;
                             return Ok((nb, nc));
                         }
@@ -619,7 +620,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                     let off: isize = field(p, intern!(py, "offs"))?.get_item(*k)?.extract()?;
                     let n: isize = field(p, intern!(py, "lens"))?.get_item(*k)?.extract()?;
                     let mv = builtin(py, intern!(py, "memoryview"))?.call1((field(p, intern!(py, "bytes"))?,))?;
-                    let s = pyo3::types::PySlice::new_bound(py, off, off + n, 1);
+                    let s = pyo3::types::PySlice::new(py, off, off + n, 1);
                     return Ok((mv.get_item(s)?, field(p, intern!(py, "crcs"))?.get_item(*k)?));
                 }
                 if let Some((b, c)) = done.get(&id(e)) {
@@ -631,10 +632,10 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
                 Ok((b, c))
             };
             let ps = history_parts_of(py, h, &cached_of(&uid)?, loc, &mut step_bytes, &mut built)?;
-            let ps = PyList::new_bound(py, ps);
+            let ps = PyList::new(py, ps);
             new.set_item(&uid, &ps)?;
-            let bytes = PyList::empty_bound(py);
-            let listed = PyList::empty_bound(py);
+            let bytes = PyList::empty(py);
+            let listed = PyList::empty(py);
             for p in ps.iter() {
                 bytes.append(field(&p, intern!(py, "bytes"))?)?;
                 listed.append(field(&p, intern!(py, "listed"))?)?;
@@ -652,7 +653,7 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
             own(py, p)?;
         }
         reg.setattr(intern!(py, "parts"), new)?;
-        Ok(PyTuple::new_bound(py, [index, out.into_any()]))
+        Ok(PyTuple::new(py, [index, out.into_any()]))
     })
 }
 
@@ -663,10 +664,10 @@ fn registry_to_format5<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, codec: Opt
 fn hand_over<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, parts: &Bound<'py, PyAny>, put: &Bound<'py, PyAny>)
                   -> PyResult<()> {
     guard(|| {
-        for item in parts.call_method0(intern!(py, "items"))?.iter()? {
+        for item in parts.call_method0(intern!(py, "items"))?.try_iter()? {
             let item = item?;
             let (uid, ps) = (item.get_item(0)?, item.get_item(1)?);
-            let held = reg.getattr(intern!(py, "parts"))?.call_method1(intern!(py, "get"), (&uid, PyTuple::empty_bound(py)))?;
+            let held = reg.getattr(intern!(py, "parts"))?.call_method1(intern!(py, "get"), (&uid, PyTuple::empty(py)))?;
             let n = ps.len()?;
             let nheld = held.len()?;
             for i in 0..n {
@@ -684,7 +685,7 @@ fn hand_over<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, parts: &Bound<'py, P
 fn count_unknown<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, packed_only: bool) -> PyResult<usize> {
     let is_unknown = md(py)?.getattr(intern!(py, "_is_unknown"))?;
     let mut n = 0;
-    for e in h.getattr(intern!(py, "entries"))?.iter()? {
+    for e in h.getattr(intern!(py, "entries"))?.try_iter()? {
         let e = e?;
         if (!packed_only || e.getattr(intern!(py, "step"))?.is_none())
             && is_unknown.call1((e.getattr(intern!(py, "_bc"))?.get_item(0)?,))?.is_truthy()? {
@@ -704,11 +705,11 @@ fn take_back<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, take: &Bound<'py, Py
         let eng = engine(py)?;
         let mut lost = 0i64;
         let items: Vec<Bound<'py, PyAny>> = reg.getattr(intern!(py, "parts"))?.call_method0(intern!(py, "items"))?
-            .iter()?.collect::<PyResult<_>>()?;
+            .try_iter()?.collect::<PyResult<_>>()?;
         for item in &items {
             let (uid, ps) = (item.get_item(0)?, item.get_item(1)?);
             let mut gone = std::collections::HashSet::new();
-            for (i, p) in ps.iter()?.enumerate() {
+            for (i, p) in ps.try_iter()?.enumerate() {
                 let p = p?;
                 if field(&p, intern!(py, "bytes"))?.is_none() {
                     let b = take.call1((&uid, i))?;
@@ -727,24 +728,24 @@ fn take_back<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, take: &Bound<'py, Py
             if gone.is_empty() || h.is_none() {
                 continue;
             }
-            let slots = PyList::empty_bound(py);
-            for e in h.getattr(intern!(py, "entries"))?.iter()? {
+            let slots = PyList::empty(py);
+            for e in h.getattr(intern!(py, "entries"))?.try_iter()? {
                 let e = e?;
                 let b = e.getattr(intern!(py, "_bc"))?.get_item(0)?;
                 let cut = b.get_type().is(&slice_t) && gone.contains(&id(&b.getattr(intern!(py, "part"))?));
                 slots.append(if cut { py.None().into_bound(py) } else { e })?;
             }
-            let report = PyDict::new_bound(py);
-            report.set_item(intern!(py, "damaged"), PyList::empty_bound(py))?;
+            let report = PyDict::new(py);
+            report.set_item(intern!(py, "damaged"), PyList::empty(py))?;
             eng.getattr(intern!(py, "put_history"))?.call1((reg, &h, hist_doc(py, &h)?, &slots, report))?;
             lost += slots.len() as i64 - h.getattr(intern!(py, "entries"))?.len()? as i64;
             h.setattr(intern!(py, "unknown"), count_unknown(py, &h, true)?)?;
         }
         let parts = reg.getattr(intern!(py, "parts"))?;
-        let items: Vec<Bound<'py, PyAny>> = parts.call_method0(intern!(py, "items"))?.iter()?.collect::<PyResult<_>>()?;
+        let items: Vec<Bound<'py, PyAny>> = parts.call_method0(intern!(py, "items"))?.try_iter()?.collect::<PyResult<_>>()?;
         for item in items {
-            let kept = PyList::empty_bound(py);
-            for p in item.get_item(1)?.iter()? {
+            let kept = PyList::empty(py);
+            for p in item.get_item(1)?.try_iter()? {
                 let p = p?;
                 if !field(&p, intern!(py, "bytes"))?.is_none() {
                     kept.append(p)?;
@@ -805,11 +806,11 @@ impl Lost {
                     break;
                 }
             }
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item(intern!(py, "seq"), match prev { Some(e) => e.getattr(intern!(py, "seq"))?, None => 0i64.into_py(py).into_bound(py) })?;
             d.set_item(intern!(py, "label"), md(py)?.getattr(intern!(py, "NEWER_STEP_LABEL"))?)?;
             let members = self.hd.bind(py).call_method1(intern!(py, "get"), (intern!(py, "members"),))?;
-            let members = if members.is_truthy()? { members } else { PyList::new_bound(py, [""]).into_any() };
+            let members = if members.is_truthy()? { members } else { PyList::new(py, [""]).into_any() };
             d.set_item(intern!(py, "target"), members.get_item(0)?)?;
             Ok(d)
         })
@@ -855,15 +856,15 @@ fn read_part<'py>(py: Python<'py>, eng: &Bound<'py, PyAny>, p: &Bound<'py, PyAny
         let r = eng.getattr(intern!(py, "part_salvage"))?.call1((p, n, begin))?;
         let (metas, rows) = (r.get_item(0)?, r.get_item(1)?);
         let mut v = Vec::new();
-        for row in rows.iter()? {
+        for row in rows.try_iter()? {
             let row = row?;
             v.push(if row.is_none() { None } else { Some((row.get_item(0)?, row.get_item(1)?, row.get_item(2)?)) });
         }
         (metas, Some(v), None)
     };
-    let metas = if metas.is_none() { PyList::empty_bound(py).into_any() } else { loads(py, &metas)? };
+    let metas = if metas.is_none() { PyList::empty(py).into_any() } else { loads(py, &metas)? };
     let Some(rows) = rows else { return Ok(None) };
-    let got = PyList::empty_bound(py);
+    let got = PyList::empty(py);
     let lost = Bound::new(py, Lost { slots: slots.clone().unbind(), got: got.clone().unbind(), hd: hd.clone().unbind() })?;
     let entry = eng.getattr(intern!(py, "registry_entry"))?;
     let slice_t = m.getattr(intern!(py, "Slice"))?;
@@ -878,7 +879,7 @@ fn read_part<'py>(py: Python<'py>, eng: &Bound<'py, PyAny>, p: &Bound<'py, PyAny
             Some(part) => slice_t.call1((part, &o, &l))?,
             None => {
                 let (o, l): (isize, isize) = (o.extract()?, l.extract()?);
-                p.get_item(pyo3::types::PySlice::new_bound(py, o, o + l, 1))?
+                p.get_item(pyo3::types::PySlice::new(py, o, o + l, 1))?
             }
         };
         let meta = if k < metas.len()? { metas.get_item(k)? } else { py.None().into_bound(py) };
@@ -893,7 +894,7 @@ fn read_part<'py>(py: Python<'py>, eng: &Bound<'py, PyAny>, p: &Bound<'py, PyAny
                 held.append(part)?;
             }
             None => {           // every step found: nothing lost; the next save rebuilds it
-                let d = PyDict::new_bound(py);
+                let d = PyDict::new(py);
                 d.set_item(intern!(py, "uid"), hd.get_item(intern!(py, "uid"))?)?;
                 d.set_item(intern!(py, "part"), i)?;
                 report.get_item(intern!(py, "mended"))?.call_method1(intern!(py, "append"), (d,))?;
@@ -919,28 +920,28 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         let f = doc.call_method1(intern!(py, "get"), (intern!(py, "format"), 0))?;
         let found = int(py, &if f.is_truthy()? { f } else { 0i64.into_py(py).into_bound(py) })?;
         if found.gt(INDEX_FORMAT)? {
-            return Err(PyErr::from_value_bound(m.getattr(intern!(py, "NewerFormatError"))?.call1((&found,))?));
+            return Err(PyErr::from_value(m.getattr(intern!(py, "NewerFormatError"))?.call1((&found,))?));
         }
         let reg = eng.getattr(intern!(py, "Registry"))?.call0()?;
         let report = eng.getattr(intern!(py, "settings_from_doc"))?.call1((&reg, &doc, &found))?;
-        report.set_item(intern!(py, "unknown"), PyList::empty_bound(py))?;
-        report.set_item(intern!(py, "mended"), PyList::empty_bound(py))?;
-        let (strings, max_seq) = (PyDict::new_bound(py), PyList::new_bound(py, [0]));
+        report.set_item(intern!(py, "unknown"), PyList::empty(py))?;
+        report.set_item(intern!(py, "mended"), PyList::empty(py))?;
+        let (strings, max_seq) = (PyDict::new(py), PyList::new(py, [0]));
         if index.is_none() || eng.getattr(intern!(py, "index_read"))?.call1((index,))?.is_none() {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item(intern!(py, "index"), 0)?;
             report.get_item(intern!(py, "mended"))?.call_method1(intern!(py, "append"), (d,))?;
         }
-        let floordiv = py.import_bound("operator")?.getattr(intern!(py, "floordiv"))?;
+        let floordiv = py.import("operator")?.getattr(intern!(py, "floordiv"))?;
         let history_t = eng.getattr(intern!(py, "History"))?;
         let put_history = eng.getattr(intern!(py, "put_history"))?;
-        for hd in doc.call_method1(intern!(py, "get"), (intern!(py, "histories"), PyList::empty_bound(py)))?.iter()? {
+        for hd in doc.call_method1(intern!(py, "get"), (intern!(py, "histories"), PyList::empty(py)))?.try_iter()? {
             let hd = hd?;
-            let slots = PyList::empty_bound(py);
-            let held = PyList::empty_bound(py);
+            let slots = PyList::empty(py);
+            let held = PyList::empty(py);
             reg.getattr(intern!(py, "parts"))?.set_item(hd.get_item(intern!(py, "uid"))?, &held)?;
-            let pds = hd.call_method1(intern!(py, "get"), (intern!(py, "parts"), PyList::empty_bound(py)))?;
-            for (i, pd) in pds.iter()?.enumerate() {
+            let pds = hd.call_method1(intern!(py, "get"), (intern!(py, "parts"), PyList::empty(py)))?;
+            for (i, pd) in pds.try_iter()?.enumerate() {
                 let pd = pd?;
                 let n = int(py, &pd.get_item(intern!(py, "n"))?)?;
                 let p = take.call1((hd.get_item(intern!(py, "uid"))?, i))?;
@@ -979,17 +980,17 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
                 drop(p);
                 match got {
                     Some(g) => slots.call_method1(intern!(py, "extend"), (g,))?,
-                    None => slots.call_method1(intern!(py, "extend"), (PyList::new_bound(py, [py.None()]).mul(&n)?,))?,
+                    None => slots.call_method1(intern!(py, "extend"), (PyList::new(py, [py.None()]).mul(&n)?,))?,
                 };
             }
             let members = builtin(py, intern!(py, "list"))?
-                .call1((hd.call_method1(intern!(py, "get"), (intern!(py, "members"), PyList::empty_bound(py)))?,))?;
+                .call1((hd.call_method1(intern!(py, "get"), (intern!(py, "members"), PyList::empty(py)))?,))?;
             let h = history_t.call1((hd.get_item(intern!(py, "uid"))?, members))?;
             put_history.call1((&reg, &h, &hd, &slots, &report))?;
             let unknown = count_unknown(py, &h, false)?;
             h.setattr(intern!(py, "unknown"), unknown)?;     // #66: kept as bytes, never decoded
             if unknown > 0 {
-                let d = PyDict::new_bound(py);
+                let d = PyDict::new(py);
                 d.set_item(intern!(py, "uid"), h.getattr(intern!(py, "uid"))?)?;
                 d.set_item(intern!(py, "members"), builtin(py, intern!(py, "list"))?.call1((h.getattr(intern!(py, "members"))?,))?)?;
                 d.set_item(intern!(py, "n"), h.getattr(intern!(py, "unknown"))?)?;
@@ -1010,7 +1011,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
 #[pyfunction]
 fn join_parts<'py>(py: Python<'py>, parts: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     guard(|| {
-        PyBytes::new_bound(py, b"").call_method1(intern!(py, "join"), (parts,))
+        PyBytes::new(py, b"").call_method1(intern!(py, "join"), (parts,))
     })
 }
 
