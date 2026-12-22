@@ -10,7 +10,7 @@ import numpy as np
 
 from ..core.types import (
     CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
-    Snapshot, make_key, split_key,
+    Snapshot, key_width, make_key, split_key,
 )
 
 TOPO_KEYS = (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY)
@@ -478,6 +478,26 @@ def digest(c: dict, readers: dict, algo: str) -> str:
         h.update(a.view(np.uint8))
         a = None                   # let it go before the next one is read
     return (X3 if algo == "x3" else "") + h.hexdigest()
+
+
+def adds_up(c: dict, arrays: dict) -> bool:
+    """Is this a mesh Blender can hold: every array as long as its domain, every index inside what it points into?"""
+    def inside(key, n):
+        a = arrays.get(key)
+        return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
+    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
+        return False
+    for key, a in arrays.items():
+        if key.startswith(IMG_PREFIX):
+            continue
+        n = c.get(split_key(key)[1])
+        if n is None or a.size != (n + 1 if key == FACE_OFFSETS_KEY else n * key_width(key)):
+            return False
+    fo = arrays.get(FACE_OFFSETS_KEY)
+    if fo is not None and (int(fo[0]) != 0 or int(fo[-1]) != c["CORNER"] or bool((fo[1:] < fo[:-1]).any())):
+        return False
+    return (inside(EDGE_VERTS_KEY, c["POINT"]) and inside(CORNER_VERT_KEY, c["POINT"])
+            and inside(CORNER_EDGE_KEY, c["EDGE"]))
 
 
 def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=None) -> bool:

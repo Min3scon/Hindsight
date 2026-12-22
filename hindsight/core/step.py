@@ -278,6 +278,12 @@ def with_encoding(b, n: int) -> bytes:
     return bytes(out)
 
 
+def unpacked_size(b) -> int | None:
+    """How many bytes the step's body unpacks to, from its header (the engine refuses a body that is longer); None for
+    formats 1 and 2, which don't say."""
+    return _U32.unpack_from(b, 30)[0] if version_of(b) == 3 and len(b) >= 34 else None
+
+
 def is_wall(b) -> bool:
     p = bytes(b[:11]) if b is not None else b""
     return len(p) == 11 and p[:4] == STEP_MAGIC and p[10] == WALL
