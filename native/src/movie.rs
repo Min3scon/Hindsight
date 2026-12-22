@@ -13,7 +13,7 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyDict, PyFloat, PyList, PyLong, PySlice, PyString, PyTuple};
 
-use crate::history::MeshState;
+use crate::history::{base_right, MeshState};
 use crate::types::unpack2;
 use crate::guard;
 
@@ -954,9 +954,13 @@ fn copy_arrays<'py>(py: Python<'py>, p: &Bound<'py, PyAny>) -> PyResult<Bound<'p
     Ok(d)
 }
 
-/// The walk's start: the positions at the cursor, the number of entries and the cursor; None when there are none.
-fn walk_start<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<'py, PyAny>)
+/// The walk's start: the positions at the cursor, the number of entries and the cursor; None when there are none, or
+/// when they aren't the ones the steps were made from (#446).
+fn walk_start<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<'py, PyAny>, target_uid: &Bound<'py, PyAny>)
     -> PyResult<Option<(Bound<'py, PyAny>, isize, isize)>> {
+    if !base_right(h, target_uid, state)? {
+        return Ok(None);
+    }
     let pos0 = if !state.is_none() {
         state.getattr(intern!(py, "light"))?.call_method1(intern!(py, "get"), (pos_key(py),))?
     } else {
@@ -1013,7 +1017,7 @@ fn history_vertex_reach<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bou
                              target_uid: &Bound<'py, PyAny>) -> PyResult<PyObject> {
     guard(|| {
         let start = (|| -> PyResult<Option<(Bound<'py, PyAny>, isize, isize, Bound<'py, PyAny>, usize)>> {
-            let Some((pos0, n, cur)) = walk_start(py, h, state)? else { return Ok(None) };
+            let Some((pos0, n, cur)) = walk_start(py, h, state, target_uid)? else { return Ok(None) };
             let rf = asarray(&pos0, f32t(py)?)?.call_method1(intern!(py, "reshape"), (-1, 3))?;
             let nv = rf.len()?;
             Ok(Some((pos0, n, cur, rf, nv)))
@@ -1058,7 +1062,7 @@ fn history_extents_multi<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bo
                               batch: PyObject) -> PyResult<PyObject> {
     guard(|| {
         let _ = batch; // unused, kept for callers
-        let (pos0, n, cur) = match walk_start(py, h, state) {
+        let (pos0, n, cur) = match walk_start(py, h, state, target_uid) {
             Ok(Some(v)) => v,
             Ok(None) => return Ok(py.None()),
             Err(e) if is_exc::<PyException>(py, &e) => return Ok(py.None()),
@@ -1092,7 +1096,7 @@ fn target_positions_<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, state: &Bound<
         Err(e) if is_exc::<pyo3::exceptions::PyAttributeError>(py, &e) => py.None().into_bound(py),
         Err(e) => return Err(e),
     };
-    if mt.is_none() || state.is_none() {
+    if mt.is_none() || state.is_none() || !base_right(h, target_uid, state)? {
         return Ok(py.None());
     }
     let pos = state.getattr(intern!(py, "light"))?.call_method1(intern!(py, "get"), (pos_key(py),))?;

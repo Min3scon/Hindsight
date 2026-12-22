@@ -522,6 +522,15 @@ fn holds(want: &Bound<'_, PyAny>, now: &Bound<'_, PyDict>) -> PyResult<bool> {
     Ok(true)
 }
 
+/// For the walks that only read (movie.rs): false if `state` isn't the cursor's data and can't be made it again.
+pub fn base_right(h: &Bound<'_, PyAny>, target: &Bound<'_, PyAny>, state: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let (Ok(h), Ok(st)) = (h.downcast::<History>(), state.downcast::<MeshState>()) else { return Ok(true) };
+    match History::check(h, target, st) {
+        Err(e) if e.is_instance_of::<crate::WrongBase>(h.py()) => Ok(false),
+        r => r.map(|()| true),
+    }
+}
+
 fn kind_is(e: &Bound<'_, PyAny>, kinds: &[&str]) -> PyResult<bool> {
     let py = e.py();
     let k = e.getattr(intern!(py, "meta"))?.call_method1(intern!(py, "get"), (intern!(py, "kind"), intern!(py, "DELTA")))?;
@@ -547,8 +556,9 @@ impl History {
         Ok(PyTuple::new_bound(slf.py(), [g!(slf, uid), Self::id_of(slf, pos)?]).into_any())
     }
 
-    /// The mesh of a loose target holds something else than its state: it counts as changed whole.
-    fn take_loose(slf: &Bound<'_, Self>, states: &Bound<'_, PyAny>, changed: &Bound<'_, PyDict>) -> PyResult<()> {
+    /// The mesh of a loose target holds something else than its state: it counts as changed whole. It stays loose until
+    /// the jump is over: one that raises writes nothing.
+    fn mark_loose(slf: &Bound<'_, Self>, states: &Bound<'_, PyAny>, changed: &Bound<'_, PyDict>) -> PyResult<()> {
         let py = slf.py();
         let loose = g!(slf, loose);
         if !loose.is_truthy()? {
@@ -558,7 +568,6 @@ impl History {
             let t = t?;
             if states.contains(&t)? {
                 keys_of(changed, &t)?.call_method1(intern!(py, "add"), (intern!(py, TOPO_MARK),))?;
-                loose.call_method1(intern!(py, "discard"), (t,))?;
             }
         }
         Ok(())
@@ -1128,16 +1137,17 @@ impl History {
                     }
                     checked.add(t)?;
                 }
-                Self::take_loose(slf, states, &changed)?;
+                Self::mark_loose(slf, states, &changed)?;
                 let run = eng(py)?.getattr(intern!(py, "apply_steps"))?;
                 let none = py.None().into_bound(py);
                 cross_runs(py, &run, &entries, forward, states, join_hook.unwrap_or(&none), &changed)?;
             } else {
-                Self::take_loose(slf, states, &changed)?;
+                Self::mark_loose(slf, states, &changed)?;
             }
             slf.borrow_mut().cursor = pos.clone().unbind();
             let mark = Self::mark(slf, &pos)?;
             for t in changed.keys() {
+                g!(slf, loose).call_method1(intern!(py, "discard"), (&t,))?;
                 if states.contains(&t)? {
                     if let Ok(st) = states.get_item(&t)?.downcast::<MeshState>() {
                         st.borrow_mut().at = mark.clone().unbind();
