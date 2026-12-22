@@ -196,6 +196,34 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(new Vector3(1, 0, 0), a.transform.localPosition);
         }
 
+        /// <summary>A history from before holds hidden objects in its first state; this version leaves them out. Going back
+        /// and forward over the time it was opened must neither make them a second time nor delete them.</summary>
+        [UnityTest]
+        public IEnumerator AHistoryThatHoldsHiddenObjectsNeverMakesThemTwice()
+        {
+            GameObject a = null, hidden = null;
+            yield return Made("HS_shown", g => a = g);
+            yield return Made("HS_hidden", g => hidden = g);
+            yield return Settle();
+            int before = writer.StepCount(sceneId);
+            int Count() => Array.FindAll(Resources.FindObjectsOfTypeAll<GameObject>(), g => g.scene == scene && g.name == "HS_hidden").Length;
+            yield return SetRecord(false);
+            hidden.hideFlags = HideFlags.HideInHierarchy; // recorded, and left out from now on
+            a.transform.localPosition = new Vector3(4, 0, 0);
+            yield return SetRecord(true);
+            yield return Quiet(writer, sceneId);
+            int after = writer.StepCount(sceneId);
+            Assert.AreEqual(before + 1, after, "the move is one catch-up step");
+            CollectionAssert.AreEquivalent(new[] { Id(a) }, Ids(Last()), "the hidden object is not in it");
+
+            HindsightRestore.Instance.JumpTo(sceneId, before);
+            Assert.AreEqual(Vector3.zero, a.transform.localPosition, "went back");
+            Assert.AreEqual(1, Count(), "hidden objects after going back");
+            HindsightRestore.Instance.JumpTo(sceneId, after);
+            Assert.AreEqual(1, Count(), "hidden objects after going forward");
+            Assert.IsTrue(hidden != null, "and it is the same one");
+        }
+
         /// <summary>With #269: what changed while Record was off is one catch-up step when it is on again, but a left-out
         /// object's changes never enter it, and a left-out object made in front of the others moves no one into it.</summary>
         [UnityTest]

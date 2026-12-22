@@ -91,6 +91,10 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
+        // Per scene the objects named by the steps it moved over, and the objects Unity reported changed by it.
+        private static int undoGroup;
+        private static readonly Dictionary<string, HashSet<string>> undoCrossed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        private static readonly HashSet<string> undoReported = new HashSet<string>(StringComparer.Ordinal);
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -530,12 +534,19 @@ namespace Hindsight.Editor
 
         private static readonly Dictionary<string, int> sceneReads = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        /// <summary>The history IDs of the scene's left-out objects (#271), which never enter a catch-up step.</summary>
+        /// <summary>The history IDs of the scene's left-out objects (#271) and of its hidden ones, which never enter a
+        /// catch-up step: a history from before may hold hidden objects, and a step that deletes them there would make a
+        /// jump before it build them a second time.</summary>
         private static HashSet<string> LeftOutIds(Scene scene)
         {
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (GameObject root in scene.GetRootGameObjects())
-                Walk(root.transform, g => { if (HindsightRecordFilter.Excludes(g)) ids.Add(GetObjectIdForHistory(g)); });
+            void Add(Transform transform, bool hidden)
+            {
+                hidden |= (transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0;
+                if (hidden || HindsightRecordFilter.Excludes(transform.gameObject)) ids.Add(GetObjectIdForHistory(transform.gameObject));
+                foreach (Transform child in transform) Add(child, hidden);
+            }
+            foreach (GameObject root in scene.GetRootGameObjects()) Add(root.transform, false);
             return ids.Count > 0 ? ids : null;
         }
 
@@ -923,10 +934,17 @@ namespace Hindsight.Editor
                 undoOpen = true;
                 EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
                 undoName = (redo ? "Redo " : "Undo ") + name;
+                undoGroup = group;
+                undoCrossed.Clear();
+                undoReported.Clear();
                 undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-                    writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
+                    string branch = writer.BranchOf(sceneId);
+                    int from = writer.Position(sceneId), to = redo ? step : step - 1;
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed)) undoCrossed[sceneId] = crossed = new HashSet<string>(StringComparer.Ordinal);
+                    crossed.UnionWith(writer.ObjectsBetween(sceneId, branch, from, branch, to));
+                    writer.MoveCursor(sceneId, branch, to);
                     HistoryChanged?.Invoke();
                 }) > 0;
             });
@@ -944,7 +962,35 @@ namespace Hindsight.Editor
                 if (pending && pendingSerial == undoSerial) CommitPending();
                 undoSerial = -1;
                 operationSerial++;
+                RecordKeptByUndo();
             });
+        }
+
+        /// <summary>A change made without Undo is a step of its own, or part of one, but Unity's undo leaves it in the scene
+        /// while the position moves back over it: what stayed becomes one step at the new position, or the history would
+        /// lose it. shortcut: looked for only when an object the steps name was not changed by the undo at all, so an object
+        /// changed both with and without Undo in one step is missed; compare every crossed object if that shows up.</summary>
+        private static void RecordKeptByUndo()
+        {
+            if ((StepWriter ?? defaultWriter) is EngineStepWriter writer)
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    Scene scene = SceneManager.GetSceneAt(i);
+                    if (!IsCaptureScene(scene)) continue;
+                    string sceneId = SceneIdOf(scene);
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed) || crossed.IsSubsetOf(undoReported)) continue;
+                    try
+                    {
+                        SceneState recorded = writer.StateNow(sceneId);
+                        SceneStep step = recorded.StepTo(recorded.WithLive(crossed, FindLive, GetObjectIdForHistory), sceneId, undoName);
+                        if (step.Objects.Count == 0) continue;
+                        step.UtcTicks = DateTime.UtcNow.Ticks;
+                        writer.Write(step);
+                        HindsightUndoSteps.instance.Recorded(undoGroup, sceneId, writer.Position(sceneId));
+                    }
+                    catch (Exception exception) { ReportCaptureError(exception); }
+                }
+            undoCrossed.Clear();
         }
 
         /// <summary>Objects added or removed without Undo report nothing but a hierarchy change. A root count
@@ -1174,7 +1220,11 @@ namespace Hindsight.Editor
             bool replay = pendingSerial == undoSerial;
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
-            if (replay && undoMatched) steps.Clear();
+            if (replay && undoMatched)
+            {
+                foreach (SceneStep step in steps.Values) foreach (ObjectChange change in step.Objects) undoReported.Add(change.ObjectId);
+                steps.Clear();
+            }
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             foreach (SceneStep step in steps.Values)
             {
