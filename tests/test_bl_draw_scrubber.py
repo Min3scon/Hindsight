@@ -314,6 +314,27 @@ def _with_fakes(fn):
 
 
 @_with_fakes
+def test_the_notice_is_drawn_and_wrapped():
+    """#489: the line above the slider, with the toolbar and the sidebar over the viewport."""
+    real = S.guard.notice
+    S.guard.notice = lambda: "Not recorded right now: " + "changes to objects and scenes, " * 8 + "Hindsight keeps trying."
+
+    def draw():
+        for w, left, right in ((1574, 56.0, 320.0), (420, 56.0, 250.0)):
+            LOG.clear()
+            S._draw_notice(_ctx(Region(w, 900, 7000), 1.0, left, right))
+            lines = [c[2] for c in LOG if c[0] == "blf.draw"]
+            at = [c[2:4] for c in LOG if c[0] == "blf.position"]
+            assert " ".join(reversed(lines)) == S.guard.notice(), lines
+            assert all(x >= left + 10 for x, _y in at) and len({y for _x, y in at}) == len(lines) > 1, at
+            assert all(len(t) * 6.5 <= w - left - right - 40 or " " not in t for t in lines), lines
+    try:
+        draw()
+    finally:
+        S.guard.notice = real
+
+
+@_with_fakes
 def test_draw_same_as_before():
     n = _compare_all(_SIZES)
     # again, now from warm caches, and in another order (hits and misses mixed)
@@ -421,7 +442,7 @@ def test_digits_bounded_and_forgotten_on_load():
 
 
 for f in (test_draw_same_as_before, test_geometry_same_as_before, test_redraw_builds_nothing_new,
-          test_cache_follows_changes, test_digits_bounded_and_forgotten_on_load):
+          test_cache_follows_changes, test_digits_bounded_and_forgotten_on_load, test_the_notice_is_drawn_and_wrapped):
     R.run(f)
 
 R.finish()

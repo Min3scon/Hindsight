@@ -67,18 +67,63 @@ def run(d):
     yield from C.real_stroke(d, 3)
     log = d.console_since(mark)
     d.check("recorder failure logged once", log.count("Traceback") == 1, log[-800:])
-    d.check("recorder switched off, history kept", not guard.ok("recorder") and C.info(d)["len"] == 2, C.info(d))
-    d.shot("recorder_off")
-    rt._observe = real_obs
+    # #489: recording is never switched off: it is tried again, and the header, sidebar, menu and slider say so
+    d.check("the strokes aren't recorded, history kept", C.info(d)["len"] == 2, C.info(d))
+    d.check("the person reads it", guard.notice().startswith("Not recorded right now"), guard.notice())
+    d.redraw()
+    yield 0.3
+    d.check("the slider shows it and stays on", guard.ok("slider") and sc.draw_handler_installed(), guard.failed())
+    d.shot("not_recorded")
     with d.override():
-        bpy.ops.hindsight.self_check()
+        bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
+    yield 0.5
+    d.shot("not_recorded_menu")
+    d.key("ESC")                           # an open popover takes the next click for itself (Blender 5)
+    yield 0.3
+    rt._observe = real_obs
+    yield guard.RETRY_MAX_S + 1.0          # no self-check, no new stroke: it is tried again by itself
+    d.check("recorded and the message gone when it works again", not guard.notice() and C.info(d)["len"] == 3,
+            (guard.notice(), C.info(d)))
+    d.shot("recorded_again")
     yield from C.real_stroke(d, 4)
     # D46, D95: the two strokes made while the recorder was off become one step of their own, then the
     # new stroke is the next: nothing made while it was off is lost
     h = rt.history_of(bpy.context.active_object)
     labels = [e.meta.get("label") for e in h.entries] if h else None
-    d.check("recording resumes after self-check; the strokes made while it was off are one step",
+    d.check("recording resumes by itself; the strokes made meanwhile are one step",
             guard.ok("recorder") and C.info(d)["len"] == 4, (C.info(d), labels))
+
+    # ---------------------------------------------------------------- the crash journal's disk is full
+    pj = C.mod("persistence")
+    real_append = pj.Journal.append
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    pj.Journal.append = full
+    yield from C.real_stroke(d, 5)
+    d.check("not protected, but recorded", guard.notice().startswith("The newest steps aren't protected")
+            and C.info(d)["len"] == 5, (guard.notice(), C.info(d)))
+    d.redraw()
+    yield 0.3
+    d.shot("not_protected")
+    with d.override():
+        bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
+    yield 0.5
+    d.shot("not_protected_menu")
+    d.key("ESC")
+    yield 0.3
+    for n in ("recorder", "datarec", "undo_sync", "adapter:rna"):      # the longest text there can be, nearly
+        guard.fail(n, RuntimeError("planted"), "x", "x")
+    d.redraw()
+    yield 0.3
+    d.check("the slider stays on under a long text", guard.ok("slider"), guard.failed())
+    d.shot("long_message")
+    for n in ("recorder", "datarec", "undo_sync", "adapter:rna"):
+        guard.worked(n, "x")
+    pj.Journal.append = real_append
+    yield guard.RETRY_MAX_S + 1.0
+    d.check("protected again by itself", not guard.notice() and not pj._BACKLOG, (guard.notice(), len(pj._BACKLOG)))
+    d.shot("protected_again")
 
     # ---------------------------------------------------------------- File > Open keeps recording
     path = os.path.join(d.out, "reopen.blend")
@@ -98,5 +143,5 @@ def run(d):
     yield from C.real_stroke(d, 0)
     after = (C.info(d) or {}).get("len", 0)
     d.check("a stroke after File > Open is recorded", after == before + 1, f"{before} -> {after}")
-    d.check("history came back with the file", before == 4, before)
+    d.check("history came back with the file", before == 5, before)
     d.shot("after_reopen")

@@ -420,7 +420,10 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
         if is_flag:
             out[ident] = sorted(v)
             continue
-        out[ident] = normalise(v)
+        try:
+            out[ident] = normalise(v)
+        except Exception:
+            continue                # #465: an add-on's array property runs its getter only when it is read
     return out
 
 

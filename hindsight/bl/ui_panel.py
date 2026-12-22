@@ -115,6 +115,8 @@ def wrap(layout, context, text, icon='NONE', units=None):
     else:
         region = getattr(context, "region", None)
         width = getattr(region, "width", None)
+        if getattr(region, "type", "") == 'UI' and isinstance(width, (int, float)):
+            width -= 40 * scale          # the sidebar's tabs and the margins of a box
     if not isinstance(width, (int, float)) or width <= 0:
         width = 260 * scale
     chars = max(18, int((width - (44 if icon != 'NONE' else 24) * scale) / (6.3 * scale)))
@@ -167,12 +169,15 @@ def _startup_errors():
 def _draw_problems(layout, context, units=None):
     """A short box when part of the add-on is switched off or failed to start."""
     failed = guard.failed()
-    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT]
+    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT and not guard.keeps(name)]
     soft = [lbl for name, lbl, _, _ in failed if name in guard.SOFT and name != "registration"]
     start = _startup_errors()
-    if not (off or soft or start):
+    kept = guard.notice()
+    if not (off or soft or start or kept):
         return
     box = layout.box()
+    if kept:
+        wrap(box, context, kept, 'ERROR', units)
     if start:
         wrap(box, context, "Some parts did not start: " + ", ".join(start) + ".", 'ERROR', units)
     if off:
