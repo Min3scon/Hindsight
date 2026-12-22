@@ -99,7 +99,7 @@ jobs:
             exit 0
           fi
           if [ "$PART" = long ]; then
-            set -- --seeds "$FIRST" --long "$LONG"
+            set -- --seeds 4 --long "$LONG"      # seed 4 crashed Blender at action 121 (run 50967118691)
           else
             # three seeds a job; the versions and nights never share one
             case "$VERSION" in 4.2) v=0;; 4.5) v=1;; 5.2) v=2;; 5.3) v=3;; *) v=4;; esac
