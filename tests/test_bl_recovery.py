@@ -5,8 +5,10 @@ that state at its cursor, and every position must give the shape the session had
 is "interrupted" by opening the file again without saving, with its journal left as it was.
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import shutil
 import tempfile
+from unittest import mock
 
 import bpy
 import tests.harness as H
@@ -551,7 +553,8 @@ def test_a_change_by_a_script_goes_after_the_recovered_steps():
     for how in ("stroke", "only saved", "saved unchanged first"):
         setup()
         live, after, path = crashed("script_" + how.replace(" ", "_"))
-        ob = interrupt(path)
+        with mock.patch.object(persistence, "_left", lambda: None) if how == "stroke" else contextlib.nullcontext():
+            ob = interrupt(path)        # a crash: nothing says that the file was left
         h = runtime.history_of(ob)
         assert (seqs(ob), h.cursor) == (live, 3), (how, seqs(ob), h.cursor)
         if how == "saved unchanged first":

@@ -46,7 +46,7 @@ def _set_recovery(value):
     _core("types").SETTINGS.crash_recovery = value
 
 
-def make(d, folder, topo=False):
+def make(d, folder, topo=False, kill=True):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "crash.blend")
     yield 1.0
@@ -89,7 +89,8 @@ def make(d, folder, topo=False):
     with open(os.path.join(folder, "expected.json"), "w", encoding="utf-8") as fh:
         json.dump({"states": states, "saved_at": 3, "file": path, "made_ok": ok}, fh)
     yield 0.3
-    d.crash_now()
+    if kill:
+        d.crash_now()
 
 
 def check(d, folder):

@@ -1032,6 +1032,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
     targets.sort(key=lambda u: (u not in scenes, u))
+    for u in targets:
+        h = rt.reg().history_for(u)
+        if h is not None and h.waits and h.enabled and not h.held():
+            rt.after_recovered(h, label)
     steps = []
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)

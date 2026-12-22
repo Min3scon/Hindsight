@@ -458,6 +458,23 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run crash --blender "${{ matrix.version }}" \
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash
+      - name: A normal quit with unsaved strokes is no crash (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          # make: strokes, save, more strokes, then Blender's own quit; check keeps the profile (the crash journal
+          # lives in the extension's user folder) and opens the file again
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run quit --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg dir=.tmp/quit
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run quit --blender "${{ matrix.version }}" \
+            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/quit
       - name: Crash recovery after a big Voxel Remesh written by the journal helper (R079)
         if: success() || failure()
         env:

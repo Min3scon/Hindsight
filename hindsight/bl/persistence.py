@@ -901,7 +901,8 @@ def on_load_post(*args) -> None:
     else:
         _close_journal(remove_untitled=True)
 
-    back = set()          # steps brought back after a crash (#496)
+    back = set()          # steps brought back from the journal (#496)
+    crashed = False       # else the person left the file without saving
     kept = False          # the journal goes on (recovered from it); otherwise it starts again here
     if reg is not None:
         if recover and j is not None:
@@ -911,8 +912,8 @@ def on_load_post(*args) -> None:
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
-                    if not (recs[-1][0] == "META" and recs[-1][1].get("left")):
-                        back = {e.seq for h in reg.all() for e in h.entries} - had
+                    crashed = not (recs[-1][0] == "META" and recs[-1][1].get("left"))
+                    back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     j.append("META", {"resync": True, "s": _J["sid"]})
@@ -974,7 +975,9 @@ def on_load_post(*args) -> None:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
-        if back:
+        if back and bpy.app.background:
+            runtime.keep_recovered(back)
+        elif back and crashed:
             runtime.show_recovered(back)
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if runtime.packer is not None:
