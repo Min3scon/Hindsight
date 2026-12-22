@@ -58,7 +58,8 @@ def run(d):
     yield 0.6
     C.set_mode(d, "OBJECT")
     yield 0.8
-    d.check("slider back: the displacement before the strokes", _hash(d) == h0 and C.info(d)["len"] == 1,
+    d.check("slider back: the displacement before the strokes, and leaving Sculpt Mode is no step",
+            _hash(d) == h0 and (C.info(d)["pos"], C.info(d)["len"]) == (0, 1),
             (_hash(d), h0, C.info(d), C.steps_detail(d, ob)))
 
     C.set_mode(d, "SCULPT")

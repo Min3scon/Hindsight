@@ -1898,6 +1898,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
+                acc["written"].add(target)
                 if alone and final and multires.MR_KEY not in st.light:
                     h.note(target, st)          # the snapshot's mesh, read back
             elif final:
@@ -1954,7 +1955,7 @@ def begin_drag() -> None:
 
 
 def _new_acc(**kw) -> dict:
-    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, **kw}
+    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "written": set(), "wrote": False, **kw}
 
 
 def _push_jump(acc: dict, before: dict, after: dict) -> None:
@@ -1978,6 +1979,8 @@ def _push_jump(acc: dict, before: dict, after: dict) -> None:
             bpy.ops.object.mode_set(mode="OBJECT")
     if datarec.push_undo():
         datarec.note_jump(acc["hists"], before, after, acc["meshes"])
+        if multires.PUSH_REWRITES and mode == "SCULPT" and multires.active(ob) and obj_uid(ob) in acc["written"]:
+            multires.begin_visit(ob)     # only a mesh this jump wrote: strokes no step has yet stay out of the baseline
     if partial:
         with suspended():
             bpy.ops.object.mode_set(mode=mode)

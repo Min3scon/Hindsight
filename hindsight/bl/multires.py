@@ -33,6 +33,11 @@ _PENDING: dict = {}       # uid -> time the visit began; its baseline is read ag
 SETTLE = [0.25]           # (tests set 0: no timer runs there)
 
 
+# Before Blender 5.0 a full undo step in Sculpt Mode writes the grids back: the same shape in other bytes. Compared with
+# a baseline from before it, leaving the visit was a step, and that step took the undone ones away (#467).
+PUSH_REWRITES = bpy.app.version < (5, 0, 0)
+
+
 def enabled() -> bool:
     return bool(_pref("record_multires", False))
 
