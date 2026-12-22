@@ -3,11 +3,13 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 ShapeKey.data (one RNA call per point, about 200 times slower: 2 ms against 0.01 ms for 40k points). The values
 are exactly the same: read_extras gives what kb.data gives, write_extras puts back exactly what it is given,
 also when the mesh is rebuilt, and going back over a shape key change made with Record everything is exact."""
+import tempfile
+
 import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import datarec, meshio, runtime
+from hindsight.bl import adapters, datarec, meshio, runtime
 from hindsight.bl import prefs
 
 C = bpy.context
@@ -79,8 +81,29 @@ def test_going_back_over_a_shape_key_edit_is_exact():
     assert np.array_equal(_co_data(ob.data.shape_keys.key_blocks[2]), co)
 
 
+def test_what_waits_in_a_file_ends_with_it():
+    """A copy of the file is opened (the same ids) after a stroke on a mesh with shape keys: nothing that waited there
+    is taken for this file's."""
+    ob, _nv = _mesh_with_keys()
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 1)
+    assert H.commit(ob) is not None
+    uid = runtime.obj_uid(ob)
+    path = os.path.join(tempfile.mkdtemp(), "copy.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    assert uid in runtime._SHAPES_STALE
+    runtime._PAUSED.add(uid)
+    runtime._DYN_WANT[uid] = True
+    adapters._PENDING_UV[1] = [["UVMap", True]]
+    adapters._LOOSE_GONE["gone"] = "materials"
+    bpy.ops.wm.open_mainfile(filepath=path)
+    left = [n for n, c in (("shapes", runtime._SHAPES_STALE), ("paused", runtime._PAUSED), ("dyntopo", runtime._DYN_WANT),
+                           ("uv", adapters._PENDING_UV), ("gone", adapters._LOOSE_GONE)) if c]
+    assert not left, left
+
+
 if __name__ == "__main__":
     for t in (test_points_read_what_data_reads, test_points_write_exactly_also_when_rebuilt,
-              test_going_back_over_a_shape_key_edit_is_exact):
+              test_going_back_over_a_shape_key_edit_is_exact, test_what_waits_in_a_file_ends_with_it):
         H.run(t)
     H.finish()
