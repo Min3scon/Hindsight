@@ -1944,9 +1944,10 @@ def follow(h, was: int, members) -> None:
             h.goto(at, along, final=False)
         except WrongBase:
             pass
-        if h.cursor != at:                  # a wrong base, or a step on the way can't be read: their states stay here
-            stay.update(dict.fromkeys(along, h._id(h.cursor)))
-        h.cursor, h.loose = at, loose
+        finally:                            # after any other error too: what is in Blender is at `at`
+            got, h.cursor, h.loose = h.cursor, at, loose
+        if got != at:                       # a wrong base, or a step on the way can't be read: their states stay here
+            stay.update(dict.fromkeys(along, h._id(got)))
     _STRAYED.update(stay)
 
 

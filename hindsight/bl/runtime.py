@@ -1852,17 +1852,30 @@ def _bases_right(moves, final: bool) -> bool:
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
-    """_jump, put right when it fails."""
+    """_jump, put right when it fails. What moved before the part that failed stays, and acc says so."""
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
     except Exception:
-        if at:
+        if "cursor" in at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
                     _jump(h, at["cursor"], final, _new_acc(), {})
             _put_right(h, at)
+            if h.cursor != at["before"]:
+                _note_moved(h, acc, at)
         raise
+
+
+def _note_moved(h, acc: dict, at: dict) -> None:
+    """Note in acc where a jump took one history: its cursor and the values before and after."""
+    before = at["before"]
+    entry = acc["hists"].setdefault(h.uid, [before, h.cursor, h._id(before), h._id(h.cursor)])
+    entry[1::2] = h.cursor, h._id(h.cursor)
+    for k, v in at["vb"].items():
+        acc["vb"].setdefault(k, v)
+    acc["va"].update({m: dict(at["states"][m].values) for m in at["tracked"] if m in at["states"]})
+    acc["wrote"] = acc["wrote"] or before != h.cursor or bool(acc["meshes"])
 
 
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
@@ -1876,11 +1889,12 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         if not _bases_right([(h, pos)], final):
             return {}
         acc = _new_acc()
-        changes = _goto_history(h, pos, final, acc)
-        acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
-        if final:
-            _push_jump(acc, acc["vb"], acc["va"])
-        return changes
+        try:
+            return _goto_history(h, pos, final, acc)
+        finally:                            # also when it failed on the way: what moved is one undo step
+            acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+            if final:
+                _push_jump(acc, acc["vb"], acc["va"])
     pos = max(0, min(int(pos), len(h.entries)))
     lo, hi = h.reach()
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
@@ -1905,13 +1919,14 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 states[m] = datarec.baseline(ob, m)     # the few values of the steps crossed
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     datarec.put_back(h)
-    vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
+    at.update(before=before, states=states, tracked=tracked,
+              vb={m: dict(states[m].values) for m in tracked if m in states})
     changes = {}
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
-    meshes = acc["meshes"] if acc is not None else {}
+    meshes = acc["meshes"]
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
@@ -1988,14 +2003,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
-    va = {m: dict(states[m].values) for m in tracked if m in states}
-    if acc is not None:
-        entry = acc["hists"].setdefault(h.uid, [before, h.cursor, h._id(before), h._id(h.cursor)])
-        entry[1::2] = h.cursor, h._id(h.cursor)
-        for k, v in vb.items():
-            acc["vb"].setdefault(k, v)
-        acc["va"].update(va)
-        acc["wrote"] = acc["wrote"] or before != h.cursor or bool(meshes)
+    _note_moved(h, acc, at)
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
     return changes
 
@@ -2068,6 +2076,7 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     finally:
         if final:
             _DRAGGED = None
+        tag_redraw_all()                     # a jump that failed too: the slider shows where it stands
 
 
 def _goto(context, pos: int, final: bool, compared: bool) -> None:
@@ -2094,14 +2103,15 @@ def _goto(context, pos: int, final: bool, compared: bool) -> None:
         held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
         if acc is not None and _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))
-        if acc is None or _bases_right([(h, pos)], final):
-            _goto_history(h, pos, final, acc)
-        if acc is not None:
-            acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
-        if acc is not None and final:
-            _push_jump(acc, acc["vb"], acc["va"])
-        _reenter_edit(context, held)
-    tag_redraw_all()
+        try:
+            if acc is None or _bases_right([(h, pos)], final):
+                _goto_history(h, pos, final, acc)
+        finally:
+            if acc is not None:
+                acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+                if final:
+                    _push_jump(acc, acc["vb"], acc["va"])
+            _reenter_edit(context, held)
 
 
 def _mesh_editor(ob):
@@ -2305,17 +2315,19 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         _reenter_edit(context, held)
         return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
-    for hid, cur in moves:
-        h = _REG.histories.get(hid)
-        if h is not None and (h.cursor != cur or h.away()):
-            _goto_history(h, cur, final, acc)
-    acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]     # D37: objects brought back get their references back
+    try:
+        for hid, cur in moves:
+            h = _REG.histories.get(hid)
+            if h is not None and (h.cursor != cur or h.away()):
+                _goto_history(h, cur, final, acc)
+    finally:                                # also when one failed: the histories before it have moved
+        acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
+        if final and pre is not None:
+            _push_jump(acc, pre, _recorded_values())
+        _reenter_edit(context, held)
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
-    if final and pre is not None:
-        _push_jump(acc, pre, _recorded_values())
-    _reenter_edit(context, held)
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
         if piv is not None:
