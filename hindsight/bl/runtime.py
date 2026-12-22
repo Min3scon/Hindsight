@@ -286,8 +286,6 @@ def drop_unused_uids() -> int:
             idmap.unnote(ob)
             _STATES.pop(u, None)
             n += 1
-            if _TRACK["uid"] == u:      # still in its mode: the next tick enters it again, with a new baseline
-                _TRACK.update(name=None, uid=None, mode=None)
     _FRESH_UIDS.intersection_update(used)
     _UID_CACHE.clear()
     return n
