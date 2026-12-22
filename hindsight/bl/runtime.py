@@ -689,6 +689,8 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
         _read_back(obj, st)
         return None
     me = me if me is not None else obj.data
+    if me.is_editmode:      # open in Edit Mode (maybe through a linked copy): "position" would look deleted
+        return None
     uid = obj_uid(obj)
     c = meshio.counts(me)
     ext = full and extras_on(obj)
