@@ -9,7 +9,7 @@ namespace Hindsight.Editor
     [InitializeOnLoad]
     public static class HindsightWelcome
     {
-        public const string Text = "Hindsight is on. Open Window > Hindsight > Timeline, or change something in the Scene.";
+        public const string Text = "Hindsight is on. Open Window > Hindsight > Timeline, or change something in the scene.";
         public const double Seconds = 12;
 
         static HindsightWelcome()

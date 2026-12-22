@@ -307,7 +307,7 @@ namespace Hindsight.Editor.Tests
             yield return null;
 
             // A new editor session keeps no SessionState (the key is the recorder's), and the scene is read again.
-            SessionState.EraseString("Hindsight.ObjectRestored." + made.GetInstanceID());
+            SessionState.EraseString("Hindsight.ObjectRestored." + SessionId.Of(made));
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return null;
             scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);
@@ -400,6 +400,28 @@ namespace Hindsight.Editor.Tests
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
             yield return null;
             Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
+        }
+
+        [UnityTest]
+        public IEnumerator ASavedCopyIsNotASaveOfTheScene()
+        {
+            yield return RecordThreeCubes();
+            int saved = writer.StepCount(sceneId);
+            Transform cube = GameObject.Find("HS269_0").transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(cube, "Move");
+            cube.position = new Vector3(0, 9, 0);
+            yield return WaitUntil(() => writer.StepCount(sceneId) > saved, "the step of the move");
+            yield return Quiet(writer, sceneId);
+            string copy = scene.path.Replace(".unity", "_copy.unity");
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, copy, true), "the copy saves");
+                yield return Reopen();
+                Assert.AreEqual(0f, GameObject.Find("HS269_0").transform.position.y, "the scene's own file never had the move");
+                Assert.AreEqual(saved, writer.Position(sceneId), "the history is where the scene's own file was saved");
+            }
+            finally { AssetDatabase.DeleteAsset(copy); }
         }
 
         [UnityTest]

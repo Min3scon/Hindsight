@@ -29,6 +29,8 @@ namespace Hindsight.Data
         private bool disposed;
         public long Count { get; private set; }
         public long IncompleteTailBytes { get; private set; }
+        /// <summary>Why a journal open for reading only stops before its end, or null. The records before it are read (#369).</summary>
+        public string Damage { get; private set; }
 
         public HistoryJournal(string path, bool readOnly = false)
         {
@@ -75,15 +77,20 @@ namespace Hindsight.Data
                     byte[] header = HistoryCodec.ReadExact(reader, 8);
                     for (int i = 0; i < header.Length; i++)
                         if (header[i] != HistoryCodec.FileHeader[i] && !(i == 4 && header[i] == 1))
-                            throw new InvalidDataException("Unsupported or damaged Hindsight journal header.");
+                            throw new InvalidDataException("This is not a history file Hindsight can read, or its start is damaged.");
                     while (stream.Position < stream.Length)
                     {
                         long offset = stream.Position;
-                        var entry = ReadFrame(reader, out bool incomplete);
+                        HistoryEntry entry = null;
+                        bool incomplete;
+                        try
+                        {
+                            entry = ReadFrame(reader, out incomplete);
+                            if (!incomplete && (entry.Sequence != Count + 1 || !(readOnly ? seenIds.Add(entry.Record.Id) : !offsets.ContainsKey(entry.Record.Id))))
+                                throw new InvalidDataException("A step is missing or appears twice.");
+                        }
+                        catch (InvalidDataException e) when (readOnly && Count > 0) { Damage = e.Message; incomplete = true; }
                         if (incomplete) { IncompleteTailBytes = stream.Length - offset; indexedLength = offset; break; }
-                        bool uniqueId = readOnly ? seenIds.Add(entry.Record.Id) : !offsets.ContainsKey(entry.Record.Id);
-                        if (entry.Sequence != Count + 1 || !uniqueId)
-                            throw new InvalidDataException("Nonsequential or duplicate journal record.");
                         if (!readOnly) offsets.Add(entry.Record.Id, offset);
                         sequenceOffsets.Add(offset);
                         HistoryRecord indexedRecord = readOnly ? deletionPolicy.Apply(entry.Record) : entry.Record;
@@ -170,7 +177,7 @@ namespace Hindsight.Data
                 {
                     long frameStart = stream.Position;
                     var entry = ReadFrame(reader, out bool incomplete);
-                    if (incomplete) throw new InvalidDataException("Journal changed while reading.");
+                    if (incomplete) throw new InvalidDataException("The history file changed while Hindsight was reading it.");
                     if (stream.Position - offset > maxBytes && entries.Count != 0) { stream.Position = frameStart; break; }
                     entries.Add(readOnly
                         ? new HistoryEntry(entry.Sequence, deletionPolicy.Apply(entry.Record))
@@ -240,7 +247,7 @@ namespace Hindsight.Data
         private void RefreshReadIndex()
         {
             long length = stream.Length;
-            if (length <= indexedLength) return;
+            if (length <= indexedLength || Damage != null) return;
             if (IncompleteTailBytes > 0) IncompleteTailBytes = 0;
             stream.Position = indexedLength;
             using (var reader = new BinaryReader(stream, HistoryCodec.Utf8, true))
@@ -251,7 +258,7 @@ namespace Hindsight.Data
                     var entry = ReadFrame(reader, out bool incomplete);
                     if (incomplete) { IncompleteTailBytes = length - offset; indexedLength = offset; break; }
                     if (entry.Sequence != sequenceOffsets.Count + 1)
-                        throw new InvalidDataException("Nonsequential journal record while refreshing the reader index.");
+                        throw new InvalidDataException("A step is missing or appears twice.");
                     sequenceOffsets.Add(offset);
                     HistoryRecord indexedRecord = deletionPolicy.Apply(entry.Record);
                     AddSceneSequence(indexedRecord.SceneId, indexedRecord.Kind, entry.Sequence);
@@ -328,7 +335,7 @@ namespace Hindsight.Data
                     while (stream.Position < end)
                     {
                         var entry = ReadFrame(reader, out bool incomplete);
-                        if (incomplete) throw new InvalidDataException("Unexpected incomplete record while clearing scene history.");
+                        if (incomplete) throw new InvalidDataException("The history file ends in the middle of a step.");
                         HistoryRecord record = deletionPolicy.Apply(entry.Record);
                         if (string.Equals(record.SceneId, sceneId, StringComparison.Ordinal)
                             && entry.Sequence < firstKeptSequence)
@@ -401,7 +408,7 @@ namespace Hindsight.Data
                 while (stream.Position < end)
                 {
                     var entry = ReadFrame(reader, out bool incomplete);
-                    if (incomplete) throw new InvalidDataException("Unexpected incomplete record during deletion.");
+                    if (incomplete) throw new InvalidDataException("The history file ends in the middle of a step.");
                     var clean = deletionPolicy.Apply(entry.Record);
                     if (!ReferenceEquals(clean, entry.Record) && (!entry.Record.IsAssetDeleted || entry.Record.PayloadLength != 0)) removed++;
                     byte[] body = HistoryCodec.Encode(entry.Sequence, clean);
@@ -436,18 +443,18 @@ namespace Hindsight.Data
             int complement = reader.ReadInt32();
             uint checksum = reader.ReadUInt32();
             if (length < 1 || length > HistoryCodec.MaxFrameBytes || complement != ~length)
-                throw new InvalidDataException("Damaged frame header.");
+                throw new InvalidDataException("The start of a step is damaged.");
             incomplete = stream.Length - stream.Position < length;
             if (incomplete) return null;
             byte[] body = HistoryCodec.ReadExact(reader, length);
-            if (HistoryCodec.Checksum(body) != checksum) throw new InvalidDataException("History checksum mismatch. Journal has not been modified.");
+            if (HistoryCodec.Checksum(body) != checksum) throw new InvalidDataException("A step is damaged. The history file was not changed.");
             return HistoryCodec.Decode(body);
         }
 
         private void EnsureUsable()
         {
             if (disposed) throw new ObjectDisposedException(nameof(HistoryJournal));
-            if (faulted) throw new IOException("Journal write failed. Close and reopen to recover before continuing.");
+            if (faulted) throw new IOException("Hindsight could not write to its history file earlier. Reopen the project before you go on.");
         }
 
         public void Dispose()

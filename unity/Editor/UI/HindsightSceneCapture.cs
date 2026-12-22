@@ -43,40 +43,41 @@ namespace Hindsight.Editor
         public const string ChangesWhileOff = "Changes While Off", ChangesOutside = "Changes Outside Hindsight";
 
         // The last recorded state.
-        private static readonly Dictionary<string, ObjectSnapshot> knownObjects = new Dictionary<string, ObjectSnapshot>(StringComparer.Ordinal);
-        private static readonly Dictionary<int, string> knownSceneIds = new Dictionary<int, string>();
-        private static readonly Dictionary<int, int> knownRootCounts = new Dictionary<int, int>();
-        private static readonly Dictionary<int, string> objectIds = new Dictionary<int, string>();
-        private static readonly Dictionary<int, EphemeralIdentity> ephemeralIdentities = new Dictionary<int, EphemeralIdentity>();
+        private static readonly Dictionary<(SessionId scene, string id), ObjectSnapshot> knownObjects = new Dictionary<(SessionId scene, string id), ObjectSnapshot>(); // two open scenes can hold the same ID (#367)
+        private static readonly Dictionary<SessionId, ObjectSnapshot> knownInstances = new Dictionary<SessionId, ObjectSnapshot>();
+        private static readonly Dictionary<SessionId, string> knownSceneIds = new Dictionary<SessionId, string>();
+        private static readonly Dictionary<SessionId, int> knownRootCounts = new Dictionary<SessionId, int>();
+        private static readonly Dictionary<SessionId, string> objectIds = new Dictionary<SessionId, string>();
+        private static readonly Dictionary<SessionId, EphemeralIdentity> ephemeralIdentities = new Dictionary<SessionId, EphemeralIdentity>();
         // Last recorded values per object or component instance, read when first needed (see Values).
-        private static readonly Dictionary<int, Dictionary<string, string>> lastValues = new Dictionary<int, Dictionary<string, string>>();
+        private static readonly Dictionary<SessionId, Dictionary<string, string>> lastValues = new Dictionary<SessionId, Dictionary<string, string>>();
         private static readonly Dictionary<string, string[]> assetDependencyCache = new Dictionary<string, string[]>(StringComparer.Ordinal);
 
         // The operation being gathered.
-        private static readonly HashSet<int> dirtyObjects = new HashSet<int>();
-        private static readonly HashSet<int> dirtyTargets = new HashSet<int>();
-        private static readonly HashSet<int> deepObjects = new HashSet<int>();
-        private static readonly HashSet<int> createdRoots = new HashSet<int>();
-        private static readonly HashSet<int> rootScenes = new HashSet<int>();
+        private static readonly HashSet<SessionId> dirtyObjects = new HashSet<SessionId>();
+        private static readonly HashSet<SessionId> dirtyTargets = new HashSet<SessionId>();
+        private static readonly HashSet<SessionId> deepObjects = new HashSet<SessionId>();
+        private static readonly HashSet<SessionId> createdRoots = new HashSet<SessionId>();
+        private static readonly HashSet<SessionId> rootScenes = new HashSet<SessionId>();
         // Values at the end of the previous operation for targets the next one had already changed when it began.
-        private static readonly Dictionary<int, Dictionary<string, string>> overrides = new Dictionary<int, Dictionary<string, string>>();
+        private static readonly Dictionary<SessionId, Dictionary<string, string>> overrides = new Dictionary<SessionId, Dictionary<string, string>>();
         // Objects whose known subtree may hold destroyed objects, and scenes whose known roots may.
-        private static readonly HashSet<int> destroyedRoots = new HashSet<int>();
-        private static readonly HashSet<int> restructuredRoots = new HashSet<int>();
+        private static readonly HashSet<SessionId> destroyedRoots = new HashSet<SessionId>();
+        private static readonly HashSet<SessionId> restructuredRoots = new HashSet<SessionId>();
         // Known objects by parent ("root:<scene handle>" for roots), so a delete looks at its subtree only.
-        private static readonly Dictionary<string, HashSet<string>> childrenOf = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        private static readonly Dictionary<(SessionId scene, string parent), HashSet<string>> childrenOf = new Dictionary<(SessionId scene, string parent), HashSet<string>>();
         // Changes made without Undo (#194): Unity reports none, but counts each object's changes (its dirty count).
         // The selected and recently changed objects and the scene settings are watched; a root whose transform count
         // moved is walked for objects added, removed or moved below it.
-        private static readonly Dictionary<int, int> dirtyCounts = new Dictionary<int, int>();
+        private static readonly Dictionary<SessionId, int> dirtyCounts = new Dictionary<SessionId, int>();
         // Objects a jump wrote, with their dirty counts then: Unity reports those writes next update (#179).
-        private static readonly Dictionary<int, int> adoptedCounts = new Dictionary<int, int>();
-        private static readonly Dictionary<int, int> hierarchyCounts = new Dictionary<int, int>();
-        private static readonly List<int> recent = new List<int>();
-        private static readonly HashSet<int> walkedRoots = new HashSet<int>();
+        private static readonly Dictionary<SessionId, int> adoptedCounts = new Dictionary<SessionId, int>();
+        private static readonly Dictionary<SessionId, int> hierarchyCounts = new Dictionary<SessionId, int>();
+        private static readonly List<SessionId> recent = new List<SessionId>();
+        private static readonly HashSet<SessionId> walkedRoots = new HashSet<SessionId>();
         private static readonly List<GameObject> rootBuffer = new List<GameObject>();
         // Objects whose changes a filter left out of a step (#271): their known state stays the last recorded one.
-        private static readonly HashSet<int> leftOut = new HashSet<int>();
+        private static readonly HashSet<SessionId> leftOut = new HashSet<SessionId>();
         private static bool settingsDirty;
         private static double nextPollAt;
         // The active scene's RenderSettings and LightmapSettings objects; Unity has no public getter for either.
@@ -91,6 +92,10 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
+        // Per scene the objects named by the steps it moved over, and the objects Unity reported changed by it.
+        private static int undoGroup;
+        private static readonly Dictionary<string, HashSet<string>> undoCrossed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        private static readonly HashSet<string> undoReported = new HashSet<string>(StringComparer.Ordinal);
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -143,8 +148,16 @@ namespace Hindsight.Editor
             return new HindsightSceneHistory(snapshot, sceneId);
         }
 
+        /// <summary>A history file arrived or changed: what was read before is read again (not while recording).</summary>
+        internal static void FileImported()
+        {
+            if (snapshot == null) return;
+            snapshot = null;
+            HistoryChanged?.Invoke();
+        }
+
         /// <summary>Deleted assets (#198): the engine journal's and every .hindsight file's steps that hold them keep
-        /// only their identity, and a deleted scene's history goes.</summary>
+        /// only their identity. A deleted scene's own history stays, for when the scene comes back (#310).</summary>
         public static void PurgeAssets(IEnumerable<string> assetGuids)
         {
             string[] files = Directory.GetFiles(Application.dataPath, "*." + HindsightFile.Extension, SearchOption.AllDirectories);
@@ -154,17 +167,24 @@ namespace Hindsight.Editor
             {
                 EngineStepWriter writer = defaultWriter ?? (temporary = new EngineStepWriter(EngineJournalPath));
                 // shortcut: reads every scene's file on each deletion; an asset list in the index part would skip most.
+                var copies = new List<string>();
                 foreach (string file in files)
                 {
                     string scene = "Assets" + Path.ChangeExtension(file, ".unity").Substring(Application.dataPath.Length).Replace('\\', '/');
                     string id = AssetDatabase.AssetPathToGUID(scene, AssetPathToGUIDOptions.OnlyExistingAssets);
-                    if (!string.IsNullOrEmpty(id)) writer.StepCount(id); // reads the scene's file
+                    if (string.IsNullOrEmpty(id) || writer.StepCount(id) == 0) copies.Add(file); // StepCount reads the scene's file
                 }
                 writer.PurgeAssets(assetGuids);
+                foreach (string file in copies)
+                    try { EngineStepWriter.PurgeCopy(file, assetGuids); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
+                    {
+                        Debug.LogError("Hindsight could not remove deleted assets from " + file + " (" + e.Message + "). It is left as it is.");
+                    }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
             {
-                Debug.LogError("Hindsight could not remove deleted assets from the history (" + e.Message + "). It is removed the next time an asset is deleted.");
+                Debug.LogError("Hindsight could not remove deleted assets from the history (" + e.Message + "). Their steps stay in the history.");
             }
             finally
             {
@@ -179,15 +199,19 @@ namespace Hindsight.Editor
             if (string.IsNullOrWhiteSpace(sceneId)) throw new ArgumentException("Scene ID is required.", nameof(sceneId));
             if (keepLastSteps < -1) throw new ArgumentOutOfRangeException(nameof(keepLastSteps));
             if (defaultWriter != null && LastError != null)
-                throw new InvalidOperationException("Resolve the capture error before clearing history so pending changes in other Scenes are not discarded.", LastError);
+                throw new InvalidOperationException("Hindsight stopped recording after an error. Turn recording off and on again, then clear the history, so that no other scene loses its latest changes.", LastError);
 
+            long? seen = (defaultWriter ?? snapshot)?.FileSeen(sceneId); // the file whose steps the user was asked about
             return WhileStopped(() =>
             {
                 snapshot = null;
-                HindsightUndoSteps.instance.Forget(sceneId);
                 if (!File.Exists(EngineJournalPath) && !File.Exists(OldJournalPath)) return 0;
                 using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
-                    return writer.ClearScene(sceneId, keepLastSteps);
+                {
+                    int cleared = writer.ClearScene(sceneId, keepLastSteps, seen);
+                    HindsightUndoSteps.instance.Forget(sceneId);
+                    return cleared;
+                }
             });
         }
 
@@ -198,12 +222,19 @@ namespace Hindsight.Editor
             HindsightPreferences prefs = HindsightSettings.Preferences;
             bool resumeRecording = prefs != null && prefs.recordingEnabled;
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
-            StopCapture();
-            HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
-
-            try { return action(); }
+            // Deleting or writing a .hindsight file raises projectChanged, and so Configure: a second writer would open the
+            // journal in the middle of the action, and record into a file that is then replaced.
+            bool outer = configuring;
+            configuring = true;
+            try
+            {
+                StopCapture();
+                HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
+                return action();
+            }
             finally
             {
+                configuring = outer;
                 // The timeline's histories may have read the journal while capture stopped: drop them.
                 snapshot = null;
                 CaptureSessionChanged?.Invoke();
@@ -216,7 +247,13 @@ namespace Hindsight.Editor
         {
             // Unity's own scene loads going into and out of Play Mode are no scene steps (#183). Kept in SessionState and
             // watched from here, as a domain reload can come in between and Configure runs only after it.
-            EditorApplication.playModeStateChanged += change => SessionState.SetBool(PlayModeChangeKey, change != PlayModeStateChange.EnteredEditMode);
+            // Going in is isPlayingOrWillChangePlaymode's: a Play that a script cancels sends nothing more to end it (#370).
+            EditorApplication.playModeStateChanged += change =>
+            {
+                SessionState.SetBool(PlayModeChangeKey, change == PlayModeStateChange.EnteredPlayMode || change == PlayModeStateChange.ExitingPlayMode);
+                // Without a domain reload (the default from Unity 6000.7) nothing else closes a preview before Play Mode.
+                if (change == PlayModeStateChange.ExitingEditMode && HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            };
             HindsightSettings.Changed += Configure;
             EditorApplication.delayCall += Configure;
             AssemblyReloadEvents.beforeAssemblyReload += Shutdown;
@@ -284,7 +321,7 @@ namespace Hindsight.Editor
             {
                 StopCapture();
                 captureError = exception;
-                Debug.LogError("Hindsight could not start scene capture: " + exception.Message);
+                Debug.LogError("Hindsight could not start recording: " + exception.Message);
                 NotifyStatusChanged();
             }
         }
@@ -298,11 +335,11 @@ namespace Hindsight.Editor
         public static bool Suspended;
         private const string RestoredKey = "Hindsight.ObjectRestored.";
         // Objects a jump made, by instance: saving turns their own IDs into aliases of the recorded ones.
-        private static readonly Dictionary<int, string> restoredObjects = new Dictionary<int, string>();
+        private static readonly Dictionary<SessionId, string> restoredObjects = new Dictionary<SessionId, string>();
 
-        /// <summary>The loaded object with this history ID, or null.</summary>
-        internal static GameObject FindLive(string objectId)
-            => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null ? known.Target : null;
+        /// <summary>The object of <paramref name="scene"/> with this history ID, or null.</summary>
+        internal static GameObject FindLive(Scene scene, string objectId)
+            => objectId != null && knownObjects.TryGetValue((SessionId.Of(scene), objectId), out ObjectSnapshot known) && !Gone(known) ? known.Target : null;
 
         /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
         internal static void CommitNow()
@@ -318,10 +355,10 @@ namespace Hindsight.Editor
             if (!Active || leftOut.Count == 0) return;
             Timed(() =>
             {
-                var included = new List<int>();
-                foreach (int id in new List<int>(leftOut))
+                var included = new List<SessionId>();
+                foreach (SessionId id in new List<SessionId>(leftOut))
                 {
-                    var gameObject = EditorUtility.InstanceIDToObject(id) as GameObject;
+                    var gameObject = SessionId.Find(id) as GameObject;
                     bool live = gameObject != null && IsCaptureScene(gameObject.scene);
                     if (live && HindsightRecordFilter.Excludes(gameObject)) continue;
                     leftOut.Remove(id);
@@ -346,10 +383,10 @@ namespace Hindsight.Editor
         /// <summary>A jump made this object for a recorded one: it keeps that history ID (through domain reloads too).</summary>
         internal static void Bind(GameObject gameObject, string objectId)
         {
-            int instanceId = gameObject.GetInstanceID();
+            SessionId instanceId = SessionId.Of(gameObject);
             objectIds[instanceId] = objectId;
             restoredObjects[instanceId] = objectId;
-            SessionState.SetString(RestoredKey + instanceId, objectId);
+            SessionState.SetString(RestoredKey + instanceId, SceneIdOf(gameObject.scene) + "\n" + objectId); // only in this scene (#367)
         }
 
         /// <summary>Reads these objects' values now where they were not read yet, so what a restore writes to them is
@@ -384,13 +421,13 @@ namespace Hindsight.Editor
                     GameObject gameObject = find(id);
                     if (gameObject == null)
                     {
-                        if (knownObjects.TryGetValue(id, out ObjectSnapshot gone)) destroyedRoots.Add(gone.InstanceId);
+                        if (knownObjects.TryGetValue((SessionId.Of(scene), id), out ObjectSnapshot gone)) destroyedRoots.Add(gone.InstanceId);
                     }
-                    else if (!knownObjects.ContainsKey(id)) createdRoots.Add(gameObject.GetInstanceID());
+                    else if (!knownObjects.ContainsKey((SessionId.Of(scene), id))) createdRoots.Add(SessionId.Of(gameObject));
                     else
                     {
-                        dirtyObjects.Add(gameObject.GetInstanceID());
-                        deepObjects.Add(gameObject.GetInstanceID());
+                        dirtyObjects.Add(SessionId.Of(gameObject));
+                        deepObjects.Add(SessionId.Of(gameObject));
                     }
                 }
                 pending = true;
@@ -416,7 +453,7 @@ namespace Hindsight.Editor
                     if (id == SceneSettingsId) continue;
                     GameObject gameObject = find(id);
                     if (gameObject != null) { Bind(gameObject, id); live[id] = gameObject; }
-                    else if (knownObjects.TryGetValue(id, out ObjectSnapshot old))
+                    else if (knownObjects.TryGetValue((SessionId.Of(scene), id), out ObjectSnapshot old))
                     {
                         ForgetValues(old);
                         RemoveKnown(old);
@@ -427,16 +464,16 @@ namespace Hindsight.Editor
                 bool roots = false;
                 foreach (KeyValuePair<string, GameObject> pair in live)
                 {
-                    knownObjects.TryGetValue(pair.Key, out ObjectSnapshot old);
+                    knownObjects.TryGetValue((SessionId.Of(scene), pair.Key), out ObjectSnapshot old);
                     if (old != null) ForgetValues(old);
                     ObjectSnapshot snapshot = CaptureSnapshot(pair.Value, sceneId, old, old == null);
                     SetKnown(snapshot);
                     ForgetValues(snapshot);
-                    adoptedCounts[pair.Value.GetInstanceID()] = EditorUtility.GetDirtyCount(pair.Value);
+                    adoptedCounts[SessionId.Of(pair.Value)] = EditorUtility.GetDirtyCount(pair.Value);
                     Transform root = pair.Value.transform.root;
-                    hierarchyCounts[root.gameObject.GetInstanceID()] = root.hierarchyCount;
-                    foreach (int component in snapshot.ComponentIds)
-                        if (component != 0) adoptedCounts[component] = EditorUtility.GetDirtyCount(component);
+                    hierarchyCounts[SessionId.Of(root.gameObject)] = root.hierarchyCount;
+                    foreach (SessionId component in snapshot.ComponentIds)
+                        if (!component.IsNone) adoptedCounts[component] = SessionId.DirtyCount(component);
                     if (pair.Value.transform.parent != null) parents.Add(pair.Value.transform.parent);
                     else roots = true;
                 }
@@ -446,11 +483,10 @@ namespace Hindsight.Editor
                 if (roots || parents.Count < live.Count) siblings.AddRange(scene.GetRootGameObjects());
                 foreach (GameObject sibling in siblings)
                 {
-                    if (!objectIds.TryGetValue(sibling.GetInstanceID(), out string siblingId) || live.ContainsKey(siblingId)
-                        || !knownObjects.TryGetValue(siblingId, out ObjectSnapshot known) || known.Target != sibling) continue;
+                    if (!knownInstances.TryGetValue(SessionId.Of(sibling), out ObjectSnapshot known) || live.ContainsKey(known.ObjectId)) continue;
                     known.SiblingIndex = sibling.transform.GetSiblingIndex();
                 }
-                knownRootCounts[scene.handle] = scene.rootCount;
+                knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
             });
         }
 
@@ -462,6 +498,7 @@ namespace Hindsight.Editor
         private static void SeedLoadedScenes()
         {
             knownObjects.Clear();
+            knownInstances.Clear();
             childrenOf.Clear();
             knownSceneIds.Clear();
             knownRootCounts.Clear();
@@ -478,8 +515,8 @@ namespace Hindsight.Editor
         private static void SeedScene(Scene scene)
         {
             string sceneId = GetSceneId(scene);
-            knownSceneIds[scene.handle] = sceneId;
-            knownRootCounts[scene.handle] = scene.rootCount;
+            knownSceneIds[SessionId.Of(scene)] = sceneId;
+            knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
             // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene. A scene
             // opened as its file was when last saved or opened is the state kept there, so it isn't read (#199, U032).
             SceneState state = null;
@@ -501,7 +538,7 @@ namespace Hindsight.Editor
             // Each object's asset manifest comes from that state's values, not from a second pass over the scene (#199, U033).
             foreach (GameObject root in scene.GetRootGameObjects())
             {
-                hierarchyCounts[root.GetInstanceID()] = root.transform.hierarchyCount;
+                hierarchyCounts[SessionId.Of(root)] = root.transform.hierarchyCount;
                 Walk(root.transform, gameObject =>
                 {
                     if (state == null || !state.Objects.TryGetValue(GetObjectId(gameObject, sceneId), out RecordedObject recorded))
@@ -518,12 +555,19 @@ namespace Hindsight.Editor
 
         private static readonly Dictionary<string, int> sceneReads = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        /// <summary>The history IDs of the scene's left-out objects (#271), which never enter a catch-up step.</summary>
+        /// <summary>The history IDs of the scene's left-out objects (#271) and of its hidden ones, which never enter a
+        /// catch-up step: a history from before may hold hidden objects, and a step that deletes them there would make a
+        /// jump before it build them a second time.</summary>
         private static HashSet<string> LeftOutIds(Scene scene)
         {
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            foreach (GameObject root in scene.GetRootGameObjects())
-                Walk(root.transform, g => { if (HindsightRecordFilter.Excludes(g)) ids.Add(GetObjectIdForHistory(g)); });
+            void Add(Transform transform, bool hidden)
+            {
+                hidden |= (transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0;
+                if (hidden || HindsightRecordFilter.Excludes(transform.gameObject)) ids.Add(GetObjectIdForHistory(transform.gameObject));
+                foreach (Transform child in transform) Add(child, hidden);
+            }
+            foreach (GameObject root in scene.GetRootGameObjects()) Add(root.transform, false);
             return ids.Count > 0 ? ids : null;
         }
 
@@ -557,14 +601,18 @@ namespace Hindsight.Editor
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException) { return null; }
         }
 
-        private static string ParentKey(ObjectSnapshot snapshot)
-            => snapshot.ParentId.Length > 0 ? snapshot.ParentId : "root:" + snapshot.SceneHandle.ToString(CultureInfo.InvariantCulture);
+        // A root's parent ID is empty.
+        private static (SessionId scene, string parent) ParentKey(ObjectSnapshot snapshot) => (snapshot.SceneHandle, snapshot.ParentId);
+
+        /// <summary>Destroyed, or moved to another scene: its own scene no longer has it.</summary>
+        private static bool Gone(ObjectSnapshot snapshot) => snapshot.Target == null || SessionId.Of(snapshot.Target.scene) != snapshot.SceneHandle;
 
         private static void SetKnown(ObjectSnapshot snapshot)
         {
-            if (knownObjects.TryGetValue(snapshot.ObjectId, out ObjectSnapshot old)) Unindex(old);
-            knownObjects[snapshot.ObjectId] = snapshot;
-            string key = ParentKey(snapshot);
+            if (knownObjects.TryGetValue((snapshot.SceneHandle, snapshot.ObjectId), out ObjectSnapshot old)) RemoveKnown(old);
+            knownObjects[(snapshot.SceneHandle, snapshot.ObjectId)] = snapshot;
+            knownInstances[snapshot.InstanceId] = snapshot;
+            (SessionId, string) key = ParentKey(snapshot);
             if (!childrenOf.TryGetValue(key, out HashSet<string> children))
                 childrenOf[key] = children = new HashSet<string>(StringComparer.Ordinal);
             children.Add(snapshot.ObjectId);
@@ -572,40 +620,39 @@ namespace Hindsight.Editor
 
         private static void RemoveKnown(ObjectSnapshot snapshot)
         {
-            knownObjects.Remove(snapshot.ObjectId);
+            knownObjects.Remove((snapshot.SceneHandle, snapshot.ObjectId));
+            if (knownInstances.TryGetValue(snapshot.InstanceId, out ObjectSnapshot known) && known == snapshot) knownInstances.Remove(snapshot.InstanceId);
             Unindex(snapshot);
         }
 
         private static void Unindex(ObjectSnapshot snapshot)
         {
-            string key = ParentKey(snapshot);
+            (SessionId, string) key = ParentKey(snapshot);
             if (!childrenOf.TryGetValue(key, out HashSet<string> children)) return;
             children.Remove(snapshot.ObjectId);
             if (children.Count == 0) childrenOf.Remove(key);
         }
 
-        /// <summary>The known objects under <paramref name="key"/> (an object ID or a scene's root key) that
-        /// Unity has destroyed, with their known descendants.</summary>
-        private static void CollectDestroyedFrom(int instanceId, List<ObjectSnapshot> gone, HashSet<string> visited, bool throughLive)
+        /// <summary>The known object of this instance and those under it that their scene no longer has.</summary>
+        private static void CollectDestroyedFrom(SessionId instanceId, List<ObjectSnapshot> gone, HashSet<(SessionId, string)> visited, bool throughLive)
         {
-            if (!objectIds.TryGetValue(instanceId, out string objectId) || !visited.Add(objectId)
-                || !knownObjects.TryGetValue(objectId, out ObjectSnapshot snapshot)) return;
-            if (snapshot.Target == null) gone.Add(snapshot);
-            if (snapshot.Target == null || throughLive) CollectDestroyed(objectId, gone, visited, throughLive);
+            if (!knownInstances.TryGetValue(instanceId, out ObjectSnapshot snapshot) || !visited.Add((snapshot.SceneHandle, snapshot.ObjectId))) return;
+            if (Gone(snapshot)) gone.Add(snapshot);
+            if (Gone(snapshot) || throughLive) CollectDestroyed((snapshot.SceneHandle, snapshot.ObjectId), gone, visited, throughLive);
         }
 
-        private static void CollectDestroyed(string key, List<ObjectSnapshot> gone, HashSet<string> visited, bool throughLive)
+        private static void CollectDestroyed((SessionId scene, string parent) key, List<ObjectSnapshot> gone, HashSet<(SessionId, string)> visited, bool throughLive)
         {
             if (!childrenOf.TryGetValue(key, out HashSet<string> children)) return;
             foreach (string childId in children)
             {
-                if (!visited.Add(childId) || !knownObjects.TryGetValue(childId, out ObjectSnapshot child)) continue;
-                if (child.Target == null) gone.Add(child);
-                if (child.Target == null || throughLive) CollectDestroyed(childId, gone, visited, throughLive);
+                if (!visited.Add((key.scene, childId)) || !knownObjects.TryGetValue((key.scene, childId), out ObjectSnapshot child)) continue;
+                if (Gone(child)) gone.Add(child);
+                if (Gone(child) || throughLive) CollectDestroyed((key.scene, childId), gone, visited, throughLive);
             }
         }
 
-        private static void ForgetScene(int handle)
+        private static void ForgetScene(SessionId handle)
         {
             var gone = new List<ObjectSnapshot>();
             foreach (ObjectSnapshot snapshot in knownObjects.Values)
@@ -626,15 +673,15 @@ namespace Hindsight.Editor
             Timed(() =>
             {
                 CommitPending();
-                if (!IsCaptureScene(scene)) { ForgetScene(scene.handle); return; }
-                if (keepIfSameId && knownSceneIds.TryGetValue(scene.handle, out string known)
+                if (!IsCaptureScene(scene)) { ForgetScene(SessionId.Of(scene)); return; }
+                if (keepIfSameId && knownSceneIds.TryGetValue(SessionId.Of(scene), out string known)
                     && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
                 {
                     ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SceneFileFingerprint(scene.path));
                     WriteAliases(scene, known);
                     return;
                 }
-                ForgetScene(scene.handle);
+                ForgetScene(SessionId.Of(scene));
                 SeedScene(scene);
             });
         }
@@ -644,15 +691,15 @@ namespace Hindsight.Editor
         private static void WriteAliases(Scene scene, string sceneId)
         {
             if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-            var gone = new List<int>();
-            foreach (KeyValuePair<int, string> pair in restoredObjects)
+            var gone = new List<SessionId>();
+            foreach (KeyValuePair<SessionId, string> pair in restoredObjects)
             {
-                if (!(EditorUtility.InstanceIDToObject(pair.Key) is GameObject gameObject)) { gone.Add(pair.Key); continue; }
+                if (!(SessionId.Find(pair.Key) is GameObject gameObject)) { gone.Add(pair.Key); continue; }
                 if (gameObject.scene != scene) continue;
                 GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
                 if (globalId.identifierType == 2 && globalId.targetObjectId != 0) writer.Alias(sceneId, globalId.ToString(), pair.Value);
             }
-            foreach (int instanceId in gone) restoredObjects.Remove(instanceId);
+            foreach (SessionId instanceId in gone) restoredObjects.Remove(instanceId);
         }
 
         private static void OnNewScene(Scene scene, NewSceneSetup setup, NewSceneMode mode)
@@ -668,22 +715,28 @@ namespace Hindsight.Editor
         }
 
         // A scene's ID, name and path before a save, so a save under a new path (a new ID) names where it came from.
-        private static readonly Dictionary<int, SceneEvent> savingScenes = new Dictionary<int, SceneEvent>();
+        private static readonly Dictionary<SessionId, (SceneEvent before, string target)> savingScenes = new Dictionary<SessionId, (SceneEvent before, string target)>();
         private static void OnSceneSaving(Scene scene, string path)
         {
-            if (Active && scene.IsValid()) savingScenes[scene.handle] = new SceneEvent { sceneId = GetSceneId(scene), name = scene.name, path = scene.path };
+            if (Active && scene.IsValid()) savingScenes[SessionId.Of(scene)] = (new SceneEvent { sceneId = GetSceneId(scene), name = scene.name, path = scene.path }, path);
         }
 
         private static void OnSceneSaved(Scene scene)
         {
+            bool noted = savingScenes.Remove(SessionId.Of(scene), out (SceneEvent before, string target) saving);
+            // SaveScene(..., saveAsCopy: true), as backup tools do: the scene's own file, if it has one, is as old as before.
+            if (scene.path.Length == 0 || !string.IsNullOrEmpty(saving.target)
+                && !string.Equals(Path.GetFullPath(saving.target), Path.GetFullPath(scene.path), StringComparison.OrdinalIgnoreCase)) return;
             Rebaseline(scene, true);
-            if (savingScenes.TryGetValue(scene.handle, out SceneEvent before))
+            if (noted)
             {
-                savingScenes.Remove(scene.handle);
+                SceneEvent before = saving.before;
                 // A plain save changes nothing in the scene; a save under a new path starts the new ID's timeline here.
                 string sceneId = GetSceneId(scene);
                 if (!string.Equals(sceneId, before.sceneId, StringComparison.Ordinal))
                 {
+                    // Undo of an older edit changes this scene now, not the one it was saved from: it is a step here.
+                    HindsightUndoSteps.instance.Forget(before.sceneId);
                     SceneStep step = HindsightSceneEvents.Step(HindsightSceneEvents.Saved, sceneId, scene);
                     step.Scene.previousSceneId = before.sceneId;
                     step.Scene.previousName = before.name;
@@ -721,7 +774,7 @@ namespace Hindsight.Editor
             try { defaultWriter?.CompactIfWorthwhile(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                Debug.LogWarning("Hindsight could not compact " + EngineJournalPath + " (" + e.Message + "); the journal is as it was.");
+                Debug.LogWarning("Hindsight could not make its history file smaller: " + EngineJournalPath + " (" + e.Message + "); the file is unchanged.");
             }
             if (HindsightHistoryLimits.Apply(defaultWriter) > 0) HistoryChanged?.Invoke();   // #273: the step cap and the disk budget
         }
@@ -750,7 +803,7 @@ namespace Hindsight.Editor
         private static void OnSceneClosed(Scene scene)
         {
             if (!Active) return;
-            Timed(() => { CommitPending(); ForgetScene(scene.handle); });
+            Timed(() => { CommitPending(); ForgetScene(SessionId.Of(scene)); });
         }
 
         // ---- What Unity reports. Each report first decides whether it starts a new operation, which commits
@@ -780,7 +833,7 @@ namespace Hindsight.Editor
                 bool newOperation = StartsNewOperation();
                 foreach (KeyValuePair<UnityEngine.Object, List<PropertyModification>> pair in byTarget)
                 {
-                    int id = pair.Key.GetInstanceID();
+                    SessionId id = SessionId.Of(pair.Key);
                     bool known = lastValues.ContainsKey(id);
                     if (known && !newOperation) continue;
                     Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value);
@@ -844,45 +897,45 @@ namespace Hindsight.Editor
             {
                 case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                     stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                    if (IsCaptureScene(properties.scene)) MarkTarget(EditorUtility.InstanceIDToObject(properties.instanceId));
+                    if (IsCaptureScene(properties.scene)) MarkTarget(SessionId.Find(SessionId.Of(properties)));
                     break;
                 case ObjectChangeKind.CreateGameObjectHierarchy:
                     stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                    if (IsCaptureScene(created.scene) && !Adopted(created.instanceId)) createdRoots.Add(created.instanceId);
+                    if (IsCaptureScene(created.scene) && !Adopted(SessionId.Of(created))) createdRoots.Add(SessionId.Of(created));
                     break;
                 case ObjectChangeKind.DestroyGameObjectHierarchy:
                     stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                    if (IsCaptureScene(destroyed.scene)) destroyedRoots.Add(destroyed.instanceId);
+                    if (IsCaptureScene(destroyed.scene)) destroyedRoots.Add(SessionId.Of(destroyed));
                     break;
                 case ObjectChangeKind.ChangeGameObjectStructure:
                     stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                    if (IsCaptureScene(structure.scene) && !Adopted(structure.instanceId)) dirtyObjects.Add(structure.instanceId);
+                    if (IsCaptureScene(structure.scene) && !Adopted(SessionId.Of(structure))) dirtyObjects.Add(SessionId.Of(structure));
                     break;
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     // Children may have been added, removed or changed (a prefab applied or reverted).
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                    if (IsCaptureScene(hierarchy.scene)) { createdRoots.Add(hierarchy.instanceId); restructuredRoots.Add(hierarchy.instanceId); }
+                    if (IsCaptureScene(hierarchy.scene)) { createdRoots.Add(SessionId.Of(hierarchy)); restructuredRoots.Add(SessionId.Of(hierarchy)); }
                     break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
-                    if (IsCaptureScene(parent.newScene) && !Adopted(parent.instanceId)) dirtyObjects.Add(parent.instanceId);
+                    if (IsCaptureScene(parent.newScene) && !Adopted(SessionId.Of(parent))) dirtyObjects.Add(SessionId.Of(parent));
                     break;
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
                     if (!IsCaptureScene(prefabs.scene)) break;
-                    foreach (int id in prefabs.instanceIds) { createdRoots.Add(id); restructuredRoots.Add(id); }
+                    foreach (SessionId id in SessionId.InstancesOf(prefabs)) { createdRoots.Add(id); restructuredRoots.Add(id); }
                     break;
                 case ObjectChangeKind.ChangeChildrenOrder:
                     // Every sibling may have moved; Compare keeps the ones whose index changed.
                     stream.GetChangeChildrenOrderEvent(i, out var children);
-                    if (!IsCaptureScene(children.scene) || !(EditorUtility.InstanceIDToObject(children.instanceId) is GameObject parentObject)) break;
-                    foreach (Transform child in parentObject.transform) if (!Adopted(child.gameObject.GetInstanceID())) dirtyObjects.Add(child.gameObject.GetInstanceID());
+                    if (!IsCaptureScene(children.scene) || !(SessionId.Find(SessionId.Of(children)) is GameObject parentObject)) break;
+                    foreach (Transform child in parentObject.transform) if (!Adopted(SessionId.Of(child.gameObject))) dirtyObjects.Add(SessionId.Of(child.gameObject));
                     break;
                 case ObjectChangeKind.ChangeRootOrder:
                     stream.GetChangeRootOrderEvent(i, out var roots);
                     if (!IsCaptureScene(roots.scene)) break;
-                    roots.scene.GetRootGameObjects(rootBuffer);
-                    foreach (GameObject root in rootBuffer) if (!Adopted(root.GetInstanceID())) dirtyObjects.Add(root.GetInstanceID());
+                    ReadRoots(roots.scene);
+                    foreach (GameObject root in rootBuffer) if (!Adopted(SessionId.Of(root))) dirtyObjects.Add(SessionId.Of(root));
                     break;
             }
         }
@@ -911,10 +964,17 @@ namespace Hindsight.Editor
                 undoOpen = true;
                 EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
                 undoName = (redo ? "Redo " : "Undo ") + name;
+                undoGroup = group;
+                undoCrossed.Clear();
+                undoReported.Clear();
                 undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-                    writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
+                    string branch = writer.BranchOf(sceneId);
+                    int from = writer.Position(sceneId), to = redo ? step : step - 1;
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed)) undoCrossed[sceneId] = crossed = new HashSet<string>(StringComparer.Ordinal);
+                    crossed.UnionWith(writer.ObjectsBetween(sceneId, branch, from, branch, to));
+                    writer.MoveCursor(sceneId, branch, to);
                     HistoryChanged?.Invoke();
                 }) > 0;
             });
@@ -932,7 +992,35 @@ namespace Hindsight.Editor
                 if (pending && pendingSerial == undoSerial) CommitPending();
                 undoSerial = -1;
                 operationSerial++;
+                RecordKeptByUndo();
             });
+        }
+
+        /// <summary>A change made without Undo is a step of its own, or part of one, but Unity's undo leaves it in the scene
+        /// while the position moves back over it: what stayed becomes one step at the new position, or the history would
+        /// lose it. shortcut: looked for only when an object the steps name was not changed by the undo at all, so an object
+        /// changed both with and without Undo in one step is missed; compare every crossed object if that shows up.</summary>
+        private static void RecordKeptByUndo()
+        {
+            if ((StepWriter ?? defaultWriter) is EngineStepWriter writer)
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    Scene scene = SceneManager.GetSceneAt(i);
+                    if (!IsCaptureScene(scene)) continue;
+                    string sceneId = SceneIdOf(scene);
+                    if (!undoCrossed.TryGetValue(sceneId, out HashSet<string> crossed) || crossed.IsSubsetOf(undoReported)) continue;
+                    try
+                    {
+                        SceneState recorded = writer.StateNow(sceneId);
+                        SceneStep step = recorded.StepTo(recorded.WithLive(crossed, id => FindLive(scene, id), GetObjectIdForHistory), sceneId, undoName);
+                        if (step.Objects.Count == 0) continue;
+                        step.UtcTicks = DateTime.UtcNow.Ticks;
+                        writer.Write(step);
+                        HindsightUndoSteps.instance.Recorded(undoGroup, sceneId, writer.Position(sceneId));
+                    }
+                    catch (Exception exception) { ReportCaptureError(exception); }
+                }
+            undoCrossed.Clear();
         }
 
         /// <summary>Objects added or removed without Undo report nothing but a hierarchy change. A root count
@@ -950,14 +1038,22 @@ namespace Hindsight.Editor
             });
         }
 
+        /// <summary>The scene's roots, in rootBuffer. Unity 6000.7 leaves the list as it was when the scene has none.</summary>
+        private static void ReadRoots(Scene scene)
+        {
+            rootBuffer.Clear();
+            scene.GetRootGameObjects(rootBuffer);
+        }
+
         private static void CheckHierarchy(Scene scene)
         {
-            if (!knownRootCounts.TryGetValue(scene.handle, out int count)) { SeedScene(scene); return; }
-            scene.GetRootGameObjects(rootBuffer);
+            if (!knownRootCounts.TryGetValue(SessionId.Of(scene), out int count)) { SeedScene(scene); return; }
+            ReadRoots(scene);
             // Objects added, removed or moved below a root without Undo: its transform count moved.
             foreach (GameObject root in rootBuffer)
             {
-                int id = root.GetInstanceID(), transforms = root.transform.hierarchyCount;
+                SessionId id = SessionId.Of(root);
+                int transforms = root.transform.hierarchyCount;
                 if (hierarchyCounts.TryGetValue(id, out int known) && known == transforms) continue;
                 hierarchyCounts[id] = transforms;
                 Touch();
@@ -965,14 +1061,14 @@ namespace Hindsight.Editor
             }
             if (count == scene.rootCount) return;
             Touch();
-            knownRootCounts[scene.handle] = scene.rootCount;
-            rootScenes.Add(scene.handle);
+            knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
+            rootScenes.Add(SessionId.Of(scene));
             // Look now, so an object made by the next operation isn't put in this one.
             foreach (GameObject root in rootBuffer)
             {
-                int id = root.GetInstanceID();
+                SessionId id = SessionId.Of(root);
                 if (createdRoots.Contains(id)) continue;
-                if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId))
+                if (!knownInstances.TryGetValue(id, out ObjectSnapshot snapshot) || Gone(snapshot))
                     createdRoots.Add(id);
             }
         }
@@ -1026,17 +1122,17 @@ namespace Hindsight.Editor
         }
 
         /// <summary>A jump's own write, untouched since: the recorder took it in already, so it is not read again (#179).</summary>
-        private static bool Adopted(int instanceId)
-            => adoptedCounts.TryGetValue(instanceId, out int count) && count == EditorUtility.GetDirtyCount(instanceId);
+        private static bool Adopted(SessionId instanceId)
+            => adoptedCounts.TryGetValue(instanceId, out int count) && count == SessionId.DirtyCount(instanceId);
 
         private static void MarkTarget(UnityEngine.Object target)
         {
-            if (target != null && Adopted(target.GetInstanceID())) return;
-            if (IsSceneSettings(target)) { settingsDirty = true; dirtyTargets.Add(target.GetInstanceID()); return; }
+            if (target != null && Adopted(SessionId.Of(target))) return;
+            if (IsSceneSettings(target)) { settingsDirty = true; dirtyTargets.Add(SessionId.Of(target)); return; }
             GameObject owner = OwnerOf(target);
             if (owner == null) return;
-            dirtyObjects.Add(owner.GetInstanceID());
-            dirtyTargets.Add(target.GetInstanceID());
+            dirtyObjects.Add(SessionId.Of(owner));
+            dirtyTargets.Add(SessionId.Of(target));
         }
 
         private static void CommitWhenSettled()
@@ -1061,26 +1157,37 @@ namespace Hindsight.Editor
             valuesLeft = StepValueBudget;
             try
             {
-                var loaded = new Dictionary<int, Scene>();
+                var loaded = new Dictionary<SessionId, Scene>();
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
-                    if (IsCaptureScene(scene)) loaded[scene.handle] = scene;
+                    if (IsCaptureScene(scene)) loaded[SessionId.Of(scene)] = scene;
                 }
 
                 // Deleted: only under what was reported destroyed or restructured, and the roots of scenes
                 // whose root count moved.
                 var gone = new List<ObjectSnapshot>();
-                var visited = new HashSet<string>(StringComparer.Ordinal);
-                foreach (int id in destroyedRoots) CollectDestroyedFrom(id, gone, visited, false);
-                foreach (int id in restructuredRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (int id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (int handle in rootScenes)
+                var visited = new HashSet<(SessionId, string)>();
+                foreach (SessionId id in destroyedRoots) CollectDestroyedFrom(id, gone, visited, false);
+                foreach (SessionId id in dirtyObjects) CollectDestroyedFrom(id, gone, visited, false); // moved to another scene
+                foreach (SessionId id in createdRoots) CollectDestroyedFrom(id, gone, visited, false);
+                foreach (SessionId id in restructuredRoots) CollectDestroyedFrom(id, gone, visited, true);
+                foreach (SessionId id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
+                foreach (SessionId handle in rootScenes)
                     if (loaded.ContainsKey(handle))
-                        CollectDestroyed("root:" + handle.ToString(CultureInfo.InvariantCulture), gone, visited, false);
+                        CollectDestroyed((handle, string.Empty), gone, visited, false);
+                var moved = new HashSet<SessionId>();
+                foreach (ObjectSnapshot snapshot in gone) if (snapshot.Target != null) moved.Add(snapshot.InstanceId);
                 foreach (ObjectSnapshot snapshot in gone)
                 {
                     RemoveKnown(snapshot);
+                    if (snapshot.Target != null)
+                    {
+                        // In its new scene it is a new object, with an ID of that scene; its children come with it.
+                        objectIds.Remove(snapshot.InstanceId);
+                        Transform parent = snapshot.Target.transform.parent;
+                        if (parent == null || !moved.Contains(SessionId.Of(parent.gameObject))) createdRoots.Add(snapshot.InstanceId);
+                    }
                     var deleted = new ObjectChange
                     {
                         ObjectId = snapshot.ObjectId, Type = ObjectChangeType.Deleted, Before = ToState(snapshot),
@@ -1095,37 +1202,37 @@ namespace Hindsight.Editor
                     Add(steps, snapshot.SceneId, deleted);
                 }
 
-                var created = new HashSet<int>();
-                foreach (int id in createdRoots)
+                var created = new HashSet<SessionId>();
+                foreach (SessionId id in createdRoots)
                 {
-                    var root = EditorUtility.InstanceIDToObject(id) as GameObject;
+                    var root = SessionId.Find(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
                     Walk(root.transform, gameObject => AddCreated(gameObject, steps, created));
                 }
 
                 // Below a walked root: objects not known yet were added, known ones under a new parent moved.
-                foreach (int id in walkedRoots)
+                foreach (SessionId id in walkedRoots)
                 {
-                    var root = EditorUtility.InstanceIDToObject(id) as GameObject;
+                    var root = SessionId.Find(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
                     string sceneId = SceneIdOf(root.scene);
                     // U036: the walk hands each object its id and its parent's, so none is looked up again through Unity.
                     WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
                     {
-                        if (created.Contains(gameObject.GetInstanceID())) return;
-                        if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
-                        else if (known.ParentId != parentId) dirtyObjects.Add(gameObject.GetInstanceID());
+                        if (created.Contains(SessionId.Of(gameObject))) return;
+                        if (!knownObjects.TryGetValue((SessionId.Of(root.scene), objectId), out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
+                        else if (known.ParentId != parentId) dirtyObjects.Add(SessionId.Of(gameObject));
                     });
                 }
 
-                foreach (int id in dirtyObjects)
+                foreach (SessionId id in dirtyObjects)
                 {
                     if (created.Contains(id)) continue;
-                    var gameObject = EditorUtility.InstanceIDToObject(id) as GameObject;
+                    var gameObject = SessionId.Find(id) as GameObject;
                     if (gameObject == null || !IsCaptureScene(gameObject.scene)) continue;
                     if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(id); continue; }
                     string sceneId = SceneIdOf(gameObject.scene);
-                    if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
+                    if (!knownObjects.TryGetValue((SessionId.Of(gameObject.scene), GetObjectId(gameObject, sceneId)), out ObjectSnapshot before))
                     {
                         AddCreated(gameObject, steps, created);
                         continue;
@@ -1162,7 +1269,11 @@ namespace Hindsight.Editor
             bool replay = pendingSerial == undoSerial;
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
-            if (replay && undoMatched) steps.Clear();
+            if (replay && undoMatched)
+            {
+                foreach (SceneStep step in steps.Values) foreach (ObjectChange change in step.Objects) undoReported.Add(change.ObjectId);
+                steps.Clear();
+            }
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             foreach (SceneStep step in steps.Values)
             {
@@ -1185,25 +1296,25 @@ namespace Hindsight.Editor
             resync.Clear();
         }
 
-        private static void AddCreated(GameObject gameObject, Dictionary<string, SceneStep> steps, HashSet<int> created)
+        private static void AddCreated(GameObject gameObject, Dictionary<string, SceneStep> steps, HashSet<SessionId> created)
         {
-            if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(gameObject.GetInstanceID()); return; }
+            if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(SessionId.Of(gameObject)); return; }
             string sceneId = SceneIdOf(gameObject.scene);
             string objectId = GetObjectId(gameObject, sceneId);
-            if (knownObjects.ContainsKey(objectId))
+            if (knownObjects.TryGetValue((SessionId.Of(gameObject.scene), objectId), out ObjectSnapshot before))
             {
                 // Under a created or restructured root but already known: compare it like any other.
-                if (created.Contains(gameObject.GetInstanceID())) return;
-                deepObjects.Add(gameObject.GetInstanceID());
-                ObjectChange changed = Compare(gameObject, sceneId, knownObjects[objectId]);
+                if (created.Contains(SessionId.Of(gameObject))) return;
+                deepObjects.Add(SessionId.Of(gameObject));
+                ObjectChange changed = Compare(gameObject, sceneId, before);
                 if (changed != null) Add(steps, sceneId, changed);
-                created.Add(gameObject.GetInstanceID());
+                created.Add(SessionId.Of(gameObject));
                 return;
             }
             ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, true);
             ApplyOverrides(snapshot, gameObject);
             SetKnown(snapshot);
-            created.Add(gameObject.GetInstanceID());
+            created.Add(SessionId.Of(gameObject));
             var change = new ObjectChange
             {
                 ObjectId = objectId, Type = ObjectChangeType.Created, After = ToState(snapshot),
@@ -1212,11 +1323,11 @@ namespace Hindsight.Editor
             // Read now, so the next edit is compared with exactly what was created, a delete has the values, and a jump
             // rebuilds the object with them (#196).
             // The end of the operation being committed: a move reported in the next one already changed the live values (#214, #216).
-            AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(gameObject.GetInstanceID(), ValuesAtEnd(gameObject)), sceneId);
+            AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(SessionId.Of(gameObject), ValuesAtEnd(gameObject)), sceneId);
             Component[] components = gameObject.GetComponents<Component>();
             for (int i = 0; i < components.Length; i++)
                 if (components[i] != null)
-                    AddValuesAfter(change, snapshot.ComponentKeys[i], Store(components[i].GetInstanceID(), ValuesAtEnd(components[i])), sceneId);
+                    AddValuesAfter(change, snapshot.ComponentKeys[i], Store(SessionId.Of(components[i]), ValuesAtEnd(components[i])), sceneId);
             Add(steps, sceneId, change);
         }
 
@@ -1240,27 +1351,27 @@ namespace Hindsight.Editor
             ApplyOverrides(after, gameObject);
             var change = new ObjectChange { ObjectId = before.ObjectId, Type = ObjectChangeType.Changed, Before = ToState(before), After = ToState(after) };
 
-            var kept = new HashSet<int>(after.ComponentIds);
+            var kept = new HashSet<SessionId>(after.ComponentIds);
             for (int i = 0; i < before.ComponentIds.Length; i++)
                 if (!kept.Contains(before.ComponentIds[i]))
                 {
                     change.ComponentsRemoved.Add(before.ComponentKeys[i]);
                     lastValues.Remove(before.ComponentIds[i]);
                 }
-            var earlier = new HashSet<int>(before.ComponentIds);
+            var earlier = new HashSet<SessionId>(before.ComponentIds);
             Component[] components = gameObject.GetComponents<Component>();
-            bool deep = deepObjects.Contains(gameObject.GetInstanceID());
-            int goId = gameObject.GetInstanceID();
+            bool deep = deepObjects.Contains(SessionId.Of(gameObject));
+            SessionId goId = SessionId.Of(gameObject);
             if (deep || dirtyTargets.Contains(goId)) Diff(goId, gameObject, HindsightPropertyValues.GameObjectKey, change);
             // A reparent keeping the world position moves the local values with no report of them (#225): the Transform
             // is compared too, with the known state's values when it was never read.
             bool moved = before.LocalPosition != after.LocalPosition || before.LocalRotation != after.LocalRotation || before.LocalScale != after.LocalScale;
-            if (moved && components.Length > 0 && components[0] is Transform transform && !lastValues.ContainsKey(transform.GetInstanceID()))
-                Store(transform.GetInstanceID(), TransformValues(transform, before));
+            if (moved && components.Length > 0 && components[0] is Transform transform && !lastValues.ContainsKey(SessionId.Of(transform)))
+                Store(SessionId.Of(transform), TransformValues(transform, before));
             for (int i = 0; i < after.ComponentIds.Length; i++)
             {
-                int id = after.ComponentIds[i];
-                if (id == 0) continue;
+                SessionId id = after.ComponentIds[i];
+                if (id.IsNone) continue;
                 if (!earlier.Contains(id))
                 {
                     change.ComponentsAdded.Add(after.ComponentKeys[i]);
@@ -1283,9 +1394,9 @@ namespace Hindsight.Editor
 
         /// <summary>The values the operation being committed ended with: the next one's Undo record of them, or the live ones.</summary>
         private static Dictionary<string, string> ValuesAtEnd(UnityEngine.Object target)
-            => overrides.TryGetValue(target.GetInstanceID(), out Dictionary<string, string> end) ? end : HindsightPropertyValues.Read(target);
+            => overrides.TryGetValue(SessionId.Of(target), out Dictionary<string, string> end) ? end : HindsightPropertyValues.Read(target);
 
-        private static void Diff(int id, UnityEngine.Object target, string key, ObjectChange change)
+        private static void Diff(SessionId id, UnityEngine.Object target, string key, ObjectChange change)
         {
             Dictionary<string, string> current = ValuesAtEnd(target);
             if (!lastValues.TryGetValue(id, out Dictionary<string, string> last))
@@ -1316,7 +1427,7 @@ namespace Hindsight.Editor
 
         private static Dictionary<string, string> Values(UnityEngine.Object target)
         {
-            int id = target.GetInstanceID();
+            SessionId id = SessionId.Of(target);
             if (!lastValues.TryGetValue(id, out Dictionary<string, string> values))
                 values = Store(id, HindsightPropertyValues.Read(target));
             return values;
@@ -1324,10 +1435,10 @@ namespace Hindsight.Editor
 
         /// <summary>Records the values last read, with the dirty count they go with, so the dirty check sees only
         /// changes made after them.</summary>
-        private static Dictionary<string, string> Store(int id, Dictionary<string, string> values)
+        private static Dictionary<string, string> Store(SessionId id, Dictionary<string, string> values)
         {
             lastValues[id] = values;
-            dirtyCounts[id] = EditorUtility.GetDirtyCount(id);
+            dirtyCounts[id] = SessionId.DirtyCount(id);
             return values;
         }
 
@@ -1354,7 +1465,11 @@ namespace Hindsight.Editor
         private static Func<UnityEngine.Object> SettingsGetter(Type type, string method)
         {
             MethodInfo getter = type?.GetMethod(method, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-            if (getter == null) return () => null;
+            if (getter == null)
+            {
+                Debug.LogWarning("Hindsight can't record scene lighting changes in Unity " + Application.unityVersion + ": " + method + " is gone. Everything else is recorded.");
+                return () => null;
+            }
             try { return (Func<UnityEngine.Object>)Delegate.CreateDelegate(typeof(Func<UnityEngine.Object>), getter); }
             catch (ArgumentException) { return () => getter.Invoke(null, null) as UnityEngine.Object; }
         }
@@ -1367,7 +1482,7 @@ namespace Hindsight.Editor
             if (!IsCaptureScene(scene)) return;
             var change = new ObjectChange { ObjectId = SceneSettingsId, Type = ObjectChangeType.Changed };
             foreach (UnityEngine.Object settings in new[] { renderSettings(), lightmapSettings() })
-                if (settings != null) Diff(settings.GetInstanceID(), settings, settings.GetType().FullName, change);
+                if (settings != null) Diff(SessionId.Of(settings), settings, settings.GetType().FullName, change);
             if (change.Properties.Count == 0) return;
             var guids = new SortedSet<string>(StringComparer.Ordinal);
             foreach (PropertyChange property in change.Properties)
@@ -1390,14 +1505,14 @@ namespace Hindsight.Editor
             nextPollAt = EditorApplication.timeSinceStartup + PollSeconds;
             Timed(() =>
             {
-                int[] selected = Selection.instanceIDs;
+                var selected = SessionId.Selected;
                 for (int i = 0; i < selected.Length && i < SelectionWarmLimit; i++) CheckObject(selected[i]);
                 // By index: a check can commit the previous operation, which updates the recent list.
                 for (int i = 0; i < recent.Count; i++) CheckObject(recent[i]);
                 UnityEngine.Object settings = renderSettings();
-                if (settings != null) CheckDirty(settings.GetInstanceID());
+                if (settings != null) CheckDirty(SessionId.Of(settings));
                 settings = lightmapSettings();
-                if (settings != null) CheckDirty(settings.GetInstanceID());
+                if (settings != null) CheckDirty(SessionId.Of(settings));
             });
         }
 
@@ -1410,31 +1525,31 @@ namespace Hindsight.Editor
             if (!Active) return;
             Timed(() =>
             {
-                foreach (int id in new List<int>(objectIds.Keys))
+                foreach (SessionId id in new List<SessionId>(objectIds.Keys))
                 {
                     if (dirtyCounts.ContainsKey(id)) CheckDirty(id);
-                    if (objectIds.TryGetValue(id, out string objectId) && knownObjects.TryGetValue(objectId, out ObjectSnapshot snapshot))
-                        foreach (int component in snapshot.ComponentIds)
-                            if (component != 0 && dirtyCounts.ContainsKey(component)) CheckDirty(component);
+                    if (knownInstances.TryGetValue(id, out ObjectSnapshot snapshot))
+                        foreach (SessionId component in snapshot.ComponentIds)
+                            if (!component.IsNone && dirtyCounts.ContainsKey(component)) CheckDirty(component);
                 }
             });
         }
 
-        private static void CheckObject(int id)
+        private static void CheckObject(SessionId id)
         {
             CheckDirty(id);
-            if (objectIds.TryGetValue(id, out string objectId) && knownObjects.TryGetValue(objectId, out ObjectSnapshot snapshot))
-                foreach (int component in snapshot.ComponentIds)
-                    if (component != 0) CheckDirty(component);
+            if (knownInstances.TryGetValue(id, out ObjectSnapshot snapshot))
+                foreach (SessionId component in snapshot.ComponentIds)
+                    if (!component.IsNone) CheckDirty(component);
         }
 
-        private static void CheckDirty(int id)
+        private static void CheckDirty(SessionId id)
         {
-            int count = EditorUtility.GetDirtyCount(id);
+            int count = SessionId.DirtyCount(id);
             bool seen = dirtyCounts.TryGetValue(id, out int known);
             if (seen && known == count) return;
             dirtyCounts[id] = count;
-            UnityEngine.Object target = EditorUtility.InstanceIDToObject(id);
+            UnityEngine.Object target = SessionId.Find(id);
             // Scene objects and settings only: a selected asset is the asset history's (#195).
             if (target == null || !(IsSceneSettings(target) || (OwnerOf(target) is GameObject owner && IsCaptureScene(owner.scene)))) return;
             // Never read: read its values now, so its next change has something to compare with.
@@ -1444,9 +1559,9 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Watches the objects a step just recorded, the most recent first.</summary>
-        private static void Remember(HashSet<int> ids)
+        private static void Remember(HashSet<SessionId> ids)
         {
-            foreach (int id in ids)
+            foreach (SessionId id in ids)
             {
                 if (recent.Count > 0 && recent[0] == id) continue;
                 recent.Remove(id);
@@ -1486,13 +1601,13 @@ namespace Hindsight.Editor
         /// <summary>The previous operation ends with the values its successor's Undo record says were there.</summary>
         private static void ApplyOverrides(ObjectSnapshot snapshot, GameObject gameObject)
         {
-            if (overrides.TryGetValue(gameObject.transform.GetInstanceID(), out Dictionary<string, string> t))
+            if (overrides.TryGetValue(SessionId.Of(gameObject.transform), out Dictionary<string, string> t))
             {
                 snapshot.LocalPosition = new Vector3(F(t, "m_LocalPosition.x"), F(t, "m_LocalPosition.y"), F(t, "m_LocalPosition.z"));
                 snapshot.LocalRotation = new Quaternion(F(t, "m_LocalRotation.x"), F(t, "m_LocalRotation.y"), F(t, "m_LocalRotation.z"), F(t, "m_LocalRotation.w"));
                 snapshot.LocalScale = new Vector3(F(t, "m_LocalScale.x"), F(t, "m_LocalScale.y"), F(t, "m_LocalScale.z"));
             }
-            if (overrides.TryGetValue(gameObject.GetInstanceID(), out Dictionary<string, string> g))
+            if (overrides.TryGetValue(SessionId.Of(gameObject), out Dictionary<string, string> g))
             {
                 if (g.TryGetValue("m_Name", out string name)) snapshot.Name = name;
                 if (g.TryGetValue("m_IsActive", out string active)) snapshot.Active = active == "1";
@@ -1531,7 +1646,7 @@ namespace Hindsight.Editor
         private static void ForgetValues(ObjectSnapshot snapshot)
         {
             lastValues.Remove(snapshot.InstanceId);
-            foreach (int id in snapshot.ComponentIds) lastValues.Remove(id);
+            foreach (SessionId id in snapshot.ComponentIds) lastValues.Remove(id);
         }
 
         private static GameObject OwnerOf(UnityEngine.Object target)
@@ -1569,14 +1684,14 @@ namespace Hindsight.Editor
             Transform transform = gameObject.transform;
             Component[] components = gameObject.GetComponents<Component>();
             var types = new string[components.Length];
-            var ids = new int[components.Length];
+            var ids = new SessionId[components.Length];
             var keys = new string[components.Length];
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < components.Length; i++)
             {
                 Component component = components[i];
                 types[i] = component == null ? "<missing>" : component.GetType().FullName;
-                ids[i] = component == null ? 0 : component.GetInstanceID();
+                ids[i] = component == null ? default : SessionId.Of(component);
                 seen.TryGetValue(types[i], out int index);
                 seen[types[i]] = index + 1;
                 keys[i] = types[i] + "#" + index.ToString(CultureInfo.InvariantCulture);
@@ -1589,8 +1704,8 @@ namespace Hindsight.Editor
             return new ObjectSnapshot
             {
                 Target = gameObject,
-                InstanceId = gameObject.GetInstanceID(),
-                SceneHandle = gameObject.scene.handle,
+                InstanceId = SessionId.Of(gameObject),
+                SceneHandle = SessionId.Of(gameObject.scene),
                 SceneId = sceneId,
                 ObjectId = GetObjectId(gameObject, sceneId),
                 Name = gameObject.name,
@@ -1717,7 +1832,7 @@ namespace Hindsight.Editor
         }
 
         private static string SceneIdOf(Scene scene)
-            => knownSceneIds.TryGetValue(scene.handle, out string sceneId) ? sceneId : GetSceneId(scene);
+            => knownSceneIds.TryGetValue(SessionId.Of(scene), out string sceneId) ? sceneId : GetSceneId(scene);
 
         private static string GetSceneId(Scene scene)
         {
@@ -1730,7 +1845,7 @@ namespace Hindsight.Editor
 
             // Every untitled scene's name is empty, so an unsaved one is keyed by its handle, which Unity keeps for the
             // session (domain reloads too) and through its first save, whose scene-saved step names this ID (#183, #178).
-            string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : "handle:" + scene.handle.ToString(CultureInfo.InvariantCulture);
+            string sceneKey = !string.IsNullOrEmpty(scene.path) ? scene.path : "handle:" + SessionId.Of(scene);
             string key = "Hindsight.SceneSession." + sceneKey;
             string sessionId = SessionState.GetString(key, string.Empty);
             if (string.IsNullOrEmpty(sessionId))
@@ -1745,17 +1860,18 @@ namespace Hindsight.Editor
         /// slow GlobalObjectId lookup runs once per object.</summary>
         private static string GetObjectId(GameObject gameObject, string sceneId)
         {
-            int instanceId = gameObject.GetInstanceID();
+            SessionId instanceId = SessionId.Of(gameObject);
             if (objectIds.TryGetValue(instanceId, out string cached)) return cached;
             string objectId = ResolveObjectId(gameObject, sceneId, instanceId);
             objectIds[instanceId] = objectId;
             return objectId;
         }
 
-        private static string ResolveObjectId(GameObject gameObject, string sceneId, int instanceId)
+        private static string ResolveObjectId(GameObject gameObject, string sceneId, SessionId instanceId)
         {
             string restored = SessionState.GetString(RestoredKey + instanceId, string.Empty);
-            if (restored.Length > 0) { restoredObjects[instanceId] = restored; return restored; }
+            if (restored.StartsWith(sceneId + "\n", StringComparison.Ordinal)) return restoredObjects[instanceId] = restored.Substring(sceneId.Length + 1);
+            restoredObjects.Remove(instanceId); // its scene was saved under a new name, or it moved to another one: it gets an ID there (#367)
             if (!string.IsNullOrEmpty(gameObject.scene.path))
             {
                 GlobalObjectId globalId = GlobalObjectId.GetGlobalObjectIdSlow(gameObject);
@@ -1837,7 +1953,8 @@ namespace Hindsight.Editor
         private static void ReportCaptureError(Exception exception)
         {
             captureError = exception;
-            Debug.LogError("Hindsight scene capture failed: " + exception.Message);
+            Debug.LogError("Hindsight stopped recording after an error: " + exception.Message);
+            SceneView.lastActiveSceneView?.ShowNotification(new GUIContent("Hindsight stopped recording: see the Console"), 10);
             NotifyStatusChanged();
         }
 
@@ -1878,6 +1995,7 @@ namespace Hindsight.Editor
             defaultWriter = null;
             snapshot = null;
             knownObjects.Clear();
+            knownInstances.Clear();
             knownSceneIds.Clear();
             knownRootCounts.Clear();
             objectIds.Clear();
@@ -1906,8 +2024,8 @@ namespace Hindsight.Editor
         private sealed class ObjectSnapshot
         {
             public GameObject Target;
-            public int InstanceId;
-            public int SceneHandle;
+            public SessionId InstanceId;
+            public SessionId SceneHandle;
             public string SceneId;
             public string ObjectId;
             public string Name;
@@ -1918,7 +2036,7 @@ namespace Hindsight.Editor
             public Quaternion LocalRotation;
             public Vector3 LocalScale;
             public string[] ComponentTypes;
-            public int[] ComponentIds;
+            public SessionId[] ComponentIds;
             public string[] ComponentKeys;
             public string[] AssetGuids;
             public bool HasAssetManifest;

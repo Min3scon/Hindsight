@@ -196,6 +196,113 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(new Vector3(1, 0, 0), a.transform.localPosition);
         }
 
+        /// <summary>Clearing deletes the .hindsight file, and Unity says "the project changed" in the middle of it: capture
+        /// must not start before the clearing is done, or it records into a journal that is replaced under it.</summary>
+        [UnityTest]
+        public IEnumerator WhatIsRecordedAfterClearingASceneWithAHistoryFileIsKept()
+        {
+            yield return Made("HS_before", _ => { });
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Assert.IsTrue(System.IO.File.Exists(System.IO.Path.ChangeExtension(path, ".hindsight")), "the scene has a history file");
+            yield return ClearedAndStillRecording("HS_after");
+        }
+
+        [UnityTest]
+        public IEnumerator WhatIsRecordedAfterClearingTwiceIsKept()
+        {
+            yield return Made("HS_before", _ => { });
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            yield return ClearedAndStillRecording("HS_once");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Assert.IsTrue(System.IO.File.Exists(System.IO.Path.ChangeExtension(path, ".hindsight")), "the scene has a history file again");
+            yield return ClearedAndStillRecording("HS_twice");
+        }
+
+        [UnityTest]
+        public IEnumerator WhatIsRecordedAfterSaveAsAndClearingIsKeptAndSoIsTheFirstScenesFile()
+        {
+            yield return Made("HS_before", _ => { });
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            string first = path, history = System.IO.Path.ChangeExtension(first, ".hindsight");
+            byte[] saved = System.IO.File.ReadAllBytes(history);
+            try
+            {
+                path = path.Replace("HS271_", "HS271_As_");
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));
+                sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+                yield return Made("HS_as", _ => { });
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                Assert.IsTrue(System.IO.File.Exists(System.IO.Path.ChangeExtension(path, ".hindsight")), "the new scene has a history file");
+                yield return ClearedAndStillRecording("HS_after");
+                CollectionAssert.AreEqual(saved, System.IO.File.ReadAllBytes(history), "the first scene's history is untouched");
+            }
+            finally { AssetDatabase.DeleteAsset(first); }
+        }
+
+        [UnityTest]
+        public IEnumerator ClearingOneOfTwoOpenScenesKeepsWhatIsRecordedInBoth()
+        {
+            Scene first = scene;
+            string firstId = sceneId, second = path.Replace("HS271_", "HS271_Second_");
+            yield return Made("HS_before", _ => { });
+            Assert.IsTrue(EditorSceneManager.SaveScene(first));
+            try
+            {
+                Scene other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                Assert.IsTrue(EditorSceneManager.SaveScene(other, second));
+                string otherId = HindsightSceneCapture.GetSceneIdForHistory(other);
+                UnityEngine.SceneManagement.SceneManager.SetActiveScene(other);
+                sceneId = otherId;
+                yield return Made("HS_other", _ => { });
+                int before = writer.StepCount(otherId);
+
+                HindsightSceneCapture.ClearSceneHistory(firstId);
+                writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+                Assert.AreEqual(before, writer.StepCount(otherId), "the other scene's steps are not cleared");
+                yield return Made("HS_other_after", _ => { });
+                UnityEngine.SceneManagement.SceneManager.SetActiveScene(first);
+                sceneId = firstId;
+                yield return Made("HS_after", _ => { });
+                yield return SetRecord(false);
+                yield return SetRecord(true);
+                Assert.AreEqual(1, writer.StepCount(firstId), "the cleared scene's step is in the journal");
+                Assert.AreEqual(before + 1, writer.StepCount(otherId), "and the other scene's");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                AssetDatabase.DeleteAsset(second);
+            }
+        }
+
+        /// <summary>A history from before holds hidden objects in its first state; this version leaves them out. Going back
+        /// and forward over the time it was opened must neither make them a second time nor delete them.</summary>
+        [UnityTest]
+        public IEnumerator AHistoryThatHoldsHiddenObjectsNeverMakesThemTwice()
+        {
+            GameObject a = null, hidden = null;
+            yield return Made("HS_shown", g => a = g);
+            yield return Made("HS_hidden", g => hidden = g);
+            yield return Settle();
+            int before = writer.StepCount(sceneId);
+            int Count() => Array.FindAll(Resources.FindObjectsOfTypeAll<GameObject>(), g => g.scene == scene && g.name == "HS_hidden").Length;
+            yield return SetRecord(false);
+            hidden.hideFlags = HideFlags.HideInHierarchy; // recorded, and left out from now on
+            a.transform.localPosition = new Vector3(4, 0, 0);
+            yield return SetRecord(true);
+            yield return Quiet(writer, sceneId);
+            int after = writer.StepCount(sceneId);
+            Assert.AreEqual(before + 1, after, "the move is one catch-up step");
+            CollectionAssert.AreEquivalent(new[] { Id(a) }, Ids(Last()), "the hidden object is not in it");
+
+            HindsightRestore.Instance.JumpTo(sceneId, before);
+            Assert.AreEqual(Vector3.zero, a.transform.localPosition, "went back");
+            Assert.AreEqual(1, Count(), "hidden objects after going back");
+            HindsightRestore.Instance.JumpTo(sceneId, after);
+            Assert.AreEqual(1, Count(), "hidden objects after going forward");
+            Assert.IsTrue(hidden != null, "and it is the same one");
+        }
+
         /// <summary>With #269: what changed while Record was off is one catch-up step when it is on again, but a left-out
         /// object's changes never enter it, and a left-out object made in front of the others moves no one into it.</summary>
         [UnityTest]
@@ -348,6 +455,18 @@ namespace Hindsight.Editor.Tests
             made(go);
             yield return WaitUntil(() => writer.StepCount(sceneId) > before, name + "'s step");
             yield return Quiet(writer, sceneId);
+        }
+
+        /// <summary>Clears the scene and records one step, which must be in the journal when it is opened again.</summary>
+        private IEnumerator ClearedAndStillRecording(string name)
+        {
+            HindsightSceneCapture.ClearSceneHistory(sceneId);
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+            Assert.AreEqual(0, writer.StepCount(sceneId), "cleared");
+            yield return Made(name, _ => { });
+            yield return SetRecord(false);
+            yield return SetRecord(true);
+            Assert.AreEqual(1, writer.StepCount(sceneId), "the step made after clearing is in the journal");
         }
 
         private static void Move(GameObject go, Vector3 to)

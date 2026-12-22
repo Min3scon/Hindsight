@@ -101,7 +101,7 @@ namespace Hindsight.Editor.Preferences
             store.style.unityFontStyleAndWeight = FontStyle.Italic;
             root.Add(store);
             var remove = new Button(() => HindsightData.Remove()) { text = HindsightData.ButtonText,
-                tooltip = "Deletes the recorded history of every Scene in this project, after asking." };
+                tooltip = "Deletes the recorded history of every scene in this project. Asks first." };
             remove.style.alignSelf = Align.FlexStart;
             remove.style.marginTop = 8;
             root.Add(remove);
@@ -110,9 +110,9 @@ namespace Hindsight.Editor.Preferences
             help.style.flexDirection = FlexDirection.Row;
             help.style.marginTop = 8;
             help.Add(new Button(HindsightHelp.CopyDiagnostics) { text = Timeline.TimelineTexts.CopyDiagnostics,
-                tooltip = "Copies versions, settings, history sizes and recent errors for a bug report, without paths." });
+                tooltip = "Copies versions, settings, history sizes and recent errors for a bug report. Your user name and full folder paths are left out." });
             help.Add(new Button(HindsightHelp.RunSelfCheckAndShow) { text = Timeline.TimelineTexts.RunSelfCheck,
-                tooltip = "Checks the engine, recording, the journal, checkpoints and history files, and shows the result." });
+                tooltip = "Checks that the engine, recording and the saved history work, and shows the result." });
             root.Add(help);
             return root;
         }

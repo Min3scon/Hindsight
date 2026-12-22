@@ -42,32 +42,29 @@ namespace Hindsight.Editor
                 && activePreview.objects.TryGetValue(objectId, out previewObject) && previewObject != null;
         }
 
-        /// <summary>#200: the world bounds of what records from..to-1 changed, as the preview shows them now: each active
-        /// changed object's enabled renderers (its children's too), or its position when it has none. Null when none of
-        /// it is visible (deleted, inactive or scene settings only).</summary>
-        internal static Bounds? ChangedBounds(int from, int to)
+        /// <summary>#200: the world bounds of every object the preview shows now, by recorded id: its enabled renderers and
+        /// its terrain.</summary>
+        internal static Dictionary<string, Bounds> VisibleBounds()
         {
-            Bounds? shot = null;
-            if (activePreview == null) return null;
-            for (int i = Mathf.Max(0, from); i < to && i < activePreview.records.Count; i++)
+            var visible = new Dictionary<string, Bounds>(StringComparer.Ordinal);
+            if (activePreview == null) return visible;
+            var ids = new Dictionary<GameObject, string>();
+            foreach (KeyValuePair<string, GameObject> pair in activePreview.objects) if (pair.Value != null) ids[pair.Value] = pair.Key;
+            void Add(Component part, Bounds bounds)
             {
-                SceneChangePayload payload = ReadPayload(activePreview.records.ReadAt(i));
-                if (payload == null) continue;
-                if (payload.objects == null || payload.objects.Length == 0) activePreview.AddToShot(ref shot, payload.objectId);
-                else foreach (ObjectEntry entry in payload.objects)
-                        if (!IsSceneSettings(entry)) activePreview.AddToShot(ref shot, entry.objectId);
+                if (!ids.TryGetValue(part.gameObject, out string id)) id = part.name;
+                Bounds? all = visible.TryGetValue(id, out Bounds known) ? known : (Bounds?)null;
+                HindsightCamrig.Encapsulate(ref all, bounds);
+                if (all != null) visible[id] = all.Value;
             }
-            return shot;
-        }
-
-        private void AddToShot(ref Bounds? shot, string objectId)
-        {
-            if (objectId == null || !objects.TryGetValue(objectId, out GameObject gameObject) || gameObject == null
-                || !gameObject.activeInHierarchy) return;
-            bool rendered = false;
-            foreach (Renderer renderer in gameObject.GetComponentsInChildren<Renderer>())
-                if (renderer.enabled) { HindsightCamrig.Encapsulate(ref shot, renderer.bounds); rendered = true; }
-            if (!rendered) HindsightCamrig.Encapsulate(ref shot, new Bounds(gameObject.transform.position, Vector3.zero));
+            foreach (GameObject root in activePreview.scene.GetRootGameObjects())
+            {
+                foreach (Renderer renderer in root.GetComponentsInChildren<Renderer>()) if (renderer.enabled) Add(renderer, renderer.bounds);
+                foreach (Terrain terrain in root.GetComponentsInChildren<Terrain>())
+                    if (terrain.enabled && terrain.terrainData != null)
+                        Add(terrain, new Bounds(terrain.transform.position + terrain.terrainData.bounds.center, terrain.terrainData.size));
+            }
+            return visible;
         }
 
         public override string assetPath => string.Empty;
@@ -159,7 +156,7 @@ namespace Hindsight.Editor
             }
             catch (Exception exception)
             {
-                Debug.LogError("Hindsight could not create a scene preview: " + exception.Message);
+                Debug.LogError("Hindsight could not open the scene preview: " + exception.Message);
                 objects.Clear();
                 if (activePreview == this) activePreview = null;
                 base.OnCloseStage();
@@ -266,7 +263,7 @@ namespace Hindsight.Editor
             catch (Exception exception)
             {
                 EditorApplication.update -= CloneSceneChunk;
-                Debug.LogError("Hindsight could not finish creating the scene preview: " + exception.Message);
+                Debug.LogError("Hindsight could not finish opening the scene preview, so it was closed: " + exception.Message);
                 EndPreview();
             }
         }
@@ -298,7 +295,7 @@ namespace Hindsight.Editor
             if (activePreview == this) activePreview = null;
             // The assets walked to go back to their live versions (#195).
             try { HindsightAssetHistory.ShowLive(); }
-            catch (Exception exception) { Debug.LogError("Hindsight could not put back the live versions of the assets the preview showed: " + exception.Message); }
+            catch (Exception exception) { Debug.LogError("Hindsight could not put back the current versions of the assets the preview showed: " + exception.Message); }
             EditorApplication.update -= ProcessStepChunk;
             EditorApplication.update -= CloneSceneChunk;
             sourceRoots = null;
@@ -358,7 +355,7 @@ namespace Hindsight.Editor
             catch (Exception exception)
             {
                 EditorApplication.update -= ProcessStepChunk;
-                Debug.LogError("Hindsight stopped preview replay: " + exception.Message);
+                Debug.LogError("Hindsight stopped the preview because it could not show a step: " + exception.Message);
                 return;
             }
 

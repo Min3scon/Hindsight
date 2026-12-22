@@ -87,7 +87,7 @@ namespace Hindsight.Editor.Timeline
         public static string BranchItem(int index, string branch) => "Branches/" + (index + 1) + " " + branch;
 
         public const string WindowTitle = "Hindsight";
-        public const string EngineMissing = "Hindsight can't record: its engine didn't load. Nothing is recorded until it does.";
+        public const string EngineMissing = "Hindsight's engine didn't load, so nothing is recorded. Reinstall the package.";
         public const string Unavailable = "History unavailable.";
         public const string SelectObject = "Select an object to see its history.";
         public const string RecordingOff = "Recording is off.";
@@ -115,10 +115,10 @@ namespace Hindsight.Editor.Timeline
 
         public static string DeleteEarlierQuestion(int steps) =>
             "Delete the " + Number(steps) + (steps == 1 ? " step" : " steps") + " before the current one to free space? "
-            + "The scene as it is now becomes the start; later steps stay. This can't be undone.";
+            + "The scene as it is now becomes the start. Later steps on this branch stay, and so do the other branches. This can't be undone.";
 
         public const string ClearQuestion =
-            "Delete this scene's whole history? The scene as it is now becomes the start. This can't be undone.";
+            "Delete this scene's whole history, with every branch? The scene as it is now becomes the start. This can't be undone.";
 
         public static string ActionText(TimelineMessageAction action)
         {

@@ -74,7 +74,7 @@ namespace Hindsight.Editor
                 }
                 catch (Exception exception)
                 {
-                    Debug.LogWarning("Hindsight: ffmpeg did not start, so Unity's MediaEncoder writes the time-lapse. " + exception.Message);
+                    Debug.LogWarning("Hindsight could not start ffmpeg, so Unity's own encoder makes the time lapse. " + exception.Message);
                     ffmpeg?.Dispose();
                     ffmpeg = null;
                 }
@@ -123,8 +123,8 @@ namespace Hindsight.Editor
             // #283 decision 28: MediaEncoder overshoots the budget (U007); the bigger file is kept and the user is told.
             if (EncodedFrames > 0 && new FileInfo(path).Length > Budget(EncodedFrames))
             {
-                SizeNotice = "Without ffmpeg on PATH the video is " + EditorUtility.FormatBytes(new FileInfo(path).Length) + ", over its size budget of "
-                    + EditorUtility.FormatBytes((long)Budget(EncodedFrames)) + "; install ffmpeg for a smaller file.";
+                SizeNotice = "Without ffmpeg the video is " + EditorUtility.FormatBytes(new FileInfo(path).Length) + ", over its target size of "
+                    + EditorUtility.FormatBytes((long)Budget(EncodedFrames)) + ". Install ffmpeg and add it to PATH for a smaller file.";
                 Debug.LogWarning("Hindsight: " + SizeNotice);
             }
         }
@@ -156,7 +156,7 @@ namespace Hindsight.Editor
             {
                 if (File.Exists(full)) File.Delete(full);
                 File.Move(first, full);
-                Debug.LogWarning("Hindsight: the two-pass encode to the size budget failed, so the video is the first pass: " + exception.Message);
+                Debug.LogWarning("Hindsight could not make the video smaller, so it is over its target size: " + exception.Message);
             }
             finally { foreach (string file in Directory.GetFiles(folder, log + "*")) File.Delete(file); }
         }
