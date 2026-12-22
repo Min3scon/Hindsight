@@ -203,6 +203,20 @@ def test_panels_changed_on_a_group_in_use():
     _edit_walks(change, _panel_rows)
 
 
+def test_nested_groups_go_when_walking_back():
+    """Groups used only by each other: the inner ones are free once the outer one is gone."""
+    _material()
+
+    def make():
+        prev = None
+        for i in range(3):
+            g = bpy.data.node_groups.new(f"D{i}", "ShaderNodeTree")
+            if prev is not None:
+                g.nodes.new("ShaderNodeGroup").node_tree = prev
+            prev = g
+    _edit_walks(make, lambda: sorted(g.name for g in bpy.data.node_groups))
+
+
 def test_nested_groups_two_objects_share():
     """Written in the order of random ids: several times, so that each order comes up."""
     for _ in range(6):
