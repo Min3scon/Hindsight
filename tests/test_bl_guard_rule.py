@@ -306,17 +306,24 @@ def test_multires_raises_for_ever_strokes_are_recorded():
 
 def with_journal(fn):
     old, hook = dict(persistence._J), runtime.journal_hook
-    j = Journal(os.path.join(tempfile.mkdtemp(), "t.hsj"))
-    persistence._J.update(journal=j, path=j.path, unsaved=False)
-    runtime.journal_hook = persistence._on_journal
-    persistence._BACKLOG.clear()
+    made = []
+
+    def begin():
+        setup()                          # (a new file: it closes the journal there was)
+        j = Journal(os.path.join(tempfile.mkdtemp(), "t.hsj"))
+        made.append(j)
+        persistence._J.update(journal=j, path=persistence.journal_path(persistence._current_blend()), unsaved=False)
+        runtime.journal_hook = persistence._on_journal
+        persistence._BACKLOG.clear()
+        return j
     try:
-        fn(j)
+        fn(begin)
     finally:
         persistence._BACKLOG.clear()
         persistence._J.update(old)
         runtime.journal_hook = hook
-        j.close()
+        for j in made:
+            j.close()
         guard.reset()
 
 
@@ -324,11 +331,10 @@ def test_the_crash_journal_gets_every_step_when_it_works_again():
     def steps(j):
         return [r[1]["at"] for r in j.read() if r[0] == "STEP"]
 
-    def go(j):
-        for owner, attr, big in ((j, "append", False), (j, "flush", False), (runtime, "step_payload", False),
-                                 (j, "append", True)):
-            setup()
-            j.truncate(0)
+    def go(begin):
+        for attr, big in (("append", False), ("flush", False), ("step_payload", False), ("append", True)):
+            j = begin()
+            owner = runtime if attr == "step_payload" else j
             move("A", 1.0)
             persistence.BIG_RECORD[0] = 1 if big else persistence.BIG_RECORD_DEFAULT
             real, tried = getattr(owner, attr), [0]
@@ -358,8 +364,8 @@ def test_the_crash_journal_gets_every_step_when_it_works_again():
 
 
 def test_a_save_ends_the_wait():
-    def go(j):
-        setup()
+    def go(begin):
+        j = begin()
         with_fault(j, "append", lambda: move("A", 1.0))
         assert persistence._BACKLOG and guard.notice()
         j.truncate(0)
