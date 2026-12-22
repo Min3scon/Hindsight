@@ -14,7 +14,7 @@ from .keys import (
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object
+from .objects import _recreate_object, _remove_object, finish_remade
 
 
 class SceneAdapter(Adapter):
@@ -105,6 +105,10 @@ class SceneAdapter(Adapter):
                 if par is not None:
                     ob.parent = par
                     ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
+        finish_remade([ob for ob, _body in made])
+        rec = values.get("settings")
+        if made and isinstance(rec, dict) and not _movie_playing() and "camera" in (rec.get("scene") or {}):
+            set_struct_values(idb, {"camera": rec["scene"]["camera"]})    # written above before it was there again
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
 
 
