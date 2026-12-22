@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import struct
 import sys
 import time
 
@@ -15,7 +16,7 @@ from ..core.delta import view_bits
 from ..core.history import History, MeshState, WrongBase
 from ..core.native import ENGINE
 from ..core.registry import Registry, new_uid
-from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, step_to_bytes, with_encoding
+from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
     JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
@@ -188,6 +189,7 @@ def set_registry(r: Registry) -> None:
     datarec._WAITING.clear()
     datarec.jumped()
     WEIGHTS_CLAMPED.clear()
+    _TOLD[:] = "", 0.0, False       # the status bar is another one after opening a file
     _TRACK.update(name=None, uid=None, mode=None)
     with contextlib.suppress(Exception):
         datarec.forget()
@@ -1731,8 +1733,7 @@ def _after_mesh_write(ob) -> None:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
 
 
-STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every step undoes and redoes itself, so "
-                "this one can't be crossed. Update Hindsight to go past it")
+STOPPED_TEXT = "You can't go {way} past step {n}: a newer Hindsight saved a step there that this version can't read"
 
 
 def _multires_stops(h, pos: int) -> list:
@@ -1937,6 +1938,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict | N
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
     has kept the open edits. None: refused, a change waits (_jump_asks)."""
+    pos = max(0, min(int(pos), len(h.entries)))
     multires.flush()
     if acc is None:
         if _keep_open_edits(list(h.members)):
@@ -1966,9 +1968,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict | N
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
-    lo, hi = h.reach()
-    if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
-        log.warn(WALL_TEXT if is_wall(h.entries[lo - 1 if pos < lo else hi]._bc[0]) else STOPPED_TEXT)
+    if (why := _refused(h, pos)) and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
+        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
+        log.warn(why)
     before = h.cursor
     changes = {}
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
@@ -2498,7 +2500,7 @@ def scrub_info(context, cached: bool = False):
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "global": False,
+        return {"pos": h.cursor, "len": len(h.entries), "reach": h.reach(), "global": False,
                 "locked": locked, "morph_target": h.morph_target}
     except Exception:
         return None
@@ -2613,8 +2615,40 @@ OUTSIDE_REBUILT_TEXT = ("{name} was changed while Hindsight wasn't running. Its 
 OUTSIDE_WALL_LABEL = "Changed outside Hindsight"
 OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so you can't go back to the {n} step{s} from "
                      "before that; they stay in the file, and new steps are recorded after them")
-WALL_TEXT = ("The jump stopped at \"Changed outside Hindsight\": the mesh was changed there while Hindsight wasn't "
-             "running, so the steps on the other side don't fit it")
+OUTSIDE_RECORD_TEXT = ("What this file notes about {name} can't be read, so you can't go back to the {n} step{s} from "
+                       "before; they stay in the file, and new steps are recorded after them")
+OPENING_MAX = 256 << 20     # bytes of steps unpacked to compare a file with its history, all objects together, ...
+OPENING_MESHES = 8          # ... and this many times the size of each mesh as it is now
+OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and four times the size of the file itself
+WALL_TEXT = ("You can't go {way} past step {n}. The mesh was changed without "
+             "Hindsight\u00a0there.")       # a no-break space: "there." isn't left alone on a line in the sidebar
+TOLD_SECONDS = 10.0
+_TOLD = ["", 0.0, False]    # the last refusal, until when the status bar shows it, and is it still to be put there?
+
+
+def tell_refusal() -> None:
+    """Called by a timer that runs anyway: a jump can come from a property's set function, where starting an operator
+    or a timer isn't safe (an operator started there ended Blender, #309)."""
+    if _TOLD[2]:
+        _TOLD[2] = False
+        flash_status("Hindsight: " + _TOLD[0], TOLD_SECONDS)
+
+
+def _refused(h, pos: int) -> str:
+    """Why no jump of h gets to pos, in one sentence; "" when one does."""
+    lo, hi = h.reach()
+    pos = max(0, min(pos, len(h.entries)))
+    if lo <= pos <= hi:
+        return ""
+    back = pos < lo
+    text = WALL_TEXT if is_wall(h.entries[lo - 1 if back else hi]._bc[0]) else STOPPED_TEXT
+    return text.format(way="back" if back else "forward", n=lo if back else hi)
+
+
+def refusal(context, pos: int) -> str:
+    """_refused for the active object. The global timeline has no position out of reach."""
+    h = None if use_global(context) else history_of(_ctx_active(context))
+    return _refused(h, pos) if h is not None else ""
 
 
 def _append_outside(h, step) -> None:
@@ -2656,7 +2690,40 @@ def _plays_alone(h, uid, lo: int, hi: int) -> bool:
     return True
 
 
-def _rebuild_from_history(ob, uid, h, fp, vals) -> dict | None:
+def _play_alone(h, uid, st, a: int, b: int) -> None:
+    """Take st, uid's mesh at position a of h, to position b."""
+    es = h.entries[a:b] if b > a else h.entries[b:a][::-1]
+    History._cross_runs(ENGINE.apply_steps, es, b > a, {uid: st}, None, {})
+
+
+def _take(left: list, entries) -> bool:
+    """May these steps be unpacked while the file opens? Takes their size, from their headers, off what is left."""
+    sizes = [unpacked_size(e.blob) for e in entries if e.step is None]
+    if None in sizes:
+        return False
+    total = sum(n for n, _most in sizes)
+    if max((total, *(most for _n, most in sizes))) > left[0]:
+        return False
+    left[0] -= total
+    return True
+
+
+def _blend_size(path) -> int | None:
+    """Bytes a .blend unpacks to. A compressed one ends in a table of its parts' sizes, which Blender holds each part
+    to; None when that table isn't there or doesn't fit the file (Blender would then unpack without it)."""
+    with open(path, "rb") as f:
+        if f.read(7) == b"BLENDER":
+            return os.path.getsize(path)
+        f.seek(-9, 2)
+        n, flags, magic = struct.unpack("<IBI", f.read(9))
+        at = f.seek(-17 - 8 * n, 2)
+        head = struct.unpack("<II", f.read(8))
+        sizes = struct.unpack(f"<{2 * n}I", f.read(8 * n))
+    ok = magic == 0x8F92EAB1 and flags == 0 and head == (0x184D2A5E, 8 * n + 9) and sum(sizes[::2]) == at
+    return sum(sizes[1::2]) if ok else None
+
+
+def _rebuild_from_history(ob, uid, h, fp, vals, left) -> dict | None:
     """#309: the saved mesh again, played from the nearest step that holds a whole mesh to the saved cursor. Only when
     it has exactly the saved fingerprint does the change become one step from the end of the history to the mesh
     now. Returns the recorded values at that end (vals: those at the cursor), or None (then _wall_off)."""
@@ -2665,23 +2732,21 @@ def _rebuild_from_history(ob, uid, h, fp, vals) -> dict | None:
     # weights and shape keys the fingerprint doesn't cover can't be checked, so they are never written back
     if ob.mode == "EDIT" or algo is None or topo_extras_on(ob, any_size=True) or (c < n and len(h.members) > 1):
         return None
-
-    def play(st, a, b):
-        es = h.entries[a:b] if b > a else h.entries[b:a][::-1]
-        History._cross_runs(ENGINE.apply_steps, es, b > a, {uid: st}, None, {})
     try:
         whole = [i for i, e in enumerate(h.entries) if e.kind == TOPO and e.target == uid]
         for i, side in ((max((i for i in whole if i < c), default=None), "after"),
                         (min((i for i in whole if i >= c), default=None), "before")):
-            if i is None or not _plays_alone(h, uid, min(i, c), n):
+            if i is None or not _plays_alone(h, uid, min(i, c), n) or not _take(left, h.entries[min(i, c):n]):
                 continue
             st = MeshState({}, {})
             st.set_snapshot(getattr(h.entries[i].load(), side))
-            play(st, i + 1 if side == "after" else i, c)
+            _play_alone(h, uid, st, i + 1 if side == "after" else i, c)
             if meshio.digest(st.counts, {k: (lambda a=a: a) for k, a in st.arrays.items()}, algo) != fp:
                 continue
+            if not meshio.adds_up(st.counts, st.arrays):
+                continue
             st.values = dict(vals)
-            play(st, c, n)
+            _play_alone(h, uid, st, c, n)
             step = _outside_step(ob, uid, st, False)
             break
         else:
@@ -2813,49 +2878,116 @@ def saved_prints() -> dict:
     return out
 
 
-def _bridge_from_backup(ob, uid, h, fp) -> bool:
+def _bridge_from_backup(ob, uid, h, fp, vals, left) -> dict | None:
     """D107: the mesh was changed in a session without Hindsight. Blender keeps the file as it was
-    before that session's save in <file>.blend1 (Save Versions). When that copy's mesh is exactly the
-    one Hindsight saved, the change becomes one topology step from it to the mesh now, and every step
-    can be reached. False when there is no such copy or it doesn't match (#309: _wall_off then)."""
+    before that session's save in <file>.blend1 (Save Versions). When the mesh of this very object in that copy is
+    exactly the one Hindsight saved, the change becomes one step from the end of the history to the mesh now, and every
+    step can be reached. Returns the recorded values at that end (vals: those at the cursor), or None when
+    there is no such copy or it doesn't match (then _rebuild_from_history)."""
     path = bpy.data.filepath
-    if not path or ob.mode == "EDIT" or not os.path.isfile(path + "1"):
-        return False
-    name = ob.data.name
-    kinds = ("meshes", "materials", "images", "textures", "node_groups")
-    before_ids = {k: {d.as_pointer() for d in getattr(bpy.data, k)} for k in kinds}
-    loaded = None
+    algo = meshio.print_algo(fp)
+    if not path or ob.mode == "EDIT" or algo is None or not os.path.isfile(path + "1"):
+        return None
+    # The cursor is at the saved position; steps after it (jumped back before saving, or recovered after a
+    # crash) are played onto the copy's mesh, so they must not need more than that
+    c, n = h.cursor, len(h.entries)
+    extras = topo_extras_on(ob, any_size=True)
+    if c < n and (extras or len(h.members) > 1 or not _plays_alone(h, uid, c, n)):
+        return None
     try:
+        size = _blend_size(path + "1")
+        if size is None or size > OPENING_COPY + 4 * (_blend_size(path) or 0) or not _take(left, h.entries[c:n]):
+            return None
+        # Not bpy.data.temp_data(): in Blender 4.2 memory of ours was overwritten after it, and it crashed. So what the
+        # copy brings along is in the open file for a moment, and all of it goes again
+        kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
+        ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
         with suspended():
-            with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
-                if name not in src.meshes:
-                    return False
-                dst.meshes = [name]
-            loaded = dst.meshes[0] if dst.meshes else None
-        if loaded is None:
-            return False
-        ext = extras_on(ob)
-        algo = meshio.print_algo(fp)
-        if algo is None or meshio.fingerprint(loaded, ob if ext else None, algo) != fp:
-            return False
-        extras = topo_extras_on(ob, any_size=True)
+            try:
+                for every in (False, True):       # the name only says where to look first: the id tells which it is
+                    with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
+                        dst.objects = [n for n in src.objects if every or n == ob.name]
+                    was = next((o for o in dst.objects if o and o.type == "MESH" and o.get(UID_PROP) == uid), None)
+                    if was is not None:
+                        break
+                else:
+                    return None
+                # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
+                snap = meshio.read_snapshot(was.data, ob=was, extras=extras_on(ob)).copy()
+            finally:
+                bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+        if (meshio.digest(snap.counts, {k: (lambda a=a: a) for k, a in snap.arrays.items()}, algo) != fp
+                or not meshio.adds_up(snap.counts, snap.arrays)):
+            return None
         st = MeshState({}, {})
-        st.set_snapshot(meshio.read_snapshot(loaded, ob=ob, extras=ext or extras))
-        _append_outside(h, _outside_step(ob, uid, st, extras))
-        return True
+        st.set_snapshot(snap)
+        st.values = dict(vals)
+        _play_alone(h, uid, st, c, n)
+        step = _outside_step(ob, uid, st, False)
+        # Weights and shape keys the fingerprint doesn't cover can't be checked, so they are never written back; a step
+        # that builds the mesh again would lose them
+        if extras and step.kind == TOPO:
+            return None
+        _append_outside(h, step)
+        return st.values
     except Exception as e:
-        log.error_once(("blend1_bridge", str(e)), f"could not read the backup copy of the file: {e}", e)
-        return False
-    finally:
-        # what loading the copy brought in goes again (the mesh and anything it pulled with it)
-        with suspended():
-            for k in kinds:
-                col = getattr(bpy.data, k)
-                for d in [d for d in col if d.as_pointer() not in before_ids[k] and d.users == 0]:
-                    try:
-                        col.remove(d)
-                    except Exception:
-                        pass
+        log.error_once(("blend1_bridge", type(e).__name__), f"could not read the backup copy of the file ({type(e).__name__})")
+        return None
+
+
+def _saved_values(rec) -> dict:
+    """The recorded values in what was noted of one object at saving. ValueError when the note can't be read."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("mesh") or "", str):
+        raise ValueError("not the note of an object")
+    old = rec.get("values")
+    if old is not None and not (isinstance(old, list) and all(
+            isinstance(x, (list, tuple)) and len(x) == 3 and isinstance(x[0], str) and isinstance(x[1], str) for x in old)):
+        raise ValueError("values that can't be read")
+    return {(a, p): v for a, p, v in old or ()}
+
+
+def _wall_note(ob, u, h, text) -> None:
+    if n := _wall_off(h, u):
+        load_notes.append(("WARNING", text.format(name=ob.name, n=n, s="" if n == 1 else "s")))
+
+
+def _check_outside(ob, u, rec, left, other: bool = False) -> bool:
+    """check_outside_changes for one object. left: [bytes of steps that may still be unpacked]. Was it changed?"""
+    old, outside = _saved_values(rec), False
+    h = _REG.history_for(u)
+    fp = rec.get("mesh")
+    if fp and isinstance(ob, bpy.types.Object) and ob.type == "MESH" and h is not None and h.entries:
+        changed = mesh_changed(ob, fp)           # R045: hashed once (it was twice when unchanged)
+        if changed and _mesh_steps_elsewhere(ob):
+            ensure_state(ob, refresh=ob.mode != "EDIT")
+            outside = True
+        elif changed:
+            me = ob.data
+            left[0] += OPENING_MESHES * (12 * len(me.vertices) + 8 * (len(me.edges) + len(me.loops)) + 4 * len(me.polygons))
+            end, text = None, OUTSIDE_BRIDGED_TEXT
+            if all(getattr(find_object(m), "data", None) == me for m in h.members):       # D107
+                end = _bridge_from_backup(ob, u, h, fp, old, left)
+            if end is None:
+                end, text = _rebuild_from_history(ob, u, h, fp, old, left), OUTSIDE_REBUILT_TEXT
+            if end is not None:
+                load_notes.append(("INFO", text.format(name=ob.name)))
+                old = end if old else old
+            else:
+                _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
+            ensure_state(ob, refresh=ob.mode != "EDIT")
+            outside = True
+        elif u not in datarec.tracked_uids() and datarec.left_at(h) is None:
+            # read while it is proven to be the cursor's shape (prime reads the tracked ones next): read at the
+            # first jump, a change made in between would be taken for that shape
+            h.note(u, refresh_state_any_mode(ob))
+    if rec.get("values") is not None and u in datarec.tracked_uids():
+        datarec._state(u).values = dict(old)
+        _restore_missing_refs(u, rec.get("missing"))
+        if other:                # recorded by another version: settings are taken over without a step
+            datarec.take_over(u, ob, datarec._state(u))
+        if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
+            outside = True
+    return outside
 
 
 def check_outside_changes(saved: dict) -> None:
@@ -2865,51 +2997,20 @@ def check_outside_changes(saved: dict) -> None:
     In a file saved or recorded by another version, settings are taken over without a step."""
     by = (saved or {}).get(BY_KEY)
     _REG.by = list(by) if isinstance(by, list) else [None] if any(h.entries for h in _REG.all()) else []
-    old = _REG.by[-1:] != [_made_by()] or tuple(bpy.data.version) != tuple(bpy.app.version_file)
-    outside = set()
+    other = _REG.by[-1:] != [_made_by()] or tuple(bpy.data.version) != tuple(bpy.app.version_file)
+    outside, left = set(), [OPENING_MAX]
     for u, rec in (saved or {}).items():
-        ob = idmap.find(u) or find_object(u)
-        if ob is None or not isinstance(rec, dict):
+        ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
+        if ob is None:
             continue
-        h = _REG.history_for(u)
-        fp = rec.get("mesh")
-        if fp and isinstance(ob, bpy.types.Object) and ob.type == "MESH" and h is not None and h.entries:
-            changed = mesh_changed(ob, fp)           # R045: hashed once (it was twice when unchanged)
-            if changed and _mesh_steps_elsewhere(ob):
-                ensure_state(ob, refresh=ob.mode != "EDIT")
+        try:
+            if _check_outside(ob, u, rec, left, other):
                 outside.add(u)
-            elif (changed and h.cursor == len(h.entries)
-                    and all(getattr(find_object(m), "data", None) == ob.data for m in h.members)
-                    and _bridge_from_backup(ob, u, h, fp)):
-                # D107 (only with nothing recovered ahead of the saved position, and for one object):
-                # the file's state is after the new step, for crash recovery as for D83
-                load_notes.append(("INFO", OUTSIDE_BRIDGED_TEXT.format(name=ob.name)))
-                ensure_state(ob, refresh=True)
-                outside.add(u)
-            elif changed:
-                old = rec.get("values")
-                old = old if isinstance(old, list) else []
-                end = _rebuild_from_history(ob, u, h, fp, {(a, p): v for a, p, v in old})
-                if end is not None:
-                    load_notes.append(("INFO", OUTSIDE_REBUILT_TEXT.format(name=ob.name)))
-                    if old:
-                        rec = {**rec, "values": [[a, p, v] for (a, p), v in end.items()]}
-                elif n := _wall_off(h, u):
-                    load_notes.append(("WARNING", OUTSIDE_MESH_TEXT.format(name=ob.name, n=n, s="" if n == 1 else "s")))
-                ensure_state(ob, refresh=ob.mode != "EDIT")
-                outside.add(u)
-            elif u not in datarec.tracked_uids() and datarec.left_at(h) is None:
-                # read while it is proven to be the cursor's shape (prime reads the tracked ones next): read at the
-                # first jump, a change made in between would be taken for that shape
-                h.note(u, refresh_state_any_mode(ob))
-        vals = rec.get("values")
-        if isinstance(vals, list) and u in datarec.tracked_uids():
-            st = datarec._state(u)
-            st.values = {(a, p): v for a, p, v in vals}
-            _restore_missing_refs(u, rec.get("missing"))
-            if old:
-                datarec.take_over(u, ob, st)
-            if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
+        except Exception as e:             # this object only: the others are still compared
+            log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
+            h = _REG.history_for(u)
+            if h is not None and h.entries:
+                _wall_note(ob, u, h, OUTSIDE_RECORD_TEXT)
                 outside.add(u)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position

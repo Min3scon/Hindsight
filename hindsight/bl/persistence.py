@@ -932,6 +932,7 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "journal error on load")
 
+    lost = []
     if reg is not None:
         with contextlib.suppress(Exception):
             p = props.settings(bpy.context.scene)
@@ -954,10 +955,12 @@ def on_load_post(*args) -> None:
             datarec.prime()
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
+        seen = len(runtime.load_notes)
         try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if runtime.packer is not None:
             # steps from older files and steps saved in the quick form get re-packed when idle
             runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
@@ -969,7 +972,7 @@ def on_load_post(*args) -> None:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
     runtime.tag_redraw_all()
-    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"]
+    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"] + lost
     if problems:
         more = f" ({len(problems) - 1} more in the Undo History tab)" if len(problems) > 1 else ""
         with contextlib.suppress(Exception):

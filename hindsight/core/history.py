@@ -229,6 +229,7 @@ class History:
         self.loose = set()      # targets whose mesh isn't what their state says: the next jump writes them whole
         self.half = set()       # targets a jump that raised can have left half crossed: checked before anything else
         self.first = 0          # id of position 0: the seq of the last step dropped before it
+        self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
     def __len__(self) -> int:
@@ -243,13 +244,21 @@ class History:
     def reach(self) -> tuple:
         """(first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't
         cross a step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md)."""
-        lo, hi = 0, len(self.entries)
-        if self.unknown:
-            for i, e in enumerate(self.entries):
-                if e.step is None and _is_unknown(e._bc[0]):
-                    if i >= self.cursor:
-                        return lo, i
-                    lo = i + 1
+        es, n = self.entries, len(self.entries)
+        if not self.unknown:
+            return 0, n
+        if self._span is not None:          # asked at every redraw: looked through again only after a change
+            lo, hi, a, b, m, u = self._span
+            if (m == n and u == self.unknown and lo <= self.cursor <= hi and (not lo or es[lo - 1] is a)
+                    and (hi == n or es[hi] is b)):
+                return lo, hi
+
+        def stops(e):
+            return e.step is None and _is_unknown(e._bc[0])
+        c = min(self.cursor, n)
+        lo = next((i + 1 for i in range(c - 1, -1, -1) if stops(es[i])), 0)
+        hi = next((i for i in range(c, n) if stops(es[i])), n)
+        self._span = (lo, hi, es[lo - 1] if lo else None, es[hi] if hi < n else None, n, self.unknown)
         return lo, hi
 
     def held(self) -> bool:

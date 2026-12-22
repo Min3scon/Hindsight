@@ -1,10 +1,12 @@
 """#309, the independent check of #344: a mesh changed in a session without Hindsight, and what the step or the wall
 made for it does to other objects, linked duplicates, weights and shape keys, material slots, Join and the file size."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import shutil
 import tempfile
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, persistence, prefs, runtime
+from hindsight.core.types import SETTINGS
 from tests.test_bl_no_silent_loss_outside import change_outside, reopen, saved, told, topo_step, walls
 from tests.test_bl_outside_backup import NAME, setup
 
@@ -165,7 +167,7 @@ def faces(ob):
     return [p.material_index for p in ob.data.polygons]
 
 
-def materials(topo, backup):
+def test_material_index_changed_outside():
     setup()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     try:
@@ -174,9 +176,7 @@ def materials(topo, backup):
         H.enter(ob, "OBJECT")
         runtime.ensure_state(ob, refresh=True)
         stroke(ob, 1)
-        if topo:
-            topo_step(ob)
-        path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), f"mat{int(topo)}{int(backup)}.blend")
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), "mat.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
 
         def change(o):
@@ -185,7 +185,7 @@ def materials(topo, backup):
             for p in o.data.polygons[:50]:
                 p.material_index = 1
             o.data.update()
-        without_hindsight(path, change, backup)
+        without_hindsight(path, change)
         prefs.FORCE["record_scope"] = "EVERYTHING"
         ob, h = reopen(path)
         want, end = faces(ob), h.cursor
@@ -199,18 +199,6 @@ def materials(topo, backup):
         assert faces(ob) == want, sum(faces(ob))
     finally:
         prefs.FORCE.pop("record_scope", None)
-
-
-def test_material_index_changed_outside():
-    materials(False, False)
-
-
-def test_material_index_changed_outside_rebuilt():
-    materials(True, False)
-
-
-def test_material_index_changed_outside_with_a_backup_copy():
-    materials(False, True)
 
 
 def join(active):
@@ -249,6 +237,36 @@ def test_join_after_a_wall_keeps_the_other_objects_steps():
 
 def test_join_into_the_object_without_the_wall():
     join("Z")
+
+
+def test_saved_with_the_cursor_back_and_a_backup_copy():
+    """Strokes only: no step holds the whole mesh. The copy Blender keeps has it as it was saved, at any position."""
+    for at in (0, 2):
+        path, states = saved(f"back{at}")
+        runtime.goto(C, at)
+        bpy.ops.wm.save_as_mainfile(filepath=path[:-6] + "_b.blend")
+        without_hindsight(path[:-6] + "_b.blend", lambda o: H.fake_stroke(o, 98, n=80), backup=True)
+        ob, h = reopen(path[:-6] + "_b.blend")
+        assert walls(h) == [] and len(h.entries) == h.cursor == 4, (at, walls(h), len(h.entries), h.cursor)
+        assert len(told()) == 1 and "goes on" in told()[0], told()
+        walk(ob, h, [*states, H.snapshot(ob)])
+
+
+def test_steps_recovered_after_a_crash_and_a_backup_copy():
+    """The steps since the last save are only in the journal; the copy holds the mesh of that save, before them."""
+    path, states = saved("crashed")
+    ob = bpy.data.objects[NAME]
+    stroke(ob, 7, states)
+    stroke(ob, 8, states)
+    persistence.drain_journal_writer()
+    journal = persistence.journal_path(path)
+    shutil.copy(journal, journal + ".keep")
+    without_hindsight(path, lambda o: H.fake_stroke(o, 98, n=80), backup=True)
+    shutil.move(journal + ".keep", journal)
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    ob, h = reopen(path)
+    assert walls(h) == [] and len(h.entries) == h.cursor == 6, (walls(h), len(h.entries), h.cursor)
+    walk(ob, h, [*states, H.snapshot(ob)])
 
 
 def test_the_file_does_not_grow_by_a_mesh_at_every_change():

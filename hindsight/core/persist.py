@@ -576,7 +576,8 @@ def _settings_from_doc(reg, doc, found) -> dict:
     reg.preserve_modes = bool(doc.get("preserve_modes", True))
     reg.by_object = dict(doc.get("by_object", {}))
     saved = doc.get("saved")
-    reg.saved = dict(saved) if isinstance(saved, dict) else {}
+    # notes that can't be read: one that can't be read for every object, so none counts as unchanged
+    reg.saved = dict(saved) if isinstance(saved, dict) else {} if saved is None else dict.fromkeys(reg.by_object)
     sid = doc.get("save_id")
     reg.save_id = str(sid) if sid else None
     if hasattr(reg, "disabled"):

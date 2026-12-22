@@ -127,6 +127,105 @@ def test_the_wall_is_said_once_and_not_crossed():
     assert len(h.entries) == 6 and not told(), (len(h.entries), runtime.load_notes)
 
 
+def test_a_refused_jump_says_why():
+    """#309: the note at the opening is gone soon; the slider, the list and undo say themselves why they stop."""
+    from types import SimpleNamespace
+    from hindsight.bl import ops_core, scrubber, slider_prop, ui_panel
+    path, _states = saved("refused")
+    change_outside(path, 98)
+    ob, h = reopen(path)
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 7, n=80)
+    assert runtime.commit(ob) is not None and h.reach() == (4, 5)
+    why = "You can't go back past step 4. The mesh was changed without Hindsight\u00a0there."
+    bar, said = {"bar": (0.0, 0.0, 100.0, 10.0)}, []
+    keep = runtime.flash_status, scrubber.THROTTLE
+    runtime.flash_status, scrubber.THROTTLE = lambda text, seconds=12.0: said.append(text), 0.0
+
+    def once(what, text=why):
+        assert not said, f"{what}: a jump may come from a property's set function, so a running timer tells it: {said}"
+        slider_prop._timer()
+        slider_prop._timer()
+        assert said == ["Hindsight: " + text], (what, said)
+        said.clear()
+
+    def quiet(what):
+        slider_prop._timer()
+        assert not said, (what, said)
+
+    def later():
+        runtime._TOLD[1] -= runtime.TOLD_SECONDS
+
+    def slider(pos):
+        C.window_manager.hindsight_step = pos
+    slider_prop._timer()                     # the slider goes as far as the history
+    ways = {"the sidebar slider": slider, "undo": lambda _pos: bpy.ops.hindsight.step_back(),
+            "a click in the list": lambda pos: bpy.ops.hindsight.goto(position=pos)}
+    try:
+        for turn in ("a drag", "a drag when the sentence is gone"):
+            drag = scrubber._Drag(bar, runtime.scrub_info(C))
+            drag.begin(C, 100.0)
+            drag.move(C, 80.0)
+            assert h.cursor == 4
+            quiet("a step in reach")
+            for x in (60.0, 40.0, 20.0, 0.0):
+                drag.move(C, x)
+            assert h.cursor == 4
+            once(turn)
+            drag.end(C)
+            for what, jump in ways.items():
+                jump(3)
+                quiet(what + " while the sentence is still shown")
+            later()
+        for what, jump in ways.items():
+            jump(3)
+            once(what)
+            jump(2)
+            quiet(what + " once more")
+            later()
+        slider(3)
+        once("the wall")
+        is_wall, runtime.is_wall = runtime.is_wall, lambda _b: False
+        try:
+            slider(3)                        # another sentence doesn't wait for the first to go
+            once("a step of a newer Hindsight", runtime.STOPPED_TEXT.format(way="back", n=4))
+        finally:
+            runtime.is_wall = is_wall
+        later()
+        runtime.goto(C, 99)                  # past the end is no refusal
+        assert h.cursor == 5
+        quiet("past the end")
+    finally:
+        runtime.flash_status, scrubber.THROTTLE = keep
+
+    class Layout:
+        def __init__(self, rows):
+            self.rows, self.enabled = rows, True
+
+        def column(self, align=False):
+            return self
+
+        def row(self, align=False):
+            return Layout(self.rows)
+
+        def operator(self, _idname, **_kw):
+            op = SimpleNamespace(position=None)
+            self.rows.append((op, self))
+            return op
+    rows = []
+    assert ui_panel.draw_step_list(Layout(rows), C)
+    assert {op.position: at.enabled for op, at in rows} == {0: False, 1: False, 2: False, 3: False, 4: True, 5: True}
+    tip = ops_core.HINDSIGHT_OT_goto.description
+    assert tip(C, SimpleNamespace(position=2)) == why
+    assert tip(C, SimpleNamespace(position=4)) == ops_core.HINDSIGHT_OT_goto.bl_description
+    assert scrubber.blocked_spans(bar, runtime.scrub_info(C)) == ((0.0, 80.0),)
+    H.enter(ob, "OBJECT")
+    runtime.goto(C, 3)
+    assert runtime._TOLD[0] == why
+    reopen(path)                             # the status bar is a new one
+    assert runtime._TOLD[0] == "", runtime._TOLD
+
+
 def test_a_whole_mesh_step_rebuilds_the_saved_mesh():
     path, states = saved("rebuild", topo=True)
     change_outside(path, 98, 97)
@@ -253,6 +352,7 @@ def test_a_build_without_the_wall_keeps_every_step():
 
 if __name__ == "__main__":
     for t in (test_open_and_save_keeps_the_steps, test_the_wall_is_said_once_and_not_crossed,
+              test_a_refused_jump_says_why,
               test_a_whole_mesh_step_rebuilds_the_saved_mesh, test_saved_in_the_middle_the_later_steps_stay,
               test_a_crash_after_opening_keeps_the_wall, test_joined_objects_keep_their_steps,
               test_multires_object_keeps_its_steps, test_a_build_without_the_wall_keeps_every_step):
