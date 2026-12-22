@@ -56,6 +56,12 @@ namespace Hindsight.Editor
         private static HindsightCamrig.Pose[] path;
         private static Light[] rigLights;
         private static int measureIndex;
+        // Frames the graphics card still copies back, oldest first, so drawing, copying and encoding overlap.
+        private const int MaxReading = 3;
+        private static readonly Queue<Reading> reading = new Queue<Reading>();
+        private static bool overlaps;
+        /// <summary>True draws, reads back and encodes one frame after the other, as without ffmpeg (tests).</summary>
+        internal static bool OneAtATime;
         private static (int Version, Matrix4x4 View, Matrix4x4 Projection)? drawn;   // what the last drawn frame showed
 
         static HindsightTimelapseExport()
@@ -244,6 +250,8 @@ namespace Hindsight.Editor
                     gifEncoder = new GifAnimationEncoder(partialVideoPath, frameWidth, frameHeight, FramesPerSecond);
                 else
                     video = new HindsightTimelapseVideo(partialVideoPath, frameWidth, frameHeight, captureCodec);
+                overlaps = !OneAtATime && video != null && video.CanQueue && SystemInfo.supportsAsyncGPUReadback
+                    && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 
                 // #200: the shots are measured from the last frame back to the first, on the preview's way to step 0.
                 shots = new Bounds?[frameCount];
@@ -466,7 +474,15 @@ namespace Hindsight.Editor
                     if (captureFormat == HindsightTimelapseFormat.GIF)
                         gifEncoder.Complete();
                     else
+                    {
+                        if (overlaps)
+                        {
+                            CollectReadings(0);
+                            video.CloseQueue();
+                            while (video.Take(true, RaiseAdded)) { }
+                        }
                         video.Complete();
+                    }
                     HindsightExportClock.Lap(ExportStage.Drain);
                     if (!File.Exists(partialVideoPath) || new FileInfo(partialVideoPath).Length == 0)
                         throw new IOException(captureFormat == HindsightTimelapseFormat.GIF
@@ -492,6 +508,7 @@ namespace Hindsight.Editor
                 else UpdateCameraCenterPoint();
                 HindsightCamrig.UseLights(rigLights, HindsightTimelineReplay.PreviewScene);
                 FrameRendering?.Invoke(exportCamera, frameIndex);
+                if (!IsRunning) return true;   // cancelled by a listener
                 var shown = (HindsightTimelineReplay.PictureVersion, exportCamera.worldToCameraMatrix, exportCamera.projectionMatrix);
                 if (frameIndex < frameCount - 1 && drawn.HasValue && drawn.Value.Equals(shown)) RepeatFrame();
                 else { RenderFrame(frameIndex); drawn = shown; }
@@ -528,8 +545,71 @@ namespace Hindsight.Editor
                 exportCamera.orthographic, FramesPerSecond / 2);
         }
 
+        /// <summary>One frame's copy from the graphics card into <see cref="Pixels"/>; null Pixels: the frame before again.</summary>
+        private sealed class Reading
+        {
+            internal AsyncGPUReadbackRequest Request;
+            internal uint[] Pixels;
+            internal bool MustKeep, Copied;
+
+            /// <summary>Unity calls this when the copy is there, whose data lasts one editor frame; a wait may call it first.</summary>
+            internal void Copy(AsyncGPUReadbackRequest request)
+            {
+                if (Copied || request.hasError) return;
+                request.GetData<uint>().CopyTo(Pixels);
+                Copied = true;
+            }
+        }
+
+        /// <summary>Hands the frames that are back to the encoder, in order, and waits until <paramref name="most"/> are left.</summary>
+        private static void CollectReadings(int most)
+        {
+            while (reading.Count > 0)
+            {
+                Reading next = reading.Peek();
+                if (!next.Copied)
+                {
+                    if (reading.Count > most) next.Request.WaitForCompletion();
+                    else next.Request.Update();
+                    if (!next.Copied && !next.Request.done) break;
+                    next.Copy(next.Request);
+                    if (!next.Copied) throw new IOException("The graphics card did not give a frame back.");
+                }
+                reading.Dequeue();
+                video.Enqueue(next.Pixels, next.MustKeep);
+            }
+            HindsightExportClock.Lap(ExportStage.ReadBack);
+        }
+
+        private static void RaiseAdded(uint[] pixels, bool kept)
+        {
+            HindsightExportClock.Lap(ExportStage.Encode);
+            if (FrameAdded == null) return;
+            if (pixels != null) { readback.SetPixelData(pixels, 0); readback.Apply(false, false); }
+            FrameAdded(readback, kept);
+        }
+
+        private static void RenderOverlapped(int index)
+        {
+            CollectReadings(MaxReading - 1);
+            while (video.Take(false, RaiseAdded)) { }
+            uint[] pixels;
+            while ((pixels = video.Rent()) == null)
+            {
+                // Every buffer is out: at most two are being read back and one is the last kept, so the encoder has the rest.
+                if (!video.Take(true, RaiseAdded)) throw new InvalidOperationException("The time-lapse encoder stopped early.");
+            }
+            HindsightExportClock.Lap(ExportStage.Encode);
+            exportCamera.Render();
+            var next = new Reading { Pixels = pixels, MustKeep = index == 0 || index == frameCount - 1 };
+            next.Request = AsyncGPUReadback.Request(renderTarget, 0, TextureFormat.RGBA32, next.Copy);
+            reading.Enqueue(next);
+            HindsightExportClock.Lap(ExportStage.Draw);
+        }
+
         private static void RenderFrame(int index)
         {
+            if (overlaps) { RenderOverlapped(index); return; }
             RenderTexture previousTarget = RenderTexture.active;
             try
             {
@@ -561,6 +641,7 @@ namespace Hindsight.Editor
         private static void RepeatFrame()
         {
             if (captureFormat == HindsightTimelapseFormat.GIF) gifEncoder.AddFrame(readback);
+            else if (overlaps) reading.Enqueue(new Reading { Copied = true });
             else FrameAdded?.Invoke(readback, false);
         }
 
@@ -591,6 +672,8 @@ namespace Hindsight.Editor
         {
             EditorApplication.update -= Update;
             EditorUtility.ClearProgressBar();
+            if (reading.Count > 0) AsyncGPUReadback.WaitAllRequests();   // they read the render texture
+            reading.Clear();
             try { video?.Dispose(); }
             catch (Exception exception)
             {
