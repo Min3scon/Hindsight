@@ -73,8 +73,8 @@ def run(d):
     # ---------------------------------------------------------------- the sidebar slider property
     wm = bpy.context.window_manager
     yield 0.4
-    d.check("sidebar slider range follows the history", wm.bl_rna.properties["hindsight_step"].hard_max == 3,
-            wm.bl_rna.properties["hindsight_step"].hard_max)
+    top = wm.bl_rna.properties[C.mod("slider_prop").shown()].hard_max
+    d.check("sidebar slider range follows the history", top == 3, top)
     with d.override():
         wm.hindsight_step = 2
     yield 0.3
