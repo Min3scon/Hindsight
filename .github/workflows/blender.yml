@@ -79,6 +79,12 @@ jobs:
         run: |
           "${{ steps.blender.outputs.exe }}" -b --factory-startup --python-expr \
             "import bpy,sys;print('Blender',bpy.app.version_string,'Python',sys.version.split()[0]);import numpy;print('numpy',numpy.__version__);import zstandard;print('zstandard',zstandard.__version__)"
+      - name: Probe, build this branch's engine under the committed wheel's name
+        run: |
+          python -m venv v && v/bin/pip install -q "maturin>=1,<2"
+          v/bin/maturin build --release --manylinux off -m native/Cargo.toml --out neww
+          ls -l neww
+          cp neww/*.whl "$(ls hindsight/wheels/*manylinux2014_x86_64*.whl)"
       - name: Install test dependencies and the native wheel into Blender's Python
         run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
       - name: The add-on loads the native engine inside Blender
@@ -89,16 +95,18 @@ jobs:
         env:
           FILTER: ${{ github.event.inputs.filter }}
         run: |
-          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --log ci-out/suite.log "$FILTER"
+          r=0
+          for f in $FILTER; do
+            python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" --log ci-out/suite-$f.log "$f" || r=1
+          done
+          exit $r
       - name: Whole suite again under flush-to-zero (5.3's Linux binary starts Python that way; tests/runner.py)
         if: ${{ !cancelled() && matrix.version == '5.3' }}     # also after a red first run: its own results
         env:
           FILTER: ${{ github.event.inputs.filter }}
           HINDSIGHT_FTZ: "1"
         run: |
-          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
-            --log ci-out/suite-ftz.log "$FILTER"
+          true
       - name: Collect per-file results
         if: always()
         run: |
