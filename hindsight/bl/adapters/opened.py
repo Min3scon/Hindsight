@@ -11,26 +11,28 @@ from .groups import as_now, as_older
 from .keys import ACT_PREFIX, ANIM_KEY, MATA_PREFIX, NGA_PREFIX, NG_PREFIX
 
 _EXACT = frozenset({"custom", "idprops", "sysprops", "gn"})     # keys somebody chose: one more or less is a change
+_FROM_5 = frozenset({"sysprops"})                               # these a file from before 5.0 doesn't have
 _NAMED = frozenset({"view_layers"})                             # the same for its keys only
 
 
 def as_opened(old: dict, new: dict) -> dict:
     """What of new says the same as old, as far as the file that recorded old could know."""
     other = tuple(bpy.data.version[:2]) != bpy.app.version[:2]
+    unknown = _FROM_5 if bpy.data.version[0] < 5 <= bpy.app.version[0] else frozenset()
     out = as_now(old, new)
     for k, v in new.items():
         p = k[1]
         if k in out or p.endswith(ANIM_KEY) or p.startswith((ACT_PREFIX, NGA_PREFIX, MATA_PREFIX)):
             continue
         if k not in old:
-            if other and p.endswith("sysprops") and not v:
+            if other and p.endswith("sysprops") and (unknown or not v):
                 out[k] = v
-        elif _alike(old[k], as_older(old[k], v) if p.startswith(NG_PREFIX) else v, other):
+        elif _alike(old[k], as_older(old[k], v) if p.startswith(NG_PREFIX) else v, other, unknown):
             out[k] = v
     return out
 
 
-def _alike(o, v, other: bool, key=None) -> bool:
+def _alike(o, v, other: bool, unknown=frozenset(), key=None) -> bool:
     if key in _EXACT:
         return same(o, v)
     if isinstance(o, dict) and isinstance(v, dict):
@@ -42,13 +44,13 @@ def _alike(o, v, other: bool, key=None) -> bool:
             if q in o and q in v:
                 if q == "threads" and o.get("threads_mode") == v.get("threads_mode") == "AUTO":
                     continue                    # as many as the computer has
-                if not _alike(o[q], v[q], other, q):
+                if not _alike(o[q], v[q], other, unknown, q):
                     return False
-            elif not other or key in _NAMED or (q in _EXACT and (o.get(q) or v.get(q))):
+            elif not other or key in _NAMED or (q in _EXACT and (o.get(q) or (v.get(q) and q not in unknown))):
                 return False
         return True
     if isinstance(o, (list, tuple)) and isinstance(v, (list, tuple)):
-        return len(o) == len(v) and all(_alike(a, b, other, key) for a, b in zip(o, v))
+        return len(o) == len(v) and all(_alike(a, b, other, unknown, key) for a, b in zip(o, v))
     if isinstance(o, str) and isinstance(v, str) and o != v:
         if key is not None and "path" in key:
             return o.replace("\\", "/") == v.replace("\\", "/")      # Blender turns them on opening

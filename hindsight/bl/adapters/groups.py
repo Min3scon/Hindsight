@@ -133,6 +133,8 @@ def as_now(old: dict, new: dict) -> dict:
     properties, which panel its rows are in, and what making it again needs."""
     out = {}
     for k, v in new.items():
+        if k in old and old[k] == v:
+            continue
         aid, p = k
         if p.startswith(NG_PREFIX):
             w = as_older(old.get(k), v)

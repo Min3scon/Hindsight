@@ -54,9 +54,14 @@ def _ext_part(idb) -> dict:
         _part("node groups", look_at_groups)            # (first: it forgets what is kept below)
     try:
         # what can bring it one: read every time, a hidden object doesn't tell the depsgraph
-        mods, slots = idb.modifiers, idb.material_slots
-        brings = (mods and [g.session_uid for m in mods if m.type == "NODES" and (g := m.node_group) is not None] or 0,
-                  slots and [m.session_uid for s in slots if (m := s.material) is not None] or 0)
+        by_mods = by_slots = ()
+        for m in idb.modifiers:
+            if m.type == "NODES" and (g := m.node_group) is not None:
+                by_mods += g.session_uid,
+        for s in idb.material_slots:
+            if (m := s.material) is not None:
+                by_slots += m.session_uid,
+        brings = by_mods, by_slots
     except Exception as e:
         log.error_once(("capture", "node groups", type(e).__name__), f"couldn't read node groups; it is left out: {e}", e)
         groups = _FAILED
