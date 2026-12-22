@@ -405,7 +405,8 @@ namespace Hindsight.Editor
         // ---- The scene's .hindsight file (#198): what was saved; the journal holds the steps since.
 
         /// <summary>Reads a scene's file into its history, before any of its journal steps. A file that can't be read
-        /// is reported and never overwritten; a copied scene's twin file (another scene's id) is not this scene's.</summary>
+        /// is reported and never overwritten; a file with another scene's id is not this scene's, and is overwritten only
+        /// while that scene has its own file (a copied scene's twin).</summary>
         private void LoadFile(string sceneId, SceneHistory h)
         {
             string path = fileOf(sceneId);
@@ -418,8 +419,15 @@ namespace Hindsight.Editor
                 Debug.LogError("Hindsight could not read the history file " + path + " (" + e.Message + "). It is left as it is, and new steps in this scene are kept only in the project's .hindsight folder.");
                 return;
             }
+            if (contents.SceneId != sceneId)
+            {
+                string original = fileOf(contents.SceneId);
+                if (original != null && File.Exists(original)) { h.FileMark = contents.Mark; return; } // a twin: a save may replace it
+                h.FileDamaged = true; // the only copy of its steps: a save would replace them
+                Debug.LogWarning("Hindsight: the history file " + path + " belongs to a scene with another ID, so its steps are not shown. This happens when a scene comes without its old .meta file: close Unity and put that file back to see them. The history file is left as it is, and new steps in this scene are kept only in the project's .hindsight folder.");
+                return;
+            }
             h.FileMark = contents.Mark;
-            if (contents.SceneId != sceneId) return;
             if (contents.Damage != null)
             {
                 h.FileDamaged = true;
