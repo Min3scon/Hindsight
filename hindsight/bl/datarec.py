@@ -648,15 +648,33 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(body):
-    """A snapshot of the mesh behind a body, while the mesh datablock still exists."""
+def _mesh_snapshot(body, through):
+    """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
     if me is None:
         return None
     from . import meshio
-    return meshio.read_snapshot(me)
+    snap = meshio.read_snapshot(me)
+    return snap, _mesh_rest(me, snap, through)
+
+
+def _mesh_rest(me, snap, through) -> list:
+    """#163: what a mesh nothing saves has besides geometry: its materials (references), custom properties and shape
+    key list (values), D220: how it and its shape keys play their actions (the actions as references, like the
+    materials), D222: the Key's id (drivers that read the Key find it by this), #497: its vertex group and UV map
+    lists. The keys' positions and, D211, the weights go into snap, unless it has them (None)."""
+    keys = me.shape_keys
+    ob = through(me)
+    if snap is not None:
+        from . import meshio
+        snap.arrays.update(meshio.read_extras(ob, me))
+    lists = adapters.mesh_lists(ob)
+    return [[adapters.ref_of_material(m) for m in me.materials], adapters.id_props(me),
+            adapters.shape_key_list(keys) if keys else None, adapters.anim_values(me),
+            adapters.anim_values(keys) if keys else None, idmap.ref_of(keys),
+            {k: lists[k] for k in ("vgroups", "uvmaps")}]
 
 
 def _operation_running() -> bool:
@@ -1129,16 +1147,20 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps = {}
-            for ou in sorted(old_set ^ new_set):
-                body = _body(ou)
-                if ou in new_set:
-                    by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
-                else:
-                    by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
-                snap = _mesh_snapshot(body)
-                if snap is not None:
-                    snaps[ou] = snap
+            snaps, read = {}, {}
+            with _through_object() as through:
+                for ou in sorted(old_set ^ new_set):
+                    body = _body(ou)
+                    mu = body.get("data") if isinstance(body, dict) else None
+                    if mu not in read:                  # once for all objects of one mesh
+                        read[mu] = _mesh_snapshot(body, through)
+                    if read[mu] is not None:
+                        snaps[ou], rest = read[mu]
+                        body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                    if ou in new_set:
+                        by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
+                    else:
+                        by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
@@ -1170,20 +1192,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     snap = left.to_snapshot()
                 extra.setdefault("_snapshots", {})[was] = snap
                 if not me.users:
-                    # #163: and what it has besides geometry: its materials (references), custom properties and
-                    # shape key list (values; the keys' positions and, D211, the vertex group weights in the
-                    # snapshot, the object's state has them when it keeps it). D220: how it and its shape keys
-                    # play their actions (the actions as references, like the materials)
-                    keys = me.shape_keys
-                    if not keeps:
-                        if keys:
-                            snap.arrays.update(meshio.read_shapes(me))
-                        with _through_object(me) as ob:
-                            snap.arrays.update(meshio.read_weights(ob, me))
-                    extra["mesh_left"] = [was, me.name, [adapters.ref_of_material(m) for m in me.materials],
-                                          adapters.id_props(me), adapters.shape_key_list(keys) if keys else None,
-                                          adapters.anim_values(me), adapters.anim_values(keys) if keys else None,
-                                          idmap.ref_of(keys)]     # D222: drivers that read the Key find it by this
+                    with _through_object() as through:
+                        extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -1880,14 +1890,22 @@ def _left_since_mesh_step(h, uid: str) -> bool:
 
 
 @contextlib.contextmanager
-def _through_object(me):
-    """A temporary object using me: Blender reads vertex group names and makes shape keys and vertex groups through
-    an object only (it keeps them on the mesh)"""
-    ob = bpy.data.objects.new(me.name, me)
+def _through_object():
+    """Gives through(me): an object that uses mesh me, for its vertex groups, which Blender's API gives and makes
+    through an object only (it keeps them on the mesh). One object for all: removing one looks through the file."""
+    made = []
+
+    def through(me):
+        if made:
+            made[0].data = me
+        else:
+            made.append(bpy.data.objects.new(me.name, me))
+        return made[0]
     try:
-        yield ob
+        yield through
     finally:
-        bpy.data.objects.remove(ob)
+        for ob in made:
+            bpy.data.objects.remove(ob)
 
 
 def remake_mesh(h, mu: str, back: bool):
@@ -1902,36 +1920,46 @@ def remake_mesh(h, mu: str, back: bool):
             snap = ((e.load().extra or {}).get("_snapshots") or {}).get(mu)
             if snap is None:
                 return None
-            from . import meshio
-            me = bpy.data.meshes.new(left[1])
-            meshio.write_snapshot(me, snap)
-            mats, props, keys, anim, keys_anim, keys_uid = (list(left[2:]) + [None] * 6)[:6]
-            for ref in mats or ():
-                me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
-            if props:
-                adapters.write_id_props(me, props)
-            # D210: the shape keys and vertex group weights only: the state it kept also has texture baselines
-            extras = {k: a for k, a in snap.arrays.items() if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))}
-            groups = [meshio.split_key(k)[0][len(meshio.VG_PREFIX):] for k in extras if k.startswith(meshio.VG_PREFIX)]
-            if keys or groups:
-                with _through_object(me) as ob:
-                    if keys:
-                        adapters._write_shapekeys(ob, keys)
-                    for name in groups:                     # D211
-                        ob.vertex_groups.new(name=name)
-                    meshio.write_extras(ob, me, extras)
-            # D222: the uids before the actions, so drivers that read the mesh or its Key find them
-            me[idmap.UID_PROP] = mu
-            idmap.note(me, mu)
-            if keys_uid and me.shape_keys is not None:
-                me.shape_keys[idmap.UID_PROP] = keys_uid
-                idmap.note(me.shape_keys, keys_uid)
-            if anim:
-                adapters.write_anim(me, anim)
-            if keys_anim and me.shape_keys is not None:
-                adapters.write_anim(me.shape_keys, keys_anim)
-            return me
+            return make_mesh(left[1], mu, snap, left[2:])
     return None
+
+
+def make_mesh(name: str, mu, snap, rest):
+    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it)."""
+    from . import meshio
+    me = bpy.data.meshes.new(name)
+    meshio.write_snapshot(me, snap)
+    mats, props, keys, anim, keys_anim, keys_uid, lists = (list(rest or ()) + [None] * 7)[:7]
+    for ref in mats or ():
+        me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
+    if props:
+        adapters.write_id_props(me, props)
+    # D210: the shape keys and vertex group weights only: the state it kept also has texture baselines
+    extras = {k: a for k, a in snap.arrays.items() if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))}
+    groups = [meshio.split_key(k)[0][len(meshio.VG_PREFIX):] for k in extras if k.startswith(meshio.VG_PREFIX)]
+    if keys or groups or lists:
+        with _through_object() as through:
+            ob = through(me)
+            adapters.write_mesh_lists(ob, lists or {})
+            if keys:
+                adapters._write_shapekeys(ob, keys)
+            for g in groups:                        # D211
+                if ob.vertex_groups.get(g) is None:
+                    ob.vertex_groups.new(name=g)
+            meshio.write_extras(ob, me, extras)
+            adapters.after_mesh_write(ob)
+    # D222: the uids before the actions, so drivers that read the mesh or its Key find them
+    if mu:
+        me[idmap.UID_PROP] = mu
+        idmap.note(me, mu)
+    if keys_uid and me.shape_keys is not None:
+        me.shape_keys[idmap.UID_PROP] = keys_uid
+        idmap.note(me.shape_keys, keys_uid)
+    if anim:
+        adapters.write_anim(me, anim)
+    if keys_anim and me.shape_keys is not None:
+        adapters.write_anim(me.shape_keys, keys_anim)
+    return me
 
 
 def forget() -> None:
