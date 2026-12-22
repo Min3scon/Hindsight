@@ -443,7 +443,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run position_undo --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Blender's undo in Edit Mode after a jump that removed the object, six ways
+      - name: Blender's undo in Edit Mode after a jump that removed the object, five ways
         if: success() || failure()
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -453,7 +453,7 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           bad=""
-          for c in drag both single object sculpt random; do
+          for c in drag both object sculpt random; do
             xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
               python tests_ui/hs_ui.py run edit_undo_crash --arg case=$c --blender "${{ matrix.version }}" \
               --fresh --geometry 0,0,1600,900 --timeout 600 || bad="$bad $c"

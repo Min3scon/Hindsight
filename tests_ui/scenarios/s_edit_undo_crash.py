@@ -3,14 +3,14 @@
 Blender's Edit Mode undo steps hold their object by name. A jump that takes the object away without a full undo
 step after it leaves a step on Blender's stack that names nothing: the next Ctrl+Z read through a null pointer
 (ED_undo_object_editmode_restore_helper) and Blender was gone. Each case is its own run (--arg case=NAME), because a
-crash ends Blender: then there is no result.json and the runner says FAIL.
+crash ends Blender: then there is no result.json and the runner says FAIL. There is no case with the global history off:
+the slider then has only one object's own steps, and no drag on it takes an object away.
 
-  drag     Alt+D, Tab, the slider dragged to the start, Ctrl+Z and Ctrl+Shift+Z in bursts
+  drag     a linked duplicate, Tab, the slider dragged to the start, Ctrl+Z and Ctrl+Shift+Z in bursts
   both     the same with the original and the duplicate in Edit Mode together
   sculpt   two strokes on the duplicate and a save, then the global history is turned on, then the Tabs: the drawing
            took a mesh of another size, and the two strokes were no longer in the list by their names
   object   Tab out again before the drag
-  single   drag, with the history of one object instead of the global one
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N); --arg strokes=1: with real strokes, and after every action each mesh
            is compared with the shape it had when the step at the cursor was recorded
@@ -48,8 +48,10 @@ def _key(d, key, n=1, wait=0.05, **mods):
 
 
 def _duplicate(d):
-    yield from _key(d, "D", alt=True, wait=0.2)
-    yield from _key(d, "RET", wait=0.6)
+    # not by Alt+D: its move went on after Return and took the Tabs, the first stroke or the slider's press
+    with d.override():
+        bpy.ops.object.duplicate_move_linked("EXEC_DEFAULT", True)
+    yield 0.6
 
 
 def _plain_write():
@@ -139,20 +141,19 @@ def run(d):
         ob = next(o for o in bpy.context.scene.objects if o.type == kind)
         bpy.context.view_layer.objects.active = ob
         ob.select_set(True)
-        if case not in ("single", "sculpt") and not d.args.get("plain"):
+        if case != "sculpt" and not d.args.get("plain"):
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
     name = ob.name
     yield 0.5
     if case == "random":
         yield from _random(d, int(d.args.get("seed", 1)))
         return
-    yield from _key(d, "G", wait=0.1)
-    yield from _key(d, "X", wait=0.1)
-    yield from _key(d, "ONE", wait=0.1)
-    yield from _key(d, "RET", wait=0.6)
+    with d.override():
+        bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(1.0, 0.0, 0.0))
+    yield 0.6
     yield from _duplicate(d)
     made = [o.name for o in bpy.context.scene.objects if o.type == kind and o.name != name]
-    d.check("Alt+D made a linked duplicate", len(made) == 1, made)
+    d.check("there is a linked duplicate", len(made) == 1, made)
     if case == "both":
         with d.override():
             bpy.data.objects[name].select_set(True)
@@ -180,6 +181,8 @@ def run(d):
     d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else kind == "MESH"), steps)
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
+    if kind == "MESH":
+        d.check("the Tabs arrived", bpy.context.mode == ("OBJECT" if case == "object" else "EDIT_MESH"), bpy.context.mode)
     d.note("before", {"mode": bpy.context.mode, "info": str(C.info(d))[:300]})
     if case == "script":
         bpy.data.objects.remove(bpy.data.objects[made[0]])
