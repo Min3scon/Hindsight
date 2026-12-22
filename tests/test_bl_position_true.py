@@ -13,6 +13,7 @@ import tests.harness as H
 from hindsight.bl import datarec, runtime
 
 C = bpy.context
+FAILED = []      # one short line each: the runner shows only the end of what a file prints
 
 
 class Desk:
@@ -27,6 +28,7 @@ class Desk:
         for name in names:
             H.make_mesh(60, name)
         datarec.set_file_tracked(True)
+        assert runtime.on_undo in bpy.app.handlers.undo_post, "Blender's undo doesn't reach Hindsight here"
         C.view_layer.update()
         bpy.ops.ed.undo_push(message="Add")
         datarec.finish_operation("Add")
@@ -35,6 +37,10 @@ class Desk:
     def close(self):
         datarec.push_undo = self.orig
         datarec.PUSH_IN_BACKGROUND[0] = False
+
+    def fail(self, why):
+        FAILED.append(f"{why} | " + " > ".join(self.log[-11:]))
+        raise AssertionError(FAILED[-1])
 
     def look(self, name):
         ob = bpy.data.objects.get(name)
@@ -63,13 +69,12 @@ class Desk:
         for name in self.names:
             h = self.hist(name)
             if h is None or self.look(name) is None:
-                self.log.append((what, name, "gone"))
+                self.log.append(f"{what} {name} gone")
                 continue
             fit, away = self.on_screen(name), bool(h.loose)
-            self.log.append((what, name, f"{h.cursor}/{len(h.entries)}", "screen", fit, "changed since" if away else ""))
-            assert h.cursor in fit and not away or not fit and away, \
-                f"{name} is at {h.cursor} of {len(h.entries)}, on screen is {fit}, changed since: {away}\n" + \
-                "\n".join(map(str, self.log[-30:]))
+            self.log.append(f"{what} {name[0]} {h.cursor}/{len(h.entries)}{fit}{'!' * away}")
+            if not (h.cursor in fit and not away or not fit and away):
+                self.fail(f"{name} at {h.cursor} of {len(h.entries)}, on screen {fit}, changed since: {away}")
 
     def change(self, kind, name=None):
         name = name or self.names[0]
@@ -78,7 +83,7 @@ class Desk:
             return
         h, self.n = self.hist(name), self.n + 1
         old, cur = ([], 0) if h is None else ([e.seq for e in h.entries], h.cursor)
-        fit = self.on_screen(name) if h is not None else [0]
+        fit, before = self.on_screen(name) if h is not None else [0], self.look(name)
         if kind == "mesh":
             co = np.empty(len(ob.data.vertices) * 3, np.float32)
             ob.data.vertices.foreach_get("co", co)
@@ -91,11 +96,12 @@ class Desk:
         bpy.ops.ed.undo_push(message=kind)
         datarec.finish_operation(kind)
         h = self.hist(name)
+        self.truth.setdefault((name, h.first), before)
         now = [e.seq for e in h.entries]
-        self.log.append(("change " + kind, name, f"{cur}/{len(old)} -> {h.cursor}/{len(now)}"))
+        self.log.append(f"{kind} {name[0]} {cur}/{len(old)}->{h.cursor}/{len(now)}")
         kept = old if not fit else old[:max(fit)] if cur not in fit else old[:cur]
-        assert now[:-1] == kept and h.cursor == len(now), \
-            f"{name}: {len(old)} steps, on screen was {fit}, now {len(now)}\n" + "\n".join(map(str, self.log[-30:]))
+        if now[:-1] != kept or h.cursor != len(now):
+            self.fail(f"{name}: {len(old)} steps, on screen was {fit}, now {len(now)}")
         self.learn()
         self.check("after it")
 
@@ -105,6 +111,8 @@ class Desk:
         if ob is None:
             return
         C.view_layer.objects.active = ob
+        if not self.everywhere and self.hist(self.names[0]) is None:
+            return
         go = runtime.global_goto if self.everywhere else runtime.goto
         size = len(runtime._groups(runtime._visible_uids())) if self.everywhere else len(self.hist(self.names[0]).entries)
         pos = round(share * size)
@@ -143,8 +151,8 @@ class Desk:
             C.view_layer.objects.active = bpy.data.objects[name]
             for p in [*range(len(h.entries) + 1), *range(len(h.entries), -1, -2)]:
                 runtime.goto(C, p)
-                assert self.look(name) == self.truth[(name, h._id(p))], \
-                    (name, p, len(h.entries), self.look(name), self.truth[(name, h._id(p))], self.log[-12:])
+                if self.look(name) != self.truth[(name, h._id(p))]:
+                    self.fail(f"{name}: position {p} of {len(h.entries)} no longer looks as it did")
 
 
 KINDS = ("location", "rotation_euler", "scale", "mesh")
@@ -239,4 +247,5 @@ if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
             H.run(f)
+    print("\n".join(x[:330] for x in FAILED))
     H.finish()
