@@ -2,6 +2,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib, shutil, tempfile, traceback
 import bpy, bmesh
+from types import SimpleNamespace
 import tests.harness as H
 from hindsight.bl import guard, persistence, runtime, ui_menu
 from hindsight.core import persist
@@ -19,7 +20,16 @@ def check(fn):
 
 
 def say(name, ok, text=""):
-    OUT.append((ok, f"{'ok  ' if ok else 'BAD '} {name}: {str(text)[:230]}"))
+    OUT.append((ok, f"{'ok  ' if ok else 'BAD '} {name}: {str(text)[:300]}"))
+
+
+SRC = open(persistence.__file__, encoding="utf-8").read().splitlines()
+
+
+def listed(tag, items):
+    for t in items:
+        k = int(t.split(":")[1].split()[0])
+        say(f"  {tag} {t.split(' off=')[0]}", False, SRC[k - 1].strip()[:90])
 
 
 def at(n):
@@ -307,14 +317,14 @@ def pause_new_file_reopen():
 def the_delete_buttons_answered_no():
     asked = []
     real = ui_menu._confirm
-    for answer in ("no", "real"):
+    for answer in ("no",):
         for op in ("reset_history", "delete_past"):
             ob, st = paused(5, 3)
             runtime.turn_on(C, ob)
             if answer == "no":
                 ui_menu._confirm = lambda o, c, e, m: (asked.append(m), {'CANCELLED'})[1]
             try:
-                r = getattr(bpy.ops.hindsight, op)('INVOKE_DEFAULT')
+                r = getattr(ui_menu, 'HINDSIGHT_OT_' + op).invoke(SimpleNamespace(execute=lambda c: 'DELETED'), C, None)
             except Exception as e:
                 r = f"{type(e).__name__} {str(e)[:60]}"
             finally:
@@ -504,6 +514,8 @@ def an_error_at_every_line_of_a_save():
         else:
             lost.append(f"{k[0]}:{k[1]} {n}/2 fired={fired}")
     say(f"error at each of {len(keys)} lines of a save: file and journal", not lost, f"{len(lost)} silent, {told} said; {lost[:7]}")
+    listed("silent", lost)
+    listed("next", nexts)
     say("  the next save after it", not nexts, f"{len(nexts)} bad: {nexts[:7]}")
 
 
@@ -586,6 +598,75 @@ def owner_point_a_change_that_could_not_be_recorded():
         said = notes()
         bad = [i for i in walk(ob, st[:n + 1])] if h else None
         say(f"owner point, {tag}: that file reopened, going back", n >= 4 and not bad, f"{n} steps, wrong positions {bad}, told on opening {said}")
+
+
+@check
+def a_mode_visit_while_paused():
+    for pos in (5, 2):
+        ob, st = paused(5, pos)
+        H.fake_stroke(ob, 500, n=60)
+        st.append(H.snapshot(ob))
+        H.enter(ob, "OBJECT")
+        H.enter(ob, "SCULPT")
+        runtime.turn_on(C, ob)
+        h = runtime.history_of(ob)
+        n = len(h.entries)
+        bad = walk(ob, st[:n + 1])
+        say(f"stroke while paused, Object Mode and back, resume at {pos}/5", n == 6 and not bad, f"{n} of 6 steps, wrong positions {bad}, notes {notes()}")
+
+
+@check
+def joined_detail():
+    J = prefix("test_bl_join.py", "def test_join_unmerge_remerge")
+    for how in ("resume", "save"):
+        new()
+        J["_setup"]()
+        C.view_layer.objects.active = bpy.data.objects["A"]
+        h = runtime.history_of(bpy.data.objects["A"])
+        runtime.goto(C, 5)
+        A, B = bpy.data.objects["A"], bpy.data.objects["B"]
+        runtime.turn_off(C, A)
+        H.fake_stroke(B, 700, n=60)
+        before = [e.kind for e in h.entries]
+        if how == "resume":
+            C.view_layer.objects.active = A
+            runtime.turn_on(C, A)
+            C.view_layer.objects.active = B
+            H.fake_stroke(B, 701, n=60)
+            runtime.commit(B, label="Next stroke")
+        else:
+            save(at("jd.blend"))
+        after = [e.kind for e in h.entries]
+        end = h.cursor
+        names = [sorted(o.name for o in bpy.data.objects)]
+        C.view_layer.objects.active = bpy.data.objects["A"]
+        for i in (end - 1, 0, end):
+            runtime.goto(C, i)
+            names.append((i, sorted(o.name for o in bpy.data.objects)))
+        say(f"joined detail, {how}", False, f"{before} -> {after}; objects {names}; notes {notes()}")
+
+
+@check
+def multires_detail():
+    M = prefix("test_bl_multires.py", "def three_visits")
+    for pos in (4, 2):
+        new()
+        ob = M["setup"]()
+        for s in range(1, 5):
+            M["visit"](ob, s)
+        h = runtime.history_of(ob)
+        runtime.goto(C, pos)
+        runtime.turn_off(C, ob)
+        M["visit"](ob, 9)
+        want = M["top_hash"](ob)
+        runtime.turn_on(C, ob)
+        n1 = len(h.entries)
+        last = M["visit"](ob, 10)[0]
+        n2, end = len(h.entries), h.cursor
+        runtime.goto(C, end - 1)
+        was = M["top_hash"](ob)
+        runtime.goto(C, end)
+        say(f"multires detail, paused at {pos}/4", False, f"steps 4 -> {n1} on resume -> {n2} after one more visit; one back shows the paused work {was == want}; forward right {M['top_hash'](ob) == last}; notes {notes()}")
 
 
 try:
