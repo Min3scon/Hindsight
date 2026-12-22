@@ -237,8 +237,9 @@ def test_mesh_changed_without_hindsight():
         op(o)
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "outside_mesh.blend")
 
+    n = len(runtime.history_of(bpy.data.objects["A"]).entries)
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False)
-    kept_behind_a_wall(3, outside)
+    kept_behind_a_wall(n, outside)
 
 
 def kept_behind_a_wall(n, outside):
@@ -370,9 +371,10 @@ def test_mesh_changed_without_hindsight_against_blake2b_prints():
         op(o)
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "outside_mesh_old.blend")
 
+    n = len(runtime.history_of(bpy.data.objects["A"]).entries)
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False, prints=blake2b_print)
     loaded_prints(OLD_FORM)
-    kept_behind_a_wall(3, outside)
+    kept_behind_a_wall(n, outside)
 
 
 def test_bridged_by_the_backup_against_blake2b_prints():
@@ -496,9 +498,10 @@ def test_mesh_changed_while_back_without_a_backup_keeps_the_steps():
 def test_mesh_and_values_changed_at_the_last_step_are_one_step():
     bridged_case_states()
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "one.blend")
+    n = len(runtime.history_of(bpy.data.objects["A"]).entries)
     outside = save_and_change_outside(path, lambda: (move_a_vertex(), move_outside()))
     h = runtime.history_of(bpy.data.objects["A"])
-    assert [e.meta.get("label") for e in h.entries][3:] == [runtime.OUTSIDE_LABEL] and state() == outside
+    assert [e.meta.get("label") for e in h.entries][n:] == [runtime.OUTSIDE_LABEL] and state() == outside
 
 
 def back_before_a_join():
