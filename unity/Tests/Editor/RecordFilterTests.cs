@@ -196,6 +196,23 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(new Vector3(1, 0, 0), a.transform.localPosition);
         }
 
+        /// <summary>Clearing deletes the .hindsight file, and Unity says "the project changed" in the middle of it: capture
+        /// must not start before the clearing is done, or it records into a journal that is replaced under it.</summary>
+        [UnityTest]
+        public IEnumerator WhatIsRecordedAfterClearingASceneWithAHistoryFileIsKept()
+        {
+            yield return Made("HS_before", _ => { });
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Assert.IsTrue(System.IO.File.Exists(System.IO.Path.ChangeExtension(path, ".hindsight")), "the scene has a history file");
+            HindsightSceneCapture.ClearSceneHistory(sceneId);
+            writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
+            Assert.AreEqual(0, writer.StepCount(sceneId), "cleared");
+            yield return Made("HS_after", _ => { });
+            yield return SetRecord(false);
+            yield return SetRecord(true);
+            Assert.AreEqual(1, writer.StepCount(sceneId), "the step made after clearing is in the journal");
+        }
+
         /// <summary>A history from before holds hidden objects in its first state; this version leaves them out. Going back
         /// and forward over the time it was opened must neither make them a second time nor delete them.</summary>
         [UnityTest]

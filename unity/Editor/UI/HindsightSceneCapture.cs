@@ -214,12 +214,19 @@ namespace Hindsight.Editor
             HindsightPreferences prefs = HindsightSettings.Preferences;
             bool resumeRecording = prefs != null && prefs.recordingEnabled;
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
-            StopCapture();
-            HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
-
-            try { return action(); }
+            // Deleting or writing a .hindsight file raises projectChanged, and so Configure: a second writer would open the
+            // journal in the middle of the action, and record into a file that is then replaced.
+            bool outer = configuring;
+            configuring = true;
+            try
+            {
+                StopCapture();
+                HindsightTimelineReplay.ClearHistoryCache();   // the timeline reopened them when told the capture stopped
+                return action();
+            }
             finally
             {
+                configuring = outer;
                 // The timeline's histories may have read the journal while capture stopped: drop them.
                 snapshot = null;
                 CaptureSessionChanged?.Invoke();
