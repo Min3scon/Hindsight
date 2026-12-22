@@ -905,6 +905,12 @@ def edit_steps_on(obj) -> bool:
         return False
 
 
+def _has_mesh_step(uid) -> bool:
+    """uid's history holds steps of uid's own mesh (steps of its values alone don't say so, #513)."""
+    h = _REG.history_for(uid) if uid else None
+    return h is not None and any(e.target == uid and e.kind != DATA for e in h.entries)
+
+
 def _shared_owner(obj, uid):
     """D104: the object whose history records obj's mesh when obj shares it with others (a linked
     duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
@@ -917,9 +923,9 @@ def _shared_owner(obj, uid):
         o = find_object(h.members[0])
         if o is not None and o.data == me:
             return o, h.members[0]
-    if h is not None and any(e.target == uid and e.meta.get("kind") != DATA for e in h.entries):
-        return None                       # obj records this mesh itself (steps of its values alone don't say so, #513)
-    best = None
+    if _has_mesh_step(uid):
+        return None                       # obj records this mesh itself
+    best, owner = None, datarec._MESH_OWNER.get(me.as_pointer())     # with Record everything that one records the mesh
     for o in bpy.data.objects:
         if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
             continue
@@ -927,10 +933,19 @@ def _shared_owner(obj, uid):
         ho = _REG.history_for(ou) if ou else None
         if ho is None or not ho.entries or ou in _REG.disabled:
             continue
-        key = (o.name,)
+        key = (not _has_mesh_step(ou), ou != owner, o.name)
         if best is None or key < best[0]:
             best = (key, o, ou)
-    return (best[1], best[2]) if best else None
+    if best is None or (best[0][0] and owner == uid):
+        return None                       # nobody has a step of the mesh yet, and obj is the one to record it
+    return best[1], best[2]
+
+
+def strokes_elsewhere(obj) -> str | None:
+    """The object whose slider has the strokes on obj's shared mesh, if that isn't obj's own slider (#513)."""
+    uid = obj_uid(obj)
+    shared = _shared_owner(obj, uid) if uid else None
+    return shared[0].name if shared and _REG.history_for(uid) is not _REG.history_for(shared[1]) else None
 
 
 def _leave_shared(obj, uid) -> None:
@@ -976,6 +991,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
+            if (ou not in _STATES or not _STATES[ou].counts) and uid in _STATES and _STATES[uid].counts:
+                _share_mesh(ou, uid)      # only obj has the mesh from before this stroke: without it the stroke is lost
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
                 _share_mesh(uid, ou)
@@ -2339,12 +2356,8 @@ def _outside_step(ob, uid, st, extras: bool) -> Step:
 def _mesh_steps_elsewhere(ob) -> bool:
     """ob shares its mesh and only another object's steps hold it (D104: one mesh, one history): a change made
     outside is noted there, once."""
-    def holds(o):
-        u = obj_uid(o)
-        h = _REG.history_for(u) if u else None
-        return h is not None and any(e.target == u and e.kind != DATA for e in h.entries)
-    return (ob.data.users > 1 and not holds(ob)
-            and any(o != ob and o.data == ob.data and holds(o) for o in bpy.data.objects))
+    return (ob.data.users > 1 and not _has_mesh_step(obj_uid(ob))
+            and any(o != ob and o.data == ob.data and _has_mesh_step(obj_uid(o)) for o in bpy.data.objects))
 
 
 def _plays_alone(h, uid, lo: int, hi: int) -> bool:

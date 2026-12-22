@@ -7,12 +7,14 @@ goes to the start, the middle and the end, and takes the last jump back with Ble
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import functools
 import traceback
+import types
+from unittest import mock
 import bmesh
 import bpy
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, joinsep, runtime
+from hindsight.bl import datarec, joinsep, runtime, ui_menu
 
 C = bpy.context
 KINDS = ("strokes", "edit", "values", "modifier")
@@ -194,7 +196,134 @@ def _case(kind, mode, through):
     assert not s.problems
 
 
+def labels(name):
+    """What a person sees who selects this object: the steps on its slider."""
+    activate(bpy.data.objects[name])
+    h = runtime.history_of(bpy.data.objects[name])
+    assert (runtime.scrub_info(C) or {"len": 0})["len"] == len(h.entries)
+    return [str(e.meta.get("label")) for e in h.entries]
+
+
+def menu_says(name):
+    activate(bpy.data.objects[name])
+    layout = mock.MagicMock()
+    ui_menu.HINDSIGHT_MT_history.draw(types.SimpleNamespace(layout=layout), C)
+    return [c.kwargs["text"] for c in layout.label.call_args_list]
+
+
+def alt_d(s, place):
+    def dup():
+        activate(bpy.data.objects["Head"])
+        bpy.ops.object.duplicate(linked=True)
+        C.active_object.location = place
+    s.op("Alt+D", dup, None)
+
+
+def move(s, name, place):
+    s.op(f"move {name}", lambda: setattr(bpy.data.objects[name], "location", place))
+
+
+def strokes(s, *who):
+    """Strokes by these objects in turn; the shape before the first and after each."""
+    shapes = [coords(bpy.data.objects[who[0]])]
+    for i, name in enumerate(who):
+        s.enter(name, "SCULPT")
+        s.stroke(name, i + 1)
+        s.enter(name, "OBJECT")
+        shapes.append(coords(bpy.data.objects[name]))
+    assert len(set(shapes)) == len(shapes)
+    return shapes
+
+
+def test_a_slider_moves_its_own_object_only():
+    """The copy was moved before it was sculpted: its strokes are on Head's slider and in the global history, its
+    menu says so, and neither slider moves the other object."""
+    s = Session("own")
+    move(s, "Head", (0, 0, 1))
+    alt_d(s, (0, 3, 1))
+    for y in (4, 5, 6):
+        move(s, "Head.001", (0, y, 1))
+    shapes = strokes(s, "Head.001", "Head.001")
+    final = state()
+    assert labels("Head") == ["Change", "Draw", "Draw"], labels("Head")
+    assert labels("Head.001") == ["Change"] * 3, labels("Head.001")
+    assert menu_says("Head.001") == ["Strokes on this shared mesh are in the history of Head."], menu_says("Head.001")
+    assert menu_says("Head") == [], menu_says("Head")
+    activate(bpy.data.objects["Head"])
+    for pos, at, shape in ((2, 1, 1), (1, 1, 0), (0, 0, 0), (3, 1, 2)):
+        s.jump(pos, f"Head to {pos}")
+        now = state()
+        assert now["Head"][0] == (0, 0, at) and now["Head"][2] == shapes[shape], pos
+        assert now["Head.001"][0] == (0, 6, 1), (pos, now["Head.001"][0])
+    activate(bpy.data.objects["Head.001"])
+    for pos, y in ((1, 4), (0, 3), (3, 6)):
+        s.jump(pos, f"the copy to {pos}")
+        now = state()
+        assert now["Head.001"][0] == (0, y, 1) and now["Head"] == final["Head"], (pos, now["Head.001"][0], now["Head"][0])
+    runtime.set_global(C, True)
+    assert menu_says("Head.001") == []
+    n = s.length()
+    for pos in (n - 2, 0, n):
+        s.jump(pos, f"global to {pos}")
+    assert state() == final
+    assert not s.problems, s.problems
+
+
+def test_three_objects_on_one_mesh_have_one_recorder():
+    """Each was moved before anyone sculpted: the strokes of all three are on one slider, whoever makes them."""
+    s = Session("own")
+    names = ["Head", "Head.001", "Head.002"]
+    for i, name in enumerate(names):
+        if i:
+            alt_d(s, (0, 3, 1 + i))      # each in a place of its own from the start
+        move(s, name, (i, 3, 1))
+    shapes = strokes(s, "Head", "Head.002", "Head.001", "Head", "Head.002")
+    final = state()
+    assert [labels(n).count("Draw") for n in names] == [5, 0, 0], [labels(n) for n in names]
+    activate(bpy.data.objects["Head"])
+    for pos in (5, 3, 1, 0, 6):
+        s.jump(pos, f"Head to {pos}")
+        assert state()["Head"][2] == shapes[max(pos - 1, 0)], f"shape at {pos}"
+    assert state() == final
+    assert not s.problems, s.problems
+
+
+def test_first_stroke_when_only_the_copy_was_read():
+    """Sculpt Mode reads the mesh of the object it is on: the first stroke on a copy is a step, not its owner's baseline."""
+    s = Session("own")
+    move(s, "Head", (0, 0, 1))
+    alt_d(s, (0, 3, 1))
+    move(s, "Head.001", (0, 4, 1))
+    s.enter("Head.001", "SCULPT")
+    runtime._STATES.pop(runtime.obj_uid(bpy.data.objects["Head"]))
+    s.stroke("Head.001", 1)
+    s.enter("Head.001", "OBJECT")
+    activate(bpy.data.objects["Head"])
+    for pos in (0, 2):
+        s.jump(pos, f"to {pos}")
+    assert not s.problems, s.problems
+
+
+def test_copy_sculpted_before_head_has_a_history():
+    """Head never touched, two strokes on its copy, Head moved, a stroke on Head: three strokes on one slider."""
+    s = Session("own")
+    alt_d(s, (0, 3, 0))
+    shapes = strokes(s, "Head.001", "Head.001")
+    move(s, "Head", (0, 0, 1))
+    s.enter("Head", "SCULPT")
+    s.stroke("Head", 3)
+    s.enter("Head", "OBJECT")
+    shapes.append(coords(bpy.data.objects["Head"]))
+    seen = {n: labels(n) for n in ("Head", "Head.001")}
+    ROWS.append(f"copy first: {seen}")
+    assert sorted(ls.count("Draw") for ls in seen.values()) == [0, 3], seen
+    assert not s.problems, s.problems
+
+
 if __name__ == "__main__":
+    for t in (test_a_slider_moves_its_own_object_only, test_three_objects_on_one_mesh_have_one_recorder,
+              test_first_stroke_when_only_the_copy_was_read, test_copy_sculpted_before_head_has_a_history):
+        H.run(t)
     for mode_ in MODES:
         for kind_ in KINDS:
             for through_ in ("Head", "Head.001"):

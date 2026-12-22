@@ -284,6 +284,10 @@ class HINDSIGHT_MT_history(bpy.types.Menu):
         else:
             layout.operator(HINDSIGHT_OT_turn_off.bl_idname, icon='PAUSE')
         layout.operator(HINDSIGHT_OT_reset_and_turn_off.bl_idname, icon='CANCEL')
+        owner = _rt().strokes_elsewhere(obj) if obj is not None and not use_global else None
+        if owner:
+            layout.separator()
+            layout.label(text=f"Strokes on this shared mesh are in the history of {owner}.", icon='INFO')
 
 
 classes = (
