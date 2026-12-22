@@ -159,7 +159,7 @@ namespace Hindsight.Editor
             }
             catch (Exception exception)
             {
-                Debug.LogError("Hindsight could not create a scene preview: " + exception.Message);
+                Debug.LogError("Hindsight could not open the scene preview: " + exception.Message);
                 objects.Clear();
                 if (activePreview == this) activePreview = null;
                 base.OnCloseStage();
@@ -266,7 +266,7 @@ namespace Hindsight.Editor
             catch (Exception exception)
             {
                 EditorApplication.update -= CloneSceneChunk;
-                Debug.LogError("Hindsight could not finish creating the scene preview: " + exception.Message);
+                Debug.LogError("Hindsight could not finish opening the scene preview, so it was closed: " + exception.Message);
                 EndPreview();
             }
         }
@@ -298,7 +298,7 @@ namespace Hindsight.Editor
             if (activePreview == this) activePreview = null;
             // The assets walked to go back to their live versions (#195).
             try { HindsightAssetHistory.ShowLive(); }
-            catch (Exception exception) { Debug.LogError("Hindsight could not put back the live versions of the assets the preview showed: " + exception.Message); }
+            catch (Exception exception) { Debug.LogError("Hindsight could not put back the current versions of the assets the preview showed: " + exception.Message); }
             EditorApplication.update -= ProcessStepChunk;
             EditorApplication.update -= CloneSceneChunk;
             sourceRoots = null;
@@ -358,7 +358,7 @@ namespace Hindsight.Editor
             catch (Exception exception)
             {
                 EditorApplication.update -= ProcessStepChunk;
-                Debug.LogError("Hindsight stopped preview replay: " + exception.Message);
+                Debug.LogError("Hindsight stopped the preview because it could not show a step: " + exception.Message);
                 return;
             }
 

@@ -222,7 +222,7 @@ namespace Hindsight.Editor
                 if (contents.Damage != null) continue; // the steps after a damaged part change a state no longer known
                 try
                 {
-                    if (HindsightEngine.Crc32(blob) != (uint)part.crc) throw new InvalidDataException("its CRC-32 does not match");
+                    if (HindsightEngine.Crc32(blob) != (uint)part.crc) throw new InvalidDataException("its checksum does not match");
                     var (first, steps, metas) = Format5.ReadPart(Pack.Decompress(blob, part.raw));
                     if ((long)first != part.first || steps.Count != part.count || metas == null)
                         throw new InvalidDataException("it does not hold what the index part says");
@@ -239,8 +239,8 @@ namespace Hindsight.Editor
             for (int c = 0; c < doc.checkpoints.Length; c++)
             {
                 Blob checkpoint = doc.checkpoints[c];
-                if (checkpoint == null || checkpoint.step < 0 || checkpoint.step > doc.steps) throw new InvalidDataException("checkpoint " + c + " is not at a step");
-                byte[] blob = Take(bytes, ref at, checkpoint.len, checkpoint.raw, "checkpoint " + c);
+                if (checkpoint == null || checkpoint.step < 0 || checkpoint.step > doc.steps) throw new InvalidDataException("full scene copy " + c + " is not at a step");
+                byte[] blob = Take(bytes, ref at, checkpoint.len, checkpoint.raw, "full scene copy " + c);
                 if (checkpoint.step > contents.Steps.Count) continue; // past the steps read
                 contents.Checkpoints.Add(new HindsightFileCheckpoint
                 {

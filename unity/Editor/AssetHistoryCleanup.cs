@@ -48,10 +48,10 @@ namespace Hindsight.Data
         public static void ValidatePendingDeletions()
         {
             if (EditorApplication.isCompiling || EditorApplication.isUpdating)
-                throw new InvalidOperationException("Hindsight asset cleanup is waiting for the Asset Database refresh to finish.");
+                throw new InvalidOperationException("Hindsight is waiting for Unity to finish importing assets.");
             Run();
             if (retryAt > 0 || lastError != null)
-                throw new IOException(lastError ?? "Hindsight asset cleanup could not finish.");
+                throw new IOException(lastError ?? "Hindsight could not finish removing the history of deleted assets.");
         }
 
         /// <summary>The asset's delete is a step in the history (#184): its history is kept, not purged. A GUID the
@@ -68,7 +68,7 @@ namespace Hindsight.Data
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
             {
-                Debug.LogWarning("Hindsight could not note that a deleted asset's history is kept, so it is purged when the history next opens: " + exception.Message);
+                Debug.LogWarning("Hindsight could not note that a deleted asset's history should be kept, so that history is removed the next time Hindsight opens it: " + exception.Message);
             }
         }
 
@@ -181,8 +181,8 @@ namespace Hindsight.Data
 
         private static void Report(Exception exception)
         {
-            string message = "Hindsight could not remove deleted-asset data: " + exception.Message
-                + " Close/reopen a faulted journal after fixing file access. Cleanup will retry.";
+            string message = "Hindsight could not remove the history of deleted assets: " + exception.Message
+                + " It tries again by itself. If this keeps coming back, check that the project's .hindsight folder can be written to.";
             if (message == lastError) return;
             lastError = message;
             Debug.LogError(message);

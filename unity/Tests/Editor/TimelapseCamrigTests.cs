@@ -162,7 +162,7 @@ namespace Hindsight.Editor.Tests
             };
             yield return Export();
 
-            StringAssert.StartsWith("Timelapse saved", HindsightTimelapseExport.Status);
+            StringAssert.StartsWith("Time lapse saved", HindsightTimelapseExport.Status);
             Assert.AreEqual(changedPerStep.Count, framesChecked, "every step's frame was checked");
             AssertNothingLeft();
             Assert.AreEqual(sceneBefore, SceneDigest(), "the user's scene is untouched");
@@ -216,7 +216,7 @@ namespace Hindsight.Editor.Tests
             string sceneBefore = SceneDigest(), undoBefore = UndoDigest();
             yield return Export();
 
-            StringAssert.StartsWith("Timelapse saved", HindsightTimelapseExport.Status);
+            StringAssert.StartsWith("Time lapse saved", HindsightTimelapseExport.Status);
             string folder = Path.GetDirectoryName(Path.GetFullPath(HindsightTimelapseExport.LastOutputPath));
             Assert.Greater(new FileInfo(Path.Combine(folder, "timelapse.mp4")).Length, 0);
             Manifest manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(Path.Combine(folder, "timelapse.json")));

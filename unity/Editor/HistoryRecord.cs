@@ -35,7 +35,7 @@ namespace Hindsight.Data
             RequireText(kind, nameof(kind));
             if (payloadVersion < 1) throw new ArgumentOutOfRangeException(nameof(payloadVersion));
             if (payload == null) throw new ArgumentNullException(nameof(payload));
-            if (payload.Length > HistoryCodec.MaxPayloadBytes) throw new ArgumentException("Payload exceeds 4 MiB.", nameof(payload));
+            if (payload.Length > HistoryCodec.MaxPayloadBytes) throw new ArgumentException("This step is larger than 4 MiB, the most one step can hold.", nameof(payload));
             Id = id;
             UtcTicks = utcTicks;
             SceneId = sceneId;
@@ -49,7 +49,7 @@ namespace Hindsight.Data
                 foreach (string guid in assetGuids)
                 {
                     dependencies.Add(NormalizeAssetGuid(guid));
-                    if (dependencies.Count > 1024) throw new ArgumentException("A record supports at most 1024 asset dependencies.", nameof(assetGuids));
+                    if (dependencies.Count > 1024) throw new ArgumentException("This step uses more than 1024 assets, the most one step can hold.", nameof(assetGuids));
                 }
             AssetGuids = new List<string>(dependencies).AsReadOnly();
         }

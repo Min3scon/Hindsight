@@ -33,7 +33,7 @@ namespace Hindsight.Editor.Tests
 
         /// <summary>The clear errors a reader may give: damaged data, or no checkpoint to jump from.</summary>
         internal static bool Clear(Exception e) =>
-            e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no checkpoint", StringComparison.Ordinal));
+            e is InvalidDataException || (e is InvalidOperationException && e.Message.StartsWith("Hindsight has no full copy", StringComparison.Ordinal));
 
         // The review on #173, problem 8: a stored asset version is read back with a cap, as the engine's codec reads.
         [Test]

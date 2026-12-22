@@ -389,7 +389,7 @@ namespace Hindsight.Editor.Tests
             CollectionAssert.AreEqual(file, File.ReadAllBytes(path), "the other asset is left as it is");
             CollectionAssert.AreEqual(meta, File.ReadAllBytes(path + ".meta"), "with its own .meta");
             Assert.AreEqual(taken, AssetDatabase.AssetPathToGUID(path), "and its GUID");
-            Assert.IsTrue(warnings.Exists(w => w.Contains(path) && w.Contains("again")), "a message says why the deleted asset is not made again: " + string.Join(" | ", warnings));
+            Assert.IsTrue(warnings.Exists(w => w.Contains(path) && w.Contains("another asset now has its path")), "a message says why the deleted asset is not made again: " + string.Join(" | ", warnings));
             yield return CloseExpectingNoStep();
             CollectionAssert.AreEqual(file, File.ReadAllBytes(path), "the other asset is still as it was");
         }
