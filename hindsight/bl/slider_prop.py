@@ -1,10 +1,10 @@
 """The sidebar slider: a plain integer property bound to the active object's current step.
 
 It needs no custom drawing, so it works even if the on-screen slider can't draw. Blender has no
-per-object range for a property, so there is one property per range: made from a timer (never while
-drawing) the first time a history has that length, and kept until Hindsight is turned off. Making one
-again would free the old one, and Blender crashes when an open popover, a drag or a field being typed
-in still shows it.
+per-object range for a property, so there is one property per number of steps: made from a timer (never
+while drawing) the first time a history has that length, and kept until Hindsight is turned off. Making
+one again would free the old one, and Blender crashes when an open popover, a drag or a field being
+typed in still shows it.
 """
 import contextlib
 import bpy
@@ -57,14 +57,6 @@ def _define(name, top):
     _MADE.append(name)
 
 
-def _top(n):
-    """Where the slider ends with n steps."""
-    # shortcut: exact up to 255 steps, above that up to 0.8 % (about a pixel) further, so 5,000 steps make
-    # 800 properties and not 5,000; exact again once Blender can change the range of an existing property.
-    grain = 1 << max(0, n.bit_length() - 8)
-    return max(1, -(-n // grain) * grain)
-
-
 def shown():
     """The name of the property to draw."""
     return _SHOWN[1]
@@ -79,7 +71,7 @@ def sync():
     """Match the slider range to the current history length."""
     n = length()
     if n != _SHOWN[0]:
-        top = _top(n)
+        top = max(1, n)
         name = f"{PROP}_{top}"
         _define(name, top)
         _SHOWN[:] = n, name

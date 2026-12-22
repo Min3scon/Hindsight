@@ -1,12 +1,15 @@
 """The slider in the sidebar and in the header's popover: its range follows the number of steps, and a property
 an open popover may still show is never replaced (Blender keeps its address and crashed on the next redraw)."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import time
 import bpy
 import tests.harness as H
 from hindsight.bl import runtime, slider_prop, ui_panel
 
 WM = bpy.types.WindowManager
 STATE = {"pos": 0, "len": 0, "locked": False, "global": False}
+MADE = []       # the end of every property made: Blender can give a new one the old one's address
+_int_property = bpy.props.IntProperty
 
 
 class Layout:
@@ -34,13 +37,18 @@ def ours():
     return [p for p in WM.bl_rna.properties.keys() if p.startswith("hindsight")]
 
 
+def counted(**kw):
+    MADE.append(kw["max"])
+    return _int_property(**kw)
+
+
 def test_a_shown_property_is_never_replaced():
-    held = {}
+    held, names = {}, len(ours())
+    MADE.clear()
     for n in (0, 1, 2, 3, 2, 40, 0, 3, 700, 2, 5000, 40):
         name, p = drawn(n)
-        assert p.hard_min == 0 and p.soft_min == 0 and p.hard_max == p.soft_max, (n, p.hard_max, p.soft_max)
-        if n <= 255:
-            assert p.hard_max == max(1, n), (n, p.hard_max)
+        assert p.hard_min == p.soft_min == 0 and p.hard_max == p.soft_max == max(1, n), (n, p.hard_max, p.soft_max)
+        assert len(MADE) == len(ours()) - names, f"a property was made again when the history got {n} steps: {MADE}"
         held.setdefault(name, (p.as_pointer(), p.hard_max))
         for old, was in held.items():
             q = WM.bl_rna.properties[old]
@@ -48,12 +56,15 @@ def test_a_shown_property_is_never_replaced():
     print("PASS test_a_shown_property_is_never_replaced")
 
 
-def test_five_thousand_steps_make_few_properties():
-    for n in range(5001):
-        _name, p = drawn(n)
-        assert max(1, n) <= p.hard_max <= max(1, n * 1.01), (n, p.hard_max)
-    assert len(ours()) < 1000, len(ours())
-    print("PASS test_five_thousand_steps_make_few_properties", len(ours()))
+def test_the_slider_ends_at_the_last_of_five_thousand_steps():
+    for _again in range(2):
+        t = time.perf_counter()
+        for n in range(5001):
+            _name, p = drawn(n)
+            assert p.hard_max == max(1, n), (n, p.hard_max)
+        print(f"  5,000 lengths drawn in {(time.perf_counter() - t) * 1000:.0f} ms")
+        assert len(ours()) == 5001, len(ours())         # one for each length, and the one for scripts
+    print("PASS test_the_slider_ends_at_the_last_of_five_thousand_steps")
 
 
 def test_it_reads_and_sets_the_position():
@@ -80,7 +91,9 @@ def test_it_reads_and_sets_the_position():
 
 def test_nothing_stays_after_turning_off():
     drawn(7)
+    n, t = len(ours()), time.perf_counter()
     slider_prop.unregister()
+    print(f"  {n} properties removed in {(time.perf_counter() - t) * 1000:.0f} ms")
     assert ours() == [], ours()
     slider_prop.register()
     assert drawn(7)[1].hard_max == 7
@@ -90,8 +103,9 @@ def test_nothing_stays_after_turning_off():
 if __name__ == "__main__":
     H.fresh()
     slider_prop._info = lambda: STATE
+    bpy.props.IntProperty = counted
     H.run(test_a_shown_property_is_never_replaced)
-    H.run(test_five_thousand_steps_make_few_properties)
+    H.run(test_the_slider_ends_at_the_last_of_five_thousand_steps)
     H.run(test_it_reads_and_sets_the_position)
     H.run(test_nothing_stays_after_turning_off)
     H.finish()
