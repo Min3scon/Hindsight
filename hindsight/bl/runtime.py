@@ -1612,6 +1612,22 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     return ost
 
 
+def _hand_over(uid: str, ob) -> None:
+    """#303: ob crossed its change of mesh forward, so a mesh it recorded and left is the next user's from here on, as
+    the tick after that change made it: else the tick after the jump finds ob as owner of a mesh its state isn't of
+    (when the jump brings it back there) and records a switch, which drops the undone steps"""
+    here = ob.data.as_pointer()
+    tracked = datarec.tracked_uids()
+    for ptr in [p for p, u in datarec._MESH_OWNER.items() if u == uid and p != here]:
+        # shortcut: walks every object per change of mesh crossed, index the users by mesh if such jumps get slow
+        users = sorted((o.name, u) for o in bpy.data.objects if o is not ob and o.type == "MESH" and o.data is not None
+                       and o.data.as_pointer() == ptr and (u := idmap.uid_of(o)) in tracked)
+        if users:
+            datarec._MESH_OWNER[ptr] = users[0][1]
+        else:
+            del datarec._MESH_OWNER[ptr]
+
+
 def _crossings(h, pos: int, states: dict, movers=()):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
@@ -1643,6 +1659,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
+            _hand_over(target, ob)
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
     b, w = h.cursor, was()
