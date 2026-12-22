@@ -36,7 +36,8 @@ namespace Hindsight.Editor
         internal static long MaxUnpacked = 1L << 30;
         public readonly string Root;
         private readonly Dictionary<string, byte[]> writing = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        private readonly HashSet<string> sound = new HashSet<string>(StringComparer.Ordinal); // read back whole in this session
+        // hash -> the size and date its file had when it was read back whole in this session
+        private readonly Dictionary<string, (long Size, long Date)> sound = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         private readonly List<Task> tasks = new List<Task>();
 
         public AssetBlobStore(string root)
@@ -48,13 +49,14 @@ namespace Hindsight.Editor
         public static string Hash(byte[] bytes) => Hash128.Compute(bytes).ToString();
 
         /// <summary>Stores the bytes unless the same content is already stored; returns their hash. A file that only has
-        /// the right name is not trusted: the first time in a session it is read back, and written again if damaged (#365).</summary>
+        /// the right name is not trusted: the first time in a session, and when its size or date changed since, it is read
+        /// back, and written again if damaged (#365).</summary>
         public string Put(byte[] bytes)
         {
             string hash = Hash(bytes);
             lock (writing)
             {
-                if (writing.ContainsKey(hash) || (sound.Contains(hash) && File.Exists(PathOf(hash)))) return hash;
+                if (writing.ContainsKey(hash) || (sound.TryGetValue(hash, out var was) && was == Stamp(hash))) return hash;
                 writing[hash] = bytes;
                 tasks.RemoveAll(t => t.IsCompleted);
                 tasks.Add(Task.Run(() => Write(hash, bytes)));
@@ -87,15 +89,25 @@ namespace Hindsight.Editor
             Task.WaitAll(pending);
         }
 
-        /// <summary>The version is on disk, whole: read back, unpacked and hashed.</summary>
+        private (long Size, long Date) Stamp(string hash)
+        {
+            var file = new FileInfo(PathOf(hash));
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1, 0);
+        }
+
+        /// <summary>The version is on disk, whole: read back, unpacked and hashed, unless its file still has the size and date
+        /// it had the last time (a 500 MB asset would hold up every jump).</summary>
         internal bool Holds(string hash)
         {
             bool whole = false;
+            (long, long) stamp = Stamp(hash); // before the read: a change during it is seen the next time
+            lock (writing)
+                if (sound.TryGetValue(hash, out var was) && was == stamp) return true;
             try { whole = Hash(Decode(File.ReadAllBytes(PathOf(hash)))) == hash; }
             catch (Exception) { } // missing, damaged or not readable: not something to rely on
             lock (writing)
             {
-                if (whole) sound.Add(hash);
+                if (whole) sound[hash] = stamp;
                 else sound.Remove(hash);
             }
             return whole;
