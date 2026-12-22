@@ -10,7 +10,7 @@ import bmesh
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import idmap, log, meshio, runtime
+from hindsight.bl import idmap, log, meshio, prefs, runtime
 from hindsight.bl.adapters import colls
 from hindsight.core import globaltl
 
@@ -181,6 +181,9 @@ def curve_without_splines():
     jumps(setup, [lambda: move("Cu"), lambda: in_edit("Cu", lambda: bpy.ops.curve.delete(type="VERT")), lambda: move("Z")])
 
 
+NUM = itertools.count()
+
+
 def link_library(uid=None):
     path = os.path.join(TMP, f"lib_{uid}.blend")
     inner, outer = D.collections.new("Inner"), D.collections.new("LibColl")
@@ -273,8 +276,179 @@ def linked_one_gone():
     assert len(said) == 1 and "LibColl" in said[0], said
 
 
+def make_library(path, uid=None, z=0):
+    """A library file of its own at path: a collection LibColl, a material LibMat, an object LibOb"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    outer, ob, mat = D.collections.new("LibColl"), D.objects.new("LibOb", D.meshes.new("LibObMesh")), D.materials.new("LibMat")
+    outer.objects.link(ob)
+    if uid:
+        outer[idmap.UID_PROP] = uid
+    D.libraries.write(path, {outer, ob, mat}, fake_user=True)
+    D.collections.remove(outer)
+    D.objects.remove(ob)
+    D.materials.remove(mat)
+
+
+def link_from(path):
+    with D.libraries.load(path, link=True) as (_src, dst):
+        dst.collections, dst.materials = ["LibColl"], ["LibMat"]
+    C.scene.collection.children.link(dst.collections[0])
+    return dst.materials[0]
+
+
+def set_material(name, mat):
+    D.objects[name].material_slots[0].material = mat
+
+
+REF_OF = idmap.ref_of
+
+
+def path_ref(idb):
+    """ref_of as builds before this one gave it: a library by its absolute path, here on another computer"""
+    r, lib = REF_OF(idb), getattr(idb, "library", None)
+    if lib is None or r is None:
+        return r
+    coll, _lib, name = r[len(idmap.LIB_PREFIX):].split(idmap._LIB_SEP)
+    folder = os.path.basename(os.path.dirname(bpy.path.abspath(lib.filepath)))
+    return idmap.LIB_PREFIX + idmap._LIB_SEP.join((coll, f"d:\\work\\old project\\{folder}\\lib.blend", name))
+
+
+def strings(v):
+    if isinstance(v, dict):
+        v = [*v.keys(), *v.values()]
+    if isinstance(v, (list, tuple, set)):
+        return [t for x in v for t in strings(x)]
+    return [v] if isinstance(v, str) else []
+
+
+def moved_project(how, uid=None, two=False, old_rows=False):
+    """A project with a library, saved in the middle of its history, moved, opened: no step nobody made, no later step gone,
+    every jump still right."""
+    H.fresh()
+    base = os.path.join(TMP, f"SecretClient_{next(NUM)}")
+    dirs = ["a", "b"] if two else ["a"]
+    mats = []
+    for d in dirs:
+        make_library(os.path.join(base, d, "lib.blend"), uid)
+    mesh("Local", CUBE[0], (), CUBE[1]).data.materials.append(None)
+    for d in dirs:
+        mats.append(link_from(os.path.join(base, d, "lib.blend")))
+    main = os.path.join(base, "main.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=main, relative_remap=True)
+    bpy.ops.file.make_paths_relative()
+    idmap.ref_of = path_ref if old_rows else REF_OF
+    L.track_all()
+    L.tick_like("start")
+    refs = lambda: ([c.library.filepath[-11:] if c.library else c.name for c in C.scene.collection.children],
+                    [s.material and s.material.library.filepath[-11:] for s in D.objects["Local"].material_slots],
+                    [lc.exclude for lc in C.view_layer.layer_collection.children], round(D.objects["Local"].location.x, 3))
+    want = {length(): refs()}
+    first = C.scene.collection.children[0]
+    for op in (lambda: move("Local"), lambda: set_material("Local", mats[-1]), lambda: C.scene.collection.children.unlink(first),
+               lambda: move("Local"), lambda: C.scene.collection.children.link(first), lambda: move("Local")):
+        op()
+        L.tick_like("op")
+        want[length()] = refs()
+    end = length()
+    assert end - min(want) == 6, f"{end - min(want)} steps for 6 operations"
+    runtime.global_goto(C, end - 3)
+    L.tick_like("back")
+    leaks = [t for st in runtime._STATES.values() for t in strings(dict(st.values)) if "secretclient" in t.lower()]
+    leaks += [t for t in strings(runtime.saved_prints()) if "secretclient" in t.lower()]
+    assert old_rows or not leaks, f"a folder name is stored: {leaks[:2]}"
+    bpy.ops.wm.save_mainfile()
+    bpy.ops.wm.read_homefile(use_empty=True)
+    idmap.ref_of = REF_OF
+    new = base
+    if how == "renamed":
+        new = base + "_new"
+        shutil.move(base, new)
+    elif how == "elsewhere":                  # another disk: nothing of the old path is left
+        new = os.path.join(tempfile.mkdtemp(dir="/dev/shm" if os.path.isdir("/dev/shm") else None), "p")
+        shutil.move(base, new)
+    elif how in ("library", "relocate"):
+        shutil.move(os.path.join(base, "a"), os.path.join(base, "z"))
+        if how == "library":                  # Blender itself reports the missing library on opening
+            os.makedirs(os.path.join(base, "a"))
+            shutil.copy(os.path.join(base, "z", "lib.blend"), os.path.join(base, "a", "lib.blend"))
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(new, "main.blend"))
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    print("   libraries", how, [(x.name, x.filepath) for x in D.libraries])
+    if how in ("library", "relocate"):
+        lib = D.libraries[0]
+        if how == "library":
+            lib.filepath = "//z/lib.blend"
+            lib.reload()
+        else:
+            bpy.ops.wm.lib_relocate(library=lib.name, directory=os.path.join(new, "z"), filename="lib.blend",
+                                    files=[{"name": "lib.blend"}], relative_path=True)
+        print("   relinked", [(x.name, x.filepath) for x in D.libraries])
+        want = {k: tuple([str(x).replace("a/lib", "z/lib") if isinstance(x, str) else x for x in v] if isinstance(v, list) else v
+                         for v in w) for k, w in want.items()}
+    L.tick_like("opened")
+    assert length() == end, f"{how}: {end} steps became {length()} on opening"
+    for p in [*sorted(want), *sorted(want, reverse=True)]:
+        runtime.global_goto(C, p)
+        L.tick_like("jump")
+        assert refs() == want[p], f"{how}, at {p}: want {want[p]}, got {refs()}"
+        assert length() == end, f"{how}: the jump to {p} added or dropped a step: {length()}, was {end}"
+
+
+def moved_folder():
+    bad = []
+    for kw in (dict(how="reopened"), dict(how="renamed"), dict(how="renamed", uid="0123456789abcdef"), dict(how="elsewhere"),
+               dict(how="library"), dict(how="relocate"), dict(how="renamed", two=True), dict(how="elsewhere", two=True),
+               dict(how="reopened", old_rows=True), dict(how="elsewhere", old_rows=True), dict(how="renamed", two=True, old_rows=True)):
+        try:
+            moved_project(**kw)
+            print("   ok", kw)
+        except Exception as e:
+            bad.append(f"{kw}: {type(e).__name__} {str(e)[:330]}")
+            print("   RED", bad[-1])
+        finally:
+            idmap.ref_of = REF_OF
+    assert not bad, f"{len(bad)} of 11 red"
+
+
+def own_zero_attribute():
+    """An all-zero attribute the user adds is a step, also when its name is one of Blender's own"""
+    for name, dtype, domain in (("uv_seam", "FLOAT", "CORNER"), ("sharp_edge", "FLOAT", "POINT"), (".hide_vert", "INT", "FACE")):
+        H.fresh()
+        mesh("Odd", CUBE[0], (), CUBE[1])
+        L.track_all()
+        L.tick_like("start")
+        n = length()
+        try:
+            a = D.objects["Odd"].data.attributes.new(name, dtype, domain)
+        except RuntimeError:
+            continue                          # Blender keeps this name for its own type
+        if (a.name, a.data_type, a.domain) != (name, dtype, domain):
+            continue
+        L.tick_like("add")
+        assert length() == n + 1, f"{name} {dtype} {domain}: {length() - n} steps for the new attribute"
+
+
+def uv_map_added_and_removed():
+    def said():
+        r = runtime.reg()
+        out = []
+        for h in r.histories.values():
+            for e in h.entries:
+                st = e.load() if hasattr(e, "load") else e
+                rows = [(x, str(st.extra[x])[:160]) for x in (getattr(st, "extra", None) or {})]
+                out.append((e.label, e.kind, [d.key for d in (st.deltas or ())][:6], rows[:2]))
+        return out
+    try:
+        jumps(lambda: (mesh("Odd", CUBE[0], (), CUBE[1]), mesh("Z", CUBE[0], (), CUBE[1])),
+              [lambda: D.objects["Odd"].data.uv_layers.new(name="E") and None, lambda: move("Z"),
+               lambda: D.objects["Odd"].data.uv_layers.remove(D.objects["Odd"].data.uv_layers["E"])])
+    except AssertionError as e:
+        raise AssertionError(f"{e}; last steps {said()}") from None
+
+
 try:
-    for fn in (no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
+    for fn in (moved_folder, own_zero_attribute, uv_map_added_and_removed,
+               no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
                linked_and_local_of_one_name, linked_rows_of_older_files,
                older_file_first_comparison, linked_one_gone):
         H.run(fn)
