@@ -7,7 +7,7 @@ from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
 from .animation import write_action, write_anim
-from .bones import write_bones, write_pose
+from .bones import body_pose, write_bones, write_pose
 from .core import (
     Adapter, _note_ref, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
@@ -22,10 +22,10 @@ from .keys import (
 from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
-from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
+from .membership import _coll_from_ref, _coll_ref, _write_constraints, constraint_row, users_collection
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_BODY_SKIP, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -44,8 +44,7 @@ class ObjectAdapter(Adapter):
             out["hide"] = _hidden(idb)      # D56: per view layer, not only the one the window shows
         if kind_on("constraints"):
             anim = animated_paths(idb)
-            out["constraints"] = [{"type": c.type, "name": c.name, "values": struct_values(c, anim=anim)}
-                                  for c in idb.constraints]
+            out["constraints"] = [constraint_row(c, anim) for c in idb.constraints]
         if idb.type == "MESH" and idb.data is not None:
             out.update(mesh_lists(idb))        # D108: the lists the weights and shapes belong to
         if hasattr(idb, "modifiers"):
@@ -85,6 +84,8 @@ class ObjectAdapter(Adapter):
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
         _EXT_CACHE.pop(idb.session_uid, None)
+        from .loose import _make_loose_again
+        _make_loose_again(values, recorded, {"ng": NG_PREFIX})       # #253: a jump back deleted the groups made in a step
         for path, v in values.items():          # D126: node groups before the modifiers using them
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
                 write_group(path[len(NG_PREFIX):], v)
@@ -136,7 +137,7 @@ class ObjectAdapter(Adapter):
             elif path.startswith(MATP_PREFIX) and isinstance(v, dict):
                 m = idmap.find(path[len(MATP_PREFIX):])
                 if m is not None:
-                    write_id_props(m, v)
+                    write_id_props(m, v, whole=True)
         if "slots" in values and values["slots"] is not MISSING and idb.data is not None:
             write_material_slots(idb, values["slots"])
         write_id_props(idb, values)             # D114: custom properties and add-on data
@@ -190,17 +191,19 @@ def object_body(ob) -> dict:
         "materials": [idmap.claim(s.material) if s.material is not None else None for s in ob.material_slots],
         "hide": [bool(ob.hide_viewport), bool(ob.hide_render), bool(ob.hide_select)],
         "props": struct_values(ob, _BODY_SKIP),
-        "constraints": [{"type": c.type, "name": c.name, "values": struct_values(c)} for c in ob.constraints],
-        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m), "custom": _id_props(m),
+        "constraints": [constraint_row(c) for c in ob.constraints],
+        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m, MOD_BODY_SKIP),
+                       "custom": _id_props(m),
                        "gn": _gn_inputs(m), "nested": _nested_values(m), "particles": _particles(m)}
                       for m in ob.modifiers],
         "physics": _physics(ob),
         "slots": [[s.link, idmap.ref_of(s.material) if s.material is not None else None] for s in ob.material_slots],
         "hidden": _hidden(ob),
         "custom": _group_json(ob),              # D114: nested groups and their pointers too
-        "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
+        "sys": _group_json(_sys_group(ob), ob),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
+        **({"pose": _body_pose(ob)} if ob.type == "ARMATURE" else {}),     # #15: its pose (D119)
     }
 
 
@@ -275,6 +278,30 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+def _body_pose(ob) -> dict:
+    """R095: read once a frame (a step reads a changed object's body twice), from the pose its capture keeps
+    until the object changes when there is one."""
+    fc = idmap.frame_cache()
+    key = ("body pose", ob.session_uid)
+    if fc is not None and key in fc:
+        return fc[key]
+    pose = body_pose(ob, (_EXT_CACHE.get(ob.session_uid) or {}).get(POSE_KEY))
+    if fc is not None:
+        fc[key] = pose
+    return pose
+
+
+def reparent(ob, par, body) -> None:
+    """Put a made-again object under its recorded parent: the parent type and bone go with it (a bone parent is
+    lost when they are set on an object that has no parent yet), then the parent inverse, which they reset."""
+    ob.parent = par
+    props = body.get("props") or {}
+    for k in ("parent_type", "parent_bone"):
+        if props.get(k) is not None:
+            setattr(ob, k, props[k])
+    ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
@@ -343,6 +370,8 @@ def _recreate_object(scene, uid, body, snap):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
+    if isinstance(body.get("pose"), dict) and ob.type == "ARMATURE":
+        write_pose(ob, body["pose"])            # #15: before the animation, whose drivers may drive its constraints
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
     return ob
