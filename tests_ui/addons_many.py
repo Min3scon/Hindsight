@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -57,6 +58,9 @@ def case(exe, name, ids, core, order, zip_path, out, want):
                            f"assert addon_utils.enable({i!r}, default_set=True); bpy.ops.wm.save_userpref()")
         else:
             rc, log = call("--online-mode", "--command", "extension", "install", "--sync", "--enable", i)
+            if rc and "not found in remote" in log:     # the list of add-ons sometimes comes back empty: once more
+                time.sleep(20)
+                rc, log = call("--online-mode", "--command", "extension", "install", "--sync", "--enable", i)
         if rc == 0:
             mods.append(i if i in core else "bl_ext.blender_org." + i)
         elif len(ids) == 1:
@@ -73,6 +77,8 @@ def case(exe, name, ids, core, order, zip_path, out, want):
            **(json.loads(many.read_text()) if many.is_file() else {"stage": "never started"})}
     if row["stage"] != "done":
         row["tail"] = text[-1500:]
+        for c in Path("/tmp").glob("*.crash.txt"):
+            row["crash"] = c.read_text(errors="replace")[-2500:]
     shutil.copy(folder / "console.log", out / f"{tag}.log")
     shutil.rmtree(hs_ui.profile_dir(tag), ignore_errors=True)
     return row
@@ -114,7 +120,7 @@ def faults(r, alone):
         bad.append(f"stopped at '{r['stage']}' (exit {r.get('exit')})")
     for o in r.get("ops", ()):
         b = base.get(o["op"])
-        if o.get("steps") != 1:
+        if o.get("steps") != (0 if o.get("file") else 1):
             bad.append(f"{o['op']}: {o.get('steps')} steps")
         bad += [f"{o['op']}: {k} wrong" for k in ("back", "forward") if o.get(k) is False]
         bad += [f"{o['op']}: {k} wrong{'' if b else ' (not run alone)'}" for k in ("undo", "redo")

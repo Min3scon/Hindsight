@@ -33,6 +33,35 @@ MAIN = {
     "auto_mirror": [(OBJ, "object.automirror", "key", {})],
     "extra_mesh_objects": [(OBJ, "mesh.primitive_round_cube_add", "key", {}), (OBJ, "mesh.primitive_gear", "key", {})],
     "copy_attributes_menu": [(OBJ, "object.copy_obj_loc", "key", {})],
+    "animall": [(EDIT, "view3d.insert_keyframe_animall", "key", {})],
+    "autodesk_3ds_format": [(OBJ, "export_scene.max3ds", "script", {"filepath": "{tmp}/a.3ds"}),
+                            (OBJ, "import_scene.max3ds", "script", {"filepath": "{tmp}/a.3ds"})],
+    "io_anim_bvh": [(OBJ, "import_anim.bvh", "script", {"filepath": "{tmp}/in.bvh"})],
+    "io_curve_svg": [(OBJ, "import_curve.svg", "script", {"filepath": "{tmp}/in.svg"})],
+    "io_mesh_uv_layout": [(EDIT, "uv.export_layout", "script", {"filepath": "{tmp}/a.svg", "mode": "SVG"})],
+    "export_autocad_dxf_format_dxf": [(OBJ, "export_scene.dxf", "script", {"filepath": "{tmp}/a.dxf"}),
+                                      (OBJ, "export.dxf", "script", {"filepath": "{tmp}/a.dxf"})],
+    "import_autocad_dxf_format_dxf": [(OBJ, "import_scene.dxf", "script", {"filepath": "{tmp}/in.dxf"})],
+    "magic_uv": [(EDIT, "uv.muv_flip_rotate_uv", "key", {}), (EDIT, "uv.muv_mirror_uv", "key", {})],
+    "modifier_tools": [(OBJ, "object.apply_all_modifiers", "key", {}), (OBJ, "object.delete_all_modifiers", "key", {})],
+    "smart_mesh_cleaner_pro": [(EDIT, "mesh.smart_cleaner_exec", "key", {}), (OBJ, "mesh.smart_cleaner_exec", "key", {})],
+}
+# what an add-on needs before its operator has something to do (run once, before the checks)
+SETUP = {
+    "animall": "for h in (bpy.context.scene, bpy.context.window_manager):\n"
+               "    q = getattr(h, 'animall_properties', None)\n"
+               "    if q: q.key_point_location = True",
+    "modifier_tools": "bpy.data.objects['Cube'].modifiers.new('Bevel', 'BEVEL')",
+    "smart_mesh_cleaner_pro": "me = bpy.data.objects['Cube'].data; me.vertices.add(8)",     # eight loose points
+    "node_align": "for n in bpy.data.objects['Cube'].active_material.node_tree.nodes: n.select = True",
+}
+CURVE = ("VIEW_3D", "CURVE")
+FILES = {
+    "in.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path d="M10 10 L90 10 L50 90 Z"/></svg>',
+    "in.dxf": "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0.0\n20\n0.0\n30\n0.0\n11\n1.0\n21\n1.0\n31\n0.0\n0\nENDSEC\n0\nEOF\n",
+    "in.bvh": "HIERARCHY\nROOT Hips\n{\n OFFSET 0 0 0\n CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation "
+              "Yrotation\n JOINT Leg\n {\n  OFFSET 0 1 0\n  CHANNELS 3 Zrotation Xrotation Yrotation\n  End Site\n  {\n"
+              "   OFFSET 0 1 0\n  }\n }\n}\nMOTION\nFrames: 2\nFrame Time: 0.04\n0 0 0 0 0 0 0 0 0\n1 0 0 10 0 0 0 20 0\n",
 }
 
 
@@ -77,12 +106,17 @@ def run(d):
                     got["mat " + s.material.name] = {
                         "nodes": sorted((n.name, n.type, tuple(round(v, 3) for v in n.location)) for n in t.nodes),
                         "links": sorted((k.from_node.name, k.to_node.name) for k in t.links)}
-        return {"scene": O.scene_state(sc), "ob": got}
+        return {"scene": O.scene_state(sc), "ob": got, "actions": {a.name: curves(a) for a in bpy.data.actions}}
+
+    def curves(a):
+        if hasattr(a, "fcurves"):
+            return len(a.fcurves)
+        return sum(len(b.fcurves) for y in a.layers for t in y.strips for b in t.channelbags)
 
     def same(a, b, where=None):
-        df = [str(x)[:200] for x in O.diff(a, b)]
+        df = [str(x)[:320] for x in O.diff(a, b)]
         if df and where:
-            R.setdefault("diffs", {})[where] = df[:3]
+            R.setdefault("diffs", {})[where] = df[:6]
         return not df
 
     def steps():
@@ -116,7 +150,13 @@ def run(d):
                 bpy.ops.object.mode_set(mode="OBJECT")
             obs = [o for o in vl.objects if o.type == "MESH" and o.visible_get() and len(o.data.polygons)]
             ob = bpy.data.objects.get("Cube")
-            if ob not in obs:
+            if ctx[1] == "CURVE":
+                ob = bpy.data.objects.get("Bend")
+                if ob is None:
+                    bpy.ops.curve.primitive_bezier_curve_add()
+                    ob = bpy.context.object
+                    ob.name = "Bend"
+            elif ob not in obs:
                 if not obs:
                     bpy.ops.mesh.primitive_cube_add()
                     obs = [bpy.context.object]
@@ -127,6 +167,9 @@ def run(d):
             if ctx[1] == "EDIT":
                 bpy.ops.object.mode_set(mode="EDIT")
                 bpy.ops.mesh.select_all(action="SELECT")
+            elif ctx[1] == "CURVE":
+                bpy.ops.object.mode_set(mode="EDIT")
+                bpy.ops.curve.select_all(action="SELECT")
         yield 0.4
         at(ctx[0])
         yield 0.6
@@ -159,8 +202,8 @@ def run(d):
         yield from prep(OBJ)
         n, ob = steps(), bpy.context.view_layer.objects.active
         x = ob.location.x
-        for k in ("G", "X", "ONE", "RET"):      # moved by 1 along X with the keyboard
-            d.key(k)
+        for k in ("G", "X", "1", "RET"):        # moved by 1 along X with the keyboard
+            C.type_text(d, k) if k == "1" else d.key(k)     # Blender reads the digit from the typed text
             yield 0.3
         yield 1.0
         moved = abs(bpy.data.objects[ob.name].location.x - x) > 1e-4
@@ -177,6 +220,11 @@ def run(d):
         cube.active_material.use_nodes = True
         for n in cube.active_material.node_tree.nodes:
             n.select = n.type == "BSDF_PRINCIPLED"
+        for name, text in FILES.items():
+            with open(os.path.join(tmp, name), "w") as f:
+                f.write(text)
+        for m in mods:
+            exec(SETUP.get(m.rsplit(".", 1)[-1], ""), {"bpy": bpy})
         if not alone:
             C.mod("prefs").get_prefs().record_scope = "EVERYTHING"
             bpy.ops.hindsight.record_file(on=True)
@@ -192,7 +240,7 @@ def run(d):
         cands = list(MAIN.get(short, []))
         known = {c[1] for c in cands}
         found = [n for n in _find(m) if n not in known]
-        cands += [(ctx, n, "key", {}) for ctx in (OBJ, EDIT, NODE, UV) for n in found]
+        cands += [(ctx, n, "key", {}) for ctx in (OBJ, EDIT, NODE, UV, CURVE) for n in found]
         done = set()
         for ctx, op, how, props in cands:
             if hits >= want or tried >= 25 or time.time() - t0 > (150 if len(mods) == 1 else 900):
@@ -213,32 +261,46 @@ def run(d):
                 yield from end_modal(not same(before, state()))
                 yield 0.8
                 after, n1 = state(), steps()
+                r = {"addon": short, "op": op, "mode": ctx, "how": how}
+                if not alone:
+                    r["steps"], r["label"] = n1 - n0, label() if n1 > n0 else None
+                file = str(props.get("filepath", "")).replace("{tmp}", tmp)
                 if same(before, after):
+                    if "export" in op and os.path.isfile(file):     # writing a file is its whole action
+                        R["ops"].append({**r, "file": os.path.getsize(file)})
+                        done.add(op)
                     continue
                 hits += 1
                 done.add(op)
-                r = {"addon": short, "op": op, "mode": ctx, "how": how}
                 R["ops"].append(r)
-                if not alone:
-                    r["steps"], r["label"] = n1 - n0, label() if n1 > n0 else None
-                put("ctrl+z " + op)
-                at("VIEW_3D")
-                yield 0.2
-                d.key("Z", ctrl=True)
-                yield 1.2
-                r["undo"] = same(before, state(), op + " undo")
-                d.key("Z", ctrl=True, shift=True)
-                yield 1.2
-                r["redo"] = same(after, state(), op + " redo")
+                # jumps first, with nothing in between: a Ctrl+Z before them hides whose fault it is
                 if not alone and n1 > n0:
-                    put("jump " + op)
+                    put("jump back " + op)
                     goto(n0)
                     yield 0.6
                     r["back"] = same(before, state(), op + " back")
+                    put("jump forward " + op)
                     goto(n1)
                     yield 0.6
                     r["forward"] = same(after, state(), op + " forward")
                     first = first or (n0, before)
+                yield from prep(ctx)
+                before = state()
+                put("again " + op)
+                yield from fire(op, how, props)
+                yield from end_modal(not same(before, state()))
+                yield 0.8
+                after = state()
+                if not same(before, after):
+                    put("ctrl+z " + op)
+                    at("VIEW_3D")
+                    yield 0.2
+                    d.key("Z", ctrl=True)
+                    yield 1.2
+                    r["undo"] = same(before, state(), op + " undo")
+                    d.key("Z", ctrl=True, shift=True)
+                    yield 1.2
+                    r["redo"] = same(after, state(), op + " redo")
                 hold["again"] = (ctx, op, how, props)
                 put("ran " + op)
             except Exception as e:
@@ -257,7 +319,7 @@ def run(d):
     yield 2.0
     kept = {"reopen_same": same(pre, state(), "reopen")}
     if not alone:
-        kept["reopen_steps"] = steps() == n
+        kept["reopen_steps"], kept["reopen_n"] = steps() == n, [n, steps(), label() if steps() else None]
         if first and steps() == n:
             goto(first[0])
             yield 0.8
@@ -266,27 +328,27 @@ def run(d):
             yield 0.8
             kept["reopen_forward"] = same(pre, state(), "reopen forward")
     put("reopened", **kept)
+    for m in mods:
+        put("off " + m)
+        with d.override():
+            bpy.ops.preferences.addon_disable(module=m)
+        yield 0.3
+    yield 0.7
+    put("addon off", off_control=(yield from control()), control_detail=hold["control"])
+    for m in mods:
+        with d.override():
+            bpy.ops.preferences.addon_enable(module=m)
     if not alone:
-        for m in mods:
-            put("off " + m)
-            with d.override():
-                bpy.ops.preferences.addon_disable(module=m)
-            yield 0.3
-        yield 0.7
-        put("addon off", off_control=(yield from control()), control_detail=hold["control"])
-        for m in mods:
-            with d.override():
-                bpy.ops.preferences.addon_enable(module=m)
         with d.override():
             bpy.ops.preferences.addon_disable(module=C.PKG)
-        yield 1.0
-        if "again" in hold:
-            put("hindsight off")
-            ctx, op, how, props = hold["again"]
-            yield from prep(ctx)
-            before = state()
-            yield from fire(op, how, props)
-            yield from end_modal(not same(before, state()))
-            yield 0.5
-            put("hindsight off", addon_works_alone=not same(before, state()))
+    yield 1.0
+    if "again" in hold:
+        put("hindsight off")
+        ctx, op, how, props = hold["again"]
+        yield from prep(ctx)
+        before = state()
+        yield from fire(op, how, props)
+        yield from end_modal(not same(before, state()))
+        yield 0.5
+        put("hindsight off", addon_works_alone=not same(before, state()))
     put("done")
