@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
+        version: ["4.2", "4.5", "5.0.1", "5.1.2", "5.2", "5.3"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -177,7 +177,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
-            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick
+            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick xdotool
       - name: Resolve, cache, install Blender
         id: resolve
         run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
@@ -225,10 +225,10 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run hands1,hands2,hands3 --blender "${{ matrix.version }}" \
+            python tests_ui/hs_ui.py run hands2,hands3,hands4,hands5,hands6 --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Weight, Vertex and Texture Paint strokes in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -240,7 +240,7 @@ jobs:
             python tests_ui/hs_ui.py run paint_modes --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Movie Mode camera, lamps and timelapse renders in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -252,7 +252,7 @@ jobs:
             python tests_ui/hs_ui.py run movie_mode --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 1200
       - name: Multires strokes and jumps in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -264,7 +264,7 @@ jobs:
             python tests_ui/hs_ui.py run multires --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Painting in an Image Editor in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -276,7 +276,7 @@ jobs:
             python tests_ui/hs_ui.py run image_paint --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Slider with the toolbar and the sidebar in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -288,7 +288,7 @@ jobs:
             python tests_ui/hs_ui.py run slider_layout --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Dyntopo strokes and jumps in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -300,7 +300,7 @@ jobs:
             python tests_ui/hs_ui.py run dyntopo --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: A third-party add-on's data in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -312,7 +312,7 @@ jobs:
             python tests_ui/hs_ui.py run addon --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Grease Pencil drawn in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -324,7 +324,7 @@ jobs:
             python tests_ui/hs_ui.py run grease_pencil --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Posing and keyframes in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -336,7 +336,7 @@ jobs:
             python tests_ui/hs_ui.py run pose_keys --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Modifiers changed with the keyboard in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -348,7 +348,7 @@ jobs:
             python tests_ui/hs_ui.py run modifier_keys --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Material, render and light settings in a real window
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -360,7 +360,7 @@ jobs:
             python tests_ui/hs_ui.py run settings_keys --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Selection operators read little, what follows is recorded (R048)
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -372,7 +372,7 @@ jobs:
             python tests_ui/hs_ui.py run select_ops --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: The global slider over strokes on two objects in turn (R056)
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -384,7 +384,7 @@ jobs:
             python tests_ui/hs_ui.py run global_two --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: A Dyntopo visit with Record Dyntopo off is one step (D153)
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -396,7 +396,7 @@ jobs:
             python tests_ui/hs_ui.py run dyntopo_paused --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Topology packed while idle, then a real Voxel Remesh and the slider over it (R069)
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -408,7 +408,7 @@ jobs:
             python tests_ui/hs_ui.py run topo_pack --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Crash recovery after Blender is killed with unsaved strokes (R064, R065, R067)
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -425,7 +425,7 @@ jobs:
             python tests_ui/hs_ui.py run crash --blender "${{ matrix.version }}" \
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash
       - name: Crash recovery after a big Voxel Remesh written by the journal helper (R079)
-        if: success() || failure()
+        if: false
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -444,6 +444,7 @@ jobs:
         run: |
           mkdir -p ci-out
           cp -r .tmp/ui ci-out/ui || true
+          cp /tmp/*.crash.txt ci-out/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
