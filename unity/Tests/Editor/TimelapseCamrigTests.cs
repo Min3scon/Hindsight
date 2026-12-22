@@ -311,8 +311,23 @@ namespace Hindsight.Editor.Tests
             yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
         }
 
-        private void OnCaptured(HistoryRecord record) => captured.Add(record);
+        [UnityTest]
+        public IEnumerator AnExportDrawsSeveralFramesInOneEditorUpdate()
+        {
+            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            yield return Change(() => Undo.RegisterCreatedObjectUndo(cube, "Create"));
+            for (int i = 0; i < 4; i++)
+                yield return Change(() => { Undo.RecordObject(cube.transform, "Move"); cube.transform.position += Vector3.right; });
+            int inThisUpdate = 0, most = 0;
+            void Tick() => inThisUpdate = 0;
+            hook = (camera, frame) => most = Math.Max(most, ++inThisUpdate);
+            EditorApplication.update += Tick;
+            try { yield return Export(); }
+            finally { EditorApplication.update -= Tick; }
+            Assert.Greater(most, 1, "the export should not wait for an editor update after every frame");
+        }
 
+        private void OnCaptured(HistoryRecord record) => captured.Add(record);
         private IEnumerator Change(Action change)
         {
             captured.Clear();

@@ -8,7 +8,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
-
+using Stopwatch = System.Diagnostics.Stopwatch;
 namespace Hindsight.Editor
 {
     /// <summary>Captures sampled replay states as MP4 video or an animated GIF.</summary>
@@ -424,25 +424,40 @@ namespace Hindsight.Editor
         {
             if (!IsRunning) { EditorApplication.update -= Update; return; }
             HindsightExportClock.Lap(ExportStage.Wait);
-            if (!HindsightTimelineReplay.IsPreviewing)
+            // As many frames as fit in half a second, then the editor gets a turn; the Cancel button is read ten times a second.
+            long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2, nextProgress = 0;
+            do
             {
-                Finish("Timelapse capture stopped because its replay preview was closed.", false);
-                return;
+                if (!HindsightTimelineReplay.IsPreviewing)
+                {
+                    Finish("Timelapse capture stopped because its replay preview was closed.", false);
+                    return;
+                }
+                if (Stopwatch.GetTimestamp() >= nextProgress)
+                {
+                    if (EditorUtility.DisplayCancelableProgressBar("Hindsight Timelapse",
+                            "Capturing frame " + Mathf.Min(frameIndex + 1, frameCount) + " of " + frameCount,
+                            frameIndex / (float)frameCount))
+                    { Cancel(); return; }
+                    nextProgress = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 10;
+                    HindsightExportClock.Lap(ExportStage.Progress);
+                }
+                if (!Advance(Math.Min(deadline, nextProgress)) && !HindsightTimelineReplay.IsCopied) return;
             }
-            if (EditorUtility.DisplayCancelableProgressBar("Hindsight Timelapse",
-                    "Capturing frame " + (frameIndex + 1) + " of " + frameCount,
-                    frameIndex / (float)frameCount))
-            { Cancel(); return; }
-            HindsightExportClock.Lap(ExportStage.Progress);
-            if (!HindsightTimelineReplay.IsSettled) return;
+            while (IsRunning && Stopwatch.GetTimestamp() < deadline);
+        }
 
+        /// <summary>The next piece of work; false when the preview is not at its step yet.</summary>
+        private static bool Advance(long deadline)
+        {
             try
             {
+                if (!HindsightTimelineReplay.Settle(deadline)) return false;
                 if (measureIndex >= 0)
                 {
                     MeasureShot();
                     HindsightExportClock.Lap(ExportStage.Plan);
-                    return;
+                    return true;
                 }
                 if (frameIndex >= frameCount)
                 {
@@ -461,7 +476,7 @@ namespace Hindsight.Editor
                     LastOutputPath = outputAssetPath + "/" + Path.GetFileName(outputPath) + "/" + GetOutputFileName();
                     Finish("Timelapse saved to " + LastOutputPath + (video?.SizeNotice != null ? ". " + video.SizeNotice : ""), true);
                     HindsightExportClock.Lap(ExportStage.Close);
-                    return;
+                    return true;
                 }
 
                 int targetStep = FrameStep(frameIndex);
@@ -469,9 +484,8 @@ namespace Hindsight.Editor
                 {
                     currentStep = targetStep;
                     HindsightTimelineReplay.SetSelectedStep(currentStep);
-                    return;
+                    return true;
                 }
-
                 if (path != null) HindsightCamrig.Apply(exportCamera, path[frameIndex]);
                 else UpdateCameraCenterPoint();
                 HindsightCamrig.UseLights(rigLights, HindsightTimelineReplay.PreviewScene);
@@ -486,6 +500,7 @@ namespace Hindsight.Editor
             {
                 Finish("Timelapse capture failed: " + exception.Message, false);
             }
+            return true;
         }
 
         private static int FrameStep(int frame) => FrameStep(frame, frameCount, totalSteps);
