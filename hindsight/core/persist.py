@@ -294,6 +294,8 @@ def _history_parts(h, cached, loc, step_bytes, built: list) -> list:
                         default=_json_default).encode("utf-8")
         part, begin, crc = ENGINE.part_build(base + i, blobs, crcs, ms)
         SAVE_WORK["built"] += 1
+        if any(crc32(b) & 0xFFFFFFFF != c for b, c in zip(blobs, crcs)):
+            crc ^= 1        # a packed step went bad: listed as damaged, so take_back and opening look at each step
         lens = [len(b) for b in blobs]
         del blobs
         p = _Part(part, base + i, {"n": j - i, "len": len(part), "crc": crc, "begin": begin},
@@ -324,7 +326,9 @@ def registry_to_format5(reg, codec: str = "auto"):
         hit = loc.get(id(e))
         if hit is not None:             # saved before: copied out of its step part, not encoded again
             p, k = hit
-            return memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]], p.crcs[k]
+            b = memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]]
+            if crc32(b) & 0xFFFFFFFF == p.crcs[k]:
+                return b, p.crcs[k]     # else they went bad since: the step is encoded again
         hit = done.get(id(e))
         if hit is None:
             b = e.to_bytes(codec, 0)    # raw steps: the quick form (main thread)
