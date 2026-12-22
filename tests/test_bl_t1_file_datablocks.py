@@ -218,6 +218,18 @@ KINDS["grease_pencils"] = (_fake_gp,
                            lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], OPACITY, 0.5)))
 
 
+def _fake_gp3():
+    g = D.grease_pencils_v3.new("Made")   # 4.3 to 4.5: Grease Pencil data with no object (#306)
+    g.use_fake_user = True
+    g.layers.new("Notes")
+
+
+if hasattr(bpy.data, "grease_pencils_v3"):
+    KINDS["grease_pencils_v3"] = (_fake_gp3,
+                                  lambda g: (len(g.layers), _r(g.layers[0].opacity), g.get("note"), g.use_fake_user),
+                                  lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], "opacity", 0.5)))
+
+
 def _fake_annotation():
     a = D.annotations.new("Made")         # 5.0 on: annotations are their own kind (4.2: grease_pencils)
     a.use_fake_user = True
