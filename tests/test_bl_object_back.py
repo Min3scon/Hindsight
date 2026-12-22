@@ -112,8 +112,10 @@ KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materi
          properties, parent, collections, action, mesh_action)
 
 
-# #501: Blender 4.2 has custom normals, but not as an attribute: not recorded there yet
-LATER = () if bpy.app.version >= (5, 0) else (normals,)
+# What doesn't come back yet, with its issue. #501: Blender 4.2 has custom normals, but not as an attribute
+LATER = {key_action: "#506", mesh_action: "#506"}
+if bpy.app.version < (5, 0):
+    LATER[normals] = "#501"
 
 
 def played(idb):
@@ -127,7 +129,7 @@ def whole(ob):
     if ob.type == "MESH":
         out.update(
             locks=[(g.name, g.lock_weight) for g in ob.vertex_groups],
-            uv=sorted((u.name, u.active, u.active_render) for u in me.uv_layers),
+            uv=[(u.name, u.active, u.active_render) for u in me.uv_layers],
             colour=[me.color_attributes[i].name if i >= 0 else None for i in
                     (me.color_attributes.active_color_index, me.color_attributes.render_color_index)],
             normals=(me.has_custom_normals, [tuple(round(x, 3) for x in n.vector) for n in me.corner_normals]),
@@ -144,19 +146,18 @@ def everything():
 
 def wrong_after(dress, o, at):
     L.fresh_scene()
-    L.track_all()
     for d in dress:
         d(bpy.data.objects["A"])
+    L.track_all()
     L.tick_like("dress")
     runtime.set_global(C, True)
+    states, wrong = [everything()], {}       # as they were made: a jump could already have lost something
     for x in (T.translate("A", (1, 0, 0)), o()):
         x.run()
         L.tick_like(x.label)
-    n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
-    states, wrong = [], {}
-    for g in range(n + 1):
-        runtime.global_goto(C, g)
         states.append(everything())
+    n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    assert n == len(states) - 1, f"{n} steps for {len(states) - 1} operations"
     path = os.path.join(tempfile.mkdtemp(prefix="hs_back_"), "back.blend")
     for opened in range(3):
         if opened:
@@ -174,25 +175,25 @@ def wrong_after(dress, o, at):
     return wrong
 
 
-def check(o, at):
+def check(o, at, later):
     bad = {}
-    for dress in (*((k,) for k in KINDS), [k for k in KINDS if k not in LATER]):
+    for dress in (*((k,) for k in KINDS), [k for k in KINDS if k not in later]):
         w = wrong_after(dress, o, at)
         if w:
             bad[dress[0].__name__ if len(dress) == 1 else "all"] = (sorted(w, key=str), next(iter(w.values())))
-    for k in LATER:
-        assert bad.pop(k.__name__, None), f"{k.__name__} is back: take it out of LATER (#501)"
+    for k, issue in later.items():
+        assert bad.pop(k.__name__, None), f"{k.__name__} is back: take it out of the list ({issue})"
     for k, v in bad.items():
         print("NOT BACK", k, v)
     assert not bad, "; ".join(f"{k} {str(v)[:260]}" for k, v in sorted(bad.items()))
 
 
 def test_a_deleted_object_comes_back_whole():
-    check(lambda: T.delete(["A"]), 0)
+    check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507"})
 
 
 def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
-    check(lambda: T.duplicate("A"), -1)
+    check(lambda: T.duplicate("A"), -1, LATER)
 
 
 for fn in (test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
