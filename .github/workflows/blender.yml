@@ -225,7 +225,7 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run hands1,hands2,hands3 --blender "${{ matrix.version }}" \
+            python tests_ui/hs_ui.py run regress_slider_visible --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Weight, Vertex and Texture Paint strokes in a real window
         if: success() || failure()
