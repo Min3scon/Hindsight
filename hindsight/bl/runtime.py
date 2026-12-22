@@ -222,7 +222,7 @@ def _journal(rtype, header, payload_fn=None):
         try:
             journal_hook(rtype, header, payload_fn)
         except Exception as e:  # never break recording because of IO
-            log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+            log.error_once(("journal", str(e)), f"crash recovery file error: {e}", e)
 
 
 _FRESH_UIDS: set = set()     # ids given out for recording that may never happen (see drop_unused_uids)
@@ -1191,7 +1191,7 @@ def _ask_truncate(n: int) -> None:
         with bpy.context.temp_override(window=win, area=area, region=region):
             bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n)
     except Exception as e:
-        log.error_once(("truncate_dialog", str(e)), f"could not show the new-branch dialog: {e}", e)
+        log.error_once(("truncate_dialog", str(e)), f"could not ask before deleting later steps: {e}", e)
 
 
 def confirm_truncate(obj) -> int:
@@ -1211,8 +1211,8 @@ def confirm_truncate(obj) -> int:
 
 _ENFORCE_COUNT = [0]
 MEMORY = {"estimate": 0, "over": False, "warned": False}
-MEMORY_TEXT = ("Memory limit passed: the history is using more than {limit} MB. Nothing is dropped. "
-               "Raise the limit in Preferences, or save and delete earlier steps to free memory")
+MEMORY_TEXT = ("Memory limit passed: the history is using more than {limit} MB. No steps are deleted. Raise the "
+               "limit in Preferences, or use Delete earlier steps to free memory.")
 
 
 def _note_over_limit(over: bool) -> None:
@@ -1430,7 +1430,7 @@ def pack_idle_states(wait: bool = False) -> int:
         try:
             packed = fut.result()
         except Exception as e:
-            log.error_once(("topo_pack", str(e)), f"could not pack a mesh's topology: {e}", e)
+            log.error_once(("topo_pack", str(e)), f"could not compress a mesh in the history: {e}", e)
             continue
         if _STATES.get(uid) is st and st.finish_pack(job, packed):
             done += 1
@@ -1472,7 +1472,7 @@ def tick() -> float:
         try:
             _maybe_pack()
         except Exception as e:
-            log.error_once(("topo_pack_tick", str(e)), f"could not pack a mesh's topology: {e}", e)
+            log.error_once(("topo_pack_tick", str(e)), f"could not compress a mesh in the history: {e}", e)
     try:
         datarec.tick()
         busy = busy or bool(datarec._DIRTY)
@@ -1601,8 +1601,8 @@ def _after_mesh_write(ob) -> None:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
 
 
-STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every step undoes and redoes itself, so "
-                "this one can't be crossed. Update Hindsight to go past it")
+STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight, which this version can't undo or redo. "
+                "Update Hindsight to go past it.")
 
 
 def _multires_stops(h, pos: int) -> list:
@@ -1623,8 +1623,8 @@ def _multires_stops(h, pos: int) -> list:
     return [stop] if stop is not None and delta else []
 
 
-OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
-                     "written, so '{owner}' keeps its changes of it")
+OWNER_EDITED_TEXT = ("'{obj}' has steps that change the shape of a mesh '{owner}' records now. They were not "
+                     "applied, so '{owner}' keeps its own changes.")
 
 
 def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False) -> MeshState | None | bool:
@@ -2373,8 +2373,8 @@ def reset_all(context) -> None:
 
 
 OUTSIDE_LABEL = "Changes Outside Hindsight"
-OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the "
-                        "change as one step, read from the backup copy Blender keeps of the file")
+OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history is kept, with that change "
+                        "as one step.")
 OUTSIDE_REBUILT_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the change as "
                         "one step")
 OUTSIDE_WALL_LABEL = "Changed outside Hindsight"
@@ -2834,7 +2834,7 @@ def register() -> None:
     try:
         packer = Packer()
     except Exception as e:
-        log.warn(f"background packing unavailable, packing inline: {e}")
+        log.warn(f"steps can't be compressed in the background, so Blender may pause briefly: {e}")
         packer = None
 
 

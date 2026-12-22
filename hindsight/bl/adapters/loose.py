@@ -240,7 +240,7 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change
-        log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
+        log.error_once(("snap_reread", str(e)), f"could not check {rec[3]} against its history: {e}", e)
         return False
     finally:
         for f in (src_path, out):
@@ -256,7 +256,7 @@ def _load_snapshot(uid, rec, values, recorded):
     name = rec[0]
     raw = _with_dna(rec, values, recorded)
     if raw is None:
-        log.warn(f"{rec[3]} can't be made again: the snapshot's DNA wasn't recorded")
+        log.warn(f"{rec[3]} can't be made again: the history doesn't hold enough of it")
         return None
     colls = _SNAP_COLLS + ("materials", "node_groups", "texts", "worlds", "objects", "collections", "meshes",
                            "curves", "metaballs", "lattices", "armatures", "cameras", "lights", "lightprobes",
@@ -450,7 +450,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 continue
             meta = _loose_meta(uid, values, recorded)
             if meta is None or meta[0] != kind:
-                log.warn(f"a {kind} datablock can't be made again: its details weren't recorded")
+                log.warn(f"deleted data ({kind}) can't be made again: its details weren't recorded")
                 continue
             try:
                 coll = getattr(bpy.data, _LOOSE_COLL[kind])

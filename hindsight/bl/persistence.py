@@ -38,35 +38,36 @@ DATA_BIN_PROP = "hindsight_data_bin"    # R061: the registry's bytes as they are
 SIDECAR_PROP = "sidecar"
 PARTS_PROP = "hindsight_parts"          # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md)
 UNREADABLE_PARTS_PROP = "hindsight_parts_unreadable"
-MISSING_TEXT = "History folder missing. Keep '{folder}' next to the .blend to see this file's history"
-NEWER_TEXT = ("This history was saved by a newer Hindsight (format {found}). Update Hindsight to see it. "
-              "It is left untouched until then")
-UNREADABLE_TEXT = ("The saved history could not be read, so it was not loaded. Your .blend is fine. "
-                   "The unreadable copy was kept as '{name}'")
-UNREADABLE_EMBED_TEXT = ("The history stored in this .blend could not be read, so it was not loaded. "
-                         "It is kept in the file in case it can be recovered")
+MISSING_TEXT = ("History folder missing. Put '{folder}' back next to the .blend and open the file again to see "
+                "its history.")
+NEWER_TEXT = ("This history was saved by a newer Hindsight (format {found}). Update Hindsight to see it. It is "
+              "left untouched until then.")
+UNREADABLE_TEXT = ("The saved history could not be read, so it was not loaded. Your .blend is fine. The "
+                   "unreadable copy was kept as '{name}'.")
+UNREADABLE_EMBED_TEXT = ("The history stored in this .blend could not be read, so it was not loaded. It is kept "
+                         "in the file in case it can be recovered.")
 LOST_PROP = "hindsight_file_unreadable"     # the blocks of a damaged file that held the history, as they were on disk
 LOST_TEXT = "This file held a history, but the file is damaged and the history could not be read"
 LOST_KEPT = ". What is left of it is kept in the file"
 UNLINKED_TEXT = ("{n} saved histor{y} no object in this file any more, as the file is damaged. {they} kept in the "
                  "file")
-DAMAGED_TEXT = "{lost} damaged step{s} of '{obj}' could not be loaded. The {kept} steps before them are fine"
-DAMAGED_PART_TEXT = ("{lost} step{s} of '{obj}' could not be kept because part of its history is damaged. "
-                     "The {kept} steps next to where it was saved are fine")
+DAMAGED_TEXT = "{lost} damaged step{s} of '{obj}' could not be loaded. Steps kept from before the damage: {kept}."
+DAMAGED_PART_TEXT = ("{lost} step{s} of '{obj}' could not be kept because part of its history is damaged. Steps "
+                     "kept, next to where it was saved: {kept}.")
 DAMAGED_ALL_TEXT = ("The history of '{obj}' is damaged before the step it was saved at, so none of it could be "
-                    "kept ({lost} step{s}). '{obj}' itself is as you saved it")
+                    "kept ({lost} step{s}). '{obj}' itself is as you saved it.")
 UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {they} kept untouched. Update "
-                "Hindsight to go back past {them}")
-HELD_TEXT = ". Until then '{obj}' isn't recorded, as recording would cut {them}"
-LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
-                 "They were made after going back past the last save. '{obj}' is as you saved it")
+                "Hindsight to go back past {them}.")
+HELD_TEXT = " Until then '{obj}' isn't recorded, as recording would delete {them}."
+LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. They were made "
+                 "after going back past the last save. '{obj}' is as you saved it.")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
-KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the history of the save before "
-                       "this one: objects changed since that save may open without their history. Free some "
-                       "memory and save again to keep your history")
-NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some memory and save again to keep "
-                   "your history")
+KEPT_LAST_SAVE_TEXT = ("The history could not be saved, so the .blend still has the history of the save before. "
+                       "Save again (free some memory first if it is low), or objects changed since then may open "
+                       "without their history.")
+NOT_STORED_TEXT = ("The history could not be saved in the .blend. Save again to keep it (free some memory first "
+                   "if it is low).")
 MISSED_TEXT = ("Something went wrong during this save, so your last change may be missing from the history. Every "
                "step before it is saved. Save again, or open the file again, to add it")
 MISSED_OPEN_TEXT = ("The last save of this file could not make a step of your last change, and neither could opening it. "
@@ -77,13 +78,13 @@ PRINTS_TEXT = ("Every step is saved, but Hindsight could not note how your objec
 NO_JOURNAL_TEXT = ("Every step is saved in the .blend, but crash recovery could not start again. Save again to protect "
                    "the steps you make from here on")
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT, MISSED_TEXT, PRINTS_TEXT, NO_JOURNAL_TEXT)      # what a save says; the next save replaces it
-OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
-                   "file. They were not brought back")
-NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
-                 "to get its history back, with the steps since its last save. Saving this file over it replaces "
-                 "that history")
-STALE_SIDECAR_TEXT = "The history folder is from another save of this file"
-MOVED_IN_TEXT = "The history is now inside the .blend. The folder '{folder}' beside it is no longer used"
+OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this file. "
+                   "They were not brought back.")
+NO_PARTS_TEXT = ("Blender saved this file on its own (an autosave), so it holds no history. Open the .blend you "
+                 "saved to get the history back, with the steps since its last save. Saving this file over that "
+                 ".blend replaces its history.")
+STALE_SIDECAR_TEXT = "The history folder is from another save of this file, so some steps may be missing."
+MOVED_IN_TEXT = "The history is now inside the .blend. The folder '{folder}' beside it is no longer used."
 
 # Set while loading a file whose history this version must not overwrite (newer format); "sidecar" also
 # when the history folder it points at is missing: saving keeps pointing at that folder.
@@ -182,7 +183,7 @@ def drain_journal_writer() -> None:
         q.join()
     e, _JW["error"] = _JW["error"], None
     if e is not None:
-        log.error_once(("journal_writer", str(e)), f"crash-recovery journal error: {e}", e)
+        log.error_once(("journal_writer", str(e)), f"crash recovery file error: {e}", e)
 
 
 def _stop_journal_writer() -> None:
@@ -204,7 +205,7 @@ def _close_journal(remove_untitled: bool = False) -> None:
         try:
             j.close()
         except Exception as e:
-            guard.fail("saving", e, "journal close error")
+            guard.fail("saving", e, "could not close the crash recovery file")
         if remove_untitled and path == journal_path(""):
             with contextlib.suppress(OSError):
                 os.remove(path)
@@ -527,7 +528,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
         old = None
     except Exception as e:
-        guard.fail("saving", e, "could not store undo history in the .blend")
+        guard.fail("saving", e, "could not store the history in the .blend")
         if not _FALLBACK["stores"]:
             return                  # a file without history: nothing to keep, nothing to say
         # #48 (option A), no folder: the .blend keeps the last save's history (put back if it was taken
@@ -619,7 +620,7 @@ def _take_parts_back() -> None:
         if group is not None:
             del text[PARTS_PROP]
         if lost:
-            raise RuntimeError(f"{lost} steps were lost: Blender's copy of their step part was gone after saving")
+            raise RuntimeError(f"{lost} steps were lost: Blender no longer had them after saving")
     except Exception as e:
         guard.fail("saving", e, "could not take the history back from Blender's copy")
 
@@ -645,7 +646,7 @@ def on_save_post(*args) -> None:
     try:
         _after_save(_handler_path(args))
     except Exception as e:
-        guard.fail("saving", e, "journal error on save")
+        guard.fail("saving", e, "crash recovery file error on save")
         # the journal on disk may belong to the save before: the session journals as an unsaved file until the next
         _J["unsaved"] = True
         if not _FALLBACK["kept"]:
@@ -671,7 +672,7 @@ def _after_save(path) -> None:
             if not _J["unsaved"]:       # else the journal of the path stays as it was, and the session unsaved (#128)
                 _carry_journal(path)
         except Exception as e:
-            guard.fail("saving", e, "journal error on save")
+            guard.fail("saving", e, "crash recovery file error on save")
         return
     if not _parts_all_there():
         # #127 review 3: the file just written may hold the step parts the Text lost since: read back from it
@@ -838,7 +839,7 @@ def _load_registry(path: str, text):
             _PROTECT["embed"] = True
             _note("ERROR", NEWER_TEXT.format(found=e.found))
         except Exception as e:
-            runtime.log.error_once(("embed_unreadable", str(e)), f"embedded history unreadable: {e}", e)
+            runtime.log.error_once(("embed_unreadable", str(e)), f"the history in the .blend could not be read: {e}", e)
             with contextlib.suppress(Exception):
                 v = text[key]
                 if UNREADABLE_PROP in text:
@@ -860,7 +861,7 @@ def _load_registry(path: str, text):
             _PROTECT["sidecar"] = True
             _note("ERROR", NEWER_TEXT.format(found=e.found))
         except Exception as e:
-            runtime.log.error_once(("sidecar_unreadable", str(e)), f"history file unreadable: {e}", e)
+            runtime.log.error_once(("sidecar_unreadable", str(e)), f"the history folder could not be read: {e}", e)
             try:
                 moved = persist.set_aside(persist.sidecar_file(path))
             except OSError:
@@ -886,7 +887,7 @@ def _load_registry(path: str, text):
             _note("ERROR", NEWER_TEXT.format(found=e.found))
             return None
         except Exception as e:
-            runtime.log.error_once(("parts_unreadable", str(e)), f"embedded history unreadable: {e}", e)
+            runtime.log.error_once(("parts_unreadable", str(e)), f"the history in the .blend could not be read: {e}", e)
             with contextlib.suppress(Exception):
                 for g, k, b in taken:
                     g[k] = b
@@ -1061,7 +1062,7 @@ def on_load_post(*args) -> None:
             # without recovery the journal is emptied below in any case (not kept): R067 lets it go now
             j = _open_journal(path, keep=recover, discard=not recover)
         except Exception as e:
-            guard.fail("loading", e, "could not open the journal")
+            guard.fail("loading", e, "could not open the crash recovery file")
     else:
         _close_journal(remove_untitled=True)
 
@@ -1103,7 +1104,7 @@ def on_load_post(*args) -> None:
             j.truncate(0)
             _mark_saved(j, path, getattr(reg, "save_id", None) if reg is not None else None)
         except Exception as e:
-            guard.fail("loading", e, "journal error on load")
+            guard.fail("loading", e, "crash recovery file error on load")
 
     if reg is not None:
         with contextlib.suppress(Exception):

@@ -176,7 +176,7 @@ def test_morph_brush():
         res = ops.morph_brush('EXEC_DEFAULT')
         assert res in ({'FINISHED'}, {'CANCELLED'}), res
     except RuntimeError as e:   # error reports become exceptions headless
-        assert "Morph History brush not available" in str(e), e
+        assert "Morph History brush is not available" in str(e), e
     H.enter(ob, "OBJECT")
     assert not ops.morph_brush.poll()        # object mode
 

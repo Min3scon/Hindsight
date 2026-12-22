@@ -552,7 +552,7 @@ def test_old_module_and_loader():
 
     for api in (0, 1, 2, native.API + 1):
         r = run(fake(api) + probe)
-        assert r.returncode != 0 and "EngineMissing" in r.stderr and f"found API {api}" in r.stderr, (api, r)
+        assert r.returncode != 0 and "EngineMissing" in r.stderr and f"found {api}" in r.stderr, (api, r)
     r = run(probe)
     assert r.returncode == 0 and r.stdout.startswith("True"), r
 
