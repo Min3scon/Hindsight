@@ -16,7 +16,7 @@ namespace Hindsight.Editor.Tests
 {
     /// <summary>Hindsight's windows used the way a person uses them. Needs an editor with windows: in batch mode there
     /// is nothing to press, so these are ignored there. Pictures go to HS_HANDS_OUT.</summary>
-    public class HandsTests
+    public partial class HandsTests
     {
         public enum Place { Timeline, Preferences, Settings, SceneView, Menu }
         public enum Kind { Button, Toggle, Text, Slider, Track, Drop, Fold }
