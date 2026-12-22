@@ -743,7 +743,7 @@ def weights():
     op(T.translate("A", (1, 0, 0)))
     bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
     L.tick_like("weights")
-    for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+    for o in (T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("B")):
         op(o)
 
 
@@ -806,7 +806,7 @@ def shape_keys(o=None):
         ob.shape_key_add(name="Up").data[0].co.z += 1
         L.tick_like("shape keys")
         for x in (T.translate("A", (1, 0, 0)), *(T.edit_ops("A", 2)[:1] + [T.leave_edit("A")] if o else ()), T.shade("A", True),
-                  T.duplicate("A")):
+                  T.duplicate("B")):
             op(x)
     return make
 
