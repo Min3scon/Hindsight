@@ -329,11 +329,12 @@ def test_the_notice_is_drawn_and_wrapped():
             assert all(x >= left + 10 for x, _y in at) and len({y for _x, y in at}) == len(lines) > 1, at
             assert all(len(t) * 6.5 <= w - left - right - 40 or " " not in t for t in lines), lines
     try:
-        _with_fakes(draw)()
+        draw()
     finally:
         S.guard.notice = real
 
 
+@_with_fakes
 def test_draw_same_as_before():
     n = _compare_all(_SIZES)
     # again, now from warm caches, and in another order (hits and misses mixed)
