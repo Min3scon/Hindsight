@@ -1632,6 +1632,8 @@ def _multires_stops(h, pos: int) -> list:
     """D221: where a jump to pos stops on its way: just past the last Multires step it crosses, if a delta
     step follows it (before a whole mesh). The snapshot is written and read back there, so the deltas apply to
     the mesh, not to zeros (the state held the snapshot alone); a snapshot before it is written over anyway."""
+    lo, hi = h.reach()
+    pos = max(lo, min(pos, hi))              # as History.goto: a position past the end is the end
     fwd = pos > h.cursor
     stop, delta = None, False
     for i in (range(h.cursor, pos) if fwd else range(h.cursor - 1, pos - 1, -1)):
@@ -1922,6 +1924,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     lo, hi = h.reach()
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
         log.warn(WALL_TEXT if is_wall(h.entries[lo - 1 if pos < lo else hi]._bc[0]) else STOPPED_TEXT)
+    pos = max(lo, min(pos, hi))                # as History.goto: a position past the end is the end
     before = h.cursor
     changes = {}
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so

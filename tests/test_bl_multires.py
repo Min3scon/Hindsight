@@ -131,6 +131,22 @@ def check_positions(ob, states, order):
         assert len(ob.material_slots) == 1 and ob.material_slots[0].material.name == "Skin"
 
 
+def test_a_jump_past_the_last_step_stops_there():
+    # a script or shortcut with a position past the end, or steps that went after the position was read
+    H.fresh()
+    ob = H.make_mesh(400, name="Past")
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="SCULPT")
+    for i in (1, 2):
+        H.fake_stroke(ob, i)
+        H.commit(ob)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    h = runtime.reg().history_for(runtime.obj_uid(ob))
+    runtime._goto_history(h, 0, True)
+    runtime._goto_history(h, len(h.entries) + 5, True)
+    assert h.cursor == len(h.entries) == 2, (h.cursor, len(h.entries))
+
+
 def test_off_by_default_pauses_as_before():
     ob = setup()
     prefs.FORCE["record_multires"] = None
@@ -532,6 +548,7 @@ def test_a_visit_ends_with_its_file():
 
 if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_digest_reads_the_mesh_not_its_addresses,
+              test_a_jump_past_the_last_step_stops_there,
               test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_a_visit_ends_with_its_file,
