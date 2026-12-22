@@ -232,6 +232,7 @@ def test_a_mesh_change_that_waits_is_still_found_after_a_jump():
 def test_a_refused_jump_in_movie_mode_says_so_and_shows_its_step():
     ob, h = scene()
     n, sh = len(h.entries), C.scene.hindsight
+    runtime.set_global(C, True)              # Movie Mode plays the global timeline
     sh.movie_mode = True
     told, was = [], runtime.flash_status
     try:
