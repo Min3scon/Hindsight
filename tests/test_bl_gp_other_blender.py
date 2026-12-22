@@ -13,13 +13,15 @@ Run: blender -b --factory-startup --python tests/test_bl_gp_other_blender.py (or
 """
 import glob
 import json
+import tempfile
 
 import bpy
 
 import tests.harness as H
 import tests.t1_gate_lib as L
-from hindsight.bl import adapters, log, prefs, runtime
+from hindsight.bl import adapters, idmap, log, prefs, runtime
 from hindsight.bl.warnings import TXT_GP_OTHER
+from hindsight.core import globaltl
 from hindsight.core.types import SETTINGS
 from tests.test_bl_t1_loose_data import datarec_resolve
 
@@ -191,6 +193,13 @@ def _said() -> bool:
     return any(t == TXT_GP_OTHER for _s, t in runtime.warnings_for(bpy.context, D.objects["Pen"]))
 
 
+def _nothing_failed(where):
+    """No restore said it failed; if one did, which Grease Pencil datablocks there are and their ids."""
+    bad = [x for x in log._LINES if "could not" in x]
+    assert not bad, (where, bad, [(c, d.name, d.get(idmap.UID_PROP), d.users) for c in adapters.loose._GP_COLLS
+                                  for d in getattr(D, c, ())])
+
+
 def _go(h, pos):
     """Jump, then let Hindsight look at the file: a jump is not a change."""
     n = len(h.entries)
@@ -198,15 +207,22 @@ def _go(h, pos):
     datarec_resolve()
     got = _pen()
     L.tick_like("look")
-    assert len(h.entries) == n and h.pos == pos, (pos, h.pos, n, len(h.entries))
+    assert len(h.entries) == n and h.cursor == pos, (pos, h.cursor, n, len(h.entries))
+    _nothing_failed(pos)
     return got
+
+
+def _open_4_2():
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    log._LINES.clear()
+    log.forget()
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(FIX, "gp_4.2.blend"))
 
 
 def test_made_in_4_2():
     """4.2 shows every step. Later Blenders can't make 4.2's strokes exactly: the drawing stays, and it is said."""
-    H.fresh()
-    prefs.FORCE["record_scope"] = "EVERYTHING"
-    bpy.ops.wm.open_mainfile(filepath=os.path.join(FIX, "gp_4.2.blend"))
+    _open_4_2()
     h, n = histories()["Pen"], len(OLD_OPS)
     want = [json.loads(json.dumps(adapters._gp_record(D.objects[f"State {i}"].data))) for i in range(n + 1)]
     assert all(a != b for a, b in zip(want, want[1:])) and len(h.entries) >= n, len(h.entries)
@@ -228,11 +244,37 @@ def test_made_in_4_2():
     g.update_tag()
     bpy.context.view_layer.update()
     L.tick_like("here")
-    here, last = _pen(), h.pos
+    here, last = _pen(), h.cursor
     assert here != opened and last > n, (last, n)
     for pos in (0, last, n - 1, last):
         _same_drawing(_go(h, pos), here, f"step {pos} after one made here")
         assert _said() == (pos != last), pos
+
+
+def test_made_in_4_2_deleted_saved_and_brought_back():
+    """The object's strokes are in the file only as 4.2 recorded them: brought back, it has its drawing."""
+    _open_4_2()
+    L.tick_like("look")
+    opened, n = _pen(), len(histories()["Pen"].entries)
+    with bpy.context.temp_override(selected_objects=[D.objects["Pen"]]):
+        bpy.ops.object.delete()
+    L.tick_like("Delete")
+    assert "Pen" not in D.objects
+    SETTINGS.save_mode = "EMBED"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        path = os.path.join(tmp, "deleted.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        H.fresh()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        assert "Pen" not in D.objects
+        steps = len(globaltl.global_groups(runtime.reg(), runtime._visible_uids()))
+        runtime.global_goto(bpy.context, steps - 1)
+        datarec_resolve()
+        _nothing_failed("brought back")
+        assert "Pen" in D.objects and D.objects["Pen"].data is not None, (steps, list(D.objects))
+        _same_drawing(_pen(), opened, "brought back")
+        assert len(histories()["Pen"].entries) == n, (n, len(histories()["Pen"].entries))
+        H.fresh()                               # lets go of the file before its folder goes
 
 
 def test_an_older_inventory_takes_no_strokes():
@@ -304,6 +346,7 @@ if __name__ == "__main__":
     else:
         assert TESTS, "tests/fixtures/other_blender has no files"
         H.run(test_made_in_4_2)
+        H.run(test_made_in_4_2_deleted_saved_and_brought_back)
         H.run(test_an_older_inventory_takes_no_strokes)
         if hasattr(D, "grease_pencils_v3") or hasattr(D, "annotations"):
             for t in TESTS:
