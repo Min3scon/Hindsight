@@ -296,7 +296,68 @@ def test_a_crash_after_one_switch_off_keeps_the_default_on_the_rest():
         prefs.FORCE["record_scope"] = None
 
 
+def test_painting_is_recorded_with_the_switches_off():
+    """The panel's sentence names what still gets a step with everything off: it has to be so."""
+    from hindsight.bl import ui_panel
+    L.fresh_scene()
+    ob = bpy.data.objects["A"]
+    datarec.set_tracked(ob, False)
+    datarec.set_tracked(C.scene, False)
+    col = ob.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    ob.data.color_attributes.active_color = col
+    group = ob.vertex_groups.new(name="G")
+    group.add([0, 1], 0.2, "REPLACE")
+
+    def paint():
+        ob.data.color_attributes["Col"].data[0].color = (1.0, 0.0, 0.0, 1.0)
+
+    def weight():
+        ob.data.vertices[0].groups[0].weight = 0.9
+    for mode, change in (("VERTEX_PAINT", paint), ("WEIGHT_PAINT", weight)):
+        H.enter(ob, mode)
+        h = runtime.history_of(ob)
+        n = len(h.entries) if h else 0
+        change()
+        ob.data.update()
+        H.commit(ob)
+        h = runtime.history_of(ob)
+        assert h is not None and len(h.entries) == n + 1, f"{mode}: no step"
+        H.enter(ob, "OBJECT")
+    for text in (ui_panel.FILE_OFF, ui_panel.OBJECT_OFF):
+        assert text.endswith("except sculpting, vertex and weight painting."), text
+
+
+def test_the_panel_says_what_is_not_recorded():
+    """Switched off, the panel says in one sentence what gets no step."""
+    from hindsight.bl import ui_panel
+    L.fresh_scene()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    ob, real, said = bpy.data.objects["A"], ui_panel.wrap, []
+
+    class Any:
+        def __getattr__(self, k):
+            return lambda *a, **kw: Any()
+
+    def drawn(on_object, on_scene):
+        datarec.set_tracked(ob, on_object)
+        datarec.set_tracked(C.scene, on_scene)
+        said.clear()
+        ui_panel._draw_everything(Any(), C, ob)
+        return list(said)
+    ui_panel.wrap = lambda _lay, _c, text, *a, **kw: said.append(text)
+    try:
+        bpy.ops.hindsight.record_file(on=True)
+        assert drawn(True, True) == []
+        assert drawn(False, False) == [ui_panel.FILE_OFF], said
+        assert drawn(False, True) == [ui_panel.OBJECT_OFF], said
+        assert drawn(True, False) == [ui_panel.SCENE_OFF], said
+    finally:
+        ui_panel.wrap = real
+
+
 if __name__ == "__main__":
+    H.run(test_painting_is_recorded_with_the_switches_off)
+    H.run(test_the_panel_says_what_is_not_recorded)
     H.run(test_one_switch_for_the_file)
     H.run(test_the_tooltip_says_what_is_never_recorded)
     H.run(test_switch_is_quick_with_many_objects)

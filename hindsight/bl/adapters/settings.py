@@ -6,8 +6,8 @@ import contextlib
 from .. import idmap, log
 from .core import ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .keys import (
-    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
-    _OBMAT_CACHE, _VAL_CACHE)
+    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS,
+    _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 from .materials import group_owner_map
 
 
@@ -53,13 +53,11 @@ def _id_props(owner) -> dict:
 _ID_SKIP = frozenset({"name", "use_fake_user", "use_extra_user", "is_runtime_data", "tag", "asset_data"})
 _OBJ_SETTINGS_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {p for p, _k, _c in ALLOWLIST["Object"]} | {
     "active_material", "active_material_index", "dimensions", "matrix_world", "matrix_local",
-    "matrix_basis", "show_only_shape_key", "active_shape_key_index",
-    "use_mesh_mirror_x", "use_mesh_mirror_y", "use_mesh_mirror_z"})     # sculpt symmetry: a tool option
+    "matrix_basis", "show_only_shape_key", "active_shape_key_index"})
 _DATA_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {
     "uv_layer_clone", "uv_layer_clone_index", "uv_layer_stencil", "uv_layer_stencil_index",
-    "use_mirror_x", "use_mirror_y", "use_mirror_z", "use_mirror_vertex_groups", "radial_symmetry",
-    "use_mirror_topology", "use_paint_bone_selection", "use_paint_mask", "use_paint_mask_vertex",
-    "shape_keys", "materials"})
+    "use_paint_bone_selection", "use_paint_mask", "use_paint_mask_vertex",     # what painting selects by
+    "shape_keys", "materials"}) - {"name"}
 # data types whose settings are recorded, with the settings structs they keep apart
 DATA_STRUCTS = {"Mesh": (), "Camera": ("dof", "stereo"), "SpotLight": (), "PointLight": (), "SunLight": (),
                 "AreaLight": (), "Curve": (), "TextCurve": (), "SurfaceCurve": (), "MetaBall": (),
@@ -160,6 +158,20 @@ def settings_of(idb, skip, nested=()) -> dict:
             v[n] = struct_values(st, anim=anim or None)
     _VAL_CACHE[k] = v
     return v
+
+
+def _same_path(key, a, b) -> bool:
+    """Blender turns the slashes of a path round when a file comes from another system."""
+    return (key.endswith(("path", "directory")) and isinstance(a, str) and isinstance(b, str)
+            and a.replace("\\", "/") == b.replace("\\", "/"))
+
+
+def same_paths(old, new):
+    """A recorded value with its file paths as Blender turned them round (a file from another system: / and \\)."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return {k: v if k not in new else new[k] if _same_path(k, v, new[k]) else same_paths(v, new[k])
+                for k, v in old.items()}
+    return old
 
 
 def write_settings(idb, v, nested=(), owner=None) -> None:

@@ -253,11 +253,40 @@ def test_a_change_soon_after_a_step_waits_only_the_settle_time():
     print("PASS test_a_change_soon_after_a_step_waits_only_the_settle_time")
 
 
+def test_two_settings_changed_quickly_are_two_steps():
+    """Settings that share one record (an add-on's group, all of a scene's) were merged into one step when they
+    were changed within CONTINUE seconds, also when the first one made the group. A drag that takes a second
+    setting along (a minimum pushing the maximum) stays one step."""
+    ob, uid = setup()
+    sc = C.scene
+    su = idmap.uid_of(sc)
+
+    def change(o, u, fn):
+        fn()
+        datarec._DIRTY[u] = clock[0]
+        datarec._note_update(clock[0])
+        advance(0.5)
+        return [e.load().label for e in runtime.reg().history_for(u).entries]
+    try:
+        change(ob, uid, lambda: setattr(ob.hsfake, "strength", 0.9))
+        got = change(ob, uid, lambda: setattr(ob.hsfake, "mode", "HARD"))
+        assert len(got) == 2, got
+        n = len(change(sc, su, lambda: setattr(sc.render, "resolution_x", 640)))
+        got = change(sc, su, lambda: setattr(sc.render, "resolution_y", 480))
+        assert len(got) == n + 1, got
+        got = change(sc, su, lambda: (setattr(sc.render, "resolution_y", 470), setattr(sc.render, "fps", 30)))
+        assert len(got) == n + 1, got
+    finally:
+        teardown()
+    print("PASS test_two_settings_changed_quickly_are_two_steps")
+
+
 if __name__ == "__main__":
     for t in (test_a_slow_drag_is_one_step, test_a_single_change_commits_after_the_settle_time,
               test_the_wait_follows_the_gap_between_updates, test_a_drag_back_to_where_it_started_leaves_no_step,
               test_only_the_newest_step_is_continued, test_a_merged_step_comes_back_after_a_crash,
               test_a_drag_back_to_the_start_leaves_no_step_after_a_crash, test_a_drag_after_an_operator_is_one_step,
-              test_a_change_soon_after_a_step_waits_only_the_settle_time):
+              test_a_change_soon_after_a_step_waits_only_the_settle_time,
+              test_two_settings_changed_quickly_are_two_steps):
         H.run(t)
     H.finish()

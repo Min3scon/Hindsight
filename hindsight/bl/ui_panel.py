@@ -29,6 +29,9 @@ NO_HISTORY_OTHER = "To record this object, switch on Record > Everything on this
 OBJECTS_OFF = ("Object recording is off: only sculpting is recorded. To record objects, set Record to "
                "Everything in the add-on preferences.")
 SWITCHES_TITLE = "Record:"
+FILE_OFF = "Not recorded now: changes to settings, the scene and this object, except sculpting, vertex and weight painting."
+OBJECT_OFF = "Not recorded now: changes to this object, except sculpting, vertex and weight painting."
+SCENE_OFF = "Not recorded now: scene, render and world settings, objects added or deleted."
 SWITCH_OBJECT = "Everything on this object"
 SWITCH_SCENE = "Objects added and deleted"
 SWITCH_FILE = "Everything in this file"
@@ -370,6 +373,8 @@ def _draw_everything(layout, context, obj):
     op = col.operator("hindsight.record_scene", text=SWITCH_SCENE,
                       icon='CHECKBOX_HLT' if scene_on else 'CHECKBOX_DEHLT', depress=scene_on)
     op.on = not scene_on
+    if not scene_on or (obj is not None and not on):
+        wrap(layout, context, SCENE_OFF if on or obj is None else OBJECT_OFF if scene_on else FILE_OFF, 'INFO')
 
 
 def draw_help(layout, context):

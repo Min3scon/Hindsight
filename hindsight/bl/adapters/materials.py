@@ -11,8 +11,9 @@ from .keys import (
     _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 
 
-_MAT_SKIP = frozenset(_UI_PROPS | {"preview_render_type", "use_preview_world", "paint_active_slot",
-                                   "use_nodes", "pass_index"}) - {"pass_index"}
+# Blender 5: always on, and reading it warns. In 4.2 it is a button of the material, the world and the compositor
+NO_NODES_SWITCH = frozenset({"use_nodes"} if bpy.app.version >= (5, 0, 0) else ())
+_MAT_SKIP = frozenset(_UI_PROPS | NO_NODES_SWITCH | {"preview_render_type", "use_preview_world", "paint_active_slot"})
 _NODE_SKIP = frozenset(_UI_PROPS | {"location", "location_absolute", "width", "height", "dimensions",
                                     "select", "show_options", "show_preview", "show_texture", "hide",
                                     "is_active_output", "internal_links", "parent", "warning_propagation",

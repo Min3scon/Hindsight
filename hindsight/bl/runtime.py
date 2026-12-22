@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import MeshState, WrongBase
 from ..core.registry import Registry, new_uid
@@ -919,6 +919,14 @@ def _shared_owner(obj, uid):
     return (best[1], best[2]) if best else None
 
 
+def _share_mesh_state(uid, owner) -> None:
+    """uid's state holds the owner's mesh arrays, but its own values: with one state for both, each object's
+    name and place were compared with the other's and recorded as changes at every operation (#409)."""
+    s, mine = _STATES.get(owner), _STATES.get(uid)
+    if s is not None:
+        _STATES[uid] = MeshState(s.counts, s.arrays, mine.values if mine is not None and mine is not s else None)
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
@@ -959,10 +967,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _share_mesh_state(uid, ou)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
+            step = commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
+            _share_mesh_state(uid, ou)
+            return step
     if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1101,6 +1110,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     removed = h.push(step)
     _apply_to_state(st, step)
     h.note(uid, st)
+    if obj.data.users > 1:
+        # #409: with Record everything another user of this mesh may be the one that records it there (the
+        # first by name until one has a step of it). It gets the mesh as recorded here, or the operation's
+        # end found the same stroke again and recorded it a second time, on that object
+        ou = datarec._MESH_OWNER.get(obj.data.as_pointer())
+        if ou not in (None, uid) and ou in _STATES and _STATES[ou].counts:
+            _share_mesh_state(ou, uid)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
@@ -1778,6 +1794,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         acc = _new_acc()
         changes = _goto_history(h, pos, final, acc)
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+        datarec.take_over_written()          # before the push: Blender's undo compares with what is really there
+        acc["va"] = {m: dict(_STATES[m].values) if m in _STATES else v for m, v in acc["va"].items()}
         if final:
             _push_jump(acc, acc["vb"], acc["va"])
         return changes
@@ -2186,6 +2204,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
         if h is not None and (h.cursor != cur or h.loose):
             _goto_history(h, cur, final, acc)
     acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]     # D37: objects brought back get their references back
+    datarec.take_over_written()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
@@ -2415,6 +2434,19 @@ def _override_key(idb):
 OVERRIDES_KEY = "~overrides"   # D109: in Registry.saved, {id: [type, library file, name]} of overrides
 
 
+BY_KEY = "~by"                 # in Registry.saved: Registry.by (older builds skip what isn't a dict)
+
+
+def _made_by() -> list:
+    return [persist.WRITER, list(bpy.app.version_file)]
+
+
+def other_versions() -> bool:
+    """Whether another version of Blender or Hindsight recorded some of this file's steps."""
+    now = _made_by()
+    return any(b != now for b in _REG.by)
+
+
 def override_ids() -> dict:
     """Every library override (objects and collections) that has a Hindsight id, by its key."""
     out = {}
@@ -2487,6 +2519,8 @@ def saved_prints() -> dict:
     ov = override_ids()
     if ov:
         out[OVERRIDES_KEY] = ov               # D109: their ids, which Blender drops on load
+    now = _made_by()
+    out[BY_KEY] = [b for b in _REG.by if b != now] + [now]
     return out
 
 
@@ -2545,7 +2579,11 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
 def check_outside_changes(saved: dict) -> None:
     """D46: after opening a file, compare every recorded object with how Hindsight saved it. Values
     changed in a session without Hindsight become one step; a changed mesh can't be rebuilt from
-    the history, so that object's history is left out with a message (never played back onto it)."""
+    the history, so that object's history is left out with a message (never played back onto it).
+    In a file saved or recorded by another version, settings are taken over without a step."""
+    by = (saved or {}).get(BY_KEY)
+    _REG.by = list(by) if isinstance(by, list) else [None] if any(h.entries for h in _REG.all()) else []
+    old = _REG.by[-1:] != [_made_by()] or tuple(bpy.data.version) != tuple(bpy.app.version_file)
     outside = set()
     for u, rec in (saved or {}).items():
         ob = idmap.find(u) or find_object(u)
@@ -2586,6 +2624,8 @@ def check_outside_changes(saved: dict) -> None:
             st = datarec._state(u)
             st.values = {(a, p): v for a, p, v in vals}
             _restore_missing_refs(u, rec.get("missing"))
+            if old:
+                datarec.take_over(u, ob, st)
             if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
                 outside.add(u)
     if outside:

@@ -56,7 +56,7 @@ def _ext_part(idb) -> dict:
             deps.append(gad.action)
     _upd(e, "particle settings", owned_particles, idb)                      # D137
     deps += [ps.settings for ps in getattr(idb, "particle_systems", ()) if ps.settings is not None]
-    _put(e, SETTINGS_KEY, "settings", settings.settings_of, idb, _OBJ_SETTINGS_SKIP)  # D117
+    _put(e, SETTINGS_KEY, "settings", settings.settings_of, idb, _OBJ_SETTINGS_SKIP, ("display",))  # D117
     if idb.type == "ARMATURE":
         _put(e, POSE_KEY, "pose", pose_values, idb)                          # D119
         if idb.data is not None and idb.data.library is None and _owns_data(idb, idb.data):

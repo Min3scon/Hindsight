@@ -96,8 +96,63 @@ def test_make_single_user_leaves_the_shared_history():
     check_every_position(a, states)
 
 
+def test_a_stroke_leaves_each_object_its_own_values():
+    """#409: with Record everything, a stroke on B gave A and B one state. Every operation after it recorded A's
+    name and place as B's and back (2 or 3 entries for one stroke, by the order of the random ids), and a jump
+    put one object's name and place on the other."""
+    from hindsight.bl import datarec
+    from hindsight.core import globaltl
+    for run in range(4):                      # new ids, so both orders come up
+        H.fresh()
+        t = H.make_mesh(8, "T")               # Blender 4.2 makes its brushes at a file's first visit to Sculpt
+        H.enter(t, "SCULPT")                  # Mode: a change of the file (an entry in the scene's history),
+        H.enter(t, "OBJECT")                  # not the stroke's. It happens here, before the counting starts
+        bpy.data.objects.remove(t)
+        a = H.make_mesh(300, "A")
+        b = linked_dup(a)
+        b.location = (3, 1, 0)
+        for x in (a, b, C.scene):
+            datarec.set_tracked(x, True)
+        datarec.finish_operation("Start")
+        count = lambda: sum(len(h.entries) for h in runtime.reg().histories.values())
+        look = lambda: [(o.name, tuple(round(v, 4) for v in o.location), H.snapshot(o)) for o in (a, b)]
+        n, states = count(), [look()]
+
+        def done(what, new):
+            nonlocal n
+            datarec.finish_operation(what)
+            assert count() - n == new, f"run {run}: {what} made {count() - n} entries, not {new}"
+            n += new
+            if new:
+                states.append(look())
+
+        if run % 2:                           # B has steps of its own, none of them of the mesh
+            b.location = (4, 1, 0)
+            C.view_layer.update()
+            done("Place B", 1)
+        for seed, ob in enumerate((b, a, b)):
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, seed, n=40)
+            runtime.commit(ob)
+            H.enter(ob, "OBJECT")
+            done(f"Stroke on {ob.name}", 1)
+        done("Nothing", 0)
+        for ob, v in ((a, (0, 0, 2)), (b, (0, 5, 0))):
+            ob.location = v
+            C.view_layer.update()
+            done(f"Move {ob.name}", 1)
+        C.scene.hindsight.use_global = True
+        top = len(globaltl.global_groups(runtime.reg(), runtime._visible_uids()))
+        for k in [*range(len(states)), *reversed(range(len(states)))]:
+            runtime.global_goto(C, top - (len(states) - 1 - k))
+            for got, want in zip(look(), states[k]):
+                assert got[:2] == want[:2], f"run {run}: position {k}: {got[:2]} is not {want[:2]}"
+                H.assert_same(got[2], want[2])
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history):
+              test_make_single_user_leaves_the_shared_history,
+              test_a_stroke_leaves_each_object_its_own_values):
         H.run(t)
     H.finish()

@@ -20,7 +20,7 @@ from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
-from . import adapters, guard, idmap, log, rigmark
+from . import adapters, guard, idmap, log, naming, rigmark
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -578,8 +578,22 @@ def on_update(depsgraph) -> None:
                 _DIRTY[su] = now
             if isinstance(orig, bpy.types.Object) and uid is not None:
                 _BODY_DIRTY.add(uid)
+        if isinstance(orig, bpy.types.Collection):
+            _DIRTY.update(dict.fromkeys(_just_disabled(uids), now))
     if _DIRTY and max(_DIRTY.values()) == now:
         _note_update(now)
+
+
+def _just_disabled(uids) -> list:
+    """Disable in Viewports takes the object out of the depsgraph, which then names only its collection."""
+    out, states = [], _rt()._STATES
+    for u in uids:
+        st = states.get(u)
+        if st is not None and st.values.get(("rna", "hide_viewport")) is False:
+            ob = idmap.find(u)
+            if ob is not None and ob.hide_viewport:
+                out.append(u)
+    return out
 
 
 _SCENE_UIDS: set = set()
@@ -761,7 +775,8 @@ def _last_ops_info():
 def _last_label(default: str = "Change") -> str:
     with contextlib.suppress(Exception):
         ops = bpy.context.window_manager.operators
-        if len(ops):
+        # an operator of Hindsight changes nothing itself: what is found now is named after what changed
+        if len(ops) and not ops[-1].bl_idname.startswith("HINDSIGHT_OT_"):
             return ops[-1].bl_label or default
     return default
 
@@ -926,6 +941,11 @@ def _diff(old: dict, new: dict) -> dict:
                 pass
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
+            if changed and a is not MISSING and b is not MISSING:
+                whole = adapters.same_paths(a, b)
+                if whole != a:
+                    a = old[k] = whole
+                    changed = adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
             _adapter_failed(aid, e, "diff")
             failed.add(aid)
@@ -935,6 +955,44 @@ def _diff(old: dict, new: dict) -> dict:
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
+
+
+# What a file of another version keeps its steps for: the geometry, which data an object uses, which objects there are
+_SHAPES = {("object", adapters.DATA_PREFIX + adapters.GEOM), ("object", adapters.DATA_PREFIX + adapters.BONES),
+           ("rna", "data"), ("scene", "objects")}
+_WROTE: dict = {}       # id -> state of what a jump in such a file wrote (take_over_written)
+
+
+def _same_shape(a, b) -> bool:
+    """The same geometry, going by what both versions recorded of it (a bone's settings and collections are none)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return all(_same_shape(v, b[k]) for k, v in a.items() if k in b and k not in ("values", "colls", "collections"))
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return len(a) == len(b) and all(map(_same_shape, a, b))
+    return a == b
+
+
+def take_over(uid: str, idb, st) -> None:
+    """A file recorded by another version of Blender or Hindsight: settings that differ from the record go into it as
+    they are, without a step (nobody can tell a person's change from the version's). Geometry stays a difference."""
+    changes = _diff(st.values, capture(idb))
+    for k, (a, b) in changes.items():
+        if k in _SHAPES and a is not MISSING and (b is MISSING or not _same_shape(a, b)):
+            continue
+        if b is MISSING:
+            st.values.pop(k, None)
+        else:
+            st.values[k] = b
+    adapters.drop_changed_refs(uid, changes)
+
+
+def take_over_written() -> None:
+    """At the end of a jump: what this version can't hold of an old step's values is no change made since."""
+    while _WROTE:
+        uid, st = _WROTE.popitem()
+        idb = idmap.find(uid)
+        if idb is not None:
+            take_over(uid, idb, st)
 
 
 def _data_diff(old: dict, new: dict) -> dict:
@@ -1202,13 +1260,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 step.extra = dict(step.extra or {}, **extra)
         else:
             mode = getattr(idb, "mode", "OBJECT") or "OBJECT"
+            name = naming.step_name(idb, changes, label) if label == "Change" else label
             if settled and label == "Change" and not extra and group is None:
                 cont = _continue(h, uid, records, began)
                 if cont is not None:
                     _apply_continued(h, st, uid, cont, records)
                     steps.append(cont)
                     continue
-            step = Step(seq=rt.reg().new_seq(), label=label, mode=mode, target=uid, time=_now(),
+            step = Step(seq=rt.reg().new_seq(), label=name, mode=mode, target=uid, time=_now(),
                         kind=DATA, records=records, extra=extra)
             if settled and label == "Change" and not extra and group is None:
                 _RECENT[uid] = (step.seq, _now())
@@ -1301,7 +1360,7 @@ def _same_value(a, b) -> bool:
 
 
 def _continue(h, uid, records, began=None):
-    """D147: the step this change continues, merged with it: a "Change" step committed by the settle
+    """D147: the step this change continues, merged with it: a step of the same setting committed by the settle
     timer less than CONTINUE seconds ago, still the newest step of the history (a UI drag whose redraws
     were slow enough for the timer to commit in the middle of it). The merged step goes from the older
     step's old values to the new values; None when this change is not a continuation."""
@@ -1315,13 +1374,15 @@ def _continue(h, uid, records, began=None):
         prev = h.entries[-1].load()
     except Exception:
         return None
-    if prev.kind != DATA or prev.label != "Change" or prev.extra or prev.target != uid:
+    if prev.kind != DATA or prev.extra or prev.target != uid:
         return None
     by = {}
     for r in prev.records:
         by.setdefault(r.adapter, {}).update(r.changes)
     if any(path not in by.get(r.adapter, ()) for r in records for path in r.changes):
         return None          # it changes something the step before did not: a separate edit, a step of its own
+    if not any(naming.settings_of(by.get(r.adapter, {})) & naming.settings_of(r.changes) for r in records):
+        return None          # many settings share a path (all of a scene's do): another one is another step
     for r in records:
         d = by.setdefault(r.adapter, {})
         for path, (old, new) in r.changes.items():
@@ -1331,7 +1392,7 @@ def _continue(h, uid, records, began=None):
         d = {p: (o, n) for p, (o, n) in d.items() if not _same_value(o, n)}
         if d:
             out.append(DataChange(a, uid, d))
-    return Step(seq=prev.seq, label="Change", mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
+    return Step(seq=prev.seq, label=prev.label, mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
 
 
 def _apply_continued(h, st, uid, step, records) -> None:
@@ -1386,7 +1447,12 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
-    _DIRTY.pop(idmap.uid_of(idb), None)
+    uid = idmap.uid_of(idb)
+    _DIRTY.pop(uid, None)
+    if _DATA_VALUES[1] in data_keys.get("object", ()):
+        _CHECK_DATA_NAMES[0] = True
+    if rt.other_versions():
+        _WROTE[uid] = st
 
 
 def find_deleted(uid):
@@ -1498,6 +1564,32 @@ def _sync_hidden_keys() -> None:
             st.values[("object", "hide")] = adapters._hidden(ob)
 
 
+_DATA_VALUES = ("object", adapters.DATA_PREFIX + "values")
+_CHECK_DATA_NAMES = [False]     # a jump wrote a data's settings or made a mesh again
+
+
+def _sync_data_names() -> None:
+    """After a jump every mesh, light, ... has its recorded name; while another one holds it, the name Blender gave
+    is what is recorded (as D47 does for objects), so the next operation doesn't make a step of the difference."""
+    if not _CHECK_DATA_NAMES[0]:
+        return
+    _CHECK_DATA_NAMES[0] = False
+    off = []
+    for u in tracked_uids():
+        st = _rt()._STATES.get(u)
+        rec = st.values.get(_DATA_VALUES) if st is not None else None
+        d = getattr(idmap.find(u), "data", None) if isinstance(rec, dict) else None
+        if d is not None and d.library is None and rec.get("name", d.name) != d.name:
+            off.append((st, d, rec))
+    for _ in off[:8]:                                   # swapped names, a chain: each pass frees names for the next
+        for _st, d, rec in off:
+            if d.name != rec["name"]:
+                d.name = rec["name"]
+    for st, d, rec in off:
+        if d.name != rec["name"]:
+            st.values[_DATA_VALUES] = {**rec, "name": d.name}
+
+
 _ID_DATA = {"OBJECT": "objects", "MESH": "meshes", "MATERIAL": "materials", "COLLECTION": "collections",
             "NODETREE": "node_groups", "WORLD": "worlds", "SCENE": "scenes", "CAMERA": "cameras",
             "LIGHT": "lights", "IMAGE": "images", "TEXT": "texts", "ACTION": "actions"}
@@ -1545,6 +1637,7 @@ def resolve_missing_refs() -> bool:
     Hindsight made again that the jump took out and left empty are removed. True if it wrote anything."""
     wrote = resolve_taken_names() > 0
     _sync_hidden_keys()
+    _sync_data_names()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away
@@ -2014,6 +2107,7 @@ def remake_mesh(h, mu: str, back: bool):
                 return None
             from . import meshio
             me = bpy.data.meshes.new(left[1])
+            _CHECK_DATA_NAMES[0] = True
             meshio.write_snapshot(me, snap)
             mats, props, keys, anim, keys_anim, keys_uid = (list(left[2:]) + [None] * 6)[:6]
             for ref in mats or ():

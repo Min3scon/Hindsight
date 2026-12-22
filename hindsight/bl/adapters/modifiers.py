@@ -13,7 +13,7 @@ from .settings import _id_props
 # ----------------------------------------------------------------------------- modifiers (D110)
 MOD_PREFIX = "mod:"
 _MOD_SKIP = frozenset(_UI_PROPS | {"execution_time", "persistent_uid", "is_override_data", "show_expanded",
-                                   "is_active", "use_pin_to_last"}) - {"show_in_editmode", "show_on_cage"}
+                                   "is_active"}) - {"show_in_editmode", "show_on_cage"}
 _NOT_REMADE = {"MULTIRES"}       # its subdivision data can't be made again from settings
 
 
