@@ -1439,6 +1439,8 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_missing_refs(idb, st, data_keys)
     uid = idmap.uid_of(idb)
     _DIRTY.pop(uid, None)
+    if _DATA_VALUES[1] in data_keys.get("object", ()):
+        _CHECK_DATA_NAMES[0] = True
     if rt.other_versions():
         _WROTE[uid] = st
 
@@ -1552,6 +1554,32 @@ def _sync_hidden_keys() -> None:
             st.values[("object", "hide")] = adapters._hidden(ob)
 
 
+_DATA_VALUES = ("object", adapters.DATA_PREFIX + "values")
+_CHECK_DATA_NAMES = [False]     # a jump wrote a data's settings or made a mesh again
+
+
+def _sync_data_names() -> None:
+    """After a jump every mesh, light, ... has its recorded name; while another one holds it, the name Blender gave
+    is what is recorded (as D47 does for objects), so the next operation doesn't make a step of the difference."""
+    if not _CHECK_DATA_NAMES[0]:
+        return
+    _CHECK_DATA_NAMES[0] = False
+    off = []
+    for u in tracked_uids():
+        st = _rt()._STATES.get(u)
+        rec = st.values.get(_DATA_VALUES) if st is not None else None
+        d = getattr(idmap.find(u), "data", None) if isinstance(rec, dict) else None
+        if d is not None and d.library is None and rec.get("name", d.name) != d.name:
+            off.append((st, d, rec))
+    for _ in off[:8]:                                   # swapped names, a chain: each pass frees names for the next
+        for _st, d, rec in off:
+            if d.name != rec["name"]:
+                d.name = rec["name"]
+    for st, d, rec in off:
+        if d.name != rec["name"]:
+            st.values[_DATA_VALUES] = {**rec, "name": d.name}
+
+
 _ID_DATA = {"OBJECT": "objects", "MESH": "meshes", "MATERIAL": "materials", "COLLECTION": "collections",
             "NODETREE": "node_groups", "WORLD": "worlds", "SCENE": "scenes", "CAMERA": "cameras",
             "LIGHT": "lights", "IMAGE": "images", "TEXT": "texts", "ACTION": "actions"}
@@ -1599,6 +1627,7 @@ def resolve_missing_refs() -> None:
     Hindsight made again that the jump took out and left empty are removed."""
     resolve_taken_names()
     _sync_hidden_keys()
+    _sync_data_names()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away
@@ -1968,6 +1997,7 @@ def remake_mesh(h, mu: str, back: bool):
                 return None
             from . import meshio
             me = bpy.data.meshes.new(left[1])
+            _CHECK_DATA_NAMES[0] = True
             meshio.write_snapshot(me, snap)
             mats, props, keys, anim, keys_anim, keys_uid = (list(left[2:]) + [None] * 6)[:6]
             for ref in mats or ():
