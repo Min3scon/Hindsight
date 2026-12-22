@@ -782,6 +782,26 @@ def _replay_after_save(Journal, crash, d):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_replay_stops_at_a_missing_step():
+    """A journal whose records have no number: a step that isn't there ends its history, and only its history."""
+    from hindsight.core.persist import replay
+    from hindsight.core.registry import Registry
+    from hindsight.core.step import step_to_bytes
+    rng = np.random.default_rng(4)
+    st = [_delta_step(i + 1, "objA", rng) for i in range(7)]
+    recs = [("STEP", {"hist": "H1", "at": i}, step_to_bytes(st[i])) for i in (0, 1, 3, 4)]
+    recs += [("CURSOR", {"hist": "H1", "cursor": 4}, b""), ("TRUNC", {"hist": "H1", "keep": 1}, b""),
+             ("STEP", {"hist": "H2", "at": 0}, step_to_bytes(st[5]))]
+    reg = Registry()
+    replay(reg, list(recs))
+    assert [e.meta["seq"] for e in reg.histories["H1"].entries] == [1, 2], "the steps before it stay, none behind it"
+    assert [e.meta["seq"] for e in reg.histories["H2"].entries] == [6]
+    assert list(reg.replay_report["gaps"]) == ["H1"] and not reg.replay_report["stopped"], reg.replay_report
+    # the history is written again from its start (a join does that): whole, no gap to report
+    replay(reg := Registry(), recs + [("RESET", {"hist": "H1"}, b""), ("STEP", {"hist": "H1", "at": 0}, step_to_bytes(st[6]))])
+    assert [e.meta["seq"] for e in reg.histories["H1"].entries] == [7] and not list(reg.replay_report["gaps"])
+
+
 def test_replay_semantics():
     from hindsight.core.persist import replay
     from hindsight.core.registry import Registry
@@ -1021,6 +1041,7 @@ TESTS = [
     test_no_add_on_code_writes_a_history_folder,
     test_rename_blend_without_folder,
     test_replay_after_save,
+    test_replay_stops_at_a_missing_step,
     test_replay_semantics,
     test_replay_keeps_the_saved_state_through_drops,
     test_replay_stops_where_the_saved_state_is_left_behind,

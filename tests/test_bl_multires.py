@@ -14,7 +14,7 @@ import tempfile
 import bpy
 import numpy as np
 import tests.harness as H
-from hindsight.bl import multires, runtime
+from hindsight.bl import multires, persistence, runtime
 from hindsight.bl import prefs
 from hindsight.core.types import SETTINGS
 
@@ -209,6 +209,7 @@ def test_crash_recovery_replays_the_visits():
     file_state = (top_hash(ob), mesh_hash(ob))
     states.append(visit(ob, 2))                            # only in the journal
     runtime.missing_message[0] = None
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)                # the session ends without saving
     prefs.FORCE["record_multires"] = True
     ob = bpy.data.objects[NAME]

@@ -203,6 +203,7 @@ def with_unsaved_steps(n=2):
     for pos in range(len(states), len(states) + n):
         runtime.goto(C, pos)
         states.append(positions(ob))
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     return p, states
 
 

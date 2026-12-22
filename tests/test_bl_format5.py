@@ -139,6 +139,7 @@ def test_sculpt_steps_and_crash_journal_after_format5():
         assert H.commit(ob) is not None
         after = H.snapshot(ob)
         H.enter(ob, "OBJECT")
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         bpy.ops.wm.open_mainfile(filepath=path)            # the session ends without saving
         ob = bpy.data.objects["F5"]
         h = runtime.history_of(ob)
@@ -187,6 +188,7 @@ def test_save_blender_cannot_write_keeps_the_journal():
         with open(path, "rb") as fh:
             assert fh.read() == before, "the .blend on disk is as it was"
         assert PARTS not in bpy.data.texts[persistence.TEXT_NAME], "Blender's copy of the parts is kept"
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         bpy.ops.wm.open_mainfile(filepath=path)            # the session ends without saving
         ob = bpy.data.objects["F5W"]
         h = runtime.history_of(ob)
@@ -304,6 +306,7 @@ def test_crash_after_a_save_of_new_steps_brings_them_back():
         H.enter(ob, "SCULPT")
         after = H.snapshot(ob)
         H.enter(ob, "OBJECT")
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         _open(path)                                         # the session ends without saving
         ob = bpy.data.objects["F5C"]
         h = runtime.history_of(ob)

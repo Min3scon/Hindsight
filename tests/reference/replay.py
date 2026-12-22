@@ -97,7 +97,7 @@ def replay(reg, records: list) -> int:
     RESET of a history left out (the fingerprints its later steps start from), "file_at" for a history
     that got a step for changed values (the file's state is after that step), "saved" for the values.
 
-    ``reg.replay_report`` is {"stopped": {history uid: steps left out}}. The last journaled cursor of a
+    ``reg.replay_report`` is {"stopped": {history uid: steps left out}, "gaps": [uids that end before a missing step]}. The last journaled cursor of a
     history is kept in ``h.recovered_cursor``."""
     from .history import History
     from .step import step_from_bytes
@@ -124,6 +124,7 @@ def replay(reg, records: list) -> int:
         return h
 
     skew = {}        # uid -> steps kept at the head that the session had dropped
+    gaps = {}        # uid -> True: a step before this one is missing, nothing more goes in
     stopped = {}     # uid -> steps left out since replaying this history stopped
     live = {}        # uid -> the session's own cursor, as a position in the recovered history
     resets = {}      # uid -> [was the session at the saved state?, steps put back, sources replayed
@@ -190,6 +191,10 @@ def replay(reg, records: list) -> int:
                     settle(h)
             k = skew.get(uid, 0)
             at = int(header.get("at", len(h.entries) - k)) + k
+            if uid not in stopped and (uid in gaps or at > len(h.entries)):
+                gaps[uid] = True
+                left_ops.add(_group(entry))
+                continue
             if uid not in stopped and at < h.cursor:
                 stopped[uid] = 0                     # replaces steps that lead to the saved state
             if uid in stopped:
@@ -204,11 +209,15 @@ def replay(reg, records: list) -> int:
         elif rtype == "CURSOR":
             if not uid:
                 continue
+            if uid in gaps:
+                continue
             h = get_hist(uid)
             h.recovered_cursor = int(header.get("cursor", 0))
             live[uid] = h.recovered_cursor + skew.get(uid, 0)
         elif rtype == "TRUNC":
             if not uid:
+                continue
+            if uid in gaps:
                 continue
             h = get_hist(uid)
             settle(h)
@@ -221,6 +230,8 @@ def replay(reg, records: list) -> int:
             _clamp_hist(h)
         elif rtype == "DROP":
             if not uid:
+                continue
+            if uid in gaps:
                 continue
             h = get_hist(uid)
             settle(h)
@@ -244,6 +255,7 @@ def replay(reg, records: list) -> int:
                 continue
             h = get_hist(uid)
             settle(h)
+            gaps.pop(uid, None)                     # written again from here
             clean = uid not in stopped and not skew.get(uid)
             at = header.get("at")
             where = live.get(uid, h.cursor) if at is None else int(at) + skew.get(uid, 0)
@@ -289,7 +301,7 @@ def replay(reg, records: list) -> int:
                 if header.get("resync"):
                     for u in list(resets):
                         settle(reg.histories[u])
-                    skew.clear(); stopped.clear(); live.clear()
+                    skew.clear(); stopped.clear(); gaps.clear(); live.clear()
                     applied += 1
                 elif isinstance(header.get("saved"), dict):      # objects as the file holds them now
                     if isinstance(getattr(reg, "saved", None), dict):
@@ -344,7 +356,7 @@ def replay(reg, records: list) -> int:
         if not more - left_ops:
             break
         left_ops |= more
-    reg.replay_report ={"stopped": {u: n for u, n in stopped.items() if n}}
+    reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}, "gaps": list(gaps)}
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
     return applied

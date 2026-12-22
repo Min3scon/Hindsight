@@ -25,11 +25,9 @@ def _power_cut(saves, tag):
     state = save(path)
     persistence.wait_removals()
     shutil.copyfile(path, path + ".first")
-    real = getattr(persistence, "_to_disk", None)
-
-    def not_yet(p):
-        raise OSError(5, "the disk hasn't got it")
-    persistence._to_disk = not_yet
+    real = persistence.J.remove_when_saved
+    # the engine asks the disk about a file it can't open: the answer of a disk that hasn't got the save
+    persistence.J.remove_when_saved = lambda saved, old: real(saved + ".not there", old)
     try:
         for n in range(saves):
             for s in range(2):
@@ -42,7 +40,7 @@ def _power_cut(saves, tag):
         if hasattr(persistence, "wait_removals"):
             persistence.wait_removals()
     finally:
-        persistence._to_disk = real
+        persistence.J.remove_when_saved = real
     shutil.copyfile(path + ".first", path)
     return path, book, state
 

@@ -14,7 +14,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.addons import hs_fake_addon as FAKE
-from hindsight.bl import adapters, runtime
+from hindsight.bl import adapters, persistence, runtime
 from hindsight.bl import prefs
 
 C = bpy.context
@@ -195,6 +195,8 @@ def test_loose_making_survives_save_reload_and_recovery():
         for reopen_how in ("interrupted", "saved"):
             if reopen_how == "saved":
                 bpy.ops.wm.save_as_mainfile(filepath=path)
+            else:
+                persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
             bpy.ops.wm.open_mainfile(filepath=path)
             prefs.FORCE["record_scope"] = "EVERYTHING"
             h = runtime.history_of(C.scene)

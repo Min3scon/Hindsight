@@ -596,6 +596,7 @@ def _recover(reg, path: str, recover: bool) -> bool:
             seen |= _touched(since)
             persist.replay(reg, recs)
             _report_replay(reg)
+            cut = cut or bool(reg.replay_report["gaps"])
             with contextlib.suppress(OSError):
                 short = os.path.getmtime(stem + ".lock") < 1        # _cut_short
                 if cut:

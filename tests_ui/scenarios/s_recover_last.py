@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Quit without saving, then File > Recover > Last Session: Blender's own copy holds no history and says to open the
-.blend, which then brings every step back. Run phase=make with --fresh, then phase=check with --no-install.
+"""Quit without saving, then File > Recover > Last Session: every step is there. Opening the .blend afterwards brings
+them back too. Run phase=make with --fresh, then phase=check with --no-install.
 
 args: phase=make|check  dir=<folder>
 """
@@ -52,22 +52,23 @@ def check(d, folder):
         C.set_mode(d, "SCULPT")
         yield 0.6
 
+    def every_step(what, said):
+        i = C.info(d)
+        d.check(f"{what}: all five steps", i is not None and i["len"] == 5, (i, said))
+        for pos in range(i["len"] + 1 if i else 0):
+            yield from C.drag_slider_to(d, pos)
+            yield 0.4
+            got = S._state(d)
+            d.check(f"{what}: slider to {pos}", got == states[pos], (got, states[pos]))
+
     yield from look(lambda: bpy.ops.wm.recover_last_session())
     said = [t for _s, t in C.mod("runtime").load_notes]
-    i, now = C.info(d), S._state(d)
-    d.check("Recover Last Session: the mesh as it was at the quit", now == states[5])
-    d.check("Recover Last Session: every step, or the note that names the .blend",
-            bool(i and i["len"] == 5) or C.mod("persistence").NO_PARTS_TEXT in said, (i, said))
+    d.check("Recover Last Session: the mesh as it was at the quit", S._state(d) == states[5])
+    yield from every_step("Recover Last Session", said)
     C.set_mode(d, "OBJECT")
     yield 0.3
     yield from look(lambda: bpy.ops.wm.open_mainfile(filepath=exp["file"]))
-    i = C.info(d)
-    d.check("the .blend afterwards: all five steps", i is not None and i["len"] == 5, i)
-    for pos in range(i["len"] + 1 if i else 0):
-        yield from C.drag_slider_to(d, pos)
-        yield 0.4
-        got = S._state(d)
-        d.check(f"slider to {pos}", got == states[pos], (got, states[pos]))
+    yield from every_step("the .blend afterwards", None)
 
 
 def run(d):

@@ -10,7 +10,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.addons import hs_fake_addon as FAKE
-from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl import datarec, idmap, persistence, runtime
 from hindsight.bl import prefs
 
 C = bpy.context
@@ -170,6 +170,7 @@ def _interrupted_after(drag_values, tag):
     advance(1.0)
     live = [(e.seq, e.meta.get("label")) for e in steps_of(ob)]
     datarec._now = lambda: __import__("time").time()
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)          # interrupted: the journal is replayed
     prefs.FORCE["record_scope"] = "EVERYTHING"
     ob = bpy.data.objects["A"]

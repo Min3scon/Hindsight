@@ -12,7 +12,7 @@ import tempfile
 
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime
+from hindsight.bl import persistence, runtime
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
@@ -229,6 +229,7 @@ def test_crash_recovery_replays_weight_steps():
     states += drive(ob, ops[2:])[1:]                         # two more strokes: only in the journal
     H.enter(ob, "OBJECT")
     runtime.missing_message[0] = None
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)                  # the session ends without saving
     ob = bpy.data.objects[NAME]
     h = runtime.history_of(ob)

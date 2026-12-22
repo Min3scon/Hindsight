@@ -350,6 +350,7 @@ impl<'py> Replay<'py> {
             }
         }
         let skew = PyDict::new_bound(py);      // uid -> steps kept at the head that the session had dropped
+        let gaps = PyDict::new_bound(py);      // uid -> True: a step before this one is missing, nothing more goes in
         let live = PyDict::new_bound(py);      // uid -> the session's own cursor, in the recovered history
         // (history, replayed in full?, file's steps) of those a join cleared just before
         let mut absorbed: Vec<(Bound<'py, PyAny>, bool, Bound<'py, PySet>)> = Vec::new();
@@ -400,6 +401,13 @@ impl<'py> Replay<'py> {
                 let k = skew_of(&uid)?;
                 let dflt = len_of(&h.getattr(entries)?)?.sub(&k)?;
                 let at = int_of(py, &get(&header, s!(py, "at"), &dflt)?)?.add(&k)?;
+                if !self.uid_in(stopped, &uid)?
+                    && (self.uid_in(&gaps, &uid)? || at.gt(len_of(&h.getattr(entries)?)?)?)
+                {
+                    gaps.set_item(&uid, true)?;
+                    left_ops.add(group_of(&entry)?)?;
+                    continue;
+                }
                 if !self.uid_in(stopped, &uid)? && at.lt(h.getattr(cursor)?)? {
                     stopped.set_item(&uid, 0)?;           // replaces steps that lead to the saved state
                 }
@@ -418,12 +426,18 @@ impl<'py> Replay<'py> {
                 if !uid.is_truthy()? {
                     continue;
                 }
+                if self.uid_in(&gaps, &uid)? {
+                    continue;
+                }
                 let h = self.get_hist(&uid, None)?;
                 let rc = intern!(py, "recovered_cursor");
                 h.setattr(rc, int_of(py, &get(&header, s!(py, "cursor"), &zero)?)?)?;
                 live.set_item(&uid, h.getattr(rc)?.add(skew_of(&uid)?)?)?;
             } else if rtype.eq(s!(py, "TRUNC"))? {
                 if !uid.is_truthy()? {
+                    continue;
+                }
+                if self.uid_in(&gaps, &uid)? {
                     continue;
                 }
                 let h = self.get_hist(&uid, None)?;
@@ -440,6 +454,9 @@ impl<'py> Replay<'py> {
                 clamp_hist(py, &h)?;
             } else if rtype.eq(s!(py, "DROP"))? {
                 if !uid.is_truthy()? {
+                    continue;
+                }
+                if self.uid_in(&gaps, &uid)? {
                     continue;
                 }
                 let h = self.get_hist(&uid, None)?;
@@ -475,6 +492,9 @@ impl<'py> Replay<'py> {
                 }
                 let h = self.get_hist(&uid, None)?;
                 self.settle(&h)?;
+                if self.uid_in(&gaps, &uid)? {
+                    gaps.del_item(&uid)?;            // written again from here
+                }
                 let clean = !self.uid_in(stopped, &uid)? && !get(skew.as_any(), &uid, &none)?.is_truthy()?;
                 let at = get(&header, s!(py, "at"), &none)?;
                 let where_ = if at.is_none() {
@@ -565,6 +585,7 @@ impl<'py> Replay<'py> {
                         }
                         skew.clear();
                         stopped.clear();
+                        gaps.clear();
                         live.clear();
                         applied += 1;
                     } else if get(&header, s!(py, "saved"), &none)?.is_instance_of::<PyDict>() {
@@ -656,6 +677,7 @@ impl<'py> Replay<'py> {
         }
         let report = PyDict::new_bound(py);
         report.set_item(s!(py, "stopped"), kept_out)?;
+        report.set_item(s!(py, "gaps"), gaps.keys())?;
         self.reg.setattr(intern!(py, "replay_report"), report)?;
         if let Some(ms) = max_seq {
             let next = intern!(py, "next_seq");
