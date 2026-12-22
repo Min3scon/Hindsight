@@ -338,7 +338,9 @@ def test_other_drivers_over_a_rebuild():
         drive(m.node_tree, 'nodes["Principled BSDF"].inputs["Roughness"].default_value')
     replay(setup, ("Add a constraint", lambda: ob("A").constraints.new("LIMIT_SCALE")),
            ("Constraint first", lambda: ob("A").constraints.move(1, 0)),
-           ("Remove the constraint", lambda: ob("A").constraints.remove(ob("A").constraints["Copy Location"])),
+           # as the X in the panel does: constraints.remove() on a driven one can crash Blender 4.4+ by itself
+           ("Remove the constraint", lambda: (select("A"), bpy.ops.constraint.delete(
+               constraint="Copy Location", owner="OBJECT"))),
            ("Remove the modifier", lambda: ob("A").modifiers.remove(ob("A").modifiers["Subd"])),
            ("Remove the node", lambda: D.materials["M"].node_tree.nodes.remove(
                D.materials["M"].node_tree.nodes["Principled BSDF"])), move("Z"))
