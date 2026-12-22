@@ -656,7 +656,7 @@ def _mesh_snapshot(body):
     if me is None:
         return None
     from . import meshio
-    return meshio.read_snapshot(me)
+    return meshio.read_sound(me)
 
 
 def _operation_running() -> bool:
@@ -1163,13 +1163,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
                 from . import meshio
-                snap = st.to_snapshot() if keeps else meshio.read_snapshot(me)
+                snap = st.to_snapshot() if keeps else meshio.read_sound(me)
                 if keeps and mesh_step is not None:     # #164: as this step leaves it
                     left = MeshState(snap.counts, snap.arrays)
                     rt._apply_to_state(left, mesh_step)
                     snap = left.to_snapshot()
-                extra.setdefault("_snapshots", {})[was] = snap
-                if not me.users:
+                if snap is not None:
+                    extra.setdefault("_snapshots", {})[was] = snap
+                if snap is not None and not me.users:
                     # #163: and what it has besides geometry: its materials (references), custom properties and
                     # shape key list (values; the keys' positions and, D211, the vertex group weights in the
                     # snapshot, the object's state has them when it keeps it). D220: how it and its shape keys
@@ -1711,8 +1712,9 @@ def _on_undo(direction: str):
                 if me is not None and me != ob.data:
                     # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
                     from . import meshio
-                    snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
-                    rt._STATES[m] = MeshState(snap.counts, snap.arrays, _state(m).values)
+                    snap = meshio.read_sound(me, ob=ob, extras=rt.extras_on(ob))
+                    if snap is not None:
+                        rt._STATES[m] = MeshState(snap.counts, snap.arrays, _state(m).values)
                 else:
                     rt.refresh_state_any_mode(ob)
                 ou = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
@@ -1844,7 +1846,7 @@ def prime() -> None:
                 me = idmap.find(was) if snap is None and isinstance(was, str) else None
                 if me is not None:      # a file saved before #160: that mesh as it is now
                     from . import meshio
-                    snap = meshio.read_snapshot(me)
+                    snap = meshio.read_sound(me)
                 if snap is not None:
                     _rt()._STATES[uid] = MeshState(snap.counts, snap.arrays, _state(uid).values)
 

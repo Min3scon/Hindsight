@@ -158,22 +158,26 @@ def _in_range(a, top: int) -> bool:
     return not len(a) or (int(a.min()) >= 0 and int(a.max()) < top)
 
 
+def _sound_numbers(c, fo, ev, cv, ce) -> bool:
+    if c["FACE"] and (fo[0] != 0 or fo[-1] != c["CORNER"] or int(np.diff(fo).min()) < 3):
+        return False
+    return _in_range(ev, c["POINT"]) and _in_range(cv, c["POINT"]) and _in_range(ce, c["EDGE"])
+
+
 def is_sound(me) -> bool:
     """Every edge, corner and face number points inside the mesh. Reads the stored numbers only: Blender
     follows them without a check in all it derives (triangles, normals, BMesh)."""
     c = counts(me)
-    n, corners = c["FACE"], c["CORNER"]
+    n, corners, fo = c["FACE"], c["CORNER"], None
     if n:
         fo = np.empty(n + 1, np.int64)
         starts = np.empty(n, np.int32)
         me.polygons.foreach_get("loop_start", starts)
         fo[:-1] = starts
         fo[-1] = fo[-2] + me.polygons[n - 1].loop_total
-        if fo[0] != 0 or fo[-1] != corners or int(np.diff(fo).min()) < 3:
-            return False
-    return (_in_range(_edge_verts(me, c["EDGE"]), c["POINT"])
-            and _in_range(_corner_ints(me, ".corner_vert", "vertex_index", corners), c["POINT"])
-            and _in_range(_corner_ints(me, ".corner_edge", "edge_index", corners), c["EDGE"]))
+    return _sound_numbers(c, fo, _edge_verts(me, c["EDGE"]),
+                          _corner_ints(me, ".corner_vert", "vertex_index", corners),
+                          _corner_ints(me, ".corner_edge", "edge_index", corners))
 
 
 def trust(me) -> None:
@@ -189,6 +193,14 @@ def check_sound(me) -> None:
     if not is_sound(me):
         raise DamagedMesh(f"the mesh '{me.name}' is damaged")
     trust(me)
+
+
+def read_sound(me, **kw):
+    """read_snapshot, or None for a damaged mesh: what goes with it is left out, as if the mesh were gone."""
+    try:
+        return read_snapshot(me, **kw)
+    except DamagedMesh:
+        return None
 
 
 def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
@@ -551,6 +563,10 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     vertex group weights and shape keys are put back too (D43)."""
     c = snap.counts
     a = snap.arrays
+    # an older build could record a damaged mesh: such a step is never written (#355)
+    if not _sound_numbers(c, a.get(FACE_OFFSETS_KEY), a.get(EDGE_VERTS_KEY, ()),
+                          a.get(CORNER_VERT_KEY, ()), a.get(CORNER_EDGE_KEY, ())):
+        raise DamagedMesh(f"the saved shape of '{me.name}' is damaged")
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0

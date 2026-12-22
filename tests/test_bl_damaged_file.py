@@ -20,7 +20,8 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import persistence, runtime
+from hindsight.bl import meshio, persistence, runtime
+from hindsight.core.types import CORNER_EDGE_KEY, CORNER_VERT_KEY, EDGE_VERTS_KEY, FACE_OFFSETS_KEY
 
 C = bpy.context
 STEPS = 6
@@ -230,6 +231,39 @@ def test_a_mesh_with_damaged_corners_is_left_alone():
 
 def test_a_mesh_with_damaged_edges_is_left_alone():
     damaged_mesh("edges")
+
+
+def test_a_damaged_shape_is_never_written():
+    """A step an older build recorded from a damaged mesh: refused before the mesh is touched."""
+    H.fresh()
+    ob = H.make_mesh(400, name="B")
+    snap = meshio.read_snapshot(ob.data)
+    was = numbers(ob.data)
+    for key in (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY):
+        arrays = {k: v.copy() for k, v in snap.arrays.items()}
+        arrays[key].reshape(-1)[5] = 1 << 22
+        try:
+            meshio.write_snapshot(ob.data, type(snap)(dict(snap.counts), arrays))
+        except meshio.DamagedMesh:
+            assert numbers(ob.data) == was, key
+        else:
+            raise AssertionError(f"{key} was written")
+
+
+def test_a_damaged_object_is_not_recordable_until_repaired():
+    H.fresh()
+    ob = H.make_mesh(400, name="B")
+    runtime.commit(ob, label="First", mode="SCULPT")
+    uid = runtime.obj_uid(ob, create=True)
+    assert runtime.can_record(ob)
+    runtime._DAMAGED[uid] = None
+    kept = ob.data.edges[5].vertices[1]
+    ob.data.edges[5].vertices[1] = 1 << 22
+    assert not runtime.can_record(ob)
+    ob.data.edges[5].vertices[1] = kept
+    runtime._STATES.pop(uid, None)
+    assert runtime.can_record(ob)
+    assert not runtime._mesh_damaged(ob, uid) and uid not in runtime._DAMAGED
 
 
 def test_a_lost_history_is_said_once():
