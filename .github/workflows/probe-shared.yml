@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       matrix:
-        version: ["5.3"]
+        version: ["4.2", "5.3"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,14 +48,9 @@ jobs:
       - name: Probe
         run: |
           mkdir -p ci-out
-          for c in f1bdc09 95ccaf1 0b6c3d7 685c8a9 08ce0bf a884cdd 4b6a2cb 2f0a041 f03685d 2f3c9eb c79dd8d 258f192 7cd4033 c8a911b 500769c 2cef445; do
-            git worktree add -q "../w-$c" "$c"
-            cp probe/*.py "../w-$c/tests/"
-            (cd "../w-$c" && HINDSIGHT_VERIFY=1 timeout 900 "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tests/run_probe.py -- "$c" > "$GITHUB_WORKSPACE/ci-out/$c.log" 2>&1 || true)
-            grep -h "^@@" "ci-out/$c.log" | cut -c1-700 | head -60
-          done
+          bash probe/run.sh "${{ steps.blender.outputs.exe }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: probe
+          name: probe-${{ matrix.version }}
           path: ci-out
