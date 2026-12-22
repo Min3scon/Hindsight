@@ -9,7 +9,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import numpy as np
 
 from hindsight.core import delta as D
-from hindsight.core.history import History, MeshState
+from hindsight.core.history import TOPO_MARK, History, MeshState
 from hindsight.core.types import Step, key_dtype, key_width
 
 N = 500
@@ -63,6 +63,35 @@ def case(key, start, goal, packed):
           f"not finite {int((~np.isfinite(big)).sum())}")
 
 
+def raising():
+    """A mesh to be written whole stays that until a jump gets through."""
+    global failed
+    key = KEYS[0]
+    at = shapes(key)
+    st = MeshState({"POINT": N}, {key: at[0].copy()})
+    h, states = History("u"), {"u": st}
+    for i in range(3):
+        h.push(Step(seq=i + 1, label="Stroke", mode="SCULPT", target="u", deltas=[D.diff(key, at[i], at[i + 1])]))
+    h.cursor = 0
+    h.goto(1, states)
+    for e in h.entries:
+        e.pack()
+    h.loose.add("u")
+    good, h.entries[1].blob = h.entries[1].blob, b"damaged"
+    try:
+        h.goto(3, states)
+        kept = False
+    except Exception:
+        kept = "u" in h.loose and h.cursor == 1
+    h.entries[1].blob = good
+    changed = h.goto(3, states)
+    ok = (kept and TOPO_MARK in changed["u"] and not h.loose
+          and np.array_equal(D.view_bits(states["u"].light[key]), D.view_bits(at[3])))
+    failed += not ok
+    print("ok  " if ok else "FAIL", "a jump that raises leaves the mark, the next one writes the mesh whole")
+
+
+raising()
 for key in KEYS:
     for start, goal in ((1, 3), (1, 0), (3, 2)):
         for packed in (False, True):

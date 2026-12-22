@@ -1,7 +1,7 @@
 """A step's difference is only ever added to the shape it was made from. Blender's undo can leave a mesh at a shape that
 isn't next to the cursor, or at none of the recorded ones: every jump after it gives the recorded shapes, bit for bit
 (read from Blender's mesh, not through Hindsight), or moves nothing at all and says so."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
@@ -100,6 +100,31 @@ def test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape():
     every_jump_right([want[0], want[1], new], (0, 2, 1, 2, 0))
 
 
+def test_a_change_between_opening_a_file_and_the_first_jump():
+    """Sculpted without Record everything, so nothing else reads the mesh when the file is opened."""
+    L.fresh_scene()
+    ob = bpy.data.objects["E"]
+    C.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="SCULPT")
+    runtime.check_mode_transition()
+    want = [shape()]
+    for i in range(3):
+        put(shape() * np.float32(1.1) + np.float32(0.3))
+        assert runtime.commit(ob, label=f"stroke {i}", mode="SCULPT") is not None
+        want.append(shape())
+    bpy.ops.object.mode_set(mode="OBJECT")
+    runtime.check_mode_transition()
+    path = os.path.join(tempfile.mkdtemp(), "piece.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert len(hist().entries) == 3 and hist().cursor == 3, (len(hist().entries), hist().cursor)
+    put(shape() + np.float32(0.77))                      # a script, before anything asked for this object
+    for p in (1, 3, 0, 2):
+        runtime._goto_history(hist(), p, True)
+        bad = int((shape() != want[p]).sum())
+        assert hist().cursor == p and not bad, f"at {p}: cursor {hist().cursor}, {bad} values wrong"
+
+
 def test_a_jump_that_cant_be_right_moves_no_object():
     shapes = scene(names=("E", "F"))
     ob = bpy.data.objects["F"]
@@ -125,5 +150,6 @@ if __name__ == "__main__":
     H.run(test_blenders_undo_lands_on_a_shape_no_step_has)
     H.run(test_the_same_in_sculpt_mode)
     H.run(test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape)
+    H.run(test_a_change_between_opening_a_file_and_the_first_jump)
     H.run(test_a_jump_that_cant_be_right_moves_no_object)
     H.finish()

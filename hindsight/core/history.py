@@ -308,11 +308,12 @@ class History:
         moving = {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states)
         for target in moving:
             self.check(target, states[target])
-        for target in self.loose & set(states):
+        whole = self.loose & set(states)
+        for target in whole:
             changed[target] = {TOPO_MARK}        # the mesh holds something else: written whole
-            self.loose.discard(target)
         if entries:
             self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
+        self.loose -= whole                      # only now: a crossing that raises leaves the mark
         self.cursor = pos
         for target in changed.keys() & set(states):
             states[target].at = (self.uid, self._id(pos))

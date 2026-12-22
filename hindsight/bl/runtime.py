@@ -2559,6 +2559,10 @@ def check_outside_changes(saved: dict) -> None:
                 load_notes.append(("ERROR", OUTSIDE_MESH_TEXT.format(name=ob.name)))
                 ensure_state(ob, refresh=ob.mode != "EDIT")
                 continue
+            elif u not in datarec.tracked_uids() and datarec.left_at(h) is None:
+                # read while it is proven to be the cursor's shape (prime reads the tracked ones next): read at the
+                # first jump, a change made in between would be taken for that shape
+                h.note(u, refresh_state_any_mode(ob))
         vals = rec.get("values")
         if isinstance(vals, list) and u in datarec.tracked_uids():
             st = datarec._state(u)
