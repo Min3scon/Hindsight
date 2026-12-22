@@ -206,14 +206,16 @@ KINDS = {
 
 
 def _fake_gp():
-    g = D.grease_pencils.new("Made")      # 4.2: an annotation; 5.0 on: Grease Pencil data with no object
+    g = D.grease_pencils.new("Made")      # to 4.5: an annotation; 5.0 on: Grease Pencil data with no object
     g.use_fake_user = True
     g.layers.new("Notes")
     return g
 
 
-KINDS["grease_pencils"] = (_fake_gp, lambda g: (len(g.layers), _r(g.layers[0].opacity), g.get("note"), g.use_fake_user),
-                           lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], "opacity", 0.5)))
+OPACITY = "annotation_opacity" if (4, 3) <= bpy.app.version < (5, 0) else "opacity"
+KINDS["grease_pencils"] = (_fake_gp,
+                           lambda g: (len(g.layers), _r(getattr(g.layers[0], OPACITY)), g.get("note"), g.use_fake_user),
+                           lambda g: (g.__setitem__("note", "changed"), setattr(g.layers[0], OPACITY, 0.5)))
 
 
 def _fake_annotation():

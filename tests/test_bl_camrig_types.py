@@ -153,7 +153,8 @@ def test_a_metaball():
 
 def test_grease_pencil():
     _start()
-    g = bpy.data.grease_pencils.new("Sketch")
+    # 4.3 to 4.5 keep annotations in grease_pencils
+    g = getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils).new("Sketch")
     layer = g.layers.new("Lines")
     fr = layer.frames.new(C.scene.frame_current)
     co = np.array([(0, 0, 0), (2, 0, 1), (2, 0, 3), (-1, 0, 2), (0, 1, 4)], np.float32)

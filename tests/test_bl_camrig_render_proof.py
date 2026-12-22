@@ -200,7 +200,8 @@ def _metaball():
 
 
 def _grease_pencil():
-    g = bpy.data.grease_pencils.new("Sketch")
+    # 4.3 to 4.5 keep annotations in grease_pencils
+    g = getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils).new("Sketch")
     fr = g.layers.new("Lines").frames.new(C.scene.frame_current)
     co = np.array([(0, 0, 0), (2, 0, 1), (2, 0, 3), (-1, 0, 2), (0, 1, 4)], np.float32)
     ob = Y._link("Sketch", g)
