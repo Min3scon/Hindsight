@@ -7,6 +7,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import random
 import tempfile
 import time
+import zlib
 
 import bpy
 import numpy as np
@@ -52,7 +53,7 @@ class Desk:
             return None
         co = np.empty(len(ob.data.vertices) * 3, np.float32)
         ob.data.vertices.foreach_get("co", co)
-        return tuple(round(x, 3) for v in (ob.location, ob.rotation_euler, ob.scale, co[:6]) for x in v)
+        return (*(round(x, 3) for v in (ob.location, ob.rotation_euler, ob.scale, co[:6]) for x in v), zlib.crc32(co))
 
     def hist(self, name):
         ob = bpy.data.objects.get(name)
@@ -385,6 +386,16 @@ def test_deleted_after_a_multires_step():
         multires.SETTLE[0] = was
 
 
+def shapes():
+    """Every mesh datablock there is: its first height, and all of its points"""
+    out = {}
+    for me in bpy.data.meshes:
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        out[me.name] = (round(float(co[2]), 3), zlib.crc32(co))
+    return out
+
+
 def test_the_slider_while_a_deleted_object_is_gone():
     """Delete, a jump before all of it, one Ctrl+Z (the jump), then the slider brings the object back at any position."""
     for kinds in (("location", "scale"), ("location", "swap", "scale"), ("mesh", "swap", "mesh", "scale")):
@@ -400,6 +411,7 @@ def test_the_slider_while_a_deleted_object_is_gone():
                     bpy.ops.ed.undo_push(message=k)
                     datarec.finish_operation(k)
                     d.learn()
+                meshes = shapes()
                 with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
                     bpy.ops.object.delete()
                 bpy.ops.ed.undo_push(message="Delete")
@@ -413,9 +425,14 @@ def test_the_slider_while_a_deleted_object_is_gone():
                     if h is None:
                         continue
                     want = d.truth[("Ball", h._id(h.cursor))]
+                    now = shapes()
+                    if "mesh" not in kinds and any(now.get(m, v) != v for m, v in meshes.items()):
+                        d.fail(f"a mesh datablock was overwritten: {kinds}, first {first}, slider {g}: {meshes} now {now}, "
+                               f"in use {bpy.data.objects['Ball'].data.name}")
                     if h.away() or h.cursor != g or d.look("Ball") != want:
                         got = [f"{i}: {a} not {b}" for i, (a, b) in enumerate(zip(d.look("Ball"), want)) if a != b]
-                        d.fail(f"{kinds}, first {first}, slider {g}: cursor {h.cursor}, changed since {h.away()}, {got}")
+                        d.fail(f"{kinds}, first {first}, slider {g}: cursor {h.cursor}, changed since {h.away()}, {got}, "
+                               f"in use {bpy.data.objects['Ball'].data.name}, {now}")
             finally:
                 d.close()
 
