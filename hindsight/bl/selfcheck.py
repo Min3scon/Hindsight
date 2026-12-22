@@ -199,7 +199,7 @@ def _check_round_trip():
     me.from_pydata(verts, [], faces)
     me.update()
     ob = bpy.data.objects.new("HindsightSelfCheck", me)
-    saved = (runtime._REG, dict(runtime._STATES), dict(runtime._DIRTY), dict(runtime._UID_CACHE),
+    saved = (runtime.reg(), dict(runtime._STATES), dict(runtime._DIRTY), dict(runtime._UID_CACHE),
              dict(runtime._TRACK), runtime.journal_hook, runtime.is_excluded)
     t0 = time.perf_counter()
     try:

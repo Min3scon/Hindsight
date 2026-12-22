@@ -75,7 +75,7 @@ def older_build():
     arch = {"x86_64": "x86_64", "AMD64": "x86_64", "aarch64": "aarch64", "arm64": "arm64"}.get(platform.machine(), "?")
     system = {"Linux": "manylinux", "Darwin": "macosx", "Windows": "win"}.get(platform.system(), "?")
     for w in glob.glob(os.path.join(out, "hindsight", "wheels", "hindsight_native-0.25.0-*.whl")):
-        if system in w and arch in w.replace("amd64", "x86_64"):
+        if system in os.path.basename(w) and arch in os.path.basename(w).replace("amd64", "x86_64"):
             with zipfile.ZipFile(w) as z:
                 z.extractall(out)
             return out

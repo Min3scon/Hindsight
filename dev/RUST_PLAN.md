@@ -207,6 +207,7 @@ engine. `tests/test_tools_glue_scan.py` fails if a module under `hindsight/` is 
 - `bl/joinsep.py`, `bl/dupsep.py`, `bl/filtering.py`, `bl/cleanup.py`, `bl/selfcheck.py`, `bl/warnings.py`:
   hooks and checks on Blender's objects and operators.
 - `bl/guard.py`, `bl/log.py`, `bl/ctx.py`, `bl/rigmark.py`: glue around Blender's callbacks.
+- `core/enginebuild.py`: which engine may be loaded (#396).
 - The facades `core/__init__.py`, `core/native.py` and, as `FACADES` in `tests/test_core_reference.py` lists them,
   `core/codec.py`, `core/crc.py`, `core/delta.py`, `core/framing.py`, `core/globaltl.py`, `core/history.py`,
   `core/journal.py`, `core/morph.py`, `core/persist.py`, `core/registry.py`, `core/step.py`, `core/store.py`,
@@ -275,6 +276,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
   between registries (through `runtime.packer`, `reg` and `folder`).
 - `bl/persistence.py` `_holds_history`, `_new_session`, `_same_path`, `_session_key`: which keys a Text's ID
   properties hold, the crash journal's session id, file paths.
+- `core/enginebuild.py` `shipped`, `on_disk`, `check`: whether the engine on disk or in memory is this add-on's (#396): asked before the engine is loaded, so the engine can't answer it.
 - `bl/prefs.py` `_root_package`: the add-on's package name.
 - `bl/reg.py` `remove_keymaps`: removes keymap items (`km.keymap_items`).
 - `bl/runtime.py` `_journal`: hands a record to the crash journal's hook.
@@ -282,7 +284,6 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/persistence.py` `_remove_later`, `wait_removals`: move the untitled journal out of the way and delete it on a thread (#19, R119): neither Blender nor the engine, a file deleted through the OS.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
-- `bl/runtime.py` `ids_in_use`: which ids a save may not take off, from the registry's sets and `_TRACK` (#321).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
 - `bl/runtime.py` `_shared`, `settings`, `suspended.__enter__`, `suspended.__exit__`: one kept copy of an equal
   string Blender gives, the settings, recording paused.

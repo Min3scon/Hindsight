@@ -200,7 +200,11 @@ def engine_error() -> str:
 
 
 def _draw_engine_missing(layout, context, err, units=None) -> None:
+    from ..core import enginebuild
     box = layout.box()
+    if err == enginebuild.RESTART:
+        wrap(box, context, err, 'ERROR', units)
+        return
     wrap(box, context, ENGINE_TEXT, 'ERROR', units)
     wrap(box, context, err, 'BLANK1', units)
     _operator(box, "hindsight.copy_diagnostics", "Copy diagnostics", 'COPYDOWN')
