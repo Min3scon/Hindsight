@@ -1,7 +1,7 @@
 """What is a step and what isn't. A change in any tab of the Properties editor is one step, named after
 what changed, and going back undoes it. Hindsight's own settings and what only the interface shows are
 never a step."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, re, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
@@ -22,11 +22,12 @@ def total():
 def ui(fn):
     """One change through the interface: the value, Blender's undo push, then Hindsight's timer.
     Returns [(history, step)] for the steps it made."""
-    before = {u: len(h.entries) for u, h in hists().items()}
+    before = {u: list(h.entries) for u, h in hists().items()}     # not how many: after a jump back a new step replaces the undone ones
     fn()
     C.view_layer.update()
     datarec.tick(flush=True)
-    return [(h, e.load()) for u, h in hists().items() for e in h.entries[before.get(u, 0):]]
+    return [(h, e.load()) for u, h in hists().items() for e in h.entries
+            if not any(e is b for b in before.get(u, ()))]
 
 
 def own_operator(idname, fn):
@@ -179,8 +180,8 @@ def test_every_property_is_one_step():
             bad = []
             if len(made) != 1:
                 bad.append(f"{len(made)} steps" + "".join(f" [{s.label}]" for _h, s in made))
-            elif made[0][1].label == "Change":
-                bad.append("called Change")
+            elif re.search(r"^(Change$|Values\b)|\b[0-9a-f]{16}\b", made[0][1].label, re.I):
+                bad.append("the name doesn't say what")
             for h, _s in made:
                 runtime._goto_history(h, h.cursor - 1, True)
             back = plain(getattr(get(), k))
@@ -208,10 +209,18 @@ def test_every_property_is_one_step():
 def test_names_say_what_changed():
     ob = setup()
     sc = C.scene
+    sc.world.name = "World"
+    bsdf = lambda k: next(n for n in bpy.data.materials["Paint"].node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs[k]
+    ui(lambda: None)
     for fn, want in ((lambda: setattr(ob, "location", (0, 0, 3)), "Location"),
                      (lambda: setattr(sc.render, "resolution_x", 1280), "Render: Resolution X"),
                      (lambda: setattr(sc.render, "fps", 30), "Render: FPS"),
-                     (lambda: setattr(ob.modifiers["Bevel"], "width", 0.5), "Bevel: Width")):
+                     (lambda: setattr(ob.modifiers["Bevel"], "width", 0.5), "Bevel: Width"),
+                     (lambda: setattr(bpy.data.lights["Lamp"], "energy", 50), "Lamp: Power"),
+                     (lambda: setattr(bpy.data.cameras["Cam"], "lens", 85), "Cam: Focal Length"),
+                     (lambda: setattr(sc.world, "color", (1, 0, 0)), "World: Color"),
+                     (lambda: setattr(bsdf("Base Color"), "default_value", (1, 0, 0, 1)), "Paint: Base Color"),
+                     (lambda: setattr(bsdf("Roughness"), "default_value", 0.1), "Paint: Roughness")):
         got = [s.label for _h, s in ui(fn)]
         assert got == [want], (got, want)
 

@@ -296,7 +296,36 @@ def test_a_crash_after_one_switch_off_keeps_the_default_on_the_rest():
         prefs.FORCE["record_scope"] = None
 
 
+def test_the_panel_says_what_is_not_recorded():
+    """Switched off, the panel says in one sentence what gets no step."""
+    from hindsight.bl import ui_panel
+    L.fresh_scene()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    ob, real, said = bpy.data.objects["A"], ui_panel.wrap, []
+
+    class Any:
+        def __getattr__(self, k):
+            return lambda *a, **kw: Any()
+
+    def drawn(on_object, on_scene):
+        datarec.set_tracked(ob, on_object)
+        datarec.set_tracked(C.scene, on_scene)
+        said.clear()
+        ui_panel._draw_everything(Any(), C, ob)
+        return list(said)
+    ui_panel.wrap = lambda _lay, _c, text, *a, **kw: said.append(text)
+    try:
+        bpy.ops.hindsight.record_file(on=True)
+        assert drawn(True, True) == []
+        assert drawn(False, False) == [ui_panel.FILE_OFF], said
+        assert drawn(False, True) == [ui_panel.OBJECT_OFF], said
+        assert drawn(True, False) == [ui_panel.SCENE_OFF], said
+    finally:
+        ui_panel.wrap = real
+
+
 if __name__ == "__main__":
+    H.run(test_the_panel_says_what_is_not_recorded)
     H.run(test_one_switch_for_the_file)
     H.run(test_the_tooltip_says_what_is_never_recorded)
     H.run(test_switch_is_quick_with_many_objects)

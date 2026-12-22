@@ -3,6 +3,7 @@ choice. Each is one step, named after what changed, and going back undoes it. Th
 (layout.prop), drawn one at a time in the sidebar so that the mouse finds them. Every row goes into
 .tmp/ui/settings_click-<version>.tsv, with the datablocks Blender reported as changed."""
 import os
+import re
 
 import bpy
 
@@ -112,7 +113,7 @@ def run(d):
             win, area, reg, ui, space = d.view3d()
             ui.tag_redraw()
             yield 0.6
-            before = {u: len(h.entries) for u, h in _hists().items()}
+            before = {u: list(h.entries) for u, h in _hists().items()}
             seen.clear()
             x, y = ui.x + ui.width // 2, ui.y + ui.height - 40        # the first row under the panel header
             d.ev("MOUSEMOVE", x=x, y=y)
@@ -127,7 +128,8 @@ def run(d):
             d.ev("LEFTMOUSE", "RELEASE", x=x, y=y)
             yield 2.0
             now, told = _read(row), sorted(seen)
-            made = [(h, e.load().label) for u, h in _hists().items() for e in h.entries[before.get(u, 0):]]
+            made = [(h, e.load().label) for u, h in _hists().items() for e in h.entries
+                    if not any(e is b for b in before.get(u, ()))]
             labels = [n for _h, n in made]
             with d.override():
                 for h, _n in made:
@@ -136,7 +138,8 @@ def run(d):
             out.append("\t".join(map(str, (name, len(made), labels, was, now, back, told))))
             print("SETTING", out[-1], flush=True)
             d.check(f"{name}: the mouse changed it", now != was, (was, now))
-            d.check(f"{name}: one step that says what changed", len(made) == 1 and labels != ["Change"], labels)
+            d.check(f"{name}: one step that says what changed", len(made) == 1
+                    and not re.search(r"^(Change$|Values\b)|\b[0-9a-f]{16}\b", labels[0], re.I), labels)
             d.check(f"{name}: going back undoes it", back == was, (was, now, back))
             yield 0.8
         d.shot("settings_click")
