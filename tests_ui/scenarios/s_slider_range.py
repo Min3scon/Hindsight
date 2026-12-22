@@ -1,7 +1,7 @@
 """The number of steps changes while Blender still holds the slider: in the header's open popover, under the mouse,
 in the middle of a drag, in the middle of typing a number. Any of them could end Blender (access violation in
 bpy_prop_int_get_fn). Run it with MALLOC_PERTURB_=165 MALLOC_CONF=junk:true: freed memory is then overwritten at
-once, and a crash that needs bad luck happens every time."""
+once, which makes a crash likelier, not certain: tests/test_bl_slider_range.py is the one that fails every time."""
 import bpy
 
 import common as C

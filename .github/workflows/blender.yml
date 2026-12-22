@@ -257,7 +257,7 @@ jobs:
           MESA_GL_VERSION_OVERRIDE: "4.5"
           MESA_GLSL_VERSION_OVERRIDE: "450"
           HS_UI_XSHOT: "1"
-          MALLOC_PERTURB_: "165"         # freed memory is overwritten at once: reading it crashes every time
+          MALLOC_PERTURB_: "165"         # freed memory is overwritten at once: reading it crashes more often
           MALLOC_CONF: "junk:true"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
