@@ -53,6 +53,10 @@ def _anim(idb):
             ad.action and ad.action.name, [(t.name, [s.name for s in t.strips]) for t in ad.nla_tracks])
 
 
+def _group(g):
+    return g and (g.name, sorted((n.name, n.bl_idname) for n in g.nodes), _anim(g))
+
+
 def _r(v):
     return [round(x, 4) for x in v]
 
@@ -65,7 +69,8 @@ def state():
             "type": o.type, "data": d and d.name, "at": _r(o.matrix_basis.translation),
             "parent": o.parent and o.parent.name, "inverse": [_r(r) for r in o.matrix_parent_inverse],
             "collections": sorted(c.name for c in o.users_collection), "anim": _anim(o), "data anim": _anim(d),
-            "modifiers": [(m.name, m.type, getattr(m, "levels", None)) for m in o.modifiers],
+            "modifiers": [(m.name, m.type, getattr(m, "levels", None), _group(getattr(m, "node_group", None)))
+                          for m in o.modifiers],
             "constraints": [(c.name, c.type) for c in o.constraints],
             "slots": [(m.link, m.material and m.material.name) for m in o.material_slots],
             "trees": [_anim(m.material.node_tree) for m in o.material_slots if m.material and m.material.node_tree]}
@@ -85,6 +90,14 @@ def state():
             s["light"] = (d.type, _r([d.energy]))
         elif o.type == "CAMERA":
             s["lens"] = _r([d.lens])
+        elif o.type == "CURVES":
+            s["shape"] = ([c.points_length for c in d.curves], [_r(p.position) for p in d.points])
+        elif o.type == "POINTCLOUD":
+            s["shape"] = [_r(p.co) for p in d.points]
+        elif o.type in ("GREASEPENCIL", "GPENCIL"):
+            s["shape"] = [[(f.frame_number, [[_r(getattr(p, "position", None) or p.co) for p in k.points]
+                                             for k in getattr(f, "drawing", f).strokes]) for f in y.frames]
+                          for y in d.layers]
     return out
 
 
@@ -142,8 +155,8 @@ def nothing():
 
 def keys(name="A"):
     o = select(name)
-    for _ in range(3):
-        o.shape_key_add(from_mix=False)
+    for n in ("Basis", "Key 1", "Key 2"):
+        o.shape_key_add(name=n, from_mix=False)
     o.data.shape_keys.key_blocks[2].data[0].co.x = 3.0
     o.data.shape_keys["note"] = 7
     return o.data.shape_keys
@@ -209,6 +222,90 @@ def test_curve_data_deleted():
 
 def test_armature_data_deleted():
     replay(_other(bpy.ops.object.armature_add, lambda d: None), move("X"), remove_data("X"), move("Z"))
+
+
+def _add(data):
+    o = D.objects.new("X", data)
+    C.scene.collection.objects.link(o)
+    C.view_layer.objects.active = o
+
+
+def _hair():
+    h = D.hair_curves.new("Hair")
+    h.add_curves([3, 2])
+    for i, p in enumerate(h.points):
+        p.position = (i, 0.5, 0)
+    _add(h)
+
+
+def _points():
+    pc = D.pointclouds.new("Pts")
+    if hasattr(pc, "resize"):          # Blender 4.2 has no way to give it points here
+        pc.resize(4)
+    for i, p in enumerate(pc.points):
+        p.co = (i, 0.5, 0)
+    _add(pc)
+
+
+def _pencil():
+    add = getattr(bpy.ops.object, "grease_pencil_add" if bpy.app.version >= (4, 3) else "gpencil_add")
+    add(type="STROKE")
+
+
+def _prop(d):
+    d["note"] = 1.0
+    drive(d, '["note"]')
+
+
+def test_hair_data_deleted():
+    replay(_other(_hair, _prop), move("X"), remove_data("X"), move("Z"))
+
+
+def test_point_cloud_data_deleted():
+    replay(_other(_points, _prop), move("X"), remove_data("X"), move("Z"))
+
+
+def test_grease_pencil_data_deleted():
+    replay(_other(_pencil, _prop), move("X"), remove_data("X"), move("Z"))
+
+
+def test_node_group_deleted():
+    def setup():
+        g = D.node_groups.new("GN", "GeometryNodeTree")
+        g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+        g.nodes.new("NodeGroupOutput")
+        g.nodes.new("ShaderNodeValue").name = "Value"
+        drive(g, 'nodes["Value"].outputs[0].default_value')
+        ob("A").modifiers.new("GN", "NODES").node_group = g
+    replay(setup, move("A"), ("Delete the group", lambda: D.batch_remove([D.node_groups["GN"]])), move("Z"))
+
+
+def test_bring_back_keeps_what_was_changed_since():
+    """Bring Back doesn't move the timeline: a material and an action that others use too keep the later changes."""
+    from hindsight.bl import datarec, idmap
+    L.fresh_scene()
+    for o in list(D.objects):
+        D.objects.remove(o)
+    a, z = cube("A"), cube("Z", 5.0)
+    red = D.materials.new("Red")
+    a.data.materials.append(red)
+    z.data.materials.append(red)
+    a.keyframe_insert("location", index=2, frame=1)
+    act = a.animation_data.action
+    act.use_fake_user = True
+    keys()
+    L.track_all()
+    L.tick_like("baseline")
+    uid = idmap.uid_of(ob("A"))
+    remove_data("A")[1]()
+    L.tick_like("Delete the data of A")
+    red.diffuse_color, red.roughness, act["note"] = (0.0, 1.0, 0.0, 1.0), 0.9, 5
+    L.tick_like("Change Red")
+    datarec.bring_back(uid)
+    assert len(ob("A").data.shape_keys.key_blocks) == 3, "A came back without its shape keys"
+    assert ob("A").data.materials[0] == red
+    got = _r(red.diffuse_color), round(red.roughness, 4), act.get("note")
+    assert got == ([0.0, 1.0, 0.0, 1.0], 0.9, 5), f"changed since, written over: {got}"
 
 
 def test_key_driver_over_a_topology_change():
