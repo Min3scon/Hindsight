@@ -16,6 +16,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -248,6 +249,50 @@ def test_a_damaged_shape_is_never_written():
             assert numbers(ob.data) == was, key
         else:
             raise AssertionError(f"{key} was written")
+
+
+def test_a_jump_refused_at_a_damaged_shape_keeps_state_and_mesh_together():
+    """The jump can't write one saved shape: history, kept state and mesh stay where they were, and it is said."""
+    H.fresh()
+    ob = H.make_mesh(400, name="J")
+    C.view_layer.objects.active = ob
+    first, points = co(ob), len(ob.data.vertices)
+    runtime.commit(ob, label="Start", mode="SCULPT")
+
+    def stroke(by):
+        a = co(ob)
+        a[:90] += by
+        ob.data.vertices.foreach_set("co", a)
+        ob.data.update()
+        assert runtime.commit(ob, label="Stroke", mode="SCULPT") is not None
+    stroke(0.1)
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:20], cuts=1)
+    bm.to_mesh(ob.data)
+    bm.free()
+    assert runtime.commit(ob, label="Subdivide", mode="EDIT", full=True) is not None
+    stroke(0.2)
+    n, last, was = steps(ob), co(ob), numbers(ob.data)
+    h, real = runtime.history_of(ob), meshio._sound_numbers
+    meshio._sound_numbers = lambda c, *a: c["POINT"] != points and real(c, *a)     # the shape before Subdivide
+    try:
+        for _ in range(2):
+            runtime.goto(C, 0)
+            assert h.cursor == n and numbers(ob.data) == was and np.array_equal(co(ob), last), h.cursor
+        said = [t for _s, t in runtime.load_notes if "saved shape" in t]
+        assert len(said) == 1 and "'J'" in said[0], runtime.load_notes
+    finally:
+        meshio._sound_numbers = real
+    stroke(0.3)
+    after = co(ob)
+    assert steps(ob) == n + 1, steps(ob)
+    runtime.goto(C, n)
+    assert np.array_equal(co(ob), last)
+    runtime.goto(C, 0)
+    assert np.array_equal(co(ob), first)
+    runtime.goto(C, n + 1)
+    assert np.array_equal(co(ob), after)
 
 
 def test_a_damaged_object_is_not_recordable_until_repaired():
