@@ -191,7 +191,7 @@ namespace Hindsight.Editor
             if (string.IsNullOrWhiteSpace(sceneId)) throw new ArgumentException("Scene ID is required.", nameof(sceneId));
             if (keepLastSteps < -1) throw new ArgumentOutOfRangeException(nameof(keepLastSteps));
             if (defaultWriter != null && LastError != null)
-                throw new InvalidOperationException("Hindsight stopped recording after an error. Turn recording off and on again, then clear the history, so that no other scene loses its latest changes.", LastError);
+                throw new InvalidOperationException("Hindsight stopped recording after an error. It starts again by itself: clear the history once it records, so that no other scene loses its latest changes.", LastError);
 
             long? seen = (defaultWriter ?? snapshot)?.FileSeen(sceneId); // the file whose steps the user was asked about
             return WhileStopped(() =>
@@ -270,9 +270,13 @@ namespace Hindsight.Editor
         {
             bool shouldRecord = HindsightSettings.Preferences != null && HindsightSettings.Preferences.recordingEnabled;
             // Kept through a domain reload: what changes until Record is on again is "Changes While Off" (#269).
-            if (!shouldRecord) SessionState.SetBool(RecordOffKey, true);
+            if (!shouldRecord) { SessionState.SetBool(RecordOffKey, true); ForgetErrors(); }
             if (shouldRecord == (defaultWriter != null)) return;
             if (!shouldRecord) { StopCapture(); return; }
+            if (captureError != null && retryAt > 0) return; // tried again when it is due, not on every project change
+            bool missed = SessionState.GetBool(RecordErrorKey, false);
+            // Play Mode's scenes are adopted without a step, which would hide what an error missed: after it.
+            if (missed && (PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode)) { WaitForRetry(EditorApplication.timeSinceStartup); return; }
 
             try
             {
@@ -284,10 +288,11 @@ namespace Hindsight.Editor
 
                 // Play Mode's scenes are no edits: adopted as before, with no step.
                 catchUpName = PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode ? null
-                    : SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : ChangesOutside;
+                    : SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : missed ? ChangesAfterError : ChangesOutside;
                 try { SeedLoadedScenes(); }
                 finally { catchUpName = ChangesOutside; }
                 SessionState.EraseBool(RecordOffKey);
+                SessionState.EraseBool(RecordErrorKey);
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
@@ -304,16 +309,17 @@ namespace Hindsight.Editor
                 EditorApplication.update += CompactWhenIdle;
                 EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
                 captureError = null;
+                if (failures <= 1) Notice = null; // it came back before: only a step recorded since proves it is over
                 NotifyStatusChanged();
-                CaptureSessionChanged?.Invoke();
-                HistoryChanged?.Invoke();
+                Tell(() => CaptureSessionChanged?.Invoke());
+                Tell(() => HistoryChanged?.Invoke());
             }
             catch (Exception exception)
             {
                 StopCapture();
                 captureError = exception;
-                Debug.LogError("Hindsight could not start recording: " + exception.Message);
-                NotifyStatusChanged();
+                Say("Hindsight could not start recording and will try again by itself: " + exception.Message, true);
+                RetryLater("Recording could not start and is tried again by itself. What you change until then becomes one step. (" + exception.Message + ")");
             }
         }
 
@@ -515,7 +521,7 @@ namespace Hindsight.Editor
             {
                 // The fingerprint sits in front of #269's compare, but only describes a scene as loaded: edits made while
                 // Record was off without Undo leave it clean, so then it is read and compared.
-                string file = catchUpName != ChangesWhileOff && !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
+                string file = catchUpName != ChangesWhileOff && catchUpName != ChangesAfterError && !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
                 state = checkpoints.Reopened(sceneId, file);
                 if (state == null)
                 {
@@ -762,12 +768,15 @@ namespace Hindsight.Editor
             {
                 Debug.LogWarning("Hindsight could not make its history file smaller: " + EngineJournalPath + " (" + e.Message + "); the file is unchanged.");
             }
-            if (HindsightHistoryLimits.Apply(defaultWriter) > 0) HistoryChanged?.Invoke();   // #273: the step cap and the disk budget
+            catch (Exception exception) { ReportCaptureError(exception); return; }
+            try { if (HindsightHistoryLimits.Apply(defaultWriter) > 0) Tell(() => HistoryChanged?.Invoke()); }   // #273: the step cap and the disk budget
+            catch (Exception exception) { ReportCaptureError(exception); }
         }
         // The closing scene's objects still exist: a step still pending is recorded with their values now, not after
         // Unity destroyed them, which recorded nothing or deletes of them (found in #179).
         private static void OnSceneClosing(Scene scene, bool removingScene)
         {
+            RetryNow(); // after an error: what it missed goes with the scene
             // An object made without Undo just before the close has had no hierarchy report yet (#183): look first.
             // Not Play Mode's own scene closing as it ends: what was made in Play Mode is no step.
             if (Active && !PlayModeChanging && IsCaptureScene(scene)) Timed(() => CheckHierarchy(scene));
@@ -1182,7 +1191,7 @@ namespace Hindsight.Editor
                 {
                     var root = SessionId.Find(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
-                    Walk(root.transform, gameObject => AddCreated(gameObject, steps, created));
+                    Walk(root.transform, gameObject => Each(gameObject, () => AddCreated(gameObject, steps, created)));
                 }
 
                 // Below a walked root: objects not known yet were added, known ones under a new parent moved.
@@ -1195,7 +1204,7 @@ namespace Hindsight.Editor
                     WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
                     {
                         if (created.Contains(SessionId.Of(gameObject))) return;
-                        if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
+                        if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) Each(gameObject, () => AddCreated(gameObject, steps, created));
                         else if (known.ParentId != parentId) dirtyObjects.Add(SessionId.Of(gameObject));
                     });
                 }
@@ -1206,18 +1215,22 @@ namespace Hindsight.Editor
                     var gameObject = SessionId.Find(id) as GameObject;
                     if (gameObject == null || !IsCaptureScene(gameObject.scene)) continue;
                     if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(id); continue; }
-                    string sceneId = SceneIdOf(gameObject.scene);
-                    if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
+                    Each(gameObject, () =>
                     {
-                        AddCreated(gameObject, steps, created);
-                        continue;
-                    }
-                    ObjectChange change = Compare(gameObject, sceneId, before);
-                    if (change != null) Add(steps, sceneId, change);
+                        string sceneId = SceneIdOf(gameObject.scene);
+                        if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
+                        {
+                            AddCreated(gameObject, steps, created);
+                            return;
+                        }
+                        ObjectChange change = Compare(gameObject, sceneId, before);
+                        if (change != null) Add(steps, sceneId, change);
+                    });
                 }
 
-                if (settingsDirty) AddSettings(steps);
-                List<AssetChange> assets = HindsightAssetHistory.Collect();
+                if (settingsDirty) Each(null, () => AddSettings(steps));
+                var assets = new List<AssetChange>();
+                Each(null, () => assets = HindsightAssetHistory.Collect());
                 Scene active = SceneManager.GetActiveScene();
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
                 dirtyObjects.ExceptWith(leftOut); // not watched: a tool rewriting a left-out object would keep the poll busy
@@ -1261,13 +1274,16 @@ namespace Hindsight.Editor
                 }
                 catch (Exception exception) { ReportCaptureError(exception); }
             }
-            if (resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints)
-                for (int i = 0; i < SceneManager.sceneCount; i++)
+            try
+            {
+                for (int i = 0; resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints && i < SceneManager.sceneCount; i++)
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
                     if (IsCaptureScene(scene) && resync.Contains(SceneIdOf(scene)))
                         checkpoints.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory));
                 }
+            }
+            catch (Exception exception) { ReportCaptureError(exception); }
             resync.Clear();
         }
 
@@ -1298,11 +1314,14 @@ namespace Hindsight.Editor
             // Read now, so the next edit is compared with exactly what was created, a delete has the values, and a jump
             // rebuilds the object with them (#196).
             // The end of the operation being committed: a move reported in the next one already changed the live values (#214, #216).
-            AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(SessionId.Of(gameObject), ValuesAtEnd(gameObject)), sceneId);
+            Each(gameObject, () => AddValuesAfter(change, HindsightPropertyValues.GameObjectKey, Store(SessionId.Of(gameObject), ValuesAtEnd(gameObject)), sceneId));
             Component[] components = gameObject.GetComponents<Component>();
             for (int i = 0; i < components.Length; i++)
-                if (components[i] != null)
-                    AddValuesAfter(change, snapshot.ComponentKeys[i], Store(SessionId.Of(components[i]), ValuesAtEnd(components[i])), sceneId);
+            {
+                Component component = components[i];
+                string key = snapshot.ComponentKeys[i];
+                if (component != null) Each(component, () => AddValuesAfter(change, key, Store(SessionId.Of(component), ValuesAtEnd(component)), sceneId));
+            }
             Add(steps, sceneId, change);
         }
 
@@ -1350,9 +1369,14 @@ namespace Hindsight.Editor
                 if (!earlier.Contains(id))
                 {
                     change.ComponentsAdded.Add(after.ComponentKeys[i]);
-                    AddValuesAfter(change, after.ComponentKeys[i], Store(id, HindsightPropertyValues.Read(components[i])), sceneId);
+                    int n = i;
+                    Each(components[n], () => AddValuesAfter(change, after.ComponentKeys[n], Store(id, HindsightPropertyValues.Read(components[n])), sceneId));
                 }
-                else if (deep || dirtyTargets.Contains(id) || (moved && i == 0)) Diff(id, components[i], after.ComponentKeys[i], change);
+                else if (deep || dirtyTargets.Contains(id) || (moved && i == 0))
+                {
+                    int n = i;
+                    Each(components[n], () => Diff(id, components[n], after.ComponentKeys[n], change));
+                }
             }
 
             bool references = change.ComponentsAdded.Count > 0 || change.ComponentsRemoved.Count > 0;
@@ -1497,6 +1521,7 @@ namespace Hindsight.Editor
         /// (reading every one costs 2 s on 5,000 objects); read them at adoption if that case matters.</summary>
         internal static void CheckEveryObject()
         {
+            RetryNow(); // after an error: the jump would write over what it missed
             if (!Active) return;
             Timed(() =>
             {
@@ -1919,20 +1944,115 @@ namespace Hindsight.Editor
         /// <summary>A step is in the engine journal and on the timeline: tell the overlay and windows.</summary>
         private static void OnStepWritten(HistoryRecord record)
         {
-            RecordCaptured?.Invoke(record);
+            if (initialized && retryAt == 0) Notice = null; // a step of the user's own went in: it works again
+            Tell(() => RecordCaptured?.Invoke(record));
             NotifyStatusChanged();
-            HistoryChanged?.Invoke();
+            Tell(() => HistoryChanged?.Invoke());
         }
 
         private static void ReportCaptureError(Exception exception)
         {
             captureError = exception;
-            Debug.LogError("Hindsight stopped recording after an error: " + exception.Message);
-            SceneView.lastActiveSceneView?.ShowNotification(new GUIContent("Hindsight stopped recording: see the Console"), 10);
+            if (Say("Hindsight stopped recording after an error and will start again by itself: " + exception.Message, true))
+                SceneView.lastActiveSceneView?.ShowNotification(new GUIContent("Hindsight stopped recording for a moment: see the Console"), 10);
+            RetryLater("Recording stopped after an error and starts again by itself. What you change until then becomes one step. (" + exception.Message + ")");
+        }
+
+        private static void NotifyStatusChanged() => Tell(() => StatusChanged?.Invoke());
+
+        // ---- After an error (#411): the recorder starts again by itself from the scene as it is, and what was missed is one
+        // step. An error that keeps coming back is tried again less and less often.
+
+        /// <summary>The name of the step that holds what changed while an error kept the recorder from recording it.</summary>
+        public const string ChangesAfterError = "Changes After an Error";
+        private const string RecordErrorKey = "Hindsight.RecordError"; // kept through a domain reload
+        internal static double[] RetrySeconds = { 3, 10, 30, 120, 300 };
+        private const int SayLimit = 20;
+        private static readonly HashSet<string> said = new HashSet<string>(StringComparer.Ordinal);
+        private static int failures;
+        private static double failedAt, retryAt;
+
+        /// <summary>What the Hindsight window says about the last error, until recording works again; null when it does.</summary>
+        public static string Notice { get; private set; }
+
+        /// <summary>Reads one object, component or asset: when that fails it alone is left out, until the next catch-up step.</summary>
+        private static void Each(UnityEngine.Object target, Action read)
+        {
+            try { read(); }
+            catch (Exception exception) { RetryLater(CouldNotRead(target, exception)); }
+        }
+
+        internal static string CouldNotRead(UnityEngine.Object target, Exception exception)
+        {
+            string text = "Hindsight could not read " + (target != null ? "'" + target.name + "'" : "a setting or asset")
+                + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")";
+            Say(text, false);
+            return text;
+        }
+
+        /// <summary>A window or tool that listens fails: the recorder and its step are fine.</summary>
+        private static void Tell(Action listeners)
+        {
+            try { listeners(); }
+            catch (Exception exception) { Say("A window that shows Hindsight's history failed; recording goes on: " + exception.Message, true); }
+        }
+
+        /// <summary>One Console line per cause, and at most <see cref="SayLimit"/>. True when it was written now.</summary>
+        private static bool Say(string text, bool error)
+        {
+            if (said.Count >= SayLimit || !said.Add(text)) return false;
+            if (error) Debug.LogError(text); else Debug.LogWarning(text);
+            return true;
+        }
+
+        private static void RetryLater(string notice)
+        {
+            Notice = notice;
+            SessionState.SetBool(RecordErrorKey, true);
+            if (retryAt == 0)
+            {
+                double now = EditorApplication.timeSinceStartup;
+                if (now - failedAt > 2 * RetrySeconds[RetrySeconds.Length - 1]) failures = 0;
+                failedAt = now;
+                WaitForRetry(now + RetrySeconds[Math.Min(failures++, RetrySeconds.Length - 1)]);
+            }
             NotifyStatusChanged();
         }
 
-        private static void NotifyStatusChanged() => StatusChanged?.Invoke();
+        private static void WaitForRetry(double at)
+        {
+            retryAt = at;
+            EditorApplication.update -= RetryWhenDue;
+            EditorApplication.update += RetryWhenDue;
+        }
+
+        private static void RetryWhenDue()
+        {
+            // An operation still being gathered commits first; Animation Mode's sampled poses are no edits.
+            if (EditorApplication.timeSinceStartup < retryAt || (pending && captureError == null) || AnimationMode.InAnimationMode()) return;
+            RetryNow();
+        }
+
+        private static void RetryNow()
+        {
+            if (retryAt == 0 || configuring || Suspended || HindsightTimelineReplay.IsPreviewing || PlayModeChanging
+                || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            retryAt = 0;
+            EditorApplication.update -= RetryWhenDue;
+            StopCapture();
+            Configure();
+        }
+
+        /// <summary>Record was turned off: turned on again it starts at once and says an error again.</summary>
+        private static void ForgetErrors()
+        {
+            EditorApplication.update -= RetryWhenDue;
+            retryAt = failedAt = 0;
+            failures = 0;
+            Notice = null;
+            said.Clear();
+            SessionState.EraseBool(RecordErrorKey);
+        }
 
         private static void Shutdown()
         {
@@ -1965,8 +2085,10 @@ namespace Hindsight.Editor
             pending = false;
             initialized = false;
 
-            defaultWriter?.Dispose();
+            EngineStepWriter old = defaultWriter;
             defaultWriter = null;
+            try { old?.Dispose(); }   // a full disk: the journal is closed all the same, and the steps in it are whole
+            catch (Exception exception) { Say("Hindsight could not finish writing its history: " + exception.Message, true); }
             snapshot = null;
             knownObjects.Clear();
             knownSceneIds.Clear();

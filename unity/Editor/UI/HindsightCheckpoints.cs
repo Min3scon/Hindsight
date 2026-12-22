@@ -273,6 +273,16 @@ namespace Hindsight.Editor
             foreach (Transform child in transform) ReadTree(child, idOf);
         }
 
+        /// <summary>The components a whole-scene read could not read (#411): they keep their recorded values.</summary>
+        internal readonly List<(string id, string key)> Unread = new List<(string id, string key)>();
+
+        internal void KeepUnread(SceneState recorded)
+        {
+            foreach ((string id, string key) in Unread)
+                if (recorded.Objects.TryGetValue(id, out RecordedObject was) && was.Values.TryGetValue(key, out Dictionary<string, string> values))
+                    Objects[id].Values[key] = new Dictionary<string, string>(values, StringComparer.Ordinal);
+        }
+
         private void ReadObject(Transform transform, Func<GameObject, string> idOf)
         {
             GameObject gameObject = transform.gameObject;
@@ -282,15 +292,23 @@ namespace Hindsight.Editor
             {
                 [HindsightPropertyValues.GameObjectKey] = Recorded(HindsightPropertyValues.Read(gameObject), idOf)
             };
+            string id = idOf(gameObject);
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < components.Length; i++)
             {
                 types[i] = components[i] == null ? "<missing>" : components[i].GetType().FullName;
                 seen.TryGetValue(types[i], out int index);
                 seen[types[i]] = index + 1;
-                if (components[i] != null) values[types[i] + "#" + index] = Recorded(HindsightPropertyValues.Read(components[i]), idOf);
+                if (components[i] == null) continue;
+                string key = types[i] + "#" + index;
+                try { values[key] = Recorded(HindsightPropertyValues.Read(components[i]), idOf); }
+                catch (Exception e)
+                {
+                    HindsightSceneCapture.CouldNotRead(components[i], e);
+                    Unread.Add((id, key));
+                }
             }
-            string id = idOf(gameObject), parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
+            string parentId = transform.parent != null ? idOf(transform.parent.gameObject) : string.Empty;
             Objects[id] = new RecordedObject
             {
                 State = new SceneObjectState
@@ -1181,6 +1199,9 @@ namespace Hindsight.Editor
         public void Baseline(string sceneId, SceneState state, string catchUp = null, ICollection<string> leftOut = null)
         {
             SceneHistory h = History(sceneId);
+            if (state.Unread.Count > 0 && h.Checkpoints.Count > 0)
+                try { state.KeepUnread(StateAt(sceneId, h.Position, out _)); }
+                catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { } // no recorded values to keep
             // Closed without saving, then opened again: the scene is at the step its file was saved at again, and the
             // steps after it stay ahead of it (#225).
             if (IsSavedState(sceneId, h, state)) { MoveCursor(sceneId, h.SavedBranch, h.SavedStep); return; }

@@ -19,6 +19,8 @@ namespace Hindsight.Editor
         private int checkpointsSeen = -1;
 
         public string JournalPath { get; private set; }
+        /// <summary>For tests: throws what a full disk or a locked file throws, at "open" or "append".</summary>
+        internal static Action<string> Fault;
 
         public int TotalSteps
         {
@@ -42,10 +44,15 @@ namespace Hindsight.Editor
             if (File.Exists(CompactPath(JournalPath))) File.Delete(CompactPath(JournalPath));
             Directory.CreateDirectory(Path.GetDirectoryName(JournalPath));
             journal = new EngineJournal(JournalPath);
-            scenes.Clear();
-            Index(Migrate(journal.Read(), oldJournal));
-            KeepAsides();
-            MoveIntoFiles();
+            try
+            {
+                Fault?.Invoke("open");
+                scenes.Clear();
+                Index(Migrate(journal.Read(), oldJournal));
+                KeepAsides();
+                MoveIntoFiles();
+            }
+            catch { journal.Dispose(); throw; } // left open, the next try would find the file locked
         }
 
         /// <summary>Moves the steps of an old baseline journal (history.hnd) that this journal lacks into it, then
