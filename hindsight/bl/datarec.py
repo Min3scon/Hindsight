@@ -326,13 +326,6 @@ def capture(idb) -> dict:
 _KEYS: dict = {}
 
 
-def records_mesh(uid: str, applied: bool = False) -> bool:
-    """True if steps of uid itself changed its mesh (applied: only those up to its history's cursor)."""
-    h = _rt().reg().history_for(uid)
-    return h is not None and any(e.target == uid and e.meta.get("kind") != DATA
-                                 for e in h.entries[:h.cursor if applied else None])
-
-
 def refresh_mesh_users() -> None:
     """Which tracked object records each mesh (to see Object Mode changes to it). D39: a mesh shared
     by linked duplicates (Alt+D) is recorded once, by its owner: the object that recorded it first
@@ -355,6 +348,9 @@ def _refresh_mesh_users(read=None) -> None:
     in_use = {u for us in users.values() for _n, u, _o in us}
     rt = _rt()
 
+    def records_mesh(u, applied):
+        h = rt.reg().history_for(u)
+        return h is not None and any(e.meta.get("kind") != DATA for e in h.entries[:h.cursor if applied else None])
     for ptr, us in users.items():
         keep = _MESH_OWNER.get(ptr)
         # the object whose history holds this mesh's steps up to its cursor, then the owner kept (while
@@ -362,7 +358,7 @@ def _refresh_mesh_users(read=None) -> None:
         # owner that took over at a delete gives the mesh back when Blender's undo of the delete brings
         # the object that recorded it back (its own steps undone first)
         uid = us[0][1] if len(us) == 1 else \
-            min((not records_mesh(u, True), u != keep, not records_mesh(u), n, u) for n, u, _o in us)[4]
+            min((not records_mesh(u, True), u != keep, not records_mesh(u, False), n, u) for n, u, _o in us)[4]
         ob = next(o for _n, u, o in us if u == uid)
         if _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
             old = rt._STATES.get(keep) if keep not in in_use and _MESH_OF.get(keep) == ptr else None
@@ -394,15 +390,11 @@ def _refresh_mesh_users(read=None) -> None:
 
 def mesh_owned_elsewhere(ob) -> bool:
     """True for a tracked object whose mesh is recorded by another object (a linked duplicate)."""
-    return mesh_owner_uid(ob) not in (None, idmap.uid_of(ob))
-
-
-def mesh_owner_uid(ob) -> str | None:
-    """The tracked object that records ob's mesh, or None."""
     me = getattr(ob, "data", None)
     if getattr(ob, "type", None) != "MESH" or me is None:
-        return None
-    return _MESH_OWNER.get(me.as_pointer())
+        return False
+    owner = _MESH_OWNER.get(me.as_pointer())
+    return owner is not None and owner != idmap.uid_of(ob)
 
 
 def mesh_owner_name(ob) -> str | None:
