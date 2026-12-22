@@ -116,6 +116,7 @@ Fixed:
 - A mesh changed while Hindsight wasn't running keeps its history when Blender's backup copy of the file (.blend1) still holds the mesh as Hindsight saved it: the change becomes one step.
 - Objects whose names were swapped come back with the right names when the global history goes back over the swap.
 - Linked duplicates (Alt+D) share one history, as the tab says: going back on one no longer wipes strokes made on the other.
+- Moving the slider past the adding or deleting of an object leaves objects linked from another file in the scene. They were taken out, or the scene's own steps (render settings, objects added) stopped being recorded until Blender was started again.
 - Record everything: when only some items of a value are keyed (only X of Location), the others are recorded. Muted keys and drivers no longer stop a value from being recorded, and adding a keyframe makes no step.
 - An object the global history deleted and brings back keeps its physics and particle settings: cloth, soft body, fluid, collision, particles, force field and rigid body. Dynamic Paint surfaces and baked caches still don't come back.
 - An object the global history deleted and brings back keeps its Geometry Nodes inputs on Blender 5.2 and 5.3, and on every version its object inputs and other custom properties that point to something.
