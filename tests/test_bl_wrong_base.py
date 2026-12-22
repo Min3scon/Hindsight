@@ -1,0 +1,115 @@
+"""A step's difference is only ever added to the shape it was made from. Blender's undo can leave a mesh at a shape that
+isn't next to the cursor, or at none of the recorded ones: every jump after it gives the recorded shapes, bit for bit
+(read from Blender's mesh, not through Hindsight), or moves nothing at all and says so."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import bpy
+import numpy as np
+import tests.harness as H
+from tests import t1_gate_lib as L
+from hindsight.bl import log, runtime
+from hindsight.core.history import MeshState
+
+C = bpy.context
+
+
+def shape(name="E"):
+    me = bpy.data.objects[name].data
+    a = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", a)
+    return a
+
+
+def put(a, name="E"):
+    me = bpy.data.objects[name].data
+    me.vertices.foreach_set("co", a)
+    me.update()
+
+
+def undone_to(a, handler=runtime.on_undo):
+    """What Blender's undo does: other data under Hindsight, then its handler"""
+    put(a)
+    handler()
+
+
+def hist(name="E"):
+    return runtime.reg().history_for(runtime.obj_uid(bpy.data.objects[name]))
+
+
+def scene(n=4, names=("E",)):
+    L.fresh_scene()
+    for x in names[1:]:
+        C.scene.collection.objects.link(bpy.data.objects.new(x, bpy.data.objects["E"].data.copy()))
+    L.track_all()
+    shapes = {x: [shape(x)] for x in names}
+    for i in range(n):
+        for x in names:
+            put(shape(x) * np.float32(1.1) + np.float32(0.3 * (i + 1)), x)
+            L.tick_like(f"{x}{i}")
+            shapes[x].append(shape(x))
+    for x in names:
+        assert len(hist(x).entries) == n, (x, len(hist(x).entries))
+    return shapes
+
+
+def every_jump_right(want, order=(0, 3, 1, 4, 2, 0, 4)):
+    for p in order:
+        runtime._goto_history(hist(), p, True)
+        bad = int((shape() != want[p]).sum())
+        assert hist().cursor == p and not bad, f"at {p}: cursor {hist().cursor}, {bad} values wrong"
+
+
+def test_blenders_undo_lands_two_steps_away():
+    want = scene()["E"]
+    runtime._goto_history(hist(), 1, True)
+    undone_to(want[3])
+    assert hist().cursor == 3, f"the mesh is step 3's, the cursor says {hist().cursor}"
+    assert len(hist().entries) == 4
+    every_jump_right(want)
+
+
+def test_blenders_undo_lands_on_a_shape_no_step_has():
+    for first in (0, 2, 4):
+        want = scene()["E"]
+        runtime._goto_history(hist(), 1, True)
+        undone_to(want[3] + np.float32(0.77))
+        assert hist().cursor == 1 and len(hist().entries) == 4
+        every_jump_right(want, (first, 1, 3, 0, 4))
+
+
+def test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape():
+    want = scene()["E"]
+    runtime._goto_history(hist(), 1, True)
+    undone_to(want[3] + np.float32(0.77))
+    put(shape() + np.float32(0.05))
+    L.tick_like("after")
+    new = shape()
+    assert len(hist().entries) == 2, len(hist().entries)
+    every_jump_right([want[0], want[1], new], (0, 2, 1, 2, 0))
+
+
+def test_a_jump_that_cant_be_right_moves_no_object():
+    shapes = scene(names=("E", "F"))
+    ob = bpy.data.objects["F"]
+    uid = runtime.obj_uid(ob)
+    old = runtime._STATES[uid]
+    arrays = {k: a.copy() for k, a in old.arrays.items()}
+    key = next(k for k in arrays if k.startswith("position"))
+    arrays[key] = arrays[key] + np.float32(5)
+    runtime._STATES[uid] = MeshState(old.counts, arrays, old.values)
+    said, warn = [], log.warn
+    log.warn = lambda t, *a, **k: said.append(t)
+    try:
+        runtime.global_goto(C, 0)
+    finally:
+        log.warn = warn
+    for x in "EF":
+        assert hist(x).cursor == 4 and (shape(x) == shapes[x][4]).all(), f"{x} moved"
+    assert any("F was changed outside" in t for t in said), said
+
+
+if __name__ == "__main__":
+    H.run(test_blenders_undo_lands_two_steps_away)
+    H.run(test_blenders_undo_lands_on_a_shape_no_step_has)
+    H.run(test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape)
+    H.run(test_a_jump_that_cant_be_right_moves_no_object)
+    H.finish()
