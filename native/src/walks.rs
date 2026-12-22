@@ -12,12 +12,12 @@
 
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyDict, PyList, PyModule, PySet, PySlice, PyString, PyTuple};
 
 use crate::guard;
 
-const FALLBACK: &str = r#"
+const FALLBACK: &std::ffi::CStr = cr#"
 import struct
 
 _F64 = struct.Struct("<d")
@@ -61,12 +61,12 @@ def mark_one(d, p, ANIMATED):
         d[k] = ANIMATED
 "#;
 
-static FB: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static FB: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 
 fn fallback(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     Ok(FB
         .get_or_try_init(py, || {
-            PyModule::from_code_bound(py, FALLBACK, "hindsight_native/walks.py", "hindsight_native._walks").map(Bound::unbind)
+            PyModule::from_code(py, FALLBACK, c"hindsight_native/walks.py", c"hindsight_native._walks").map(Bound::unbind)
         })?
         .bind(py))
 }
@@ -77,7 +77,7 @@ fn same<'py>(a: &Bound<'py, PyAny>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py
     let py = a.py();
     // SAFETY: a and b are bound, so live, and the GIL is held
     match unsafe { crate::datarec::core_same(a.as_ptr(), b.as_ptr(), 0) } {
-        Some(r) => Ok(PyBool::new_bound(py, r).to_owned().into_any()),
+        Some(r) => Ok(PyBool::new(py, r).to_owned().into_any()),
         None => fallback(py)?.getattr(intern!(py, "same"))?.call1((a, b)),
     }
 }
@@ -99,14 +99,14 @@ fn adapters_without_animated(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>, animate
         if a.eq(animated)? || b.eq(animated)? {
             return Ok(false);
         }
-        let list = py.get_type_bound::<PyList>();
+        let list = py.get_type::<PyList>();
         if a.is_instance(&list)?
             && b.is_instance(&list)?
             && a.len()? == b.len()?
             && (a.contains(animated)? || b.contains(animated)?)
         {
             // any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
-            let (ia, mut ib) = (a.iter()?, b.iter()?);
+            let (ia, mut ib) = (a.try_iter()?, b.try_iter()?);
             for x in ia {
                 let x = x?;
                 let Some(y) = ib.next() else { break };
@@ -148,11 +148,11 @@ fn cut(p: &str) -> (&str, impl Iterator<Item = &str>) {
 fn idprops_mark_animated(d: &Bound<'_, PyAny>, anim: &Bound<'_, PyAny>, animated: &Bound<'_, PyAny>) -> PyResult<()> {
     guard(|| {
         let py = d.py();
-        let dict = py.get_type_bound::<PyDict>();
+        let dict = py.get_type::<PyDict>();
         let get = intern!(py, "get");
-        for p in anim.iter()? {
+        for p in anim.try_iter()? {
             let p = p?;
-            let s = match p.downcast_exact::<PyString>() {
+            let s = match p.cast_exact::<PyString>() {
                 Ok(s) => s.to_str().ok(),
                 Err(_) => None,
             };
@@ -161,7 +161,7 @@ fn idprops_mark_animated(d: &Bound<'_, PyAny>, anim: &Bound<'_, PyAny>, animated
                 continue;
             };
             let (k, parts) = cut(s);
-            let k = PyString::new_bound(py, k).into_any();
+            let k = PyString::new(py, k).into_any();
             if !d.contains(&k)? {
                 continue;
             }
@@ -172,7 +172,7 @@ fn idprops_mark_animated(d: &Bound<'_, PyAny>, anim: &Bound<'_, PyAny>, animated
                     break;
                 }
                 node = node.get_item(&key)?;
-                key = PyString::new_bound(py, part).into_any();
+                key = PyString::new(py, part).into_any();
             }
             if ok && node.is_instance(&dict)? && node.contains(&key)? {
                 node.set_item(&key, animated)?;
@@ -191,18 +191,18 @@ fn idprops_mark_animated(d: &Bound<'_, PyAny>, anim: &Bound<'_, PyAny>, animated
 fn datarec_split_keys<'py>(keys: &Bound<'py, PyAny>, mark: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
         let py = keys.py();
-        let (mesh, data) = (PySet::empty_bound(py)?, PyDict::new_bound(py));
-        let tuple = py.get_type_bound::<PyTuple>();
-        for k in keys.iter()? {
+        let (mesh, data) = (PySet::empty(py)?, PyDict::new(py));
+        let tuple = py.get_type::<PyTuple>();
+        for k in keys.try_iter()? {
             let k = k?;
             if k.is_instance(&tuple)? && k.is_truthy()? && k.get_item(0)?.eq(mark)? {
-                let paths = data.call_method1(intern!(py, "setdefault"), (k.get_item(1)?, PySet::empty_bound(py)?))?;
-                paths.downcast_exact::<PySet>()?.add(k.get_item(2)?)?; // always one of this call's sets
+                let paths = data.call_method1(intern!(py, "setdefault"), (k.get_item(1)?, PySet::empty(py)?))?;
+                paths.cast_exact::<PySet>()?.add(k.get_item(2)?)?; // always one of this call's sets
             } else {
                 mesh.add(&k)?;
             }
         }
-        Ok(PyTuple::new_bound(py, [mesh.into_any(), data.into_any()]))
+        Ok(PyTuple::new(py, [mesh.into_any(), data.into_any()]))
     })
 }
 
@@ -218,7 +218,7 @@ fn journal_since_save<'py>(recs: &Bound<'py, PyAny>, save_id: Option<&Bound<'py,
         let (save, meta, get) = (intern!(py, "SAVE"), intern!(py, "META"), intern!(py, "get"));
         let (parts, hist, resync) = (intern!(py, "parts"), intern!(py, "hist"), intern!(py, "resync"));
         let mut start = 0usize;
-        for (i, r) in recs.iter()?.enumerate() {
+        for (i, r) in recs.try_iter()?.enumerate() {
             let r = r?;
             // r[0] == "SAVE" or (save_id and r[0] == "META" and r[1].get("parts") == save_id)
             let hit = r.get_item(0)?.eq(save)?
@@ -234,9 +234,9 @@ fn journal_since_save<'py>(recs: &Bound<'py, PyAny>, save_id: Option<&Bound<'py,
                 start = i + 1;
             }
         }
-        let tail = recs.get_item(py.get_type_bound::<PySlice>().call1((start, py.None()))?)?;
-        let out = PyList::empty_bound(py);
-        for r in tail.iter()? {
+        let tail = recs.get_item(py.get_type::<PySlice>().call1((start, py.None()))?)?;
+        let out = PyList::empty(py);
+        for r in tail.try_iter()? {
             let r = r?;
             // not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))
             let marker = r.get_item(0)?.eq(meta)?

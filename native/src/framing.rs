@@ -152,7 +152,7 @@ pub fn extents_into(
             e.copy_from_slice(&o[6 * i..6 * i + 6]);
             e
         }).collect();
-        let used = py.allow_threads(|| {
+        let used = py.detach(|| {
             let mut used = 0usize;
             let mut one = |p: [f64; 3]| {
                 for (v, e) in views.iter().zip(ext.iter_mut()) {

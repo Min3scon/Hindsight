@@ -5,11 +5,12 @@
 //! what the Python did, in the same order, through the same Python operations (attribute reads, calls, `int()`,
 //! `+=`, rich comparisons), so results and exceptions are the reference's.
 //! Only exact `bytes` and `bytearray` are read in Rust (`store_can_gain`: their items are ints 0 to 255).
+use crate::{IntoPy, PyObject};
 use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pyclass::CompareOp;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyFrozenSet, PyModule, PyTuple};
 use crate::guard;
 
@@ -17,10 +18,10 @@ const STEP_MAGIC: &[u8; 4] = b"HSS3";
 const QUICK_FLAG: u8 = 8; // step.QUICK_FLAG
 const STRONG: [u8; 3] = [4, 5, 0]; // codec.ZSTD_MAX, ZLIB_MAX, NONE: codec.is_strong's codes
 
-static STRONG_SET: GILOnceCell<PyObject> = GILOnceCell::new();
+static STRONG_SET: PyOnceLock<PyObject> = PyOnceLock::new();
 
 fn int_obj(py: Python<'_>, v: i64) -> Bound<'_, PyAny> {
-    v.to_object(py).into_bound(py)
+    v.into_py(py).into_bound(py)
 }
 
 fn owned<'py>(py: Python<'py>, p: *mut ffi::PyObject) -> PyResult<Bound<'py, PyAny>> {
@@ -44,11 +45,11 @@ fn max_<'py>(lo: i64, v: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
 
 /// `id(x)`
 fn id_(x: &Bound<'_, PyAny>) -> PyObject {
-    (x.as_ptr() as usize).to_object(x.py())
+    (x.as_ptr() as usize).into_py(x.py())
 }
 
 fn len_obj<'py>(x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(x.len()?.to_object(x.py()).into_bound(x.py()))
+    Ok(x.len()?.into_py(x.py()).into_bound(x.py()))
 }
 
 fn nbytes<'py>(e: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -72,10 +73,10 @@ fn can_gain_bytes(b: &[u8]) -> bool {
 #[pyfunction]
 pub(crate) fn store_can_gain(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<bool> {
     guard(|| {
-        if let Ok(b) = blob.downcast_exact::<PyBytes>() {
+        if let Ok(b) = blob.cast_exact::<PyBytes>() {
             return Ok(can_gain_bytes(b.as_bytes()));
         }
-        if let Ok(b) = blob.downcast_exact::<PyByteArray>() {
+        if let Ok(b) = blob.cast_exact::<PyByteArray>() {
             return Ok(can_gain_bytes(&b.to_vec()));
         }
         let n = blob.len()?;
@@ -84,13 +85,13 @@ pub(crate) fn store_can_gain(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResul
         }
         let four = int_obj(py, 4);
         let head = blob.get_item(owned(py, unsafe { ffi::PySlice_New(std::ptr::null_mut(), four.as_ptr(), std::ptr::null_mut()) })?)?;
-        if head.rich_compare(PyBytes::new_bound(py, STEP_MAGIC), CompareOp::Ne)?.is_truthy()? {
+        if head.rich_compare(PyBytes::new(py, STEP_MAGIC), CompareOp::Ne)?.is_truthy()? {
             return Ok(true);
         }
         let b8 = blob.get_item(8)?;
         let b9 = blob.get_item(9)?;
         let hl = b8.bitor(b9.lshift(8)?)?;
-        let n = n.to_object(py).into_bound(py);
+        let n = n.into_py(py).into_bound(py);
         if n.le(int_obj(py, 10).add(&hl)?)? {
             return Ok(true);
         }
@@ -98,7 +99,7 @@ pub(crate) fn store_can_gain(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResul
             return Ok(true);
         }
         let code = blob.get_item(int_obj(py, 10).add(&hl)?)?;
-        let strong = STRONG_SET.get_or_try_init(py, || PyFrozenSet::new_bound(py, &STRONG).map(|s| s.into_any().unbind()))?;
+        let strong = STRONG_SET.get_or_try_init(py, || PyFrozenSet::new(py, &STRONG).map(|s| s.into_any().unbind()))?;
         Ok(!strong.bind(py).contains(code)?)
     })
 }
@@ -112,7 +113,7 @@ fn enforce_tiers<'py>(py: Python<'py>, histories: &Bound<'py, PyAny>, settings: 
         let raw = max_(0, int_(&settings.getattr(intern!(py, "raw_steps"))?)?)?;
         let codec = settings.getattr(intern!(py, "compression"))?;
         let mut saved = int_obj(py, 0);
-        for h in histories.iter()? {
+        for h in histories.try_iter()? {
             let entries = h?.getattr(intern!(py, "entries"))?;
             // range(len(entries) - raw): raw >= 0, so only a hugely negative count doesn't fit
             let n: i64 = len_obj(&entries)?.sub(&raw)?.extract().unwrap_or(i64::MIN);
@@ -144,8 +145,8 @@ fn total_bytes<'py>(histories: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>
     guard(|| {
         let py = histories.py();
         let mut s = int_obj(py, 0);
-        for h in histories.iter()? {
-            for e in h?.getattr(intern!(py, "entries"))?.iter()? {
+        for h in histories.try_iter()? {
+            for e in h?.getattr(intern!(py, "entries"))?.try_iter()? {
                 s = s.add(nbytes(&e?)?)?;
             }
         }
@@ -160,11 +161,11 @@ fn caps_sig<'py>(h: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     guard(|| {
         let py = h.py();
         let e = h.getattr(intern!(py, "entries"))?;
-        let (ih, ie, n) = (id_(h), id_(&e), e.len()?.to_object(py));
+        let (ih, ie, n) = (id_(h), id_(&e), e.len()?.into_py(py));
         let cur = int_(&h.getattr(intern!(py, "cursor"))?)?.unbind();
-        let first = if e.is_truthy()? { id_(&e.get_item(0)?) } else { 0.to_object(py) };
-        let last = if e.is_truthy()? { id_(&e.get_item(-1)?) } else { 0.to_object(py) };
-        Ok(PyTuple::new_bound(py, [ih, ie, n, cur, first, last]))
+        let first = if e.is_truthy()? { id_(&e.get_item(0)?) } else { 0.into_py(py) };
+        let last = if e.is_truthy()? { id_(&e.get_item(-1)?) } else { 0.into_py(py) };
+        Ok(PyTuple::new(py, [ih, ie, n, cur, first, last]))
     })
 }
 
@@ -175,7 +176,7 @@ fn packer_key(py: Python<'_>, packer: Option<&Bound<'_, PyAny>>) -> PyResult<PyO
     guard(|| {
         Ok(match packer {
             None => py.None(),
-            Some(p) => PyTuple::new_bound(py, [p.getattr(intern!(py, "packed"))?, p.getattr(intern!(py, "recompressed"))?,
+            Some(p) => PyTuple::new(py, [p.getattr(intern!(py, "packed"))?, p.getattr(intern!(py, "recompressed"))?,
                                                p.getattr(intern!(py, "errors"))?]).into_any().unbind(),
         })
     })
@@ -190,7 +191,7 @@ fn enforce<'py>(py: Python<'py>, histories: &Bound<'py, PyAny>, settings: &Bound
     guard(|| {
         let stats = match stats {
             Some(s) => s.clone(),
-            None => PyDict::new_bound(py).into_any(),
+            None => PyDict::new(py).into_any(),
         };
         let total = total_bytes(histories)?.sub(enforce_tiers(py, histories, settings, packer)?)?;
         stats.set_item(intern!(py, "total"), &total)?;

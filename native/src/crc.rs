@@ -26,7 +26,7 @@ pub fn crc32(py: Python<'_>, data: &Bound<'_, PyAny>, init: u32) -> PyResult<u32
             return Ok(h.finalize());
         }
         let (p, n) = (b.bytes().as_ptr() as usize, b.len());
-        Ok(py.allow_threads(|| {
+        Ok(py.detach(|| {
             // SAFETY: `data` is a bytes object kept alive (and immutable) by the caller's reference,
             // and `b` holds its view until this function returns.
             let s = unsafe { std::slice::from_raw_parts(p as *const u8, n) };

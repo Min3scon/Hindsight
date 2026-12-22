@@ -18,7 +18,7 @@ crate-type = ["cdylib"]
 hindsight_core = { path = "core" }
 # abi3-py311: one binary for Python 3.11 (Blender 4.2 to 5.0) and 3.13 (Blender 5.1+).
 # generate-import-lib: the Windows import library, so Windows builds need no Python install.
-pyo3 = { version = "=0.22.6", features = ["extension-module", "abi3-py311", "generate-import-lib"] }
+pyo3 = { version = "=0.29.0", features = ["extension-module", "abi3-py311", "generate-import-lib"] }
 crc32fast = "1"
 xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
 serde = { version = "1", features = ["derive"] }

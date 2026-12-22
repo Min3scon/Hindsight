@@ -5,14 +5,15 @@
 //! tuples; anything else, and every error, runs the reference's Python (FALLBACK) with the engine's codec and
 //! hasher, so the result and the exception are numpy's and the codec's, as before. The delta coding, the codec and
 //! the checksum run without the GIL (pack_all runs on a helper thread).
+use crate::{IntoPy, PyObject};
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyInt, PyString, PyTuple};
 use xxhash_rust::xxh3::xxh3_128;
 
 use crate::{codec, guard, Buf};
 
-const FALLBACK: &str = r#"
+const FALLBACK: &std::ffi::CStr = cr#"
 import numpy as np
 import hindsight_native as _N
 
@@ -54,11 +55,11 @@ def packed_bytes(packed):
     return sum(len(p[0]) for p in packed.values())
 "#;
 
-static PY: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static PY: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 
 fn slow<'py>(py: Python<'py>, name: &str, arg: &Bound<'py, PyAny>) -> PyResult<PyObject> {
     let m = PY.get_or_try_init(py, || -> PyResult<Py<PyModule>> {
-        Ok(PyModule::from_code_bound(py, FALLBACK, "hindsight_native/topo.py", "hindsight_native._topo")?.unbind())
+        Ok(PyModule::from_code(py, FALLBACK, c"hindsight_native/topo.py", c"hindsight_native._topo")?.unbind())
     })?;
     Ok(m.bind(py).getattr(name)?.call1((arg,))?.unbind())
 }
@@ -125,7 +126,7 @@ fn pack_one<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, np: &Bound<'py, PyModul
     let c = np.call_method1("ascontiguousarray", (a,))?;
     let b = Buf::new(&c, false)?;
     let (p, n, delta) = (b.bytes().as_ptr() as usize, b.len(), matches!(kind, 'i' | 'u'));
-    let out = py.allow_threads(|| {
+    let out = py.detach(|| {
         // SAFETY: `b` holds the array's buffer view until the end of this function (the codec did this before).
         let s = unsafe { std::slice::from_raw_parts(p as *const u8, n) };
         let h = xxh3_128(s);
@@ -133,19 +134,19 @@ fn pack_one<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, np: &Bound<'py, PyModul
         z.map(|z| (z, h))
     });
     let Ok((z, h)) = out else { return slow(py, "pack_array", a) };
-    let t = (PyBytes::new_bound(py, &z), dt.getattr("str")?, c.getattr("shape")?, format!("{:032x}", h), delta);
+    let t = (PyBytes::new(py, &z), dt.getattr("str")?, c.getattr("shape")?, format!("{:032x}", h), delta);
     Ok(t.into_py(py))
 }
 
 fn unpack_one<'py>(py: Python<'py>, p: &Bound<'py, PyAny>, np: &Bound<'py, PyModule>) -> PyResult<PyObject> {
     let fast = || -> PyResult<Option<PyObject>> {
-        let Ok(t) = p.downcast_exact::<PyTuple>() else { return Ok(None) };
+        let Ok(t) = p.cast_exact::<PyTuple>() else { return Ok(None) };
         if t.len() != 5 {
             return Ok(None);
         }
         let (blob, dts, shape, delta) = (t.get_item(0)?, t.get_item(1)?, t.get_item(2)?, t.get_item(4)?);
-        let (Ok(blob), Ok(shape), Ok(delta)) = (blob.downcast_exact::<PyBytes>(), shape.downcast_exact::<PyTuple>(),
-                                                 delta.downcast_exact::<PyBool>()) else { return Ok(None) };
+        let (Ok(blob), Ok(shape), Ok(delta)) = (blob.cast_exact::<PyBytes>(), shape.cast_exact::<PyTuple>(),
+                                                 delta.cast_exact::<PyBool>()) else { return Ok(None) };
         if !dts.is_exact_instance_of::<PyString>() {
             return Ok(None);
         }
@@ -161,14 +162,14 @@ fn unpack_one<'py>(py: Python<'py>, p: &Bound<'py, PyAny>, np: &Bound<'py, PyMod
         }
         let mut n: u64 = 1;
         for d in shape.iter() {
-            let Ok(d) = d.downcast_exact::<PyInt>() else { return Ok(None) };
+            let Ok(d) = d.cast_exact::<PyInt>() else { return Ok(None) };
             let Ok(d) = d.extract::<u64>() else { return Ok(None) };
             let Some(m) = n.checked_mul(d) else { return Ok(None) };
             n = m;
         }
         let Some(len) = n.checked_mul(isz as u64).filter(|&l| l <= codec::MAX_RAW) else { return Ok(None) };
         let src = blob.as_bytes();
-        let Ok(raw) = py.allow_threads(|| {
+        let Ok(raw) = py.detach(|| {
             codec::decompress(src, Some(len)).map(|mut r| {
                 if delta {
                     running_sum(&mut r, isz);
@@ -176,7 +177,7 @@ fn unpack_one<'py>(py: Python<'py>, p: &Bound<'py, PyAny>, np: &Bound<'py, PyMod
                 r
             })
         }) else { return Ok(None) };
-        let ba = PyByteArray::new_bound(py, &raw);
+        let ba = PyByteArray::new(py, &raw);
         Ok(Some(np.call_method1("frombuffer", (ba, dtype))?.call_method1("reshape", (shape,))?.unbind()))
     };
     match fast()? {
@@ -187,18 +188,18 @@ fn unpack_one<'py>(py: Python<'py>, p: &Bound<'py, PyAny>, np: &Bound<'py, PyMod
 
 #[pyfunction]
 fn topo_pack(py: Python<'_>, a: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-    guard(|| pack_one(py, a, &py.import_bound("numpy")?))
+    guard(|| pack_one(py, a, &py.import("numpy")?))
 }
 
 #[pyfunction]
 fn topo_unpack(py: Python<'_>, p: &Bound<'_, PyAny>) -> PyResult<PyObject> {
-    guard(|| unpack_one(py, p, &py.import_bound("numpy")?))
+    guard(|| unpack_one(py, p, &py.import("numpy")?))
 }
 
 #[pyfunction]
 fn topo_hash(py: Python<'_>, a: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
-        let np = py.import_bound("numpy")?;
+        let np = py.import("numpy")?;
         if plain(a, &np)?.is_none() {
             return slow(py, "hash_of", a);
         }
@@ -206,7 +207,7 @@ fn topo_hash(py: Python<'_>, a: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         let b = Buf::new(&c, false)?;
         let (p, n) = (b.bytes().as_ptr() as usize, b.len());
         // SAFETY: as in pack_one
-        let h = py.allow_threads(|| xxh3_128(unsafe { std::slice::from_raw_parts(p as *const u8, n) }));
+        let h = py.detach(|| xxh3_128(unsafe { std::slice::from_raw_parts(p as *const u8, n) }));
         Ok(format!("{:032x}", h).into_py(py))
     })
 }
@@ -214,9 +215,9 @@ fn topo_hash(py: Python<'_>, a: &Bound<'_, PyAny>) -> PyResult<PyObject> {
 #[pyfunction]
 fn topo_pack_all(py: Python<'_>, arrays: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
-        let Ok(d) = arrays.downcast_exact::<PyDict>() else { return slow(py, "pack_all", arrays) };
-        let np = py.import_bound("numpy")?;
-        let out = PyDict::new_bound(py);
+        let Ok(d) = arrays.cast_exact::<PyDict>() else { return slow(py, "pack_all", arrays) };
+        let np = py.import("numpy")?;
+        let out = PyDict::new(py);
         for (k, a) in d.iter() {
             out.set_item(k, pack_one(py, &a, &np)?)?;
         }
@@ -228,10 +229,10 @@ fn topo_pack_all(py: Python<'_>, arrays: &Bound<'_, PyAny>) -> PyResult<PyObject
 fn topo_packed_bytes(py: Python<'_>, packed: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     guard(|| {
         let mut n: usize = 0;
-        if let Ok(d) = packed.downcast_exact::<PyDict>() {
+        if let Ok(d) = packed.cast_exact::<PyDict>() {
             for v in d.values().iter() {
-                let b = v.downcast_exact::<PyTuple>().ok().filter(|t| !t.is_empty()).and_then(|t| t.get_item(0).ok());
-                match b.as_ref().and_then(|b| b.downcast_exact::<PyBytes>().ok()) {
+                let b = v.cast_exact::<PyTuple>().ok().filter(|t| !t.is_empty()).and_then(|t| t.get_item(0).ok());
+                match b.as_ref().and_then(|b| b.cast_exact::<PyBytes>().ok()) {
                     Some(b) => n += b.as_bytes().len(),
                     None => return slow(py, "packed_bytes", packed),
                 }

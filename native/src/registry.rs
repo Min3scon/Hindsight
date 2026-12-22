@@ -6,14 +6,15 @@
 //! tests/reference/registry.py and tests/reference/format4_reader.py. The settings, metas and histories stay Python
 //! objects; every function does what the Python did, in the same order, through the same Python operations, so results
 //! and exceptions are the reference's. The steps' bytes are cut out, checked and made into entries here.
+use crate::{IntoPy, PyObject};
 use std::sync::Mutex;
 
 use pyo3::exceptions::{PyAttributeError, PyException, PyMemoryError, PyTypeError, PyUnicodeDecodeError, PyValueError};
 use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyLong, PyModule, PySet, PySlice, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyInt, PyModule, PySet, PySlice, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use crate::history::History;
@@ -31,8 +32,8 @@ static NEWER: Mutex<Option<PyObject>> = Mutex::new(None);
 // hindsight/core/registry.py: create names histories with its new_uid, looked up at the call (tests set it)
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
-static MODS: [GILOnceCell<Py<PyModule>>; 5] = [GILOnceCell::new(), GILOnceCell::new(), GILOnceCell::new(),
-                                               GILOnceCell::new(), GILOnceCell::new()];
+static MODS: [PyOnceLock<Py<PyModule>>; 5] = [PyOnceLock::new(), PyOnceLock::new(), PyOnceLock::new(),
+                                               PyOnceLock::new(), PyOnceLock::new()];
 const NAMES: [&str; 5] = ["builtins", "os.path", "os", "time", "json"];
 const BUILTINS: usize = 0;
 const OSPATH: usize = 1;
@@ -41,28 +42,28 @@ const TIME: usize = 3;
 const JSON: usize = 4;
 
 fn module(py: Python<'_>, k: usize) -> PyResult<&Bound<'_, PyModule>> {
-    Ok(MODS[k].get_or_try_init(py, || py.import_bound(NAMES[k]).map(Bound::unbind))?.bind(py))
+    Ok(MODS[k].get_or_try_init(py, || py.import(NAMES[k]).map(Bound::unbind))?.bind(py))
 }
 
-fn call<'py>(py: Python<'py>, k: usize, name: &Bound<'py, PyString>, args: impl IntoPy<Py<PyTuple>>)
+fn call<'py>(py: Python<'py>, k: usize, name: &Bound<'py, PyString>, args: impl pyo3::call::PyCallArgs<'py>)
              -> PyResult<Bound<'py, PyAny>> {
     module(py, k)?.getattr(name)?.call1(args)
 }
 
 pub(crate) fn int_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    if v.is_exact_instance_of::<PyLong>() {
+    if v.is_exact_instance_of::<PyInt>() {
         return Ok(v.clone());           // int(x) of an int is x itself
     }
-    py.get_type_bound::<PyLong>().call1((v,))
+    py.get_type::<PyInt>().call1((v,))
 }
 
 fn bool_of<'py>(py: Python<'py>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(PyBool::new_bound(py, v.is_truthy()?).to_owned().into_any())
+    Ok(PyBool::new(py, v.is_truthy()?).to_owned().into_any())
 }
 
-fn get<'py>(py: Python<'py>, d: &Bound<'py, PyAny>, key: &Bound<'py, PyString>, default: impl ToPyObject)
+fn get<'py>(py: Python<'py>, d: &Bound<'py, PyAny>, key: &Bound<'py, PyString>, default: impl IntoPy<'py>)
             -> PyResult<Bound<'py, PyAny>> {
-    d.call_method1(intern!(py, "get"), (key, default.to_object(py)))
+    d.call_method1(intern!(py, "get"), (key, default.into_py(py)))
 }
 
 /// registry_setup(NewerFormatError): the class persist.py raises for a format from the future.
@@ -87,7 +88,7 @@ fn newer_error(py: Python<'_>, found: &Bound<'_, PyAny>) -> PyErr {
     let cls = NEWER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.clone_ref(py));
     match cls {
         Some(c) => match c.bind(py).call1((found,)) {
-            Ok(e) => PyErr::from_value_bound(e),
+            Ok(e) => PyErr::from_value(e),
             Err(e) => e,
         },
         None => PyTypeError::new_err("hindsight_native: registry_setup was not called"),
@@ -98,8 +99,8 @@ fn newer_error(py: Python<'_>, found: &Bound<'_, PyAny>) -> PyErr {
 #[pyfunction]
 fn new_uid(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     guard(|| {
-        let u = py.import_bound(intern!(py, "uuid"))?.call_method0(intern!(py, "uuid4"))?;
-        u.getattr(intern!(py, "hex"))?.get_item(PySlice::new_bound(py, 0, 16, 1))
+        let u = py.import(intern!(py, "uuid"))?.call_method0(intern!(py, "uuid4"))?;
+        u.getattr(intern!(py, "hex"))?.get_item(PySlice::new(py, 0, 16, 1))
     })
 }
 
@@ -130,8 +131,8 @@ pub struct Registry {
 
 impl Registry {
     fn fresh(py: Python<'_>) -> PyResult<Self> {
-        let dict = || PyDict::new_bound(py).into_any().unbind();
-        let set = || PySet::empty_bound(py).map(|s| s.into_any().unbind());
+        let dict = || PyDict::new(py).into_any().unbind();
+        let set = || PySet::empty(py).map(|s| s.into_any().unbind());
         Ok(Registry {
             histories: dict(), by_object: dict(), next_seq: 1.into_py(py), use_global: false.into_py(py),
             preserve_modes: true.into_py(py), disabled: set()?, everything: set()?, file_default: false.into_py(py),
@@ -174,7 +175,7 @@ impl Registry {
         guard(|| {
             let py = slf.py();
             // d.get(k); an exact dict and str read directly (#141: 3 to 4 calls a redraw), a subclass's get still called
-            let get = |d: Bound<'py, PyAny>, k: &Bound<'py, PyAny>| match d.downcast_exact::<PyDict>() {
+            let get = |d: Bound<'py, PyAny>, k: &Bound<'py, PyAny>| match d.cast_exact::<PyDict>() {
                 Ok(dd) if k.is_exact_instance_of::<PyString>() => {
                     Ok(dd.get_item(k)?.unwrap_or_else(|| py.None().into_bound(py)))
                 }
@@ -201,7 +202,7 @@ impl Registry {
                 Some(m) => m.bind(py).getattr(intern!(py, "new_uid"))?.call0()?,
                 None => new_uid(py)?,
             };
-            let h = py.get_type_bound::<History>().call1((uid, PyList::new_bound(py, [obj_uid])))?;
+            let h = py.get_type::<History>().call1((uid, PyList::new(py, [obj_uid])))?;
             g!(slf, histories).set_item(h.getattr(intern!(py, "uid"))?, &h)?;
             g!(slf, by_object).set_item(obj_uid, h.getattr(intern!(py, "uid"))?)?;
             Ok(h)
@@ -245,7 +246,7 @@ impl Registry {
     fn all<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         guard(|| {
             let py = slf.py();
-            py.get_type_bound::<PyList>().call1((g!(slf, histories).call_method0(intern!(py, "values"))?,))
+            py.get_type::<PyList>().call1((g!(slf, histories).call_method0(intern!(py, "values"))?,))
         })
     }
 
@@ -297,9 +298,9 @@ impl Registry {
     fn __reduce__(slf: &Bound<'_, Self>) -> PyResult<PyObject> {
         guard(|| {
             let py = slf.py();
-            let state = PyDict::new_bound(py);
+            let state = PyDict::new(py);
             if let Ok(d) = slf.getattr(intern!(py, "__dict__")) {      // a Python subclass's own attributes
-                state.update(d.downcast::<PyDict>()?.as_mapping())?;
+                state.update(d.cast::<PyDict>()?.as_mapping())?;
             }
             for name in RS {
                 state.set_item(name, slf.getattr(*name)?)?;
@@ -310,14 +311,14 @@ impl Registry {
                     state.set_item(name, v)?;
                 }
             }
-            Ok((slf.get_type(), PyTuple::empty_bound(py), state).into_py(py))
+            Ok((slf.get_type(), PyTuple::empty(py), state).into_py(py))
         })
     }
 
     fn __setstate__(slf: &Bound<'_, Self>, state: &Bound<'_, PyDict>) -> PyResult<()> {
         guard(|| {
             for (k, v) in state.iter() {
-                slf.setattr(k.downcast_into::<PyString>()?, v)?;
+                slf.setattr(k.cast_into::<PyString>()?, v)?;
             }
             Ok(())
         })
@@ -336,7 +337,7 @@ impl Registry {
     }
 
     fn __clear__(&mut self) {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             for f in self.fields() {
                 *f = py.None();
             }
@@ -383,7 +384,7 @@ impl FileBytes {
     }
 
     fn __clear__(&mut self) {
-        Python::with_gil(|py| self.fh = py.None())
+        Python::attach(|py| self.fh = py.None())
     }
 }
 
@@ -395,7 +396,7 @@ enum Src<'py> {
 
 impl<'py> Src<'py> {
     fn open(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Self> {
-        if let Ok(f) = b.downcast::<FileBytes>() {
+        if let Ok(f) = b.cast::<FileBytes>() {
             return Ok(Src::File(f.clone()));
         }
         let mv = call(py, BUILTINS, intern!(py, "memoryview"), (b,))?;
@@ -423,14 +424,14 @@ impl<'py> Src<'py> {
     /// The bytes start..stop (in range): a copy, or what the file gives there.
     fn get(&self, py: Python<'py>, start: usize, stop: usize) -> PyResult<Bound<'py, PyBytes>> {
         match self {
-            Src::Mem(b) => Ok(PyBytes::new_bound(py, &b.bytes()[start..stop])),
+            Src::Mem(b) => Ok(PyBytes::new(py, &b.bytes()[start..stop])),
             Src::File(f) => {
                 let fh = f.borrow().fh.clone_ref(py).into_bound(py);
                 if f.borrow().pos != Some(start) {
                     fh.call_method1(intern!(py, "seek"), (start,))?;
                 }
                 let out = fh.call_method1(intern!(py, "read"), (stop - start,))?;
-                let out = out.downcast_into::<PyBytes>()?;
+                let out = out.cast_into::<PyBytes>()?;
                 f.borrow_mut().pos = Some(start + out.as_bytes().len());
                 Ok(out)
             }
@@ -442,7 +443,7 @@ impl<'py> Src<'py> {
         let s = b.as_bytes();
         if s.len() != k {                   // a file that shrank while read: struct's error, as _U32/_U64 raised
             let fmt = if k == 4 { "<I" } else { "<Q" };
-            py.import_bound(intern!(py, "struct"))?.call_method1(intern!(py, "unpack"), (fmt, &b))?;
+            py.import(intern!(py, "struct"))?.call_method1(intern!(py, "unpack"), (fmt, &b))?;
         }
         Ok(s.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64))
     }
@@ -469,17 +470,17 @@ fn registry_from_bytes<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<
             Ok(d) => d,
             Err(e) => {
                 let jde = module(py, JSON)?.getattr(intern!(py, "JSONDecodeError"))?;
-                if !e.is_instance_of::<PyUnicodeDecodeError>(py) && !e.is_instance_bound(py, &jde) {
+                if !e.is_instance_of::<PyUnicodeDecodeError>(py) && !e.is_instance(py, &jde) {
                     return Err(e);
                 }
-                let v = PyValueError::new_err(format!("damaged Hindsight registry header: {}", e.value_bound(py).str()?));
+                let v = PyValueError::new_err(format!("damaged Hindsight registry header: {}", e.value(py).str()?));
                 v.set_cause(py, Some(e));
                 return Err(v);
             }
         };
         let (format, version) = (intern!(py, "format"), intern!(py, "version"));
         let f = get(py, &doc, format, get(py, &doc, version, 1)?)?;
-        let found = int_of(py, &if f.is_truthy()? { f } else { 1i32.to_object(py).into_bound(py) })?;
+        let found = int_of(py, &if f.is_truthy()? { f } else { 1i32.into_py(py).into_bound(py) })?;
         if found.gt(FORMAT_VERSION)? {
             return Err(newer_error(py, &found));
         }
@@ -493,25 +494,25 @@ fn registry_from_bytes<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<
 
         let reg = Bound::new(py, Registry::fresh(py)?)?.into_any();
         let report = settings_from_doc(py, &reg, &doc, &found)?;
-        let max_seq = PyList::new_bound(py, [0]);
-        let strings = PyDict::new_bound(py);     // per load: label, mode, target and kind values shared between steps
+        let max_seq = PyList::new(py, [0]);
+        let strings = PyDict::new(py);     // per load: label, mode, target and kind values shared between steps
         let mut truncated = false;
         let (uid, members, metas_k, crcs_k, n_k) =
             (intern!(py, "uid"), intern!(py, "members"), intern!(py, "metas"), intern!(py, "crcs"), intern!(py, "n_entries"));
-        let history_t = py.get_type_bound::<History>();
-        for hd in get(py, &doc, intern!(py, "histories"), PyList::empty_bound(py))?.iter()? {
+        let history_t = py.get_type::<History>();
+        for hd in get(py, &doc, intern!(py, "histories"), PyList::empty(py))?.try_iter()? {
             let hd = hd?;
             let hid = hd.get_item(uid)?;
-            let mem = py.get_type_bound::<PyList>().call1((get(py, &hd, members, PyList::empty_bound(py))?,))?;
+            let mem = py.get_type::<PyList>().call1((get(py, &hd, members, PyList::empty(py))?,))?;
             let h = history_t.call1((hid, mem))?;
-            let metas = get(py, &hd, metas_k, PyList::empty_bound(py))?;
+            let metas = get(py, &hd, metas_k, PyList::empty(py))?;
             let crcs = hd.call_method1(intern!(py, "get"), (crcs_k,))?;
             let want = int_of(py, &get(py, &hd, n_k, 0)?)?;
             // range(want): a negative count is no steps; past the most a Python list holds, the Python's list of
             // steps fails with MemoryError whatever the memory
             let want: usize = if want.lt(0)? { 0 } else { want.extract().ok().filter(|&w| w <= LIST_MAX)
                 .ok_or_else(|| PyMemoryError::new_err(()))? };
-            let slots = PyList::empty_bound(py);   // per stored step: its Entry, or None when damaged
+            let slots = PyList::empty(py);   // per stored step: its Entry, or None when damaged
             let mut missing = 0;                   // the steps after them, all missing: counted, never listed
             for i in 0..want {
                 if truncated || pos + 8 > size {
@@ -562,28 +563,28 @@ fn settings_from_doc_py<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, doc: &Bou
 
 fn settings_from_doc<'py>(py: Python<'py>, reg: &Bound<'py, PyAny>, doc: &Bound<'py, PyAny>,
                           found: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let report = PyDict::new_bound(py);
+    let report = PyDict::new(py);
     report.set_item(intern!(py, "format"), found)?;
     report.set_item(intern!(py, "writer"), get(py, doc, intern!(py, "writer"), "Hindsight 1.0.0-beta.1 or older")?)?;
     report.set_item(intern!(py, "migrated"), found.lt(FORMAT_VERSION)?)?;
-    report.set_item(intern!(py, "damaged"), PyList::empty_bound(py))?;
+    report.set_item(intern!(py, "damaged"), PyList::empty(py))?;
     reg.setattr(intern!(py, "next_seq"), int_of(py, &get(py, doc, intern!(py, "next_seq"), 1)?)?)?;
     reg.setattr(intern!(py, "use_global"), bool_of(py, &get(py, doc, intern!(py, "use_global"), false)?)?)?;
     reg.setattr(intern!(py, "preserve_modes"), bool_of(py, &get(py, doc, intern!(py, "preserve_modes"), true)?)?)?;
-    let by = get(py, doc, intern!(py, "by_object"), PyDict::new_bound(py))?;
-    reg.setattr(intern!(py, "by_object"), py.get_type_bound::<PyDict>().call1((by,))?)?;
+    let by = get(py, doc, intern!(py, "by_object"), PyDict::new(py))?;
+    reg.setattr(intern!(py, "by_object"), py.get_type::<PyDict>().call1((by,))?)?;
     let saved = doc.call_method1(intern!(py, "get"), (intern!(py, "saved"),))?;
     let saved = if saved.is_instance_of::<PyDict>() {
-        py.get_type_bound::<PyDict>().call1((saved,))?
+        py.get_type::<PyDict>().call1((saved,))?
     } else {
-        PyDict::new_bound(py).into_any()
+        PyDict::new(py).into_any()
     };
     reg.setattr(intern!(py, "saved"), saved)?;
     let sid = doc.call_method1(intern!(py, "get"), (intern!(py, "save_id"),))?;
     reg.setattr(intern!(py, "save_id"), if sid.is_truthy()? { sid.str()?.into_any() } else { py.None().into_bound(py) })?;
     for k in [intern!(py, "disabled"), intern!(py, "everything")] {
         if reg.hasattr(k)? {
-            reg.setattr(k, py.get_type_bound::<PySet>().call1((get(py, doc, k, PyList::empty_bound(py))?,))?)?;
+            reg.setattr(k, py.get_type::<PySet>().call1((get(py, doc, k, PyList::empty(py))?,))?)?;
         }
     }
     reg.setattr(intern!(py, "everything_chosen"), bool_of(py, &get(py, doc, intern!(py, "everything_chosen"), false)?)?)?;
@@ -605,7 +606,7 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
               strings: &Bound<'py, PyAny>, max_seq: &Bound<'py, PyAny>, lost: Option<&Bound<'py, PyAny>>)
               -> PyResult<Bound<'py, PyAny>> {
     if meta.is_none() {
-        let got = blob.get_item(PySlice::full_bound(py)).and_then(|b| crate::types::step_from_bytes(py, &b))
+        let got = blob.get_item(PySlice::full(py)).and_then(|b| crate::types::step_from_bytes(py, &b))
             .and_then(|st| st.bind(py).call_method0(intern!(py, "meta")));     // a Slice gives a copy
         meta = match got {
             Ok(m) => m,
@@ -618,8 +619,8 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
             Err(e) => return Err(e),
         };
     }
-    if let Ok(m) = meta.downcast_exact::<PyDict>() {
-        let sd = strings.downcast_exact::<PyDict>().ok();
+    if let Ok(m) = meta.cast_exact::<PyDict>() {
+        let sd = strings.cast_exact::<PyDict>().ok();
         let keys = [intern!(py, "label"), intern!(py, "mode"), intern!(py, "target"), intern!(py, "kind")];
         for k in keys {                 // equal strings become one object (json makes one per step)
             let v = match m.get_item(&k)? {
@@ -642,8 +643,8 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
     // max_seq[0] = max(max_seq[0], int(meta.get("seq", 0))), its TypeError, ValueError and AttributeError ignored
     let seq = || -> PyResult<()> {
         let cur = max_seq.get_item(0)?;
-        let s = match meta.downcast_exact::<PyDict>() {       // meta.get("seq", 0); a dict's own get without a call
-            Ok(m) => m.get_item(intern!(py, "seq"))?.unwrap_or_else(|| 0i32.to_object(py).into_bound(py)),
+        let s = match meta.cast_exact::<PyDict>() {       // meta.get("seq", 0); a dict's own get without a call
+            Ok(m) => m.get_item(intern!(py, "seq"))?.unwrap_or_else(|| 0i32.into_py(py).into_bound(py)),
             Err(_) => meta.call_method1(intern!(py, "get"), (intern!(py, "seq"), 0))?,
         };
         let s = int_of(py, &s)?;
@@ -655,7 +656,7 @@ fn entry<'py>(py: Python<'py>, blob: &Bound<'py, PyAny>, mut meta: Bound<'py, Py
         r => r?,
     }
     // Entry(blob=blob, meta=meta, crc=crc), its arguments in their order (step, blob, meta, crc): no keyword dict
-    py.get_type_bound::<Entry>().call1((py.None(), blob, meta, crc))
+    py.get_type::<Entry>().call1((py.None(), blob, meta, crc))
 }
 
 /// put_history(reg, h, hd, slots, report): history `h` from its saved header and its steps (None where one is
@@ -675,7 +676,7 @@ fn put_history(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd:
     let c = int_of(py, &get(py, hd, intern!(py, "cursor"), want)?)?;
     let saved_cursor: usize = if c.gt(want)? { want } else if c.gt(0)? { c.extract()? } else { 0 };
     let mut bad = Vec::new();
-    for (i, e) in slots.iter()?.enumerate() {
+    for (i, e) in slots.try_iter()?.enumerate() {
         if e?.is_none() {
             bad.push(i);
         }
@@ -698,14 +699,14 @@ fn put_history(py: Python<'_>, reg: &Bound<'_, PyAny>, h: &Bound<'_, PyAny>, hd:
         let late = bad.iter().find(|&&i| i >= saved_cursor).copied();
         let lo = early.map_or(0, |i| i + 1);
         let hi = late.unwrap_or(want);
-        let entries = slots.get_item(PySlice::new_bound(py, lo as isize, hi as isize, 1))?;
+        let entries = slots.get_item(PySlice::new(py, lo as isize, hi as isize, 1))?;
         if !mt.is_none() {
             mt = if mt.ge(lo)? && mt.le(hi)? { mt.sub(lo)? } else { py.None().into_bound(py) };
         }
         let kept = entries.len()?;
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item(intern!(py, "uid"), h.getattr(intern!(py, "uid"))?)?;
-        d.set_item(intern!(py, "members"), py.get_type_bound::<PyList>().call1((h.getattr(intern!(py, "members"))?,))?)?;
+        d.set_item(intern!(py, "members"), py.get_type::<PyList>().call1((h.getattr(intern!(py, "members"))?,))?)?;
         d.set_item(intern!(py, "kept"), kept)?;
         d.set_item(intern!(py, "lost"), want - kept)?;
         d.set_item(intern!(py, "before_saved"), early.is_some())?;
@@ -746,7 +747,7 @@ pub(crate) fn clamp_hist(py: Python<'_>, h: &Bound<'_, PyAny>) -> PyResult<()> {
 }
 
 // --------------------------------------------------------------------------- the history folder
-fn path_fn<'py>(py: Python<'py>, name: &Bound<'py, PyString>, args: impl IntoPy<Py<PyTuple>>)
+fn path_fn<'py>(py: Python<'py>, name: &Bound<'py, PyString>, args: impl pyo3::call::PyCallArgs<'py>)
                 -> PyResult<Bound<'py, PyAny>> {
     call(py, OSPATH, name, args)
 }
@@ -778,7 +779,7 @@ fn load_sidecar<'py>(py: Python<'py>, blend_path: &Bound<'py, PyAny>) -> PyResul
         if !path_fn(py, intern!(py, "isfile"), (&path,))?.is_truthy()? {
             return Ok(py.None().into_bound(py));
         }
-        let kw = PyDict::new_bound(py);
+        let kw = PyDict::new(py);
         kw.set_item(intern!(py, "buffering"), 1 << 20)?;    // the steps are read one by one
         let fh = module(py, BUILTINS)?.getattr(intern!(py, "open"))?.call((path, "rb"), Some(&kw))?;
         let r = FileBytes::new(py, &fh).and_then(|f| Bound::new(py, f)).and_then(|f| registry_from_bytes(py, f.as_any()));

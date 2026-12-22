@@ -12,12 +12,13 @@
 //! under DAZ): so the result is the same and the exceptions are CPython's own, word for word (owner point 6 of
 //! #144, provisional). No Python JSON runs while a step's values are of the types the add-on writes.
 
+use crate::{IntoPy, PyObject};
 use std::io::Write;
 use std::ptr::addr_of_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use pyo3::intern;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyFloat, PyModule, PyTuple};
 
 use super::*;
@@ -28,7 +29,7 @@ const MAX_DEPTH: u32 = 200;
 struct Bail;
 type R<T> = Result<T, Bail>;
 
-const FALLBACK: &str = r#"
+const FALLBACK: &std::ffi::CStr = cr#"
 import json
 from json.decoder import _CONSTANTS
 
@@ -107,16 +108,16 @@ def extra(raw):
         raise CorruptStep(f"step blob: bad header ({e})") from e
 "#;
 
-static PY: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static EXACT: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static PY: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static EXACT: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 static MISSING: AtomicPtr<ffi::PyObject> = AtomicPtr::new(std::ptr::null_mut());
 static DATACHANGE: AtomicPtr<ffi::PyObject> = AtomicPtr::new(std::ptr::null_mut());
 
 fn fallback(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     Ok(PY
         .get_or_try_init(py, || -> PyResult<Py<PyModule>> {
-            let m = PyModule::from_code_bound(py, FALLBACK, "hindsight_native/stepjson.py", "hindsight_native._stepjson")?;
-            m.setattr("CorruptStep", py.get_type_bound::<CorruptStep>())?;
+            let m = PyModule::from_code(py, FALLBACK, c"hindsight_native/stepjson.py", c"hindsight_native._stepjson")?;
+            m.setattr("CorruptStep", py.get_type::<CorruptStep>())?;
             m.setattr("json", exact(py)?)?; // its dumps and loads: floats exact under DAZ, json itself elsewhere
             Ok(m.unbind())
         })?
@@ -128,8 +129,8 @@ fn fallback(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
 pub(crate) fn exact(py: Python<'_>) -> PyResult<&Bound<'_, PyModule>> {
     Ok(EXACT
         .get_or_try_init(py, || {
-            let src = include_str!("exactjson.py");
-            PyModule::from_code_bound(py, src, "hindsight_native/exactjson.py", "hindsight_native._exactjson")
+            let src = pyo3::ffi::c_str!(include_str!("exactjson.py"));
+            PyModule::from_code(py, src, c"hindsight_native/exactjson.py", c"hindsight_native._exactjson")
                 .map(Bound::unbind)
         })?
         .bind(py))
@@ -442,7 +443,7 @@ impl<'a, 'py> Parser<'a, 'py> {
                     return Err(Bail);
                 }
                 self.i += 1;
-                let d = PyDict::new_bound(py);
+                let d = PyDict::new(py);
                 self.ws();
                 if self.peek() == Some(b'}') {
                     self.i += 1;
@@ -480,7 +481,7 @@ impl<'a, 'py> Parser<'a, 'py> {
                     return Err(Bail);
                 }
                 self.i += 1;
-                let l = PyList::empty_bound(py);
+                let l = PyList::empty(py);
                 self.ws();
                 if self.peek() == Some(b']') {
                     self.i += 1;
@@ -556,7 +557,7 @@ impl<'a, 'py> Parser<'a, 'py> {
         let txt = unsafe { std::str::from_utf8_unchecked(&self.s[st..self.i]) };
         if float {
             let x: f64 = txt.parse().map_err(|_| Bail)?;
-            Ok(PyFloat::new_bound(self.py, x).into_any())
+            Ok(PyFloat::new(self.py, x).into_any())
         } else if txt.len() <= 18 {
             let v: i64 = txt.parse().map_err(|_| Bail)?;
             Ok(v.into_py(self.py).into_bound(self.py))
@@ -593,7 +594,7 @@ impl<'a, 'py> Parser<'a, 'py> {
                     // SAFETY: the whole input was checked to be UTF-8, and a quote ends a character
                     let s = unsafe { std::str::from_utf8_unchecked(&self.s[st..self.i]) };
                     self.i += 1;
-                    return Ok(PyString::new_bound(self.py, s));
+                    return Ok(PyString::new(self.py, s));
                 }
                 b'\\' => break,
                 c if c < 0x20 => return Err(Bail),
@@ -605,7 +606,7 @@ impl<'a, 'py> Parser<'a, 'py> {
             match self.peek().ok_or(Bail)? {
                 b'"' => {
                     self.i += 1;
-                    return Ok(PyString::new_bound(self.py, &buf));
+                    return Ok(PyString::new(self.py, &buf));
                 }
                 b'\\' => {
                     let c = match self.s.get(self.i + 1).ok_or(Bail)? {
@@ -656,7 +657,7 @@ impl<'a, 'py> Parser<'a, 'py> {
 
 /// json.loads(bytes(b).decode("utf-8")) for exact bytes holding plain JSON, else Bail.
 fn parse<'py>(b: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
-    let b = b.downcast_exact::<PyBytes>().map_err(|_| Bail)?;
+    let b = b.cast_exact::<PyBytes>().map_err(|_| Bail)?;
     let s = b.as_bytes();
     std::str::from_utf8(s).map_err(|_| Bail)?;
     let mut p = Parser { py: b.py(), s, i: 0 };
@@ -672,26 +673,26 @@ fn parse<'py>(b: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
 /// _dec_value of a freshly parsed value.
 fn dec<'py>(v: Bound<'py, PyAny>, missing: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
     let py = v.py();
-    if let Ok(d) = v.downcast_exact::<PyDict>() {
+    if let Ok(d) = v.cast_exact::<PyDict>() {
         if d.len() != 1 {
             return Err(Bail);
         }
         if let Ok(Some(m)) = d.get_item("$") {
-            return match m.downcast_exact::<PyString>() {
+            return match m.cast_exact::<PyString>() {
                 Ok(s) if s.to_str().map_err(|_| Bail)? == "missing" => Ok(missing.clone()),
                 _ => Err(Bail),
             };
         }
         let inner = d.get_item("$d").map_err(|_| Bail)?.ok_or(Bail)?;
-        let inner = inner.downcast_exact::<PyDict>().map_err(|_| Bail)?;
-        let out = PyDict::new_bound(py);
+        let inner = inner.cast_exact::<PyDict>().map_err(|_| Bail)?;
+        let out = PyDict::new(py);
         for (k, x) in inner.iter() {
             out.set_item(k, dec(x, missing)?).map_err(|_| Bail)?;
         }
         return Ok(out.into_any());
     }
-    if let Ok(l) = v.downcast_exact::<PyList>() {
-        let out = PyList::empty_bound(py);
+    if let Ok(l) = v.cast_exact::<PyList>() {
+        let out = PyList::empty(py);
         for x in l.iter() {
             out.append(dec(x, missing)?).map_err(|_| Bail)?;
         }
@@ -701,7 +702,7 @@ fn dec<'py>(v: Bound<'py, PyAny>, missing: &Bound<'py, PyAny>) -> R<Bound<'py, P
 }
 
 fn exact_list<'a, 'py>(v: &'a Bound<'py, PyAny>, n: Option<usize>) -> R<&'a Bound<'py, PyList>> {
-    let l = v.downcast_exact::<PyList>().map_err(|_| Bail)?;
+    let l = v.cast_exact::<PyList>().map_err(|_| Bail)?;
     match n {
         Some(n) if l.len() != n => Err(Bail),
         _ => Ok(l),
@@ -711,14 +712,14 @@ fn exact_list<'a, 'py>(v: &'a Bound<'py, PyAny>, n: Option<usize>) -> R<&'a Boun
 fn records_fast<'py>(b: &Bound<'py, PyAny>, missing: &Bound<'py, PyAny>, dc: &Bound<'py, PyAny>) -> R<Bound<'py, PyAny>> {
     let py = b.py();
     let top = parse(b)?;
-    let out = PyList::empty_bound(py);
+    let out = PyList::empty(py);
     for rec in exact_list(&top, None)?.iter() {
         let rec = exact_list(&rec, Some(3))?;
         let (a, t, ch) = (rec.get_item(0).map_err(|_| Bail)?, rec.get_item(1).map_err(|_| Bail)?, rec.get_item(2).map_err(|_| Bail)?);
         if !a.is_exact_instance_of::<PyString>() || !t.is_exact_instance_of::<PyString>() {
             return Err(Bail);
         }
-        let changes = PyDict::new_bound(py);
+        let changes = PyDict::new(py);
         for c in exact_list(&ch, None)?.iter() {
             let c = exact_list(&c, Some(3))?;
             let p = c.get_item(0).map_err(|_| Bail)?;
@@ -727,7 +728,7 @@ fn records_fast<'py>(b: &Bound<'py, PyAny>, missing: &Bound<'py, PyAny>, dc: &Bo
             }
             let o = dec(c.get_item(1).map_err(|_| Bail)?, missing)?;
             let n = dec(c.get_item(2).map_err(|_| Bail)?, missing)?;
-            changes.set_item(p, PyTuple::new_bound(py, [o, n])).map_err(|_| Bail)?;
+            changes.set_item(p, PyTuple::new(py, [o, n])).map_err(|_| Bail)?;
         }
         out.append(dc.call1((a, t, changes)).map_err(|_| Bail)?).map_err(|_| Bail)?;
     }
@@ -758,7 +759,7 @@ fn json_dumps<'py>(py: Python<'py>, obj: &Bound<'py, PyAny>) -> PyResult<Bound<'
         let mut out = Vec::with_capacity(64);
         // SAFETY: obj is borrowed for the call, the GIL is held
         match unsafe { enc(obj.as_ptr(), &mut out, 0) } {
-            Ok(()) => Ok(PyBytes::new_bound(py, &out).into_any()),
+            Ok(()) => Ok(PyBytes::new(py, &out).into_any()),
             Err(Bail) => slow(py, "dumps", obj),
         }
     })
@@ -780,7 +781,7 @@ pub(crate) fn journal_dumps(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<
     // SAFETY: obj is borrowed for the call, the GIL is held
     match unsafe { enc(obj.as_ptr(), &mut out, 0) } {
         Ok(()) => Ok(out),
-        Err(Bail) => Ok(slow(py, "journal_dumps", obj)?.downcast_into::<PyBytes>()?.as_bytes().to_vec()),
+        Err(Bail) => Ok(slow(py, "journal_dumps", obj)?.cast_into::<PyBytes>()?.as_bytes().to_vec()),
     }
 }
 
@@ -791,7 +792,7 @@ fn records_to_bytes<'py>(py: Python<'py>, records: &Bound<'py, PyAny>) -> PyResu
         let mut out = Vec::with_capacity(256);
         // SAFETY: records is borrowed for the call, the GIL is held
         match unsafe { enc_records(py, records.as_ptr(), &mut out)? } {
-            Ok(()) => Ok(PyBytes::new_bound(py, &out).into_any()),
+            Ok(()) => Ok(PyBytes::new(py, &out).into_any()),
             Err(Bail) => slow(py, "records_to_bytes", records),
         }
     })
@@ -812,9 +813,9 @@ fn records_from_bytes<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<B
 }
 
 fn extra<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(b) = raw.downcast_exact::<PyBytes>() {
+    if let Ok(b) = raw.cast_exact::<PyBytes>() {
         if b.as_bytes().is_empty() {
-            return Ok(PyDict::new_bound(py).into_any());
+            return Ok(PyDict::new(py).into_any());
         }
         if let Ok(v) = parse(raw) {
             if v.is_exact_instance_of::<PyDict>() {
@@ -836,7 +837,7 @@ fn step_extra<'py>(py: Python<'py>, raw: &Bound<'py, PyAny>) -> PyResult<Bound<'
 pub(crate) fn read_header<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let r = step::step_info(py, b)?.into_bound(py);
     guard(|| {
-        let r = r.downcast::<PyTuple>()?;
+        let r = r.cast::<PyTuple>()?;
         let g = |i: usize| r.get_item(i);
         if g(0)?.extract::<u8>()? == 1 {
             let h = g(1)?;
@@ -845,12 +846,12 @@ pub(crate) fn read_header<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResu
                 Err(Bail) => slow(py, "loads", &h),
             };
         }
-        let meta = PyDict::new_bound(py);
+        let meta = PyDict::new(py);
         for (k, i) in [("seq", 2), ("label", 4), ("mode", 5), ("target", 6), ("time", 3), ("kind", 1)] {
             meta.set_item(k, g(i)?)?;
         }
         meta.set_item("extra", extra(py, &g(7)?)?)?;
-        let out = PyDict::new_bound(py);
+        let out = PyDict::new(py);
         out.set_item("v", 3)?;
         out.set_item("meta", meta)?;
         for (k, i) in [("deltas", 8), ("before", 9), ("after", 10)] {
@@ -860,10 +861,10 @@ pub(crate) fn read_header<'py>(py: Python<'py>, b: &Bound<'py, PyAny>) -> PyResu
         if snaps.is_none() {
             out.set_item("snaps", snaps)?;
         } else {
-            let l = PyList::empty_bound(py);
-            for un in snaps.iter()? {
+            let l = PyList::empty(py);
+            for un in snaps.try_iter()? {
                 let un = un?;
-                l.append(PyList::new_bound(py, [un.get_item(0)?, un.get_item(1)?]))?;
+                l.append(PyList::new(py, [un.get_item(0)?, un.get_item(1)?]))?;
             }
             out.set_item("snaps", l)?;
         }

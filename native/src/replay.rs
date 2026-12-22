@@ -4,11 +4,12 @@
 //! objects; every function does what the Python did, in the same order, through the same Python operations (the
 //! bookkeeping dicts and sets are Python's too, so keys compare and hash as they did), so results, exceptions and
 //! what a failed replay leaves behind are the reference's. The GIL is held throughout (rule 3: no other thread).
+use crate::{IntoPy, PyObject};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyAttributeError, PyException, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyModule, PySet, PySlice, PyString, PyTuple};
 
 use crate::guard;
@@ -26,7 +27,7 @@ macro_rules! s {
 }
 
 fn num(py: Python<'_>, v: isize) -> Bound<'_, PyAny> {
-    v.to_object(py).into_bound(py)
+    v.into_py(py).into_bound(py)
 }
 
 /// getattr(o, name, None)
@@ -50,7 +51,7 @@ fn has<'py>(o: &Bound<'py, PyAny>, name: &Bound<'py, PyString>) -> PyResult<bool
 /// d.get(key, default): an exact dict's own lookup, anything else's get method.
 fn get<'py>(d: &Bound<'py, PyAny>, key: &Bound<'py, PyAny>, default: &Bound<'py, PyAny>)
             -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(dd) = d.downcast_exact::<PyDict>() {
+    if let Ok(dd) = d.cast_exact::<PyDict>() {
         return Ok(dd.get_item(key)?.unwrap_or_else(|| default.clone()));
     }
     d.call_method1(intern!(d.py(), "get"), (key, default))
@@ -58,30 +59,30 @@ fn get<'py>(d: &Bound<'py, PyAny>, key: &Bound<'py, PyAny>, default: &Bound<'py,
 
 /// x or {}
 fn or_dict<'py>(x: Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(if x.is_truthy()? { x } else { PyDict::new_bound(x.py()).into_any() })
+    Ok(if x.is_truthy()? { x } else { PyDict::new(x.py()).into_any() })
 }
 
 /// o[:stop] and o[start:], with Python's slice of any int
 fn head<'py>(o: &Bound<'py, PyAny>, stop: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    o.get_item(o.py().get_type_bound::<PySlice>().call1((o.py().None(), stop))?)
+    o.get_item(o.py().get_type::<PySlice>().call1((o.py().None(), stop))?)
 }
 
 fn tail<'py>(o: &Bound<'py, PyAny>, start: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    o.get_item(o.py().get_type_bound::<PySlice>().call1((start, o.py().None()))?)
+    o.get_item(o.py().get_type::<PySlice>().call1((start, o.py().None()))?)
 }
 
 /// list(x)
 fn list_of<'py>(x: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    x.py().get_type_bound::<PyList>().call1((x,))
+    x.py().get_type::<PyList>().call1((x,))
 }
 
 fn len_of<'py>(o: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    Ok(o.len()?.to_object(o.py()).into_bound(o.py()))
+    Ok(o.len()?.into_py(o.py()).into_bound(o.py()))
 }
 
 /// d.setdefault(v, v)
 fn setdefault<'py>(d: &Bound<'py, PyAny>, v: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(dd) = d.downcast_exact::<PyDict>() {
+    if let Ok(dd) = d.cast_exact::<PyDict>() {
         if let Some(s) = dd.get_item(v)? {
             return Ok(s);
         }
@@ -91,21 +92,21 @@ fn setdefault<'py>(d: &Bound<'py, PyAny>, v: &Bound<'py, PyAny>) -> PyResult<Bou
     d.call_method1(intern!(d.py(), "setdefault"), (v, v))
 }
 
-static UNPACK: GILOnceCell<PyObject> = GILOnceCell::new();
+static UNPACK: PyOnceLock<PyObject> = PyOnceLock::new();
 
 /// `rtype, header, payload = r`: an exact 3-tuple directly, anything else through Python's own unpacking (its
 /// messages are the interpreter's).
 fn unpack3<'py>(r: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     let py = r.py();
-    let t = match r.downcast_exact::<PyTuple>() {
+    let t = match r.cast_exact::<PyTuple>() {
         Ok(t) if t.len() == 3 => t.clone(),
         _ => {
             let f = UNPACK.get_or_try_init(py, || -> PyResult<PyObject> {
-                let m = PyModule::from_code_bound(py, "def unpack(r):\n    a, b, c = r\n    return a, b, c\n",
-                                                  "hindsight_native_replay.py", "hindsight_native_replay")?;
+                let m = PyModule::from_code(py, c"def unpack(r):\n    a, b, c = r\n    return a, b, c\n",
+                                                  c"hindsight_native_replay.py", c"hindsight_native_replay")?;
                 Ok(m.getattr("unpack")?.unbind())
             })?;
-            f.bind(py).call1((r,))?.downcast_into::<PyTuple>()?
+            f.bind(py).call1((r,))?.cast_into::<PyTuple>()?
         }
     };
     Ok((t.get_item(0)?, t.get_item(1)?, t.get_item(2)?))
@@ -116,7 +117,7 @@ fn save_point_of<'py>(records: &Bound<'py, PyAny>, rid: &Bound<'py, PyAny>) -> P
     let py = records.py();
     let none = py.None().into_bound(py);
     let mut at = -1;
-    for (i, r) in records.iter()?.enumerate() {
+    for (i, r) in records.try_iter()?.enumerate() {
         let (rtype, header, _p) = unpack3(&r?)?;
         if rtype.eq(s!(py, "SAVE"))?
             || (rid.is_truthy()? && rtype.eq(s!(py, "META"))? && !get(&header, s!(py, "hist"), &none)?.is_truthy()?
@@ -144,7 +145,7 @@ fn journal_belongs<'py>(reg: &Bound<'py, PyAny>, records: &Bound<'py, PyAny>) ->
         let at = save_point_of(records, &rid)?;
         if at < 0 {
             let r = !records.is_truthy()? || rid.is_none();
-            return Ok(PyBool::new_bound(py, r).to_owned().into_any());
+            return Ok(PyBool::new(py, r).to_owned().into_any());
         }
         let (rtype, header, _p) = unpack3(&records.get_item(at)?)?;
         let header = or_dict(header)?;
@@ -161,21 +162,21 @@ fn entry_of<'py>(payload: &Bound<'py, PyAny>, strings: &Bound<'py, PyAny>, decod
     let blob = if payload.is_exact_instance_of::<PyBytes>() {
         payload.clone()
     } else {
-        py.get_type_bound::<PyBytes>().call1((payload,))?
+        py.get_type::<PyBytes>().call1((payload,))?
     };
     let meta = match read_header(py, &blob).and_then(|d| get(&d, s!(py, "meta"), &py.None().into_bound(py))) {
         Ok(m) => m,
         Err(e) if e.is_instance_of::<PyException>(py) => py.None().into_bound(py),
         Err(e) => return Err(e),
     };
-    let m = match meta.downcast_exact::<PyDict>() {
+    let m = match meta.cast_exact::<PyDict>() {
         Ok(m) if m.contains(s!(py, "seq"))? && m.contains(s!(py, "target"))? => m,
         _ => {
             let step = match decode {
                 Some(f) => f.call1((&blob,))?,
                 None => step_from_bytes(py, &blob)?.into_bound(py),
             };
-            return py.get_type_bound::<Entry>().call1((step,));
+            return py.get_type::<Entry>().call1((step,));
         }
     };
     for k in SHARED_META {
@@ -185,7 +186,7 @@ fn entry_of<'py>(payload: &Bound<'py, PyAny>, strings: &Bound<'py, PyAny>, decod
             }
         }
     }
-    py.get_type_bound::<Entry>().call1((py.None(), &blob, m))
+    py.get_type::<Entry>().call1((py.None(), &blob, m))
 }
 
 /// journal_entry(payload, strings, decode): a journaled step as an Entry holding its bytes, the meta read from the
@@ -249,13 +250,13 @@ impl<'py> Replay<'py> {
         let mut members = get(self.known_members.as_any(), uid, &self.none())?;
         if !members.is_truthy()? {
             members = match target {
-                Some(t) if t.is_truthy()? => PyList::new_bound(py, [t]).into_any(),
-                _ => PyList::empty_bound(py).into_any(),
+                Some(t) if t.is_truthy()? => PyList::new(py, [t]).into_any(),
+                _ => PyList::empty(py).into_any(),
             };
         }
-        let h = py.get_type_bound::<History>().call1((uid, list_of(&members)?))?;
+        let h = py.get_type::<History>().call1((uid, list_of(&members)?))?;
         self.reg.getattr(intern!(py, "histories"))?.set_item(uid, &h)?;
-        for m in members.iter()? {     // only real object uids (History may default members to [uid])
+        for m in members.try_iter()? {     // only real object uids (History may default members to [uid])
             self.reg.getattr(intern!(py, "by_object"))?.call_method1(intern!(py, "setdefault"), (m?, uid))?;
         }
         Ok(h)
@@ -276,8 +277,8 @@ impl<'py> Replay<'py> {
             }
             return Ok(());
         }
-        let flags = PyList::empty_bound(py);
-        for e in head(&h.getattr(entries)?, &n)?.iter()? {
+        let flags = PyList::empty(py);
+        for e in head(&h.getattr(entries)?, &n)?.try_iter()? {
             flags.append(get(self.home.as_any(), &e?.getattr(intern!(py, "seq"))?, &self.none())?)?;
         }
         let mut p = 0usize;
@@ -288,8 +289,8 @@ impl<'py> Replay<'py> {
             }
             p += 1;
         }
-        let back = PySet::empty_bound(py)?;
-        for e in head(&h.getattr(entries)?, &n)?.iter()? {
+        let back = PySet::empty(py)?;
+        for e in head(&h.getattr(entries)?, &n)?.try_iter()? {
             back.add(e?.getattr(intern!(py, "seq"))?)?;
         }
         let mut ok = whole.is_truthy()? && need.le(&back)?;
@@ -314,10 +315,10 @@ impl<'py> Replay<'py> {
         } else {        // the steps of the file's state aren't one run at the start: no place for it
             let total = get(self.stopped.as_any(), &h.getattr(uid)?, &num(py, 0))?.add(len_of(&h.getattr(entries)?)?)?;
             self.stopped.set_item(h.getattr(uid)?, total)?;
-            for e in h.getattr(entries)?.iter()? {
+            for e in h.getattr(entries)?.try_iter()? {
                 self.left_ops.add(group_of(&e?)?)?;
             }
-            h.setattr(entries, PyList::empty_bound(py))?;
+            h.setattr(entries, PyList::empty(py))?;
             h.setattr(cursor, 0)?;
         }
         clamp_hist(py, h)
@@ -333,14 +334,14 @@ impl<'py> Replay<'py> {
         let zero = num(py, 0);
         let (entries, cursor, seq) = (intern!(py, "entries"), intern!(py, "cursor"), intern!(py, "seq"));
         let (stopped, home, resets, left_ops) = (&self.stopped, &self.home, &self.resets, &self.left_ops);
-        let strings = PyDict::new_bound(py);  // label, mode, target and kind values shared between the steps
+        let strings = PyDict::new(py);  // label, mode, target and kind values shared between the steps
         let start = save_point_of(records, &attr_or_none(&self.reg, intern!(py, "save_id"))?)? + 1;
         let mut owner = if start != 0 {
             get(&or_dict(records.get_item(start - 1)?.get_item(1)?)?, s!(py, "s"), &none)?
         } else {
             none.clone()
         };
-        for r in head(records, &num(py, start))?.iter()? {
+        for r in head(records, &num(py, start))?.try_iter()? {
             let (rtype, header, _p) = unpack3(&r?)?;
             if rtype.eq(s!(py, "META"))? && get(&header, s!(py, "hist"), &none)?.is_truthy()?
                 && !get(&header, s!(py, "members"), &none)?.is_none()
@@ -349,14 +350,14 @@ impl<'py> Replay<'py> {
                 self.known_members.set_item(header.get_item(s!(py, "hist"))?, members)?;
             }
         }
-        let skew = PyDict::new_bound(py);      // uid -> steps kept at the head that the session had dropped
-        let live = PyDict::new_bound(py);      // uid -> the session's own cursor, in the recovered history
+        let skew = PyDict::new(py);      // uid -> steps kept at the head that the session had dropped
+        let live = PyDict::new(py);      // uid -> the session's own cursor, in the recovered history
         // (history, replayed in full?, file's steps) of those a join cleared just before
         let mut absorbed: Vec<(Bound<'py, PyAny>, bool, Bound<'py, PySet>)> = Vec::new();
-        let kept = PyTuple::new_bound(py, ["RESET", "META", "STEP"]);
+        let kept = PyTuple::new(py, ["RESET", "META", "STEP"]);
         let mut max_seq: Option<Bound<'py, PyAny>> = None;
         let mut applied = 0usize;
-        for r in tail(records, &num(py, start))?.iter()? {
+        for r in tail(records, &num(py, start))?.try_iter()? {
             let (rtype, header, payload) = unpack3(&r?)?;
             let header = or_dict(header)?;
             let uid = get(&header, s!(py, "hist"), &none)?;
@@ -482,57 +483,57 @@ impl<'py> Replay<'py> {
                 } else {
                     int_of(py, &at)?.add(skew_of(&uid)?)?
                 };
-                for (i, e) in h.getattr(entries)?.iter()?.enumerate() {
+                for (i, e) in h.getattr(entries)?.try_iter()?.enumerate() {
                     let e = e?;
-                    let v = PyTuple::new_bound(py, [num(py, i as isize).rich_compare(h.getattr(cursor)?, CompareOp::Lt)?,
-                                                    PyBool::new_bound(py, clean).to_owned().into_any()]);
+                    let v = PyTuple::new(py, [num(py, i as isize).rich_compare(h.getattr(cursor)?, CompareOp::Lt)?,
+                                                    PyBool::new(py, clean).to_owned().into_any()]);
                     home.set_item(e.getattr(seq)?, v)?;
                 }
-                let infile = PySet::empty_bound(py)?;
-                for e in head(&h.getattr(entries)?, &h.getattr(cursor)?)?.iter()? {
+                let infile = PySet::empty(py)?;
+                for e in head(&h.getattr(entries)?, &h.getattr(cursor)?)?.try_iter()? {
                     infile.add(e?.getattr(seq)?)?;
                 }
                 let synced = |p: Python<'py>| -> PyResult<Bound<'py, PyAny>> {
                     if clean {
                         where_.rich_compare(h.getattr(cursor)?, CompareOp::Eq)
                     } else {
-                        Ok(PyBool::new_bound(p, false).to_owned().into_any())
+                        Ok(PyBool::new(p, false).to_owned().into_any())
                     }
                 };
                 if at.is_none() && !header.contains(s!(py, "mesh"))? {
                     // a join (joinsep writes no "at"): the histories it cleared just before go into this one
                     let whole = clean && absorbed.iter().all(|a| a.1);
-                    let others = PyTuple::new_bound(py, absorbed.iter().map(|a| a.2.clone()));
+                    let others = PyTuple::new(py, absorbed.iter().map(|a| a.2.clone()));
                     let need = infile.call_method1(intern!(py, "union"), others)?;
-                    let st = PyList::new_bound(py, [synced(py)?, zero.clone(),
-                                                    PyBool::new_bound(py, whole).to_owned().into_any(), need]);
+                    let st = PyList::new(py, [synced(py)?, zero.clone(),
+                                                    PyBool::new(py, whole).to_owned().into_any(), need]);
                     resets.set_item(&uid, st)?;
                     absorbed.push((uid.clone(), clean, infile));
                 } else {
-                    let st = PyList::new_bound(py, [synced(py)?, zero.clone(),
-                                                    PyBool::new_bound(py, true).to_owned().into_any(),
-                                                    PySet::empty_bound(py)?.into_any()]);
+                    let st = PyList::new(py, [synced(py)?, zero.clone(),
+                                                    PyBool::new(py, true).to_owned().into_any(),
+                                                    PySet::empty(py)?.into_any()]);
                     resets.set_item(&uid, st)?;
                 }
                 let prints = get(&header, s!(py, "mesh"), &none)?;  // cleared at load: a mesh changed outside
                 let saved = intern!(py, "saved");
                 if prints.is_instance_of::<PyDict>() && attr_or_none(&self.reg, saved)?.is_instance_of::<PyDict>() {
-                    for item in prints.call_method0(intern!(py, "items"))?.iter()? {
+                    for item in prints.call_method0(intern!(py, "items"))?.try_iter()? {
                         let (m, fp): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item?.extract()?;
                         let rec = get(&self.reg.getattr(saved)?, &m, &none)?;
                         let v = if rec.is_instance_of::<PyDict>() {
-                            let kw = PyDict::new_bound(py);
+                            let kw = PyDict::new(py);
                             kw.set_item(s!(py, "mesh"), &fp)?;
-                            py.get_type_bound::<PyDict>().call((rec,), Some(&kw))?
+                            py.get_type::<PyDict>().call((rec,), Some(&kw))?
                         } else {
-                            let d = PyDict::new_bound(py);
+                            let d = PyDict::new(py);
                             d.set_item(s!(py, "mesh"), &fp)?;
                             d.into_any()
                         };
                         self.reg.getattr(saved)?.set_item(&m, v)?;
                     }
                 }
-                h.setattr(entries, PyList::empty_bound(py))?;
+                h.setattr(entries, PyList::empty(py))?;
                 h.setattr(cursor, 0)?;
                 h.setattr(intern!(py, "morph_target"), py.None())?;
                 if skew.contains(&uid)? {
@@ -588,7 +589,7 @@ impl<'py> Replay<'py> {
                     let members = intern!(py, "members");
                     h.setattr(members, list_of(&header.get_item(s!(py, "members"))?)?)?;
                     self.known_members.set_item(&uid, list_of(&h.getattr(members)?)?)?;
-                    for m in h.getattr(members)?.iter()? {
+                    for m in h.getattr(members)?.try_iter()? {
                         self.reg.getattr(intern!(py, "by_object"))?.set_item(m?, &uid)?;
                     }
                 }
@@ -612,7 +613,7 @@ impl<'py> Replay<'py> {
         // A crash in the middle of a join can leave an object pointing at a history that no longer lists it: it
         // stays that object's history.
         let by_object = intern!(py, "by_object");
-        for item in list_of(&self.reg.getattr(by_object)?.call_method0(intern!(py, "items"))?)?.iter()? {
+        for item in list_of(&self.reg.getattr(by_object)?.call_method0(intern!(py, "items"))?)?.try_iter()? {
             let (m, u): (Bound<'py, PyAny>, Bound<'py, PyAny>) = item?.extract()?;
             let h = get(&self.reg.getattr(intern!(py, "histories"))?, &u, &none)?;
             if h.is_none() {
@@ -623,16 +624,16 @@ impl<'py> Replay<'py> {
         }
         // One operation is one global position: no history keeps a step of an operation that lost a step elsewhere,
         // nor what comes after it. Steps of the file's state (before the cursor) are never touched.
-        let range = py.import_bound("builtins")?.getattr(intern!(py, "range"))?;
+        let range = py.import("builtins")?.getattr(intern!(py, "range"))?;
         while !left_ops.is_empty() {
-            let more = PySet::empty_bound(py)?;
-            for h in self.reg.getattr(intern!(py, "histories"))?.call_method0(intern!(py, "values"))?.iter()? {
+            let more = PySet::empty(py)?;
+            for h in self.reg.getattr(intern!(py, "histories"))?.call_method0(intern!(py, "values"))?.try_iter()? {
                 let h = h?;
-                for i in range.call1((h.getattr(cursor)?, len_of(&h.getattr(entries)?)?))?.iter()? {
+                for i in range.call1((h.getattr(cursor)?, len_of(&h.getattr(entries)?)?))?.try_iter()? {
                     let i = i?;
                     if left_ops.contains(group_of(&h.getattr(entries)?.get_item(&i)?)?)? {
                         let cut = tail(&h.getattr(entries)?, &i)?;
-                        for e in cut.iter()? {
+                        for e in cut.try_iter()? {
                             more.add(group_of(&e?)?)?;
                         }
                         h.setattr(entries, head(&h.getattr(entries)?, &i)?)?;
@@ -648,13 +649,13 @@ impl<'py> Replay<'py> {
             }
             left_ops.call_method1(intern!(py, "__ior__"), (&more,))?;
         }
-        let kept_out = PyDict::new_bound(py);
+        let kept_out = PyDict::new(py);
         for (u, n) in stopped.iter() {
             if n.is_truthy()? {
                 kept_out.set_item(u, n)?;
             }
         }
-        let report = PyDict::new_bound(py);
+        let report = PyDict::new(py);
         report.set_item(s!(py, "stopped"), kept_out)?;
         self.reg.setattr(intern!(py, "replay_report"), report)?;
         if let Some(ms) = max_seq {
@@ -673,8 +674,8 @@ impl<'py> Replay<'py> {
 fn replay<'py>(reg: &Bound<'py, PyAny>, records: &Bound<'py, PyAny>) -> PyResult<usize> {
     let py = reg.py();
     guard(|| {
-        let r = Replay { py, reg: reg.clone(), known_members: PyDict::new_bound(py), stopped: PyDict::new_bound(py),
-                         home: PyDict::new_bound(py), resets: PyDict::new_bound(py), left_ops: PySet::empty_bound(py)? };
+        let r = Replay { py, reg: reg.clone(), known_members: PyDict::new(py), stopped: PyDict::new(py),
+                         home: PyDict::new(py), resets: PyDict::new(py), left_ops: PySet::empty(py)? };
         r.run(records)
     })
 }

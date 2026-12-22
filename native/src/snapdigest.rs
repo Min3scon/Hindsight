@@ -4,6 +4,7 @@
 //! addresses is numpy's `argsort` (with two blocks at one address its order decides which number a pointer gets), so
 //! the digests stay bit for bit. Reads follow the reference's: Python slicing, `int.from_bytes` of what a slice gives,
 //! and numpy.frombuffer's checks and messages.
+use crate::{IntoPy, PyObject};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -11,8 +12,8 @@ use pyo3::exceptions::{PyIndexError, PyMemoryError, PyOverflowError, PyRecursion
                        PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyByteArray, PyBytes, PyDict, PyLong, PyMemoryView, PyModule, PySlice, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyByteArray, PyBytes, PyDict, PyInt, PyMemoryView, PyModule, PySlice, PyString, PyTuple};
 
 use crate::{guard, Buf};
 
@@ -25,11 +26,11 @@ const NOT_OWN: [&[u8]; 6] = [b"REND", b"TEST", b"GLOB", b"DNA1", b"ENDB", b"USER
 const MAX_DEPTH: usize = 900;
 const MAX_ENTRIES: usize = 1 << 26;
 
-static NP: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
-static HASHLIB: GILOnceCell<Py<PyModule>> = GILOnceCell::new();
+static NP: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
+static HASHLIB: PyOnceLock<Py<PyModule>> = PyOnceLock::new();
 
-fn module<'py>(py: Python<'py>, cell: &'static GILOnceCell<Py<PyModule>>, name: &str) -> PyResult<&'py Bound<'py, PyModule>> {
-    Ok(cell.get_or_try_init(py, || py.import_bound(name).map(Bound::unbind))?.bind(py))
+fn module<'py>(py: Python<'py>, cell: &'static PyOnceLock<Py<PyModule>>, name: &str) -> PyResult<&'py Bound<'py, PyModule>> {
+    Ok(cell.get_or_try_init(py, || py.import(name).map(Bound::unbind))?.bind(py))
 }
 
 fn index_error() -> PyErr {
@@ -112,7 +113,7 @@ fn put(b: &mut [u8], i: usize, v: u64) {
 }
 
 fn blake<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, size: i64) -> PyResult<Bound<'py, PyAny>> {
-    let kw = PyDict::new_bound(py);
+    let kw = PyDict::new(py);
     kw.set_item(intern!(py, "digest_size"), size)?;
     module(py, &HASHLIB, "hashlib")?.getattr(intern!(py, "blake2b"))?.call((data,), Some(&kw))
 }
@@ -120,8 +121,8 @@ fn blake<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, size: i64) -> PyResult<
 /// `_heads(raw)`: `raw[7:9] == b"17"` as Python reads it, for anything.
 fn heads(raw: &Bound<'_, PyAny>) -> PyResult<(i64, i64)> {
     let py = raw.py();
-    let two = raw.get_item(PySlice::new_bound(py, 7, 9, 1))?;
-    Ok(if two.eq(PyBytes::new_bound(py, b"17"))? { (32, 4) } else { (24, 16) })
+    let two = raw.get_item(PySlice::new(py, 7, 9, 1))?;
+    Ok(if two.eq(PyBytes::new(py, b"17"))? { (32, 4) } else { (24, 16) })
 }
 
 #[derive(PartialEq)]
@@ -148,8 +149,8 @@ fn type_name(o: &Bound<'_, PyAny>) -> String {
 /// A block as `blend_blocks` gives it: (offset, code, length); a code that isn't bytes is no block's.
 fn block(item: PyResult<Bound<'_, PyAny>>) -> PyResult<(i64, Option<Vec<u8>>, i64)> {
     let (p, c, n): (i64, Bound<'_, PyAny>, i64) = item?.extract()?;
-    let code = c.downcast::<PyBytes>().map(|b| b.as_bytes().to_vec()).ok()
-        .or_else(|| c.downcast::<PyByteArray>().ok().map(|b| b.to_vec()));
+    let code = c.cast::<PyBytes>().map(|b| b.as_bytes().to_vec()).ok()
+        .or_else(|| c.cast::<PyByteArray>().ok().map(|b| b.to_vec()));
     Ok((p, code, n))
 }
 
@@ -313,11 +314,11 @@ impl Dna<'_> {
             for v in vals {
                 b.extend_from_slice(&i64::try_from(v).map_err(|_| too_big())?.to_le_bytes());
             }
-            let a = fromb.call1((PyByteArray::new_bound(py, &b), &int64))?;
+            let a = fromb.call1((PyByteArray::new(py, &b), &int64))?;
             Ok(if pairs && !b.is_empty() { a.call_method1(intern!(py, "reshape"), ((-1i64, 2i64),))? } else { a }.unbind())
         };
         let (mut memo, mut busy) = (HashMap::new(), HashSet::new());
-        let ptrs = PyDict::new_bound(py);
+        let ptrs = PyDict::new(py);
         for (t, k, _) in &self.strc {
             if *k == 0 {
                 continue; // struct 0 is raw data's SDNA number: no layout to read
@@ -330,20 +331,20 @@ impl Dna<'_> {
             ptrs.set_item(k, (size, out, run, txt))?;
         }
         let idp = self.types.iter().position(|&x| x == b"IDProperty").and_then(|i| self.at.get(&i)).map_or(-1, |&x| self.strc[x].1 as i64);
-        Ok(PyTuple::new_bound(py, [idp.into_py(py), ptrs.into_any().unbind()]))
+        Ok(PyTuple::new(py, [idp.into_py(py), ptrs.into_any().unbind()]))
     }
 }
 
 fn dna_info<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     let py = raw.py();
-    let none = || PyTuple::new_bound(py, [(-1i64).into_py(py), PyDict::new_bound(py).into_any().unbind()]);
+    let none = || PyTuple::new(py, [(-1i64).into_py(py), PyDict::new(py).into_any().unbind()]);
     let caught = |e: PyErr| if e.is_instance_of::<PyValueError>(py) { Ok(none()) } else { Err(e) };
     let hs = match heads(raw) {
         Ok(h) => h.0,
         Err(e) => return caught(e),
     };
     let mut dna = None;
-    for item in blocks.iter()? {
+    for item in blocks.try_iter()? {
         match block(item) {
             Ok((p, Some(c), n)) if c == b"DNA1" => {
                 dna = Some((p, n));
@@ -356,8 +357,8 @@ fn dna_info<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>) -> PyResul
     let Some((p, n)) = dna else { return Ok(none()) };
     if kind(raw) != Kind::Bytes {
         // the reference's first read of what isn't bytes, for its error (a str's TypeError, a view's AttributeError)
-        let d = raw.get_item(PySlice::new_bound(py, p.wrapping_add(hs) as isize, p.wrapping_add(n) as isize, 1))?;
-        if let Err(e) = d.call_method1(intern!(py, "index"), (PyBytes::new_bound(py, b"NAME"), 0)) {
+        let d = raw.get_item(PySlice::new(py, p.wrapping_add(hs) as isize, p.wrapping_add(n) as isize, 1))?;
+        if let Err(e) = d.call_method1(intern!(py, "index"), (PyBytes::new(py, b"NAME"), 0)) {
             return caught(e);
         }
         // shortcut: a sequence that has b"NAME" in it reads on in the reference; nothing passes one
@@ -423,7 +424,7 @@ fn ptr_words(n: i64, e: &Entry) -> Vec<i64> {
 fn words_array<'py>(py: Python<'py>, w: &[i64]) -> PyResult<Bound<'py, PyAny>> {
     let np = module(py, &NP, "numpy")?;
     let b: Vec<u8> = w.iter().flat_map(|x| x.to_le_bytes()).collect();
-    np.getattr(intern!(py, "frombuffer"))?.call1((PyByteArray::new_bound(py, &b), np.getattr(intern!(py, "int64"))?))
+    np.getattr(intern!(py, "frombuffer"))?.call1((PyByteArray::new(py, &b), np.getattr(intern!(py, "int64"))?))
 }
 
 pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, info: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -433,17 +434,17 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     }
     let (hs, so) = heads(raw)?;
     let idprop: i64 = info.get_item(0)?.extract()?;
-    let bl = blocks.iter()?.map(block).collect::<PyResult<Vec<_>>>()?;
+    let bl = blocks.try_iter()?.map(block).collect::<PyResult<Vec<_>>>()?;
     let k = kind(raw);
-    let py_slice = |a: i64, e: i64| raw.get_item(PySlice::new_bound(py, a as isize, e as isize, 1));
+    let py_slice = |a: i64, e: i64| raw.get_item(PySlice::new(py, a as isize, e as isize, 1));
     if let (Kind::Other, Some(&(p, _, _))) = (&k, bl.first()) {
         // the reference's first read of what isn't bytes, for its error (a str's TypeError)
-        py.get_type_bound::<PyLong>().call_method1(intern!(py, "from_bytes"), (py_slice(p.wrapping_add(8), p.wrapping_add(16))?, "little"))?;
+        py.get_type::<PyInt>().call_method1(intern!(py, "from_bytes"), (py_slice(p.wrapping_add(8), p.wrapping_add(16))?, "little"))?;
         // shortcut: a list of small ints reads on in the reference; nothing passes one
         return Err(PyTypeError::new_err(format!("cannot convert '{}' object to bytes", type_name(raw))));
     }
     if bl.is_empty() {
-        return blake(py, PyBytes::new_bound(py, b"").as_any(), 16)?.call_method0(intern!(py, "digest"));
+        return blake(py, PyBytes::new(py, b"").as_any(), 16)?.call_method0(intern!(py, "digest"));
     }
     let buf = Buf::new(raw, false)?;
     let r = buf.bytes();
@@ -469,7 +470,7 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
     // numpy's order of the addresses, looked up at each call
     let np = module(py, &NP, "numpy")?;
     let ab: Vec<u8> = addr.iter().flat_map(|a| a.to_le_bytes()).collect();
-    let arr = np.getattr(intern!(py, "frombuffer"))?.call1((PyBytes::new_bound(py, &ab), np.getattr(intern!(py, "uint64"))?))?;
+    let arr = np.getattr(intern!(py, "frombuffer"))?.call1((PyBytes::new(py, &ab), np.getattr(intern!(py, "uint64"))?))?;
     let order: Vec<usize> = i64s(&np.getattr(intern!(py, "argsort"))?.call1((arr,))?)?.into_iter().map(|i| i as usize).collect();
     let keys: Vec<u64> = order.iter().map(|&i| addr[i]).collect();
     let mut msg = Vec::with_capacity(r.len());
@@ -544,7 +545,7 @@ pub(crate) fn digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
         }
         msg.extend_from_slice(&body);
     }
-    blake(py, PyBytes::new_bound(py, &msg).as_any(), 16)?.call_method0(intern!(py, "digest"))
+    blake(py, PyBytes::new(py, &msg).as_any(), 16)?.call_method0(intern!(py, "digest"))
 }
 
 #[pyfunction]
@@ -561,8 +562,8 @@ fn snapdigest_dna_info<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>)
 fn snapdigest_ptr_words<'py>(n: &Bound<'py, PyAny>, info: &Bound<'py, PyAny>, sdna: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     guard(|| {
         let py = info.py();
-        let dflt = (0i64, PyTuple::empty_bound(py));
-        let two = info.get_item(1)?.call_method1(intern!(py, "get"), (sdna, dflt))?.get_item(PySlice::new_bound(py, 0, 2, 1))?;
+        let dflt = (0i64, PyTuple::empty(py));
+        let two = info.get_item(1)?.call_method1(intern!(py, "get"), (sdna, dflt))?.get_item(PySlice::new(py, 0, 2, 1))?;
         let (size, offs): (Bound<'_, PyAny>, Bound<'_, PyAny>) = two.extract()?;
         if offs.len()? == 0 || !size.is_truthy()? {
             return words_array(py, &[]);
@@ -580,29 +581,29 @@ fn snapdigest_digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, i
 /// `_dna_of(raw, blocks)` with the cache `dinfo` (DNA id -> _dna_info): (DNA block, its id, its _dna_info).
 pub(crate) fn dna_of<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny>, dinfo: &Bound<'py, PyDict>) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     let py = raw.py();
-    PyMemoryView::from_bound(raw)?; // the reference's memoryview(raw): its error for what isn't bytes
+    PyMemoryView::from(raw)?; // the reference's memoryview(raw): its error for what isn't bytes
     let mut dna = vec![];
     {
         let buf = Buf::new(raw, false)?;
-        for item in blocks.iter()? {
+        for item in blocks.try_iter()? {
             let (p, c, n) = block(item)?;
             if c.as_deref() == Some(&b"DNA1"[..]) {
                 dna.extend_from_slice(sl(buf.bytes(), p, p.wrapping_add(n)));
             }
         }
     }
-    let dna = PyBytes::new_bound(py, &dna);
+    let dna = PyBytes::new(py, &dna);
     let did = if blocks.is_truthy()? {
         blake(py, dna.as_any(), 8)?.call_method0(intern!(py, "hexdigest"))?
     } else {
-        PyString::new_bound(py, "").into_any()
+        PyString::new(py, "").into_any()
     };
     if did.is_truthy()? && !dinfo.contains(&did)? {
         dinfo.set_item(&did, dna_info(raw, blocks)?)?;
     }
     let info = match dinfo.get_item(&did)? {
         Some(i) => i,
-        None => PyTuple::new_bound(py, [(-1i64).into_py(py), PyDict::new_bound(py).into_any().unbind()]).into_any(),
+        None => PyTuple::new(py, [(-1i64).into_py(py), PyDict::new(py).into_any().unbind()]).into_any(),
     };
     Ok((dna, did, info))
 }
@@ -613,7 +614,7 @@ fn snapdigest_dna_digest<'py>(raw: &Bound<'py, PyAny>, blocks: &Bound<'py, PyAny
     guard(|| {
         let (dna, did, info) = dna_of(raw, blocks, dinfo)?;
         let d = digest(raw, blocks, &info)?;
-        Ok(PyTuple::new_bound(raw.py(), [dna.into_any(), did, d]))
+        Ok(PyTuple::new(raw.py(), [dna.into_any(), did, d]))
     })
 }
 
