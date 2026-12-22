@@ -1827,6 +1827,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             continue
         if ob is not None:
             states[m] = ensure_state(ob)
+            if not states[m].values:            # never read (it was gone when the file was opened): whole, not only
+                states[m] = datarec.baseline(ob, m)     # the few values of the steps crossed
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     datarec.put_back(h)
     vb = {m: dict(states[m].values) for m in tracked if m in states}

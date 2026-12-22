@@ -418,6 +418,8 @@ def test_an_object_not_read_since_the_file_was_opened():
         print(f"FACT opened: state while gone {None if st is None else len(st.values)} values")
         runtime.global_goto(C, globaltl.global_length(runtime.reg(), runtime._visible_uids()) - 1, True)
         ob = bpy.data.objects["Ball"]
+        runtime._goto_history(h, 1, True)
+        runtime._goto_history(h, 2, True)
         off = datarec._off(runtime._STATES[uid], datarec.capture(ob))
         assert not off, f"{len(off)} values not known, such as {sorted(off)[:4]}"
         d.change("location")

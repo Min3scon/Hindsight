@@ -1762,6 +1762,7 @@ def _on_undo(direction: str):
             read = True
             rt._NATIVE_PENDING.discard(uid)
         if h is not None:
+            st.values = st.values or vals       # never read: nothing to compare with yet
             todo.setdefault(h.uid, (h, {}))[1][uid] = (st, vals, mesh_step, read, me)
             continue
         st.values = vals
