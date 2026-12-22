@@ -715,7 +715,8 @@ def _pick_record(path, reg, older_here, older_there) -> None:
     if use_beside:
         Journal(own, discard=True).close()          # emptied, not removed: another Blender may have it open
     else:
-        os.remove(beside)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(beside)
 
 
 def _end_beside(path) -> None:
