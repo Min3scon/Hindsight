@@ -1,0 +1,11 @@
+# Where the wheels in this folder come from. Replace a wheel, and you replace its line and the commit here.
+# Source commit: b309ff38bd60d765c160c5ddb1b79743342a446d
+# Tree of native/ at that commit: 0379b4471a0dabcfc6f7aa935c8036973c792095
+# Built with maturin build --release --zig (the targets of tools/build_native.sh) on 2026-12-22.
+# Check the files, in this folder: sha256sum -c SOURCE.txt
+39d221d37dc264deb0001ea87ca1343ab3b4c5ad97f993e9f88527e0c732383c  hindsight_native-0.26.0-cp311-abi3-macosx_10_12_x86_64.whl
+b61faa7e614950d7c1da9392847950a5bc2049900335e0286164445be1cc140a  hindsight_native-0.26.0-cp311-abi3-macosx_11_0_arm64.whl
+f48459473acb6ee0bfedc34af25635529ac197a1b5a3c208d739151b0fb26a84  hindsight_native-0.26.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl
+262a41d7ce72ab76fffda7957a53d24021459fd84589b458609a9fe80792e6ba  hindsight_native-0.26.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+a26ad641dbdeede270187aa62d84ad22f9f1aabae44a418866ab92f86ae2839c  hindsight_native-0.26.0-cp311-abi3-win_amd64.whl
+26f62432f06f1649f38e9e8d95f143a8dad9cb4f4243eabe97b8f3ea2dabd6d7  hindsight_native-0.26.0-cp311-abi3-win_arm64.whl

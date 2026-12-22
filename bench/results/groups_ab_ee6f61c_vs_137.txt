@@ -1,0 +1,7 @@
+bench/scenarios/oneoff/groups_ab.py, 5 alternating rounds per run (A: ee6f61c with its 0.22.0 wheel; B: 24.9 at 2a87265, the engine built locally on PYTHONPATH), bpy 5.3.0 module, this Windows PC under load; 'after' is globaltl.global_groups, the control groups_before_r073 is the same Python on both sides.
+run 1:
+global_groups 10000 steps: A min 18.30 ms med 27.10, B min 14.00 med 22.20; B/A best 0.77, median 0.82 (spread 13% / 29%); control (groups_before_r073) med 35.6 / 35.6 ms
+global_groups 100000 steps: A min 292.70 ms med 443.70, B min 233.80 med 320.60; B/A best 0.80, median 0.72 (spread 14% / 23%); control (groups_before_r073) med 537.2 / 535.2 ms
+run 2:
+global_groups 10000 steps: A min 16.80 ms med 22.50, B min 14.50 med 19.40; B/A best 0.86, median 0.86 (spread 18% / 17%); control (groups_before_r073) med 32.1 / 33.1 ms
+global_groups 100000 steps: A min 270.20 ms med 396.40, B min 187.70 med 300.50; B/A best 0.69, median 0.76 (spread 9% / 17%); control (groups_before_r073) med 478.0 / 486.8 ms

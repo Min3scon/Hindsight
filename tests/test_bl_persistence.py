@@ -184,9 +184,37 @@ def test_journal_location_and_hook():
     assert runtime.journal_hook is not None
 
 
+def test_untitled_journal_goes_off_the_main_thread():
+    """#19 R119: the untitled journal can hold every step since the session began (0.65 s to unlink at 100,000
+    steps); the first save renames it out of the way and a thread deletes it, so the save doesn't wait."""
+    import threading
+    setup()
+    untitled = persistence.journal_path("")
+    ob = H.make_mesh(800, name=NAME)
+    H.enter(ob, "SCULPT")
+    strokes(ob, [7], [])
+    H.enter(ob, "OBJECT")
+    removers, real = [], os.remove
+
+    def remove(p, *a, **k):
+        removers.append((os.path.basename(p), threading.current_thread() is threading.main_thread()))
+        return real(p, *a, **k)
+    os.remove = remove
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TMP, "named2.blend"))
+        assert not os.path.exists(untitled), "untitled journal out of the way once saved"
+        persistence.wait_removals()
+    finally:
+        os.remove = real
+    base = os.path.basename(untitled)
+    mine = [r for r in removers if r[0].startswith(base)]
+    assert mine and not any(on_main for _, on_main in mine), removers
+    assert not [f for f in os.listdir(os.path.dirname(untitled)) if f.startswith(base)], "nothing left behind"
+
+
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
-          test_journal_location_and_hook]:
+          test_journal_location_and_hook, test_untitled_journal_goes_off_the_main_thread]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()

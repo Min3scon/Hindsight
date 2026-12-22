@@ -16,8 +16,8 @@ from __future__ import annotations
 import contextlib
 import binascii
 import hashlib
+import json
 import os
-import queue
 import shutil
 import tempfile
 import threading
@@ -26,15 +26,18 @@ import uuid
 import bpy
 
 from ..core import persist
+from ..core import journal as J
 from ..core.journal import Journal
+from ..core.native import ENGINE as _ENGINE
 from ..core.registry import Registry
 from ..core.types import SETTINGS
-from . import guard, idmap, log, runtime
+from . import adapters, guard, idmap, log, runtime
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
 DATA_BIN_PROP = "hindsight_data_bin"    # R061: the registry's bytes as they are (no base64)
 SIDECAR_PROP = "sidecar"
+ADDONS_PROP = "hindsight_addons"        # #15: JSON, the add-ons whose settings the history has (adapters.addons)
 PARTS_PROP = "hindsight_parts"          # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md)
 UNREADABLE_PARTS_PROP = "hindsight_parts_unreadable"
 MISSING_TEXT = "History folder missing. Keep '{folder}' next to the .blend to see this file's history"
@@ -122,58 +125,23 @@ def current_journal():
 # R079: the records of big steps (a topology change at 1M vertices is about 120 MB to encode and write) are
 # encoded and written on a helper thread, in order: once one is waiting, every later record waits behind it.
 # Whatever reads, empties, switches or closes the journal waits for the helper first. A crash can lose only the
-# newest records still waiting, so the journal recovery reads is always a prefix of what was written.
+# newest records still waiting, so the journal recovery reads is always a prefix of what was written. The helper is
+# the engine's writer thread (24.2b, #153): it gets bytes and pinned arrays, never a Python object.
 BIG_RECORD_DEFAULT = 4 << 20     # a step held with this many bytes or more is journaled by the helper
 BIG_RECORD = [BIG_RECORD_DEFAULT]
-_JW = {"q": None, "thread": None, "error": None}
-_JLOCK = threading.Lock()        # one writer at a time into the journal file
-
-
-def _writer_loop(q) -> None:
-    while True:
-        item = q.get()
-        try:
-            if item is None:
-                return
-            j, rtype, header, fn = item
-            payload = fn() if fn is not None else b""
-            with _JLOCK:
-                if not j.closed:
-                    j.append(rtype, header, payload)
-                    j.flush(fsync=False)
-        except Exception as e:
-            _JW["error"] = e
-        finally:
-            q.task_done()
-
-
-def _writer_queue():
-    q = _JW["q"]
-    t = _JW["thread"]
-    if q is None or t is None or not t.is_alive():
-        q = _JW["q"] = queue.Queue()
-        t = _JW["thread"] = threading.Thread(target=_writer_loop, args=(q,), name="hindsight-journal", daemon=True)
-        t.start()
-    return q
 
 
 def drain_journal_writer() -> None:
     """Wait until every record handed to the helper is in the journal (main thread)."""
-    q = _JW["q"]
-    if q is not None:
-        q.join()
-    e, _JW["error"] = _JW["error"], None
-    if e is not None:
+    try:
+        J.writer_drain()
+    except Exception as e:
         log.error_once(("journal_writer", str(e)), f"crash-recovery journal error: {e}", e)
 
 
 def _stop_journal_writer() -> None:
-    q, t = _JW["q"], _JW["thread"]
-    if q is not None and t is not None and t.is_alive():
-        drain_journal_writer()
-        q.put(None)
-        t.join(timeout=10.0)
-    _JW["q"] = _JW["thread"] = None
+    drain_journal_writer()
+    J.writer_stop()
 
 
 def _close_journal(remove_untitled: bool = False) -> None:
@@ -188,8 +156,34 @@ def _close_journal(remove_untitled: bool = False) -> None:
         except Exception as e:
             guard.fail("saving", e, "journal close error")
         if remove_untitled and path == journal_path(""):
-            with contextlib.suppress(OSError):
-                os.remove(path)
+            _remove_later(path)
+
+
+_REMOVING: list = []
+
+
+def _remove_later(path: str) -> None:
+    """#19 R119: the untitled journal holds every step since the session began, and unlinking it took 0.65 s of
+    the first save at 100,000 steps. It is renamed out of the way here (recovery only looks for its own name) and
+    a thread deletes it; the name is fixed, so at most one copy is ever left if Blender dies before that."""
+    gone = path + ".del"
+    try:
+        os.replace(path, gone)
+    except OSError:
+        return
+
+    def remove():
+        with contextlib.suppress(OSError):
+            os.remove(gone)
+    t = threading.Thread(target=remove, name="hindsight-journal-remove")   # not a daemon: quitting finishes it
+    _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
+    t.start()
+
+
+def wait_removals() -> None:
+    """The journals _remove_later is deleting, deleted (tests)."""
+    for t in list(_REMOVING):
+        t.join()
 
 
 def _open_journal(blend_path: str, keep: bool = False, discard: bool = False) -> Journal:
@@ -240,14 +234,13 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     if j is None or j.closed:
         j = _open_journal("" if _J["unsaved"] else _current_blend())
     header = dict(header, s=_J["sid"])
-    q = _JW["q"]
-    if (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
-        _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
+    if J.writer_pending() or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
+        later = getattr(payload_fn, "later", None) or ((payload_fn(),) if payload_fn is not None else ())
+        j.append_later(rtype, header, *later)       # R079: encoded and written by the helper
         return
     payload = payload_fn() if payload_fn is not None else b""
-    with _JLOCK:
-        j.append(rtype, header, payload)
-        j.flush(fsync=False)
+    j.append(rtype, header, payload)
+    j.flush(fsync=False)
 
 
 def _new_session() -> None:
@@ -469,6 +462,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         _MOVED_IN["folder"] = (bool(text.get(SIDECAR_PROP)) and not _PROTECT["sidecar"]
                                and _same_path(_handler_path(args), _current_blend()))
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
+        text[ADDONS_PROP] = json.dumps(adapters.addons.ADDON_OF, sort_keys=True)
         old = None
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
@@ -863,16 +857,10 @@ def _report_replay(reg) -> None:
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
 
-def _since_save(recs, save_id=None) -> list:
-    """The records after the last SAVE (all of them without one), or after the last marker that the parts of save
-    `save_id` hold every step before it (#124: put on the Text when Hindsight was turned off); resync and parts
-    markers left out."""
-    start = 0
-    for i, r in enumerate(recs):
-        if r[0] == "SAVE" or (save_id and r[0] == "META" and r[1].get("parts") == save_id):
-            start = i + 1
-    return [r for r in recs[start:]
-            if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))]
+# _since_save(recs, save_id=None): the records after the last SAVE (all of them without one), or after the last
+# marker that the parts of save `save_id` hold every step before it (#124); resync and parts markers left out.
+# The engine's (native/src/walks.rs, #169).
+_since_save = _ENGINE.journal_since_save
 
 
 @bpy.app.handlers.persistent
@@ -884,6 +872,10 @@ def on_load_post(*args) -> None:
     runtime.missing_message[0] = None
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
+    saved = None
+    with contextlib.suppress(Exception):
+        saved = json.loads(text[ADDONS_PROP])
+    adapters.addons.reset(saved if isinstance(saved, dict) else None)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     reg = _load_registry(path, text)
 
@@ -979,7 +971,7 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
         if runtime.packer is not None:
-            # steps from older files and steps saved in the quick form get re-packed when idle
+            # steps from older files and steps saved raw (not at the strong setting) get re-packed when idle
             runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
     try:
         from . import datarec

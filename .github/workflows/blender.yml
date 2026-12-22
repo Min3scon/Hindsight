@@ -110,6 +110,14 @@ jobs:
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
             --log ci-out/suite.log "$FILTER"
+      - name: Whole suite again under flush-to-zero (5.3's Linux binary starts Python that way; tests/runner.py)
+        if: ${{ !cancelled() && matrix.version == '5.3' }}     # also after a red first run: its own results
+        env:
+          FILTER: ${{ github.event.inputs.filter }}
+          HINDSIGHT_FTZ: "1"
+        run: |
+          python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
+            --log ci-out/suite-ftz.log "$FILTER"
       - name: Collect per-file results
         if: always()
         run: |

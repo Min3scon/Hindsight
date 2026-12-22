@@ -11,8 +11,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 import math
 
 import bpy
+import numpy as np
 
 import tests.harness as H
+from hindsight.bl import camrig, runtime
 import test_bl_camrig_modifiers as T
 
 C = bpy.context
@@ -129,8 +131,21 @@ def test_armature_then_subdivision():
     run("armature + subdivision", setup, {})
 
 
+def test_armature_not_finite():
+    """#144's CI hang: an armature at a NaN location (Blender keeps the NaN in its world matrix) gives an infinite
+    bone scale and no bone hull, before any SVD gets the matrix: numpy 2.4.6's pinv looped forever on one."""
+    H.fresh()
+    ob = H.make_mesh(1200, "Model")
+    ao = rig_armature(ob)
+    ao.location = (math.nan, 0.0, 0.0)
+    C.view_layer.update()
+    assert camrig._bone_scale(ob.modifiers["Armature"]) == math.inf
+    assert camrig._bone_hull(ob, runtime.obj_uid(ob), np.eye(3), 0.5, 0.5) is None
+
+
 if __name__ == "__main__":
     for f in [test_armature_holds_and_is_tight, test_armature_scaled_bone, test_armature_parented,
-              test_armature_preserve_volume, test_armature_bbones, test_lattice, test_armature_then_subdivision]:
+              test_armature_preserve_volume, test_armature_bbones, test_lattice, test_armature_then_subdivision,
+              test_armature_not_finite]:
         H.run(f)
     H.finish()

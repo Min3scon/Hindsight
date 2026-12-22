@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import weakref
 
 import bpy
 
@@ -10,7 +9,8 @@ from . import reg
 import numpy as np
 
 from ..core import morph as M
-from ..core.types import JOIN, TOPO, POSITION_KEY, MASK_KEY, HIDE_VERT_KEY
+from ..core.native import ENGINE as _N
+from ..core.types import POSITION_KEY, MASK_KEY, HIDE_VERT_KEY
 from . import guard, log, meshio, runtime
 
 TOOL_ID = "hindsight.morph_history"
@@ -43,37 +43,15 @@ def _refuse(msg: str) -> bool:
 
 
 def _target_positions(h, st, uid):
-    """`core.morph.target_positions`, kept from one stroke to the next (R084).
+    """`core.morph.target_positions`, kept in _TARGETS from one stroke to the next (R084): the engine's
+    morph_cached_target (24.10, #138; its Python is tests/reference/morph.py's cached_target_positions).
 
-    The mesh at the morph target doesn't change while the steps up to it don't, so the walk back to it (every
-    step since the target, Morph History strokes included: about 19 of the 27 ms a stroke start took at 1M
-    vertices) is done once. Kept per object for the History object it was made from, the target index, the
-    steps at the target and at the start, and the vertex count. As the walk would, a topology step of this
-    object or a Join between the cursor and the target gives None. The array is read-only.
+    The mesh at the morph target doesn't change while the steps up to it don't, so the walk back to it is done
+    once. Kept per object for the History object it was made from, the target index, the steps at the target and
+    at the start, and the vertex count. As the walk would, a topology step of this object or a Join between the
+    cursor and the target gives None. The array is read-only.
     """
-    try:
-        mt = int(h.morph_target)
-        n = len(h.entries)
-        if mt < 0 or mt > n:
-            return None
-        key = (mt, h.entries[mt - 1].seq if mt else None, h.entries[0].seq if n else None,
-               int(st.counts.get("POINT", -1)) if st is not None else None)
-    except (TypeError, ValueError, AttributeError):
-        return M.target_positions(h, st, uid)
-    hit = _TARGETS.get(uid)
-    if hit is not None and hit[0]() is h and hit[1] == key:
-        cur = int(h.cursor)
-        lo, hi = (mt, cur) if mt < cur else (cur, mt)
-        if any(e.kind == JOIN or (e.kind == TOPO and e.target == uid) for e in h.entries[lo:hi]):
-            return None
-        return hit[2]
-    target = M.target_positions(h, st, uid)
-    _TARGETS.pop(uid, None)
-    if target is not None:
-        target = np.ascontiguousarray(target, dtype=np.float32)
-        target.flags.writeable = False
-        _TARGETS[uid] = (weakref.ref(h), key, target)
-    return target
+    return _N.morph_cached_target(h, st, uid, _TARGETS, M.target_positions)
 
 
 def begin(obj) -> bool:

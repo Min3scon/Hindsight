@@ -1,0 +1,92 @@
+times_ms [37.67241300010937, 36.87487999923178, 36.806802003411576, 45.57167399980244, 42.4144829994475, 36.412397003005026, 25.829383001109818, 27.186829996935558, 35.610113001894206, 26.22548799990909]
+         10040 function calls (10000 primitive calls) in 0.350 seconds
+
+   Ordered by: cumulative time
+   List reduced from 194 to 45 due to restriction <45>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+       10    0.000    0.000    0.350    0.035 ~/wt/w21/hindsight/bl/datarec.py:699(finish_operation)
+       10    0.000    0.000    0.340    0.034 ~/wt/w21/hindsight/bl/datarec.py:732(_edit_step)
+       10    0.232    0.023    0.339    0.034 ~/wt/w21/hindsight/bl/runtime.py:806(commit_edit)
+       10    0.007    0.001    0.107    0.011 ~/wt/w21/hindsight/bl/runtime.py:880(commit)
+       10    0.001    0.000    0.096    0.010 ~/wt/w21/hindsight/bl/runtime.py:636(_observe)
+       50    0.063    0.001    0.063    0.001 {method 'foreach_get' of 'bpy_prop_collection' objects}
+       30    0.001    0.000    0.040    0.001 ~/wt/w21/hindsight/bl/meshio.py:68(read_channel)
+       10    0.000    0.000    0.035    0.004 ~/wt/w21/hindsight/bl/meshio.py:472(topology_equal)
+       30    0.001    0.000    0.017    0.001 ~/wt/w21/hindsight/core/delta.py:68(diff)
+       30    0.016    0.001    0.016    0.001 {built-in method hindsight_native.hindsight_native.diff}
+       10    0.000    0.000    0.014    0.001 ~/wt/w21/hindsight/bl/meshio.py:130(_edge_verts)
+       10    0.000    0.000    0.012    0.001 ~/wt/w21/hindsight/bl/meshio.py:118(_corner_ints)
+       20    0.000    0.000    0.009    0.000 ~/wt/w21/hindsight/bl/meshio.py:481(same)
+       20    0.008    0.000    0.009    0.000 ~/venvs/bpy53/lib/python3.13/site-packages/numpy/_core/numeric.py:2471(array_equal)
+       10    0.000    0.000    0.008    0.001 ~/wt/w21/hindsight/bl/guard.py:100(wrapper)
+       10    0.000    0.000    0.008    0.001 ~/wt/w21/hindsight/bl/datarec.py:826(commit)
+       10    0.001    0.000    0.008    0.001 ~/wt/w21/hindsight/bl/datarec.py:835(_commit)
+       10    0.000    0.000    0.006    0.001 ~/wt/w21/hindsight/bl/datarec.py:289(capture)
+       10    0.000    0.000    0.004    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+       10    0.000    0.000    0.003    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:42(_ext_part)
+       80    0.000    0.000    0.003    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:16(_part)
+       30    0.000    0.000    0.002    0.000 ~/wt/w21/hindsight/bl/adapters/extparts.py:35(_put)
+       20    0.000    0.000    0.002    0.000 ~/wt/w21/hindsight/bl/adapters/settings.py:143(settings_of)
+     1470    0.002    0.000    0.002    0.000 {built-in method builtins.getattr}
+       20    0.001    0.000    0.002    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:280(capture)
+       20    0.000    0.000    0.001    0.000 {method 'all' of 'numpy.ndarray' objects}
+       20    0.000    0.000    0.001    0.000 ~/venvs/bpy53/lib/python3.13/site-packages/numpy/_core/_methods.py:64(_all)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/runtime.py:212(_journal)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/persistence.py:198(_on_journal)
+       20    0.001    0.000    0.001    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+       10    0.000    0.000    0.001    0.000 {built-in method hindsight_native.hindsight_native.undo_apply_to_state}
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/datarec.py:329(refresh_mesh_users)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/meshio.py:60(channel_keys)
+  850/810    0.001    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+       80    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/prefs.py:245(value)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/runtime.py:193(step_payload)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/core/delta.py:87(apply)
+      120    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/datarec.py:74(_rt)
+       20    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/meshio.py:107(_int_attr)
+       20    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/datarec.py:89(is_tracked)
+       30    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/runtime.py:234(obj_uid)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/runtime.py:203(fn)
+       90    0.001    0.000    0.001    0.000 {method 'get' of 'bpy_prop_collection' objects}
+
+
+         10040 function calls (10000 primitive calls) in 0.350 seconds
+
+   Ordered by: internal time
+   List reduced from 194 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+       10    0.232    0.023    0.339    0.034 ~/wt/w21/hindsight/bl/runtime.py:806(commit_edit)
+       50    0.063    0.001    0.063    0.001 {method 'foreach_get' of 'bpy_prop_collection' objects}
+       30    0.016    0.001    0.016    0.001 {built-in method hindsight_native.hindsight_native.diff}
+       20    0.008    0.000    0.009    0.000 ~/venvs/bpy53/lib/python3.13/site-packages/numpy/_core/numeric.py:2471(array_equal)
+       10    0.007    0.001    0.107    0.011 ~/wt/w21/hindsight/bl/runtime.py:880(commit)
+     1470    0.002    0.000    0.002    0.000 {built-in method builtins.getattr}
+       10    0.001    0.000    0.096    0.010 ~/wt/w21/hindsight/bl/runtime.py:636(_observe)
+       20    0.001    0.000    0.001    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+       30    0.001    0.000    0.040    0.001 ~/wt/w21/hindsight/bl/meshio.py:68(read_channel)
+       10    0.001    0.000    0.008    0.001 ~/wt/w21/hindsight/bl/datarec.py:835(_commit)
+       30    0.001    0.000    0.017    0.001 ~/wt/w21/hindsight/core/delta.py:68(diff)
+       20    0.001    0.000    0.002    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:390(struct_values)
+  850/810    0.001    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:118(normalise)
+       90    0.001    0.000    0.001    0.000 {method 'get' of 'bpy_prop_collection' objects}
+       10    0.000    0.000    0.000    0.000 {built-in method hindsight_native.hindsight_native.step_encode}
+     1250    0.000    0.000    0.000    0.000 {method 'get' of 'dict' objects}
+       10    0.000    0.000    0.350    0.035 ~/wt/w21/hindsight/bl/datarec.py:699(finish_operation)
+       20    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/meshio.py:107(_int_attr)
+       10    0.000    0.000    0.000    0.000 ~/wt/w21/hindsight/bl/runtime.py:367(tag_redraw_all)
+       10    0.000    0.000    0.000    0.000 {built-in method hindsight_native.hindsight_native.apply}
+      270    0.000    0.000    0.000    0.000 {built-in method builtins.len}
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/meshio.py:60(channel_keys)
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/adapters/core.py:280(capture)
+      120    0.000    0.000    0.000    0.000 ~/wt/w21/hindsight/bl/meshio.py:45(_recordable)
+       60    0.000    0.000    0.000    0.000 {built-in method hindsight_native.hindsight_native.split_key}
+       10    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/datarec.py:340(_refresh_mesh_users)
+       10    0.000    0.000    0.004    0.000 ~/wt/w21/hindsight/bl/adapters/objects.py:39(capture)
+      120    0.000    0.000    0.001    0.000 ~/wt/w21/hindsight/bl/datarec.py:74(_rt)
+       80    0.000    0.000    0.000    0.000 ~/wt/w21/hindsight/bl/idmap.py:34(note)
+       20    0.000    0.000    0.009    0.000 ~/wt/w21/hindsight/bl/meshio.py:481(same)
+
+

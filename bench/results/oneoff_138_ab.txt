@@ -1,0 +1,21 @@
+bench/scenarios/oneoff/frame_walk.py (100000 vertices, 301 steps), morph_begin.py, morph_dab.py (99,856 vertices), 3 alternating rounds, bpy 5.3.0 module, this Windows PC under heavy load.
+A = ee6f61c with its 0.22.0 wheel; B = 24.10 at 16b7382, engine built locally on PYTHONPATH (HS_ENGINE).
+
+r1 A frame_walk AB {"n": 100000, "steps": 301, "walk_ms": 50.9, "ext0": [1.079513, 1.079437, 1.040754, 1.046025, -1.003173, 1.005761]} 
+r1 A morph_begin AB {"n": 99856, "begin_first_ms": 5.73, "begin_later_med_ms": 2.2, "begin_later_min_ms": 1.83} 
+r1 A morph_dab AB {"n": 99856, "dab_med_ms": 1.11, "dab_min_ms": 0.9, "begin_med_ms": 2.21, "moved": 109754} 
+r1 B frame_walk AB {"n": 100000, "steps": 301, "walk_ms": 51.6, "ext0": [1.079513, 1.079437, 1.040754, 1.046025, -1.003173, 1.005761]} 
+r1 B morph_begin AB {"n": 99856, "begin_first_ms": 5.5, "begin_later_med_ms": 2.09, "begin_later_min_ms": 1.62} 
+r1 B morph_dab AB {"n": 99856, "dab_med_ms": 1.23, "dab_min_ms": 0.93, "begin_med_ms": 2.5, "moved": 109754} 
+r2 A frame_walk AB {"n": 100000, "steps": 301, "walk_ms": 49.4, "ext0": [1.079513, 1.079437, 1.040754, 1.046025, -1.003173, 1.005761]} 
+r2 A morph_begin AB {"n": 99856, "begin_first_ms": 4.74, "begin_later_med_ms": 2.53, "begin_later_min_ms": 2.01} 
+r2 A morph_dab AB {"n": 99856, "dab_med_ms": 1.43, "dab_min_ms": 1.06, "begin_med_ms": 2.75, "moved": 109754} 
+r2 B frame_walk AB {"n": 100000, "steps": 301, "walk_ms": 53.0, "ext0": [1.079513, 1.079437, 1.040754, 1.046025, -1.003173, 1.005761]} 
+r2 B morph_begin AB {"n": 99856, "begin_first_ms": 9.24, "begin_later_med_ms": 2.65, "begin_later_min_ms": 2.09} 
+r2 B morph_dab AB {"n": 99856, "dab_med_ms": 1.28, "dab_min_ms": 0.92, "begin_med_ms": 2.88, "moved": 109754} 
+r3 A frame_walk AB {"n": 100000, "steps": 301, "walk_ms": 49.7, "ext0": [1.079513, 1.079437, 1.040754, 1.046025, -1.003173, 1.005761]} 
+r3 A morph_begin AB {"n": 99856, "begin_first_ms": 6.31, "begin_later_med_ms": 2.68, "begin_later_min_ms": 2.34} 
+r3 A morph_dab AB {"n": 99856, "dab_med_ms": 1.32, "dab_min_ms": 0.96, "begin_med_ms": 2.29, "moved": 109754} 
+r3 B frame_walk AB {"n": 100000, "steps": 301, "walk_ms": 48.6, "ext0": [1.079513, 1.079437, 1.040754, 1.046025, -1.003173, 1.005761]} 
+r3 B morph_begin AB {"n": 99856, "begin_first_ms": 6.91, "begin_later_med_ms": 2.29, "begin_later_min_ms": 1.64} 
+r3 B morph_dab AB {"n": 99856, "dab_med_ms": 1.32, "dab_min_ms": 0.74, "begin_med_ms": 2.33, "moved": 109754}

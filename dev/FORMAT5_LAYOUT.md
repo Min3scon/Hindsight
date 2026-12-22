@@ -78,6 +78,13 @@ The limit keeps two things small at once:
 - **How much a save rebuilds** beyond the new steps: at most one open step part per history that changed, so under
   4 MiB each.
 
+Since #175 each step part's metas are stored through zstd (level 3) when that is smaller: a codec blob of the JSON
+(codec id 3 first), told from JSON by its first byte (no JSON text starts with a codec id, 0 to 5). Readers take
+either; a codec blob that doesn't decode is damage, as a bad CRC-32 is. The index part's JSON stays plain and its
+format number is 6 since #175 (steps in encoding 5, metas through zstd): a V2 build before it reads the number, says
+"This history was saved by a newer Hindsight (format 6)" and saves the parts back untouched, instead of setting them
+aside as unreadable (owner point on #233; `tests/test_bl_history_size_older.py` checks it against the 0.25.0 engine).
+
 ## What a save after N new steps does
 
 | | Who | Work |

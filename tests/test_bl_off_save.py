@@ -208,7 +208,7 @@ def test_steps_after_turning_on_again_come_back_after_a_crash():
 
 def test_turning_off_never_waits_for_the_packer():
     """#11 review 8: quitting Blender turns Hindsight off, which puts the parts back on the Text; that never waits
-    for the packer (a save waits up to 30 s): steps it hasn't packed go in their quick form. The parts still hold
+    for the packer (a save waits up to 30 s): steps it hasn't packed go raw (normal effort, #175). The parts still hold
     every step."""
     H.fresh()
     ob = H.make_mesh(1200, name="OFF")
@@ -218,12 +218,19 @@ def test_turning_off_never_waits_for_the_packer():
     _steps(ob, range(3, 5))
     p, waited = runtime.packer, []
     assert p is not None
-    p.drain = lambda *a, **k: waited.append(a or k)
+
+    class _Spy:         # the engine's Packer is closed to patching: the real one, with a drain noted, not waited on
+        def __getattr__(self, name):
+            return getattr(p, name)
+
+        def drain(self, *a, **k):
+            waited.append(a or k)
+
+    runtime.packer = _Spy()
     try:
         _off()
     finally:
-        del p.drain
-        _on()
+        _on()           # a fresh packer; turning off stopped the real one through the spy
     assert not waited, f"turning off waited for the packer: {waited}"
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)

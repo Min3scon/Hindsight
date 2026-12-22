@@ -12,7 +12,7 @@ from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
 from .core import note_name
-from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
+from .idprops import _ID_EMPTY4, _ID_EMPTY5, _MARKED, _only_marked, asset_as_recorded, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
@@ -52,7 +52,10 @@ _LEFT: dict = {}           # uid -> snapshot record of an action a jump took awa
 
 def _unused(idb) -> bool:
     """No user but its fake user (a library kept for later, data an add-on keeps)."""
-    return idb.library is None and idb.users - int(bool(idb.use_fake_user)) <= 0
+    if idb.library is not None:
+        return False
+    return idb.users - int(bool(idb.use_fake_user)) <= 0 or (idb.use_fake_user and _only_marked(idb))
+
 
 
 def _remove(coll: str, idb) -> None:
@@ -92,6 +95,9 @@ def _ids(name: str):
     coll.foreach_get("users", users)
     coll.foreach_get("use_fake_user", fake)
     unused = users <= fake
+    if name not in _DATA_COLLS:
+        for i in np.flatnonzero(fake & ~unused):      # D224 (marking an asset sets its fake user: a few at most)
+            unused[i] = _only_marked(coll[int(i)])
     # D174: object data with no user at all is what deleting its object leaves (Blender drops it at save)
     return [coll[int(i)] for i in np.flatnonzero(unused & fake if name in _DATA_COLLS else unused)]
 
@@ -186,8 +192,10 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
     for u, c in seen.items():
         out[SNAP_PREFIX + u] = c[1]
         did = c[1][1]
-        if did and did not in _DNA and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
-            _DNA[did] = dna             # a record kept as another Blender wrote it (D156)
+        # the record as it was written (D156: by another Blender, or a compressor that wrote other bytes for the same
+        # DNA, whose hash the id is), not the DNA compressed again here, which would read as a change
+        if did and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
+            _DNA[did] = dna
         if did in _DNA:
             out[DNA_PREFIX + did] = _DNA[did]
         inv.append(u)
@@ -197,6 +205,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
 
 def forget_snapshots() -> None:
     _SNAPS.clear()
+    _MARKED.clear()
     _LEFT.clear()
     _UNMATCHED.clear()
     _SNAP_READ[0] = False
@@ -242,6 +251,9 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
             if x is None:
                 return False
             td.libraries.write(out, {x}, fake_user=False)
+        # the temporary main is freed: let go of its Python objects now, before anything allocates (5.0 to 5.2 crash
+        # when they are let go later, at the return, once the engine's digest has reused that memory)
+        del td, x, src, dst
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change
@@ -346,6 +358,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             note_name(new, rec[3])
             if new.use_fake_user != rec[4]:          # loading clears it
                 new.use_fake_user = rec[4]
+            asset_as_recorded(new, uid, values, recorded)
             # the record it was read with, so the next read finds no change; its digest as it is now
             _SNAPS[uid] = _take(rec[0], new, None, bool(c is not None and c[3]))
             _SNAPS[uid][1] = rec
@@ -415,7 +428,7 @@ def write_loose(path: str, v) -> None:
         return
     try:
         if pre == LPROPS_PREFIX:
-            write_id_props(idb, v if isinstance(v, dict) else {IDPROPS_KEY: {}, SYSPROPS_KEY: {}})
+            write_id_props(idb, v if isinstance(v, dict) else {IDPROPS_KEY: {}, SYSPROPS_KEY: {}}, whole=True)
         elif not isinstance(v, dict):
             return
         elif pre == TEXT_PREFIX:
@@ -442,11 +455,12 @@ def _loose_meta(uid, values, recorded):
     return m if isinstance(m, (list, tuple)) and len(m) >= 4 else None
 
 
-def _make_loose_again(values: dict, recorded=None) -> None:
+def _make_loose_again(values: dict, recorded=None, kinds=None) -> None:
     """D152: a text, unused material or world, or node group that was deleted since (its record is in the
     values and nothing has its id) is made again with its name, fake user and id; the record is written
-    into it by the writers that follow. A name another datablock holds gets Blender's .001."""
-    for kind, pre in _LOOSE_REC.items():
+    into it by the writers that follow. A name another datablock holds gets Blender's .001.
+    #253: kinds {"ng": NG_PREFIX} for the node groups an object's materials or modifiers use (object.write)."""
+    for kind, pre in (kinds or _LOOSE_REC).items():
         for path, v in values.items():
             if not path.startswith(pre) or not isinstance(v, dict):
                 continue
@@ -468,7 +482,8 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                     idb.use_fake_user = True
             except Exception as e:
                 log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
-    _snapshots_back(values, recorded)
+    if kinds is None:
+        _snapshots_back(values, recorded)
 
 
 def _loose_owner(sc) -> bool:

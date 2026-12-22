@@ -28,7 +28,8 @@ from .core import (  # noqa: F401
     ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, REF_NAMES, RNAAdapter,
     WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
     _note_ref, _props, _split, _without_animated, animated_paths, animated_slots, drop_changed_refs,
-    kind_on, missing_refs, name_taken, normalise, note_name, same, set_struct_values, struct_values, to_rna)
+    kind_on, missing_refs, name_taken, normalise, note_name, rna_batch, same, set_struct_values, struct_values,
+    to_rna)
 from .extparts import (  # noqa: F401
     _FAILED, _ext_part, _part, _put, _upd)
 from .geometry import (  # noqa: F401
@@ -42,7 +43,7 @@ from .idprops import (  # noqa: F401
     _set_id_props, _sys_group, _write_group, anim_of, assignment_path, id_props, owned_path, write_anim_of,
     write_id_props)
 from .keys import (  # noqa: F401
-    ACT_PREFIX, ANIMATED, ANIM_KEY, BONES, COLL_NAMES, COLL_SETTINGS, COMP_TREE, DATA_PREFIX, DATA_VALUES,
+    ACT_PREFIX, ANIMATED, ANIM_KEY, ASSET_KEY, BONES, COLL_NAMES, COLL_SETTINGS, COMP_TREE, DATA_PREFIX, DATA_VALUES,
     GEOM, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX, LWORLD_PREFIX,
     MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, META_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY,
     REF_KEY, SCENE_NAME, SETTINGS_KEY, SK_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLDP_PREFIX, WORLD_PREFIX, _ACT_CACHE,
@@ -67,7 +68,7 @@ from .meshlists import (  # noqa: F401
 from .modifiers import (  # noqa: F401
     MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401
-    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data,
+    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data, reparent,
     _remove_object, object_body)
 from .particles import (  # noqa: F401
     _PART_SKIP, _particles, _physics, _set_physics, _set_physics_modifier, owned_particles,
@@ -88,7 +89,7 @@ _OBJECT_KINDS = {"collections": "collections", "hide": "visibility", "constraint
 def kind_of(adapter_id: str, path: str):
     """The data kind (KINDS) a recorded path belongs to, or None."""
     if adapter_id == "scene":
-        if path in (IDPROPS_KEY, SYSPROPS_KEY, "settings", COMP_TREE, SCENE_NAME) or path.startswith(
+        if path in (IDPROPS_KEY, SYSPROPS_KEY, ASSET_KEY, "settings", COMP_TREE, SCENE_NAME) or path.startswith(
                 (WORLD_PREFIX, WORLDP_PREFIX, NG_PREFIX, NGA_PREFIX)):
             return None
         return "scene_collections" if path in ("collections", COLL_SETTINGS) else "objects"

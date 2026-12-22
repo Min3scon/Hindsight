@@ -1,0 +1,62 @@
+run1 replay_ab_win a AB {"open_ms": 688.4, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab a AB {"open_ms": 597.9, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core a AB {"steps_min_ms": 72.403, "steps_med_ms": 82.424, "join_min_ms": 86.603, "join_med_ms": 93.513}
+run1 replay_ab_win b AB {"open_ms": 609.1, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab b AB {"open_ms": 797.8, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core b AB {"steps_min_ms": 72.033, "steps_med_ms": 101.027, "join_min_ms": 76.898, "join_med_ms": 92.241}
+run1 replay_ab_win a AB {"open_ms": 660.9, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab a AB {"open_ms": 787.5, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core a AB {"steps_min_ms": 70.308, "steps_med_ms": 78.952, "join_min_ms": 83.117, "join_med_ms": 114.141}
+run1 replay_ab_win b AB {"open_ms": 736.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab b AB {"open_ms": 823.9, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core b AB {"steps_min_ms": 61.818, "steps_med_ms": 77.54, "join_min_ms": 76.632, "join_med_ms": 93.693}
+run1 replay_ab_win a AB {"open_ms": 695.5, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab a AB {"open_ms": 662.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core a AB {"steps_min_ms": 73.385, "steps_med_ms": 90.065, "join_min_ms": 85.956, "join_med_ms": 111.483}
+run1 replay_ab_win b AB {"open_ms": 722.4, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab b AB {"open_ms": 687.8, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core b AB {"steps_min_ms": 62.269, "steps_med_ms": 70.035, "join_min_ms": 83.739, "join_med_ms": 90.459}
+run1 replay_ab_win a AB {"open_ms": 690.3, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab a AB {"open_ms": 747.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core a AB {"steps_min_ms": 67.501, "steps_med_ms": 74.001, "join_min_ms": 84.144, "join_med_ms": 107.01}
+run1 replay_ab_win b AB {"open_ms": 623.0, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab b AB {"open_ms": 746.6, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core b AB {"steps_min_ms": 58.682, "steps_med_ms": 75.936, "join_min_ms": 65.702, "join_med_ms": 86.068}
+run1 replay_ab_win a AB {"open_ms": 714.3, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab a AB {"open_ms": 838.1, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core a AB {"steps_min_ms": 62.494, "steps_med_ms": 74.781, "join_min_ms": 73.863, "join_med_ms": 81.689}
+run1 replay_ab_win b AB {"open_ms": 680.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 open_journal_ab b AB {"open_ms": 585.3, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run1 core b AB {"steps_min_ms": 51.151, "steps_med_ms": 61.065, "join_min_ms": 67.295, "join_med_ms": 75.367}
+run 1 done
+run2 replay_ab_win a AB {"open_ms": 613.0, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab a AB {"open_ms": 547.5, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core a AB {"steps_min_ms": 70.03, "steps_med_ms": 89.535, "join_min_ms": 81.907, "join_med_ms": 99.695}
+run2 replay_ab_win b AB {"open_ms": 640.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab b AB {"open_ms": 614.6, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core b AB {"steps_min_ms": 61.09, "steps_med_ms": 65.727, "join_min_ms": 64.982, "join_med_ms": 76.01}
+run2 replay_ab_win a AB {"open_ms": 600.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab a AB {"open_ms": 607.7, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core a AB {"steps_min_ms": 60.914, "steps_med_ms": 69.342, "join_min_ms": 74.141, "join_med_ms": 83.995}
+run2 replay_ab_win b AB {"open_ms": 657.6, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab b AB {"open_ms": 557.8, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core b AB {"steps_min_ms": 58.859, "steps_med_ms": 74.908, "join_min_ms": 73.118, "join_med_ms": 80.288}
+run2 replay_ab_win a AB {"open_ms": 648.2, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab a AB {"open_ms": 651.7, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core a AB {"steps_min_ms": 63.456, "steps_med_ms": 91.215, "join_min_ms": 76.976, "join_med_ms": 90.631}
+run2 replay_ab_win b AB {"open_ms": 804.1, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab b AB {"open_ms": 676.1, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core b AB {"steps_min_ms": 57.335, "steps_med_ms": 81.456, "join_min_ms": 76.259, "join_med_ms": 96.52}
+run2 replay_ab_win a AB {"open_ms": 633.0, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab a AB {"open_ms": 648.9, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core a AB {"steps_min_ms": 70.143, "steps_med_ms": 83.983, "join_min_ms": 76.59, "join_med_ms": 99.563}
+run2 replay_ab_win b AB {"open_ms": 722.8, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab b AB {"open_ms": 751.6, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core b AB {"steps_min_ms": 55.74, "steps_med_ms": 74.397, "join_min_ms": 71.884, "join_med_ms": 83.477}
+run2 replay_ab_win a AB {"open_ms": 713.1, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab a AB {"open_ms": 660.1, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core a AB {"steps_min_ms": 66.108, "steps_med_ms": 73.122, "join_min_ms": 81.952, "join_med_ms": 93.264}
+run2 replay_ab_win b AB {"open_ms": 574.5, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 open_journal_ab b AB {"open_ms": 633.9, "rss_growth_mb": 0.0, "history_mb": 31.5, "raw_steps": 0, "steps": 3001}
+run2 core b AB {"steps_min_ms": 63.514, "steps_med_ms": 72.569, "join_min_ms": 66.336, "join_med_ms": 82.293}
+run 2 done

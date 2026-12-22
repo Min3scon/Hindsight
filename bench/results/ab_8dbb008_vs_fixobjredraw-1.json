@@ -1,0 +1,2477 @@
+{
+ "a": {
+  "label": "8dbb008",
+  "root": "D:\\hs-wt\\fobj-8dbb008",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 13,
+   "native_module": "D:\\hs-wt\\fobj-eng\\8dbb008\\hindsight_native\\__init__.py",
+   "native_api": 13,
+   "native_version": null
+  }
+ },
+ "b": {
+  "label": "fixobjredraw",
+  "root": "D:\\hs-wt\\fobjredraw",
+  "facts": {
+   "python": "3.13.4",
+   "executable": "D:\\hs-venvs\\bpy53\\Scripts\\python.exe",
+   "blender": "5.3.0",
+   "engine_version": "1.0.0-beta.2",
+   "rust_engine_loaded": true,
+   "native_api_expected": 23,
+   "native_module": "D:\\hs-wt\\fobjredraw-engine\\hindsight_native\\__init__.py",
+   "native_api": 23,
+   "native_version": null
+  }
+ },
+ "rounds": 7,
+ "quick": false,
+ "only": [
+  "redraw"
+ ],
+ "started": "2026-11-30 17:57:00",
+ "cores": 12,
+ "load_average_per_round": [
+  {
+   "round": 1,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 2,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 3,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 4,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 5,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 6,
+   "start": null,
+   "end": null
+  },
+  {
+   "round": 7,
+   "start": null,
+   "end": null
+  }
+ ],
+ "elapsed_s_after_round": [
+  35,
+  67,
+  98,
+  129,
+  163,
+  194,
+  228
+ ],
+ "summary": {
+  "A": {
+   "redraw_viewport_1obj_object": {
+    "min": 0.0493,
+    "median": 0.0801,
+    "spread": 0.8952380952380954,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_1obj_object": {
+    "min": 0.1034,
+    "median": 0.1678,
+    "spread": 1.0334841628959277,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_1obj_global": {
+    "min": 0.0605,
+    "median": 0.0919,
+    "spread": 1.437299035369775,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_1obj_global": {
+    "min": 0.1157,
+    "median": 0.1931,
+    "spread": 1.5940032414910859,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_object": {
+    "min": 0.0493,
+    "median": 0.0825,
+    "spread": 1.1197604790419162,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_object": {
+    "min": 0.1038,
+    "median": 0.1851,
+    "spread": 0.8425492033739456,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_global": {
+    "min": 0.0929,
+    "median": 0.1567,
+    "spread": 0.7455673758865248,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_global": {
+    "min": 0.1503,
+    "median": 0.2605,
+    "spread": 0.6383726770467102,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_object_filtered": {
+    "min": 0.0696,
+    "median": 0.1097,
+    "spread": 0.9107391910739192,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_object_filtered": {
+    "min": 0.1374,
+    "median": 0.2287,
+    "spread": 0.650820599886814,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_global_filtered": {
+    "min": 0.102,
+    "median": 0.1691,
+    "spread": 0.15318627450980388,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_global_filtered": {
+    "min": 0.1677,
+    "median": 0.3126,
+    "spread": 1.5786301369863016,
+    "rounds": 7,
+    "unit": "ms"
+   }
+  },
+  "B": {
+   "redraw_viewport_1obj_object": {
+    "min": 0.0479,
+    "median": 0.0747,
+    "spread": 0.7271028037383177,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_1obj_object": {
+    "min": 0.1029,
+    "median": 0.1548,
+    "spread": 0.8596187175043328,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_1obj_global": {
+    "min": 0.0646,
+    "median": 0.092,
+    "spread": 0.9533834586466162,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_1obj_global": {
+    "min": 0.1207,
+    "median": 0.1593,
+    "spread": 1.0419303797468351,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_object": {
+    "min": 0.0482,
+    "median": 0.0853,
+    "spread": 0.7883597883597884,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_object": {
+    "min": 0.1018,
+    "median": 0.1659,
+    "spread": 0.4920255183413076,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_global": {
+    "min": 0.0948,
+    "median": 0.1624,
+    "spread": 1.908077994428969,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_global": {
+    "min": 0.1558,
+    "median": 0.248,
+    "spread": 0.47568389057750765,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_object_filtered": {
+    "min": 0.0691,
+    "median": 0.0975,
+    "spread": 1.0429362880886426,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_object_filtered": {
+    "min": 0.1327,
+    "median": 0.1897,
+    "spread": 0.8373579545454544,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_viewport_50obj_global_filtered": {
+    "min": 0.1031,
+    "median": 0.1643,
+    "spread": 0.7265625,
+    "rounds": 7,
+    "unit": "ms"
+   },
+   "redraw_panel_50obj_global_filtered": {
+    "min": 0.1735,
+    "median": 0.2767,
+    "spread": 0.43938667944417825,
+    "rounds": 7,
+    "unit": "ms"
+   }
+  }
+ },
+ "per_round": {
+  "A": [
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0497,
+     "median_ms": 0.0824,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1051,
+     "median_ms": 0.1421,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0606,
+     "median_ms": 0.0756,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1173,
+     "median_ms": 0.13,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0515,
+     "median_ms": 0.0825,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1333,
+     "median_ms": 0.1966,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1302,
+     "median_ms": 0.1602,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1573,
+     "median_ms": 0.2742,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.07,
+     "median_ms": 0.0717,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1375,
+     "median_ms": 0.2186,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.102,
+     "median_ms": 0.1673,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1715,
+     "median_ms": 0.3126,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0839,
+     "median_ms": 0.0894,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1642,
+     "median_ms": 0.2247,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0605,
+     "median_ms": 0.1516,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1903,
+     "median_ms": 0.2324,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0524,
+     "median_ms": 0.0903,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1041,
+     "median_ms": 0.1808,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1434,
+     "median_ms": 0.1718,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1919,
+     "median_ms": 0.2605,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0984,
+     "median_ms": 0.137,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1458,
+     "median_ms": 0.2225,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1175,
+     "median_ms": 0.1791,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.2106,
+     "median_ms": 0.2962,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0702,
+     "median_ms": 0.0995,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1039,
+     "median_ms": 0.1678,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0613,
+     "median_ms": 0.1008,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1507,
+     "median_ms": 0.1838,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0499,
+     "median_ms": 0.1062,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1158,
+     "median_ms": 0.1851,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1207,
+     "median_ms": 0.1567,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1837,
+     "median_ms": 0.2755,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0715,
+     "median_ms": 0.1097,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1785,
+     "median_ms": 0.2287,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.123,
+     "median_ms": 0.1632,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1907,
+     "median_ms": 0.4706,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0498,
+     "median_ms": 0.0529,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1034,
+     "median_ms": 0.1461,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0618,
+     "median_ms": 0.0622,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1157,
+     "median_ms": 0.1234,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0575,
+     "median_ms": 0.0722,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1513,
+     "median_ms": 0.185,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1227,
+     "median_ms": 0.1413,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1547,
+     "median_ms": 0.2144,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0708,
+     "median_ms": 0.084,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1374,
+     "median_ms": 0.1767,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1148,
+     "median_ms": 0.1664,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1677,
+     "median_ms": 0.1825,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0545,
+     "median_ms": 0.0801,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1509,
+     "median_ms": 0.1835,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0669,
+     "median_ms": 0.0919,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1752,
+     "median_ms": 0.2147,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0603,
+     "median_ms": 0.0736,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1132,
+     "median_ms": 0.1936,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.0931,
+     "median_ms": 0.1433,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.167,
+     "median_ms": 0.2205,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.1056,
+     "median_ms": 0.1251,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1785,
+     "median_ms": 0.2462,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1161,
+     "median_ms": 0.1751,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1856,
+     "median_ms": 0.3259,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0493,
+     "median_ms": 0.0721,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1421,
+     "median_ms": 0.1791,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.069,
+     "median_ms": 0.1078,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1234,
+     "median_ms": 0.1931,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0493,
+     "median_ms": 0.0501,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1038,
+     "median_ms": 0.1067,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.0929,
+     "median_ms": 0.1128,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1503,
+     "median_ms": 0.1991,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0696,
+     "median_ms": 0.0746,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1566,
+     "median_ms": 0.2564,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1256,
+     "median_ms": 0.1882,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.188,
+     "median_ms": 0.1955,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0506,
+     "median_ms": 0.0525,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1041,
+     "median_ms": 0.1105,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0633,
+     "median_ms": 0.0702,
+     "n": 9,
+     "python_calls": 309.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1181,
+     "median_ms": 0.3201,
+     "n": 9,
+     "python_calls": 526.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0879,
+     "median_ms": 0.0969,
+     "n": 9,
+     "python_calls": 303.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.172,
+     "median_ms": 0.1891,
+     "n": 9,
+     "python_calls": 529.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1232,
+     "median_ms": 0.1969,
+     "n": 9,
+     "python_calls": 603.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.264,
+     "median_ms": 0.3262,
+     "n": 9,
+     "python_calls": 820.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0767,
+     "median_ms": 0.1238,
+     "n": 9,
+     "python_calls": 363.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.2428,
+     "median_ms": 0.2917,
+     "n": 9,
+     "python_calls": 609.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1298,
+     "median_ms": 0.1691,
+     "n": 9,
+     "python_calls": 621.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.2909,
+     "median_ms": 0.3185,
+     "n": 9,
+     "python_calls": 858.1
+    }
+   }
+  ],
+  "B": [
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0496,
+     "median_ms": 0.0747,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1098,
+     "median_ms": 0.1548,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0664,
+     "median_ms": 0.0859,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1237,
+     "median_ms": 0.1495,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0713,
+     "median_ms": 0.0789,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1326,
+     "median_ms": 0.1681,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1203,
+     "median_ms": 0.3132,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.2131,
+     "median_ms": 0.2913,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0981,
+     "median_ms": 0.135,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.177,
+     "median_ms": 0.2587,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.109,
+     "median_ms": 0.1694,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.2127,
+     "median_ms": 0.3004,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0482,
+     "median_ms": 0.0745,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1705,
+     "median_ms": 0.1931,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0657,
+     "median_ms": 0.0827,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1219,
+     "median_ms": 0.1593,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0533,
+     "median_ms": 0.0931,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1422,
+     "median_ms": 0.1723,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.0948,
+     "median_ms": 0.1461,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1577,
+     "median_ms": 0.2671,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0694,
+     "median_ms": 0.0899,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1327,
+     "median_ms": 0.159,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1521,
+     "median_ms": 0.1731,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.2217,
+     "median_ms": 0.2774,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0479,
+     "median_ms": 0.0546,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1037,
+     "median_ms": 0.1762,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0646,
+     "median_ms": 0.0665,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1223,
+     "median_ms": 0.1264,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.083,
+     "median_ms": 0.0853,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1018,
+     "median_ms": 0.1254,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1124,
+     "median_ms": 0.1624,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1558,
+     "median_ms": 0.1974,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0691,
+     "median_ms": 0.0722,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1334,
+     "median_ms": 0.1408,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1267,
+     "median_ms": 0.1577,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1779,
+     "median_ms": 0.2124,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0577,
+     "median_ms": 0.0892,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1029,
+     "median_ms": 0.1379,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.1122,
+     "median_ms": 0.1293,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1357,
+     "median_ms": 0.2146,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0482,
+     "median_ms": 0.1014,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1081,
+     "median_ms": 0.1428,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.0958,
+     "median_ms": 0.1827,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1784,
+     "median_ms": 0.2747,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.115,
+     "median_ms": 0.1475,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1599,
+     "median_ms": 0.1771,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1031,
+     "median_ms": 0.1408,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1735,
+     "median_ms": 0.2493,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0491,
+     "median_ms": 0.0817,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1049,
+     "median_ms": 0.1154,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.0696,
+     "median_ms": 0.092,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1341,
+     "median_ms": 0.1958,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0663,
+     "median_ms": 0.0914,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1088,
+     "median_ms": 0.1495,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1376,
+     "median_ms": 0.1694,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1628,
+     "median_ms": 0.248,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0718,
+     "median_ms": 0.0975,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1372,
+     "median_ms": 0.2138,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1836,
+     "median_ms": 0.2431,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1997,
+     "median_ms": 0.2945,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.0531,
+     "median_ms": 0.0924,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1656,
+     "median_ms": 0.2146,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.106,
+     "median_ms": 0.1252,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1207,
+     "median_ms": 0.1559,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0513,
+     "median_ms": 0.0616,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.164,
+     "median_ms": 0.1871,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.1089,
+     "median_ms": 0.1516,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1561,
+     "median_ms": 0.2093,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0863,
+     "median_ms": 0.1126,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1751,
+     "median_ms": 0.2204,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1247,
+     "median_ms": 0.1643,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1812,
+     "median_ms": 0.2767,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   },
+   {
+    "redraw_viewport_1obj_object": {
+     "min_ms": 0.05,
+     "median_ms": 0.0535,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_object": {
+     "min_ms": 0.1045,
+     "median_ms": 0.1529,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_1obj_global": {
+     "min_ms": 0.111,
+     "median_ms": 0.1299,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_1obj_global": {
+     "min_ms": 0.1548,
+     "median_ms": 0.2581,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object": {
+     "min_ms": 0.0496,
+     "median_ms": 0.0567,
+     "n": 9,
+     "python_calls": 262.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object": {
+     "min_ms": 0.1129,
+     "median_ms": 0.1659,
+     "n": 9,
+     "python_calls": 503.1
+    },
+    "redraw_viewport_50obj_global": {
+     "min_ms": 0.0962,
+     "median_ms": 0.1077,
+     "n": 9,
+     "python_calls": 283.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global": {
+     "min_ms": 0.1579,
+     "median_ms": 0.2242,
+     "n": 9,
+     "python_calls": 515.1
+    },
+    "redraw_viewport_50obj_object_filtered": {
+     "min_ms": 0.0723,
+     "median_ms": 0.0806,
+     "n": 9,
+     "python_calls": 322.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 1.0,
+      "blf.disable": 1.0,
+      "blf.draw": 1.0,
+      "blf.enable": 1.0,
+      "blf.position": 1.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_object_filtered": {
+     "min_ms": 0.1468,
+     "median_ms": 0.1897,
+     "n": 9,
+     "python_calls": 583.1
+    },
+    "redraw_viewport_50obj_global_filtered": {
+     "min_ms": 0.1211,
+     "median_ms": 0.1466,
+     "n": 9,
+     "python_calls": 301.1,
+     "gpu": {
+      "batch.draw": 11.0,
+      "blf.color": 2.0,
+      "blf.disable": 1.0,
+      "blf.draw": 2.0,
+      "blf.enable": 1.0,
+      "blf.position": 2.0,
+      "blf.shadow": 1.0,
+      "blf.shadow_offset": 1.0,
+      "blf.size": 1.0,
+      "shader.bind": 1.0,
+      "shader.uniform_float": 11.0,
+      "state.blend_set": 2.0
+     }
+    },
+    "redraw_panel_50obj_global_filtered": {
+     "min_ms": 0.1822,
+     "median_ms": 0.2087,
+     "n": 9,
+     "python_calls": 553.1
+    }
+   }
+  ]
+ }
+}

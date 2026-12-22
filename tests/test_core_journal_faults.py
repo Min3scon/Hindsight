@@ -28,6 +28,7 @@ import time
 import numpy as np
 
 from hindsight.core import persist
+from tests.reference import format4_writer  # noqa: E402  (24.6: the format 4 writer left hindsight/)
 from hindsight.core.journal import Journal
 from hindsight.core.registry import Registry
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
@@ -200,7 +201,8 @@ class Session:
             self.rec("DROP", {"hist": h.uid, "n": n})
 
     def memory_drop(self, m, n):
-        """store.enforce_caps: never a step at or past the cursor."""
+        """A DROP as the memory limit wrote it before decision 3 (#283; old journals still hold them): never a step
+        at or past the cursor."""
         h = self.hist(m)
         if h is None:
             return
@@ -304,7 +306,7 @@ class Session:
     def save(self, journal_reset=True):
         self.save_no += 1
         self.reg.save_id = f"{self.sid}-save{self.save_no}"
-        self.file = (persist.registry_to_bytes(self.reg), dict(self.mesh))
+        self.file = (format4_writer.registry_to_bytes(self.reg), dict(self.mesh))
         if journal_reset:
             self.journal.truncate(0)
             self.journal.append("SAVE", {"blend": "/x.blend", "save_id": self.reg.save_id, "s": self.sid})

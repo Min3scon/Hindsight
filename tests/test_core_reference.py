@@ -1,4 +1,4 @@
-"""The Rust engine's step container and codecs against the Python reference (tests/reference), bit
+﻿"""The Rust engine's step container and codecs against the Python reference (tests/reference), bit
 for bit: bytes written, steps read, errors, hostile input. And: nothing under hindsight/ may import
 the reference.
 
@@ -22,9 +22,10 @@ import zlib
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-from reference import codec as rcodec, pure, step as rstep                  # noqa: E402
+from reference import codec as rcodec, pure, step as rstep, types as rtypes  # noqa: E402
+from tests import equiv                                                     # noqa: E402
 import test_core_native_steps as ns                                         # noqa: E402
-from hindsight.core import codec, delta, native, step as stepmod            # noqa: E402
+from hindsight.core import codec, delta, native, step as stepmod, types     # noqa: E402
 from hindsight.core.types import DELTA, Entry, Step                         # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -35,12 +36,12 @@ RNG = np.random.default_rng(7)
 
 def ref_write(st, *a):
     with pure():
-        return rstep.step_to_bytes(st, *a)
+        return rstep.step_to_bytes(equiv.like(st, rtypes), *a)       # the reference gets its own objects
 
 
 def ref_read(b):
     with pure():
-        return rstep.step_from_bytes(b)
+        return equiv.like(rstep.step_from_bytes(b), types)           # the engine's, for same_step
 
 
 def ref_recompress(b):
@@ -91,6 +92,40 @@ def test_nothing_in_hindsight_imports_the_reference():
     assert stepmod._N is native.ENGINE and codec._N is native.ENGINE
 
 
+# modules that are facades of the engine (under hindsight/core, or under hindsight/ when dotted), their Python in
+# tests/reference (dev/RUST_PLAN.md)
+FACADES = ("codec", "crc", "delta", "framing", "globaltl", "history", "journal", "morph", "persist", "registry",
+           "step", "store", "topopack", "types", "bl.adapters.snapdigest")
+# single functions that are facades of the engine, in modules that are not (#169, tests/reference/value_walks.py;
+# #141 owner point 7, tests/reference/multires_stops.py)
+FACADE_NAMES = ("bl.adapters.same", "bl.adapters._without_animated", "bl.adapters._mark_animated",
+                "bl.adapters.core.same", "bl.adapters.core._without_animated", "bl.adapters.idprops._mark_animated",
+                "bl.datarec.split_keys", "bl.persistence._since_save", "bl.runtime._multires_stops")
+# a name read, no code run: format4_writer.py writes the writer's name the add-on sets on persist.WRITER
+NAME_ONLY = {"format4_writer.py hindsight.core.persist"}
+
+
+def test_no_reference_imports_a_facade():
+    """Rule 1 (dev/RUST_PLAN.md): a reference imports the reference copy of a moved module, never its facade, so no
+    test checks the engine against itself (#144's review). Not counted: pure(), whose job is to patch delta's facade,
+    and make_step_corpus.py, which writes the corpus with both sides."""
+    facades = ({("hindsight." if "." in f else "hindsight.core.") + f for f in FACADES}
+               | {"hindsight." + f for f in FACADE_NAMES})
+    bad = []
+    folder = os.path.join(ROOT, "tests", "reference")
+    for f in sorted(os.listdir(folder)):
+        if not f.endswith(".py") or f in ("__init__.py", "make_step_corpus.py"):
+            continue
+        for node in ast.walk(ast.parse(open(os.path.join(folder, f), encoding="utf-8").read())):
+            mods = []
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            bad += [f"{f}:{node.lineno} {m}" for m in mods if m in facades and f"{f} {m}" not in NAME_ONLY]
+    assert not bad, bad
+
+
 def test_engine_runs_the_container():
     """The facade holds no codec or container logic of its own: its functions are thin and the work
     is the engine's (a crude check that nothing re-grew: no zstandard, lz4 or zlib import)."""
@@ -112,15 +147,9 @@ def corpus_data():
             RNG.integers(0, 3, 200000, dtype=np.uint8).tobytes(), RNG.bytes(70000) + bytes(70000)]
 
 
-# libzstd the engine is built with (native/Cargo.lock: zstd-sys 2.1.3+zstd.1.5.7). zstd's output bytes
-# are only the same with the same libzstd: where python-zstandard has another one (CI pins 0.23.0 with
-# 1.5.6, Blender 4.2 bundles an older one), zstd is compared by what decompresses, not by bytes.
-ENGINE_ZSTD = (1, 5, 7)
-try:
-    import zstandard as _zs
-    PY_ZSTD = tuple(_zs.ZSTD_VERSION)
-except Exception:
-    PY_ZSTD = (0, 0, 0)
+# libzstd the engine is built with (native/Cargo.lock's zstd-sys) and python-zstandard's: zstd's output bytes
+# are only the same with the same libzstd, elsewhere zstd is compared by what decompresses, not by bytes.
+ENGINE_ZSTD, PY_ZSTD = equiv.ENGINE_ZSTD, equiv.PY_ZSTD
 
 
 def bytes_comparable(name) -> bool:
@@ -275,6 +304,13 @@ def test_property():
     prop()
 
 
+def _in_encoding_5(new, old, st) -> bool:
+    """#175: a step with snapshots written at normal effort or strong goes out in encoding 5 where the baseline wrote
+    encoding 3 or 4: smaller, and the same step to the engine and the reference decoder."""
+    return (old[10] in (3, 4) and new[10] == 5 and len(new) < len(old) and stepmod.same_step(stepmod.step_from_bytes(new), st)
+            and stepmod.same_step(ref_read(new), st))
+
+
 def test_corpus():
     z = zipfile.ZipFile(CORPUS)
     index = json.loads(z.read("index.json"))
@@ -292,7 +328,8 @@ def test_corpus():
             continue
         # the engine writes back exactly the bytes the baseline wrote. Strong blobs were written at zstd
         # level 19: since R072 data up to 1 MB gets level 15, so they are written again at 19 (the engine's
-        # measurement switch) for the byte check, and with the rule they must hold the same step, strong
+        # measurement switch) for the byte check, and with the rule they must hold the same step, strong.
+        # Quick zstd blobs were written at level 3: since R116 the rule is 9, so `_quick_level(3)` for the byte check
         def write():
             again = stepmod.step_to_bytes(e_step, row["codec"], row["effort"], row["strong"])
             if row["recompressed"]:
@@ -300,18 +337,24 @@ def test_corpus():
             return again
         if row["strong"] or row["recompressed"]:
             native.ENGINE._strong_level(19)
+            native.ENGINE._quick_level(3)
             try:
                 old = write()
             finally:
                 native.ENGINE._strong_level(0)
-            assert old == b, (row["name"], len(old), len(b))
+                native.ENGINE._quick_level(0)
+            assert old == b or _in_encoding_5(old, b, e_step), (row["name"], len(old), len(b))
             now = write()
             assert stepmod.same_step(stepmod.step_from_bytes(now), e_step), row["name"]
             assert stepmod.read_header(now) == stepmod.read_header(b), row["name"]
             strong_rows += 1
         else:
-            again = write()
-            assert again == b, (row["name"], len(again), len(b))
+            native.ENGINE._quick_level(3)     # quick zstd was level 3 when the corpus was written (R116: 9)
+            try:
+                again = write()
+            finally:
+                native.ENGINE._quick_level(0)
+            assert again == b or _in_encoding_5(again, b, e_step), (row["name"], len(again), len(b))
         rewritten += 1
     assert kinds == {"DELTA", "TOPO", "JOIN", "DATA"}, kinds
     assert strong_rows > 0
@@ -548,7 +591,11 @@ def test_errors_and_exceptions():
     assert issubclass(delta.CorruptDelta, ValueError)
     E = native.ENGINE
     assert stepmod.CorruptStep is E.CorruptStep and codec.CorruptBlob is E.CorruptBlob
-    assert delta.CorruptDelta is E.CorruptDelta and issubclass(E.NewerFormatError, ValueError)
+    assert delta.CorruptDelta is E.CorruptDelta
+    # one NewerFormatError (#144 whole-branch review, problem 4): the registry and format 5 readers raise
+    # persist.py's, so the engine exports none that code could catch in vain
+    from hindsight.core import persist
+    assert issubclass(persist.NewerFormatError, ValueError) and not hasattr(E, "NewerFormatError")
     for bad in (b"", b"HSS3", b"HSS3" + bytes(20), b"XXXX" + bytes(40), b"HSS1" + bytes(10)):
         try:
             stepmod.step_from_bytes(bad)
@@ -685,7 +732,8 @@ def test_record_equals_diff_and_encode():
 
 
 def main():
-    tests = [test_record_equals_diff_and_encode, test_nothing_in_hindsight_imports_the_reference, test_engine_runs_the_container,
+    tests = [test_record_equals_diff_and_encode, test_nothing_in_hindsight_imports_the_reference,
+             test_no_reference_imports_a_facade, test_engine_runs_the_container,
              test_codec_bytes_equal_the_libraries, test_codec_reads_like_the_reference, test_codec_hostile_sizes,
              test_steps_equal_the_reference, test_property, test_corpus, test_legacy_files, test_hostile_blobs,
              test_subnormal_time_is_kept, test_hostile_headers, test_no_unbounded_allocation, test_errors_and_exceptions, test_input_types,

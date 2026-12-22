@@ -1,0 +1,13 @@
+round 1/5 datarec done (27 s, load 7.39)
+round 2/5 datarec done (49 s, load 7.1)
+round 3/5 datarec done (75 s, load 6.71)
+round 4/5 datarec done (96 s, load 5.86)
+round 5/5 datarec done (118 s, load 6.34)
+A = base-f747036 (~/wt/w21/.base)
+B = r122 (~/wt/w21)
+5 rounds, alternating A B per scenario group; min = best of all rounds, med = median of the rounds' medians; ratio < 1: B is faster/smaller.
+
+| scenario | base-f747036 min | base-f747036 med | r122 min | r122 med | r122/base-f747036 min | r122/base-f747036 med | spread base-f747036 | spread r122 | mem base-f747036 tm/hwm MB | mem r122 tm/hwm MB |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dr_prime_500 | 132.8 | 161.9 | 139.7 | 168.4 | 1.052 | 1.04 | 43% | 54% | 5.543 /  | 5.505 /  |
+wrote bench/results/r122/ab_dr_prime_500_53.json
