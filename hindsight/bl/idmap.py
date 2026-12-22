@@ -233,7 +233,9 @@ def _collection_of(idb):
 
 def ref_of(idb):
     """An id to record a reference to idb with: a local datablock's Hindsight id, or for data linked
-    from another file (D48) its library, type and name ("lib:<collection>|<library path>|<name>")."""
+    from another file (D48) its library, type and name ("lib:<collection>|<library>|<name>"). The library is
+    named as in bpy.data.libraries (unique in the file), never by its path: that changes when the project
+    is moved, and holds the user's folder names."""
     if idb is None:
         return None
     lib = getattr(idb, "library", None)
@@ -241,7 +243,7 @@ def ref_of(idb):
         coll = _collection_of(idb)
         if coll is None:
             return None
-        return LIB_PREFIX + _LIB_SEP.join((coll, lib_path(lib), idb.name))
+        return LIB_PREFIX + _LIB_SEP.join((coll, lib.name, idb.name))
     return claim(idb)
 
 
@@ -255,21 +257,41 @@ def lib_path(lib) -> str:
         return lib.filepath
 
 
+def _tail(a: str, b: str) -> int:
+    """How many parts two paths share, counted from the file name up."""
+    x, y = (p.lower().replace("\\", "/").split("/")[::-1] for p in (a, b))
+    return next((i for i, (m, n) in enumerate(zip(x, y)) if m != n), min(len(x), len(y)))
+
+
 def _find_linked(ref: str):
+    """The linked datablock a reference means. Older files hold the library's path instead of its name, maybe
+    of another computer or folder: then it is the library whose path ends most like it (none if two do)."""
     try:
-        coll, path, name = ref[len(LIB_PREFIX):].split(_LIB_SEP, 2)
+        coll, key, name = ref[len(LIB_PREFIX):].split(_LIB_SEP, 2)
         col = getattr(bpy.data, coll, None)
         if col is None:
             return None
-        hit = col.get((name, path))              # recorded as Blender wrote the path (before D109)
-        if hit is not None:
-            return hit
-        for lib in bpy.data.libraries:
-            if lib_path(lib) == path:
-                return col.get((name, lib.filepath))
-        return None
+        lib = bpy.data.libraries.get(key)
+        if lib is not None:
+            return col.get((name, lib.filepath))
+        if "/" not in key and "\\" not in key:
+            return None
+        fits = sorted(((_tail(key, lib_path(x)), x.name) for x in bpy.data.libraries), reverse=True)
+        if not fits or not fits[0][0] or (len(fits) > 1 and fits[1][0] == fits[0][0]):
+            return None
+        return col.get((name, bpy.data.libraries[fits[0][1]].filepath))
     except Exception:
         return None
+
+
+def refs_now(v):
+    """A recorded value with its references to linked data as ref_of gives them now."""
+    if isinstance(v, str):
+        idb = _find_linked(v) if v.startswith(LIB_PREFIX) else None
+        return v if idb is None else ref_of(idb)
+    if isinstance(v, dict):
+        return {refs_now(k): refs_now(x) for k, x in v.items()}
+    return type(v)(map(refs_now, v)) if type(v) in (list, tuple) else v
 
 
 def _all_with(uid: str):

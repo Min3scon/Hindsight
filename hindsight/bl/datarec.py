@@ -900,6 +900,7 @@ def _diff(old: dict, new: dict) -> dict:
     failed = set()
     exact = _fast_diff_ok()
     dumps = marshal.dumps
+    linked = len(bpy.data.libraries) > 0
     for k in set(old) | set(new):
         aid = k[0]
         if aid in failed or not adapter_ok(aid):
@@ -921,6 +922,8 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
+        if linked:
+            a = idmap.refs_now(a)       # an older file's references to linked data hold a path
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:

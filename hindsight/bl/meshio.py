@@ -17,7 +17,9 @@ TOPO_KEYS = (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY)
 SCULPT_NAMES = {".sculpt_mask", ".sculpt_face_set", ".hide_vert", ".hide_edge", ".hide_poly"}
 # Blender reads these as zero everywhere when the mesh hasn't got them, and leaving Edit Mode drops one that is zero
 # everywhere: there or not is the same mesh then (#407)
-ZERO_IF_ABSENT = {"sharp_face", "sharp_edge", "material_index", "uv_seam", ".uv_seam", ".hide_vert", ".hide_edge", ".hide_poly"}
+ZERO_IF_ABSENT = {("sharp_face", "FACE", "BOOLEAN"), ("sharp_edge", "EDGE", "BOOLEAN"), ("material_index", "FACE", "INT"),
+                  ("uv_seam", "EDGE", "BOOLEAN"), (".uv_seam", "EDGE", "BOOLEAN"), (".hide_vert", "POINT", "BOOLEAN"),
+                  (".hide_edge", "EDGE", "BOOLEAN"), (".hide_poly", "FACE", "BOOLEAN")}
 _SKIP_PREFIX = (".select", ".vs.", ".es.", ".pn.", ".uv_select", ".edge_verts", ".corner_vert",
                 ".corner_edge", ".sculpt_dyntopo")      # D145: Dyntopo's node ids (5.3), not the sculpt
 

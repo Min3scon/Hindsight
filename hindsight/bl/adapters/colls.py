@@ -55,7 +55,7 @@ def write_collection_settings(sc, rec) -> None:
             if c is not None and isinstance(v, dict):
                 set_struct_values(c, v)
         for vl in sc.view_layers:
-            rows = (rec.get("layers") or {}).get(vl.name)
+            rows = idmap.refs_now((rec.get("layers") or {}).get(vl.name))
             if not rows:
                 continue
             if vl.layer_collection is None:
@@ -97,7 +97,7 @@ def _row_id(u, name: str):
         for c in bpy.data.collections:
             if c.library is not None and c.name == name and c.get(idmap.UID_PROP) == u:
                 return idmap.ref_of(c)
-    return u
+    return idmap.refs_now(u)
 
 
 def _rows_now(rows: list) -> list:
