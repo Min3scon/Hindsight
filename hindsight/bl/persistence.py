@@ -627,7 +627,7 @@ def on_save_post_fail(*args) -> None:
 
 def _drop_save_notes() -> None:
     moved = MOVED_IN_TEXT.split("{")[0]          # shown once, after the save that moved the history in
-    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] not in _SAVE_NOTES and not n[1].startswith(moved)]
+    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] not in _SAVE_NOTES and not n[1].startswith((moved, runtime.RECOVERED_START))]
 
 
 def _folder_message(path) -> None:
@@ -639,7 +639,14 @@ def _folder_message(path) -> None:
 
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
+def _left() -> None:
+    """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash."""
+    if _J["journal"] is not None and not _J["journal"].closed:
+        runtime._journal("META", {"left": True})
+
+
 def on_load_pre(*args) -> None:
+    _left()
     _close_journal(remove_untitled=True)
     runtime.missing_message[0] = None
     runtime.load_notes.clear()
@@ -894,6 +901,7 @@ def on_load_post(*args) -> None:
     else:
         _close_journal(remove_untitled=True)
 
+    back = set()          # steps brought back after a crash (#496)
     kept = False          # the journal goes on (recovered from it); otherwise it starts again here
     if reg is not None:
         if recover and j is not None:
@@ -901,7 +909,10 @@ def on_load_post(*args) -> None:
                 drain_journal_writer()
                 recs = j.read()
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
+                    had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
+                    if not (recs[-1][0] == "META" and recs[-1][1].get("left")):
+                        back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     j.append("META", {"resync": True, "s": _J["sid"]})
@@ -913,6 +924,7 @@ def on_load_post(*args) -> None:
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
+                    back = set()
                     # replay may have changed part of the history before it failed: start again
                     # from the file alone
                     notes = list(runtime.load_notes)
@@ -962,6 +974,8 @@ def on_load_post(*args) -> None:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        if back:
+            runtime.show_recovered(back)
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if runtime.packer is not None:
             # steps from older files and steps saved in the quick form get re-packed when idle
@@ -1026,6 +1040,7 @@ def unregister() -> None:
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
             if j is not None and not j.closed and sid:
                 runtime._journal("META", {"parts": sid})      # the parts of save `sid` hold every step journaled so far
+    _left()
     _stop_journal_writer()
     for name, fn in _HANDLERS:
         hl = getattr(bpy.app.handlers, name)

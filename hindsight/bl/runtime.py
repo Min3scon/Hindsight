@@ -2464,6 +2464,62 @@ def _wall_off(h, uid) -> int:
     return n
 
 
+RECOVERED_START = "Blender closed unexpectedly. "
+RECOVERED_TEXT = RECOVERED_START + "{} brought back."
+RECOVERED_STUCK_TEXT = RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it."
+
+
+def show_recovered(seqs: set) -> None:
+    """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
+    and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
+    leads back to the last save. A script in the background gets the file as it was saved."""
+    reg, n = _REG, len(seqs)
+    many = "1 unsaved step was" if n == 1 else f"{n} unsaved steps were"
+
+    def ahead():
+        return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
+
+    def play():
+        context = bpy.context
+        if use_global(context) and not any(h.held() for h in ahead()):
+            goto(context, len(_groups(_visible_uids())))
+        for h in ahead():
+            if h.held():
+                continue
+            if h is history_of(_ctx_active(context)) and not use_global(context):
+                goto(context, len(h.entries))
+            else:
+                _goto_history(h, len(h.entries), True)
+
+    def later():
+        wm = bpy.context.window_manager
+        win = wm.windows[0] if wm and wm.windows else None
+        if reg is not _REG:
+            return None
+        if win is None:
+            return 0.1
+        with bpy.context.temp_override(window=win, screen=win.screen):
+            try:
+                play()
+            except Exception as e:
+                log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
+            stuck = ahead()
+            for h in stuck:
+                if not h.held():            # a held history isn't recorded into, so nothing cuts it
+                    _wall_off(h, h.members[0])
+                    _journal("META", {"hist": h.uid, "file_at": h.cursor})
+        text = (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(many)
+        load_notes.append(("WARNING" if stuck else "INFO", text))
+        from .selfcheck import flash_status
+        flash_status(text, 15.0)
+        tag_redraw_all()
+        return None
+    if bpy.app.background:
+        load_notes.append(("INFO", RECOVERED_TEXT.format(many)))
+    else:
+        bpy.app.timers.register(later, first_interval=0.0)
+
+
 def _override_key(idb):
     """[library file, name of the linked datablock] of a library override, else None."""
     ol = getattr(idb, "override_library", None)
