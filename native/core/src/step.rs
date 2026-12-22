@@ -1328,4 +1328,18 @@ mod enc5_tests {
         reseal(&mut x);
         assert!(matches!(decode(&x), Err(StepErr::Unknown(6))));
     }
+
+    #[test]
+    fn records_and_body_have_one_limit() {
+        let mib = 1u64 << 20;
+        let fits = |records: &[u64], body: u64, held: u64| {
+            let mut out = 0;
+            records.iter().all(|&n| room(&mut out, n, body, held).is_ok())
+        };
+        assert!(fits(&[1600 * mib], 400 * mib, 1000)); // a small blob: MAX_OUT for both together
+        assert!(!fits(&[1700 * mib], 400 * mib, 1000));
+        assert!(!fits(&[1000 * mib, 1000 * mib], 400 * mib, 1000)); // summed over the records
+        assert!(fits(&[1700 * mib], 1000 * mib, 100 * mib)); // a big step is big in its blob too
+        assert!(!fits(&[MAX_OUT + 1], 0, 100 * mib)); // the records' own limit stays
+    }
 }
