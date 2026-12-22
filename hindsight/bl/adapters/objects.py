@@ -326,7 +326,7 @@ def finish_remade(obs) -> None:
         datarec.write(ob, st, paths)
         if remade[du] is not None:
             meshio.write_extras(ob, ob.data, {k: a for k, a in remade[du].arrays.items()
-                                              if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))})
+                                              if k.startswith((meshio.VG_PREFIX,))})
 
 
 def _recreate_object(scene, uid, body, snap):
