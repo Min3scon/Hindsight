@@ -20,7 +20,7 @@ namespace Hindsight.Editor
         private static readonly string[] Kinds =
         {
             ".winmd", ".so", ".dylib", ".bundle", ".framework", ".a", ".lib", ".jar", ".aar", ".androidlib", ".java", ".kt", ".jslib", ".jspre",
-            ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".swift", ".bc", ".def", ".xib", ".plugin", ".xcframework", ".prx", ".sprx", ".suprx", ".rpl", ".xex",
+            ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".swift", ".bc", ".def", ".xib", ".plugin", ".xcframework", ".prx", ".sprx", ".suprx", ".rpl", ".xex", ".nro", ".storyboard",
             ".inputactions", ".gradle", ".properties", ".config",
             ".blend", ".ma", ".mb", ".max", ".c4d", ".jas", ".lxo"
         };
@@ -42,10 +42,18 @@ namespace Hindsight.Editor
 
         internal static bool Guards(string path) => IsKind(path) || ThroughLink(path);
 
+        /// <summary>Also a version whose .meta can choose a project's or package's own importer. A backslash can spell the name.</summary>
+        internal static bool Guards(string path, byte[] meta)
+        {
+            if (Guards(path)) return true;
+            string text = meta == null ? "" : Encoding.UTF8.GetString(meta);
+            return text.IndexOf("ScriptedImporter", StringComparison.Ordinal) >= 0 || text.IndexOf('\\') >= 0;
+        }
+
         /// <summary>This version was at this path on this computer, or its user said yes to it. Null: no file.</summary>
         internal static void Add(string path, byte[] file, byte[] meta)
         {
-            if (Guards(path)) Write(new List<string> { Hash(Place(path)) + " " + Version(file, meta) });
+            if (Guards(path, meta)) Write(new List<string> { Hash(Place(path)) + " " + Version(file, meta) });
         }
 
         internal static bool Has(string path, byte[] file, byte[] meta)
@@ -57,12 +65,11 @@ namespace Hindsight.Editor
         /// <summary>An asset renamed or moved here keeps its recorded versions.</summary>
         internal static void Moved(string from, string to)
         {
-            if (!Guards(to)) return;
             Read();
             string old = Hash(Place(from)) + " ", now = Hash(Place(to)) + " ";
             var moved = new List<string>();
             foreach (string line in lines) if (line.StartsWith(old, StringComparison.Ordinal)) moved.Add(now + line.Substring(old.Length));
-            Write(moved);
+            if (moved.Count > 0) Write(moved);
         }
 
         internal static void Forget() => lines.Clear(); // tests: as in a new session

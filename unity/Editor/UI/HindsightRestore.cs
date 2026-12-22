@@ -96,6 +96,8 @@ namespace Hindsight.Editor
             HindsightSceneCapture.Suspended = true;
             try
             {
+                // Steps that changed only assets leave Unity's Undo nothing to undo: Undo would take back the user's last edit instead.
+                Undo.RegisterCreatedObjectUndo(new TextAsset { name = name, hideFlags = HideFlags.DontSave }, name);
                 using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
                            (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
                     rebuild.SyncTo(target, touched);
