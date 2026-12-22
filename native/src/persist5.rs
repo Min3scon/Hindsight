@@ -20,6 +20,8 @@ use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PyModule, PySet, PyStrin
 use pyo3::{PyTraverseError, PyVisit};
 
 use crate::guard;
+use hindsight_core::codec::plausible;
+use hindsight_core::format5;
 
 /// The index part's format number: 5 for format 5's layout; 6 since #175 (encoding 5 steps, metas through zstd),
 /// so a build before it says "saved by a newer Hindsight" and keeps the history untouched (decision 7, #283).
@@ -28,6 +30,8 @@ const INDEX_FORMAT: i64 = 6;
 /// decision 3, #283) and past any real history; more is MemoryError, needing no part data.
 /// tests/reference/format5.py's MOST_STEPS.
 const MOST_STEPS: usize = 1 << 22;
+/// The bytes a step takes at least: its "HSS3" and CRC-32.
+const LEAST_STEP: u64 = 8;
 
 static MODULE: Mutex<Option<PyObject>> = Mutex::new(None);
 
@@ -440,6 +444,11 @@ fn history_parts_of<'py>(py: Python<'py>, h: &Bound<'py, PyAny>, cached: &Bound<
         listed.set_item(intern!(py, "len"), part.len()?)?;
         listed.set_item(intern!(py, "crc"), crc)?;
         listed.set_item(intern!(py, "begin"), &begin)?;
+        let mut rows = Vec::with_capacity(lens.len());
+        for (l, c) in lens.iter().zip(crcs.iter()) {
+            rows.push((*l as u64, c.extract::<u32>()?));
+        }
+        listed.set_item(intern!(py, "steps"), format5::steps_crc(rows))?;
         let p = new_part(py, &part, &first.into_py(py).into_bound(py), listed.as_any(), offs.as_any(),
                          PyList::new_bound(py, &lens).as_any(), crcs.as_any())?.into_any();
         hold(py, &p, PyList::new_bound(py, &ents[i..j]).as_any())?;
@@ -761,8 +770,8 @@ fn index_doc_of<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_copy: &Bo
                      -> PyResult<Option<Bound<'py, PyAny>>> {
     let read = engine(py)?.getattr(intern!(py, "index_read"))?;
     for b in [index, index_copy] {
-        if b.is_none() {
-            continue;
+        if !b.is_instance_of::<PyBytes>() {
+            continue;       // missing, or damage changed its type
         }
         let js = read.call1((b,))?;
         if !js.is_none() {
@@ -852,12 +861,26 @@ fn read_part<'py>(py: Python<'py>, eng: &Bound<'py, PyAny>, p: &Bound<'py, PyAny
         (metas, rows, Some(part))
     } else {            // #69: checked finer; its steps found from the step table or by prefix
         let begin = int(py, &pd.call_method1(intern!(py, "get"), (intern!(py, "begin"), 0))?)?;
+        let steps = pd.call_method1(intern!(py, "get"), (intern!(py, "steps"),))?.extract::<u32>().ok();     // none in an older build's file
+        let len = int(py, &pd.get_item(intern!(py, "len"))?)?.extract().unwrap_or(usize::MAX);
+        if format5::is_another(p.downcast::<PyBytes>()?.as_bytes(), n, begin.extract().unwrap_or(usize::MAX), len, steps) {
+            return Ok(None);        // sound, but not this part's steps: all of them are lost
+        }
         let r = eng.getattr(intern!(py, "part_salvage"))?.call1((p, n, begin))?;
         let (metas, rows) = (r.get_item(0)?, r.get_item(1)?);
         let mut v = Vec::new();
         for row in rows.iter()? {
             let row = row?;
             v.push(if row.is_none() { None } else { Some((row.get_item(0)?, row.get_item(1)?, row.get_item(2)?)) });
+        }
+        if let (Some(s), Some(all)) = (steps, v.iter().cloned().collect::<Option<Vec<_>>>()) {
+            let mut found = Vec::with_capacity(all.len());
+            for (_, l, c) in &all {
+                found.push((l.extract()?, c.extract()?));
+            }
+            if format5::steps_crc(found) != s {
+                return Ok(None);    // found without its step table: another part's steps
+            }
         }
         (metas, Some(v), None)
     };
@@ -926,7 +949,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         report.set_item(intern!(py, "unknown"), PyList::empty_bound(py))?;
         report.set_item(intern!(py, "mended"), PyList::empty_bound(py))?;
         let (strings, max_seq) = (PyDict::new_bound(py), PyList::new_bound(py, [0]));
-        if index.is_none() || eng.getattr(intern!(py, "index_read"))?.call1((index,))?.is_none() {
+        if !index.is_instance_of::<PyBytes>() || eng.getattr(intern!(py, "index_read"))?.call1((index,))?.is_none() {
             let d = PyDict::new_bound(py);
             d.set_item(intern!(py, "index"), 0)?;
             report.get_item(intern!(py, "mended"))?.call_method1(intern!(py, "append"), (d,))?;
@@ -934,6 +957,7 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
         let floordiv = py.import_bound("operator")?.getattr(intern!(py, "floordiv"))?;
         let history_t = eng.getattr(intern!(py, "History"))?;
         let put_history = eng.getattr(intern!(py, "put_history"))?;
+        let (mut listed, mut there) = (0u64, 0u64);     // over all histories: steps listed, bytes of step parts there
         for hd in doc.call_method1(intern!(py, "get"), (intern!(py, "histories"), PyList::empty_bound(py)))?.iter()? {
             let hd = hd?;
             let slots = PyList::empty_bound(py);
@@ -953,6 +977,13 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
                     return Err(PyMemoryError::new_err(format!(
                         "the index part lists more than {MOST_STEPS} steps for one history")));
                 }
+                // damage can change its type or its length
+                let most = int(py, &pd.get_item(intern!(py, "len"))?)?.extract().unwrap_or(usize::MAX);
+                let p = match p.downcast::<PyBytes>().ok().map(|b| b.as_bytes().len()) {
+                    None => py.None().into_bound(py),
+                    Some(held) if held > most => PyBytes::new_bound(py, &p.downcast::<PyBytes>()?.as_bytes()[..most]).into_any(),
+                    Some(_) => p,
+                };
                 let size = if p.is_none() { 0 } else { p.len()? };
                 if n.gt(size / 8)? {
                     let begin = int(py, &pd.call_method1(intern!(py, "get"), (intern!(py, "begin"), 0))?)?;
@@ -965,6 +996,13 @@ fn registry_from_format5<'py>(py: Python<'py>, index: &Bound<'py, PyAny>, index_
                     }
                 }
                 let nu: usize = n.extract()?;
+                listed += nu as u64;
+                there += size as u64;
+                // the slots of lost steps are bounded over the whole file, not only for one history
+                if !plausible(listed * LEAST_STEP, there, 1, MOST_STEPS as u64 * LEAST_STEP) {
+                    return Err(PyMemoryError::new_err(format!(
+                        "the index part lists {listed} steps in all for step parts of {there} bytes")));
+                }
                 let mut got = None;
                 if !p.is_none() {
                     match read_part(py, &eng, &p, &pd, nu, &hd, i, &slots, strings.as_any(), max_seq.as_any(), &held,

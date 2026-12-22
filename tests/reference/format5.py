@@ -341,6 +341,7 @@ def registry_from_format5(index, index_copy, take):
     report["unknown"] = []      # #66: only format 5 holds steps in a later encoding; formats 1 to 4 report as before
     report["mended"] = []       # #69: damage that lost nothing (an index copy, a step part's metas or step table)
     strings, max_seq = {}, [0]
+    listed = there = 0          # over all histories: steps listed, bytes of step parts there
     if index is None or ENGINE.index_read(index) is None:
         report["mended"].append({"index": 0})       # read from index_copy; the next save writes both
     for hd in doc.get("histories", []):
@@ -359,6 +360,9 @@ def registry_from_format5(index, index_copy, take):
                 # lies; the n slots below would take memory no machine holds (macOS kills the process filling them)
                 raise MemoryError(f"the index part lists {n} steps for a step part of {size} bytes whose steps begin "
                                   f"at byte {begin}")
+            listed, there = listed + n, there + size
+            if listed * 8 > there + MOST_STEPS * 8:     # the slots of lost steps are bounded over the whole file
+                raise MemoryError(f"the index part lists {listed} steps in all for step parts of {there} bytes")
             if p is not None:
                 try:
                     whole = len(p) == int(pd["len"]) and crc32(p) & 0xFFFFFFFF == int(pd["crc"])

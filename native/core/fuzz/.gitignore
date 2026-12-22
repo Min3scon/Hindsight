@@ -1,0 +1,7 @@
+/target/
+/corpus/
+/artifacts/
+/seeds/
+/planted/
+# a copy of ../../Cargo.lock plus libFuzzer, made by each build
+/Cargo.lock

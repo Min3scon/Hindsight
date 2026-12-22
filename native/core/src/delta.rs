@@ -1142,6 +1142,30 @@ mod tests {
     }
 
     #[test]
+    fn apply_into_takes_buffers_that_start_at_an_odd_address() {
+        // `bytes` one past an even address: no item in it is where the processor wants it
+        fn odd(bytes: &[u8]) -> (Vec<u8>, std::ops::Range<usize>) {
+            let mut v = vec![0u8; bytes.len() + 1];
+            let at = 1 - (v.as_ptr() as usize & 1);
+            v[at..at + bytes.len()].copy_from_slice(bytes);
+            (v, at..at + bytes.len())
+        }
+        for isz in [1usize, 2, 4, 8] {
+            for xor in [false, true] {
+                let vals: Vec<u8> = (1..=(2 * 2 * isz) as u8).collect();
+                let (mut a, ar) = odd(&vec![0u8; 3 * 2 * isz]);
+                let (iv, ir) = odd(&[0u32, 2].iter().flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>());
+                let (v, vr) = odd(&vals);
+                assert_eq!(apply_into(&mut a[ar.clone()], &iv[ir.clone()], &v[vr.clone()], isz, 2, xor, true), Ok(true));
+                let row = 2 * isz;
+                assert_eq!(a[ar.clone()], [&vals[..row], &vec![0u8; row][..], &vals[row..]].concat());
+                assert_eq!(apply_into(&mut a[ar.clone()], &iv[ir], &v[vr], isz, 2, xor, false), Ok(true));
+                assert_eq!(a[ar], vec![0u8; 3 * row]);
+            }
+        }
+    }
+
+    #[test]
     fn unpack_into_reverses_pack_and_checks_every_size() {
         let (iv, v) = ([1u32, 4, 5].iter().flat_map(|i| i.to_le_bytes()).collect::<Vec<u8>>(), le(&[7, 9, 65535]));
         let (code, ib) = pack_index(&iv, 3).expect("sorted");

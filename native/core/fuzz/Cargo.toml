@@ -1,0 +1,48 @@
+# Coverage-guided fuzzing of what reads a stranger's file (cargo-fuzz, Linux only; native.yml's fuzz job runs it).
+# By hand, in native/core, after `cp ../Cargo.lock fuzz/` (the engine's own C library versions):
+#   cargo +nightly fuzz run step_decode -- -max_total_time=600 -rss_limit_mb=2048
+[package]
+name = "hindsight_fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# its own workspace: the engine's builds and Cargo.lock never see libFuzzer
+[workspace]
+
+[dependencies]
+hindsight_core = { path = ".." }
+libfuzzer-sys = "=0.4.13"
+crc32fast = "1"
+serde_json = "1"
+
+[[bin]]
+name = "step_decode"
+path = "fuzz_targets/step_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "part_read"
+path = "fuzz_targets/part_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "index_read"
+path = "fuzz_targets/index_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "journal_scan"
+path = "fuzz_targets/journal_scan.rs"
+test = false
+doc = false
+bench = false
