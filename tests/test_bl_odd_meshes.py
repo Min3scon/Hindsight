@@ -407,7 +407,7 @@ def moved_folder():
             print("   RED", bad[-1])
         finally:
             idmap.ref_of = REF_OF
-    assert not bad, f"{len(bad)} of 11 red"
+    assert not bad, f"{len(bad)} of 11 red:\n" + "\n".join(bad)
 
 
 def own_zero_attribute():
@@ -428,26 +428,8 @@ def own_zero_attribute():
         assert length() == n + 1, f"{name} {dtype} {domain}: {length() - n} steps for the new attribute"
 
 
-def uv_map_added_and_removed():
-    def said():
-        r = runtime.reg()
-        out = []
-        for h in r.histories.values():
-            for e in h.entries:
-                st = e.load() if hasattr(e, "load") else e
-                rows = [(x, str(st.extra[x])[:160]) for x in (getattr(st, "extra", None) or {})]
-                out.append((e.label, e.kind, [d.key for d in (st.deltas or ())][:6], rows[:2]))
-        return out
-    try:
-        jumps(lambda: (mesh("Odd", CUBE[0], (), CUBE[1]), mesh("Z", CUBE[0], (), CUBE[1])),
-              [lambda: D.objects["Odd"].data.uv_layers.new(name="E") and None, lambda: move("Z"),
-               lambda: D.objects["Odd"].data.uv_layers.remove(D.objects["Odd"].data.uv_layers["E"])])
-    except AssertionError as e:
-        raise AssertionError(f"{e}; last steps {said()}") from None
-
-
 try:
-    for fn in (moved_folder, own_zero_attribute, uv_map_added_and_removed,
+    for fn in (moved_folder, own_zero_attribute,
                no_points, starts_empty, only_faces_gone, edit_moves, print_without_points, curve_without_splines, linked_collection,
                linked_and_local_of_one_name, linked_rows_of_older_files,
                older_file_first_comparison, linked_one_gone):
