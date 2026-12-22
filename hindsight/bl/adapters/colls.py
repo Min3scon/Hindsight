@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from .. import idmap, log
 from .core import _UI_PROPS, set_struct_values, struct_values
-from .keys import COLL_NAMES, _RECREATED
+from .keys import COLL_NAMES, COLL_SETTINGS, _RECREATED
 from .meshlists import _give_name
 from .settings import _ID_SKIP
 
@@ -100,12 +100,51 @@ def _row_id(u, name: str):
     return u
 
 
+def _rows_now(rows: list) -> list:
+    """Recorded rows as collection_tree gives them now: before #359 what is inside a linked collection had rows too."""
+    out, linked = [], {None}
+    for u, name, p in rows:
+        if p in linked:
+            linked.add(u)
+            continue
+        new = _row_id(u, name)
+        if new != u:
+            linked.add(u)
+        out.append([new, name, p])
+    return out
+
+
+def update_older_rows(values: dict, new: dict, changes: dict) -> None:
+    """The first comparison after a file from before #359 is opened: its rows for linked collections become
+    those of now in the baseline (values) and in changes, so they are no step."""
+    k, ks = ("scene", "collections"), ("scene", COLL_SETTINGS)
+    old = values.get(k)
+    rows = _rows_now(old) if isinstance(old, list) and isinstance(new.get(k), list) else old
+    if rows == old:
+        return
+    values[k] = rows
+    sets, now = values.get(ks), new.get(ks)
+    if isinstance(sets, dict) and isinstance(now, dict):
+        refs = {c.get(idmap.UID_PROP): idmap.ref_of(c) for c in bpy.data.collections if c.library is not None}
+        layers = {}
+        for vl, flags in (sets.get("layers") or {}).items():
+            # not recorded before (the library's file was made without Hindsight): as it is now
+            layers[vl] = {u: f for u, f in now["layers"].get(vl, {}).items() if u.startswith(idmap.LIB_PREFIX)}
+            layers[vl].update((refs.get(u, u) if idmap.find(u) is None else u, f) for u, f in flags.items())
+        values[ks] = dict(sets, layers=layers)
+    for key in (k, ks):
+        if key in changes:
+            changes[key] = (values.get(key), new[key])
+            if values.get(key) == new[key]:
+                del changes[key]
+
+
 def _write_collection_tree(scene, want: list) -> None:
     """Make the scene's collection tree match: collections taken out are only unlinked (their
     objects and the datablock stay, so an object step can still put objects back in them),
     collections that no longer exist are made again with their id and name. A linked one that is no
     longer in the file can't be made here: a note says so."""
-    want = [[_row_id(u, name), name, p] for u, name, p in want]
+    want = _rows_now(want)
     if collection_tree(scene) == want:
         return
 
@@ -121,7 +160,7 @@ def _write_collection_tree(scene, want: list) -> None:
     for u, name, p in want:
         ch, par = idmap.find(u), coll(p)
         if par is None:
-            continue                  # inside a linked collection (recorded before #359)
+            continue
         if ch is None and (not u or u.startswith(idmap.LIB_PREFIX)):
             log.error_once(("linked_gone", name), f"the linked collection {name} is no longer in this file: "
                                                   "link it again to see it at these steps")
