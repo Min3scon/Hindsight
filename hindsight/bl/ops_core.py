@@ -63,21 +63,63 @@ class HINDSIGHT_OT_goto(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class HINDSIGHT_OT_mark(bpy.types.Operator):
+    """Does nothing. Its place in Blender's list of operators shows what the user did after a history jump"""
+    bl_idname = "hindsight.mark"
+    bl_label = "Hindsight Mark"
+    bl_options = {'REGISTER', 'INTERNAL'}
+
+    def execute(self, context):
+        return {'FINISHED'}
+
+
 class HINDSIGHT_OT_confirm_truncate(bpy.types.Operator):
     bl_idname = "hindsight.confirm_truncate"
     bl_label = "Start a new branch"
     bl_description = "Drop the steps after the current one so you can sculpt from here"
     count: bpy.props.IntProperty(default=0)
+    kept: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE'})   # the change is in the scene and waits
+    join: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE'})
+    pos: bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})        # the jump that waits for the answer
+    answer: bpy.props.EnumProperty(name="Change", options={'SKIP_SAVE'}, items=[
+        ('RECORD', "Record the change", "Record the change as a new step. The later steps are dropped"),
+        ('JUMP', "Keep the later steps", "Jump without recording the change. The jump can overwrite it")])
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=360)
 
     def draw(self, context):
         col = self.layout.column()
+        if self.pos >= 0:
+            col.label(text=f"A change isn't recorded: {self.count} later steps are ahead.", icon='ERROR')
+            col.label(text="The jump would overwrite it. Cancel leaves everything as it is.")
+            col.props_enum(self, "answer")
+            return
+        if self.join:
+            col.label(text=f"Joining here drops up to {self.count} later steps of an object.", icon='ERROR')
+            col.label(text="Click OK to join, or Cancel to keep them.")
+            return
+        if self.kept:
+            col.label(text=f"Recording this change drops {self.count} later steps.", icon='ERROR')
+            col.label(text="Click OK to go on from here, or Cancel to keep them.")
+            return
         col.label(text=f"Sculpting here drops {self.count} later steps.", icon='ERROR')
         col.label(text="Your stroke was not applied. Click OK, then repeat it.")
 
+    def cancel(self, context):
+        runtime.ASKED.clear()
+
     def execute(self, context):
+        if self.pos >= 0:
+            runtime.answer_jump(context, self.pos, self.answer == 'RECORD')
+            return {'FINISHED'}
+        if self.join:
+            from . import joinsep
+            return {'FINISHED'} if joinsep.join_with_history(context, confirmed=True) else {'CANCELLED'}
+        if self.kept:
+            from . import datarec
+            self.report({'INFO'}, f"Dropped {datarec.confirm_waiting()} steps.")
+            return {'FINISHED'}
         n = runtime.confirm_truncate(_ctx_active(context))
         self.report({'INFO'}, f"Dropped {n} steps. Repeat your stroke to continue.")
         return {'FINISHED'}
@@ -166,7 +208,7 @@ class HINDSIGHT_OT_record_file(bpy.types.Operator):
 
 classes = (HINDSIGHT_OT_step_back, HINDSIGHT_OT_step_forward, HINDSIGHT_OT_goto, HINDSIGHT_OT_record_everything, HINDSIGHT_OT_record_file, HINDSIGHT_OT_bring_back,
            HINDSIGHT_OT_record_scene,
-           HINDSIGHT_OT_confirm_truncate)
+           HINDSIGHT_OT_mark, HINDSIGHT_OT_confirm_truncate)
 
 _keymaps = []
 

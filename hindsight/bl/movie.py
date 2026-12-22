@@ -78,6 +78,15 @@ def _recorded_since(want) -> bool:
     return want == _SHOWN.get("want") and then is not None and then[0] == now[0] and then[1:] != now[1:]
 
 
+def _follow(sh, pos: int) -> None:
+    """The Step value shows the step the scene is at, without a jump"""
+    _BUSY[0] = True
+    try:
+        sh.id_data.hindsight.movie_step = pos          # sh is a read-only proxy in the frame handler
+    finally:
+        _BUSY[0] = False
+
+
 def _apply(context, value) -> bool:
     """Move the global timeline to `value` if Movie Mode is active. True if it moved.
 
@@ -109,11 +118,7 @@ def _apply(context, value) -> bool:
         # #107: a step recorded with Movie Mode on (a stroke at the end) stays shown and the Step value
         # follows it; jumping back would let the next change throw it away. An undo of it sticks the same way
         want = target = pos
-        _BUSY[0] = True
-        try:
-            sh.id_data.hindsight.movie_step = pos      # sh is a read-only proxy in the frame handler
-        finally:
-            _BUSY[0] = False
+        _follow(sh, pos)
     if target == pos:
         _SHOWN.update(want=want, histories=_histories_key(vis), seq=_seq())
         return False
@@ -123,15 +128,17 @@ def _apply(context, value) -> bool:
     runtime.IN_HANDLER[0] = True
     try:
         with runtime.suspended():
-            if _GOTO_TAKES_VIS:
-                runtime.goto(context, target, final=True, vis=vis)
-            else:
-                runtime.goto(context, target, final=True)
+            # the frame dragged in a timeline; while it plays, the user can work between two frames
+            held = any(w.screen.is_scrubbing for w in getattr(bpy.context.window_manager, "windows", ()))
+            done = runtime.drag_goto(context, target, "movie", held, **({"vis": vis} if _GOTO_TAKES_VIS else {}))
         _lamps_follow(context.scene)   # #112: still in the handler, so placing them doesn't walk the history
     finally:
         runtime.goto._movie = prev
         runtime.IN_HANDLER[0] = False
         _BUSY[0] = False
+    if done is False:                  # a change waits (the status bar says which): the scene stays at its step
+        _follow(sh, pos)
+        return False
     _SHOWN.update(want=want, histories=_histories_key(vis), seq=_seq())
     return True
 

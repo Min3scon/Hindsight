@@ -211,6 +211,10 @@ class WrongBase(ValueError):
     """The data isn't what the steps to cross were made from, and that can't be made again. Nothing was changed."""
 
 
+class StepsAhead(RuntimeError):
+    """Something other than the user's own new edit tried to drop the steps after the cursor. Nothing was changed."""
+
+
 class History:
     """Undo timeline of one object (or of several after a join)."""
 
@@ -254,7 +258,11 @@ class History:
         return self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
-    def truncate_future(self) -> list:
+    def truncate_future(self, user: bool = False) -> list:
+        """The one place where later steps are dropped. Only for the user's own new edit, and the caller has to say
+        so: a record nobody claims (a timer, a save, a mode change) is refused."""
+        if not user and self.future_count():
+            raise StepsAhead(f"{self!r}: {self.future_count()} later steps kept")
         dropped = self.entries[self.cursor:]
         del self.entries[self.cursor:]
         for seen in self.sums.values():
@@ -264,8 +272,8 @@ class History:
             self.morph_target = None
         return dropped
 
-    def push(self, step: Step) -> list:
-        dropped = self.truncate_future()
+    def push(self, step: Step, user: bool = False) -> list:
+        dropped = self.truncate_future(user)
         if isinstance(step, Step) and self.entries:
             _share_chain(self.entries[-1], step)
         self.entries.append(step if isinstance(step, Entry) else Entry(step))

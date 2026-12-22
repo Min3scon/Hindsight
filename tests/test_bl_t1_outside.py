@@ -239,8 +239,9 @@ def test_mesh_changed_without_hindsight():
 
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False)
     a = bpy.data.objects["A"]
-    assert runtime.history_of(a) is None, "a history that can't match the mesh is left out"
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name="A") == t for _s, t in runtime.load_notes), runtime.load_notes
+    h = runtime.history_of(a)
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any("A was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
     assert state() == outside
 
 
@@ -349,8 +350,9 @@ def test_mesh_changed_without_hindsight_against_blake2b_prints():
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False, prints=blake2b_print)
     loaded_prints(OLD_FORM)
     a = bpy.data.objects["A"]
-    assert runtime.history_of(a) is None, "a history that can't match the mesh is left out"
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name="A") == t for _s, t in runtime.load_notes), runtime.load_notes
+    h = runtime.history_of(a)
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any("A was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes), runtime.load_notes
     assert state() == outside
 
 

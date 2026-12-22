@@ -92,7 +92,7 @@ def begin(obj) -> bool:
         return _refuse("No morph target yet. Set one in the History Menu first")
     uid = runtime.obj_uid(obj)
     # Anything sculpted but not yet recorded becomes its own step first.
-    runtime.commit(obj)
+    runtime.commit(obj, user=True)
     h = runtime.history_of(obj)
     if h is None or h.morph_target is None:
         return _refuse("No morph target yet. Set one in the History Menu first")
@@ -163,7 +163,7 @@ def end(obj, commit: bool = True):
         s["susp"].__exit__(None, None, None)
     if not commit or not s["moved"]:
         return None
-    step = runtime.commit(obj, label=STROKE_LABEL, mode=obj.mode)
+    step = runtime.commit(obj, label=STROKE_LABEL, mode=obj.mode, user=True)
     if step is not None and not bpy.app.background:
         with contextlib.suppress(Exception):
             bpy.ops.ed.undo_push(message=STROKE_LABEL)
