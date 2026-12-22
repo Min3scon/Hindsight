@@ -377,9 +377,7 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    from . import datarec
     n = 0
-    thr = SETTINGS.truncation_threshold
     for h in list(reg.histories.values()):
         if h.enabled or not h.entries:
             continue
@@ -388,15 +386,10 @@ def _bridge_paused(reg) -> int:
             if ob is None or ob.type != "MESH" or ob.mode == "EDIT":
                 continue
             h.enabled = True
-            SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back) while saving
             try:
-                if datarec.is_tracked(ob):
-                    n += len(datarec.catch_up(ob, "Changes While Off") or ())
-                elif m in runtime._STATES and runtime.commit(ob, label="Changes While Off", full=True):
-                    n += 1
+                n += runtime.commit_paused(ob)
             finally:
                 h.enabled = False
-                SETTINGS.truncation_threshold = thr
     return n
 
 
@@ -1045,6 +1038,7 @@ def unregister() -> None:
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
+        runtime.drop_unused_uids()                # #339: without Hindsight no save takes them off
         if bpy.data.texts.get(TEXT_NAME) is not None:
             on_save_pre(turning_off=True)
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
