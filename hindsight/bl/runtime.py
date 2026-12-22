@@ -1562,12 +1562,13 @@ OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh
                      "written, so '{owner}' keeps its changes of it")
 
 
-def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None | bool:
+def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False) -> MeshState | None | bool:
     """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
     the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
     D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
     of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
-    nothing is written. None: target's own state is written (nothing to merge)"""
+    nothing is written. None: target's own state is written (nothing to merge). ordered (#363): a global jump, which
+    crosses the steps of both in the order they were made, so only that object's steps up to its cursor count"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
     if ost is None:
@@ -1583,7 +1584,8 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     h = _REG.history_for(owner)
     mine = ost.arrays
     if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
+            or h is not None and any(
+            e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries))):
         return False
     ost.set_snapshot(st.to_snapshot())
     return ost
@@ -1593,17 +1595,28 @@ def _crossings(h, pos: int, states: dict, movers=()):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
     of the mesh it leaves, what is written after it of the mesh it starts. D233: each part with the mesh state of
-    each of movers before it (for _owner_merge)"""
+    each of movers before it (for _owner_merge). #375: a change of mesh of an object whose mesh steps are crossed too
+    is a part of its own, so each mesh step is written to the mesh it was recorded on, never to a later one"""
     es, fwd = h.entries, pos > h.cursor
 
     def was():
         return {m: states[m].to_snapshot() for m in movers}
-    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
-    for i in (sw if fwd else sw[::-1]):
+    span = range(min(h.cursor, pos), max(h.cursor, pos))
+    edited = {es[i].target for i in span if es[i].meta.get("kind") != DATA}
+    kinds = {i: (es[i].meta.get("extra") or {}).get("mesh") for i in span}
+    cuts = [i for i in span if kinds[i] == "switched" or kinds[i] and es[i].target in edited]
+    for i in (cuts if fwd else cuts[::-1]):
         b, w = h.cursor, was()
         yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook), w
-        h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
-        target = es[i].target
+        b, w, target = h.cursor, was(), es[i].target
+        part = h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
+        if kinds[i] != "switched":
+            yield b, part, w
+            ob = find_object(target)
+            if kinds[i] == datarec.READ and ob is not None:     # D230: its state is of the mesh it uses now
+                states[target] = ensure_state(ob, refresh=True)
+                datarec._MESH_OF[target] = ob.data.as_pointer()
+            continue
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(es[i].load().extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
         ob = find_object(target)
@@ -1716,7 +1729,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target))
+            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target), bool(acc and acc.get("ordered")))
             if merged is not False:
                 _write_state(ob, merged or st, mesh_keys, final)
             elif final:
@@ -1963,7 +1976,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     vis = _visible_uids()
     groups = _groups(vis)
     old = _gpos(vis, groups)
-    acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+    acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True, "ordered": True}
     held = _leave_edit_for_push(context, final) if g != old else None
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
