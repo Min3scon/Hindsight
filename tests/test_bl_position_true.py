@@ -53,6 +53,8 @@ class Desk:
             return None
         co = np.empty(len(ob.data.vertices) * 3, np.float32)
         ob.data.vertices.foreach_get("co", co)
+        if name == "Copy":                  # its mesh is recorded with Ball
+            co[:] = 0
         return (*(round(x, 3) for v in (ob.location, ob.rotation_euler, ob.scale, co[:6]) for x in v), zlib.crc32(co))
 
     def hist(self, name):
@@ -99,6 +101,8 @@ class Desk:
             ob.data.vertices.foreach_get("co", co)
             ob.data.vertices.foreach_set("co", co + np.float32(0.1 * self.n))
             ob.data.update()
+        elif kind == "swap":
+            another_mesh(ob)
         else:
             v = getattr(ob, kind)
             v[self.n % 3] += 0.1 * self.n
@@ -121,7 +125,7 @@ class Desk:
     def jump(self, share, drag=False):
         """the slider, dragged or clicked, to a share of its length"""
         ob = bpy.data.objects.get(self.names[0])
-        if ob is None:
+        if ob is None and not self.everywhere:
             return
         C.view_layer.objects.active = ob
         if not self.everywhere and self.hist(self.names[0]) is None:
@@ -332,6 +336,10 @@ def multires_visit(ob, d):
     d.learn()                               # the modifier's own step
     visit(ob, 1)
     assert any((e.meta.get("extra") or {}).get("multires") for e in runtime.history_of(ob).entries), "no multires step"
+    n = runtime.history_of(ob).cursor
+    for p in (*range(n), n):                # the visit made several steps: each is looked at before the Delete
+        runtime.goto(C, p)
+        d.learn()
 
 
 def deleted_after(kind, special):
@@ -599,12 +607,41 @@ def timed(f, want):
     return t
 
 
-def walk(seed, **kw):
+def delete_ball():
+    with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
+        bpy.ops.object.delete()
+    bpy.ops.ed.undo_push(message="Delete")
+    datarec.finish_operation("Delete")
+
+
+def link_copy(d):
+    ob = bpy.data.objects["Ball"].copy()        # Alt+D
+    ob.name = "Copy"
+    C.collection.objects.link(ob)
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message="Duplicate Linked")
+    datarec.finish_operation("Duplicate Linked")
+    d.names += ("Copy",)
+    d.learn()
+
+
+def walk(seed, deletes=False, **kw):
     r, d = random.Random(seed), Desk(**kw)
     try:
+        if deletes and seed % 2:
+            link_copy(d)
         for _ in range(45):
             x = r.random()
-            if x < 0.4:
+            if deletes and r.random() < 0.2:
+                if bpy.data.objects.get("Ball") is not None:
+                    d.change("swap", "Ball")
+                    if r.random() < 0.6:
+                        delete_ball()
+                        d.log.append("delete B")
+            elif x < 0.4 and deletes:
+                name = r.choice(d.names)
+                d.change(r.choice(KINDS[:3] if name == "Copy" else KINDS), name)
+            elif x < 0.4:
                 d.change(r.choice(KINDS), r.choice(d.names))
             elif x < 0.55:
                 d.jump(r.random(), drag=r.random() < 0.5)
@@ -629,6 +666,10 @@ def every_seed(**kw):
 
 def test_any_mix_on_one_object():
     every_seed()
+
+
+def test_any_mix_with_deletes_other_meshes_and_a_linked_copy():
+    every_seed(names=("Ball", "Cube"), everywhere=True, deletes=True)
 
 
 def test_any_mix_in_the_global_history():
