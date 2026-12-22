@@ -262,6 +262,7 @@ namespace Hindsight.Editor
                 if (gameObject == null) state.Objects.Remove(id);
                 else if (!HindsightRecordFilter.Excludes(gameObject)) state.ReadObject(gameObject.transform, idOf);
             }
+            state.KeepUnread(this);
             return state;
         }
 

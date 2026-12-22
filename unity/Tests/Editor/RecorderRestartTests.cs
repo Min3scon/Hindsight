@@ -143,8 +143,113 @@ namespace Hindsight.Editor.Tests
         [UnityTest] public IEnumerator AJournalThatCannotBeOpenedOrWritten_ThenSaved()
             => Gap(() => EngineStepWriter.Fault = _ => throw new IOException("locked"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
 
+        /// <summary>Unity reports the second move in the next frame, when HS_a can be read again: its own step then holds
+        /// both moves, before the next try has anything to catch up.</summary>
         [UnityTest] public IEnumerator AnObjectThatCannotBeRead_ThenSaved()
-            => Gap(() => Unreadable("HS_a"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+        {
+            yield return Begin();
+            Unreadable("HS_a");
+            Move("HS_a", 2);
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            Move("HS_a", 3);
+            EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
+            Heal();
+            yield return WaitUntil(() => Writer != null && Writer.StepCount(sceneId) > before, "the step");
+            yield return Quiet(Writer, sceneId);
+            Assert.AreEqual(before + 1, Writer.StepCount(sceneId), "one step holds both moves: " + string.Join(" | ", Steps().Skip(before)));
+            Assert.IsTrue(Steps()[before].Contains("Move HS_a") || Steps()[before].Contains(HindsightSceneCapture.ChangesAfterError), "its name: " + Steps()[before]);
+            yield return Same();
+        }
+
+        private IEnumerator Same()
+        {
+            yield return WaitUntil(() => Works && HindsightSceneCapture.Notice == null, "nothing left to say");
+            yield return Quiet(Writer, sceneId);
+            AssertSame(Live(SceneManager.GetSceneByPath(ScenePath)), Writer.StateNow(sceneId), "the scene and its history");
+        }
+
+        /// <summary>HS_a can't be read, <paramref name="during"/> happens, HS_a can be read again: recording never stopped and nothing is missing.</summary>
+        private IEnumerator Try(Action during, int frames = 60)
+        {
+            yield return Begin();
+            Unreadable("HS_a");
+            Move("HS_a", 3);
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            during();
+            for (int i = 0; i < frames; i++) { Assert.IsNull(HindsightSceneCapture.LastError, "it goes on recording"); yield return null; }
+            Heal();
+            yield return Same();
+        }
+
+        private static void Save() => EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
+
+        /// <summary>A crash right after the save: the next session must read the scene, not trust that its file is the history's last state.</summary>
+        [UnityTest] public IEnumerator SavedWhileUnreadable_TheNextSessionReadsTheScene()
+        {
+            yield return Try(() =>
+            {
+                Save();
+                Assert.IsNull(Writer.Reopened(sceneId, HindsightSceneCapture.SceneFileFingerprint(ScenePath)), "the file counts as read");
+            });
+            Assert.AreEqual(1, Steps().Count(s => s.Contains(HindsightSceneCapture.ChangesAfterError)), "steps named " + HindsightSceneCapture.ChangesAfterError);
+            HindsightRestore.Instance.JumpTo(sceneId, before);
+            Assert.AreEqual(1, GameObject.Find("HS_a").transform.localPosition.x, "stepped back over it");
+        }
+
+        [UnityTest] public IEnumerator SavedClosedAndOpenedWhileUnreadable()
+            => Try(() => { Save(); EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); EditorSceneManager.OpenScene(ScenePath); });
+
+        [UnityTest] public IEnumerator SavedInALoopWhileUnreadable() => Try(() => { for (int i = 0; i < 20; i++) Save(); });
+
+        [UnityTest] public IEnumerator UndoneWhileUnreadable() => Try(Undo.PerformUndo);
+
+        [UnityTest] public IEnumerator DestroyedWhileUnreadable() => Try(() => Undo.DestroyObjectImmediate(GameObject.Find("HS_a")));
+
+        [UnityTest] public IEnumerator ASecondSceneWhileUnreadable()
+            => Try(() => { SceneManager.SetActiveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive)); new GameObject("HS_a"); });
+
+        /// <summary>Opened for the first time with an object that can't be read: said, and tried again.</summary>
+        [UnityTest] public IEnumerator OpenedWhileUnreadable_IsTriedAgain()
+        {
+            yield return Begin();
+            Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), OtherPath, true));
+            Unreadable("HS_a");
+            EditorSceneManager.OpenScene(OtherPath);
+            Assert.IsNotNull(HindsightSceneCapture.Notice, "the window says so");
+            Heal();
+            yield return WaitUntil(() => Works && HindsightSceneCapture.Notice == null, "nothing left to say");
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene());
+            yield return Quiet(Writer, sceneId);
+            AssertSame(Live(SceneManager.GetActiveScene()), Writer.StateNow(sceneId), "the scene and its history");
+        }
+
+        /// <summary>A getter whose message is another one each time, on 1,000 objects of one name: one Console line, and the others are recorded.</summary>
+        [UnityTest] public IEnumerator AThousandUnreadableObjects_AreSaidOnce()
+        {
+            int lines = 0, throws = 0;
+            void Count(string text, string stack, LogType type) { if (text.Contains("could not read 'HS_many'")) lines++; }
+            yield return Begin();
+            for (int i = 0; i < 1000; i++) new GameObject("HS_many");
+            yield return Quiet(Writer, sceneId);
+            Application.logMessageReceived += Count;
+            try
+            {
+                HindsightPropertyValues.Fault = target => { if (target is Transform t && t.name == "HS_many") throw new InvalidOperationException("try " + throws++); };
+                Selection.objects = SceneManager.GetActiveScene().GetRootGameObjects();
+                foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) root.transform.localPosition = Vector3.one;
+                HindsightSceneCapture.CheckEveryObject();
+                yield return WaitUntil(() => HindsightSceneCapture.Notice != null && throws > 2000, "two tries");
+                Assert.IsNull(HindsightSceneCapture.LastError, "it goes on recording");
+                Assert.AreEqual(1, lines, "Console lines");
+                int steps = Writer.StepCount(sceneId);
+                Move("HS_b", 7);
+                yield return WaitUntil(() => Writer != null && Writer.StepCount(sceneId) > steps, "the other object's edit");
+            }
+            finally { Application.logMessageReceived -= Count; }
+            Selection.objects = new UnityEngine.Object[0];
+            Heal();
+            yield return Same();
+        }
 
         [UnityTest] public IEnumerator ADiskThatIsFull_AndAnObjectThatCannotBeRead()
             => Gap(() => { FailAt("append"); Unreadable("HS_a"); });

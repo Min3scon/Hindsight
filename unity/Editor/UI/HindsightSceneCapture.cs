@@ -319,7 +319,7 @@ namespace Hindsight.Editor
                 NotifyStatusChanged();
                 Tell(() => CaptureSessionChanged?.Invoke());
                 Tell(() => HistoryChanged?.Invoke());
-                if (unreadAtStart) RetryLater("Hindsight could not read every object, so changes to those aren't recorded yet. Everything else is. The Console names them.");
+                if (unreadAtStart) RetryLater(NotEveryObject);
             }
             catch (Exception exception)
             {
@@ -466,7 +466,7 @@ namespace Hindsight.Editor
                 }
                 var parents = new HashSet<Transform>();
                 bool roots = false;
-                foreach (KeyValuePair<string, GameObject> pair in live)
+                foreach (KeyValuePair<string, GameObject> pair in live) Each(pair.Value, () =>
                 {
                     knownObjects.TryGetValue(pair.Key, out ObjectSnapshot old);
                     if (old != null) ForgetValues(old);
@@ -480,7 +480,7 @@ namespace Hindsight.Editor
                         if (!component.IsNone) adoptedCounts[component] = SessionId.DirtyCount(component);
                     if (pair.Value.transform.parent != null) parents.Add(pair.Value.transform.parent);
                     else roots = true;
-                }
+                });
                 // Their siblings moved up or down with them: their known indices follow, or they would be a step.
                 var siblings = new List<GameObject>();
                 foreach (Transform parent in parents) foreach (Transform child in parent) siblings.Add(child.gameObject);
@@ -535,16 +535,16 @@ namespace Hindsight.Editor
                     sceneReads.TryGetValue(sceneId, out int reads);
                     sceneReads[sceneId] = reads + 1;
                     checkpoints.Baseline(sceneId, state = SceneState.Read(scene, GetObjectIdForHistory), catchUpName, catchUpName != null ? LeftOutIds(scene) : null);
-                    unreadAtStart |= state.Unread.Count > 0;
+                    if (configuring) unreadAtStart |= state.Unread.Count > 0; else RetryUnread(state);
                     // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
-                    if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
+                    if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: state.Unread.Count > 0 ? null : file);
                 }
             }
             // Each object's asset manifest comes from that state's values, not from a second pass over the scene (#199, U033).
             foreach (GameObject root in scene.GetRootGameObjects())
             {
                 hierarchyCounts[SessionId.Of(root)] = root.transform.hierarchyCount;
-                Walk(root.transform, gameObject =>
+                Walk(root.transform, gameObject => Each(gameObject, () =>
                 {
                     if (state == null || !state.Objects.TryGetValue(GetObjectId(gameObject, sceneId), out RecordedObject recorded))
                     {
@@ -554,7 +554,7 @@ namespace Hindsight.Editor
                     ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, false);
                     snapshot.AssetGuids = AssetGuidsOf(gameObject, snapshot, recorded, out snapshot.HasAssetManifest);
                     SetKnown(snapshot);
-                });
+                }));
             }
         }
 
@@ -575,6 +575,10 @@ namespace Hindsight.Editor
             foreach (GameObject root in scene.GetRootGameObjects()) Add(root.transform, false);
             return ids.Count > 0 ? ids : null;
         }
+
+        /// <summary>None while something could not be read (#411): the file may hold a change its history lacks, so the next
+        /// opening, also in another session, reads the scene and compares.</summary>
+        private static string SavedFingerprint(Scene scene) => SessionState.GetBool(RecordErrorKey, false) ? null : SceneFileFingerprint(scene.path);
 
         /// <summary>For tests: how often capture read the whole of a scene in this domain (#199).</summary>
         internal static int WholeSceneReads(string sceneId) => sceneReads.TryGetValue(sceneId, out int n) ? n : 0;
@@ -679,7 +683,7 @@ namespace Hindsight.Editor
                 if (keepIfSameId && knownSceneIds.TryGetValue(SessionId.Of(scene), out string known)
                     && string.Equals(known, GetSceneId(scene), StringComparison.Ordinal))
                 {
-                    ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SceneFileFingerprint(scene.path));
+                    ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SavedFingerprint(scene));
                     WriteAliases(scene, known);
                     return;
                 }
@@ -743,7 +747,7 @@ namespace Hindsight.Editor
                     step.Scene.previousPath = before.path;
                     WriteSceneStep(step);
                     // The file holds the scene as at this step: reopened after closing without saving, it is here (#229).
-                    if (Active && !scene.isDirty) ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, opened: true, file: SceneFileFingerprint(scene.path));
+                    if (Active && !scene.isDirty) ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, opened: true, file: SavedFingerprint(scene));
                 }
             }
             if (Active) CompactNow();
@@ -839,7 +843,9 @@ namespace Hindsight.Editor
                     SessionId id = SessionId.Of(pair.Key);
                     bool known = lastValues.ContainsKey(id);
                     if (known && !newOperation) continue;
-                    Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value);
+                    Dictionary<string, string> before = null;
+                    Each(pair.Key, () => before = ValuesBefore(pair.Key, pair.Value));
+                    if (before == null) continue; // marked below all the same
                     if (newOperation) overrides[id] = before;
                     if (!known) Store(id, before);
                 }
@@ -1015,7 +1021,9 @@ namespace Hindsight.Editor
                     try
                     {
                         SceneState recorded = writer.StateNow(sceneId);
-                        SceneStep step = recorded.StepTo(recorded.WithLive(crossed, FindLive, GetObjectIdForHistory), sceneId, undoName);
+                        SceneState live = recorded.WithLive(crossed, FindLive, GetObjectIdForHistory);
+                        RetryUnread(live);
+                        SceneStep step = recorded.StepTo(live, sceneId, undoName);
                         if (step.Objects.Count == 0) continue;
                         step.UtcTicks = DateTime.UtcNow.Ticks;
                         writer.Write(step);
@@ -1292,7 +1300,11 @@ namespace Hindsight.Editor
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
                     if (IsCaptureScene(scene) && resync.Contains(SceneIdOf(scene)))
-                        checkpoints.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory));
+                    {
+                        SceneState state = SceneState.Read(scene, GetObjectIdForHistory);
+                        checkpoints.Baseline(SceneIdOf(scene), state);
+                        RetryUnread(state);
+                    }
                 }
             }
             catch (Exception exception) { ReportCaptureError(exception); }
@@ -1565,7 +1577,7 @@ namespace Hindsight.Editor
             // Scene objects and settings only: a selected asset is the asset history's (#195).
             if (target == null || !(IsSceneSettings(target) || (OwnerOf(target) is GameObject owner && IsCaptureScene(owner.scene)))) return;
             // Never read: read its values now, so its next change has something to compare with.
-            if (!seen) { Values(target); return; }
+            if (!seen) { Each(target, () => Values(target)); return; }
             Touch();
             MarkTarget(target);
         }
@@ -1995,11 +2007,18 @@ namespace Hindsight.Editor
             catch (Exception exception) { RetryLater(CouldNotRead(target, exception)); }
         }
 
+        private const string NotEveryObject = "Hindsight could not read every object, so changes to those aren't recorded yet. Everything else is. The Console names them.";
+
+        private static void RetryUnread(SceneState state)
+        {
+            if (state.Unread.Count > 0) RetryLater(NotEveryObject);
+        }
+
         internal static string CouldNotRead(UnityEngine.Object target, Exception exception)
         {
             string text = "Hindsight could not read " + (target != null ? "'" + target.name + "'" : "a setting or asset")
                 + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")";
-            Say(text, false);
+            Say(text, false, target != null ? "read " + target.name : null); // once per object, also when its message changes
             return text;
         }
 
@@ -2014,12 +2033,12 @@ namespace Hindsight.Editor
         }
 
         /// <summary>One Console line per cause, and at most <see cref="SayLimit"/>, until ten minutes pass without any. True when it was written now.</summary>
-        internal static bool Say(string text, bool error)
+        internal static bool Say(string text, bool error, string cause = null)
         {
             double now = EditorApplication.timeSinceStartup;
             if (now - saidAt > 600) said.Clear(); // over since: the same error hours later is news
             saidAt = now;
-            if (said.Count >= SayLimit || !said.Add(text)) return false;
+            if (said.Count >= SayLimit || !said.Add(cause ?? text)) return false;
             if (error) Debug.LogError(text); else Debug.LogWarning(text);
             return true;
         }
