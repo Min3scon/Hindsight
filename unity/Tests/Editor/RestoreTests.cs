@@ -604,11 +604,11 @@ namespace Hindsight.Editor.Tests
             paths.Add(path);
             writer = new EngineStepWriter(path);
             HindsightSceneCapture.StepWriter = writer;
-            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var all = new List<GameObject>();
             HindsightSceneCapture.Suspended = true; // made without steps: saving adopts the scene as it is
             try
             {
+                scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 for (int i = 0; i < 5000; i++)
                 {
                     GameObject go = GameObject.CreatePrimitive(i % 2 == 0 ? PrimitiveType.Cube : PrimitiveType.Sphere);
@@ -621,8 +621,7 @@ namespace Hindsight.Editor.Tests
             finally { HindsightSceneCapture.Suspended = false; }
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, BudgetPath));
             sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-            Assert.AreEqual(1, writer.StepCount(sceneId), "saving adopted the scene: its only step is the save under a new path (#183)");
-            Assert.AreEqual(HindsightSceneEvents.Saved, writer.RecordAt(sceneId, 0).Kind);
+            Assert.AreEqual(0, writer.StepCount(sceneId), "saving adopted the scene; the save is no step (#522)");
             SceneState baseline = writer.StateAt(sceneId, 0, out _);
             var random = new System.Random(5000);
             for (int i = 1; i <= 1000; i++)

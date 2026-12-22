@@ -221,6 +221,24 @@ namespace Hindsight.Editor
             EditorApplication.delayCall += Configure;
             AssemblyReloadEvents.beforeAssemblyReload += Shutdown;
             EditorApplication.quitting += Shutdown;
+            // Hooked with Record off too: a first save or Save As then keeps the steps from before as well (#522).
+            EditorSceneManager.sceneSaving += (scene, path) => idsBeforeSave[scene.handle] = GetSceneId(scene);
+            EditorSceneManager.sceneSaved += OnSavedWhileOff;
+        }
+
+        private static readonly Dictionary<int, string> idsBeforeSave = new Dictionary<int, string>();
+
+        private static void OnSavedWhileOff(Scene scene)
+        {
+            if (defaultWriter != null || !idsBeforeSave.TryGetValue(scene.handle, out string from)) return;
+            string to = GetSceneId(scene);
+            if (string.Equals(from, to, StringComparison.Ordinal) || !IsCaptureScene(scene) || !File.Exists(EngineJournalPath)) return;
+            WhileStopped(() =>
+            {
+                using (var writer = new EngineStepWriter(EngineJournalPath, null, OldJournalPath))
+                    if (writer.HasSteps(from)) ContinueHistory(scene, from, to, writer);
+                return 0;
+            });
         }
 
         private static bool configuring, configureAgain;
@@ -477,11 +495,11 @@ namespace Hindsight.Editor
         private static void SeedScene(Scene scene)
         {
             string sceneId = GetSceneId(scene);
-            // Saved for the first time while Record was off: the steps from before are still under the untitled scene's ID.
+            // Saved for the first time while an error had stopped the capture: the steps are still under the untitled scene's ID.
             string untitled = string.IsNullOrEmpty(scene.path) ? string.Empty
                 : SessionState.GetString("Hindsight.SceneSession.handle:" + scene.handle.ToString(CultureInfo.InvariantCulture), string.Empty);
             if (untitled.Length > 0 && ((StepWriter ?? defaultWriter) as EngineStepWriter)?.HasSteps("session:" + untitled) == true)
-                ContinueHistory(scene, "session:" + untitled, sceneId);
+                ContinueHistory(scene, "session:" + untitled, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
             knownSceneIds[scene.handle] = sceneId;
             knownRootCounts[scene.handle] = scene.rootCount;
             // The one whole-scene read: the first checkpoint (#196); later ones come from the steps, not the scene. A scene
@@ -639,7 +657,7 @@ namespace Hindsight.Editor
                     WriteAliases(scene, known);
                     return;
                 }
-                if (continues) ContinueHistory(scene, known, sceneId);
+                if (continues) ContinueHistory(scene, known, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
                 ForgetScene(scene.handle);
                 SeedScene(scene);
                 if (!continues) return;
@@ -678,15 +696,18 @@ namespace Hindsight.Editor
 
         private static void OnSceneSaved(Scene scene)
         {
+            // A preview pauses the capture; a save that gives the scene a new ID must move its history all the same (#522).
+            if (HindsightTimelineReplay.IsPreviewing && knownSceneIds.TryGetValue(scene.handle, out string known) && known != GetSceneId(scene))
+                HindsightTimelineReplay.EndPreview();
             Rebaseline(scene, true);
             if (Active) CompactNow();
         }
 
         /// <summary>The scene got a new ID by its first save or Save As (#522): its history goes on under it, and its objects
         /// keep the IDs they were recorded with, so no step, branch or undo is lost and the save is no step.</summary>
-        private static void ContinueHistory(Scene scene, string from, string to)
+        private static void ContinueHistory(Scene scene, string from, string to, EngineStepWriter writer)
         {
-            if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
+            if (writer == null) return;
             bool untitled = from.StartsWith("session:", StringComparison.Ordinal);
             try { writer.Continue(from, to, untitled); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -701,7 +722,8 @@ namespace Hindsight.Editor
                     if (globalId.identifierType != 2 || globalId.targetObjectId == 0) continue;
                     string own = globalId.ToString();
                     int instanceId = transform.gameObject.GetInstanceID();
-                    if (!objectIds.TryGetValue(instanceId, out string recorded))
+                    if (!objectIds.TryGetValue(instanceId, out string recorded)) recorded = SessionState.GetString(RestoredKey + instanceId, string.Empty);
+                    if (recorded.Length == 0)
                     {
                         string before = own.Replace(to, from);
                         recorded = untitled ? SessionState.GetString("Hindsight.ObjectSession." + from + "." + instanceId, string.Empty) : writer.AliasOf(before) ?? before;

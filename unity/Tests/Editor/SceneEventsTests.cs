@@ -183,7 +183,7 @@ namespace Hindsight.Editor.Tests
 
             yield return WaitInTimeline(id, Step("scene-renamed", id).Id);
             using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(id))
-                Assert.AreEqual("scene-saved", history.ReadAt(0).Kind, "the steps from before the rename stay");
+                Assert.AreEqual("scene-created", history.ReadAt(0).Kind, "the steps from before the rename stay");
         }
 
         [UnityTest]
