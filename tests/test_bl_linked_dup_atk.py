@@ -9,6 +9,21 @@ from hindsight.core import globaltl
 
 C, D = bpy.context, bpy.data
 NAMES = "ABCEFGHIJK"
+PACK = [""]
+
+
+def idle():
+    """What Blender's idle tick does between two actions: big meshes' topology is packed (runtime.pack_idle_states)."""
+    if PACK[0] == "all":
+        runtime.TOPO_PACK_MIN[0] = 0
+        runtime.pack_idle_states(wait=True)
+    elif PACK[0] == "tick":
+        for _ in range(40):
+            runtime.pack_idle_states()
+            if not runtime._PACKING: break
+            time.sleep(.02)
+
+
 ob = lambda n: D.objects[n]
 count = lambda: sum(len(h.entries) for h in runtime.reg().histories.values())
 groups = lambda: len(globaltl.global_groups(runtime.reg(), runtime._visible_uids()))
@@ -50,6 +65,7 @@ class S:
     def done(self, what, new=1):
         C.view_layer.update()
         datarec.finish_operation(what)
+        idle()
         d, g = count() - self.n, groups()
         if new is not None and d != new:
             self.bad.append(f"{what}: {d} entries, not {new}")
@@ -110,7 +126,7 @@ class S:
         for k in [*range(last + 1), *reversed(range(last + 1)), *[r.randint(0, last) for _ in range(12)], last]:
             runtime.global_goto(C, top - (last - k))
             self.cmp(f"{tag} {k}/{last}", self.states[k])
-            datarec.finish_operation("Idle")
+            datarec.finish_operation("Idle"); idle()
             if count() != n0 or groups() != top:
                 self.bad.append(f"{tag} {k}: jump changed entries {n0}->{count()} groups {top}->{groups()}")
                 n0, top = count(), groups()
@@ -271,8 +287,17 @@ CASES = {**{f"{n} dups{' sculpt only' * (not t)}": (lambda n=n, t=t: orders(n, t
          "delete A": M(lambda s: gone(s, "A")), "delete A of 3": M(lambda s: gone(s, "A"), n=3), "delete B undone": M(lambda s: gone_back(s, "B")),
          "delete A undone": M(lambda s: gone_back(s, "A")), "single user (#363)": M(single), "swap (#363)": M(swap), "join": M(joined),
          "reopen": M(reopen), "ctrl+z": M(ctrlz), "toggle": M(toggled), "library": M(library), "cost": cost}
+for n in (2, 3):
+    for tr in (True, False):
+        CASES[f"idle {n} dups{' sculpt only' * (not tr)}"] = lambda n=n, tr=tr: orders(n, tr)
+CASES.update({"idle plain": M(), "idle edit": M(lambda s: s.edit("B")), "idle topo B": M(lambda s: s.edit("B", True)), "idle mask": CASES["mask"],
+              "idle reopen": M(reopen), "idle delete A": M(lambda s: gone(s, "A")), "idle ctrl+z": M(ctrlz),
+              "tick plain 20k": M(verts=20000), "tick topo B 20k": M(lambda s: s.edit("B", True), verts=20000)})
+MIN0 = runtime.TOPO_PACK_MIN[0]
 for name, f in CASES.items():
     random.seed(1)
+    runtime.TOPO_PACK_MIN[0] = MIN0
+    PACK[0] = "all" if name.startswith("idle") else "tick" if name.startswith("tick") else ""
     try:
         s = f()
         print(f"ATK {'RED' if s.bad else 'OK '} {name} | {len(s.bad)} | {' || '.join(s.bad[:3])} | off: {s.off}", flush=True)
