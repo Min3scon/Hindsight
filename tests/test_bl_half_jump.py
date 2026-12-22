@@ -199,7 +199,9 @@ def test_the_next_edit_after_a_failed_jump_is_recorded_rightly():
 def test_the_mode_of_an_object_that_is_not_active():
     obs = _scene()
     vl = bpy.context.view_layer
+    obs[0].select_set(False)        # or it goes into Edit Mode with B here already
     H.enter(obs[1], "EDIT")
+    obs[0].select_set(True)
     vl.objects.active = obs[0]
     for mode in ("OBJECT", "EDIT", "OBJECT"):
         runtime._set_mode(obs[1], mode)
@@ -208,9 +210,10 @@ def test_the_mode_of_an_object_that_is_not_active():
 
 
 def _edit_two_of_three():
-    """A and B in Edit Mode together, C only selected."""
+    """A and B in Edit Mode together, C in Object Mode and only selected."""
     obs = _scene()
-    before = _look(obs)
+    H.enter(obs[2], "OBJECT")
+    bpy.context.scene.hindsight.preserve_modes = False      # or the jump goes to the object of its step
     vl = bpy.context.view_layer
     obs[2].select_set(False)
     for o in obs[:2]:
@@ -218,7 +221,7 @@ def _edit_two_of_three():
     vl.objects.active = obs[0]
     bpy.ops.object.mode_set(mode="EDIT")
     obs[2].select_set(True)
-    return obs, before["timeline"]["pos"]
+    return obs
 
 
 def _modes(obs):
@@ -226,7 +229,7 @@ def _modes(obs):
 
 
 def test_only_those_that_were_in_edit_mode_go_back_in():
-    obs, _pos = _edit_two_of_three()
+    obs = _edit_two_of_three()
     was = _modes(obs)
     assert was == ([("EDIT", True), ("EDIT", True), ("OBJECT", True)], "A"), was
     for ob in obs[:2]:
@@ -244,8 +247,8 @@ def test_only_those_that_were_in_edit_mode_go_back_in():
 
 
 def test_a_jump_puts_only_those_back_into_edit_mode():
-    obs, pos = _edit_two_of_three()
-    was = _modes(obs)
+    obs = _edit_two_of_three()
+    was, pos = _modes(obs), runtime.scrub_info(bpy.context)["pos"]
     runtime.goto(bpy.context, pos - 1)
     assert runtime.scrub_info(bpy.context)["pos"] == pos - 1
     assert _modes(obs) == was, _modes(obs)
