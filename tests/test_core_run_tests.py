@@ -123,10 +123,14 @@ def test_green_red_and_nothing():
 
 
 def test_runner_that_stops_early_is_red():
-    def stop(text):
-        assert text.count("    for f in alone:\n") == 1
-        return text.replace("    for f in alone:\n", "    sys.exit(0)\n    for f in alone:\n")
-    with _copy({"test_good.py": OK, TIMED: OK}, stop) as run:
+    def stop(before, code):
+        def change(text):
+            assert text.count(before) == 1
+            return text.replace(before, f"    sys.exit({code})\n" + before)
+        return change
+    with _copy({"test_good.py": OK}, stop("    sys.exit(1 if failed else 0)\n", 1)) as run:
+        assert _suite(run)[0] == 1, "the runner failed after the last file"
+    with _copy({"test_good.py": OK, TIMED: OK}, stop("    for f in alone:\n", 0)) as run:
         code, out, summary = _suite(run, "--jobs", "2")
     assert code == 1 and "\n1/2 files ok" in summary, (code, out)
     assert f"without a result (the runner stopped early, see the log):\n- `{TIMED}`" in summary, summary
