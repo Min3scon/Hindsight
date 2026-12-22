@@ -11,7 +11,8 @@ Alone (the one-click benchmark) the same strokes are played by a plain frame han
 Tests in a plan:
     export  ENGINE WxH FRAMES      today's export (render animation to H.264), wall and processor time per stage;
                                    with "1 0 keep" after it, with Blender's Persistent Data on
-    parts   ENGINE WxH STEPS       whole picture against only the changed rectangle: time and pixel difference
+    parts   ENGINE WxH STEPS       whole picture against only the changed rectangle, drawn with Blender's render border
+                                   and as a small picture of its own (camera shift): time and pixel difference
     slices  ENGINE WxH FRAMES N    the same export cut in N pieces, N Blenders at once
     encode  WxH                    frames through ffmpeg's encoders (x264 and the graphics card's)
 """
@@ -41,12 +42,14 @@ PLANS = {
            "parts EEVEE 1920x1080 1",
            "export CYCLES 64x36 5", "export CYCLES 1920x1080 2", "parts CYCLES 1920x1080 1",
            "export CYCLES 3840x2160 1"],
+    "rect": ["parts BLENDER_WORKBENCH 1920x1080 3", "parts BLENDER_WORKBENCH 3840x2160 3", "parts CYCLES 1920x1080 1",
+             "parts EEVEE 1920x1080 1"],
     "oneclick": ["export BLENDER_WORKBENCH 1920x1080 25", "export BLENDER_WORKBENCH 3840x2160 25",
                  "parts BLENDER_WORKBENCH 3840x2160 3", "encode 3840x2160",
                  "export EEVEE 1920x1080 7", "export EEVEE 3840x2160 5", "parts EEVEE 1920x1080 1",
                  "slices BLENDER_WORKBENCH 3840x2160 24 2"],
 }
-LIMIT_S = {"ci": 2400, "oneclick": 420, "smoke": 300}
+LIMIT_S = {"ci": 2400, "rect": 2400, "oneclick": 420, "smoke": 300}
 
 
 def emit(**kw):
@@ -270,6 +273,33 @@ def changed(a, b):
     return pad.reshape(pad.shape[0] // 16, 16, -1, 16).any((1, 3))
 
 
+def difference(part, want):
+    import numpy as np
+    if part.shape != want.shape:
+        return {"diff": f"rectangle came out {part.shape[1]}x{part.shape[0]}"}
+    d = np.abs(part.astype(int) - want)
+    return {"diff_max": int(d.max()), "diff_pixels": round(float((d.max(-1) > 0).mean()), 5)}
+
+
+def own_picture(sc, bmp, x0, y0, x1, y1, pad=32):
+    """The rectangle (from the top left) as a small picture of its own, pad pixels wider so that shadows and cavity
+    near its edge see what they saw before. The camera is shifted, not moved, so every pixel keeps its ray."""
+    r, cam = sc.render, sc.camera.data
+    W, H = r.resolution_x, r.resolution_y
+    assert cam.type == "PERSP" and W >= H and not (cam.shift_x or cam.shift_y)
+    a0, b0, a1, b1 = max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)
+    w, h = a1 - a0, b1 - b0
+    old = cam.lens, cam.sensor_fit
+    cam.sensor_fit, cam.lens = "HORIZONTAL", cam.lens * W / w
+    cam.shift_x, cam.shift_y = (a0 + a1 - W) / 2 / w, (H - b0 - b1) / 2 / w
+    r.resolution_x, r.resolution_y = w, h
+    t, got = still(sc, bmp)
+    r.resolution_x, r.resolution_y = W, H
+    cam.lens, cam.sensor_fit = old
+    cam.shift_x = cam.shift_y = 0.0
+    return t, got[y0 - b0:y1 - b0, x0 - a0:x1 - a0]
+
+
 def t_parts(engine, size, steps, tmp=None):
     import numpy as np
     sc, kind = scene(engine, size)
@@ -311,11 +341,9 @@ def t_parts(engine, size, steps, tmp=None):
             want = after[y0:y1, x0:x1]
             row.update(rect=f"{x1 - x0}x{y1 - y0}", rect_share=round((x1 - x0) * (y1 - y0) / (W * H), 4),
                        part_ms=round(part_s * 1e3, 1))
-            if part.shape == want.shape:
-                d = np.abs(part.astype(int) - want)
-                row.update(diff_max=int(d.max()), diff_pixels=round(float((d.max(-1) > 0).mean()), 5))
-            else:
-                row["diff"] = f"rectangle came out {part.shape[1]}x{part.shape[0]}"
+            own_s, own = own_picture(sc, bmp, x0, y0, x1, y1)
+            row.update(difference(part, want), own_ms=round(own_s * 1e3, 1),
+                       **{"own_" + k: v for k, v in difference(own, want).items()})
         rows.append(row)
         before = after
     raw.close()
@@ -414,6 +442,7 @@ def private(text):
     """The words that must never be in the result file: who is logged in, the computer's name, the home folder."""
     words = {os.environ.get(k, "") for k in ("USERNAME", "USER", "LOGNAME", "COMPUTERNAME", "HOSTNAME", "USERDOMAIN")}
     words |= {platform.node(), os.path.expanduser("~")}
+    text = re.sub(r'"\w+":', "", text)          # a user called "test" or "size" is not named by our own keys
     return sorted(w for w in words if len(w) > 2 and re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I))
 
 
@@ -469,6 +498,8 @@ def selfcheck():
     assert lines_of("Fra:1\n" + TAG + '{"test": 1}\nx') == [{"test": 1}]
     os.environ["USERNAME"] = "someone"
     assert private('{"cpu": "someone\'s"}') and not private(json.dumps(machine()).replace(platform.node(), ""))
+    os.environ["USERNAME"] = "test"
+    assert not private('{"test": "export"}') and private('{"gpu": "test"}')
     print("selfcheck ok")
 
 
