@@ -70,8 +70,15 @@ def materials(a):
     for link in ("DATA", "OBJECT"):
         a.data.materials.append(bpy.data.materials.new(f"On {link}"))
     a.material_slots[len(a.material_slots) - 1].link = "OBJECT"
-    a.material_slots[len(a.material_slots) - 1].material = bpy.data.materials.new("Own")
+    a.material_slots[len(a.material_slots) - 1].material = a.data.materials[0]
     a.data.polygons[0].material_index = 1
+
+
+def own_material(a):
+    """One that nothing but the object uses."""
+    a.data.materials.append(None)
+    a.material_slots[len(a.material_slots) - 1].link = "OBJECT"
+    a.material_slots[len(a.material_slots) - 1].material = bpy.data.materials.new("Own")
 
 
 def modifiers(a):
@@ -108,7 +115,7 @@ def mesh_action(a):
     a.data.keyframe_insert('["power"]', frame=1)
 
 
-KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materials, modifiers, constraints,
+KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materials, own_material, modifiers, constraints,
          properties, parent, collections, action, mesh_action)
 
 
@@ -189,7 +196,7 @@ def check(o, at, later):
 
 
 def test_a_deleted_object_comes_back_whole():
-    check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507"})
+    check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507", own_material: "#509"})
 
 
 def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
