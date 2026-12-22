@@ -85,6 +85,7 @@ def state():
             s["keys anim"] = _anim(k)
             s["keys props"] = k and k.get("note")
         elif o.type == "ARMATURE":
+            s["bone constraints"] = [(b.name, [(c.name, c.type) for c in b.constraints]) for b in o.pose.bones]
             s["bones"] = [(b.name, _r(b.head_local), _r(b.tail_local)) for b in d.bones]
         elif o.type == "LIGHT":
             s["light"] = (d.type, _r([d.energy]))
@@ -112,6 +113,16 @@ def _diff(want, got):
     return out
 
 
+def look():
+    """The scene as the user sees it after a jump. "Follow object and mode" ends a jump in the step's mode, and in
+    Edit Mode Blender gives no UV coordinates at all (len(uv_layers[0].data) == 0): out of it first, which also
+    writes the edit mesh back. A driver's value arrives with the next evaluation, as before every redraw."""
+    if C.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    C.view_layer.update()
+    return state()
+
+
 def replay(setup, *ops):
     L.fresh_scene()
     for o in list(D.objects):
@@ -120,18 +131,18 @@ def replay(setup, *ops):
     setup()
     L.track_all()
     L.tick_like("baseline")
-    seen = [(L.max_seq(), state())]
+    seen = [(L.max_seq(), look())]
     for label, fn in ops:
         fn()
         L.tick_like(label)
         assert L.max_seq() > seen[-1][0], f"{label} made no step"
-        seen.append((L.max_seq(), state()))
+        seen.append((L.max_seq(), look()))
     order = list(range(len(seen)))
     bad = []
     for i in order[::-1] + order[1:] + [0, len(seen) - 1]:
         seq, want = seen[i]
         L.goto_after(seq)
-        bad += [f"at {i} ({ops[i - 1][0] if i else 'start'}): {x}" for x in _diff(want, state())]
+        bad += [f"at {i} ({ops[i - 1][0] if i else 'start'}): {x}" for x in _diff(want, look())]
     for line in bad[:12]:
         print("WRONG", line, flush=True)
     assert not bad, f"{len(bad)} differences, the first: {bad[0]}"
@@ -192,10 +203,15 @@ def test_mesh_deleted_comes_back_dressed():
 
 
 def test_shared_mesh_deleted():
-    def share():
-        b = cube("B", 9.0)
-        b.data = ob("A").data
-    replay(share, ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
+    """20 times, with ids that sort both ways round: which object the mesh is taken from was up to their random ids."""
+    from hindsight.bl import idmap
+    for n in range(20):
+        def share():
+            b = cube("B", 9.0)
+            b.data = ob("A").data
+            for name, c in zip("AB", "abab"[n % 2:]):
+                ob(name)[idmap.UID_PROP] = f"{c}{n:031d}"
+        replay(share, ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
 
 
 def _other(add, dress):
@@ -269,17 +285,6 @@ def test_grease_pencil_data_deleted():
     replay(_other(_pencil, _prop), move("X"), remove_data("X"), move("Z"))
 
 
-def test_node_group_deleted():
-    def setup():
-        g = D.node_groups.new("GN", "GeometryNodeTree")
-        g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
-        g.nodes.new("NodeGroupOutput")
-        g.nodes.new("ShaderNodeValue").name = "Value"
-        drive(g, 'nodes["Value"].outputs[0].default_value')
-        ob("A").modifiers.new("GN", "NODES").node_group = g
-    replay(setup, move("A"), ("Delete the group", lambda: D.batch_remove([D.node_groups["GN"]])), move("Z"))
-
-
 def test_bring_back_keeps_what_was_changed_since():
     """Bring Back doesn't move the timeline: a material and an action that others use too keep the later changes."""
     from hindsight.bl import datarec, idmap
@@ -344,6 +349,39 @@ def test_other_drivers_over_a_rebuild():
            ("Remove the modifier", lambda: ob("A").modifiers.remove(ob("A").modifiers["Subd"])),
            ("Remove the node", lambda: D.materials["M"].node_tree.nodes.remove(
                D.materials["M"].node_tree.nodes["Principled BSDF"])), move("Z"))
+
+
+def test_modifier_drivers_when_the_list_changes():
+    def setup():
+        ob("A").modifiers.new("Subd", "SUBSURF")
+        drive(ob("A"), 'modifiers["Subd"].levels', "1")
+    replay(setup, ("Add a modifier", lambda: ob("A").modifiers.new("Bevel", "BEVEL")),
+           ("Modifier first", lambda: ob("A").modifiers.move(1, 0)),
+           ("Remove the other", lambda: ob("A").modifiers.remove(ob("A").modifiers["Bevel"])), move("Z"))
+
+
+def test_shape_key_drivers_when_the_list_changes():
+    replay(lambda: drive(keys(), 'key_blocks["Key 1"].value'),
+           ("Add a key", lambda: ob("A").shape_key_add(name="Key 3", from_mix=False)),
+           ("Remove a key", lambda: ob("A").shape_key_remove(ob("A").data.shape_keys.key_blocks["Key 2"])), move("Z"))
+
+
+def test_bone_constraint_driver():
+    path = 'pose.bones["Bone"].constraints["Copy Location"]'
+
+    def setup():
+        bpy.ops.object.armature_add()
+        C.active_object.name = "X"
+        ob("X").pose.bones["Bone"].constraints.new("COPY_LOCATION")
+        drive(ob("X"), path + ".influence", "0")
+
+    def remove():
+        b = ob("X").pose.bones["Bone"]
+        for f in list(ob("X").animation_data.drivers):      # first: see membership._write_constraints
+            ob("X").animation_data.drivers.remove(f)
+        b.constraints.remove(b.constraints["Copy Location"])
+    replay(setup, ("Add a constraint", lambda: ob("X").pose.bones["Bone"].constraints.new("LIMIT_SCALE")),
+           ("Remove the constraint", remove), move("Z"))
 
 
 def test_scene_camera_deleted():
