@@ -195,15 +195,16 @@ def test_two_names_swapped_outside_still_find_their_own_mesh():
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = C.view_layer.objects.active = bpy.data.objects["Other"]       # a jump is the active object's
     h, now = runtime.history_of(ob), H.snapshot(ob)
-    assert walls(h) == [] and len(h.entries) == len(s), (walls(h), len(h.entries))
-    others = {o.name: H.snapshot(o) for o in bpy.data.objects if o != ob}
+    assert walls(h) == [], walls(h)
+    others = [(o, H.snapshot(o)) for o in bpy.data.objects if o != ob]
+    end = h.cursor                         # the changed mesh, and the new name
     for i in range(len(s) - 1, -1, -1):
         runtime.goto(C, i)
         H.assert_same(H.snapshot(ob), s[i], f"position {i}")
-    runtime.goto(C, len(s))
+    runtime.goto(C, end)
     H.assert_same(H.snapshot(ob), now, "back at the end")
-    for name, was in others.items():
-        H.assert_same(H.snapshot(bpy.data.objects[name]), was, name)
+    for o, was in others:
+        H.assert_same(H.snapshot(o), was, o.name)
 
 
 def first_step(h, uid, snap):
