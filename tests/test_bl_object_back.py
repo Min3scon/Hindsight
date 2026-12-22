@@ -4,8 +4,9 @@ opening the file, and after saving and opening it again (Blender saves nothing o
 
 Run: blender -b --factory-startup --python tests/test_bl_object_back.py (or tests/run_tests.py).
 """
-import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, shutil, sys, tempfile, threading; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -14,7 +15,9 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from hindsight.core import globaltl
-from hindsight.bl import runtime
+from hindsight.core import step as stepmod
+from hindsight.core.types import SETTINGS
+from hindsight.bl import persistence, runtime
 
 C = bpy.context
 
@@ -212,6 +215,65 @@ def test_the_step_keeps_what_the_state_changes_later():
         assert held.tolist() == [0, .5, 2] and st.light[k].tolist() == ([1, .5, 2] if change == "delta" else [0, .5, 1])
 
 
+def test_a_crash_right_after_the_delete():
+    """A big step's journal record is made by the helper thread, a delete's too. A crash while the delete still waits
+    there loses the delete, one after it nothing; either way the object, which only the journal has, comes back whole."""
+    real, big = stepmod.step_to_bytes, persistence.BIG_RECORD[0]
+    for written in (False, True):
+        L.fresh_scene()
+        SETTINGS.crash_recovery, persistence.BIG_RECORD[0] = "INTERRUPTED", 1 << 16
+        a, bm = bpy.data.objects["A"], bmesh.new()
+        bmesh.ops.create_grid(bm, x_segments=40, y_segments=40, size=1)
+        bm.to_mesh(a.data)
+        for d in (groups, keys, uv_maps, colours):
+            d(a)
+        L.track_all()
+        L.tick_like("dress")
+        runtime.set_global(C, True)
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_crash_"), "crash.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        states, go, threads = [everything()], threading.Event(), []
+
+        def held(*a, **k):
+            threads.append(threading.current_thread())
+            if threads[-1] is not threading.main_thread():
+                go.wait(60)
+            return real(*a, **k)
+        T.duplicate("A").run()
+        L.tick_like("Duplicate")
+        persistence.drain_journal_writer()
+        states.append(everything())
+        copy = (set(states[1]) - set(states[0])).pop()
+        stepmod.step_to_bytes = held
+        try:
+            T.delete([copy]).run()
+            L.tick_like("Delete")
+            states.append(everything())
+            if written:
+                go.set()
+                persistence.drain_journal_writer()
+            left = [(f, f + ".left") for f in (persistence.journal_path(path), path)]
+            for f, keep in left:                    # what a crash now leaves on disk
+                shutil.copyfile(f, keep)
+            go.set()
+            persistence.drain_journal_writer()
+        finally:
+            go.set()
+            stepmod.step_to_bytes, persistence.BIG_RECORD[0] = real, big
+        assert threads and threading.main_thread() not in threads, "the delete was encoded while the user waits"
+        H.fresh()                                   # lets go of the file and its journal
+        SETTINGS.crash_recovery = "INTERRUPTED"
+        for f, keep in left:
+            shutil.copyfile(keep, f)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+        assert n == 1 + written, (written, n)
+        for g in (*range(n, -1, -1), *range(n + 1)):
+            runtime.global_goto(C, g)
+            got = everything()
+            assert got == states[g], (written, g, str(O.diff(states[g], got)[:3])[:300])
+
+
 def test_a_deleted_object_comes_back_whole():
     check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507", own_material: "#509"})
 
@@ -220,6 +282,7 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
     check(lambda: T.duplicate("A"), -1, LATER)
 
 
-for fn in (test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
+for fn in (test_the_step_keeps_what_the_state_changes_later, test_a_crash_right_after_the_delete,
+           test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
     H.run(fn)
 H.finish()
