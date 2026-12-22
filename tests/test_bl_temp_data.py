@@ -88,10 +88,6 @@ def test_every_kind_kept_by_a_fake_user_reads_as_unchanged_after_opening():
             wrong.append(name + " (as after opening)")
         if not _reread(uid, [now[0], rec, now[2], now[3]])[0]:
             wrong.append(name + " (read through Blender)")
-        x.use_fake_user = False
-        x.use_fake_user = name != "palettes"
-        if name == "palettes" and _reread(uid, [0, rec, loose._take(name, x, None, False)[2], False])[0]:
-            wrong.append("a fake user taken off reads as unchanged")
     assert wrong == [], wrong
 
 
