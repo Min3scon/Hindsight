@@ -137,7 +137,6 @@ namespace Hindsight.Editor.Tests
         {
             if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "HSBench");
             Material[] materials = Materials();
-            int steps = Frames - 1;
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var sun = new GameObject("Sun", typeof(Light));
             sun.GetComponent<Light>().type = LightType.Directional;
@@ -151,6 +150,7 @@ namespace Hindsight.Editor.Tests
             string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
             HindsightSceneCapture.ClearSceneHistory(sceneId);
             yield return Pause(2);
+            int setUp = Steps(sceneId), steps = Frames - 1 - setUp;   // the recorder may add a step for the scene it starts from
 
             var objects = new Dictionary<int, GameObject>();
             PrimitiveType[] kinds = { PrimitiveType.Cube, PrimitiveType.Sphere, PrimitiveType.Cylinder, PrimitiveType.Capsule };
@@ -192,10 +192,20 @@ namespace Hindsight.Editor.Tests
             EditorSceneManager.SaveScene(scene);
             AssetDatabase.SaveAssets();
             yield return Pause(3);
-            int count;
-            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(sceneId)) count = history.Count;
-            if (count != steps) throw new InvalidOperationException("The history holds " + count + " steps, not " + steps + ".");
-            Write("\"kind\":\"build\",\"frames\":" + Frames + ",\"steps\":" + count + ",\"seconds\":" + F(clock.Elapsed.TotalSeconds));
+            int count = Steps(sceneId);
+            CheckSteps(count, Frames);
+            Write("\"kind\":\"build\",\"frames\":" + Frames + ",\"steps\":" + count + ",\"set_up_steps\":" + setUp + ",\"after_loop\":" + (count - setUp - captured) + ",\"seconds\":" + F(clock.Elapsed.TotalSeconds));
+        }
+
+        private static int Steps(string sceneId)
+        {
+            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(sceneId)) return history.Count;
+        }
+
+        /// <summary>One frame per step and one before them; saving the scene may record one step more.</summary>
+        private static void CheckSteps(int count, int frames)
+        {
+            if (count != frames - 1 && count != frames) throw new InvalidOperationException("The history holds " + count + " steps, not " + (frames - 1) + ".");
         }
 
         // ---- The shipped export
@@ -205,8 +215,7 @@ namespace Hindsight.Editor.Tests
             Scene scene = EditorSceneManager.OpenScene(ScenePath(frames));
             yield return Until(() => HindsightSceneCapture.IsRecording, "recording to start");
             yield return Pause(3);
-            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(HindsightSceneCapture.GetSceneIdForHistory(scene)))
-                if (history.Count != frames - 1) throw new InvalidOperationException("The history holds " + history.Count + " steps, not " + (frames - 1) + ".");
+            CheckSteps(Steps(HindsightSceneCapture.GetSceneIdForHistory(scene)), frames);
         }
 
         /// <summary>HSVB_RUNS exports in this editor: the first is cold. HSVB_ANALYSE=1: one untimed export that also

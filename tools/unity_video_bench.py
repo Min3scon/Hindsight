@@ -110,7 +110,8 @@ def analyse(args):
         every = MASTER_EVERY.get(frames, 1)
         name = f"{args.pipeline}-{frames}-{camera}"
         master = args.work / f"{name}-master.mp4"
-        unity(args, "Export", FRAMES=frames, CAMERA=camera, ENCODER="media", ANALYSE=1, EVERY=every)
+        if not master.exists():
+            unity(args, "Export", FRAMES=frames, CAMERA=camera, ENCODER="media", ANALYSE=1, EVERY=every)
         for encoder in ENCODERS:
             video = args.work / f"{name}-{encoder}-0.mp4"
             if not video.exists():
