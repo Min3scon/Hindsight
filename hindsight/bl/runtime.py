@@ -590,6 +590,8 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
     """The object's baseline; refresh reads the mesh again. Never over a change that isn't recorded: while the
     recording is paused the baseline stays, unless Hindsight itself wrote the mesh (force)."""
     uid = obj_uid(obj, create=True)
+    if uid in _LOST and settle_lost() and uid in _LOST:
+        raise MemoryError(LOST_TEXT.format(name=obj.name))
     st = _STATES.get(uid)
     if refresh and not force and st is not None and st.counts and is_paused(uid):
         return st
@@ -953,6 +955,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if obj is None or obj.type != "MESH":
         return None
     uid = obj_uid(obj, create=True)
+    if _LOST and settle_lost() and uid in _LOST:
+        return None          # it stays marked as changed: nothing is compared with a state it doesn't have
     _DIRTY.pop(uid, None)
     _STROKE_SEEN.discard(uid)
     if _mr_step is None and multires.active(obj):
@@ -1585,6 +1589,11 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
+LOST_TEXT = ("There isn't enough memory to read '{name}' after a jump that failed. Close something: nothing is "
+             "recorded for it until it can be read")
+LOST_WALL_TEXT = ("'{name}' no longer fits its steps after a jump that failed, so you can't go back to them; they "
+                  "stay in the file, and new steps are recorded after them")
+_LOST: dict = {}     # #309: {id: (history, what is left of its state)} of objects a failed jump left without a state
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
 
@@ -1598,12 +1607,64 @@ def _put_right(h, at: dict) -> None:
         idb = _find_any(m)
         if idb is None:
             continue
-        if m in at["held"]:
-            st.set_snapshot(at["held"][m])
-        elif isinstance(idb, bpy.types.Object) and not datarec.mesh_owned_elsewhere(idb):
-            st = at["states"][m] = refresh_state_any_mode(idb)
-        if st.values:
-            st.values = datarec.capture(idb)
+        try:
+            if m in at["held"]:
+                st.set_snapshot(at["held"][m])
+            elif isinstance(idb, bpy.types.Object) and not datarec.mesh_owned_elsewhere(idb):
+                st = at["states"][m] = refresh_state_any_mode(idb)
+            if st.values:
+                st.values = datarec.capture(idb)
+        except Exception as e:
+            _STATES.pop(m, None)
+            _LOST[m] = h, st
+            log.error_once(("put_right", str(e)), f"could not read {idb.name} after a jump that failed: {e}", e)
+            tell(LOST_TEXT.format(name=idb.name))
+
+
+def settle_lost() -> bool:
+    """#309: each object that has no state (_put_right) gets the one its steps lead to at its position, so what Blender
+    shows is compared with that: what differs is found as a change, never taken for recorded. When
+    they can't be played, they stay behind a step no jump crosses. True: there still is no memory for one."""
+    for u, (h, st) in list(_LOST.items()):
+        idb = _find_any(u)
+        if idb is None or _REG.histories.get(h.uid) is not h:
+            del _LOST[u]
+            continue
+        try:
+            if isinstance(idb, bpy.types.Object) and idb.type == "MESH":
+                c, (lo, hi) = h.cursor, h.reach()
+                end = lo, hi
+                while lo < c and not _plays_alone(h, u, lo, c):
+                    lo += 1
+                while hi > c and not _plays_alone(h, u, c, hi):
+                    hi -= 1
+                whole = [i for i in range(lo, hi) if h.entries[i].kind == TOPO and h.entries[i].target == u]
+                try:
+                    if whole:
+                        i = min(whole, key=lambda i: abs(i - c))
+                        if (step := h.step(i)) is None:
+                            raise MemoryError(NO_MEMORY_TEXT.format(n=i + 1))
+                        st.set_snapshot(step.after if i < c else step.before)
+                        _play_alone(h, u, st, i + 1 if i < c else i, c)
+                    elif (lo, hi) != end:
+                        raise ValueError("steps that change more than its own mesh")
+                    for a, b in ((c, lo), (lo, c), (c, hi), (hi, c)):     # each value a step changed, as it is at c
+                        _play_alone(h, u, st, a, b)
+                except MemoryError:
+                    raise
+                except Exception:
+                    snap = read_mesh_snapshot(idb)
+                    st = MeshState(snap.counts, snap.arrays, datarec.capture(idb) if st.values else {})
+                    if _wall_off(h, u):
+                        tell(LOST_WALL_TEXT.format(name=idb.name))
+            else:
+                st.values = datarec.capture(idb)
+        except Exception as e:
+            log.error_once(("settle_lost", str(e)), f"could not read {idb.name} again: {e}", e)
+            return True
+        _STATES[u] = st
+        del _LOST[u]
+    return False
 
 
 OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
@@ -2512,6 +2573,14 @@ def saved_prints() -> dict:
     for u in sorted(uids):
         ob = idmap.find(u) or find_object(u)
         if ob is None:
+            continue
+        if u in datarec._WAITS or u in _LOST:
+            # its change is no step yet: noted as its steps leave it, so opening the file finds the change
+            st = _STATES.get(u) if u not in _LOST else None
+            out[u] = None if st is None else {
+                "values": [[a, p, v] for (a, p), v in sorted(st.values.items())],
+                **({"mesh": meshio.digest(st.counts, {k: (lambda a=a: a) for k, a in st.arrays.items()}, "x3")}
+                   if st.counts else {})}
             continue
         rec = {}
         try:

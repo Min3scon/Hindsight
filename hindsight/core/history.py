@@ -242,8 +242,11 @@ class History:
         try:
             step = e.load()
             if e.sound is None and step.kind != DELTA:
-                held = (step.before, step.after, *((step.extra or {}).get(SNAPSHOTS_KEY) or {}).values())
-                e.sound = all(self.adds_up(x.counts, x.arrays) for x in held if isinstance(x, Snapshot))
+                extra = step.extra or {}
+                snaps = extra.get(SNAPSHOTS_KEY) or {}
+                e.sound = (extra.get("mesh") != "switched" or snaps.keys() >= {"before", "after"}) and all(
+                    self.adds_up(x.counts, x.arrays) for x in (step.before, step.after, *snaps.values())
+                    if isinstance(x, Snapshot))
             if e.sound is not False:
                 return step
         except MemoryError:
