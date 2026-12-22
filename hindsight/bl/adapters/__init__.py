@@ -74,7 +74,7 @@ from .particles import (  # noqa: F401
     particle_owner_map)
 from .scene import (  # noqa: F401
     SCENE_STRUCTS, SceneAdapter, _SCENE_SKIP, _VL_SKIP, _movie_on, _movie_playing, _scene_struct,
-    object_ids, owned_world, scene_groups, scene_settings, write_scene_settings)
+    owned_world, scene_groups, scene_settings, write_scene_settings)
 from .settings import (  # noqa: F401
     DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _ID_SKIP, _OBJ_SETTINGS_SKIP, _RT_SKIP, _id_props,
     _skip_with_runtime, forget_loose_groups, forget_selected_values, settings_of, value_changed,

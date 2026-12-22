@@ -96,7 +96,7 @@ def diagnostics_text() -> str:
     lines.append("History:")
     lines += _history_lines()
     fails = guard.failed()
-    lines.append("Features with an error: " + (", ".join(f"{lbl} ({err})" for _, lbl, err, _ in fails) or "none"))
+    lines.append("Switched-off features: " + (", ".join(f"{lbl} ({err})" for _, lbl, err, _ in fails) or "none"))
     with contextlib.suppress(Exception):
         import importlib
         top = importlib.import_module(_package())
@@ -164,7 +164,7 @@ def _check_handlers():
     bad = [k for k, v in inst.items() if not v] + ([] if timer else ["timer"])
     for name in ("recorder", "undo_sync"):
         if not guard.ok(name):
-            bad.append(guard.LABELS[name] + " failed, tried again")
+            bad.append(guard.LABELS[name] + " switched off")
     if bad:
         return False, "Recorder", "problem: " + ", ".join(bad)
     return True, "Recorder", "handlers and timer installed"

@@ -167,15 +167,12 @@ def _startup_errors():
 def _draw_problems(layout, context, units=None):
     """A short box when part of the add-on is switched off or failed to start."""
     failed = guard.failed()
-    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT and not guard.keeps(name)]
+    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT]
     soft = [lbl for name, lbl, _, _ in failed if name in guard.SOFT and name != "registration"]
     start = _startup_errors()
-    kept = guard.notice()
-    if not (off or soft or start or kept):
+    if not (off or soft or start):
         return
     box = layout.box()
-    if kept:
-        wrap(box, context, kept, 'ERROR', units)
     if start:
         wrap(box, context, "Some parts did not start: " + ", ".join(start) + ".", 'ERROR', units)
     if off:

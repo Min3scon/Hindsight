@@ -339,7 +339,7 @@ def registry_to_format5(reg, codec: str = "auto"):
         hjson.append(dict(_hist_doc(h), parts=[p.listed for p in ps]))
     from .native import ENGINE
     index = ENGINE.index_build(_registry_doc(reg, FORMAT5, hjson))
-    locs = done = None
+    del locs, done
     for p in built:                     # only once every step part is built: a save that fails changes no step
         p.own()
     reg.parts = new
@@ -857,11 +857,6 @@ def replay(reg, records: list) -> int:
                 if absorbed[-1][0] != uid and not all(c for _u, c, _s in absorbed) and uid not in stopped:
                     stopped[uid] = 0
                 absorbed.clear()
-            if header.get("lost"):                   # it couldn't be written (#489): the later ones start from it
-                settle(get_hist(uid, header.get("target")))
-                stopped[uid] = stopped.get(uid, 0) + 1
-                left_ops.add(header.get("op"))
-                continue
             entry = _journal_entry(payload, strings, step_from_bytes)
             h = get_hist(uid, entry.target)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)

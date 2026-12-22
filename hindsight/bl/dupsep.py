@@ -86,8 +86,8 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
     n = len(bpy.data.objects)
     if n == _LAST_COUNT[0]:
         return
+    _LAST_COUNT[0] = n
     fix_uids()
-    _LAST_COUNT[0] = n              # after it: an error leaves the new objects to the next update
 
 
 @persistent

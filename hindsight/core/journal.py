@@ -225,7 +225,7 @@ class Journal:
 
     @property
     def closed(self) -> bool:
-        return self._fh is None or self._fh.closed     # (_cut_back couldn't open the file again)
+        return self._fh is None
 
     def __enter__(self):
         return self

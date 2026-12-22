@@ -31,7 +31,8 @@ class SceneAdapter(Adapter):
         if kind_on("objects"):
             # linked objects are left out: bringing one back would make a local copy of it. Hindsight's
             # own Movie Mode objects (rigmark) are left out and never get an id
-            out["objects"] = object_ids(idb)
+            out["objects"] = sorted(u for u in (idmap.claim(o) for o in idb.objects
+                                                if o.library is None and not rigmark.is_rig(o)) if u)
         out.update(id_props(idb, animated_paths(idb) if idb.animation_data is not None else None))  # D114
         if not _movie_on(idb):
             # D116: while Movie Mode is on it sets the camera and the frame range itself; the
@@ -116,10 +117,6 @@ _SCENE_SKIP = frozenset(_UI_PROPS | {
 # timeline's view aren't: changing a brush or the current frame is never a step)
 SCENE_STRUCTS = ("render", "render.image_settings", "render.ffmpeg", "unit_settings", "display_settings",
                  "view_settings", "eevee", "display", "grease_pencil_settings")
-
-
-def object_ids(sc) -> list:
-    return sorted(u for u in (idmap.claim(o) for o in sc.objects if o.library is None and not rigmark.is_rig(o)) if u)
 
 
 def _scene_struct(sc, path):
