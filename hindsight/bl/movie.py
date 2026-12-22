@@ -261,7 +261,7 @@ def compact_video(scene) -> None:
 
 # The owner's size budgets (#174) for a 3 minute movie, by the output's shorter side. A movie over its budget is
 # kept as it is and the user is told (decision 28 on #283, made for Unity). Other lengths get the same bytes per second.
-_BUDGETS = ((720, 10e6), (1080, 50e6), (math.inf, 100e6))
+_BUDGETS = ((720, 10e6), (1080, 50e6), (math.inf, 20e6))
 _BUDGET_SECONDS = 180
 _WROTE = [False]                    # a render has written frames since the last check (a still writes none)
 _SIZE_MSG = [""]                    # what _tell shows
@@ -274,7 +274,7 @@ def _lines(scene) -> float:
 
 
 def video_budget(scene) -> float:
-    """Bytes the scene's movie may take: 10 MB (up to 720p), 50 MB (up to 1080p) or 100 MB (above) for 3 minutes."""
+    """Bytes the scene's movie may take: 10 MB (up to 720p), 50 MB (up to 1080p) or 20 MB (above) for 3 minutes."""
     r = scene.render
     frames = (scene.frame_end - scene.frame_start) // scene.frame_step + 1
     seconds = frames * (r.fps_base or 1.0) / r.fps

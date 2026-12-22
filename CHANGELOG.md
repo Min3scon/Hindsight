@@ -16,7 +16,7 @@ New:
 - Lighting when the scene has none: three sun lamps around the model, added only while the scene has no light of its own, and taken out again with Movie Mode.
 - Use this view points the Movie Mode camera from the direction your viewport looks. Frame the model places it again after the model has changed.
 - Steps per frame. Quick auto key can move several steps on each frame, so a long history becomes a short movie with fewer frames to render. The panel shows how many frames and seconds the movie will have.
-- Small time lapse videos. Create time lapse sets the output to an H.264 MP4 that every player opens. If the finished movie is still over 10 MB (720p), 50 MB (1080p) or 100 MB (4K) for 3 minutes, Hindsight says so in a popup and in the console.
+- Small time lapse videos. Create time lapse sets the output to an H.264 MP4 that every player opens. If the finished movie is still over 10 MB (720p), 50 MB (1080p) or 20 MB (4K) for 3 minutes, Hindsight says so in a popup and in the console.
 - Steps per object can be raised to 100,000 in Preferences (the default stays 10,000). With global history on, recording a step no longer rebuilds the whole timeline: at 50,000 steps that took 25 to 90 ms after every stroke, now 0.3 ms.
 - Record everything records modifiers: adding, removing, reordering and their settings, Geometry Nodes inputs included. Going back over Apply Modifier gives the modifier back.
 - Record everything records material slots: adding and removing them, which material each holds, linked to the object or the mesh, and the active slot.
