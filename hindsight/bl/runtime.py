@@ -2278,6 +2278,21 @@ def saved_prints() -> dict:
     return out
 
 
+OUTSIDE_KEPT_TEXT = ("{name} was changed while Hindsight wasn't running and its position was before later steps. The "
+                     "change stays and so do the steps, but there is no step for the change")
+
+
+def _after_last_step(h, uid, st) -> bool:
+    """#459: a step for what changed without Hindsight never cuts the steps ahead of the position: it goes after the
+    last one. The position and `st`, the object's state there, are moved to it, in memory only (Blender's data stays
+    as the file has it). False when they can't be: a history of joined objects, or a change of mesh ahead."""
+    ahead = h.entries[h.cursor:]
+    if ahead and (h.held() or len(h.members) > 1 or any((e.meta.get("extra") or {}).get("mesh") for e in ahead)):
+        return False
+    h.goto(len(h.entries), {uid: st})
+    return True
+
+
 def _bridge_from_backup(ob, uid, h, fp) -> bool:
     """D107: the mesh was changed in a session without Hindsight. Blender keeps the file as it was
     before that session's save in <file>.blend1 (Save Versions). When that copy's mesh is exactly the
@@ -2306,6 +2321,12 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
         with_extras = ext or topo_extras_on(ob)
         before = meshio.read_snapshot(loaded, ob=ob, extras=with_extras)
         after = meshio.read_snapshot(ob.data, ob=ob, extras=with_extras)
+        if h.future_count():
+            st = ensure_state(ob)
+            st.set_snapshot(before)
+            if not _after_last_step(h, uid, st):
+                return False
+            before = st.to_snapshot()
         step = Step(seq=_REG.new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(),
                     kind=TOPO, before=before, after=after)
         at = h.cursor
@@ -2340,13 +2361,16 @@ def check_outside_changes(saved: dict) -> None:
         if ob is None or not isinstance(rec, dict):
             continue
         h = _REG.history_for(u)
+        vals = rec.get("values")
+        if not isinstance(vals, list) or u not in datarec.tracked_uids():
+            vals = None
+        if vals is not None:                     # before the mesh: its step may move them to the last step (#459)
+            datarec._state(u).values = {(a, p): v for a, p, v in vals}
         fp = rec.get("mesh")
         if fp and isinstance(ob, bpy.types.Object) and ob.type == "MESH" and h is not None and h.entries:
             changed = mesh_changed(ob, fp)           # R045: hashed once (it was twice when unchanged)
-            if (changed and h.cursor == len(h.entries) and len(h.members) == 1
-                    and _bridge_from_backup(ob, u, h, fp)):
-                # D107 (only with nothing recovered ahead of the saved position, and for one object):
-                # the file's state is after the new step, for crash recovery as for D83
+            if changed and len(h.members) == 1 and _bridge_from_backup(ob, u, h, fp):
+                # D107 (for one object): the file's state is after the new step, for crash recovery as for D83
                 load_notes.append(("INFO", OUTSIDE_BRIDGED_TEXT.format(name=ob.name)))
                 ensure_state(ob, refresh=True)
                 outside.add(u)
@@ -2364,13 +2388,30 @@ def check_outside_changes(saved: dict) -> None:
                     _REG.remove_object(m)
                 load_notes.append(("ERROR", OUTSIDE_MESH_TEXT.format(name=ob.name)))
                 ensure_state(ob, refresh=ob.mode != "EDIT")
+                if vals is not None:
+                    datarec._state(u).values = datarec.capture(ob)
                 continue
-        vals = rec.get("values")
-        if isinstance(vals, list) and u in datarec.tracked_uids():
+        if vals is not None:
             st = datarec._state(u)
-            st.values = {(a, p): v for a, p, v in vals}
             _restore_missing_refs(u, rec.get("missing"))
-            if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=False):
+            back = False
+            if h is not None and h.enabled and h.future_count() and not h.held():
+                now = datarec.capture(ob)
+                changes = datarec._diff(st.values, now)
+                datarec._owner_moves(st, changes)
+                if changes:
+                    if any(e.target == u and e.meta.get("kind") != DATA for e in h.entries[h.cursor:]):
+                        st = ensure_state(ob)
+                        back = st.to_snapshot()      # the mesh as the file has it: the step's end
+                    if not _after_last_step(h, u, st):
+                        st.values = now
+                        load_notes.append(("INFO", OUTSIDE_KEPT_TEXT.format(name=ob.name)))
+                        continue
+                    outside.add(u)
+                    if back:
+                        back = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=u, time=time.time(), kind=TOPO,
+                                    before=st.to_snapshot(), after=back)
+            if datarec.commit(label=OUTSIDE_LABEL, uids={u}, mesh=back):
                 outside.add(u)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position
