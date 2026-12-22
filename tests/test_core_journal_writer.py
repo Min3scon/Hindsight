@@ -303,12 +303,29 @@ def test_hostile_input_to_append_later_raises_at_the_call():
         shutil.rmtree(d, ignore_errors=True)
 
 
+
+def test_journals_go_once_the_saved_file_is_on_the_disk():
+    with tempfile.TemporaryDirectory() as d:
+        saved, old = os.path.join(d, "s.blend"), [os.path.join(d, f"s-{i}.hsj") for i in range(3)]
+        for there, left in ((True, []), (False, old[-1:])):       # not there: nothing proves the save, the last stays
+            for p in old + [saved]:
+                with open(p, "wb") as f:
+                    f.write(b"x" * 1000)
+            if not there:
+                os.remove(saved)
+            J.remove_when_saved(saved, old)
+            assert J.removals_wait() == 1, "it runs on a thread of the engine's"
+            assert [p for p in old if os.path.exists(p)] == left, there
+            assert os.path.exists(saved) == there
+
+
 if __name__ == "__main__":
     for t in (test_records_in_order_as_the_python_writer,
               test_a_step_edited_or_let_go_after_the_hand_off_writes_as_handed,
               test_a_write_error_is_reported_at_the_next_drain, test_stopping_writes_every_record_handed_over,
               test_the_writer_never_takes_the_gil, test_closed_never_waits_for_the_writer,
               test_an_encode_error_in_the_writer_is_reported_at_the_next_drain,
-              test_hostile_input_to_append_later_raises_at_the_call):
+              test_hostile_input_to_append_later_raises_at_the_call,
+              test_journals_go_once_the_saved_file_is_on_the_disk):
         H.run(t)
     H.finish()

@@ -163,8 +163,8 @@ def test_hostile():
 def test_names_are_the_engines():
     """topopack.py is a facade: its names are the engine's and it holds no algorithm (no numpy, no def)."""
     N = native.ENGINE
-    assert (T.pack_array, T.unpack_array, T.hash_of, T.pack_all, T.packed_bytes) == (
-        N.topo_pack, N.topo_unpack, N.topo_hash, N.topo_pack_all, N.topo_packed_bytes)
+    assert (T.pack_array, T.unpack_array, T.hash_of, T.pack_all, T.pack_start, T.packed_bytes) == (
+        N.topo_pack, N.topo_unpack, N.topo_hash, N.topo_pack_all, N.topo_pack_start, N.topo_packed_bytes)
     tree = ast.parse(open(os.path.join(ROOT, "hindsight", "core", "topopack.py"), encoding="utf-8").read())
     assert not [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.Lambda, ast.For, ast.comprehension))]
     assert "numpy" not in {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}

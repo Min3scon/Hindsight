@@ -4,7 +4,11 @@
 //! xxh3-128 of its bytes is kept with it. The fast path takes exact numpy arrays in native byte order and exact
 //! tuples; anything else, and every error, runs the reference's Python (FALLBACK) with the engine's codec and
 //! hasher, so the result and the exception are numpy's and the codec's, as before. The delta coding, the codec and
-//! the checksum run without the GIL (pack_all runs on a helper thread).
+//! the checksum run without the GIL. topo_pack_start does it on a thread of the engine's that never holds the GIL: a
+//! Python thread beside Blender's operators crashes Blender 4.2 to 5.0.
+use std::thread;
+
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyBool, PyByteArray, PyBytes, PyDict, PyInt, PyString, PyTuple};
@@ -120,21 +124,126 @@ fn zstd_id() -> u8 {
     codec::id_of("zstd").unwrap_or(3)
 }
 
+/// An array's bytes packed, and the checksum of the bytes.
+type Pressed = (Vec<u8>, u128);
+
+/// An array the fast path takes, its buffer pinned, with what its packed tuple says of it.
+struct Pinned {
+    buf: Buf,
+    dts: PyObject,
+    shape: PyObject,
+    isz: usize,
+    delta: bool,
+}
+
+/// Where a Pinned's bytes are and how to pack them, for code without the GIL: good for as long as the Pinned lives.
+struct Span {
+    ptr: usize,
+    len: usize,
+    isz: usize,
+    delta: bool,
+}
+
+impl Pinned {
+    fn new<'py>(a: &Bound<'py, PyAny>, np: &Bound<'py, PyModule>) -> PyResult<Option<Self>> {
+        let Some((dt, kind, isz)) = plain(a, np)? else { return Ok(None) };
+        let c = np.call_method1("ascontiguousarray", (a,))?;
+        Ok(Some(Pinned {
+            buf: Buf::new(&c, false)?,
+            dts: dt.getattr("str")?.unbind(),
+            shape: c.getattr("shape")?.unbind(),
+            isz,
+            delta: matches!(kind, 'i' | 'u'),
+        }))
+    }
+
+    fn span(&self) -> Span {
+        Span { ptr: self.buf.bytes().as_ptr() as usize, len: self.buf.len(), isz: self.isz, delta: self.delta }
+    }
+
+    /// pack_array's tuple. None (the codec failed): the reference's Python, which raises the codec's own error.
+    fn tuple(&self, py: Python<'_>, a: &Bound<'_, PyAny>, r: Option<Pressed>) -> PyResult<PyObject> {
+        let Some((z, h)) = r else { return slow(py, "pack_array", a) };
+        let t = (PyBytes::new_bound(py, &z), self.dts.clone_ref(py), self.shape.clone_ref(py), format!("{:032x}", h), self.delta);
+        Ok(t.into_py(py))
+    }
+}
+
+fn press(s: Span) -> Option<Pressed> {
+    // SAFETY: the callers keep the Pinned, which holds the array's buffer view, until this has returned.
+    let b = unsafe { std::slice::from_raw_parts(s.ptr as *const u8, s.len) };
+    let h = xxh3_128(b);
+    let z = if s.delta && s.len > 0 { codec::compress(&delta_code(b, s.isz), zstd_id(), false) } else { codec::compress(b, zstd_id(), false) };
+    z.ok().map(|z| (z, h))
+}
+
 fn pack_one<'py>(py: Python<'py>, a: &Bound<'py, PyAny>, np: &Bound<'py, PyModule>) -> PyResult<PyObject> {
-    let Some((dt, kind, isz)) = plain(a, np)? else { return slow(py, "pack_array", a) };
-    let c = np.call_method1("ascontiguousarray", (a,))?;
-    let b = Buf::new(&c, false)?;
-    let (p, n, delta) = (b.bytes().as_ptr() as usize, b.len(), matches!(kind, 'i' | 'u'));
-    let out = py.allow_threads(|| {
-        // SAFETY: `b` holds the array's buffer view until the end of this function (the codec did this before).
-        let s = unsafe { std::slice::from_raw_parts(p as *const u8, n) };
-        let h = xxh3_128(s);
-        let z = if delta && n > 0 { codec::compress(&delta_code(s, isz), zstd_id(), false) } else { codec::compress(s, zstd_id(), false) };
-        z.map(|z| (z, h))
-    });
-    let Ok((z, h)) = out else { return slow(py, "pack_array", a) };
-    let t = (PyBytes::new_bound(py, &z), dt.getattr("str")?, c.getattr("shape")?, format!("{:032x}", h), delta);
-    Ok(t.into_py(py))
+    let Some(p) = Pinned::new(a, np)? else { return slow(py, "pack_array", a) };
+    let s = p.span();
+    let r = py.allow_threads(|| press(s));
+    p.tuple(py, a, r)
+}
+
+/// topo_pack_all under way on its own thread, which reads the pinned buffers and holds nothing of Python's.
+/// unsendable: made, asked and let go on the main thread only.
+#[pyclass(module = "hindsight_native", unsendable)]
+struct TopoJob {
+    thread: Option<thread::JoinHandle<Vec<Option<Pressed>>>>,
+    items: Vec<(PyObject, PyObject, Option<Pinned>)>, // key, array, its pin (None: result() packs it with the Python)
+}
+
+#[pymethods]
+impl TopoJob {
+    /// Whether result() has nothing to wait for.
+    fn done(&self) -> bool {
+        self.thread.as_ref().map_or(true, |t| t.is_finished())
+    }
+
+    /// topo_pack_all's result, waited for if need be.
+    fn result(&mut self, py: Python<'_>) -> PyResult<PyObject> {
+        guard(|| {
+            let t = self.thread.take();
+            let mut packed = py.allow_threads(|| t.and_then(|t| t.join().ok())).unwrap_or_default().into_iter();
+            let out = PyDict::new_bound(py);
+            for (k, a, pin) in &self.items {
+                let a = a.bind(py);
+                let v = match pin {
+                    Some(p) => p.tuple(py, a, packed.next().flatten())?,
+                    None => slow(py, "pack_array", a)?,
+                };
+                out.set_item(k, v)?;
+            }
+            Ok(out.into_any().unbind())
+        })
+    }
+}
+
+impl Drop for TopoJob {
+    /// The thread reads the pinned buffers, so it ends before they are let go.
+    fn drop(&mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// topo_pack_start(arrays) -> TopoJob: topo_pack_all beside the main thread; done() says when result() won't wait.
+#[pyfunction]
+fn topo_pack_start(py: Python<'_>, arrays: &Bound<'_, PyDict>) -> PyResult<TopoJob> {
+    guard(|| {
+        let np = py.import_bound("numpy")?;
+        let mut items = Vec::with_capacity(arrays.len());
+        for (k, a) in arrays.iter() {
+            let pin = Pinned::new(&a, &np)?;
+            items.push((k.unbind(), a.unbind(), pin));
+        }
+        let spans: Vec<Span> = items.iter().filter_map(|(_, _, p)| p.as_ref().map(Pinned::span)).collect();
+        let thread = thread::Builder::new()
+            .name("hindsight-topo".into())
+            .spawn(move || spans.into_iter().map(press).collect())
+            .map_err(|e| PyRuntimeError::new_err(format!("hindsight_native: no topology thread ({e})")))?;
+        Ok(TopoJob { thread: Some(thread), items })
+    })
 }
 
 fn unpack_one<'py>(py: Python<'py>, p: &Bound<'py, PyAny>, np: &Bound<'py, PyModule>) -> PyResult<PyObject> {
@@ -247,6 +356,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(topo_unpack, m)?)?;
     m.add_function(wrap_pyfunction!(topo_hash, m)?)?;
     m.add_function(wrap_pyfunction!(topo_pack_all, m)?)?;
+    m.add_function(wrap_pyfunction!(topo_pack_start, m)?)?;
     m.add_function(wrap_pyfunction!(topo_packed_bytes, m)?)?;
     Ok(())
 }

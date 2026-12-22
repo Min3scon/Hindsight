@@ -13,7 +13,7 @@ history.py call the engine. The Python versions are in tests/reference/.
 """
 from __future__ import annotations
 
-API = 25                    # the module's API number (native/src/lib.rs) this code is written for
+API = 26                    # the module's API number (native/src/lib.rs) this code is written for
 # API 1: diff, apply, pack, unpack.  API 2: + apply_steps.  API 3: + codecs, step container,
 # recompress, the exceptions CorruptStep, CorruptBlob, CorruptDelta, NewerFormatError.  API 4: step_encode
 # packs the records itself (takes arrays), + record (diff, pack and codec of a stroke in one call).
@@ -83,6 +83,8 @@ API = 25                    # the module's API number (native/src/lib.rs) this c
 #   memory limit; enforce(histories, settings, packer, stats) only packs (enforce_tiers) and sets stats["total"] and
 #   stats["over_limit"], its memo, changed and on_caps arguments and its list of drops gone. In the same bump, no name
 #   changed: the engine's split (#203), step encoding 5 and index format 6 (#175).
+# API 26: + topo_pack_start, TopoJob, journal_remove_later, journal_remove_when_saved, journal_removals_wait: no
+#   Python thread is left.
 
 
 class EngineMissing(ImportError):

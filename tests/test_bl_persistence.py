@@ -187,8 +187,7 @@ def test_journal_location_and_hook():
 
 def test_untitled_journal_goes_off_the_main_thread():
     """#19 R119: the untitled journal can hold every step since the session began (0.65 s to unlink at 100,000
-    steps); the first save renames it out of the way and a thread deletes it, so the save doesn't wait."""
-    import threading
+    steps); the first save renames it out of the way and a thread of the engine's deletes it, so the save doesn't wait."""
     setup()
     untitled = persistence.journal_path("")
     ob = H.make_mesh(800, name=NAME)
@@ -198,18 +197,17 @@ def test_untitled_journal_goes_off_the_main_thread():
     removers, real = [], os.remove
 
     def remove(p, *a, **k):
-        removers.append((os.path.basename(p), threading.current_thread() is threading.main_thread()))
+        removers.append(os.path.basename(p))
         return real(p, *a, **k)
     os.remove = remove
     try:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TMP, "named2.blend"))
         assert not os.path.exists(untitled), "untitled journal out of the way once saved"
-        persistence.wait_removals()
+        assert persistence.J.removals_wait() == 1, "one thread of the engine's deletes it"
     finally:
         os.remove = real
     base = os.path.basename(untitled)
-    mine = [r for r in removers if r[0].startswith(base)]
-    assert mine and not any(on_main for _, on_main in mine), removers
+    assert not [r for r in removers if r.startswith(base)], f"deleted on the main thread: {removers}"
     assert not [f for f in os.listdir(os.path.dirname(untitled)) if f.startswith(base)], "nothing left behind"
 
 

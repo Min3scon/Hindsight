@@ -463,14 +463,13 @@ def test_strokes_come_back_after_a_crash():
     assert leave(path, crash) == 3
 
 
-def test_strokes_thrown_away_by_quitting_stay_away():
+def test_strokes_not_saved_at_a_quit_are_kept_for_recover_last_session():
     path, shapes = start()
     with OtherBlender(path, shapes, how="quit") as other:
         assert other.proc.wait(120) is not None
     H.fresh()
     said = opened(path)
-    n = play(other.shapes)
-    assert n == 1, f"{n - 1} strokes the user threw away came back"
+    assert play(other.shapes) == 3, "quitting without saving lost strokes that Recover Last Session needs"
     assert said == [], said
 
 

@@ -13,7 +13,6 @@ Crash Recovery (``SETTINGS.crash_recovery``):
 """
 from __future__ import annotations
 
-import atexit
 import contextlib
 import binascii
 import errno
@@ -26,7 +25,6 @@ import shutil
 import struct
 import sys
 import tempfile
-import threading
 import time
 import uuid
 
@@ -109,8 +107,6 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "key": None, "lock": None,
       "mine": None, "short": False,         # "short": a write failed, nothing more goes in until the next save (#340)
       "q": 0, "marked": None}               # the number of the last record (_whole); what _unmark takes back
-# #335: [the journal, the saves it goes with] of a session Hindsight was turned off in, as quitting does (_at_exit)
-_LEFT: list = []
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
@@ -306,22 +302,6 @@ def _unmark() -> None:
             os.truncate(path, size)
 
 
-def _at_exit() -> None:
-    """#335: Blender quits, so the user threw the unsaved steps away; a crash or a kill never gets here.
-    shortcut: on a full disk the mark can't be written and they come back; empty the journal instead if users meet it."""
-    with contextlib.suppress(Exception):
-        if _J["journal"] is not None:
-            _LEFT[:] = [_J["path"], _on_disk()]
-            _close_journal()
-        if _LEFT and os.path.isfile(_LEFT[0]):
-            with Journal(_LEFT[0], keep=True) as j:
-                for save_id in _LEFT[1]:
-                    j.append("META", {"parts": save_id, "s": _J["sid"]})
-
-
-atexit.register(_at_exit)
-
-
 def _stop_journal_writer() -> None:
     drain_journal_writer()
     J.writer_stop()
@@ -343,25 +323,16 @@ def _close_journal(remove_untitled: bool = False) -> None:
         _unlock(path[:-len(".hsj")], lock)
 
 
-_REMOVING: list = []
-
-
 def _remove_later(path: str) -> None:
     """#19 R119: the untitled journal holds every step since the session began, and unlinking it took 0.65 s of
     the first save at 100,000 steps. It is renamed out of the way here (recovery only looks for its own name) and
-    a thread deletes it; the name is fixed, so at most one copy is ever left if Blender dies before that."""
+    a thread of the engine's deletes it; the name is fixed, so at most one copy is ever left if Blender dies before that."""
     gone = path + ".del"
     try:
         os.replace(path, gone)
     except OSError:
         return
-
-    def remove():
-        with contextlib.suppress(OSError):
-            os.remove(gone)
-    t = threading.Thread(target=remove, name="hindsight-journal-remove")   # not a daemon: quitting finishes it
-    _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
-    t.start()
+    J.remove_later(gone)
 
 
 def set_aside(stem: str) -> list:
@@ -387,7 +358,7 @@ def _to_disk(path: str) -> None:
 
 
 def _start_again(blend_path: str, save_id) -> None:
-    """Start the journal of a file just saved. The one before it is set aside, and a thread deletes it when the saved
+    """Start the journal of a file just saved. The one before it is set aside, and the engine deletes it when the saved
     file is on the disk: a power cut before that leaves the save before, which needs those steps."""
     key = journal_path(blend_path)
     if _J["key"] != key:
@@ -423,23 +394,10 @@ def _start_again(blend_path: str, save_id) -> None:
 
 def _prove_saved(stem: str, blend_path: str, old=None) -> None:
     before = set_aside(stem)
-
-    def prove():
-        gone = before
+    if old is not None:
         with contextlib.suppress(Exception):
-            if old is not None:
-                old.close()
-        try:
-            _to_disk(blend_path)
-        except OSError:
-            gone = before[:-1]          # a drive that can't say so: the next save lets the last one go
-        for p in gone:
-            with contextlib.suppress(OSError):
-                os.remove(p)
-    # REPLACE (v2/no-threads): a Python thread beside operators crashes Blender 4.2 to 5.0 (Python 3.11)
-    t = threading.Thread(target=prove, name="hindsight-save-on-disk")      # not a daemon: quitting finishes it
-    _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
-    t.start()
+            old.close()
+    J.remove_when_saved(blend_path, before)
 
 
 def _steps_from_before(stem: str, save_id) -> list:
@@ -465,10 +423,9 @@ def _steps_from_before(stem: str, save_id) -> list:
 
 
 def wait_removals() -> None:
-    """The threads of _remove_later and _prove_saved, finished. A save and a load wait for them: Windows doesn't let
-    Blender rename a .blend that _to_disk holds open."""
-    for t in list(_REMOVING):
-        t.join()
+    """The journals _remove_later and _prove_saved are deleting, deleted. A save and a load wait for them: Windows
+    doesn't let Blender rename a .blend that is held open."""
+    J.removals_wait()
 
 
 def _open_journal(blend_path: str) -> Journal:
@@ -794,20 +751,21 @@ _UNSAVED: list = []      # (datablock, id) left out of one save, put back after 
 def _default_ids_off() -> list:
     """D29: in a file where nothing is recorded (this runs only when _writes_anything is False), every id is
     left out of the save. The ones the default (#10) gave out are put back after it by _default_ids_back (the
-    default goes on recording); any other id is a leftover that nothing refers to (a mode visit, a reset
-    registry), so it is taken off for good, as drop_unused_uids does."""
-    keep = getattr(runtime.reg(), "file_default", False)
+    default goes on recording), and so are the ones still in use (runtime.ids_in_use: a mode visit, an emptied
+    history); any other id is a leftover that nothing refers to, so it is taken off for good."""
+    default = getattr(runtime.reg(), "file_default", False)
+    used = runtime.ids_in_use()
     out = []
     for c in idmap.COLLECTIONS:
         for idb in getattr(bpy.data, c, ()):
             u = idb.get(idmap.UID_PROP) if idb.library is None else None
             if u is not None:
-                if keep:
+                if default or u in used:
                     out.append((idb, u))
                 else:
                     idmap.unnote(idb)
                 del idb[idmap.UID_PROP]
-    if not keep:
+    if not default:
         idmap.forget()
     return out
 
@@ -1473,7 +1431,6 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
-    _LEFT.clear()
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
@@ -1497,7 +1454,6 @@ def unregister() -> None:
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
-        _LEFT[:] = [_J["path"], _on_disk()] if _J["journal"] is not None and not _J["unsaved"] else []
         if bpy.data.texts.get(TEXT_NAME) is not None:
             on_save_pre(turning_off=True)
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
@@ -1511,3 +1467,4 @@ def unregister() -> None:
     if runtime.journal_hook is _on_journal:
         runtime.journal_hook = None
     _close_journal(remove_untitled=True)
+    wait_removals()

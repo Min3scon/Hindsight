@@ -85,6 +85,8 @@ merging the stack, in the order of the pull requests (on #24).
    `enforce` only packs and reports) is 0.26.0 with API 25; its six wheels are built at the stage-2 merge.
    The split (#203) and the smaller history files (#175: step encoding 5, index format 6) change no name of the
    module and ship in the same bump.
+   R116 (quick zstd at level 9, the test switch `_quick_level`) and R118 (the packer's `QUIET_MAX_STEPS`), built as
+   patch 0.25.1 on their own branch, and #215's exact subnormals ship in it too: 0.25.1 was never released.
 5. **As every ticket.** GIL and error rules of `dev/RUST_DESIGN.md`; full suites on Blender 4.2, 5.0, 5.1, 5.2 and
    5.3 before pushing; commit subjects end with `[skip ci]`; a draft PR into `claude/lucid-brahmagupta-9gsdsn`.
    A sub-issue that turns out bigger than one helper's context is split again before work starts.
@@ -236,7 +238,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/adapters/core.py` `drop_changed_refs`: the references waiting for a deleted object (D60), kept in a dict.
 - `bl/adapters/extparts.py` `_part`, `_put`, `_upd`: call one reader and log its failure.
 - `bl/adapters/geometry.py` `_curve_sizes`, `_geom_print`, `_stroke_sizes`, `_write_attrs`, `_write_drawing`,
-  `_write_hair`, `_write_points`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
+  `_write_hair`: read and write Grease Pencil, hair curves and point clouds given as `c`, `d`, `pc`
   and `owner` (`foreach_get`, `attributes.remove`, `resize`).
 - `bl/adapters/idprops.py` `_own_prop`, `assignment_path`, `owned_path`: prefix tests on a property name or a
   recorded path (owner point 7).
@@ -280,6 +282,7 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/persistence.py` `_remove_later`, `wait_removals`: move the untitled journal out of the way and delete it on a thread (#19, R119): neither Blender nor the engine, a file deleted through the OS.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
+- `bl/runtime.py` `ids_in_use`: which ids a save may not take off, from the registry's sets and `_TRACK` (#321).
 - `bl/runtime.py` `_restore_missing_refs`: writes waiting references back through the adapters (D57).
 - `bl/runtime.py` `_shared`, `settings`, `suspended.__enter__`, `suspended.__exit__`: one kept copy of an equal
   string Blender gives, the settings, recording paused.
