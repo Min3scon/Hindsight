@@ -272,6 +272,7 @@ def _dragged_while_paused(d, sc):
             shown[f] = C.mesh_hash(blob())
     frames = sorted(shown)
     d.check("the frames show different meshes", len(set(shown.values())) >= 4, len(set(shown.values())))
+    sc.frame_set(frames[len(frames) // 2])      # with steps ahead: work at the last step is recorded without a compare
     with d.override():
         rt.turn_off(bpy.context, blob())
     jumps, compared, scrubbing = [], [], []
@@ -306,7 +307,8 @@ def _dragged_while_paused(d, sc):
                 yield 0.05
             d.ev("LEFTMOUSE", "RELEASE", x=x, y=y)
             yield 0.5
-            d.check(f"paused, drag {n}: Blender says the frame is dragged", len(jumps) >= 3 and all(scrubbing),
+            # the release sets the frame once more, when Blender no longer calls it a drag
+            d.check(f"paused, drag {n}: Blender says the frame is dragged", len(jumps) >= 3 and all(scrubbing[:-1]),
                     (len(jumps), scrubbing))
             d.check(f"paused, drag {n}: compared at its first jump and after a rest only",
                     any(jumps) and len(compared) == jumps.count(False), (jumps, len(compared)))
