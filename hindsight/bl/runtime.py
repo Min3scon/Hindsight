@@ -1772,7 +1772,8 @@ def stroke_running() -> bool:
     return False
 
 
-def goto(context, pos: int, final: bool = True) -> None:
+def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
@@ -1781,12 +1782,12 @@ def goto(context, pos: int, final: bool = True) -> None:
     if _PAUSED:
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
     h = history_of(_ctx_active(context))
-    if h is not None:
+    if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
     datarec.flush_pending()
     if use_global(context):
-        global_goto(context, pos, final)
+        global_goto(context, pos, final, compared)
     else:
         h = history_of(_ctx_active(context))
         if h is None:
@@ -1962,13 +1963,14 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
-def global_goto(context, g: int, final: bool = True) -> None:
+def global_goto(context, g: int, final: bool = True, compared: bool = False) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
     if _PAUSED:
         end_paused(now=True)                 # D153
     vis = _visible_uids()
-    bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
+    if not compared:
+        bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
     groups = _groups(vis)
     old = _gpos(vis, groups)
     acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
@@ -2416,8 +2418,7 @@ def turn_off(context, obj) -> None:
     multires.flush()
     for m in h.members:
         o = find_object(m)
-        if o is not None and multires.active(o):
-            multires.hold(o)
+        multires._BASE.pop(m, None) if o is None or not multires.active(o) else multires.hold(o)
     h.enabled = False
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": False,
                       "morph_target": h.morph_target})
@@ -2442,7 +2443,7 @@ def commit_paused(h) -> int:
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
-        if o.type == "MESH" and multires.active(o):
+        if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
@@ -2469,9 +2470,10 @@ def bridge_paused(hists) -> int:
 
 def _changed_while_paused(obj, uid) -> bool:
     st = _STATES.get(uid)
+    if obj.type == "MESH" and multires.changed(obj):
+        return True
     if obj.type == "MESH" and multires.active(obj):
-        if multires.changed(obj):
-            return True
+        pass
     elif obj.type == "MESH" and st is not None and st.counts:
         if dyntopo_active(obj):
             _flush_dyntopo(obj)
