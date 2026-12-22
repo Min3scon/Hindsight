@@ -773,22 +773,44 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
         WEIGHTS_CLAMPED.discard(uid)       # the note goes when a later restore needed no clamping
 
 
+_EDITING: list = []      # who was in Edit Mode when _set_mode last left it (_mode_key): they go back in together
+
+
+def _mode_key(o):
+    return obj_uid(o) or o.name
+
+
+def _switch(ob, to: str, editing=()) -> None:
+    """Blender's mode switch, for ob. Out of Edit Mode the operator takes every object that is in it, and into it every
+    selected one: here only those in editing."""
+    if ob.mode == to:
+        return
+    vl = bpy.context.view_layer
+    active, selected = vl.objects.active, []
+    with suspended():
+        try:
+            if to == "EDIT":
+                for o in vl.objects:
+                    sel, want = o.select_get(), o == ob or _mode_key(o) in editing
+                    if sel != want:
+                        selected.append((o, sel))
+                        o.select_set(want)
+            vl.objects.active = ob      # Edit Mode is switched for the view layer's active object, whatever an override says
+            bpy.ops.object.mode_set(mode=to)
+        finally:
+            for o, sel in selected:
+                o.select_set(sel)
+            vl.objects.active = active
+
+
 def _set_mode(ob, mode: str) -> None:
     """Change ob's mode; in a jump that fails, it goes back to the one it had."""
-    def switch(to):
-        if ob.mode == to:
-            return
-        vl = bpy.context.view_layer
-        active = vl.objects.active
-        with suspended():
-            vl.objects.active = ob      # Edit Mode is switched for the view layer's active object, whatever an override says
-            try:
-                bpy.ops.object.mode_set(mode=to)
-            finally:
-                vl.objects.active = active
     was = ob.mode
-    whole.keep(obj_uid(ob), lambda: switch(was))
-    switch(mode)
+    if was == "EDIT" and mode != "EDIT":
+        _EDITING[:] = [_mode_key(o) for o in bpy.context.view_layer.objects if o.mode == "EDIT"]
+    editing = list(_EDITING)
+    whole.keep(obj_uid(ob), lambda: _switch(ob, was, editing))
+    _switch(ob, mode, editing)
 
 
 # What a jump that fails doesn't put back: modules that mirror something outside Blender's data (files, the log, what
@@ -821,12 +843,12 @@ def _view():
 
     def back():
         obs = list(vl.objects)
+        editing = [_mode_key(o) for o in obs if modes.get(key(o)) == "EDIT"]
+        for o in obs:                   # out first: leaving Edit Mode takes the others out too
+            if o.mode != modes.get(key(o), "OBJECT"):
+                _switch(o, "OBJECT")
         for o in obs:
-            to = modes.get(key(o), "OBJECT")
-            if o.mode != to:
-                with suspended():
-                    vl.objects.active = o       # the operator changes the active object's mode, whatever the override says
-                    bpy.ops.object.mode_set(mode=to)
+            _switch(o, modes.get(key(o), "OBJECT"), editing)
         for o in obs:
             if o.select_get() != (key(o) in selected):
                 o.select_set(key(o) in selected)
@@ -1959,7 +1981,7 @@ def _leave_edit_for_push(context, final: bool):
     """A jump that goes onto Blender's undo stack is pushed in Object Mode: in Edit Mode the push
     would keep only the edit mesh, and Blender's undo would later put back stale data for every
     other object. The edit is kept as a step first (as when a jump leaves Edit Mode). Returns the
-    object to put back into Edit Mode after the push, or None."""
+    object to put back into Edit Mode after the push and who was in it, or None."""
     ob = _ctx_active(context)
     if not final or IN_HANDLER[0] or not datarec.can_push() or ob is None or ob.mode != "EDIT":
         return None
@@ -1967,20 +1989,20 @@ def _leave_edit_for_push(context, final: bool):
         return None
     _set_mode(ob, "OBJECT")
     commit(ob, label="Edit Mode", mode="EDIT", full=True)
-    return ob.name
+    return ob.name, list(_EDITING)
 
 
-def _reenter_edit(context, name) -> None:
-    if name is None:
+def _reenter_edit(context, held) -> None:
+    if held is None:
         return
+    name, editing = held
     ob = bpy.data.objects.get(name)
     if ob is None or ob.type != "MESH" or ob.mode != "OBJECT" or context.view_layer.objects.active != ob:
         return
-    with suspended():
-        try:
-            bpy.ops.object.mode_set(mode="EDIT")
-        except RuntimeError as e:       # what an operator that can't run raises
-            log.error_once(("reenter_edit", str(e)), f"could not go back to Edit Mode after a jump: {e}", e)
+    try:
+        _switch(ob, "EDIT", editing)
+    except RuntimeError as e:       # what an operator that can't run raises
+        log.error_once(("reenter_edit", str(e)), f"could not go back to Edit Mode after a jump: {e}", e)
 
 
 def mesh_changed(ob, stored) -> bool:
