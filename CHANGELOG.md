@@ -34,6 +34,9 @@ New:
 - Record everything records Edit Mode changes to bones: adding, removing, moving, rolling and parenting them, their settings and bone collections.
 - Record everything records animation: inserting, moving and deleting keyframes, interpolation, deleting F-curves, which action an object plays, its drivers and its NLA tracks, and keyframes on lights, cameras, shape keys and material nodes.
 - Record everything records the shape of curves, surfaces, lattices and metaballs: points, handles, splines and elements.
+- Deleting a mesh, light, camera, curve or other object data (Blender deletes its objects with it) is taken back whole: the object comes back with its shape, shape keys, weights, properties, drivers and animation, also when several objects shared the mesh (#360).
+- Going back over an operation that changes the topology of a mesh with shape keys keeps the keys' drivers, action, NLA tracks and properties (#362).
+- A deleted scene camera that comes back is the scene's camera again (#360).
 - Weight Paint strokes are steps, like sculpt and Vertex Paint strokes.
 - Custom normals (Blender 5) are recorded with the mesh, so going back over Set Custom Normals gives the old normals back.
 - Dyntopo strokes can be recorded (preference Record Dyntopo, off by default; meshes up to 200,000 faces): each stroke is a step, and going back turns Dyntopo on or off as it was.

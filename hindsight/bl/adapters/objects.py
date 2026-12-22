@@ -81,6 +81,12 @@ class ObjectAdapter(Adapter):
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
                 out[DATA_PREFIX + k] = v      # the mesh's (curve's, light's, ...) own, with its owner
+            key = getattr(d, "shape_keys", None)
+            if key is not None:             # #360: they go with the mesh
+                props = _part("the shape keys' custom properties", id_props, key,
+                              animated_paths(key) if key.animation_data is not None else None)
+                for k, v in (props if props is not _FAILED else {}).items():
+                    out[SK_PREFIX + k] = v
         return out
 
     def write(self, idb, values: dict, recorded=None) -> None:
@@ -127,8 +133,18 @@ class ObjectAdapter(Adapter):
                 write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
+        kv = {k[len(SK_PREFIX):]: v for k, v in values.items() if k.startswith(SK_PREFIX)}
+        key = getattr(idb.data, "shape_keys", None) if kv else None
+        if key is not None and idb.data.library is None:
+            write_id_props(key, kv)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
             write_settings(idb, values[SETTINGS_KEY], owner=idb)
+        b = values.get(DATA_PREFIX + BONES, MISSING)
+        if b is not MISSING and idb.type == "ARMATURE":
+            write_bones(idb, b)                 # D129: the bones before their pose; both before
+                                                # the drivers on them (#360: a bone's constraint)
+        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
+            write_pose(idb, values[POSE_KEY])
         for path, v in values.items():          # D120: the actions, then which one it plays
             if path.startswith(ACT_PREFIX) and v is not MISSING:
                 write_action(path, v)
@@ -146,11 +162,6 @@ class ObjectAdapter(Adapter):
                 m = idmap.find(mu)
                 if m is not None and getattr(m, "node_tree", None) is not None and k == ANIM_KEY:
                     write_anim(m.node_tree, v)
-        b = values.get(DATA_PREFIX + BONES, MISSING)
-        if b is not MISSING and idb.type == "ARMATURE":
-            write_bones(idb, b)                 # D129: the bones before their pose
-        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
-            write_pose(idb, values[POSE_KEY])
 
 
 def object_body(ob) -> dict:
@@ -213,6 +224,13 @@ OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE"
                                  "FONT", "LIGHT", "VOLUME"})
 
 
+def _shape_recorded(t, uid) -> bool:
+    """The record of the object uid holds the shape of its data of type t (bones, points, strokes)."""
+    from .. import runtime
+    st = runtime._STATES.get(uid)
+    return st is not None and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict)
+
+
 def _data_body(d) -> dict:
     if d is None or d.library is not None or d.bl_rna.identifier not in _REMAKE:
         return {}
@@ -226,15 +244,12 @@ def _data_body(d) -> dict:
 
 
 def _remake_data(body, uid):
-    from .. import runtime
     t = body.get("data_type")
     make = _REMAKE.get(t)
     if make is None:
         return None
-    if t in _SHAPE_RECORDED:        # finish_remade writes it; without it the object would come back empty, unsaid
-        st = runtime._STATES.get(uid)
-        if st is None or not isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict):
-            return None
+    if t in _SHAPE_RECORDED and not _shape_recorded(t, uid):
+        return None                 # finish_remade writes it; without it the object would come back empty, unsaid
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):
