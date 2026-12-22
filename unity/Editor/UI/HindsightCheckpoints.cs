@@ -43,7 +43,11 @@ namespace Hindsight.Editor
 
         /// <summary>The components' "asset:" values (not the GameObject's own), read off the packed bytes while still packed, so
         /// capture start can take every object's asset manifest from a kept state without unpacking it (#199, U033).</summary>
-        internal List<string> ComponentAssetValues()
+        internal List<string> ComponentAssetValues() => ValuesStarting("asset:", false);
+
+        /// <summary>Every value that starts with <paramref name="prefix"/> (plain ASCII), the GameObject's <paramref name="own"/>
+        /// ones too when asked, without unpacking them.</summary>
+        internal List<string> ValuesStarting(string prefix, bool own)
         {
             var found = new List<string>();
             Dictionary<string, Dictionary<string, string>> v = values;
@@ -51,9 +55,9 @@ namespace Hindsight.Editor
             if (v != null || p == null)
             {
                 foreach (KeyValuePair<string, Dictionary<string, string>> component in v ?? Values ?? new Dictionary<string, Dictionary<string, string>>())
-                    if (component.Key != HindsightPropertyValues.GameObjectKey)
+                    if (own || component.Key != HindsightPropertyValues.GameObjectKey)
                         foreach (string value in component.Value.Values)
-                            if (value != null && value.StartsWith("asset:", StringComparison.Ordinal)) found.Add(value);
+                            if (value != null && value.StartsWith(prefix, StringComparison.Ordinal)) found.Add(value);
                 return found;
             }
             int at = offset;
@@ -62,7 +66,7 @@ namespace Hindsight.Editor
             for (int c = 0; c < components; c++)
             {
                 int length = Length(p, ref at);
-                bool own = Encoding.UTF8.GetString(p, at, length) == HindsightPropertyValues.GameObjectKey;
+                bool wanted = own || Encoding.UTF8.GetString(p, at, length) != HindsightPropertyValues.GameObjectKey;
                 at += length;
                 int count = BitConverter.ToInt32(p, at);
                 at += 4;
@@ -71,8 +75,9 @@ namespace Hindsight.Editor
                     length = Length(p, ref at); // the path (read before at moves: not at += Length(...))
                     at += length;
                     length = Length(p, ref at);
-                    if (!own && length > 6 && p[at] == 'a' && p[at + 1] == 's' && p[at + 2] == 's' && p[at + 3] == 'e' && p[at + 4] == 't' && p[at + 5] == ':')
-                        found.Add(Encoding.UTF8.GetString(p, at, length));
+                    int same = 0;
+                    while (wanted && same < prefix.Length && same < length && p[at + same] == prefix[same]) same++;
+                    if (same == prefix.Length) found.Add(Encoding.UTF8.GetString(p, at, length));
                     at += length;
                 }
             }
@@ -1548,8 +1553,9 @@ namespace Hindsight.Editor
         }
 
         /// <summary>Makes the scene <paramref name="target"/>. With <paramref name="touched"/>, only those objects (and their
-        /// parents' child order) are looked at: the others are the same in both states.</summary>
-        public void SyncTo(SceneState target, ICollection<string> touched = null)
+        /// parents' child order) are looked at: the others are the same in both states, but for references to an object made
+        /// again. Returns the IDs of the objects those were written on.</summary>
+        public List<string> SyncTo(SceneState target, ICollection<string> touched = null)
         {
             var changed = new List<KeyValuePair<string, RecordedObject>>();
             var fresh = new HashSet<string>(StringComparer.Ordinal);
@@ -1684,7 +1690,47 @@ namespace Hindsight.Editor
                     index++;
                 }
             }
+            fresh.UnionWith(remade.Keys);
+            List<string> pointed = PointAtRemade(target, fresh);
             built = target.Clone();
+            return pointed;
+        }
+
+        /// <summary>What is made again is a new object to Unity: whatever pointed at the old one is Missing, also on objects no
+        /// step names (#419). Each Missing reference recorded as one to an object of <paramref name="remade"/> (made again, or a
+        /// component of it) is written; one that is empty or points elsewhere is left alone.
+        /// shortcut: looks through the recorded values of the whole scene, in memory, when something was made again; keep an
+        /// index of who names whom if that shows up in a jump's time.</summary>
+        private List<string> PointAtRemade(SceneState target, HashSet<string> remade)
+        {
+            var pointed = new List<string>();
+            if (remade.Count == 0) return pointed;
+            bool Names(string value) => HindsightPropertyValues.IsSceneReference(value, out string id, out _) && remade.Contains(id);
+            foreach (KeyValuePair<string, RecordedObject> pair in target.Objects)
+            {
+                if (!pair.Value.ValuesStarting(HindsightPropertyValues.ScenePrefix, true).Exists(Names)) continue;
+                GameObject gameObject = Find(pair.Key);
+                if (gameObject == null) continue;
+                bool any = false;
+                foreach (KeyValuePair<string, Dictionary<string, string>> component in pair.Value.Values)
+                {
+                    var paths = new List<string>();
+                    foreach (KeyValuePair<string, string> value in component.Value) if (Names(value.Value)) paths.Add(value.Key);
+                    UnityEngine.Object owner = paths.Count == 0 ? null : FindTarget(gameObject, component.Key);
+                    if (owner == null) continue;
+                    using (var serialized = new SerializedObject(owner))
+                    {
+                        bool wrote = false;
+                        foreach (string path in paths)
+                            if (HindsightPropertyValues.IsMissing(serialized.FindProperty(path)))
+                                wrote |= HindsightPropertyValues.TryWrite(serialized, path, component.Value[path], Find, out _);
+                        if (wrote) Apply(serialized);
+                        any |= wrote;
+                    }
+                }
+                if (any) pointed.Add(pair.Key);
+            }
+            return pointed;
         }
 
         /// <summary>Writes the values that differ, array sizes and shorter paths first: differ from <paramref name="before"/>,

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using Hindsight.Data;
+using Hindsight.Tests.Fixtures;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -741,11 +742,165 @@ namespace Hindsight.Editor.Tests
             finally { HindsightRestore.RecordUnwatchedEdits = true; }
         }
 
-        private IEnumerator Record(int ops, int seed)
+        // ---- References to what a jump makes again (#419).
+
+        private IEnumerator Operation(string what, Action change)
+        {
+            int before = Jumps.Position(sceneId);
+            Undo.IncrementCurrentGroup();
+            change();
+            Undo.FlushUndoRecordObjects();
+            yield return WaitUntil(() => Jumps.Position(sceneId) > before, "a step after: " + what);
+            yield return Quiet(writer, sceneId);
+        }
+
+        private static readonly string[] ReferenceKinds = { "field", "array and list", "nested class", "managed reference", "UnityEvent",
+            "second component of its type", "joint", "constraint", "LOD group", "probe anchor", "prefab instance" };
+
+        private void PointAt(GameObject target, GameObject from, string kind)
+        {
+            var m = from.GetComponent<HindsightReferenceFixture>();
+            switch (kind)
+            {
+                case "field": m.target = target; m.part = target.transform; break;
+                case "array and list": m.array = new[] { null, target }; m.list = new List<Transform> { target.transform, null, target.transform }; break;
+                case "nested class": m.nested.inner.body = target.GetComponent<Rigidbody>(); break;
+                case "managed reference": m.managed = new HindsightReferenceFixture.Holder { at = target.transform }; break;
+                case "UnityEvent": UnityEditor.Events.UnityEventTools.AddBoolPersistentListener(m.done, target.SetActive, true); break;
+                case "second component of its type": m.part = target.GetComponents<BoxCollider>()[1]; break;
+                case "joint": from.AddComponent<FixedJoint>().connectedBody = target.GetComponent<Rigidbody>(); break;
+                case "constraint":
+                    from.AddComponent<UnityEngine.Animations.ParentConstraint>().AddSource(
+                        new UnityEngine.Animations.ConstraintSource { sourceTransform = target.transform, weight = 1 });
+                    break;
+                case "LOD group": from.AddComponent<LODGroup>().SetLODs(new[] { new LOD(0.5f, new Renderer[] { target.GetComponent<MeshRenderer>() }) }); break;
+                case "probe anchor": from.AddComponent<MeshRenderer>().probeAnchor = target.transform; break;
+                case "prefab instance":
+                    string path = "Assets/HS419_" + Guid.NewGuid().ToString("N") + ".prefab";
+                    recorded.Add(path);
+                    PrefabUtility.SaveAsPrefabAssetAndConnect(from, path, InteractionMode.AutomatedAction);
+                    m.target = target;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(m);
+                    break;
+                default: Assert.Fail(kind); break;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AJumpBackOverADeletePointsReferencesAtTheObjectMadeAgain([ValueSource(nameof(ReferenceKinds))] string kind)
+        {
+            GameObject target = null;
+            yield return Record(0, 419, () =>
+            {
+                target = new GameObject("HS_target", typeof(Rigidbody), typeof(BoxCollider), typeof(BoxCollider), typeof(MeshRenderer));
+                PointAt(target, new GameObject("HS_m", typeof(HindsightReferenceFixture)), kind);
+            });
+            int step = Jumps.Position(sceneId);
+            SceneState with = Live(scene);
+            yield return Operation("delete", () => Undo.DestroyObjectImmediate(target));
+            int head = Jumps.Position(sceneId);
+            Jumps.JumpTo(sceneId, step);
+            AssertDigest(with, kind + ": the scene after the jump back");
+            yield return Quiet(writer, sceneId);
+            Assert.AreEqual(head, writer.StepCount(sceneId), "the references written are not a step");
+            Assert.AreEqual(1, Jumps.Branches(sceneId).Count, "nor a branch");
+        }
+
+        [UnityTest]
+        public IEnumerator ReferencesAmongObjectsMadeAgainFollowTheJumpItsUndoAndItsRedo()
+        {
+            GameObject parent = null, child = null, a = null, b = null, body = null, watcher = null;
+            HindsightReferenceFixture On(GameObject g) => g.GetComponent<HindsightReferenceFixture>();
+            yield return Record(0, 419, () =>
+            {
+                Type f = typeof(HindsightReferenceFixture);
+                parent = new GameObject("HS_parent", f); child = new GameObject("HS_child", f); a = new GameObject("HS_a", f);
+                b = new GameObject("HS_b", f); body = new GameObject("HS_body", typeof(Rigidbody)); watcher = new GameObject("HS_watcher", f);
+                child.transform.SetParent(parent.transform);
+                On(parent).target = child; On(child).target = parent; On(a).target = b; On(b).target = a;
+                On(watcher).list = new List<Transform> { child.transform, a.transform };
+                On(watcher).nested.inner.body = body.GetComponent<Rigidbody>();
+                On(watcher).target = a;
+            });
+            yield return Operation("empty a field", () => { Undo.RecordObject(On(watcher), "Empty"); On(watcher).target = null; });
+            int step = Jumps.Position(sceneId);
+            SceneState with = Live(scene);
+            yield return Operation("delete a parent and its child", () => Undo.DestroyObjectImmediate(parent));
+            yield return Operation("delete one of two that point at each other", () => Undo.DestroyObjectImmediate(a));
+            yield return Operation("delete a component", () => Undo.DestroyObjectImmediate(body.GetComponent<Rigidbody>()));
+            int head = Jumps.Position(sceneId);
+            SceneState without = Live(scene);
+            Jumps.JumpTo(sceneId, step);
+            AssertDigest(with, "after the jump back");
+            Assert.IsTrue(On(watcher).target == null, "the field emptied on purpose stays empty");
+            Undo.PerformUndo();
+            yield return null;
+            AssertDigest(without, "after Undo of the jump");
+            Undo.PerformRedo();
+            yield return null;
+            AssertDigest(with, "after Redo of the jump");
+            yield return Quiet(writer, sceneId);
+            Assert.AreEqual(head, writer.StepCount(sceneId), "no step came of it");
+            Assert.AreEqual(1, Jumps.Branches(sceneId).Count);
+        }
+
+        [UnityTest]
+        public IEnumerator RestoringADeletedObjectPointsReferencesAtIt()
+        {
+            GameObject target = null;
+            yield return Record(0, 419, () =>
+            {
+                target = new GameObject("HS_target");
+                PointAt(target, new GameObject("HS_m", typeof(HindsightReferenceFixture)), "field");
+            });
+            int step = Jumps.Position(sceneId);
+            string id = HindsightSceneCapture.GetObjectIdForHistory(target);
+            SceneState with = Live(scene);
+            yield return Operation("delete", () => Undo.DestroyObjectImmediate(target));
+            int head = Jumps.Position(sceneId);
+            Jumps.RestoreObject(sceneId, id, step);
+            AssertDigest(with, "after the restore");
+            yield return Quiet(writer, sceneId);
+            Assert.AreEqual(head + 1, Jumps.Position(sceneId), "the restore is one step");
+            Undo.PerformUndo();
+            yield return null;
+            yield return Quiet(writer, sceneId);
+            Assert.AreEqual(head, Jumps.Position(sceneId), "Undo of it goes back over that step and adds none");
+        }
+
+        [UnityTest]
+        public IEnumerator AJumpBackOverADeleteInFiveThousandObjectsIsWithinItsBudget()
+        {
+            GameObject target = null;
+            HindsightReferenceFixture m = null;
+            yield return Record(0, 419, () =>
+            {
+                for (int i = 0; i < 5000; i++) GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_" + i;
+                target = new GameObject("HS_target");
+                m = new GameObject("HS_m", typeof(HindsightReferenceFixture)).GetComponent<HindsightReferenceFixture>();
+                m.target = target;
+            });
+            int step = Jumps.Position(sceneId);
+            var times = new List<double>();
+            for (int i = 0; i < 5; i++)
+            {
+                if (i == 0) yield return Operation("delete", () => Undo.DestroyObjectImmediate(target));
+                else Jumps.JumpTo(sceneId, step + 1);
+                var watch = Stopwatch.StartNew();
+                Jumps.JumpTo(sceneId, step);
+                times.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            Debug.Log("#419 jump back over a delete, 5,000 objects, ms: " + string.Join(" ", times.ConvertAll(t => t.ToString("F1"))));
+            Assert.Less(Max(times), AnyJumpMs * PerfTests.LoadFactor(PerfTests.SpinMs()), "#283 decision 42: scaled by the load margin, 1 on an idle PC");
+            Assert.IsTrue(m.target != null, "the field names the object made again");
+        }
+
+        private IEnumerator Record(int ops, int seed, Action build = null)
         {
             EngineStepWriter.CheckpointEvery = 4;
             scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            build?.Invoke();
             string path = "Assets/HS179_" + Guid.NewGuid().ToString("N") + ".unity";
             recorded.Add(path);
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));

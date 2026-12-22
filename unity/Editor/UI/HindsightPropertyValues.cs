@@ -188,19 +188,37 @@ namespace Hindsight.Editor
                     }
                 return false;
             }
-            if (value.StartsWith("scene:", StringComparison.Ordinal) && sceneObject != null)
+            if (sceneObject != null && IsSceneReference(value, out string objectId, out string typeName))
             {
-                // scene:<object ID> or scene:<object ID>/<component type>.
-                int slash = value.IndexOf('/', 6);
-                GameObject owner = sceneObject(slash < 0 ? value.Substring(6) : value.Substring(6, slash - 6));
+                GameObject owner = sceneObject(objectId);
                 if (owner == null) return false;
-                if (slash < 0) { target = owner; return true; }
-                string typeName = value.Substring(slash + 1);
+                if (typeName == null) { target = owner; return true; }
+                int hash = typeName.LastIndexOf('#'), index = 0;
+                if (hash >= 0 && int.TryParse(typeName.Substring(hash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out index)) typeName = typeName.Substring(0, hash);
                 foreach (Component component in owner.GetComponents<Component>())
-                    if (component != null && component.GetType().FullName == typeName) { target = component; return true; }
+                    if (component != null && component.GetType().FullName == typeName && index-- == 0) { target = component; return true; }
             }
             return false;
         }
+
+        internal const string ScenePrefix = "scene:";
+
+        /// <summary>Splits scene:&lt;object ID&gt; or scene:&lt;object ID&gt;/&lt;component type&gt;[#index among its type, from the
+        /// second on]; <paramref name="component"/> is null for the GameObject itself.</summary>
+        internal static bool IsSceneReference(string value, out string objectId, out string component)
+        {
+            objectId = component = null;
+            if (value == null || !value.StartsWith(ScenePrefix, StringComparison.Ordinal)) return false;
+            int slash = value.IndexOf('/', ScenePrefix.Length);
+            objectId = slash < 0 ? value.Substring(ScenePrefix.Length) : value.Substring(ScenePrefix.Length, slash - ScenePrefix.Length);
+            if (slash >= 0) component = value.Substring(slash + 1);
+            return true;
+        }
+
+        /// <summary>True for a reference to an object that is gone: Unity shows it as Missing, not as None.</summary>
+        internal static bool IsMissing(SerializedProperty property)
+            => property != null && property.propertyType == SerializedPropertyType.ObjectReference
+                && property.objectReferenceValue == null && !SessionId.OfReference(property).IsNone;
 
         /// <summary>A new instance of a managed reference type, named as Unity names it ("Assembly Namespace.Type",
         /// nested types with '/'); null for an empty name. The name comes from a history: nothing of the type runs unless
@@ -244,8 +262,20 @@ namespace Hindsight.Editor
                 return "asset:" + guid + ":" + fileId.ToString(CultureInfo.InvariantCulture) + ":" + target.name;
             GameObject owner = target as GameObject ?? (target as Component)?.gameObject;
             if (owner != null && owner.scene.IsValid())
-                return "scene:" + sceneObjectId(owner) + (target is Component ? "/" + target.GetType().FullName : string.Empty);
+                return ScenePrefix + sceneObjectId(owner) + (target is Component part ? "/" + part.GetType().FullName + IndexSuffix(owner, part) : string.Empty);
             return "object:" + target.name;
+        }
+
+        // "#1" for the second component of its type; none for the first, as every history before #419 has it.
+        private static string IndexSuffix(GameObject owner, Component part)
+        {
+            int index = 0;
+            foreach (Component component in owner.GetComponents(part.GetType()))
+            {
+                if (component == part) break;
+                if (component.GetType() == part.GetType()) index++;
+            }
+            return index == 0 ? string.Empty : "#" + index.ToString(CultureInfo.InvariantCulture);
         }
     }
 }
