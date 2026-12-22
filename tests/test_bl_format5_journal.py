@@ -46,6 +46,7 @@ def _saved_a(name):
 
 
 def _open(path):
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
 

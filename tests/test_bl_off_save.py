@@ -121,6 +121,7 @@ def test_turned_off_without_saving_still_recovers_from_the_journal():
     _on()
     SETTINGS.crash_recovery = "INTERRUPTED"
     try:
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         bpy.ops.wm.open_mainfile(filepath=path)          # the session ended without a save
         assert _count("OFF") == 5, f"{_count('OFF')} steps"
         assert persistence.OTHER_SAVE_TEXT not in [t for _s, t in runtime.load_notes], runtime.load_notes
@@ -199,6 +200,7 @@ def test_steps_after_turning_on_again_come_back_after_a_crash():
     _steps(bpy.data.objects["OFF"], range(3, 5))
     SETTINGS.crash_recovery = "INTERRUPTED"
     try:
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         bpy.ops.wm.open_mainfile(filepath=path)          # the session ended without a save
         assert _count("OFF") == 5, f"{_count('OFF')} steps"
         assert persistence.OTHER_SAVE_TEXT not in [t for _s, t in runtime.load_notes], runtime.load_notes

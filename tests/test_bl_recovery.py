@@ -53,6 +53,7 @@ def interrupt(path, name=NAME):
     """The session ends without saving; the file is opened again."""
     if C.view_layer.objects.active is not None and C.view_layer.objects.active.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     return bpy.data.objects[name]
 
@@ -292,6 +293,7 @@ def test_join_after_the_save():
 def change_without_hindsight(path, seed):
     """A session without Hindsight strokes the mesh and saves; no backup copy is left (D107 aside)."""
     H.fresh(register=False)
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     H.fake_stroke(bpy.data.objects[NAME], seed, n=80)
     bpy.ops.wm.save_mainfile()
@@ -301,6 +303,7 @@ def change_without_hindsight(path, seed):
 
 def assert_left_out(path):
     setup()
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     assert runtime.history_of(bpy.data.objects[NAME]) is None
     assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for t in notes()), notes()
@@ -314,6 +317,7 @@ def test_strokes_after_a_mesh_changed_without_hindsight():
     save(ob, path)
     change_without_hindsight(path, 99)
     setup()
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = bpy.data.objects[NAME]
     assert runtime.history_of(ob) is None
@@ -350,6 +354,7 @@ def test_strokes_after_a_mesh_changed_without_hindsight_by_an_older_build():
         save(ob, path)
         change_without_hindsight(path, 99)
         setup()
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         bpy.ops.wm.open_mainfile(filepath=path)
         ob = bpy.data.objects[NAME]
         assert runtime.history_of(ob) is None
@@ -382,10 +387,12 @@ def test_strokes_after_a_change_bridged_by_the_backup():
     ob, after, path = start("outside_bridge", 3)
     save(ob, path)
     H.fresh(register=False)
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     H.fake_stroke(bpy.data.objects[NAME], 99, n=80)
     bpy.ops.wm.save_mainfile()
     setup()
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = bpy.data.objects[NAME]
     h = runtime.history_of(ob)
@@ -433,6 +440,7 @@ def test_steps_after_values_changed_without_hindsight():
     bpy.ops.wm.save_as_mainfile(filepath=path)
     hindsight.unregister()
     H._registered[0] = False
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)      # a session without Hindsight (format 5: Blender holds no parts)
     T.select("A")
     bpy.ops.transform.translate(value=(0, 5, 0))
@@ -440,6 +448,7 @@ def test_steps_after_values_changed_without_hindsight():
     hindsight.register()
     H._registered[0] = True
     configure()
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     states.append(state())
@@ -449,6 +458,7 @@ def test_steps_after_values_changed_without_hindsight():
     live = [e.seq for e in h.entries]
     assert len(live) == 4 and h.entries[2].meta.get("label") == runtime.OUTSIDE_LABEL
 
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)      # interrupted
     prefs.FORCE["record_scope"] = "EVERYTHING"
     h = runtime.history_of(bpy.data.objects["A"])

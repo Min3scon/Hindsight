@@ -93,8 +93,8 @@ def play(shapes, name="A"):
 
 
 # ------------------------------------------------------------------------------------- the other Blender
-def child(path, name, seeds):
-    """Opens the file, makes the strokes, and waits to be killed."""
+def child(path, name, seeds, how="kill"):
+    """Opens the file, makes the strokes, and waits to be killed, or quits without saving."""
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
     bpy.ops.wm.open_mainfile(filepath=path)
@@ -106,18 +106,22 @@ def child(path, name, seeds):
         f.write(str(os.getpid()))
     np.save(path + ".tmp.npy", np.array(shapes))
     os.replace(path + ".tmp.npy", path + ".npy")
+    if how == "quit":
+        obj_mode()
+        persistence.unregister()        # as Blender does when it quits
+        sys.exit()
     time.sleep(600)
 
 
 class OtherBlender:
     """Another Blender with strokes on `name` that it never saves; killed at the end of the block."""
 
-    def __init__(self, path, shapes, name="A", seeds="101,102"):
+    def __init__(self, path, shapes, name="A", seeds="101,102", how="kill"):
         crash()
         H.fresh()
         exe, me = bpy.app.binary_path, os.path.abspath(__file__)
         cmd = [exe, "-b", "--factory-startup", "--python", me, "--"] if exe else [sys.executable, me, "--"]
-        self.proc = subprocess.Popen([*cmd, "child", path, name, seeds], stdout=subprocess.DEVNULL)
+        self.proc = subprocess.Popen([*cmd, "child", path, name, seeds, how], stdout=subprocess.DEVNULL)
         end = time.time() + 120
         while not os.path.exists(path + ".npy"):
             if self.proc.poll() is not None or time.time() > end:
@@ -134,7 +138,8 @@ class OtherBlender:
 
     def __exit__(self, *_a):
         # a venv's python.exe only starts the real one, which would outlive it for a moment, holding its journal
-        os.kill(self.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        if self.proc.poll() is None:
+            os.kill(self.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         self.proc.wait()
 
 
@@ -371,6 +376,121 @@ def test_a_journal_named_by_an_earlier_version_is_read():
     said = opened(path)
     n = play(shapes["A"])
     assert n == 2, f"{n} of 2 steps; said {said}"
+
+
+# --------------------------------------------------------------- a step missing in the journal (a write that failed)
+def lose(path, which):
+    """Take one step's record out of the journal, as when only its write failed."""
+    f = persistence.journal_path(path)
+    with persistence.Journal(f, keep=True) as j:
+        recs = [(t, dict(h), bytes(p)) for t, h, p in j.read()]
+    del recs[[i for i, r in enumerate(recs) if r[0] == "STEP"][which]]
+    with persistence.Journal(f, discard=True) as j:
+        for r in recs:
+            j.append(*r)
+
+
+def missing_step(path, shapes, which, back):
+    crash()
+    lose(path, which)
+    H.fresh()
+    said = opened(path)
+    n = play(shapes)
+    assert n in back, f"{n} steps came back; said {said}"
+    assert len(said) == 1 and "kept for 90 days" in said[0], said
+    assert glob.glob(os.path.join(persistence.journal_dir(), "kept*.hsj")), "the steps behind the gap are gone"
+    del shapes[n + 1:]
+    stroke(bpy.data.objects["A"], 60, shapes)
+    crash()
+    H.fresh()
+    said = opened(path)
+    assert play(shapes) == n + 1, "the stroke after the recovery is lost"
+    assert said == [], f"said again: {said}"
+
+
+def test_no_step_comes_back_behind_a_missing_one():
+    path, shapes = start()
+    for seed in (50, 51, 52):
+        stroke(bpy.data.objects["A"], seed, shapes["A"])
+    missing_step(path, shapes["A"], 1, (2,))
+
+
+def test_no_step_comes_back_behind_a_missing_one_that_replaced_another():
+    """The step after the missing one has the number that fits, but the step before it is the one that was replaced."""
+    path, shapes = start()
+    for seed in (50, 51):
+        stroke(bpy.data.objects["A"], seed, shapes["A"])
+    obj_mode()
+    runtime.goto(C, 2)
+    new = []
+    for seed in (52, 53):
+        stroke(bpy.data.objects["A"], seed, new)
+    missing_step(path, shapes["A"], 2, (2, 3))
+
+
+# ------------------------------------------------------------- #335: thrown away on purpose, or lost in a crash
+def leave(path, how):
+    """Two unsaved strokes, then the user leaves the file; the number of steps when it is opened again."""
+    stroke(bpy.data.objects["A"], 70, [])
+    stroke(bpy.data.objects["A"], 71, [])
+    obj_mode()
+    how()
+    said = opened(path)
+    assert said == [], said
+    h = runtime.history_of(bpy.data.objects["A"])
+    return len(h.entries)
+
+
+def test_strokes_thrown_away_with_new_file_stay_away():
+    path, shapes = start()
+    n = leave(path, lambda: bpy.ops.wm.read_homefile(use_empty=True))
+    assert n == 1, f"{n - 1} strokes the user threw away came back"
+    stroke(bpy.data.objects["A"], 72, shapes["A"])
+    crash()
+    H.fresh()
+    opened(path)
+    assert play(shapes["A"]) == 2, "after a crash the strokes made since come back"
+
+
+def test_strokes_thrown_away_by_opening_the_file_again_stay_away():
+    path, _shapes = start()
+    n = leave(path, lambda: bpy.ops.wm.open_mainfile(filepath=path))
+    assert n == 1, f"{n - 1} strokes the user threw away came back"
+
+
+def test_strokes_come_back_after_a_crash():
+    path, _shapes = start()
+    assert leave(path, crash) == 3
+
+
+def test_strokes_thrown_away_by_quitting_stay_away():
+    path, shapes = start()
+    with OtherBlender(path, shapes, how="quit") as other:
+        assert other.proc.wait(120) is not None
+    H.fresh()
+    said = opened(path)
+    n = play(other.shapes)
+    assert n == 1, f"{n - 1} strokes the user threw away came back"
+    assert said == [], said
+
+
+def test_a_file_that_cannot_be_opened_throws_no_stroke_away():
+    path, shapes = start()
+    stroke(bpy.data.objects["A"], 70, shapes["A"])
+    obj_mode()
+    bad = path[:-len("a.blend")] + "bad.blend"
+    with open(path, "rb") as f, open(bad, "wb") as g:
+        g.write(f.read(3000))
+    try:
+        bpy.ops.wm.open_mainfile(filepath=bad)
+    except RuntimeError:
+        pass
+    assert "A" in bpy.data.objects, "the test needs a file Blender refuses"
+    stroke(bpy.data.objects["A"], 71, shapes["A"])
+    crash()
+    H.fresh()
+    opened(path)
+    assert play(shapes["A"]) == 3
 
 
 def test_what_a_save_and_an_opening_cost():

@@ -102,6 +102,7 @@ def test_recovery_after_records_written_by_the_helper():
         after[h.entries[h.cursor - 1].seq] = H.snapshot(ob)
     live = [e.seq for e in runtime.history_of(ob).entries]
     H.enter(ob, "OBJECT")
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)              # the session ends without saving
     ob = bpy.data.objects["W"]
     h = runtime.history_of(ob)
@@ -159,6 +160,7 @@ def test_crash_in_the_middle_of_a_save_loses_no_step():
     for key, f in (("journal", jp), ("blend", path)):
         with open(f, "wb") as fh:
             fh.write(left[key])
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = bpy.data.objects["W"]
     h = runtime.history_of(ob)

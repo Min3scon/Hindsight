@@ -84,6 +84,7 @@ def interrupt(path, cut=None):
     if cut is not None:
         jp = persistence.journal_path(path)
         cut_journal(jp, cut)
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
 
 
@@ -384,6 +385,7 @@ def test_blend1_renamed_back():
     to_object_mode()
     persistence._close_journal()
     shutil.copyfile(path + "1", path)                   # the .blend1 put back
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     h = runtime.history_of(bpy.data.objects["A"])
     assert h is not None and len(h.entries) == 3 and h.cursor == 3, h
@@ -554,6 +556,7 @@ def _resave_without_hindsight(path, change):
     hindsight.unregister()
     H._registered[0] = False
     try:
+        persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
         bpy.ops.wm.open_mainfile(filepath=path)
         change()
         bpy.ops.wm.save_mainfile()

@@ -38,6 +38,7 @@ def sculpt_and_save(path, n=4):
 
 
 def reopen(path):
+    persistence._close_journal(remove_untitled=True)     # a crash: opening a file throws the steps away (#335)
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = bpy.data.objects[NAME]
     return ob

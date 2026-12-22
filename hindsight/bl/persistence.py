@@ -13,6 +13,7 @@ Crash Recovery (``SETTINGS.crash_recovery``):
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import binascii
 import errno
@@ -74,6 +75,8 @@ FULL_TEXT = ("The crash recovery file could not be written (is the disk full?). 
              "crash until you save")
 SHORT_TEXT = ("The last steps could not be written before the crash (was the disk full?). The steps before them came "
               "back")
+GAP_TEXT = ("An unsaved step could not be written before the crash (was the disk full?). The steps before it came back. "
+            "The steps after it don't fit without it, and are kept for 90 days")
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT, FULL_TEXT)      # the next save replaces them
 KEPT_DAYS = 90
 OTHER_SAVE_TEXT = ("Unsaved steps were found, but they belong to another save of this file. They are kept for "
@@ -104,7 +107,10 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # "key": journal_path of the .blend the journal is for; "path": its own file; "lock": says that this Blender runs;
 # "mine": (session, key, path) of the last one, which goes on after Hindsight was off
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "key": None, "lock": None,
-      "mine": None, "short": False}         # "short": a write failed, nothing more goes in until the next save (#340)
+      "mine": None, "short": False,         # "short": a write failed, nothing more goes in until the next save (#340)
+      "q": 0, "marked": None}               # the number of the last record (_whole); what _unmark takes back
+# #335: [the journal, the saves it goes with] of a session Hindsight was turned off in, as quitting does (_at_exit)
+_LEFT: list = []
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
@@ -186,11 +192,11 @@ def _move(stem: str, new: str, copy: bool = False) -> None:
         os.replace(p + ".tmp" if copy else p, new + p[len(stem):])
 
 
-def _keep(stem: str) -> None:
+def _keep(stem: str, copy: bool = False) -> None:
     """Move the journal at stem out of the way of its .blend's path. The save it belongs to finds it by its id."""
     now = time.time_ns()
     with contextlib.suppress(OSError):          # it stays where it is, and this session takes another name (_claim)
-        _move(stem, os.path.join(journal_dir(), f"kept{now:020d}"))
+        _move(stem, os.path.join(journal_dir(), f"kept{now:020d}"), copy)
     for p in glob.glob(os.path.join(glob.escape(journal_dir()), "kept*.hsj")):
         if os.path.basename(p)[4:24] < f"{now - KEPT_DAYS * 86400 * 10**9:020d}":
             with contextlib.suppress(OSError):
@@ -270,6 +276,50 @@ def _cut_short() -> None:
     with contextlib.suppress(Exception):
         from .selfcheck import flash_status
         flash_status("Hindsight: " + FULL_TEXT, 15.0)
+
+
+def _on_disk() -> set:
+    """The ids of the save the open journal goes with: as the journal names it, and as the session does."""
+    return {_first(_J["path"]).get("save_id"), getattr(runtime.reg(), "save_id", None)} - {None, ""}
+
+
+def _mark(ids) -> None:
+    """Journal that the saves `ids` hold every step so far (#124)."""
+    j = _J["journal"]
+    _J["marked"] = None
+    if j is None or j.closed:
+        return
+    drain_journal_writer()
+    j.flush(fsync=False)
+    _J["marked"] = (_J["path"], os.path.getsize(_J["path"]), _J["q"])
+    for save_id in ids:
+        runtime._journal("META", {"parts": save_id})
+
+
+def _unmark() -> None:
+    """The save or the opening that _mark was for failed: the steps are unsaved again."""
+    marked, _J["marked"] = _J["marked"], None
+    _close_journal()
+    if marked is not None:
+        path, size, _J["q"] = marked
+        with contextlib.suppress(FileNotFoundError):
+            os.truncate(path, size)
+
+
+def _at_exit() -> None:
+    """#335: Blender quits, so the user threw the unsaved steps away; a crash or a kill never gets here.
+    shortcut: on a full disk the mark can't be written and they come back; empty the journal instead if users meet it."""
+    with contextlib.suppress(Exception):
+        if _J["journal"] is not None:
+            _LEFT[:] = [_J["path"], _on_disk()]
+            _close_journal()
+        if _LEFT and os.path.isfile(_LEFT[0]):
+            with Journal(_LEFT[0], keep=True) as j:
+                for save_id in _LEFT[1]:
+                    j.append("META", {"parts": save_id, "s": _J["sid"]})
+
+
+atexit.register(_at_exit)
 
 
 def _stop_journal_writer() -> None:
@@ -386,6 +436,7 @@ def _prove_saved(stem: str, blend_path: str, old=None) -> None:
         for p in gone:
             with contextlib.suppress(OSError):
                 os.remove(p)
+    # REPLACE (v2/no-threads): a Python thread beside operators crashes Blender 4.2 to 5.0 (Python 3.11)
     t = threading.Thread(target=prove, name="hindsight-save-on-disk")      # not a daemon: quitting finishes it
     _REMOVING[:] = [x for x in _REMOVING if x.is_alive()] + [t]
     t.start()
@@ -397,7 +448,7 @@ def _steps_from_before(stem: str, save_id) -> list:
     out, size = [], None
     for p in _files(stem):
         with Journal(p, keep=True) as j:
-            recs = j.read()
+            recs, cut = _whole(j.read())
         if out:
             if not recs or recs[0][1].get("after") != size:     # the end of the journal before went with the power
                 _note("WARNING", CUT_TEXT)
@@ -406,6 +457,9 @@ def _steps_from_before(stem: str, save_id) -> list:
         else:
             at = [i for i, r in enumerate(recs) if save_id and r[0] == "SAVE" and r[1].get("save_id") == save_id]
             out = recs[at[-1]:] if at else []
+        if out and cut:
+            _note("WARNING", CUT_TEXT)
+            break
         size = os.path.getsize(p)
     return out
 
@@ -452,6 +506,28 @@ def _first(path: str) -> dict:
     return {}
 
 
+def _whole(recs) -> tuple:
+    """recs without those behind a missing one (a write that failed), which replay would put on another shape, and
+    whether the last ones went that way. A save or a recovery (resync) counts from 1 again."""
+    out, last, cut = [], {}, False
+    for r in recs:
+        h = r[1]
+        s, q = h.get("s"), h.get("q")
+        if r[0] == "SAVE" or h.get("resync"):
+            last[s], cut = 0, False
+        elif q is not None:
+            cut = cut or q != last.get(s, q - 1) + 1
+            last[s] = q
+        if not cut:
+            out.append(r)
+    return out, cut
+
+
+def _changes(recs) -> bool:
+    """Whether records change a history: looking at other steps (CURSOR) or a mark is nothing to lose."""
+    return any(r[0] != "CURSOR" and (r[0] != "META" or r[1].get("hist")) for r in recs)
+
+
 def _has_steps(stem: str, save_id) -> bool:
     """Whether the journal at stem holds steps made since save `save_id`."""
     on = False
@@ -459,7 +535,7 @@ def _has_steps(stem: str, save_id) -> bool:
         on = on or _first(p).get("save_id") == save_id
         if on:
             with Journal(p, keep=True) as j:
-                if _since_save(j.read()):
+                if _changes(_since_save(_whole(j.read())[0], save_id)):
                     return True
     return False
 
@@ -511,14 +587,15 @@ def _fetch(reg, path: str) -> list:
 
 def _read_left(reg, path: str, stems: list) -> list:
     """Those of the journals `stems` that no running Blender holds, held by this one from here: [stem, lock, open
-    Journal, records, whether they go on from the save that was opened]."""
+    Journal, records, whether they go on from the save that was opened, whether some behind a missing one were left
+    out]."""
     out = []
     for stem in stems:
         lock = _lock(stem)
         if lock is None:
             continue
         j = Journal(stem + ".hsj", keep=True)
-        recs = j.read()
+        recs, cut = _whole(j.read())
         ours = any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs)
         if set_aside(stem):
             if ours:
@@ -526,7 +603,7 @@ def _read_left(reg, path: str, stems: list) -> list:
             else:
                 before = _steps_from_before(stem, getattr(reg, "save_id", None))
                 recs, ours = before or recs, bool(before)
-        out.append([stem, lock, j, recs, ours])
+        out.append([stem, lock, j, recs, ours, cut])
     return out
 
 
@@ -547,12 +624,12 @@ def _recover(reg, path: str, recover: bool) -> bool:
     if recover and not any(p[4] for p in left):
         left += _read_left(reg, path, _fetch(reg, path))
     ours = [p for p in left if p[4] and recover]
-    ours.sort(key=lambda p: (bool(_since_save(p[3], save_id)), os.path.getmtime(p[0] + ".hsj")), reverse=True)
+    ours.sort(key=lambda p: (_changes(_since_save(p[3], save_id)), os.path.getmtime(p[0] + ".hsj")), reverse=True)
     done, seen = False, set()
     try:
-        for n, (stem, lock, j, recs, _o) in enumerate(ours):
+        for n, (stem, lock, j, recs, _o, cut) in enumerate(ours):
             since = _since_save(recs, save_id)
-            if n and not since:
+            if n and not _changes(since):
                 continue                                     # nothing in it: dropped below
             if n and seen & _touched(since):
                 j.close()
@@ -563,8 +640,11 @@ def _recover(reg, path: str, recover: bool) -> bool:
             persist.replay(reg, recs)
             _report_replay(reg)
             with contextlib.suppress(OSError):
-                if os.path.getmtime(stem + ".lock") < 1:        # _cut_short
-                    _note("WARNING", SHORT_TEXT)
+                short = os.path.getmtime(stem + ".lock") < 1        # _cut_short
+                if cut:
+                    _keep(stem, copy=True)
+                if cut or short:
+                    _note("WARNING", GAP_TEXT if cut else SHORT_TEXT)
                     os.utime(stem + ".lock")
             if n == 0:
                 key = journal_path(path)
@@ -576,15 +656,16 @@ def _recover(reg, path: str, recover: bool) -> bool:
                 for t, h, payload in recs[at + 1:]:
                     owner = h.get("s", owner) if h.get("resync") else owner
                     if h.get("s", owner) == owner:
-                        ours[0][2].append(t, dict(h, s=_J["sid"]), bytes(payload))
+                        ours[0][2].append(t, {**{k: v for k, v in h.items() if k != "q"}, "s": _J["sid"]}, bytes(payload))
             # This session goes on from the recovered state and owns the journal from here: a second recovery
             # starts again at this record.
             ours[0][2].append("META", {"resync": True, "s": _J["sid"]})
             ours[0][2].flush(fsync=n > 0)
+            _J["q"] = 0
         done = bool(ours)
     finally:
         for p in left:
-            stem, lock, j, recs, belongs = p
+            stem, lock, j, recs, belongs, _cut = p
             if done and p is ours[0]:
                 continue
             j.close()
@@ -623,7 +704,8 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     if _J["short"]:
         return
     try:
-        _write(rtype, dict(header, s=_J["sid"]), payload_fn)
+        _J["q"] += 1                    # also when the write fails: the number missing shows it
+        _write(rtype, dict(header, s=_J["sid"], q=_J["q"]), payload_fn)
     except OSError as e:
         log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
         _cut_short()
@@ -646,7 +728,7 @@ def _new_session() -> None:
     """A new id for the records this Blender writes from now on (a file was opened). The journal is
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
-    _J.update(sid=uuid.uuid4().hex[:12], short=False)
+    _J.update(sid=uuid.uuid4().hex[:12], short=False, q=0)
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None, after=None) -> None:
@@ -657,6 +739,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None, after=None) -> None:
     j.append("SAVE", {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None,
                       "s": _J["sid"], **({"after": after} if after else {})})
     j.flush(fsync=True)
+    _J["q"] = 0
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -864,9 +947,8 @@ def on_save_pre(*args, turning_off=False) -> None:
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
         text[ADDONS_PROP] = json.dumps(adapters.addons.ADDON_OF, sort_keys=True)
         old = None
-        if _J["journal"] is not None and not turning_off:
-            # #342: this save holds every step journaled so far, if Blender ends before on_save_post
-            runtime._journal("META", {"parts": reg.save_id})
+        if not turning_off:
+            _mark([reg.save_id])        # #342: if Blender ends before on_save_post
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
         # #48 (option A), no folder: the .blend keeps the last save's history (put back if it was taken
@@ -1010,7 +1092,7 @@ def on_save_post(*args) -> None:
     if not _parts_all_there():
         # #128: take_back cuts the history below, so the journal of the last good save stays as it is (its steps
         # come back onto that save) and this session journals as an unsaved file until the next save
-        _close_journal()
+        _unmark()
         _J["unsaved"] = True
         _take_parts_back()
         return
@@ -1055,10 +1137,18 @@ def _folder_message(path) -> None:
 @guard.guarded("loading")
 def on_load_pre(*args) -> None:
     wait_removals()
+    if _J["journal"] is not None and not _J["unsaved"]:
+        _mark(_on_disk())           # #335: Blender asked "Save changes?" before this, so the steps are thrown away
     _close_journal(remove_untitled=True)
     runtime.missing_message[0] = None
     runtime.load_notes.clear()
     _PROTECT["sidecar"] = _PROTECT["embed"] = False
+
+
+@bpy.app.handlers.persistent
+@guard.guarded("loading")
+def on_load_post_fail(*args) -> None:
+    _unmark()                       # the file couldn't be opened: the session goes on with its unsaved steps
 
 
 def _note(sev, text):
@@ -1370,6 +1460,7 @@ def on_load_post(*args) -> None:
 _HANDLERS = (
     ("save_pre", on_save_pre), ("save_post", on_save_post), ("save_post_fail", on_save_post_fail),
     ("load_pre", on_load_pre), ("load_post", on_load_post), ("save_post_fail", _default_ids_back),
+    ("load_post_fail", on_load_post_fail),
 )
 
 
@@ -1382,6 +1473,7 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
+    _LEFT.clear()
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
@@ -1405,6 +1497,7 @@ def unregister() -> None:
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
+        _LEFT[:] = [_J["path"], _on_disk()] if _J["journal"] is not None and not _J["unsaved"] else []
         if bpy.data.texts.get(TEXT_NAME) is not None:
             on_save_pre(turning_off=True)
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
