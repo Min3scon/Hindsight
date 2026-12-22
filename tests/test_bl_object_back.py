@@ -1,0 +1,190 @@
+"""#497: an object that comes back is the object that was there. Every kind of data an object and its mesh carry, one at a
+time and all together, on an object that is deleted or duplicated: every position is the same before saving, after
+opening the file, and after saving and opening it again (Blender saves nothing of a mesh no object uses).
+
+Run: blender -b --factory-startup --python tests/test_bl_object_back.py (or tests/run_tests.py).
+"""
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import bpy
+
+import tests.harness as H
+from tests import oracle as O
+from tests import t1_gate_lib as L
+from tests import t1_ops as T
+from hindsight.core import globaltl
+from hindsight.bl import runtime
+
+C = bpy.context
+
+
+def groups(a):
+    a.vertex_groups.new(name="Arm").add([0, 1], 0.5, "REPLACE")
+    a.vertex_groups.new(name="Empty").lock_weight = True
+
+
+def keys(a):
+    a.shape_key_add(name="Basis", from_mix=False)
+    for name, z in (("Raised", 0.5), ("Low", -0.5)):
+        kb = a.shape_key_add(name=name, from_mix=False)
+        for p in kb.data:
+            p.co.z += z
+        kb.value, kb.slider_max = 0.25, 2.0
+    kb.relative_key = a.data.shape_keys.key_blocks["Raised"]
+    kb.mute = True
+
+
+def key_driver(a):
+    if a.data.shape_keys is None:
+        keys(a)
+    a.data.shape_keys.key_blocks["Raised"].driver_add("value").driver.expression = "0.75"
+
+
+def key_action(a):
+    if a.data.shape_keys is None:
+        keys(a)
+    kb = a.data.shape_keys.key_blocks["Low"]
+    for frame, kb.value in ((1, 0.0), (10, 1.0)):
+        kb.keyframe_insert("value", frame=frame)
+
+
+def uv_maps(a):
+    for name in ("One", "Two"):
+        uv = a.data.uv_layers.new(name=name)
+        uv.data[0].uv = (0.125, 0.75)
+    a.data.uv_layers["One"].active_render = True
+
+
+def colours(a):
+    for name in ("Col1", "Col2"):
+        a.data.color_attributes.new(name, "BYTE_COLOR", "CORNER").data[0].color = (1, 0, 0, 1)
+    a.data.color_attributes.active_color_index = 1
+    a.data.color_attributes.render_color_index = 0
+
+
+def normals(a):
+    a.data.normals_split_custom_set([(0, 0, 1)] * len(a.data.loops))
+
+
+def materials(a):
+    for link in ("DATA", "OBJECT"):
+        a.data.materials.append(bpy.data.materials.new(f"On {link}"))
+    a.material_slots[len(a.material_slots) - 1].link = "OBJECT"
+    a.material_slots[len(a.material_slots) - 1].material = bpy.data.materials.new("Own")
+    a.data.polygons[0].material_index = 1
+
+
+def modifiers(a):
+    a.modifiers.new("Mirror", "MIRROR").mirror_object = bpy.data.objects["B"]
+    a.modifiers.new("Bevel", "BEVEL").width = 0.03
+
+
+def constraints(a):
+    c = a.constraints.new("COPY_LOCATION")
+    c.target, c.influence = bpy.data.objects["B"], 0.5
+
+
+def properties(a):
+    a["mine"], a.data["note"] = [1, 2, 3], "hello"
+
+
+def parent(a):
+    a.parent = bpy.data.objects["B"]
+    a.matrix_parent_inverse = a.parent.matrix_world.inverted()
+
+
+def collections(a):
+    c = bpy.data.collections.new("Props")
+    C.scene.collection.children.link(c)
+    c.objects.link(a)
+
+
+def action(a):
+    a.keyframe_insert("rotation_euler", frame=1)
+
+
+def mesh_action(a):
+    a.data["power"] = 1.0
+    a.data.keyframe_insert('["power"]', frame=1)
+
+
+KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materials, modifiers, constraints,
+         properties, parent, collections, action, mesh_action)
+
+
+def played(idb):
+    ad = getattr(idb, "animation_data", None)
+    return ad and (ad.action and ad.action.name, [(d.data_path, d.driver.expression) for d in ad.drivers])
+
+
+def whole(ob):
+    me = ob.data
+    out = {"object": O.object_state(ob, derived=False), "played": played(ob)}
+    if ob.type == "MESH":
+        out.update(
+            locks=[(g.name, g.lock_weight) for g in ob.vertex_groups],
+            uv=[(u.name, u.active, u.active_render) for u in me.uv_layers],
+            colour=(me.color_attributes.active_color_index, me.color_attributes.render_color_index),
+            normals=(me.has_custom_normals, [tuple(round(x, 3) for x in n.vector) for n in me.corner_normals]),
+            mesh_props=O.id_props(me), mesh_played=played(me), keys_played=played(me.shape_keys),
+            keys=[(k.name, k.mute, k.slider_max, k.relative_key.name) for k in me.shape_keys.key_blocks]
+            if me.shape_keys else None)
+    return out
+
+
+def everything():
+    C.view_layer.update()
+    return {ob.name: whole(ob) for ob in C.scene.objects}
+
+
+def wrong_after(dress, o, at):
+    L.fresh_scene()
+    L.track_all()
+    for d in dress:
+        d(bpy.data.objects["A"])
+    L.tick_like("dress")
+    runtime.set_global(C, True)
+    for x in (T.translate("A", (1, 0, 0)), o()):
+        x.run()
+        L.tick_like(x.label)
+    n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    states, wrong = [], {}
+    for g in range(n + 1):
+        runtime.global_goto(C, g)
+        states.append(everything())
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_back_"), "back.blend")
+    for opened in range(3):
+        if opened:
+            runtime.global_goto(C, n + at)
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        for g in (*range(n, -1, -1), *range(n + 1)):
+            runtime.global_goto(C, g)
+            got = everything()
+            if got != states[g]:
+                wrong.setdefault((opened, g), str(O.diff(states[g], got)[:3])[:300])
+    return wrong
+
+
+def check(o, at):
+    bad = {}
+    for dress in (*((k,) for k in KINDS), KINDS):
+        w = wrong_after(dress, o, at)
+        if w:
+            bad[dress[0].__name__ if len(dress) == 1 else "all"] = (sorted(w), next(iter(w.values())))
+    for k, v in bad.items():
+        print("NOT BACK", k, v)
+    assert not bad, sorted(bad)
+
+
+def test_a_deleted_object_comes_back_whole():
+    check(lambda: T.delete(["A"]), 0)
+
+
+def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
+    check(lambda: T.duplicate("A"), -1)
+
+
+for fn in (test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
+    H.run(fn.__name__, fn)
+H.finish("test_bl_object_back")
