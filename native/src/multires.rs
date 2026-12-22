@@ -10,8 +10,8 @@ use pyo3::pyclass::CompareOp;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyLong, PyModule, PySlice, PyString, PyTuple};
 use crate::{guard, snapdigest};
+use hindsight_core::blend::{datablock_words, OWN_IDS};
 
-const OWN_IDS: [&[u8; 4]; 2] = [b"ME\0\0", b"KE\0\0"]; // the mesh and its shape keys; DATA blocks follow their owner
 static DINFO: GILOnceCell<Py<PyDict>> = GILOnceCell::new(); // DNA id -> _dna_info, as snapdigest's _DINFO
 
 /// (offset, code, length) of each block, or empty if the bytes aren't read that way.
@@ -113,6 +113,7 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
             let r = bytes_of(src.as_ref().unwrap());
             let (hs, so) = if r.get(7..9) == Some(b"17") { (32, 4) } else { (24, 16) };
             let mut own = false;
+            let mut ids = datablock_words(r, &found, hs, so).into_iter().peekable(); // #406: an address in 4.5
             for &(pos, code, n) in &found {
                 if &code == b"DNA1" {
                     dna.push((pos, code, n));
@@ -126,6 +127,9 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
                 let at = msg.len();
                 msg.extend_from_slice(&r[pos..pos + n]);
                 msg[at + 8..at + 16].fill(0); // the block's address
+                while let Some((w, number)) = ids.next_if(|&(w, _)| w < pos + n) {
+                    msg[at + w - pos..at + w - pos + 8].copy_from_slice(&number.to_le_bytes());
+                }
                 if r[pos + so..pos + so + 4] != [0; 4] {
                     // SDNA number 0 is raw data
                     msg[at + hs..].fill(0);

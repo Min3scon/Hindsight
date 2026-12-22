@@ -131,7 +131,9 @@ def restore(obj, arr) -> None:
 #       differently each time, so a digest of the whole file made a visit that changed nothing a step whenever the
 #       mesh had a material. D223: 4.2 writes memory addresses (a block's head, the pointers to it) and the ID's
 #       depsgraph tags, which change while the mesh doesn't (leaving Sculpt Mode after a jump allocates a layer
-#       again): the structs are read as adapters/snapdigest reads them, the raw data without its address. Bytes that
+#       again): the structs are read as adapters/snapdigest reads them, the raw data without its address (#406:
+#       a datablock's address in raw data the mesh points to, its materials, is read as that datablock's number).
+#       Bytes that
 #       aren't read as blocks: a digest of every byte.
 blend_blocks = _ENGINE.multires_blend_blocks
 hash_of = _ENGINE.multires_hash_of

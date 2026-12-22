@@ -413,6 +413,15 @@ def test_multires_blocks():
         for _ in range(16):
             cases.append(_blend(new, [(rng.choice(codes), rng.randbytes(rng.randrange(0, 40)), rng.choice((0, 0, 1, 2)),
                                        rng.choice((0, 0x1000, rng.getrandbits(48)))) for _ in range(rng.randrange(1, 9))]))
+    # #406: the mesh points to raw data that holds datablocks' addresses; an address moved isn't a change, a slot is
+    addr = lambda *a: struct.pack(f"<{len(a)}Q", *a)
+    listed = lambda new, ma, *slots: _blend(new, [(b"ME\x00\x00", addr(7, 0x2000)), (b"DATA", addr(*slots), 0, 0x2000),
+                                                  (b"MA\x00\x00", b"abc", 1, ma), (b"DATA", addr(ma), 0, 0x2000)])
+    for new in (True, False):
+        a, moved, other = [listed(new, 0x4000, 0x4000, 0), listed(new, 0x5000, 0x5000, 0), listed(new, 0x4000, 0, 0x4000)]
+        assert multires.hash_of(a) == multires.hash_of(moved), "a material's address is in the digest"
+        assert multires.hash_of(a) != multires.hash_of(other), "another slot isn't seen"
+        cases += [a, moved, other, a.replace(addr(7, 0x2000), addr(7, 0x3000))]    # the last: nobody points to the list
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2)
