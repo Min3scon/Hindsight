@@ -42,10 +42,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ${{ fromJSON(github.event.inputs.versions || '["4.5","5.3"]') }}
-        part: ["long1", "long2", "long3", "offlong1", "offlong2"]
+        include:
+          - {version: "4.5", part: one-before377, ref: "a0852494a41700a21d155fbb34254c109af5800b"}
+          - {version: "4.5", part: one-join, ref: "9fd5e93e897ee3e17d9fa3734b8f0a62aad074a2"}
+          - {version: "4.5", part: one-with377-1, ref: "1842172db59316d13336e32e2015e83510c6a6bf"}
+          - {version: "4.5", part: one-with377-2, ref: "1842172db59316d13336e32e2015e83510c6a6bf"}
+          - {version: "4.5", part: one-off, ref: "a0852494a41700a21d155fbb34254c109af5800b"}
+          - {version: "5.3", part: key-plain, ref: ""}
+          - {version: "5.3", part: key-guard, ref: ""}
+          - {version: "4.5", part: key-guard, ref: ""}
     steps:
       - uses: actions/checkout@v4
+      - name: The product code of another commit, with this branch's monkey
+        if: matrix.ref != ''
+        run: |
+          git fetch --depth 1 origin ${{ matrix.ref }}
+          rm -rf hindsight
+          git checkout FETCH_HEAD -- hindsight
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -85,6 +98,18 @@ jobs:
         shell: bash
         run: |
           python tools/ci/monkey.py --self-test
+          case "$PART" in
+            one-*)                                 # one merge right after the start, 40 times
+              if [ "$PART" = one-off ]; then export MONKEY_OFF=1; fi
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/monkey.py --blender "$VERSION" \
+                --seeds 1-40 --replay '[["edit", 652608]]' --minutes 30 | tee monkey.txt || true
+              exit 0;;
+            key-*)                                 # the 121 actions of seed 4, 3 times
+              if [ "$PART" = key-guard ]; then export HS_GUARD=1; fi
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/monkey.py --blender "$VERSION" \
+                --seeds 1-3 --replay "$(cat tools/ci/seed4.json)" --minutes 30 | tee monkey.txt || true
+              exit 0;;
+          esac
           if [ "$PART" = diag ]; then
             xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/diag.py "$VERSION" | tee monkey.txt
             exit 0

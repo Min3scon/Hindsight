@@ -1656,7 +1656,14 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh") not in (None, "switched")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
+    def has(m):
+        s = states.get(m) or _STATES.get(m)
+        return None if s is None else (dict(s.counts), meshio.POSITION_KEY in s.arrays, len(s.arrays))
+    print("HSDIAG start", h.uid, h.cursor, "->", pos, {m: has(m) for m in h.members}, "movers", movers,
+          [(i, e.target, e.label, e.meta.get("kind"), (e.meta.get("extra") or {}).get("mesh"),
+            datarec.is_switch(e.meta)) for i, e in enumerate(h.entries)][-14:], flush=True)
     for b, part, was in _crossings(h, pos, states, movers):
+        print("HSDIAG part", b, "->", h.cursor, {m: (has(m), sorted(map(str, k))[:5]) for m, k in part.items()}, flush=True)
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
@@ -1706,6 +1713,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, was.get(target))
             if merged is not False:
+                if "__TOPO__" in mesh_keys and meshio.POSITION_KEY not in (merged or st).arrays:
+                    print("HSDIAG NOPOS", target, ob.name, ob.data.name, "merged", bool(merged), "owner",
+                          datarec._MESH_OWNER.get(ob.data.as_pointer()), (merged or st).counts,
+                          sorted((merged or st).arrays)[:5], flush=True)
                 _write_state(ob, merged or st, mesh_keys, final)
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))

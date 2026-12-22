@@ -6,6 +6,8 @@ import hashlib
 
 import bpy
 
+import os
+
 import numpy as np
 
 from ..core.types import (
@@ -508,6 +510,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0
+    if os.environ.get("HS_GUARD") and POSITION_KEY not in a:
+        raise KeyError("GUARD: no positions, the mesh stays as it is")
     me.clear_geometry()
     me.vertices.add(c["POINT"])
     me.edges.add(c["EDGE"])
