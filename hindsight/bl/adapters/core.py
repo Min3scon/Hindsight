@@ -80,7 +80,7 @@ def _live(f) -> bool:
 
 def animated_slots(idb) -> dict:
     """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
-    (muted F-curves, groups, tracks, strips and drivers set nothing)."""
+    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
     ad = getattr(idb, "animation_data", None)
     if ad is None:
         return {}
@@ -89,7 +89,8 @@ def animated_slots(idb) -> dict:
     def add(f):
         out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
     for f in ad.drivers:
-        if _live(f):                  # an invalid one too: it is invalid while an add-on that is off is missing (#15)
+        drv = getattr(f, "driver", None)
+        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
             add(f)
     if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
         for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
@@ -254,6 +255,17 @@ def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, whole or per item): the engine's
     (native/src/walks.rs, #169)."""
     return _ENGINE.adapters_without_animated(a, b, ANIMATED)
+
+
+def settle_animated(a, b):
+    """The recorded value a, with what b holds wherever one of them is ANIMATED."""
+    if a == ANIMATED or b == ANIMATED:
+        return b
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [settle_animated(x, y) for x, y in zip(a, b)]
+    if isinstance(a, dict) and isinstance(b, dict):
+        return {k: settle_animated(v, b[k]) if k in b else v for k, v in a.items()}
+    return a
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)

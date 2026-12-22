@@ -40,15 +40,20 @@ def _put(out: dict, key: str, what: str, fn, *args) -> None:
 
 
 def _ext_part(idb) -> dict:
+    # node groups (D126) are read every time: an add-on property, a name or a fake user set on one from Python
+    # doesn't tell the depsgraph (#256); group_record keeps their trees
+    groups = _part("node groups", owned_groups, idb)
+    e = _ext_kept(idb, groups)
+    return {**groups, **e} if groups and groups is not _FAILED else e
+
+
+def _ext_kept(idb, groups) -> dict:
     sid = idb.session_uid
     e = _EXT_CACHE.get(sid)
     if e is not None:
         return e
     e = {}
     deps = []
-    groups = _part("node groups", owned_groups, idb)                        # D126
-    if groups and groups is not _FAILED:
-        e.update(groups)
     deps += [g for g in groups_of(idb)] if groups is not _FAILED else []
     for g in (groups_of(idb) if groups is not _FAILED else ()):          # D146: and the actions they play
         gad = g.animation_data

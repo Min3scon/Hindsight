@@ -803,6 +803,18 @@ def _owner_moves(st, changes: dict) -> None:
             st.values[k] = b
 
 
+def _settle_driven(st, new: dict) -> None:
+    """#295: a driver goes invalid while the add-on it reads from is off, and valid again with it. What it sets turns
+    into a plain value or back, which nobody changed: it only becomes the new baseline, so an edit made by hand under
+    the invalid driver is a step. When the animation itself changed too, _diff decides as before."""
+    old = st.values
+    moved = {k: v for k, v in new.items() if k in old and old[k] != v}
+    if any(k[1].endswith(adapters.ANIM_KEY) or k[1].startswith((adapters.ACT_PREFIX, adapters.NGA_PREFIX)) for k in moved):
+        return
+    for k, v in moved.items():
+        old[k] = adapters.core.settle_animated(old[k], v)
+
+
 def _mesh_step(ob, uid: str, label: str):
     """What an Object Mode operation (Apply, Shade Smooth, Set Origin, ...) changed on a tracked
     object's mesh, as an unsaved Step, or None."""
@@ -887,7 +899,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = {}
         else:
             new = capture(idb)
-            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            if fast and _same_values(st.values, new):
+                changes = {}
+            else:
+                _settle_driven(st, new)
+                changes = _diff(st.values, new)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:

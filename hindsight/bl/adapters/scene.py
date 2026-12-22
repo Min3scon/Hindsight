@@ -48,6 +48,10 @@ class SceneAdapter(Adapter):
         write_id_props(idb, values)             # D114: custom properties and add-on data
         st = values.get("settings")
         uses = st.get("scene", {}).get("world") if isinstance(st, dict) else None
+        _make_loose_again(values, recorded)       # D152: what was deleted since is made again first
+        for path, v in values.items():          # D133: groups no object uses, before the world that may use them (#253)
+            if path.startswith(NG_PREFIX) and isinstance(v, dict):
+                write_group(path[len(NG_PREFIX):], v)
         for path, v in values.items():          # D116: the world before the settings that point at it
             if path.startswith(WORLD_PREFIX) and isinstance(v, dict):
                 wu = path[len(WORLD_PREFIX):]
@@ -61,10 +65,6 @@ class SceneAdapter(Adapter):
                         write_anim_of(w, v["anim"])
                     if isinstance(v.get("tree_anim"), dict) and getattr(w, "node_tree", None) is not None:
                         write_anim_of(w.node_tree, v["tree_anim"])
-        _make_loose_again(values, recorded)       # D152: what was deleted since is made again first
-        for path, v in values.items():          # D133: groups no object uses
-            if path.startswith(NG_PREFIX) and isinstance(v, dict):
-                write_group(path[len(NG_PREFIX):], v)
         for path, v in values.items():          # D151: data no object or scene uses
             if path.startswith(LOOSE_PREFIXES):
                 write_loose(path, v)

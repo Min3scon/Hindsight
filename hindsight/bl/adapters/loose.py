@@ -441,6 +441,14 @@ def _make_loose_again(values: dict, recorded=None, kinds=None) -> None:
     values and nothing has its id) is made again with its name, fake user and id; the record is written
     into it by the writers that follow. A name another datablock holds gets Blender's .001.
     #253: kinds {"ng": NG_PREFIX} for the node groups an object's materials or modifiers use (object.write)."""
+    for path, m in values.items():          # one that is still there: its recorded name and fake user
+        idb = idmap.find(path[len(META_PREFIX):]) if path.startswith(META_PREFIX) and isinstance(m, (list, tuple)) else None
+        if idb is not None:
+            if idb.name != m[1]:
+                idb.name = m[1]
+                note_name(idb, m[1])
+            if idb.use_fake_user != m[2]:
+                idb.use_fake_user = m[2]
     for kind, pre in (kinds or _LOOSE_REC).items():
         for path, v in values.items():
             if not path.startswith(pre) or not isinstance(v, dict):
