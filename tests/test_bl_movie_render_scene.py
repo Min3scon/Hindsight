@@ -91,7 +91,7 @@ def props(st):
     out = {}
     for p in st.bl_rna.properties:
         k = p.identifier
-        if k == "rna_type" or p.type == "COLLECTION":
+        if k in ("rna_type", "session_uid") or p.type == "COLLECTION":
             continue
         v = getattr(st, k, None)
         if p.type == "POINTER":
@@ -146,7 +146,23 @@ def render(sc):
 def test_create_time_lapse_adds_nothing_and_keeps_the_range():
     sc = scene()
     assert not [o for o in bpy.data.objects if rigmark.is_rig(o)]
-    assert (sc.camera.name, sc.frame_start, sc.frame_end) == ("MyCam", 11, 13)
+    # OtherCam: the user's own marker takes over on the frame_set in scene()
+    assert (sc.camera.name, sc.frame_start, sc.frame_end) == ("OtherCam", 11, 13)
+
+
+def test_movie_mode_on_and_off_leaves_the_scene():
+    """#324: the user's camera was gone after three times on and off."""
+    sc = scene()
+    for m in sc.timeline_markers:
+        m.camera = None
+    sc.camera = bpy.data.objects["MyCam"]
+    sc.hindsight.movie_mode = False
+    before = written(sc)
+    for _ in range(3):
+        sc.hindsight.movie_mode = True
+        assert not [o for o in bpy.data.objects if rigmark.is_rig(o)] and sc.camera.name == "MyCam"
+        sc.hindsight.movie_mode = False
+        same(before, written(sc))
 
 
 def test_render_that_finishes():
@@ -227,7 +243,8 @@ def test_save_right_after_the_render():
     path = os.path.join(TMP, "after.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)
     same(before, written(C.scene))
-    with bpy.data.libraries.load(path) as (src, _dst):
+    other = shutil.copy(path, os.path.join(TMP, "after_copy.blend"))      # the open file can't be read as a library
+    with bpy.data.libraries.load(other) as (src, _dst):
         assert not [n for n in src.objects if n.startswith("Hindsight")], src.objects
 
 
@@ -306,7 +323,7 @@ def test_off_centre():
     _whole_in_every_frame("off_centre", [lambda c: c + (6.0, 0.0, 2.0), lambda c: c * 1.2], (40.0, -25.0, 9.0))
 
 
-for f in [test_create_time_lapse_adds_nothing_and_keeps_the_range, test_render_that_finishes,
+for f in [test_create_time_lapse_adds_nothing_and_keeps_the_range, test_movie_mode_on_and_off_leaves_the_scene, test_render_that_finishes,
           test_render_with_the_users_camera_and_lights, test_render_that_fails, test_setting_up_that_fails,
           test_render_job_cancelled, test_save_right_after_the_render, test_crash_then_open, test_no_undo_step,
           test_tiny, test_huge, test_flat, test_growing, test_off_centre]:

@@ -306,13 +306,14 @@ def begin(scene, first: int, last: int, step: int) -> None:
         "now": [scene.frame_current, scene.frame_subframe],
         "lock": scene.render.use_lock_interface,
         "step": step})
-    ensure(scene)
+    if sh.movie_camera:
+        with runtime.suspended():
+            for m in scene.timeline_markers:       # a bound marker switches the camera on any frame change,
+                m.camera = None                    # also on those ensure() makes to frame every step
     with runtime.suspended():
-        if sh.movie_camera:
-            for m in scene.timeline_markers:       # a bound marker switches the camera in the middle
-                m.camera = None
-        scene.frame_start, scene.frame_end = first, last
+        scene.frame_start, scene.frame_end = first, last       # before ensure(): it frames the steps in this range
         scene.render.use_lock_interface = True     # nobody edits, saves or undoes while it renders
+    ensure(scene)
     hold(scene)
 
 
