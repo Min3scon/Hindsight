@@ -38,8 +38,6 @@ API = 26                    # the module's API number (native/src/lib.rs) this c
 # API 18: + Journal.append_later, journal_pending, journal_drain, journal_stop, journal_writer_delay: the journal's
 #   writer thread (#153); journal_calls counts what it encoded.
 # API 19: + MeshState, History, history_setup: the history and its mesh state (history.py, #132).
-# API 26: + topo_pack_start, TopoJob, journal_remove_later, journal_remove_when_saved, journal_removals_wait: no
-#   Python thread is left.
 # API 20: + enforce, enforce_caps, enforce_tiers, total_bytes, CapsMemo, caps_sig, packer_key, store_can_gain: the
 # caps, the tiers and the caps memo (store.py, #154).
 # API 21: + Packer, packer_setup, packer_hook: the packer's thread (store.py, #155); step_parts taken unquick for it.
@@ -85,6 +83,8 @@ API = 26                    # the module's API number (native/src/lib.rs) this c
 #   memory limit; enforce(histories, settings, packer, stats) only packs (enforce_tiers) and sets stats["total"] and
 #   stats["over_limit"], its memo, changed and on_caps arguments and its list of drops gone. In the same bump, no name
 #   changed: the engine's split (#203), step encoding 5 and index format 6 (#175).
+# API 26: + topo_pack_start, TopoJob, journal_remove_later, journal_remove_when_saved, journal_removals_wait: no
+#   Python thread is left.
 
 
 class EngineMissing(ImportError):

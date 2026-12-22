@@ -62,14 +62,16 @@ def test_no_python_thread_is_started():
 
 def test_operators_while_steps_are_recorded_do_not_crash():
     ob = _setup()
+    other = bpy.data.objects.new("Other", None)
+    bpy.context.collection.objects.link(other)
     end, n = time.time() + SECONDS, 0
     while time.time() < end:
         H.fake_stroke(ob, n, n=40)
         H.commit(ob)
         runtime.pack_idle_states()
         for _ in range(20):
-            with bpy.context.temp_override(object=ob, selected_objects=[ob]):
-                bpy.ops.paint.mask_flood_fill(mode="VALUE", value=0.0)
+            with bpy.context.temp_override(object=other, active_object=other, selected_objects=[other]):
+                bpy.ops.object.select_all(action="SELECT")   # (a sculpt operator needs an undo stack: none in bpy)
         n += 1
     assert n > 10, n
     none_of_ours(f"after {n} rounds")
