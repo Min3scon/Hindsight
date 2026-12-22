@@ -207,7 +207,7 @@ def _go(h, pos):
     datarec_resolve()
     got = _pen()
     L.tick_like("look")
-    assert len(h.entries) == n and h.cursor == pos, (pos, h.cursor, n, len(h.entries))
+    assert len(h.entries) == n and h.cursor == pos, (pos, h.cursor, n, len(h.entries), str(vars(h.entries[-1]) if hasattr(h.entries[-1], "__dict__") else h.entries[-1])[:600])
     _nothing_failed(pos)
     return got
 
@@ -267,11 +267,12 @@ def test_made_in_4_2_deleted_saved_and_brought_back():
         H.fresh()
         bpy.ops.wm.open_mainfile(filepath=path)
         assert "Pen" not in D.objects
-        steps = len(globaltl.global_groups(runtime.reg(), runtime._visible_uids()))
+        groups = globaltl.global_groups(runtime.reg(), runtime._visible_uids())
+        steps = len(groups)
         runtime.global_goto(bpy.context, steps - 1)
         datarec_resolve()
         _nothing_failed("brought back")
-        assert "Pen" in D.objects and D.objects["Pen"].data is not None, (steps, list(D.objects))
+        assert "Pen" in D.objects and D.objects["Pen"].data is not None, (steps, [str(g)[:120] for g in groups], list(D.objects))
         _same_drawing(_pen(), opened, "brought back")
         assert len(histories()["Pen"].entries) == n, (n, len(histories()["Pen"].entries))
         H.fresh()                               # lets go of the file before its folder goes
