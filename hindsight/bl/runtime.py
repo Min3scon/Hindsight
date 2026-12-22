@@ -112,7 +112,8 @@ def end_paused(now: bool = False) -> None:
             continue
         if stroke_running():
             continue
-        commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True)
+        commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True,
+               user=datarec.user_edited(obj_uid(ob)))
         _PAUSED.discard(uid)
 
 
@@ -176,6 +177,9 @@ def set_registry(r: Registry) -> None:
     _WROTE.clear()
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
+    _CLEAN_ENTRY.clear()
+    datarec._WAITING.clear()
+    datarec.jumped()
     WEIGHTS_CLAMPED.clear()
     _TRACK.update(name=None, uid=None, mode=None)
     with contextlib.suppress(Exception):
@@ -531,10 +535,11 @@ def _watch_image_paint() -> bool:
         if was_in_mode:
             _DIRTY[uid] = time.time()
             _STROKE_SEEN.add(uid)      # a stroke ended: committed at once
+            datarec._STROKED.add(uid)
         else:
             ob = find_object(uid)      # D144: painted in an Image Editor, the object stays in Object Mode
             if ob is not None and ob.mode == "OBJECT":
-                commit(ob, label="Texture Paint", mode="TEXTURE_PAINT")
+                commit(ob, label="Texture Paint", mode="TEXTURE_PAINT", user=True)
     elif obj is not None and obj_uid(obj) not in _DIRTY:
         if not in_mode:
             uid = obj_uid(obj, create=True)
@@ -852,7 +857,7 @@ def _sculpt_refresh(obj) -> None:
         bpy.ops.object.mode_set(mode="SCULPT")
 
 
-def commit_edit(obj, label: str = "Edit", deep: bool = True):
+def commit_edit(obj, label: str = "Edit", deep: bool = True, user: bool = False):
     """Edit Mode step by step (Record everything on this object): record what the operation that
     just finished changed, as one step. Without it, Edit Mode is one step per visit. deep False
     (R050, after a move, rotate or scale): the topology is compared by the element counts only."""
@@ -863,7 +868,7 @@ def commit_edit(obj, label: str = "Edit", deep: bool = True):
         return None
     with suspended():
         obj.update_from_editmode()
-    return commit(obj, label=label, mode="EDIT", full=True, _edit=True, _deep=deep)
+    return commit(obj, label=label, mode="EDIT", full=True, _edit=True, _deep=deep, user=user)
 
 
 # L6: the Edit Mode cap is SETTINGS.edit_steps_max (preference "Edit Mode steps up to", default 300,000)
@@ -927,8 +932,10 @@ def _leave_shared(obj, uid) -> None:
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False):
-    """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, user: bool = False):
+    """Record what changed on obj since the last commit as ONE step. Returns the Step or None.
+
+    user: this is the user's own new edit, which may drop later steps. Anything else waits while there are some."""
     if obj is None or obj.type != "MESH":
         return None
     uid = obj_uid(obj, create=True)
@@ -953,7 +960,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _STATES[uid] = _STATES[ou]
                 return None
             _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            return commit(o, label=label, mode=mode or obj.mode, full=full, user=user)
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1050,6 +1057,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             return None
     if h is not None:
         fut = h.future_count()
+        if fut > 0 and not user:
+            _DYN_LAST[uid] = was                 # the state stays as recorded: the next edit's step holds this change too
+            tell_waiting(obj.name, fut)
+            return None
         if fut > 0:
             replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
             thr = SETTINGS.truncation_threshold
@@ -1071,7 +1082,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         else:
             step.extra = dict(step.extra or {}, op=group[0])
     at = h.cursor
-    removed = h.push(step)
+    removed = h.push(step, user=user)
     _apply_to_state(st, step)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
@@ -1117,7 +1128,17 @@ def _revert(obj, st: MeshState, step: Step) -> None:
         _write_state(obj, st, {"__TOPO__"})
 
 
-def _ask_truncate(n: int) -> None:
+WAITING_TEXT = "{name} changed while {n} later steps are ahead. They are kept: the change is recorded with your next edit"
+
+
+def tell_waiting(name: str, n: int) -> None:
+    text = WAITING_TEXT.format(name=name, n=n)
+    log.info(text)
+    with contextlib.suppress(Exception):
+        flash_status("Hindsight: " + text, 10.0)
+
+
+def _ask_truncate(n: int, kept: bool = False) -> None:
     if bpy.app.background:
         return
     try:
@@ -1126,7 +1147,7 @@ def _ask_truncate(n: int) -> None:
         area = next((a for a in win.screen.areas if a.type == "VIEW_3D"), None)
         region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
         with bpy.context.temp_override(window=win, area=area, region=region):
-            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n)
+            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n, kept=kept)
     except Exception as e:
         log.error_once(("truncate_dialog", str(e)), f"could not show the new-branch dialog: {e}", e)
 
@@ -1135,11 +1156,11 @@ def confirm_truncate(obj) -> int:
     """User confirmed: drop the future steps. They then repeat their stroke."""
     h = history_of(obj)
     uid = obj_uid(obj)
-    _PENDING_TRUNCATE.pop(uid, None)
-    if h is None:
-        return 0
+    asked = _PENDING_TRUNCATE.pop(uid, None)
+    if h is None or (asked is not None and asked != h.future_count()):
+        return 0                             # the cursor moved since the question: it was about other steps
     at = h.cursor
-    n = len(h.truncate_future())
+    n = len(h.truncate_future(user=True))
     if n:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
     tag_redraw_all()
@@ -1211,7 +1232,9 @@ def _enter(obj) -> None:
     if obj.mode == "EDIT":
         if st is None or not st.counts:
             ensure_state(obj)
-        elif h is not None and h.enabled and edit_steps_on(obj):
+        elif h is not None and h.enabled and not edit_steps_on(obj):
+            note_entry(obj)
+        elif h is not None and h.enabled:
             # Edit Mode step by step: changes made outside the history are their own step first,
             # so the first Edit Mode step holds only that operation.
             commit(obj, label="Changes Outside History", mode="OBJECT", full=True, _edit=True)
@@ -1231,6 +1254,30 @@ def _enter(obj) -> None:
         refresh_images(obj)
 
 
+# uid -> was the mesh as recorded when this Edit Mode visit began? Then all that differs at its end is the user's edit
+_CLEAN_ENTRY: dict = {}
+
+
+def note_entry(obj) -> None:
+    """Edit Mode begins with later steps ahead: a difference that is there already isn't an edit of this visit."""
+    uid, h = obj_uid(obj), history_of(obj)
+    st = _STATES.get(uid)
+    _CLEAN_ENTRY.pop(uid, None)
+    if h is None or not h.future_count() or st is None or not st.counts:
+        return
+    with suspended():
+        obj.update_from_editmode()
+        me = obj.data.copy()
+        try:
+            _CLEAN_ENTRY[uid] = _observe(obj, st, True, "", "EDIT", me=me) is None
+        finally:
+            bpy.data.meshes.remove(me)
+
+
+def edited_here(obj) -> bool:
+    return _CLEAN_ENTRY.pop(obj_uid(obj), False) or datarec.user_edited(obj_uid(obj))
+
+
 def check_mode_transition() -> None:
     if _SUSPEND[0]:
         return
@@ -1248,9 +1295,9 @@ def check_mode_transition() -> None:
         if _mesh_owned_elsewhere(prev):
             ensure_state(prev, refresh=True)    # D39: the mesh's owner records this visit
         else:
-            commit(prev, label="Edit Mode", mode="EDIT", full=True)
+            commit(prev, label="Edit Mode", mode="EDIT", full=True, user=edited_here(prev))
     elif prev is not None and pmode in RECORD_MODES and obj_uid(prev) in _DIRTY:
-        commit(prev, mode=pmode)
+        commit(prev, mode=pmode, user=datarec.user_edited(obj_uid(prev)))
     if prev is not None and pmode in RECORD_MODES and prev.mode != pmode and obj_uid(prev) in _SHAPES_STALE:
         refresh_extras(prev, shapes_only=True)
     if obj is not None and obj.type == "MESH" and mode in TRACK_MODES and (mode != "TEXTURE_PAINT" or texture_on()) \
@@ -1298,6 +1345,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
                     _DIRTY[uid] = time.time()
                     if stroke_running():
                         _STROKE_SEEN.add(uid)
+                        datarec._STROKED.add(uid)
                 break
     check_mode_transition()
 
@@ -1330,7 +1378,7 @@ def _commit_dirty(wait: float) -> None:
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
                 continue
-            commit(ob)
+            commit(ob, user=uid in _STROKE_SEEN or datarec.user_edited(uid))
 
 
 # R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper
@@ -1639,7 +1687,7 @@ def _keep_open_edits(uids) -> bool:
         found = True
         with suspended():
             bpy.ops.object.mode_set(mode="OBJECT")
-        commit(ob, label="Edit Mode", mode="EDIT", full=True)
+        commit(ob, label="Edit Mode", mode="EDIT", full=True, user=edited_here(ob))
         with suspended():
             bpy.ops.object.mode_set(mode="EDIT")
     return found
@@ -1814,7 +1862,16 @@ def goto(context, pos: int, final: bool = True) -> None:
         held = _leave_edit_for_push(context, final)
         _goto_history(h, pos, final)
         _reenter_edit(context, held)
+        _jump_ended(context)
     tag_redraw_all()
+
+
+def _jump_ended(context) -> None:
+    """What was edited before this jump says nothing about a difference found after it."""
+    datarec.jumped()
+    ob = _ctx_active(context)
+    if ob is not None and ob.type == "MESH" and ob.mode == "EDIT":
+        note_entry(ob)
 
 
 def _mesh_editor(ob):
@@ -1840,7 +1897,7 @@ def _leave_edit_for_push(context, final: bool):
         return None
     with suspended():
         bpy.ops.object.mode_set(mode="OBJECT")
-    commit(ob, label="Edit Mode", mode="EDIT", full=True)
+    commit(ob, label="Edit Mode", mode="EDIT", full=True, user=edited_here(ob))
     return ob.name
 
 
@@ -2012,6 +2069,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
         if datarec.push_undo():
             datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
     _reenter_edit(context, held)
+    _jump_ended(context)
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
         if piv is not None:
@@ -2433,7 +2491,7 @@ def _restore_missing_refs(u, miss) -> None:
 def turn_off(context, obj) -> None:
     uid = obj_uid(obj, create=True)
     if uid in _STATES and obj.mode in RECORD_MODES and uid in _DIRTY:
-        commit(obj)
+        commit(obj, user=uid in _STROKE_SEEN or datarec.user_edited(uid))
     h = _REG.history_for(uid)
     if h is None:
         h = _REG.create(uid)

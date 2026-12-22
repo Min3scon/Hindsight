@@ -124,7 +124,8 @@ def fake_stroke(obj, seed, n=50, channel="position"):
 
 
 def commit(obj, **kw):
-    return runtime.commit(obj, **kw)
+    """The end of a stroke: the user's own edit."""
+    return runtime.commit(obj, **{"user": True, **kw})
 
 
 def snapshot(obj):

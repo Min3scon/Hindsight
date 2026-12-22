@@ -94,10 +94,10 @@ def join_with_history(context) -> bool:
     # (1) leave non-object modes and commit pending changes
     if A.mode == "EDIT":
         _set_mode("OBJECT")
-        runtime.commit(A, label="Edit Mode", mode="EDIT", full=True)
+        runtime.commit(A, label="Edit Mode", mode="EDIT", full=True, user=True)
     elif A.mode != "OBJECT":
         if A.mode in runtime.RECORD_MODES:
-            runtime.commit(A)
+            runtime.commit(A, user=True)
         _set_mode("OBJECT")
     members = [A] + others
     for o in members:
@@ -105,7 +105,7 @@ def join_with_history(context) -> bool:
         h = R.history_for(uid)
         if h is not None and h.future_count():
             at = h.cursor
-            h.truncate_future()     # the join is a new action: redo steps go, like any new step
+            h.truncate_future(user=True)     # the join is a new action: redo steps go, like any new step
             runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
@@ -211,7 +211,7 @@ def join_with_history(context) -> bool:
                        "target_materials_after": _mat_names(A.data),
                        SNAPSHOTS_KEY: snaps})
     at = hist.cursor
-    hist.push(step)
+    hist.push(step, user=True)
     entry = hist.entries[-1]
     runtime._journal("STEP", {"hist": hist.uid, "at": at}, runtime.step_payload(entry))
 

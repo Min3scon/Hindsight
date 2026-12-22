@@ -245,7 +245,13 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     st = runtime._STATES.get(uid)
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
-    r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
+    from . import datarec
+    user = uid in runtime._STROKE_SEEN or datarec.user_edited(uid)
+    h = runtime.history_of(obj)
+    if h is not None and h.future_count() and not user:
+        runtime.tell_waiting(obj.name, h.future_count())
+        return None                              # it waits: _BASE stays, so the next visit's step holds it
+    r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step, user=user)
     runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
     _BASE[uid] = (digest, after)
     return r
