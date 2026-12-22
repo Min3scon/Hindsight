@@ -29,6 +29,8 @@ namespace Hindsight.Data
         private bool disposed;
         public long Count { get; private set; }
         public long IncompleteTailBytes { get; private set; }
+        /// <summary>Why a journal open for reading only stops before its end, or null. The records before it are read (#369).</summary>
+        public string Damage { get; private set; }
 
         public HistoryJournal(string path, bool readOnly = false)
         {
@@ -79,11 +81,16 @@ namespace Hindsight.Data
                     while (stream.Position < stream.Length)
                     {
                         long offset = stream.Position;
-                        var entry = ReadFrame(reader, out bool incomplete);
+                        HistoryEntry entry = null;
+                        bool incomplete;
+                        try
+                        {
+                            entry = ReadFrame(reader, out incomplete);
+                            if (!incomplete && (entry.Sequence != Count + 1 || !(readOnly ? seenIds.Add(entry.Record.Id) : !offsets.ContainsKey(entry.Record.Id))))
+                                throw new InvalidDataException("A step is missing or appears twice.");
+                        }
+                        catch (InvalidDataException e) when (readOnly && Count > 0) { Damage = e.Message; incomplete = true; }
                         if (incomplete) { IncompleteTailBytes = stream.Length - offset; indexedLength = offset; break; }
-                        bool uniqueId = readOnly ? seenIds.Add(entry.Record.Id) : !offsets.ContainsKey(entry.Record.Id);
-                        if (entry.Sequence != Count + 1 || !uniqueId)
-                            throw new InvalidDataException("A step is missing or appears twice.");
                         if (!readOnly) offsets.Add(entry.Record.Id, offset);
                         sequenceOffsets.Add(offset);
                         HistoryRecord indexedRecord = readOnly ? deletionPolicy.Apply(entry.Record) : entry.Record;
@@ -240,7 +247,7 @@ namespace Hindsight.Data
         private void RefreshReadIndex()
         {
             long length = stream.Length;
-            if (length <= indexedLength) return;
+            if (length <= indexedLength || Damage != null) return;
             if (IncompleteTailBytes > 0) IncompleteTailBytes = 0;
             stream.Position = indexedLength;
             using (var reader = new BinaryReader(stream, HistoryCodec.Utf8, true))
