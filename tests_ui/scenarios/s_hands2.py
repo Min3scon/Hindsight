@@ -13,6 +13,8 @@ def pick(d, name):
         ob = bpy.data.objects[name]
         bpy.context.view_layer.objects.active = ob
         ob.select_set(True)
+        bpy.ops.view3d.view_selected()
+        bpy.ops.ed.undo_push(message="Pick " + name)   # a click pushes one; a scripted operator does not
 
 
 def run(d):
@@ -34,9 +36,8 @@ def run(d):
         yield from C.real_stroke(d, k)
     pick(d, "Two")                               # straight after a stroke
     C.set_mode(d, "SCULPT")
-    with d.override():
-        bpy.ops.view3d.view_selected()
     yield 0.5
+    d.shot("second_object")
     for k in range(3):
         yield from C.real_stroke(d, k)
     yield from H.walk(d, "second object")
@@ -58,6 +59,8 @@ def run(d):
     yield 1.0
     back = "One" in bpy.context.scene.objects
     d.check("X deletes the object and Ctrl+Z brings it back", gone and back, (gone, back))
+    if not back:
+        return
     if back:
         pick(d, "One")
         yield 0.3

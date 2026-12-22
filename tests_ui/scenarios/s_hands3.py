@@ -33,14 +33,17 @@ def run(d):
     path = H.PATH(d, "hands3.blend")
     with d.override():
         bpy.ops.wm.save_as_mainfile(filepath=path)
-    for _ in range(3):
-        sh.movie_mode = True
-        yield 0.4
-        sh.movie_mode = False
-        yield 0.4
+    for n in range(3):
+        for on in (True, False):
+            d.log("toggle", n, on, "global", sh.use_global)
+            sh.movie_mode = on
+            yield 0.4
+            d.log("scene camera", bpy.context.scene.camera)
     d.check("Movie Mode on and off three times leaves camera, lights and frames as they were", own() == before,
             (before, own()))
     d.check("and the mesh", H.h() == end, C.info(d))
+    sh.use_global = True                         # the time lapse needs it
+    yield 0.4
     sh.movie_mode = sh.movie_camera = sh.movie_lighting = True
     yield 0.8
     d.shot("movie")
