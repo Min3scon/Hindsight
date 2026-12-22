@@ -595,6 +595,120 @@ def test_objects_added_and_deleted_ahead_come_back_after_a_change_while_back():
     assert scene_now() == now and bpy.context.scene.render.resolution_x == 321
 
 
+def scene_states():
+    return {o.name: O.object_state(o, derived=False) for o in bpy.data.objects}
+
+
+def where():
+    """(position of the global slider, its last position)."""
+    vis = runtime._visible_uids()
+    groups = runtime._groups(vis)
+    return runtime._gpos(vis, groups), len(groups)
+
+
+def global_back_and_opened_again(make, p, change, new=True, **k):
+    """#459: global history on, the steps of make(), back to position p, saved, change() without Hindsight, opened. The
+    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was."""
+    setup()
+    runtime.set_global(C, True)
+    make()
+    n = where()[1]
+    states = []
+    for g in range(n + 1):
+        runtime.global_goto(C, g)
+        states.append(scene_states())
+    runtime.global_goto(C, p)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
+    saved = {}
+
+    def changed():
+        change()
+        bpy.context.view_layer.update()
+        saved.update(scene_states())
+    save_and_change_outside(path, changed, **k)
+    end = (n + 1, n + 1) if new else (p, n)
+    for again in (False, True):
+        assert scene_states() == saved, "opening the file changes nothing in it"
+        assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}"
+        for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
+            runtime.global_goto(C, g)
+            want, got = saved if g == end[0] else states[g], scene_states()
+            diff = [(o, q, got[o].get(q), v) for o in got.keys() & want.keys() for q, v in want[o].items() if got[o].get(q) != v]
+            assert got == want, f"global position {g}: {sorted(got)}, not {sorted(want)}; {str(diff)[:500]}"
+        if not again:
+            path = path.replace("global", "again")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+
+
+def head_and_copy():
+    """The five steps of the try by hand: the copy is the last."""
+    for o in (T.translate("A", (1, 0, 0)), T.rotate("A", 0.5), T.resize("A", 1.5), T.shade("A", True), T.duplicate("A")):
+        op(o)
+
+
+def copy_with_steps_and_b_deleted():
+    """Ahead: a copy with steps of its own (values and mesh), B moved and then deleted."""
+    for o in (T.translate("A", (1, 0, 0)), T.duplicate("A"), T.translate("A.001", (3, 0, 0)), T.edit_ops("A.001", 2)[0],
+              T.leave_edit("A.001"), T.translate("B", (0, 2, 0)), T.delete(["B"])):
+        op(o)
+
+
+def test_global_values_changed_while_back():
+    global_back_and_opened_again(head_and_copy, 2, move_outside)
+
+
+def test_global_mesh_changed_while_back():
+    global_back_and_opened_again(head_and_copy, 2, move_a_vertex)
+
+
+def test_global_mesh_changed_while_back_without_a_backup():
+    global_back_and_opened_again(head_and_copy, 2, move_a_vertex, keep_backup=False)
+
+
+def test_global_mesh_and_values_changed_while_back():
+    global_back_and_opened_again(head_and_copy, 2, lambda: (move_outside(), move_a_vertex()))
+
+
+def test_global_nothing_changed_while_back():
+    global_back_and_opened_again(head_and_copy, 2, lambda: None, new=False)
+
+
+def test_global_only_another_version_while_back():
+    """Nobody changed anything, but this Blender reads a value the file wasn't saved with."""
+    real, capture = runtime.saved_prints, []
+
+    def other_version():
+        out = real()
+        for rec in out.values():
+            if isinstance(rec, dict) and rec.get("values") and not capture:
+                rec["values"] = [*rec["values"], ["rna", "a_setting_of_another_version", 1.0]]
+                capture.append(1)
+        return out
+    runtime.saved_prints = other_version
+    try:
+        global_back_and_opened_again(head_and_copy, 2, lambda: None)
+    finally:
+        runtime.saved_prints = real
+
+
+def test_global_objects_added_and_deleted_ahead_with_their_own_steps():
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 1, move_outside)
+
+
+def test_global_the_object_deleted_ahead_is_the_one_changed():
+    def change():
+        bpy.data.objects["B"].location.z += 4
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 1, change)
+
+
+def test_global_between_the_steps_of_the_copy():
+    """The copy is in the file, with only some of its steps, and is what changed."""
+    def change():
+        bpy.data.objects["A.001"].location.z += 4
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, change)
+
+
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
            test_mesh_changed_without_hindsight, test_mesh_changed_without_hindsight_bridged_by_the_backup,
            test_saving_normally_never_raises_the_alarm,
@@ -611,6 +725,15 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_joined_ahead_and_mesh_changed_while_back_keeps_the_steps,
            test_nothing_changed_while_back_stays_at_the_position,
            test_another_blenders_values_while_back_keep_the_steps_ahead,
-           test_objects_added_and_deleted_ahead_come_back_after_a_change_while_back):
+           test_objects_added_and_deleted_ahead_come_back_after_a_change_while_back,
+           test_global_values_changed_while_back,
+           test_global_mesh_changed_while_back,
+           test_global_mesh_changed_while_back_without_a_backup,
+           test_global_mesh_and_values_changed_while_back,
+           test_global_nothing_changed_while_back,
+           test_global_only_another_version_while_back,
+           test_global_objects_added_and_deleted_ahead_with_their_own_steps,
+           test_global_the_object_deleted_ahead_is_the_one_changed,
+           test_global_between_the_steps_of_the_copy):
     H.run(fn)
 H.finish()
