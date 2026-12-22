@@ -2000,6 +2000,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     for m in states:
         datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])
+    if any("data" in datarec.split_keys(k)[1].get("rna", ()) for k in changes.values()):
+        datarec._refresh_mesh_users(kept=set(states))    # or a change of the mesh it uses now is not seen as its own
+    datarec.reference(h)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
