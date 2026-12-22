@@ -1881,6 +1881,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         if final:
             _push_jump(acc, acc["vb"], acc["va"])
         return changes
+    pos = max(0, min(int(pos), len(h.entries)))
     lo, hi = h.reach()
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = _multires_stops(h, max(lo, min(pos, hi)))
