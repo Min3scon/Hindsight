@@ -106,7 +106,7 @@ def test_every_kind_of_failure_is_named():
                                                             "test_left.py", "test_mute.py"], (jobs, summary)
         assert "test_known.py" in known and "test_known.py" not in failed, (jobs, summary)
         assert "    FAIL y \u2192" in out and "stopped at the time limit of 6 s" in out, (jobs, out)
-        assert ("headless-" in out) == (jobs == "4"), (jobs, "--jobs did not reach the runner")
+        assert ("-test_fail" in out) == (jobs == "4"), (jobs, "--jobs did not reach the runner")
 
 
 def test_green_red_and_nothing():
