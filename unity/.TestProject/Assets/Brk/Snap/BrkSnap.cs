@@ -106,9 +106,18 @@ namespace Brk
             var d = new List<string>();
             // The lighting settings are only in a snapshot taken while its scene was the active one.
             bool lit = want.Keys.Any(k => k[0] == '~') && got.Keys.Any(k => k[0] == '~');
-            foreach (var p in want) if (p.Key[0] == '~' && !lit) continue; else if (!got.TryGetValue(p.Key, out string v)) d.Add(p.Key + ": want " + Cut(p.Value) + ", gone"); else if (v != p.Value) d.Add(p.Key + ": want " + Cut(p.Value) + ", got " + Cut(v));
+            foreach (var p in want) if (p.Key[0] == '~' && !lit) continue; else if (!got.TryGetValue(p.Key, out string v)) d.Add(p.Key + ": want " + Cut(p.Value) + ", gone"); else if (v != p.Value && !Alike(p.Key, p.Value, v)) d.Add(p.Key + ": want " + Cut(p.Value) + ", got " + Cut(v));
             foreach (var p in got) if (p.Key[0] == '~' && !lit) continue; else if (!want.ContainsKey(p.Key)) d.Add(p.Key + ": extra " + Cut(p.Value));
             return d;
+        }
+        /// <summary>A reference to a deleted object that comes back as None, and a rotation Unity normalised again (one float step), lose nothing.</summary>
+        private static bool Alike(string key, string want, string got)
+        {
+            if (want == "<missing>" && got == "none") return true;
+            if (!key.EndsWith("m_LocalRotation")) return false;
+            string[] a = want.Split(','), b = got.Split(',');
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            return a.Length == b.Length && !a.Where((x, i) => Math.Abs(double.Parse(x, c) - double.Parse(b[i], c)) > 1e-6).Any();
         }
         private static string Cut(string s) => s.Length > 90 ? s.Substring(0, 90) + "..." : s;
 

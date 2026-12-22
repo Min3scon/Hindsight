@@ -220,6 +220,55 @@ namespace Brk
         }
         private IEnumerator Edits(Scene scene, int n) { for (int i = 0; i < n; i++) yield return Edit(scene); }
 
+        private static string Kinds(Scene scene)
+        {
+            var kinds = new List<string>();
+            using (var history = new HindsightSceneHistory(Writer, Id(scene))) for (int i = 0; i < history.Count; i++) kinds.Add(history.ReadAt(i).Kind);
+            return string.Join(", ", kinds);
+        }
+        private static string Roots(Scene scene) => string.Join(" ", scene.GetRootGameObjects().Select(g => g.name + "@" + g.transform.GetSiblingIndex()));
+
+        // ---- Verdicts: the smallest sequence of each problem of the first round
+
+        [UnityTest] public IEnumerator Verdict_PlayModeSteps([Values(0, 1, 2, 3)] int how)
+        {
+            Begin("Verdict_PlayModeSteps", how); Scene scene = New(); yield return Start(scene);
+            yield return Do(scene, "a cube", () => Put("HS_a"));
+            EditorSettings.enterPlayModeOptionsEnabled = true; EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload;
+            yield return new EnterPlayMode(false);
+            GameObject a = GameObject.Find("HS_a");
+            if (how == 1) a.transform.position = Vector3.one * 77;
+            if (how == 2) { Undo.RecordObject(a.transform, "Play"); a.transform.position = Vector3.one * 77; }
+            if (how == 3) Put("HS_made_in_play");
+            for (double t = EditorApplication.timeSinceStartup + 1; EditorApplication.timeSinceStartup < t;) yield return null;
+            yield return new ExitPlayMode(); scene = SceneManager.GetActiveScene(); yield return Settle(scene);
+            Say("steps: " + Kinds(scene));
+            if (Jumps.Position(Id(scene)) != s.marks.Last().step) Bad("STEPS Play Mode moved the position to " + Jumps.Position(Id(scene)));
+            End();
+        }
+        [UnityTest] public IEnumerator Verdict_ReferenceToADeletedObject()
+        {
+            Begin("Verdict_Reference", 0); Scene scene = New(); yield return Start(scene);
+            yield return Do(scene, "a target and a script that names it", () => { GameObject t = Put("HS_target"); Undo.AddComponent<BrkMover>(Put("HS_m")).target = t; });
+            yield return Do(scene, "delete the target", () => Undo.DestroyObjectImmediate(GameObject.Find("HS_target")));
+            yield return Walk(scene); End();
+        }
+        [UnityTest] public IEnumerator Verdict_RootOrder()
+        {
+            Begin("Verdict_RootOrder", 0); Scene scene = New(); yield return Start(scene);
+            for (int i = 0; i < 3; i++) { int n = i; yield return Do(scene, "object " + n, () => Put("HS_" + n)); }
+            yield return Do(scene, "the last one first", () => Undo.SetSiblingIndex(GameObject.Find("HS_2").transform, 0, "Order"));
+            Say("before the jump: " + Roots(scene)); Jumps.JumpTo(Id(scene), Jumps.Position(Id(scene)) - 1, Jumps.Branch(Id(scene))); Say("after the jump: " + Roots(scene));
+            yield return Walk(scene); End();
+        }
+        [UnityTest] public IEnumerator Verdict_ManagedReference()
+        {
+            Begin("Verdict_ManagedReference", 0); Scene scene = New(); yield return Start(scene);
+            yield return Do(scene, "a script", () => Undo.AddComponent<BrkMover>(Put("HS_m")));
+            foreach (int n in new[] { 501, 505 }) yield return Do(scene, "a new shape " + n, () => { BrkMover m = GameObject.Find("HS_m").GetComponent<BrkMover>(); Undo.RecordObject(m, "Shape"); m.shape = new BrkMover.Round { radius = n }; });
+            yield return Walk(scene); End();
+        }
+
         // ---- Cases
 
         [UnityTest, Timeout(1800000)] public IEnumerator RandomDriver([ValueSource(nameof(Seeds))] int seed)
@@ -281,7 +330,7 @@ namespace Brk
 
         [UnityTest, Timeout(1800000)] public IEnumerator PlayModeReloadOn([ValueSource(nameof(Seeds))] int seed)
         {
-            if (!Parked) { Begin("PlayModeReloadOn", seed); New(); yield return Start(SceneManager.GetActiveScene()); yield return Edits(SceneManager.GetActiveScene(), 4); yield return SaveAndReopen(SceneManager.GetActiveScene(), _ => { }); EditorSettings.enterPlayModeOptionsEnabled = false; Park(); yield return new EnterPlayMode(true); }
+            if (!Parked) { Begin("PlayModeReloadOn", seed); New(); yield return Start(SceneManager.GetActiveScene()); yield return Edits(SceneManager.GetActiveScene(), 4); yield return SaveAndReopen(SceneManager.GetActiveScene(), x => Remember(x, Snap.Take(x))); EditorSettings.enterPlayModeOptionsEnabled = false; Park(); yield return new EnterPlayMode(true); }
             Resume(); PlayEdits(); Park(); yield return new ExitPlayMode();
             Resume(); yield return AfterPlay(); End();
         }
@@ -301,7 +350,7 @@ namespace Brk
         {
             Scene scene = SceneManager.GetActiveScene(); yield return Settle(scene);
             Mark last = s.marks.Last(); Same(Snap.Load(last.file), scene, "after Play Mode");
-            if (Jumps.Position(Id(scene)) != last.step) Bad("STEPS Play Mode moved the position from " + last.step + " to " + Jumps.Position(Id(scene)));
+            if (Jumps.Position(Id(scene)) != last.step) Bad("STEPS Play Mode moved the position from " + last.step + " to " + Jumps.Position(Id(scene)) + "; steps: " + Kinds(scene));
             yield return Edits(scene, 2); yield return Walk(scene); yield return UndoWorks(scene);
         }
 
