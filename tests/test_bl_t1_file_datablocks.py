@@ -886,7 +886,29 @@ def test_a_file_starts_without_the_dna_records_of_the_one_before():
     assert loose._with_dna(rec, {}, None) is None
 
 
-REVIEW = [test_going_back_over_deleting_a_world_makes_no_material,
+def test_a_damaged_snapshot_record_is_left_out_and_said_once():
+    """A record that is cut, or holds something else than text, stopped the read of the loose data."""
+    from hindsight.bl import log
+    from hindsight.bl.adapters import loose
+    from hindsight.bl.adapters.keys import DNA_PREFIX, SNAP_PREFIX
+    sc, st, u, good, _dna = _made_with_dna()
+    for i, bad in ((2, good[2][:len(good[2]) // 2]), (2, good[2][:-3]), (2, 7), (1, 7), (1, [good[1]])):
+        rec = [*good[:i], bad, *good[i + 1:]]
+        st.values[("scene", SNAP_PREFIX + u)] = rec
+        log.forget()
+        log._LINES.clear()
+        for _ in range(2):
+            loose.forget_snapshots()            # as when the file is opened
+            out = loose.scene_loose(sc)
+            now = out[SNAP_PREFIX + u]
+            assert now != rec and loose._with_dna(now, out, None) is not None, (i, str(bad)[:20])
+        said = [x for x in log._LINES if "Made" in x and " ERROR " in x]
+        assert len(said) == 1, (i, str(bad)[:20], said)
+        assert DNA_PREFIX + now[1] in out
+
+
+REVIEW = [test_a_damaged_snapshot_record_is_left_out_and_said_once,
+          test_going_back_over_deleting_a_world_makes_no_material,
           test_a_dna_record_is_used_only_when_its_id_is_its_hash,
           test_a_dna_record_of_another_blender_is_kept_as_recorded,
           test_a_file_starts_without_the_dna_records_of_the_one_before, test_made_again_uses_the_objects_it_used,
