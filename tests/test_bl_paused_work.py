@@ -260,7 +260,7 @@ def test_the_sidebar_slider_compares_once_a_drag():
         for t in (1, 3, 4, 0):
             slider_prop._set(None, t)
         assert len(seen) == 1, len(seen)
-        runtime._DRAG[1] -= 1              # the mouse rested: anything can have happened since
+        runtime._LAST_DRAG[1] -= 1              # the mouse rested: anything can have happened since
         slider_prop._set(None, 2)
         assert len(seen) == 2, len(seen)
         runtime.from_ui = ui               # a script: compared every time
