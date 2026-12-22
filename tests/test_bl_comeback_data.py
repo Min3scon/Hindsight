@@ -202,16 +202,29 @@ def test_mesh_deleted_comes_back_dressed():
     replay(dressed, move("A"), remove_data("A"), move("Z"))
 
 
-def test_shared_mesh_deleted():
-    """20 times, with ids that sort both ways round: which object the mesh is taken from was up to their random ids."""
+def _shared(n):
+    """A and B use one mesh. By round n their ids sort one way round or the other: nothing may hang on random ids."""
     from hindsight.bl import idmap
+
+    def share():
+        b = cube("B", 9.0)
+        b.data = ob("A").data
+        for name, c in zip("AB", "abab"[n % 2:]):
+            ob(name)[idmap.UID_PROP] = f"{c}{n:031d}"
+    return share
+
+
+def test_shared_mesh_deleted():
     for n in range(20):
-        def share():
-            b = cube("B", 9.0)
-            b.data = ob("A").data
-            for name, c in zip("AB", "abab"[n % 2:]):
-                ob(name)[idmap.UID_PROP] = f"{c}{n:031d}"
-        replay(share, ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
+        replay(_shared(n), ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
+
+
+def test_shared_mesh_deleted_after_its_first_owner():
+    """A recorded the mesh and is gone; B recorded on. The mesh comes back as B knew it, not as A left it."""
+    for n in range(20):
+        replay(_shared(n), ("Subdivide A", lambda: subdivide("A")),
+               ("Delete A", lambda: D.objects.remove(ob("A"))),
+               ("Subdivide B", lambda: subdivide("B")), remove_data("B"), move("Z"))
 
 
 def _other(add, dress):
