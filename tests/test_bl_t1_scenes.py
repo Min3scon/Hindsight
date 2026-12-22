@@ -313,6 +313,86 @@ def test_a_scene_and_its_view_layer_renamed():
         assert names() == states[i], (i, names(), states[i])
 
 
+def _with_linked(tmp):
+    """A scene, everything recorded, with a linked object that has no id, one that has its own file's id, and a linked collection."""
+    L.fresh_scene()
+    a, b, c = (bpy.data.objects.new(n, None) for n in ("LibPlain", "LibWithId", "LibInside"))
+    b[idmap.UID_PROP] = idmap.new_uid()
+    coll = bpy.data.collections.new("LibColl")
+    coll.objects.link(c)
+    lib = os.path.join(tmp, "lib.blend")
+    bpy.data.libraries.write(lib, {a, b, coll})
+    L.fresh_scene()
+    with bpy.data.libraries.load(lib, link=True) as (_src, dst):
+        dst.objects, dst.collections = ["LibPlain", "LibWithId"], ["LibColl"]
+    root = bpy.context.scene.collection
+    for ob in dst.objects:
+        root.objects.link(ob)
+    root.children.link(dst.collections[0])
+    L.track_all()
+    L.tick_like("baseline")
+
+
+def _look_linked():
+    sc = bpy.context.scene
+    return sorted((o.name, o.library is not None) for o in sc.objects), sc.render.resolution_x
+
+
+def _add_mine():
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("Mine", None))
+
+
+def _steps(*ops):
+    states, seqs = [_look_linked()], [L.max_seq()]
+    for fn in ops:
+        fn()
+        L.tick_like("op")
+        states.append(_look_linked())
+        seqs.append(L.max_seq())
+    assert len(set(seqs)) == len(seqs), seqs            # each one is a step
+    return states, seqs
+
+
+def test_a_jump_leaves_linked_objects_in_the_scene():
+    """#521: a jump over adding or deleting an object took linked objects out of the scene, for good."""
+    tmp = tempfile.mkdtemp(prefix="hs_scenes_linked_")
+    try:
+        _with_linked(tmp)
+        states, seqs = _steps(_add_mine, lambda: bpy.data.objects.remove(bpy.data.objects["Mine"]))
+        assert sum(linked for _name, linked in states[0][0]) == 3, states[0]
+        _walk(states, seqs, look=_look_linked)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_a_scene_with_linked_objects_is_still_recorded_after_a_jump():
+    """#521: a jump back over adding an object ended the recording of the scene for the session, when it held a linked
+    object without an id: later steps were missing, and the file was saved with no note of the scene."""
+    tmp = tempfile.mkdtemp(prefix="hs_scenes_linked_")
+    try:
+        _with_linked(tmp)
+        states, seqs = _steps(_add_mine)
+        L.goto_after(seqs[0])
+        L.goto_after(seqs[1])
+
+        def wider():
+            bpy.context.scene.render.resolution_x = 321
+        wider()
+        L.tick_like("wider")
+        states.append(_look_linked())
+        seqs.append(L.max_seq())
+        assert seqs[2] > seqs[1], "the change after the jump isn't recorded"
+        assert runtime.saved_prints()[idmap.uid_of(bpy.context.scene)]["values"], "saved with no note of the scene"
+        path = os.path.join(tmp, "f.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        assert L.max_seq() == seqs[2], (L.max_seq(), seqs)
+        _walk(states, seqs, "reopened", look=_look_linked)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_the_tooltip_names_the_window_layout():
     text = bpy.ops.hindsight.record_file.get_rna_type().description
     assert "the window layout (workspaces, screens)" in text, text
@@ -343,4 +423,6 @@ if __name__ == "__main__":
     H.run(test_a_scene_and_its_view_layer_renamed)
     H.run(test_the_tooltip_names_the_window_layout)
     H.run(test_the_window_layout_cant_be_put_back)
+    H.run(test_a_jump_leaves_linked_objects_in_the_scene)
+    H.run(test_a_scene_with_linked_objects_is_still_recorded_after_a_jump)
     H.finish()
