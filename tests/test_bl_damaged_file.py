@@ -25,7 +25,7 @@ from hindsight.bl import persistence, runtime
 C = bpy.context
 STEPS = 6
 N = int(os.environ.get("HS_DAMAGE_N", "300"))
-LIMIT = 480             # seconds for the loop: what isn't done by then is left out, and the count says so
+LIMIT = 900             # seconds for the loop: what isn't done by then is left out, and the count says so
 TMP = tempfile.mkdtemp(prefix="hs_damaged_")
 GOOD = os.path.join(TMP, "good.blend")
 
@@ -62,6 +62,11 @@ def make_good():
     ob["faces"] = len(ob.data.polygons)
     save(GOOD)
     np.save(os.path.join(TMP, "shapes.npy"), np.array(shapes))
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    subprocess.run(["git", "-C", root, "archive", "--format=zip", "-o", os.path.join(TMP, "old.zip"),
+                    "origin/claude/lucid-brahmagupta-9gsdsn", "hindsight", "tests"], check=True)
+    shutil.unpack_archive(os.path.join(TMP, "old.zip"), os.path.join(TMP, "old"))
+    shutil.copy(os.path.abspath(__file__), os.path.join(TMP, "old", "tests"))
 
 
 # ------------------------------------------------------------------- in a Blender of its own
@@ -165,14 +170,14 @@ def broken(path):
     return got
 
 
-def child(*args):
+def child(*args, script=os.path.abspath(__file__)):
     """The child's result, or None when its Blender ended before it had one."""
     d = tempfile.mkdtemp(dir=TMP)
     out, err = os.path.join(d, "out.json"), os.path.join(d, "err.txt")
     exe = bpy.app.binary_path
     cmd = [exe, "-b", "--factory-startup", "--python"] if exe else [sys.executable]
     with open(err, "wb") as fh:
-        p = subprocess.Popen(cmd + [os.path.abspath(__file__), "--", "child", GOOD, out, *args],
+        p = subprocess.Popen(cmd + [script, "--", "child", GOOD, out, *args],
                              stdout=subprocess.DEVNULL, stderr=fh)
         try:
             p.wait(timeout=120)
@@ -193,6 +198,7 @@ def child(*args):
 
 
 CRASHES = []
+ARMS = {}
 
 
 def changed(kind, again=False):
@@ -297,6 +303,12 @@ def one(k, raw):
     with open(path, "wb") as fh:
         fh.write(data)
     try:
+        old = child("look", path, "on", script=os.path.join(TMP, "old", "tests", os.path.basename(__file__)))
+        o = "crash" if old is None else "refused" if not old["opened"] else "wrong" if old["wrong"] else \
+            "silent" if old["n"] < STEPS and not old["said"] else "said" if old["said"] else "whole"
+        why_old = CRASHES[-1] if old is None else (old["wrong"] or "")[-200:]
+        off = [child("look", path, "off") is None for _ in range(2)]
+        ARMS[k] = (o, any(off), where(raw, at), why_old)
         got = child("look", path, "on")
         if got is None:
             why = CRASHES[-1]
@@ -322,6 +334,16 @@ def test_damage_everywhere_in_the_file():
     random.Random(0).shuffle(order)         # stopped early, the ones done are still from the whole file
     with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
         res = list(pool.map(lambda k: (k, *one(k, raw)) if time.time() < end else (k, "not done", ""), order))
+    tally = {}
+    for k, what, _why in res:
+        if k in ARMS:
+            key = f"old {ARMS[k][0]:8} off {'crash' if ARMS[k][1] else 'fine'} -> new {what}"
+            tally[key] = tally.get(key, 0) + 1
+    for key in sorted(tally):
+        print("    ARM", tally[key], key)
+    for k, what, _why in sorted(res):
+        if k in ARMS and ARMS[k][0] in ("crash", "wrong", "silent") and not ARMS[k][1]:
+            print("    OLD", k, ARMS[k][0], "| new", what, "|", ARMS[k][2], "|", ARMS[k][3][:420].replace(chr(10), " "))
     count = {}
     for _k, what, _why in res:
         count[what] = count.get(what, 0) + 1
