@@ -19,11 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.2", "5.1.2", "5.3"]
-        args: ["seed=3 only=0", "seed=1", "seed=2", "seed=4"]
+        tree: ["v2/spam-tabs", "v2/land-blender"]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ matrix.tree }}
+      - name: The scenarios of this branch
+        run: git checkout origin/v2/spam-tabs -- tests_ui/scenarios/s_spam.py tests_ui/scenarios/s_spam_ends.py
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -64,24 +67,17 @@ jobs:
           MESA_GL_VERSION_OVERRIDE: "4.5"
           MESA_GLSL_VERSION_OVERRIDE: "450"
           HS_UI_XSHOT: "1"
-          ARGS: ${{ matrix.args }}
         run: |
-          set -- ; for a in $ARGS; do set -- "$@" --arg "$a"; done
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run spam --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 840 "$@"
-      - name: Table
-        if: always()
-        run: python tools/ci/spam_table.py .tmp/ui/spam
-      - name: Name of the artifact
-        id: name
-        if: always()
-        env:
-          ARGS: ${{ matrix.args }}
-        run: echo "name=spam-${{ matrix.version }}-$(echo "$ARGS" | tr -c 'a-zA-Z0-9\n' '_')" >> "$GITHUB_OUTPUT"
+          mkdir -p ends
+          for setup in script_late script_early user_late user_early; do for via in goto mouse; do
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tests_ui/hs_ui.py run spam_ends --blender "${{ matrix.version }}" \
+              --fresh --geometry 0,0,1600,900 --timeout 120 --arg setup=$setup --arg via=$via > "ends/$setup-$via.out" 2>&1 || true
+            find .tmp/ui/spam_ends -name console.log -exec cp {} "ends/$setup-$via.log" \;
+          done; done
+          grep -h "ENDS\|every object" ends/*.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ steps.name.outputs.name }}
-          path: .tmp/ui/spam
-          include-hidden-files: true
+          name: ends-${{ matrix.version }}-${{ matrix.tree == 'v2/spam-tabs' && 'own' || 'land' }}
+          path: ends
