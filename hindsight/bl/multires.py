@@ -195,13 +195,35 @@ def hash_of(raw: bytes) -> bytes:
 
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
-    raw = snapshot_bytes(obj.data)
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
+    if uid in _BASE and runtime.is_paused(uid):
+        return                         # compared with the mesh as it was when the recording was paused
+    raw = snapshot_bytes(obj.data)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
+
+
+def hold(obj) -> None:
+    """The recording is paused: what is changed from here on (or since this visit began) is compared with this."""
+    from . import runtime
+    uid = runtime.obj_uid(obj, create=True)
+    if uid not in _BASE or obj.mode != "SCULPT":
+        raw = snapshot_bytes(obj.data)
+        rebase(uid, pack(raw), raw)
+    _PENDING.pop(uid, None)
+
+
+def rebase(uid, arr, raw=None) -> None:
+    _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
+
+
+def changed(obj) -> bool:
+    from . import runtime
+    base = _BASE.get(runtime.obj_uid(obj))
+    return base is not None and hash_of(snapshot_bytes(obj.data)) != base[0]
 
 
 _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken at the next flush, when the
@@ -233,7 +255,7 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     from . import runtime
     uid = runtime.obj_uid(obj)
     base = _BASE.get(uid)
-    if uid is None or base is None:
+    if uid is None or base is None or runtime.is_paused(uid):
         return None
     raw = snapshot_bytes(obj.data)
     digest = hash_of(raw)
