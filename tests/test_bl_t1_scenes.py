@@ -313,8 +313,11 @@ def test_a_scene_and_its_view_layer_renamed():
         assert names() == states[i], (i, names(), states[i])
 
 
-def _with_linked(tmp):
-    """A scene, everything recorded, with a linked object that has no id, one that has its own file's id, and a linked collection."""
+LINKED = ("LibPlain", "LibWithId", "LibColl")
+
+
+def _with_linked(tmp, names=LINKED):
+    """A scene, everything recorded, with these linked into it: an object with no id, one with its own file's id, a collection."""
     L.fresh_scene()
     a, b, c = (bpy.data.objects.new(n, None) for n in ("LibPlain", "LibWithId", "LibInside"))
     b[idmap.UID_PROP] = idmap.new_uid()
@@ -324,11 +327,12 @@ def _with_linked(tmp):
     bpy.data.libraries.write(lib, {a, b, coll})
     L.fresh_scene()
     with bpy.data.libraries.load(lib, link=True) as (_src, dst):
-        dst.objects, dst.collections = ["LibPlain", "LibWithId"], ["LibColl"]
+        dst.objects, dst.collections = [n for n in names if n != "LibColl"], [n for n in names if n == "LibColl"]
     root = bpy.context.scene.collection
     for ob in dst.objects:
         root.objects.link(ob)
-    root.children.link(dst.collections[0])
+    for c in dst.collections:
+        root.children.link(c)
     L.track_all()
     L.tick_like("baseline")
 
@@ -354,15 +358,21 @@ def _steps(*ops):
 
 
 def test_a_jump_leaves_linked_objects_in_the_scene():
-    """#521: a jump over adding or deleting an object took linked objects out of the scene, for good."""
-    tmp = tempfile.mkdtemp(prefix="hs_scenes_linked_")
-    try:
-        _with_linked(tmp)
-        states, seqs = _steps(_add_mine, lambda: bpy.data.objects.remove(bpy.data.objects["Mine"]))
-        assert sum(linked for _name, linked in states[0][0]) == 3, states[0]
-        _walk(states, seqs, look=_look_linked)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    """#521: a jump over adding or deleting an object took a linked object out of the scene, for good."""
+    wrong = []
+    for names in (*((n,) for n in LINKED), LINKED):
+        tmp = tempfile.mkdtemp(prefix="hs_scenes_linked_")
+        try:
+            _with_linked(tmp, names)
+            states, seqs = _steps(_add_mine, lambda: bpy.data.objects.remove(bpy.data.objects["Mine"]))
+            assert sum(linked for _name, linked in states[0][0]) == len(names), states[0]
+            for i in (2, 1, 0, 1, 2):
+                L.goto_after(seqs[i])
+                if _look_linked() != states[i]:
+                    wrong.append((names, i, [n for n, _linked in _look_linked()[0] if n.startswith(("Lib", "Mine"))]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    assert not wrong, wrong
 
 
 def test_a_scene_with_linked_objects_is_still_recorded_after_a_jump():
