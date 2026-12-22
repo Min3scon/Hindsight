@@ -21,6 +21,7 @@ namespace Hindsight.Editor
         internal const float MinHalfSize = 0.02f;   // the camera's near plane can't come closer than 1 cm
         private const float Huge = 10f;             // a floor or backdrop is at least this many times the size of the rest
         private const float MinDistance = 1e-3f;
+        private const float Still = 3f;             // the camera moves only when the model's size changes by more than this
         private const string RigKey = "Hindsight.TimelapseRig";
 
         // framing.py _LIGHTS: role, azimuth and elevation from the view axis (degrees), intensity (Blender's sun W/m2
@@ -125,8 +126,9 @@ namespace Hindsight.Editor
         }
 
         /// <summary>The camera path for a camera with this rotation, vertical field of view (degrees) and aspect: one pose per
-        /// frame. Each frame's camera is an average of cameras that hold every shot within <c>reach</c> frames, so it holds
-        /// its own, starts moving before a change and never jumps. A frame without a shot holds the one before it. With a
+        /// frame. It stands perfectly still while the model's size changes less than Still times: such a run of frames has one
+        /// view. Each frame's camera is an average of cameras that hold every view within <c>reach</c> frames, so it holds
+        /// its own, starts moving before a big change and never jumps. A frame without a shot holds the one before it. With a
         /// Center Point, <paramref name="aims"/> are the user's camera positions, one per frame: the camera keeps looking along
         /// them and only moves back (or widens from <paramref name="viewSize"/>) until the shot fits. Null when no frame has a
         /// shot.</summary>
@@ -140,12 +142,29 @@ namespace Hindsight.Editor
             Vector3 right = rotation * Vector3.right, up = rotation * Vector3.up, back = rotation * Vector3.back;
             double ty = orthographic ? 0 : Math.Tan(fieldOfView * 0.5 * Mathf.Deg2Rad) * (1 - Margin);
             double tx = ty * aspect;
-            var own = new double[n][];
+            var boxes = new Bounds[n];
             Bounds held = shots[first].Value;
             for (int i = 0; i < n; i++)
             {
                 held = shots[i] ?? held;
-                own[i] = Extents(new Bounds(held.center, Vector3.Max(held.size, Vector3.one * (2f * MinHalfSize))), right, up, back, tx, ty);
+                boxes[i] = new Bounds(held.center, Vector3.Max(held.size, Vector3.one * (2f * MinHalfSize)));
+            }
+            // A run of frames whose boxes all fit in one at most Still times the smallest of them shares that box's view.
+            var own = new double[n][];
+            for (int from = 0, to; from < n; from = to)
+            {
+                Bounds all = boxes[from];
+                float smallest = all.size.magnitude;
+                for (to = from + 1; to < n; to++)
+                {
+                    Bounds wider = all;
+                    wider.Encapsulate(boxes[to]);
+                    float least = Mathf.Min(smallest, boxes[to].size.magnitude);
+                    if (wider.size.magnitude > Still * least) break;
+                    (all, smallest) = (wider, least);
+                }
+                double[] view = Extents(all, right, up, back, tx, ty);
+                for (int i = from; i < to; i++) own[i] = view;
             }
 
             int reach = Mathf.Clamp(n / 6, 1, framesPerSecond);
@@ -280,7 +299,7 @@ namespace Hindsight.Editor
         {
             var off = new List<Light>();
             surroundings ??= new PreviewRenderUtility { ambientColor = Ambient };
-            surroundings.BeginStaticPreview(new Rect(0, 0, 1, 1));
+            surroundings.BeginPreview(new Rect(0, 0, 1, 1), GUIStyle.none);
             try
             {
                 foreach (GameObject root in scene.GetRootGameObjects())
@@ -291,7 +310,7 @@ namespace Hindsight.Editor
             }
             finally
             {
-                surroundings.EndPreview();
+                surroundings.EndPreview();   // the pair of BeginPreview (6000.7 reports any other), and it reads no pixels back
                 foreach (Light light in off) if (light != null) light.enabled = true;
             }
         }

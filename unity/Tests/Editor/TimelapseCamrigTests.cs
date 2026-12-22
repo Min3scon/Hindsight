@@ -180,6 +180,23 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        [Test]
+        public void TheCameraStandsPerfectlyStillWhileTheSizeChangesLessThanThreeTimes([Values("grows", "shrinks", "parts")] string change,
+            [Values(false, true)] bool orthographic)
+        {
+            var frames = new List<Dictionary<string, Bounds>>();
+            for (int i = 0; i < 120; i++)
+            {
+                var visible = new Dictionary<string, Bounds>
+                    { ["a"] = Box(0, 0, 0, change == "grows" ? 1f + 1.8f * i / 119 : change == "shrinks" ? 2.8f - 1.8f * i / 119 : 1f) };
+                if (change == "parts" && i > 30) visible["b"] = Box(1, 0, 0, 1);
+                if (change == "parts" && i > 70) visible["c"] = Box(0, 1, 1, 1);
+                frames.Add(visible);
+            }
+            HindsightCamrig.Pose[] path = PlanOf(frames, null, orthographic);
+            for (int i = 1; i < path.Length; i++) Assert.AreEqual(path[0], path[i], "the camera moved into frame " + i);
+        }
+
         private static HindsightCamrig.Pose[] PlanOf(List<Dictionary<string, Bounds>> frames, Vector3[] aims, bool orthographic)
         {
             var tracks = new Dictionary<string, List<(int from, Bounds? bounds)>>();
@@ -263,7 +280,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>Saves what the frame shows and checks the first cube's lighting: neither black, blown out nor red.</summary>
-        private static void Picture(Camera camera, int frame)
+        private static void Picture(Camera camera, int frame, string name = null)
         {
             HindsightCamrig.Render(camera, camera.gameObject.scene);
             RenderTexture target = camera.targetTexture, previous = RenderTexture.active;
@@ -272,7 +289,7 @@ namespace Hindsight.Editor.Tests
             image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
             RenderTexture.active = previous;
             System.IO.Directory.CreateDirectory("Logs/HS_camera");
-            System.IO.File.WriteAllBytes("Logs/HS_camera/frame" + frame + ".png", image.EncodeToPNG());
+            System.IO.File.WriteAllBytes("Logs/HS_camera/" + (name ?? "frame" + frame) + ".png", image.EncodeToPNG());
             Vector3 at = camera.WorldToViewportPoint(Vector3.zero);
             Color cube = image.GetPixel((int)(at.x * target.width), (int)(at.y * target.height));
             UnityEngine.Object.DestroyImmediate(image);
@@ -330,6 +347,42 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(lightingBefore, LightingDigest(), "the user's lighting and render settings are untouched");
             Assert.AreEqual(undoBefore, UndoDigest(), "nothing lands on Undo");
             Assert.AreEqual(changedPerStep.Count, ChangedPerStep().Count, "nothing lands in the history");
+        }
+
+        /// <summary>Eight moments of one export as pictures to look at (the project's Logs/HS_camera): a small model, growing,
+        /// a 100 m floor added, built on, edited later, and a part far away.</summary>
+        [UnityTest, Timeout(180000)]
+        public IEnumerator EveryMomentShowsTheWholeModel()
+        {
+            TimelapseVideoTests.RequireGraphics();
+            yield return OpenScene();
+            GameObject floor = null;
+            yield return Change(() => Cube("HS_A", Vector3.zero, 1f));
+            yield return Change(() => Cube("HS_B", new Vector3(1.2f, 0, 0), 1f));
+            yield return Change(() => Cube("HS_C", new Vector3(-3f, 1f, 1f), 3f));
+            yield return Change(() =>
+            {
+                floor = Cube("HS_Floor", new Vector3(0, -0.55f, 0), 1f);
+                floor.transform.localScale = new Vector3(100, 0.1f, 100);
+            });
+            yield return Change(() => Cube("HS_D", new Vector3(1.2f, 1.1f, 0), 1f));
+            yield return Change(() => Cube("HS_E", new Vector3(1.2f, 2.2f, 0), 1f));
+            yield return Change(() => { Undo.RecordObject(floor.transform, "Move floor"); floor.transform.position = new Vector3(20, -0.55f, 0); });
+            yield return Change(() => Cube("HS_Far", new Vector3(60, 0, 0), 3f));
+            string[] moments = { null, "1-small", "2-growing", "3-grown", "4-floor-added", "5-built-on", "6-built-on", "7-floor-edited", "8-far-away" };
+            int pictures = 0;
+            hook = (camera, frame) =>
+            {
+                if (frame == 0) return;
+                foreach (Bounds shown in HindsightTimelineReplay.VisibleBounds().Values)
+                    if (shown.size.x < 99f || frame == 4 || frame == 7) AssertInView(camera, shown, shown + " in " + moments[frame], 0.04f);
+                Picture(camera, frame, moments[frame]);
+                pictures++;
+            };
+            yield return Export();
+            StringAssert.StartsWith("Timelapse saved", HindsightTimelapseExport.Status);
+            Assert.AreEqual(8, pictures, "every moment has its picture");
+            AssertNothingLeft();
         }
 
         [UnityTest]
