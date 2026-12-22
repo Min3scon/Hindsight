@@ -208,7 +208,8 @@ def test_blenders_undo_after_a_jump_makes_no_step():
         tick()
         had.append((new_values(), D.objects["O"].location.x))
         for what, op, want in (("undo", bpy.ops.ed.undo, 0), ("redo", bpy.ops.ed.redo, 1), ("undo again", bpy.ops.ed.undo, 0)):
-            op()
+            with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+                op()
             tick()
             now = (new_values(), D.objects["O"].location.x)
             assert steps() == first and now == had[want], (what, steps(), now, had[want])
