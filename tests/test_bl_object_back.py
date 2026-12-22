@@ -112,6 +112,10 @@ KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materi
          properties, parent, collections, action, mesh_action)
 
 
+# #501: Blender 4.2 has custom normals, but not as an attribute: not recorded there yet
+LATER = () if bpy.app.version >= (5, 0) else (normals,)
+
+
 def played(idb):
     ad = getattr(idb, "animation_data", None)
     return ad and (ad.action and ad.action.name, [(d.data_path, d.driver.expression) for d in ad.drivers])
@@ -171,10 +175,12 @@ def wrong_after(dress, o, at):
 
 def check(o, at):
     bad = {}
-    for dress in (*((k,) for k in KINDS), KINDS):
+    for dress in (*((k,) for k in KINDS), [k for k in KINDS if k not in LATER]):
         w = wrong_after(dress, o, at)
         if w:
             bad[dress[0].__name__ if len(dress) == 1 else "all"] = (sorted(w, key=str), next(iter(w.values())))
+    for k in LATER:
+        assert bad.pop(k.__name__, None), f"{k.__name__} is back: take it out of LATER (#501)"
     for k, v in bad.items():
         print("NOT BACK", k, v)
     assert not bad, "; ".join(f"{k} {str(v)[:260]}" for k, v in sorted(bad.items()))

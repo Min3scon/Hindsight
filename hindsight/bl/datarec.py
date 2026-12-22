@@ -664,7 +664,8 @@ def _mesh_rest(me, snap, through) -> list:
     """#163: what a mesh nothing saves has besides geometry: its materials (references), custom properties and shape
     key list (values), D220: how it and its shape keys play their actions (the actions as references, like the
     materials), D222: the Key's id (drivers that read the Key find it by this), #497: its vertex group and UV map
-    lists. The keys' positions and, D211, the weights go into snap, unless it has them (None)."""
+    lists, active colours and the actions themselves (a second save drops those). The keys' positions and, D211,
+    the weights go into snap, unless it has them (None)."""
     keys = me.shape_keys
     ob = through(me)
     if snap is not None:
@@ -674,7 +675,10 @@ def _mesh_rest(me, snap, through) -> list:
     return [[adapters.ref_of_material(m) for m in me.materials], adapters.id_props(me),
             adapters.shape_key_list(keys) if keys else None, adapters.anim_values(me),
             adapters.anim_values(keys) if keys else None, idmap.ref_of(keys),
-            {k: lists[k] for k in ("vgroups", "uvmaps")}]
+            {"vgroups": lists["vgroups"], "uvmaps": lists["uvmaps"],
+             "colours": [me.color_attributes.active_color_index, me.color_attributes.render_color_index],
+             "actions": {k: v for x in (me, keys) if x for k, v in adapters.idprops.anim_of(x).items()
+                         if k.startswith(adapters.ACT_PREFIX)}}]
 
 
 def _operation_running() -> bool:
@@ -1948,6 +1952,13 @@ def make_mesh(name: str, mu, snap, rest):
                     ob.vertex_groups.new(name=g)
             meshio.write_extras(ob, me, extras)
             adapters.after_mesh_write(ob)
+    cols = me.color_attributes
+    for field, i in zip(("active_color_index", "render_color_index"), (lists or {}).get("colours") or ()):
+        if 0 <= i < len(cols):
+            setattr(cols, field, i)
+    for key, rec in ((lists or {}).get("actions") or {}).items():
+        if idmap.find(key[len(adapters.ACT_PREFIX):].partition("|")[0]) is None:     # there: it is as it was
+            adapters.write_action(key, rec)
     # D222: the uids before the actions, so drivers that read the mesh or its Key find them
     if mu:
         me[idmap.UID_PROP] = mu
