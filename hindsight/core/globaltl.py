@@ -36,7 +36,8 @@ def global_groups(reg, visible=None) -> list:
     get = by.get
     for h in _visible_histories(reg, visible):
         uid = h.uid
-        for i, e in enumerate(h.entries):
+        lo, hi = h.reach()       # #309: a step no jump can cross is no position (it would stop every other history)
+        for i, e in enumerate(h.entries[lo:hi], lo):
             m = e.meta
             if isinstance(m, dict):
                 seq = m["seq"]
@@ -140,9 +141,9 @@ def plan_global_goto(reg, g: int, visible=None, groups=None, index=None) -> dict
         for h in _visible_histories(reg, visible):
             e = index.get(h.uid)
             k = bisect_left(e[0], g) if e is not None else 0
-            cur[h.uid] = e[1][k - 1] if k else 0
+            cur[h.uid] = e[1][k - 1] if k else h.reach()[0]
         return cur
-    cur = {h.uid: 0 for h in _visible_histories(reg, visible)}
+    cur = {h.uid: h.reach()[0] for h in _visible_histories(reg, visible)}
     for grp in groups[:g]:
         for _seq, hid, i in grp:
             cur[hid] = max(cur[hid], i + 1)

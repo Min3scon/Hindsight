@@ -33,7 +33,7 @@ def test_kept_groups_match_a_full_build():
             H.enter(ob, "SCULPT")
             H.fake_stroke(ob, k, n=20)
             before = runtime._GROUPS_VER[0]
-            assert runtime.commit(ob) is not None
+            assert runtime.commit(ob, user=True) is not None
             check(f"stroke {k}")
             extended += runtime._GROUPS.get("ver") == before + 1
         elif r < 0.8:                                   # one operation on two objects: one position
