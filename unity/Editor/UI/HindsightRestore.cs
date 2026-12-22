@@ -62,9 +62,9 @@ namespace Hindsight.Editor
 
         public void JumpTo(string sceneId, int step, string branch = null)
         {
-            EngineStepWriter writer = Writer ?? throw new InvalidOperationException("Hindsight is not recording, so it has no history to restore.");
+            EngineStepWriter writer = Writer ?? throw new InvalidOperationException("Hindsight is not recording. Turn recording on to go to a step or restore an object.");
             // Play Mode's scene is thrown away when it ends, and the position would stay moved (#225).
-            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight restores the scene in Edit Mode only.");
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight can only go to a step or restore an object in Edit Mode.");
             Scene scene = LoadedScene(sceneId);
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             if (RecordUnwatchedEdits) HindsightSceneCapture.CheckEveryObject();
@@ -105,7 +105,7 @@ namespace Hindsight.Editor
             {
                 Undo.RevertAllDownToGroup(group);
                 HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from));
-                throw new InvalidOperationException("Hindsight could not restore step " + step + ", so the scene is unchanged: " + e.Message, e);
+                throw new InvalidOperationException("Hindsight could not go to step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
             finally { HindsightSceneCapture.Suspended = false; }
             foreach (KeyValuePair<string, GameObject> pair in made) jump.Note(pair.Key, pair.Value);
@@ -123,8 +123,8 @@ namespace Hindsight.Editor
 
         public void RestoreObject(string sceneId, string objectId, int step, string component = null)
         {
-            EngineStepWriter writer = Writer ?? throw new InvalidOperationException("Hindsight is not recording, so it has no history to restore.");
-            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight restores the scene in Edit Mode only.");
+            EngineStepWriter writer = Writer ?? throw new InvalidOperationException("Hindsight is not recording. Turn recording on to go to a step or restore an object.");
+            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight can only go to a step or restore an object in Edit Mode.");
             Scene scene = LoadedScene(sceneId);
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             if (RecordUnwatchedEdits) HindsightSceneCapture.CheckEveryObject();
@@ -146,7 +146,7 @@ namespace Hindsight.Editor
             else
             {
                 if (now == null || then == null || !now.Values.ContainsKey(component) || !then.Values.ContainsKey(component))
-                    throw new InvalidOperationException("Hindsight restores " + component + " only where " + objectName + " has it now and had it at step " + step + ".");
+                    throw new InvalidOperationException("Hindsight can restore " + component + " only if " + objectName + " has it now and had it at step " + step + ".");
                 ids = new HashSet<string>(StringComparer.Ordinal) { objectId };
                 target.Objects[objectId] = WithComponent(now, then, component);
                 int hash = component.IndexOf('#') < 0 ? component.Length : component.IndexOf('#'), dot = component.LastIndexOf('.', hash - 1);
@@ -323,7 +323,7 @@ namespace Hindsight.Editor
                 if (scene.IsValid() && scene.isLoaded && !EditorSceneManager.IsPreviewScene(scene)
                     && HindsightSceneCapture.GetSceneIdForHistory(scene) == sceneId) return scene;
             }
-            throw new InvalidOperationException("Hindsight can restore only a loaded scene; " + sceneId + " is not open.");
+            throw new InvalidOperationException("Hindsight can only restore an open scene; " + sceneId + " is not open.");
         }
 
         // Jumps are kept in SessionState, so Undo of one still works after a domain reload.

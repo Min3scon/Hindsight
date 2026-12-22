@@ -83,7 +83,7 @@ namespace Hindsight.Editor
             }
             catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException || e is InvalidOperationException)
             {
-                Debug.LogWarning("Hindsight could not read the old history journal " + oldJournal + " (" + e.Message + "); it is kept, and its steps not read so far are left out of the timeline.");
+                Debug.LogWarning("Hindsight could not read the old history file " + oldJournal + " (" + e.Message + "); the file is kept, but the steps it could not read are missing from the history.");
                 journal.Flush(true);
                 return journal.Read();
             }
@@ -91,10 +91,10 @@ namespace Hindsight.Editor
             records = journal.Read();
             var now = new HashSet<Guid>(IdsOf(records));
             foreach (Guid id in moved)
-                if (!now.Contains(id)) throw new IOException("Hindsight: a step of the old journal did not reach " + JournalPath + "; the old journal is kept.");
+                if (!now.Contains(id)) throw new IOException("Hindsight: a step of the old history file did not reach " + JournalPath + "; the old file is kept.");
             if (left > 0)
             {
-                Debug.LogWarning("Hindsight: " + left + " steps of the old history journal " + oldJournal + " are damaged and were not moved; it is kept.");
+                Debug.LogWarning("Hindsight: " + left + " steps of the old history file " + oldJournal + " are damaged and were left out; the file is kept.");
                 return records;
             }
             File.Delete(oldJournal);
@@ -174,7 +174,7 @@ namespace Hindsight.Editor
                 }
                 catch (InvalidDataException e)
                 {
-                    Debug.LogWarning("Hindsight: no checkpoint for the steps kept of " + sceneId + " (" + e.Message + "); jumps in them are not available.");
+                    Debug.LogWarning("Hindsight could not save a full copy of the scene for the steps kept of " + sceneId + " (" + e.Message + "); you may not be able to go back to those steps.");
                 }
             }
             Branch line = h.Active;
@@ -312,14 +312,14 @@ namespace Hindsight.Editor
             catch (Exception e) when (e is InvalidDataException || e is IOException || e is UnauthorizedAccessException)
             {
                 h.FileDamaged = true;
-                Debug.LogError("Hindsight could not read the history file " + path + " (" + e.Message + "). It is left as it is; the scene's steps from now on stay in the engine journal.");
+                Debug.LogError("Hindsight could not read the history file " + path + " (" + e.Message + "). It is left as it is, and new steps in this scene are kept only in the project's .hindsight folder.");
                 return;
             }
             if (contents.SceneId != sceneId) return;
             if (contents.Damage != null)
             {
                 h.FileDamaged = true;
-                Debug.LogWarning("Hindsight: the history file " + path + " is damaged: " + contents.Damage + ". It is left as it is; the scene's steps from now on stay in the engine journal.");
+                Debug.LogWarning("Hindsight: the history file " + path + " is damaged: " + contents.Damage + ". It is left as it is, and new steps in this scene are kept only in the project's .hindsight folder.");
             }
             h.Steps.AddRange(contents.Steps);
             h.Metas.AddRange(contents.Metas);
@@ -376,7 +376,7 @@ namespace Hindsight.Editor
                 try { SaveFile(pair.Key, pair.Value); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
-                    Debug.LogWarning("Hindsight could not move the history of " + pair.Key + " into " + path + " (" + e.Message + "); it stays in the engine journal.");
+                    Debug.LogWarning("Hindsight could not move the history of " + pair.Key + " into " + path + " (" + e.Message + "); it stays in the project's .hindsight folder.");
                 }
             }
         }

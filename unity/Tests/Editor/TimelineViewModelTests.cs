@@ -138,8 +138,8 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void Locked_SaysWhyAndIgnoresInput()
         {
-            source.SetLock("a time-lapse is being captured");
-            AssertOnly(TimelineMessageKind.Info, "Locked while a time-lapse is being captured.");
+            source.SetLock("a time lapse is being made");
+            AssertOnly(TimelineMessageKind.Info, "Locked while a time lapse is being made.");
             vm.PointerDown(0, 100);
             vm.PointerUp(0, 100);
             vm.StepBack();
@@ -317,7 +317,7 @@ namespace Hindsight.Editor.Tests
         public void HistoryMenu_GoToStepIsTheWindowsAndOffWhileLocked()
         {
             Assert.IsFalse(vm.Run(TimelineMessageAction.GoToStep), "the window shows the number field");
-            source.SetLock("a time-lapse is captured");
+            source.SetLock("a time lapse is being made");
             Assert.IsFalse(Item(TimelineMessageAction.GoToStep).Enabled);
         }
 
@@ -362,7 +362,7 @@ namespace Hindsight.Editor.Tests
         public void HistoryMenu_DeletingIsOffWhileLockedOrUnreadableAndHelpIsAlwaysOn()
         {
             vm.Confirm = (title, question) => true;
-            source.SetLock("a time-lapse is captured");
+            source.SetLock("a time lapse is being made");
             Assert.IsFalse(Item(TimelineMessageAction.DeleteEarlierSteps).Enabled);
             Assert.IsFalse(Item(TimelineMessageAction.ClearHistory).Enabled);
             vm.Run(TimelineMessageAction.ClearHistory);

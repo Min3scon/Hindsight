@@ -209,7 +209,7 @@ namespace Hindsight.Editor.Tests
                     fresh.Baseline("scene-a", Grid(3));
                     for (int i = 1; i <= 23; i++) fresh.Write(Move("scene-a", "o" + (i % 3), i));
                     fresh.DamageCheckpoint("scene-a", 20);
-                    LogAssert.Expect(LogType.Warning, new Regex("checkpoint at step 20 of scene-a is damaged.*step 10"));
+                    LogAssert.Expect(LogType.Warning, new Regex("full copy of the scene at step 20 of scene-a is damaged.*step 10"));
                     SceneState state = fresh.StateAt("scene-a", 23, out JumpInfo info);
                     Assert.AreEqual(10, info.CheckpointStep);
                     Assert.AreEqual(13, info.DiffsApplied);

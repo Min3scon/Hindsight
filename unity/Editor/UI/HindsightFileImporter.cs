@@ -29,7 +29,7 @@ namespace Hindsight.Editor
                 for (int i = contents.Steps.Count - 1; i >= 0 && preview.Count < PreviewSteps; i--)
                 {
                     HistoryRecord record = contents.RecordAt(i);
-                    preview.Add("#" + (i + 1) + "  " + new DateTime(record.UtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + "  " + record.Kind);
+                    preview.Add("#" + (i + 1) + "  " + new DateTime(record.UtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + "  " + Timeline.SceneHistorySource.Label(record));
                 }
                 asset.preview = preview.ToArray();
                 if (contents.Damage != null)
@@ -55,12 +55,12 @@ namespace Hindsight.Editor
         public override void OnInspectorGUI()
         {
             var asset = (HindsightHistoryAsset)target;
-            if (!string.IsNullOrEmpty(asset.error)) EditorGUILayout.HelpBox("This history file is damaged: " + asset.error, MessageType.Error);
+            if (!string.IsNullOrEmpty(asset.error)) EditorGUILayout.HelpBox("Hindsight could not read all of this history file: " + asset.error, MessageType.Error);
             string scene = AssetDatabase.GUIDToAssetPath(asset.sceneId);
             EditorGUILayout.LabelField("Scene", string.IsNullOrEmpty(scene) ? asset.sceneId : scene);
             EditorGUILayout.LabelField("Size", EditorUtility.FormatBytes(asset.bytes));
             EditorGUILayout.LabelField("Steps", asset.steps.ToString("N0"));
-            EditorGUILayout.LabelField("Checkpoints", asset.checkpoints.ToString("N0"));
+            EditorGUILayout.LabelField("Full scene copies", asset.checkpoints.ToString("N0"));
             if (asset.preview.Length == 0) return;
             EditorGUILayout.LabelField("Newest steps", EditorStyles.boldLabel);
             foreach (string line in asset.preview) EditorGUILayout.LabelField(line);
