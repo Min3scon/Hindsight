@@ -88,7 +88,9 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
     ptrs = {k: (tlen[t], *(np.array(x, dtype=np.int64) for x in ptr_offsets(t)))
             for t, (k, _) in strc.items() if k}
     idp = types.index(b"IDProperty") if b"IDProperty" in types else -1
-    return (strc[idp][0] if idp in strc else -1), ptrs
+    # 4.2 gives what it appends one (which file it came from), so a snapshot read back has one its datablock hasn't
+    ref = types.index(b"LibraryWeakReference") if b"LibraryWeakReference" in types else -1
+    return (strc[idp][0] if idp in strc else -1), ptrs, (strc[ref][0] if ref in strc else -1)
 
 
 def _ptr_words(n: int, info: tuple, sdna: int):
@@ -117,7 +119,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = (-1, {})) -> bytes:
     for (p, _, n), s in zip(blocks, sdna):
         if s == idprop >= 0:
             held.update(np.frombuffer(raw, np.uint64, (n - hs) // 8, p + hs)[_ptr_words(n - hs, info, s)].tolist())
-    left = [c in _NOT_OWN or s == idprop or (c == b"DATA" and int(a) in held)
+    left = [c in _NOT_OWN or s == idprop or s in info[2:] or (c == b"DATA" and int(a) in held)
             for (p, c, _), s, a in zip(blocks, sdna, addr)]
     num = np.cumsum([not x for x in left], dtype=np.uint64) * np.array([not x for x in left], dtype=np.uint64)
     order = np.argsort(addr)
