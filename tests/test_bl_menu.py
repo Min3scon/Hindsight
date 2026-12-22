@@ -127,6 +127,13 @@ def test_toggle_preserve_modes():
     assert last()[0] == "set_preserve_modes" and last()[2] is True
 
 
+def test_delete_texts_name_linked_duplicates():
+    """Linked duplicates share one history, so deleting it from one object takes the steps of the others too."""
+    for name in ("delete_past", "reset_history", "reset_and_turn_off"):
+        text = getattr(ops, name).get_rna_type().description
+        assert "inked duplicates" in text and "an't be undone" in text, (name, text)
+
+
 def test_object_ops_call_runtime():
     state["history"] = True
     state["recording"] = True

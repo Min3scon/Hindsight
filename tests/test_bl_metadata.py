@@ -295,6 +295,25 @@ def test_the_file_permission_says_what_is_written():
     assert len(reason) <= 64 and not reason.endswith("."), reason     # Blender's limit for a reason
 
 
+def test_the_remove_dialog_is_plain_and_fits():
+    """No Python class names ("1 sunlight", "1 shadernodetree"), and no line is cut off: the dialog is 420 wide,
+    which holds 62 characters by ui_panel.wrap's measure, two of them the indent."""
+    from hindsight.bl import cleanup, idmap
+    before = len(cleanup._ids_with_uid())
+    lamp, tree = bpy.data.lights.new("Sun", 'SUN'), bpy.data.node_groups.new("Nodes", 'ShaderNodeTree')
+    try:
+        for idb in (lamp, tree):
+            idb[idmap.UID_PROP] = "u-" + idb.name
+        r = cleanup.report()
+        assert r["ids"] == before + 2, r
+        lines = cleanup.describe(dict(r, steps=1234567, ids=1234567, settings=1, text=True, keyframes=1, movie_objects=1))
+        assert "Hindsight's hidden ids on 1234567 items" in lines and len(lines) == 6, lines
+        assert max(map(len, lines)) <= 60, lines
+    finally:
+        bpy.data.lights.remove(lamp)
+        bpy.data.node_groups.remove(tree)
+
+
 def test_movie_mode_objects_are_listed_and_removed():
     """The camera and lighting Movie Mode keeps in the scene: in the file only while Movie Mode is
     on, every piece listed in METADATA.md, and Remove Hindsight data takes them out again."""
@@ -329,6 +348,6 @@ for fn in (test_session_writes_only_what_is_listed, test_saving_an_unrecorded_fi
            test_saving_an_untouched_file_with_the_default_adds_nothing,
            test_opening_a_file_changes_nothing, test_opens_without_hindsight, test_remove_hindsight_data,
            test_the_list_says_no_save_writes_a_folder, test_the_file_permission_says_what_is_written,
-           test_movie_mode_objects_are_listed_and_removed):
+           test_the_remove_dialog_is_plain_and_fits, test_movie_mode_objects_are_listed_and_removed):
     H.run(fn)
 H.finish()
