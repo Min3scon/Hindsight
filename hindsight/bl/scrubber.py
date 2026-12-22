@@ -338,6 +338,7 @@ class _Drag:
 
     def begin(self, context, x):
         self._add_timer(context)
+        _runtime().begin_drag()
         self.target = pos_from_x(x, self.lay, self.length)
         self._apply(context, force=True)
 

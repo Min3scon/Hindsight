@@ -1737,7 +1737,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
-    pushing = final and not IN_HANDLER[0] and datarec.can_push()
+    pushing = (final or _DRAG is not None) and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
@@ -1801,7 +1801,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
             if fp:
-                meshes[target][1] = mesh_fingerprint(ob)
+                meshes[target][1] = mesh_fingerprint(ob) if final else None     # a drag: read once, at its end
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
@@ -1846,7 +1846,46 @@ def stroke_running() -> bool:
     return False
 
 
+# A drag of the slider: {"acc", "pre"} of the jump its moves have made so far, so that letting go puts the whole of it
+# onto Blender's undo stack. Without that step Blender's Edit Mode undo steps name objects the drag took away: a crash
+_DRAG: dict | None = None
+
+
+def begin_drag() -> None:
+    global _DRAG
+    _DRAG = {}
+
+
+def _new_acc(**kw) -> dict:
+    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True, **kw}
+
+
+def _push_jump(acc: dict, before: dict, after: dict) -> None:
+    """One undo step for the jump in acc, once every object it moved is in Object Mode."""
+    obs = [find_object(h.members[0]) for h in map(_REG.histories.get, acc["hists"]) if h is not None and h.members]
+    if not acc["wrote"] or any(o is not None and o.mode != "OBJECT" for o in obs):
+        return
+    for uid, m in list(acc["meshes"].items()):
+        if m[1] is None:                 # written by a move of the drag, which reads no fingerprint after it
+            ob = find_object(uid)
+            if ob is None or ob.type != "MESH":
+                del acc["meshes"][uid]
+            else:
+                m[1] = mesh_fingerprint(ob)
+    if datarec.push_undo():
+        datarec.note_jump(acc["hists"], before, after, acc["meshes"])
+
+
 def goto(context, pos: int, final: bool = True) -> None:
+    global _DRAG
+    try:
+        _goto(context, pos, final)
+    finally:
+        if final:
+            _DRAG = None
+
+
+def _goto(context, pos: int, final: bool) -> None:
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
@@ -1862,8 +1901,15 @@ def goto(context, pos: int, final: bool = True) -> None:
         h = history_of(_ctx_active(context))
         if h is None:
             return
-        held = _leave_edit_for_push(context, final)
-        _goto_history(h, pos, final)
+        acc = None if _DRAG is None else _DRAG.setdefault("acc", _new_acc())
+        held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
+        if acc is not None and _keep_open_edits(list(h.members)):
+            pos = min(pos, len(h.entries))
+        _goto_history(h, pos, final, acc)
+        if acc is not None:
+            datarec.resolve_missing_refs()
+        if acc is not None and final and not IN_HANDLER[0] and datarec.can_push():
+            _push_jump(acc, acc["vb"], acc["va"])
         _reenter_edit(context, held)
     tag_redraw_all()
 
@@ -1879,10 +1925,11 @@ def _mesh_editor(ob):
     return None
 
 
-def _leave_edit_for_push(context, final: bool):
+def _leave_edit_for_push(context, final: bool, keep: bool = True):
     """A jump that goes onto Blender's undo stack is pushed in Object Mode: in Edit Mode the push
     would keep only the edit mesh, and Blender's undo would later put back stale data for every
-    other object. The edit is kept as a step first (as when a jump leaves Edit Mode). Returns the
+    other object. The edit is kept as a step first (as when a jump leaves Edit Mode), unless the
+    first move of a drag has done that (keep False: the mesh is the jump's own). Returns the
     object to put back into Edit Mode after the push, or None."""
     ob = _ctx_active(context)
     if not final or IN_HANDLER[0] or not datarec.can_push() or ob is None or ob.mode != "EDIT":
@@ -1891,7 +1938,8 @@ def _leave_edit_for_push(context, final: bool):
         return None
     with suspended():
         bpy.ops.object.mode_set(mode="OBJECT")
-    commit(ob, label="Edit Mode", mode="EDIT", full=True)
+    if keep:
+        commit(ob, label="Edit Mode", mode="EDIT", full=True)
     return ob.name
 
 
@@ -2041,11 +2089,16 @@ def global_goto(context, g: int, final: bool = True) -> None:
     vis = _visible_uids()
     groups = _groups(vis)
     old = _gpos(vis, groups)
-    acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True, "ordered": True}
-    held = _leave_edit_for_push(context, final) if g != old else None
+    drag = _DRAG if _DRAG is not None else {}
+    acc = drag.get("acc") or _new_acc(ordered=True)
+    held = _leave_edit_for_push(context, final, keep=not acc["wrote"]) if g != old or acc["wrote"] else None
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
-    # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
-    pre = _recorded_values() if final and not IN_HANDLER[0] else None
+    # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event, only at its first
+    pre = drag.get("pre")
+    if pre is None and (final or _DRAG is not None) and not IN_HANDLER[0]:
+        pre = _recorded_values()
+    if _DRAG is not None:
+        _DRAG.update(acc=acc, pre=pre)
     moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
     if _keep_open_edits({m for hid, _cur in moves for m in _REG.histories[hid].members}):
         groups = _groups(vis)
@@ -2060,9 +2113,8 @@ def global_goto(context, g: int, final: bool = True) -> None:
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
-    if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and pre is not None:
-        if datarec.push_undo():
-            datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
+    if acc["wrote"] and final and not IN_HANDLER[0] and pre is not None:
+        _push_jump(acc, pre, _recorded_values())
     _reenter_edit(context, held)
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
