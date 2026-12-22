@@ -179,6 +179,33 @@ def test_nothing_of_the_copy_stays_in_the_session():
     assert got == want, {k: (want[k], got[k]) for k in got if got[k] != want[k]}
 
 
+def test_two_names_swapped_outside_still_find_their_own_mesh():
+    """The object is known by its id: the copy has another object under the name it has now (#309)."""
+    path, s = saved("swap")
+    reopen(path)
+    H.make_mesh(300, name="Other")
+    bpy.ops.wm.save_mainfile()
+
+    def change(o):
+        bpy.data.objects["Other"].name = "Elsewhere"
+        o.name = "Other"
+        H.make_mesh(200, name=NAME)
+        H.fake_stroke(o, 92, n=60)
+    without_hindsight(path, change, backup=True)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = C.view_layer.objects.active = bpy.data.objects["Other"]       # a jump is the active object's
+    h, now = runtime.history_of(ob), H.snapshot(ob)
+    assert walls(h) == [] and len(h.entries) == len(s), (walls(h), len(h.entries))
+    others = {o.name: H.snapshot(o) for o in bpy.data.objects if o != ob}
+    for i in range(len(s) - 1, -1, -1):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), s[i], f"position {i}")
+    runtime.goto(C, len(s))
+    H.assert_same(H.snapshot(ob), now, "back at the end")
+    for name, was in others.items():
+        H.assert_same(H.snapshot(bpy.data.objects[name]), was, name)
+
+
 def first_step(h, uid, snap):
     s = Step(seq=0, label="T", mode="OBJECT", target=uid, time=time.time(), kind=TOPO, before=snap, after=snap)
     h.entries.insert(0, Entry(blob=step_to_bytes(s), meta=s.meta()))
