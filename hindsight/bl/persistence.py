@@ -637,14 +637,14 @@ def _folder_message(path) -> None:
                                   if missing else None)
 
 
-@bpy.app.handlers.persistent
-@guard.guarded("loading")
 def _left() -> None:
     """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash."""
     if _J["journal"] is not None and not _J["journal"].closed:
         runtime._journal("META", {"left": True})
 
 
+@bpy.app.handlers.persistent
+@guard.guarded("loading")
 def on_load_pre(*args) -> None:
     _left()
     _close_journal(remove_untitled=True)
