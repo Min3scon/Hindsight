@@ -9,7 +9,7 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
+    Adapter, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
@@ -22,7 +22,8 @@ from .keys import (
 from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
-from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
+from .membership import (
+    _coll_from_ref, _coll_ref, _write_constraints, recorded_collections, refs_in, users_collection, write_collections)
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
@@ -98,28 +99,7 @@ class ObjectAdapter(Adapter):
                 if ng is not None:
                     write_anim_of(ng, v)
         if "collections" in values and values["collections"] is not MISSING:
-            want = set(values["collections"])
-            have = {_coll_ref(c): c for c in idb.users_collection}
-            missing = []
-            for ref in sorted(want - set(have)):
-                c = _coll_from_ref(ref)
-                if c is None:
-                    if not ref.startswith("scene:"):
-                        missing.append(ref)
-                    continue
-                try:
-                    c.objects.link(idb)
-                except Exception as e:
-                    log.error_once(("coll_link", str(e)), f"could not put the object back in a collection: {e}", e)
-            # D55: a collection that's deleted now: the object goes in when it's back (the global
-            # history brings collections back before it puts objects in them)
-            _note_ref(idb, "collections", missing[0] if missing else None, None, "object", "collections")
-            for ref in set(have) - want:
-                if len(idb.users_collection) > 1:      # never take an object out of its last collection
-                    try:
-                        have[ref].objects.unlink(idb)
-                    except Exception:
-                        pass
+            write_collections(idb, values["collections"])
         if "hide" in values and values["hide"] is not MISSING:
             _set_hidden(idb, values["hide"])
         if "constraints" in values and values["constraints"] is not MISSING:
@@ -264,14 +244,19 @@ def _remove_object(ob) -> None:
 
 def _link_recorded(scene, ob, body) -> None:
     """Link ob into the collections it was recorded in, or the scene's own one if none of them is here."""
-    linked = False
-    for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
-        c = _coll_from_ref(ref)
-        if c is not None:
-            if c.objects.get(ob.name) != ob:
+    from .. import runtime
+    refs = recorded_collections(idmap.uid_of(ob))
+    if refs is not None and not refs_in(scene).isdisjoint(refs):
+        write_collections(ob, refs)              # #385: exactly those (a body's can be of an earlier step)
+    else:
+        for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
+            c = _coll_from_ref(ref)
+            if c is not None and c.objects.get(ob.name) != ob:
                 c.objects.link(ob)
-            linked = True
-    if not linked and scene.objects.get(ob.name) != ob:
+    st = runtime._STATES.get(idmap.uid_of(ob))
+    if st is not None and isinstance(st.values.get(("object", "hide")), dict):
+        _set_hidden(ob, st.values[("object", "hide")])      # linking it again shows it in every view layer
+    if scene.objects.get(ob.name) != ob:
         scene.collection.objects.link(ob)
 
 

@@ -4,7 +4,8 @@ from __future__ import annotations
 import bpy
 from .. import idmap, log
 from .core import _UI_PROPS, set_struct_values, struct_values
-from .keys import COLL_NAMES, _RECREATED
+from .idprops import _set_hidden
+from .keys import COLL_NAMES, COLL_SETTINGS, _RECREATED
 from .meshlists import _give_name
 from .settings import _ID_SKIP
 
@@ -71,6 +72,22 @@ def write_collection_settings(sc, rec) -> None:
                 stack.extend(lc.children)
     except Exception as e:
         log.error_once(("coll_settings", str(e)), f"could not restore collection settings: {e}", e)
+
+
+def layers_again() -> None:
+    """#385: linking a collection again gives it back with Exclude and its objects' eyes at their defaults, in the
+    view layers of every scene that shows it: put back what each scene has recorded where the jump goes."""
+    from .. import runtime
+    for sc in bpy.data.scenes:
+        st = runtime._STATES.get(idmap.uid_of(sc))
+        if st is None or sc.library is not None:
+            continue
+        write_collection_settings(sc, st.values.get(("scene", COLL_SETTINGS)))
+        for ob in sc.objects:
+            o = runtime._STATES.get(idmap.uid_of(ob))
+            hide = o.values.get(("object", "hide")) if o is not None else None
+            if isinstance(hide, dict) and any(hide.values()):
+                _set_hidden(ob, hide)
 
 
 def collection_tree(scene) -> list:

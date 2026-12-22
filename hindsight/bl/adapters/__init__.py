@@ -60,7 +60,8 @@ from .materials import (  # noqa: F401
     owned_materials, ref_of_material, write_group, write_interface, write_material, write_material_slots,
     write_tree)
 from .membership import (  # noqa: F401
-    _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)
+    _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, recorded_collections, refs_in, scenes_there, users_collection,
+    write_collections)
 from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
     after_mesh_write, drop_recreated_orphans, mesh_lists, shape_key_list, write_mesh_lists)
