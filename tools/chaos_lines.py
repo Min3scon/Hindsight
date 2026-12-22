@@ -18,6 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 PKG = os.path.join(ROOT, "hindsight") + os.sep
 FIELDS = ["action", "file", "line", "func", "hit", "exc", "broke", "detail", "told"]
+RESTART = 75            # exit code of a worker that wants a fresh Blender
 STALL_S = 120           # one injection that takes longer hangs: the worker ends and it is noted
 
 
@@ -37,6 +38,7 @@ def worker(a):
     import tests.harness as H
     from hindsight.bl import datarec, guard, log, runtime
     from hindsight.core.types import SETTINGS
+    faulthandler.enable()       # a crash of Blender prints where Python was
     C = bpy.context
     TMP = tempfile.mkdtemp(prefix="chaos_")
     TOLD = []
@@ -94,6 +96,7 @@ def worker(a):
             self.subdivide("A")
             active("A")
             self.stroke("A", 5)
+            runtime.set_global(C, False)        # a new file starts with it on
 
         def stroke(self, name, seed, channel="position", keep=True):
             ob = bpy.data.objects[name]
@@ -236,7 +239,7 @@ def worker(a):
                 sides.add("old" if now == old[n] else "new")
             h = hist(n)
             if h is not None and not wiped and h.cursor < len(w.shapes[n]) and len(h.entries) == len(w.shapes[n]) - 1 \
-                    and now != w.shapes[n][h.cursor] and now in (old[n], new[n]):
+                    and now != w.shapes[n][h.cursor] and now in w.shapes[n]:
                 bad.append(("mesh_not_at_cursor", f"{n}: cursor {h.cursor}"))
         if len(sides) > 1:
             bad.append(("objects_apart", "one object moved, the other didn't"))
@@ -328,6 +331,7 @@ def worker(a):
         todo = [t for t in todo if zlib.crc32(repr(t[:3]).encode()) % n == k]
         if a.limit:                     # spread over the whole action
             todo = todo[::max(1, len(todo) // a.limit)][:a.limit]
+        before_it = None
         for t in todo:
             key = json.dumps([name, *t])
             if key in skip:
@@ -338,6 +342,16 @@ def worker(a):
             row = {"action": name, "file": t[0], "line": t[1], "func": seen[t[:2]][1], "hit": t[2], "exc": t[3]}
             try:
                 w, act, gone, wiped = prepare(name)
+            except Exception as e:      # noqa: BLE001
+                if before_it is None:
+                    raise
+                # the fault before this one left something behind that a new file doesn't clear: start Blender again
+                write(a.out, k, {**before_it, "broke": "leaks_into_new_file", "told": "",
+                                 "detail": f"the next file can't be recorded: {type(e).__name__}: {e}"[:300]})
+                os.remove(a.current)
+                os._exit(RESTART)
+            before_it = dict(row)
+            try:
                 if name == "recover":
                     w.old["A"] = w.shapes["A"][w.at_open]
                 _s, out, fired = traced(act, w, t[:3], EXC[t[3]])
@@ -388,6 +402,8 @@ def supervise(a):
             text = fh.read()
         if code == 0 and "CHAOS DONE" in text[-400:]:
             break
+        if code == RESTART:
+            continue
         if not os.path.exists(current):
             print(text[-3000:])
             sys.exit(f"the worker ended with {code} before its first injection")
@@ -413,7 +429,7 @@ def read(dirs, pattern="rows-*.tsv"):
     return rows
 
 
-ORDER = ["CLEAN", "TOOL", "BLENDER_DIED", "object_gone", "mesh_half", "steps_lost", "step_wrong", "mesh_other_step",
+ORDER = ["CLEAN", "TOOL", "BLENDER_DIED", "object_gone", "mesh_half", "leaks_into", "steps_lost", "step_wrong", "mesh_other_step",
          "mesh_not_at_cursor", "objects_apart", "step_extra", "next_", "recording_off"]
 
 
