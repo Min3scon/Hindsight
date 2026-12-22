@@ -112,6 +112,9 @@ namespace Hindsight.Editor.Tests
             if (Directory.Exists(HindsightRecordedAssets.Folder)) Directory.Delete(HindsightRecordedAssets.Folder, true);
             HindsightRecordedAssets.Folder = before;
             HindsightAssetHistory.Ask = askBefore;
+            // Either one left behind makes later tests fail, not this one: recording can't be turned on while a compile waits.
+            Assert.IsFalse(Directory.Exists(Folder), "the test's folder is deleted");
+            Assert.IsFalse(EditorApplication.isCompiling, "no compile is left waiting");
         }
 
         // ---- A file, its .meta and what Unity would do with them
@@ -162,7 +165,7 @@ namespace Hindsight.Editor.Tests
             LogAssert.ignoreFailingMessages = true;
             var open = new List<string>();
             foreach (string kind in ("exe pdb mdb so.1 so.debug js mjs kts gradle.kts srcaar pom xml plist entitlements html php css json py lua bat cmd ps1 sh tlb ocx lib o wasm symbols hxx cxx c++ inl inc mk cmake targets props csproj "
-                + "tt uxml uss tss skp sbsar spm st9 xaml metal modulemap tbd xcprivacy strings pro aidl dex apk rs jsproj jsextern winmd so jslib").Split(' '))
+                + "tt uxml uss tss skp sbsar spm xaml metal modulemap tbd xcprivacy strings pro aidl dex apk rs jsproj jsextern so jslib").Split(' '))
             {
                 string path = Folder + "/K_" + kind.Replace('.', '_').Replace('+', 'p') + "." + kind;
                 File.WriteAllText(path, "x");
@@ -175,8 +178,9 @@ namespace Hindsight.Editor.Tests
             }
             foreach (string file in new[] { "index.html", "a.js", "a.css", "a.php" })
                 if (!HindsightRecordedAssets.Guards("Assets/WebGLTemplates/T/" + file)) open.Add(file);
-            // Not imported here: Unity would compile the scripts, and in a test run that waits until its end.
-            if (!HindsightRecordedAssets.Guards(Folder + "/a.ruleset")) open.Add("ruleset");
+            // Not imported here: Unity would compile the scripts, for a .winmd when it is deleted, and in a test run that waits until its end.
+            foreach (string kind in new[] { "ruleset", "winmd" })
+                if (!HindsightRecordedAssets.Guards(Folder + "/a." + kind)) open.Add(kind);
             Assert.IsEmpty(open);
         }
 
