@@ -16,7 +16,10 @@ Run: blender -b --factory-startup --python tests/test_bl_t1_outside.py (or tests
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
+import pickle
 import re
+import signal
+import subprocess
 import tempfile
 import time
 
@@ -27,8 +30,9 @@ import tests.harness as H
 from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
+from tests.f5_unknown import as_encoding, steps, swap_step
 from hindsight.core.types import SETTINGS
-from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl import datarec, idmap, persistence, runtime
 from hindsight.bl import prefs
 
 C = bpy.context
@@ -189,10 +193,10 @@ def loaded_prints(form):
 OLD_FORM, X3_FORM = r"[0-9a-f]{32}", r"x3:[0-9a-f]{32}"
 
 
-def save_and_change_outside(path, change, keep_backup=True, prints=None):
+def save_and_change_outside(path, change, keep_backup=True, prints=None, fault=contextlib.nullcontext):
     """Save with Hindsight, then without it change the file and save again, then open it with
     Hindsight. keep_backup=False: Blender's backup copy (.blend1, D107) is removed first. prints: the
-    first save writes prints(ob) as each mesh's fingerprint (see saved_prints_as)."""
+    first save writes prints(ob) as each mesh's fingerprint (see saved_prints_as). fault: planted while it opens."""
     T.select()
     with saved_prints_as(prints) if prints else contextlib.nullcontext():
         bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -208,7 +212,8 @@ def save_and_change_outside(path, change, keep_backup=True, prints=None):
         os.remove(path + "1")
     hindsight.register()
     H._registered[0] = True
-    bpy.ops.wm.open_mainfile(filepath=path)
+    with fault():
+        bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     return outside
 
@@ -607,6 +612,12 @@ def where():
     return runtime._gpos(vis, groups), len(groups)
 
 
+def positions():
+    """Of every history: its first object, its position, its steps."""
+    return [(getattr(idmap.find(h.members[0]), "name", None), h.members[0][:4], h.cursor, [(e.seq, e.kind) for e in h.entries])
+            for h in runtime.reg().histories.values()]
+
+
 def is_as(want, g, lost=()):
     """lost: deleted without Hindsight, so nothing has them any more; they may be missing, but not be wrong."""
     got = scene_states()
@@ -643,7 +654,7 @@ def global_back_and_opened_again(make, p, change, new=True, lost=(), wrong=None,
     end = (n + 1, n + 1) if new else (p, n)
     for again in (False, True):
         assert scene_states() == saved, "opening the file changes nothing in it"
-        assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}"
+        assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}; {positions()}"
         for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
             runtime.global_goto(C, g)
             try:
@@ -864,29 +875,27 @@ def test_global_opening_with_many_objects():
 
 
 def test_global_saved_in_edit_mode_while_back():
-    """In Edit Mode A's mesh steps can't be played while the file opens, so no history moves. The slider stays where the
-    file was saved, not between two positions, and the person is told."""
-    setup()
-    runtime.set_global(C, True)
-    for o in (T.translate("A", (1, 0, 0)), T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
-        op(o)
-    runtime.global_goto(C, 1)
-    before = where()
+    """#459: A's mesh steps ahead can't be played onto a mesh in Edit Mode as they are for others; A gets to its end
+    the way a paused object does."""
+    def make():
+        for o in (T.translate("A", (1, 0, 0)), T.edit_ops("A", 2)[0], T.leave_edit("A"), T.duplicate("A")):
+            op(o)
 
     def change():
         T.select("A")
         move_outside()
         bpy.ops.object.mode_set(mode="EDIT")
-    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
-    outside = save_and_change_outside(path, change)
-    assert before[0] == 1 < before[1] and (where(), state()) == (before, outside), (where(), before)
-    assert any("no step for the change" in text for _level, text in runtime.load_notes), runtime.load_notes
+    global_back_and_opened_again(make, 1, change)
 
 
-def a_and_b_then_pause_b():
+def a_and_b():
     for o in (T.translate("A", (1, 0, 0)), T.translate("B", (0, 1, 0)), T.translate("A", (0, 0, 1)),
               T.translate("B", (0, 0, 2))):
         op(o)
+
+
+def a_and_b_then_pause_b():
+    a_and_b()
     runtime.history_of(bpy.data.objects["B"]).enabled = False
 
 
@@ -912,59 +921,149 @@ def test_global_appended_and_linked_ahead():
     global_back_and_opened_again(make, 1, move_outside)
 
 
-def opened_with_a_fault(fault):
-    """copy_with_steps_and_b_deleted, back to 1, A moved without Hindsight, opened inside fault(). Every step is still
-    there, and what was changed on A is a step at its end."""
-    setup()
-    runtime.set_global(C, True)
-    copy_with_steps_and_b_deleted()
-    runtime.global_goto(C, 1)
-    before = {h.uid: [e.seq for e in h.entries] for h in runtime.reg().histories.values()}
-    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "fault.blend")
-    with fault():
-        outside = save_and_change_outside(path, move_outside)
-    assert state() == outside, "opening the file changes nothing in it"
-    for h in runtime.reg().histories.values():
-        was = before.get(h.uid, [])
-        assert [e.seq for e in h.entries][:len(was)] == was, "no step is gone"
-    h = runtime.history_of(bpy.data.objects["A"])
-    assert len(h.entries) > len(before[h.uid]) and h.cursor == len(h.entries), (h, runtime.load_notes)
-    at = bpy.data.objects["A"].location.copy()
-    runtime.global_goto(C, 0)
-    runtime.global_goto(C, where()[1])
-    assert bpy.data.objects["A"].location == at, f"the change on A is at the end; {runtime.load_notes}"
-
-
 @contextlib.contextmanager
-def swapped(name, value):
-    real = getattr(runtime, name)
-    setattr(runtime, name, value(real))
+def swapped(name, value, where=runtime):
+    real = getattr(where, name)
+    setattr(where, name, value(real))
     try:
         yield
     finally:
-        setattr(runtime, name, real)
+        setattr(where, name, real)
 
 
-def test_global_steps_ahead_over_the_budget():
-    for n in (300, 1000, 3000, 8000, 20000):
-        opened_with_a_fault(lambda n=n: swapped("OPENING_MAX", lambda _real: n))
+def test_global_a_changed_mesh_uses_up_the_budget():
+    """#459: getting A's mesh back takes all that may be unpacked while a file opens. What B's steps ahead need was
+    kept for them, so B still gets to its end."""
+    hit = []
+
+    def used_up(real):
+        def bridge(ob, u, h, fp, old, left, copy):
+            end = real(ob, u, h, fp, old, left, copy)
+            hit.append(ob.name)
+            left[0] = 0
+            return end
+        return bridge
+    global_back_and_opened_again(a_and_b, 1, move_a_vertex, fault=lambda: swapped("_bridge_from_backup", used_up))
+    assert hit == ["A"], hit
 
 
-def test_global_a_fault_while_opening_stops_no_other_history():
-    def broken(nth):
-        def wrap(real):
-            seen = [0]
+def test_global_a_fault_after_the_outside_step_was_added():
+    """#459: the step for A's mesh is in the history when reading A goes wrong: no locked step after it."""
+    added, hit = [], []
 
-            def bad(*a, **k):
-                seen[0] += 1
-                if seen[0] == nth:
-                    raise ValueError("planted")
-                return real(*a, **k)
-            return bad
-        return wrap
-    for name in ("_plays_alone", "_to_the_end", "_append_outside", "_take_back_missing"):
-        for nth in (1, 2):
-            opened_with_a_fault(lambda name=name, nth=nth: swapped(name, broken(nth)))
+    def adds(real):
+        def append(h, step):
+            real(h, step)
+            added.append(h.members[0])
+        return append
+
+    def breaks(real):
+        def refs(u, miss):
+            if u in added and not hit:
+                hit.append(u)
+                raise ValueError("planted")
+            real(u, miss)
+        return refs
+
+    @contextlib.contextmanager
+    def fault():
+        with swapped("_append_outside", adds), swapped("_restore_missing_refs", breaks):
+            yield
+    global_back_and_opened_again(head_and_copy, 2, lambda: (move_outside(), move_a_vertex()), fault=fault)
+    assert len(hit) == 1, hit
+
+
+def locked_after_an_end_out_of_reach(around=contextlib.nullcontext, fault=contextlib.nullcontext):
+    """a_and_b, back to 1, saved, A moved without Hindsight, opened; A can't get to its end. The change is a locked step
+    after all of A's, every step is still in the file, the sentence says so, and B's steps still play."""
+    setup()
+    runtime.set_global(C, True)
+    b = bpy.data.objects["B"].location.copy()
+    a_and_b()
+    runtime.global_goto(C, 1)
+    before = {h.uid: [e.seq for e in h.entries] for h in runtime.reg().histories.values()}
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "locked.blend")
+    with around():
+        outside = save_and_change_outside(path, move_outside, fault=fault)
+    assert any("A was changed" in x and "can't go back to the" in x for _level, x in runtime.load_notes), runtime.load_notes
+    for again in (False, True):
+        assert state() == outside, "opening the file changes nothing in it"
+        hs = runtime.reg().histories
+        assert all([e.seq for e in hs[u].entries][:len(was)] == was for u, was in before.items()), (before, positions())
+        h = runtime.history_of(bpy.data.objects["A"])
+        assert len(h.entries) == len(before[h.uid]) + 1 == h.cursor == h.reach()[0], (h.reach(), positions())
+        if not again:
+            path = path.replace("locked", "again")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+    runtime.set_global(C, False)
+    T.select("B")
+    for i, by in ((0, (0, 0, 0)), (1, (0, 1, 0)), (2, (0, 1, 2)), (0, (0, 0, 0))):
+        runtime.goto(C, i)
+        got = bpy.data.objects["B"].location - b
+        assert (got - type(got)(by)).length < 1e-5, (i, tuple(got), by)
+
+
+def test_global_nothing_may_be_unpacked_while_opening():
+    locked_after_an_end_out_of_reach(fault=lambda: swapped("OPENING_MAX", lambda _real: 0))
+
+
+def test_global_a_step_of_a_newer_version_ahead():
+    def newer(real):
+        def later_build(*a, **k):           # A's second step as a later build may write it
+            index, parts = real(*a, **k)
+            uid = runtime.history_of(bpy.data.objects["A"]).uid
+            return swap_step(index, parts, uid, 1, as_encoding(steps(parts[uid])[1]))
+        return later_build
+    locked_after_an_end_out_of_reach(lambda: swapped("registry_to_format5", newer, persistence.persist))
+
+
+def paused_with_a_copy_ahead():
+    a_and_b()
+    op(T.duplicate("A"))
+    runtime.history_of(bpy.data.objects["B"]).enabled = False
+
+
+def crashed_after_opening(path):
+    """In another process: changed without Hindsight while the position was back, opened, nothing saved, killed."""
+    setup()
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    runtime.set_global(C, True)
+    paused_with_a_copy_ahead()
+    states = []
+    for g in range(where()[1] + 1):
+        runtime.global_goto(C, g)
+        states.append(scene_states())
+    runtime.global_goto(C, 2)
+    save_and_change_outside(path, move_outside)
+    with open(path + ".states", "wb") as f:
+        pickle.dump((states, scene_states()), f)
+    os.kill(os.getpid(), getattr(signal, "SIGKILL", signal.SIGTERM))    # no exit handler runs, as in a crash
+
+
+def test_global_a_crash_after_opening_loses_nothing():
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "crash.blend")
+    exe = bpy.app.binary_path               # empty in the bpy module
+    cmd = [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python"] if exe else [sys.executable]
+    p = subprocess.run([*cmd, os.path.abspath(__file__), *(["--"] if exe else []), "crash", path], timeout=120,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert p.returncode == (15 if os.name == "nt" else -9), (p.returncode, p.stdout[-1500:])
+    with open(path + ".states", "rb") as f:
+        states, saved = pickle.load(f)
+    setup()
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    bpy.ops.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    n = len(states) - 1
+    assert scene_states() == saved, "opening the file changes nothing in it"
+    assert where() == (n + 1, n + 1), (where(), n, runtime.load_notes, positions())
+    for g in (*range(n, -1, -1), *range(n + 1), n + 1):
+        runtime.global_goto(C, g)
+        is_as(saved if g > n else states[g], g)
+
+
+if "crash" in sys.argv:
+    crashed_after_opening(sys.argv[-1])
 
 
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
@@ -1001,7 +1100,9 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
-           test_global_appended_and_linked_ahead, test_global_steps_ahead_over_the_budget,
-           test_global_a_fault_while_opening_stops_no_other_history):
+           test_global_appended_and_linked_ahead, test_global_a_changed_mesh_uses_up_the_budget,
+           test_global_a_fault_after_the_outside_step_was_added,
+           test_global_nothing_may_be_unpacked_while_opening, test_global_a_step_of_a_newer_version_ahead,
+           test_global_a_crash_after_opening_loses_nothing):
     H.run(fn)
 H.finish()
