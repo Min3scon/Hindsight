@@ -215,14 +215,14 @@ namespace Hindsight.Editor.Tests
                 renderer.sharedMaterial = other;
             });
             Undo.RecordObject(shared, "Render queue");
-            shared.renderQueue = 2450;
+            shared.renderQueue = 2100;  // over 2449 Unity's own inspector sets an opaque material back to 2000
             EditorUtility.SetDirty(shared);
             yield return Quiet(writer, sceneId);
 
             Jumps.RestoreObject(sceneId, Id(a), past);
             Assert.AreEqual("Assets/HS270_Shared.mat", AssetDatabase.GetAssetPath(a.GetComponent<MeshRenderer>().sharedMaterial), "A uses the shared material again");
             Assert.AreEqual("Assets/HS270_Shared.mat", AssetDatabase.GetAssetPath(b.GetComponent<MeshRenderer>().sharedMaterial));
-            Assert.AreEqual(2450, AssetDatabase.LoadAssetAtPath<Material>("Assets/HS270_Shared.mat").renderQueue, "the shared material is not A's own: its later edit stays");
+            Assert.AreEqual(2100, AssetDatabase.LoadAssetAtPath<Material>("Assets/HS270_Shared.mat").renderQueue, "the shared material is not A's own: its later edit stays");
         }
 
         [UnityTest]

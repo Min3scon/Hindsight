@@ -32,6 +32,7 @@ namespace Hindsight.Editor.Timeline
         private TimelineViewModel vm;
         private TimelineView view;
         private UnityEngine.UIElements.Label size;
+        private UnityEngine.UIElements.ScrollView page;
         private TimelineMessageAction pending;
 
         [MenuItem(MenuPath)]
@@ -95,9 +96,14 @@ namespace Hindsight.Editor.Timeline
             OnSelectionChanged();
             view = new TimelineView(vm, prefs != null ? prefs.colours : null);
             view.ActionRequested += RunAction;
-            rootVisualElement.Add(view);
+            page = new UnityEngine.UIElements.ScrollView();    // a low window scrolls instead of cutting off the end (#434)
+            page.style.flexGrow = 1;
+            page.contentContainer.style.flexGrow = 1;
+            rootVisualElement.Add(page);
+            page.Add(view);
             size = HindsightHistoryLimits.ReadoutLabel();   // #273: the scene's steps and the history's size, and the warning near the budget
-            rootVisualElement.Add(size);
+            size.style.flexShrink = 0;
+            page.Add(size);
             if (pending == TimelineMessageAction.None) return;
             TimelineMessageAction action = pending;
             pending = TimelineMessageAction.None;
@@ -116,8 +122,9 @@ namespace Hindsight.Editor.Timeline
             }
             vm?.Dispose();
             vm = null;
-            size?.RemoveFromHierarchy();
             size = null;
+            page?.RemoveFromHierarchy();
+            page = null;
         }
 
         private void OnSelectionChanged()

@@ -347,6 +347,8 @@ namespace Hindsight.Editor.Timeline
             messages.Clear();
             snapshot = default;
             showTrack = false;
+            // Read first: only a read shows a failure, or that the last one is over.
+            TimelineSnapshot read = source.State == TimelineSourceState.EngineMissing ? default : source.Read(HasScope ? Scope : TimelineScope.Global);
             switch (source.State)
             {
                 case TimelineSourceState.EngineMissing:
@@ -370,7 +372,7 @@ namespace Hindsight.Editor.Timeline
                 return;
             }
             var scope = Scope;
-            snapshot = source.Read(scope);
+            snapshot = read;
             if (snapshot.Length == 0)
             {
                 if (recordingEnabled)
