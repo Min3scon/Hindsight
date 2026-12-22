@@ -1628,10 +1628,30 @@ def _crossings(h, pos: int, states: dict, movers=()):
     yield b, h.goto(pos, states, join_hook=_join_hook), w
 
 
+def _keep_open_edits(uids) -> bool:
+    """#386: the open edit of each of these objects in Edit Mode, kept as a step (a jump may leave Edit Mode). Only
+    before a jump is planned: that step drops the undone ones, so during it the plan would point past the end"""
+    found = False
+    for u in uids:
+        ob = find_object(u)
+        if ob is None or ob.mode != "EDIT":
+            continue
+        found = True
+        with suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
+        commit(ob, label="Edit Mode", mode="EDIT", full=True)
+        with suspended():
+            bpy.ops.object.mode_set(mode="EDIT")
+    return found
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
-    move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
+    move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
+    has kept the open edits."""
     multires.flush()
+    if acc is None and _keep_open_edits(list(h.members)):
+        pos = min(pos, len(h.entries))       # the step asked for can be one the edit dropped
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
@@ -1656,12 +1676,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
             continue
         if ob is not None:
-            if ob.mode == "EDIT":
-                with suspended():
-                    bpy.ops.object.mode_set(mode="OBJECT")
-                commit(ob, label="Edit Mode", mode="EDIT", full=True)
-                with suspended():
-                    bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
@@ -1981,7 +1995,12 @@ def global_goto(context, g: int, final: bool = True) -> None:
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
+    moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    if _keep_open_edits({m for hid, _cur in moves for m in _REG.histories[hid].members}):
+        groups = _groups(vis)
+        old = _gpos(vis, groups)
+        moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:
             _goto_history(h, cur, final, acc)

@@ -2,6 +2,7 @@
 had at that position (tests.oracle.Shapes reads it from Blender, not through Hindsight), or stop and say so."""
 import itertools
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import bmesh
 import bpy
 import tests.harness as H
 from tests import oracle as O, t1_gate_lib as L
@@ -85,6 +86,25 @@ def test_every_jump_gives_both_objects_their_shape():
     assert not bad, f"{len(bad)} orders leave a wrong shape (from, to, objects): {list(bad.items())[:6]}"
 
 
+def test_an_open_edit_is_kept_before_the_jump_is_planned():
+    """#386: an edit in Edit Mode not recorded yet drops the undone steps when a jump records it: planned before that,
+    the jump went past the end of the history (IndexError)"""
+    build("eeee")
+    runtime.global_goto(C, 1)
+    L.tick_like("tick")
+    e = C.view_layer.objects.active = bpy.data.objects["E"]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bm = bmesh.from_edit_mesh(e.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[7].co.x += 0.5
+    bmesh.update_edit_mesh(e.data)
+    x = bm.verts[7].co.x
+    runtime.global_goto(C, 4)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert length() == 2 and abs(e.data.vertices[7].co.x - x) < 1e-6, (length(), e.data.vertices[7].co.x, x)
+
+
 if __name__ == "__main__":
     H.run(test_every_jump_gives_both_objects_their_shape)
+    H.run(test_an_open_edit_is_kept_before_the_jump_is_planned)
     H.finish()
