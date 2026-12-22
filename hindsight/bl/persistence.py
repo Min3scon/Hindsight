@@ -424,20 +424,7 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    n = 0
-    for h in list(reg.histories.values()):
-        if h.enabled or not h.entries:
-            continue
-        for m in list(h.members):
-            ob = runtime.find_object(m)
-            if ob is None or ob.type != "MESH" or ob.mode == "EDIT":
-                continue
-            h.enabled = True
-            try:
-                n += runtime.commit_paused(ob)
-            finally:
-                h.enabled = False
-    return n
+    return runtime.bridge_paused(list(reg.histories.values()))
 
 
 def _before_save(fn, records=False) -> None:
