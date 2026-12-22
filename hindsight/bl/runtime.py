@@ -898,7 +898,7 @@ def _shared_owner(obj, uid):
             return o, h.members[0]
     if h is not None and any(e.target == uid and e.meta.get("kind") != DATA for e in h.entries):
         return None                       # obj records this mesh itself (steps of its values alone don't say so, #513)
-    best, owner = None, datarec._MESH_OWNER.get(me.as_pointer())     # with Record everything that one records the mesh
+    best = None
     for o in bpy.data.objects:
         if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
             continue
@@ -906,12 +906,10 @@ def _shared_owner(obj, uid):
         ho = _REG.history_for(ou) if ou else None
         if ho is None or not ho.entries or ou in _REG.disabled:
             continue
-        key = (not any(e.target == ou and e.meta.get("kind") != DATA for e in ho.entries), ou != owner, o.name)
+        key = (o.name,)
         if best is None or key < best[0]:
             best = (key, o, ou)
-    if best is None or (best[0][0] and owner == uid):
-        return None                       # nobody has a step of the mesh yet, and obj is the one to record it
-    return best[1], best[2]
+    return (best[1], best[2]) if best else None
 
 
 def _leave_shared(obj, uid) -> None:
@@ -934,29 +932,6 @@ def _share_mesh(uid, owner) -> None:
     _STATES[uid] = MeshState(mesh.counts, mesh.arrays, mine.values if mine is not None else None)
 
 
-def _one_list(h, other) -> None:
-    """D104 for an object that had steps of its own: they go into the mesh's one history in the order they were made,
-    as in a join, so its slider shows the new stroke and them (#513). What it had gone back from is cut, as by any step."""
-    if h.unknown or other.unknown or not other.enabled:
-        return                            # a step this build can't read keeps its place
-    other.truncate_future()
-    target = h.entries[h.morph_target - 1] if h.morph_target else None
-    h.entries = sorted(h.entries + other.entries, key=lambda e: e.seq)
-    h.cursor = len(h.entries)
-    if target is not None:
-        h.morph_target = next(i for i, e in enumerate(h.entries, 1) if e is target)
-    members, other.members, other.entries, other.cursor = other.members, [], [], 0
-    _REG.histories.pop(other.uid, None)
-    _journal("RESET", {"hist": other.uid})
-    _journal("META", {"hist": other.uid, "members": []})
-    for m in members:
-        _REG.attach(m, h)
-    _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled, "morph_target": h.morph_target})
-    _journal("RESET", {"hist": h.uid})
-    for i, e in enumerate(h.entries):
-        _journal("STEP", {"hist": h.uid, "at": i}, step_payload(e))
-
-
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
            _mr_step=None, _deep: bool = True, _pause_end: bool = False, _owner: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
@@ -976,21 +951,16 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             o, ou = shared
             ho = _REG.history_for(ou)
             mine = _REG.history_for(uid)
-            if mine is not ho and uid not in _REG.disabled and not (mine and mine.entries):   # steps of its own: _one_list
+            if mine is not ho and uid not in _REG.disabled and not (mine and mine.entries):   # its own steps keep their slider
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
-            if (ou not in _STATES or not _STATES[ou].counts) and uid in _STATES and _STATES[uid].counts:
-                _share_mesh(ou, uid)      # only obj has the mesh from before this stroke: without it the stroke is lost
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
                 _share_mesh(uid, ou)
                 return None
             _share_mesh(uid, ou)
-            step = commit(o, label=label, mode=mode or obj.mode, full=full, _owner=True)
-            if step is not None and mine is not None and mine.entries and mine is not ho and uid not in _REG.disabled:
-                _one_list(ho, mine)
-            return step
+            return commit(o, label=label, mode=mode or obj.mode, full=full, _owner=True)
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
