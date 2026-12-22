@@ -138,7 +138,7 @@ fn multires_hash_of<'py>(raw: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
             return h.call_method0(intern!(py, "digest"));
         }
         let list = |v: &[(usize, [u8; 4], usize)]| {
-            PyList::new(py, v.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)])).collect::<PyResult<Vec<_>>>()?)
+            PyList::new(py, v.iter().map(|(p, c, n)| PyTuple::new(py, [p.into_py(py), PyBytes::new(py, c).into_any().unbind(), n.into_py(py)])).collect::<PyResult<Vec<_>>>()?).map(Bound::into_any)
         };
         // the DNA blocks alone: _dna_of gives the same _dna_info as from every block, without a list of every block
         let (_, _, info) = snapdigest::dna_of(raw, &list(&dna)?, DINFO.get_or_init(py, || PyDict::new(py).unbind()).bind(py))?;
