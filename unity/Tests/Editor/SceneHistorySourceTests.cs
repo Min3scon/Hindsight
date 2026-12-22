@@ -74,7 +74,7 @@ namespace Hindsight.Editor.Tests
             => Assert.AreEqual(label, SceneHistorySource.Label(new HistoryRecord(Guid.NewGuid(), 1, "s", "main", kind, 1, Encoding.UTF8.GetBytes("{}"), null)));
 
         [UnityTest]
-        public IEnumerator AnotherSceneAndBack_ShowsAndMovesThisScene([Values(false, true)] bool click)   // #432
+        public IEnumerator TheOtherOpenSceneAndBack_ShowsAndMovesThisScene([Values(false, true)] bool click)   // #432
         {
             const string a = "Assets/HS_BackA.unity", b = "Assets/HS_BackB.unity";
             var active = new SceneHistorySource();
@@ -90,11 +90,13 @@ namespace Hindsight.Editor.Tests
                     yield return MadeAndMoved(_ => { }, start);
                     Assert.IsTrue(EditorSceneManager.SaveScene(scene));
                     yield return Frames();
-                    Scene other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                    Scene other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
                     Assert.IsTrue(EditorSceneManager.SaveScene(other, b));
+                    SceneManager.SetActiveScene(other);
                     string otherId = HindsightSceneCapture.GetSceneIdForHistory(other);
                     yield return Frames();
-                    scene = EditorSceneManager.OpenScene(a, OpenSceneMode.Single);
+                    Assert.AreEqual(Jumps.Length(otherId), vm.Length, "the counter is the active scene's");
+                    SceneManager.SetActiveScene(scene);     // records nothing, so only the scene itself tells
                     yield return Frames();
                     int length = Jumps.Length(sceneId), otherLength = Jumps.Length(otherId), shown = vm.Length;
                     Debug.Log("HS432 A has " + length + " steps, B " + otherLength + ", the view shows " + vm.CounterText);
@@ -125,6 +127,30 @@ namespace Hindsight.Editor.Tests
                 sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);    // the two files go: nothing of theirs to clear
                 AssetDatabase.DeleteAsset(a);
                 AssetDatabase.DeleteAsset(b);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AFailedReadIsOverWhenTheHistoryCanBeReadAgain()
+        {
+            bool locked = true;
+            var flaky = new SceneHistorySource(() => locked ? throw new System.IO.IOException("the journal is locked") : scene);
+            var vm = new TimelineViewModel(flaky) { UseGlobal = true };
+            try
+            {
+                vm.Refresh();
+                locked = false;
+                yield return WaitUntil(() => flaky.State == TimelineSourceState.Ready, "the timeline to read again by itself");
+                foreach (TimelineMessage message in vm.Messages) Assert.AreNotEqual(TimelineMessageKind.Error, message.Kind, message.Text);
+                locked = true;
+                vm.Refresh();
+                Assert.AreEqual("the journal is locked", vm.Messages[0].Detail, "a failure shows at once, not as an empty history");
+                locked = false;
+            }
+            finally
+            {
+                vm.Dispose();
+                flaky.Dispose();
             }
         }
 

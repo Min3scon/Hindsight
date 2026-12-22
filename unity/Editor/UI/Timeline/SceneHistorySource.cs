@@ -27,6 +27,7 @@ namespace Hindsight.Editor.Timeline
         private string indexedHistory;  // the scene and its branch: another branch has other steps at the same numbers
         private int indexed;
         private (bool, int, int) last;
+        private double retry;
 
         public event Action Changed;
 
@@ -232,7 +233,9 @@ namespace Hindsight.Editor.Timeline
             int length = history.Count;
             for (; indexed < length; indexed++)
             {
-                Payload payload = Parse(ReadAt(history, indexed));
+                HistoryRecord record = ReadAt(history, indexed);
+                if (record == null) break;  // read it again next time: skipped, it would be missing from the object's steps for good
+                Payload payload = Parse(record);
                 if (payload == null) continue;
                 // A restore (#270) is not one of the object's own steps: its view goes to the step the restore went back to.
                 if (HindsightRestore.RestoredStep(payload.name, out int to) && payload.objects != null)
@@ -287,8 +290,10 @@ namespace Hindsight.Editor.Timeline
             if (Changed == null) return;
             // New steps raise HistoryChanged; the preview opening, closing or catching up raises nothing, nor does another scene opening (#432), so watch them.
             var now = (HindsightTimelineReplay.IsPreviewing, HindsightTimelineReplay.SelectedStep, scene().GetHashCode());
-            if (now.Equals(last)) return;
+            // Nothing tells when a locked file is free again, so after a failed read try once a second.
+            if (now.Equals(last) && (readProblem == null || EditorApplication.timeSinceStartup < retry)) return;
             last = now;
+            retry = EditorApplication.timeSinceStartup + 1;
             RaiseChanged();
         }
 
