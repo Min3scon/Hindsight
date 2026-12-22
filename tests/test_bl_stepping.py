@@ -180,9 +180,9 @@ def test_step_back_in_pose_mode():
     T.select("Rig")
     bpy.ops.object.mode_set(mode='EDIT')
     arm.data.edit_bones.new("Bone").tail = (0, 0, 1)
-    bpy.ops.object.mode_set(mode='POSE')
     L.track_all()
     T.select("Rig")
+    bpy.ops.object.mode_set(mode='POSE')
     L.tick_like("baseline")
     for x in (1, 2):
         arm.pose.bones["Bone"].location.x = x
