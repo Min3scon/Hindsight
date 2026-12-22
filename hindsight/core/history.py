@@ -339,6 +339,11 @@ class History:
         st.at = (self.uid, here)
         self.loose.discard(target)
 
+    def settle(self, target: str, st) -> None:
+        """The mesh is what st says: written whole no longer, unless st is known not to be the cursor's data."""
+        if target in self.loose and (not self.seen(target) or self.fits(target, self.cursor, st)):
+            self.loose.discard(target)
+
     def seen(self, target: str) -> bool:
         """Is it known what target's data looks like at the cursor?"""
         return bool(self.sums.get(target, {}).get(self._id(self.cursor)))
