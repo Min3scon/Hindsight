@@ -72,6 +72,7 @@ def run(d):
     d.check("the person reads it", guard.notice().startswith("Not recorded right now"), guard.notice())
     d.redraw()
     yield 0.3
+    d.check("the slider shows it and stays on", guard.ok("slider") and sc.draw_handler_installed(), guard.failed())
     d.shot("not_recorded")
     with d.override():
         bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
@@ -89,6 +90,36 @@ def run(d):
     labels = [e.meta.get("label") for e in h.entries] if h else None
     d.check("recording resumes by itself; the strokes made meanwhile are one step",
             guard.ok("recorder") and C.info(d)["len"] == 4, (C.info(d), labels))
+
+    # ---------------------------------------------------------------- the crash journal's disk is full
+    pj = C.mod("persistence")
+    real_append = pj.Journal.append
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    pj.Journal.append = full
+    yield from C.real_stroke(d, 5)
+    d.check("not protected, but recorded", guard.notice().startswith("The newest steps aren't protected")
+            and C.info(d)["len"] == 5, (guard.notice(), C.info(d)))
+    d.redraw()
+    yield 0.3
+    d.shot("not_protected")
+    with d.override():
+        bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
+    yield 0.5
+    d.shot("not_protected_menu")
+    for n in ("recorder", "datarec", "undo_sync", "adapter:rna"):      # the longest text there can be, nearly
+        guard.fail(n, RuntimeError("planted"), "x", "x")
+    d.redraw()
+    yield 0.3
+    d.check("the slider stays on under a long text", guard.ok("slider"), guard.failed())
+    d.shot("long_message")
+    for n in ("recorder", "datarec", "undo_sync", "adapter:rna"):
+        guard.worked(n, "x")
+    pj.Journal.append = real_append
+    yield guard.RETRY_MAX_S + 1.0
+    d.check("protected again by itself", not guard.notice() and not pj._BACKLOG, (guard.notice(), len(pj._BACKLOG)))
+    d.shot("protected_again")
 
     # ---------------------------------------------------------------- File > Open keeps recording
     path = os.path.join(d.out, "reopen.blend")
@@ -108,5 +139,5 @@ def run(d):
     yield from C.real_stroke(d, 0)
     after = (C.info(d) or {}).get("len", 0)
     d.check("a stroke after File > Open is recorded", after == before + 1, f"{before} -> {after}")
-    d.check("history came back with the file", before == 4, before)
+    d.check("history came back with the file", before == 5, before)
     d.shot("after_reopen")

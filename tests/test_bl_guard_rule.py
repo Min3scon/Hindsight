@@ -9,7 +9,9 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import adapters, datarec, dupsep, guard, idmap, log, multires, persistence, runtime
+from hindsight.core import persist, step
 from hindsight.core.journal import Journal
+from hindsight.core.registry import Registry
 
 
 def boom(*_a, **_k):
@@ -384,6 +386,88 @@ def test_a_save_ends_the_wait():
         persistence._mark_saved(j, "")
         assert not guard.notice() and [r[0] for r in j.read()] == ["SAVE"]
     with_journal(go)
+
+
+def replayed(j):
+    reg = Registry()
+    persist.replay(reg, j.read())
+    return {uid: len(h.entries) for uid, h in reg.histories.items()}, reg.replay_report["stopped"]
+
+
+def test_a_step_that_can_never_be_written_is_named_and_the_others_go_on():
+    def go(begin):
+        for big in (False, True):
+            j = begin()
+            persistence.BIG_RECORD[0] = 1 if big else persistence.BIG_RECORD_DEFAULT
+            move("A", 1.0)
+            persistence.drain_journal_writer()
+            real, bad = step.step_to_bytes, []
+
+            def never(st, *a, **k):
+                bad[:] = bad or [st]
+                if st is bad[0]:
+                    raise ValueError("planted")
+                return real(st, *a, **k)
+
+            def work():
+                move("A", 2.0)
+                for i in range(6):
+                    move("B", 1.0 + i)
+                    move("A", 3.0 + i)
+                for _ in range(80):
+                    persistence.retry_journal()
+                    persistence.drain_journal_writer()
+            with_fault(step, "step_to_bytes", work, never)
+            assert not persistence._BACKLOG and "steps of A aren't" in guard.notice(), (big, guard.notice())
+            assert not guard.waiting("journal", "write") and "B" not in guard.notice(), guard.notice()
+            a, b = (idmap.uid_of(bpy.data.objects[n]) for n in "AB")
+            lens, stopped = replayed(j)
+            assert lens[b] == 6 and b not in stopped, (big, lens, stopped)
+            assert lens[a] == 1 and stopped[a] == 7, (big, lens, stopped)      # never a step on a wrong base
+            j.truncate(0)
+            persistence._mark_saved(j, "")
+            assert not guard.notice(), guard.notice()
+            move("A", 50.0)
+            persistence.drain_journal_writer()
+            assert not [r for r in j.read() if r[1].get("lost")] and j.read()[-1][2], "protected again after a save"
+    try:
+        with_journal(go)
+    finally:
+        persistence.BIG_RECORD[0] = persistence.BIG_RECORD_DEFAULT
+
+
+def test_steps_that_wait_have_a_limit():
+    def held():
+        return sum(getattr(fn, "size", 0) for _t, _h, fn in persistence._BACKLOG)
+
+    def go(begin):
+        j = begin()
+        move("B", 1.0)
+        one = hist("B").entries[-1].nbytes()
+        persistence.BACKLOG_MAX[0] = one * 10
+
+        def full(*_a, **_k):
+            raise OSError(28, "No space left on device")
+
+        def work():
+            for i in range(5):
+                move("B", 2.0 + i)
+            for i in range(60):
+                move("A", 1.0 + i)
+        with_fault(j, "append", work, full)
+        assert 0 < held() <= one * 10, (held(), one)
+        for _ in range(80):
+            persistence.retry_journal()
+        lens, stopped = replayed(j)
+        a, b = (idmap.uid_of(bpy.data.objects[n]) for n in "AB")
+        assert lens[b] == 6 and b not in stopped, (lens, stopped)
+        assert 0 < lens[a] < 60 and lens[a] + stopped[a] == 60, (lens, stopped)
+        assert "steps of A aren't" in guard.notice(), guard.notice()
+    limit = persistence.BACKLOG_MAX[0]
+    try:
+        with_journal(go)
+    finally:
+        persistence.BACKLOG_MAX[0] = limit
 
 
 def test_5000_objects_that_all_raise_cost_no_time():

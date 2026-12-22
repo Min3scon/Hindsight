@@ -108,7 +108,11 @@ def notice():
             for n in sorted(_FAILED) if keeps(n) and n != "journal"]
     out = [f"Not recorded right now: {', '.join(what)}. Hindsight keeps trying."] if what else []
     if "journal" in _FAILED:
-        out.append("The newest steps aren't protected against a crash: save the file now.")
+        lost = sorted(k for n, k in _RETRY if n == "journal" and k != "write")
+        more = f" and {len(lost) - 3} more" if len(lost) > 3 else ""
+        steps = "The newest steps" if waiting("journal", "write") or not lost else \
+            f"The newest steps of {', '.join(lost[:3])}{more}"
+        out.append(f"{steps} aren't protected against a crash: save the file now.")
     return " ".join(out)
 
 

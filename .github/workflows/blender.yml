@@ -44,6 +44,14 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
+  names:
+    name: No undefined names
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyflakes==3.4.0 && python tools/ci/undefined_names.py hindsight tests_ui tests
+
   binary:
     name: Blender ${{ matrix.version }} (Linux binary)
     runs-on: ubuntu-latest
@@ -249,6 +257,18 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run regress_slider_visible --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: What is said while recording or the crash journal fails (#489)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run fail_inject --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600
       - name: The number of steps changes while the slider is shown, dragged and typed in
         if: success() || failure()
         env:

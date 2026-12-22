@@ -129,8 +129,11 @@ _JW = {"q": None, "thread": None, "error": None}
 _JLOCK = threading.Lock()        # one writer at a time into the journal file
 # #489: records that couldn't be written, oldest first. Later ones wait behind them (replay needs them in order)
 # until all can be written or a save starts the journal again.
-# shortcut: held in memory without a limit, set one if a disk that stays full for hours runs Blender out of memory
 _BACKLOG: list = []
+BACKLOG_MAX = [512 << 20]        # bytes of steps that may wait; what comes then is marked as lost
+TRIES = 3                        # a record that raises this often, not for the disk's sake (OSError), is marked as lost
+_TRIED = [0]                     # how often the first record that waits raised so
+_LOST: dict = {}                 # history uid -> [error, its object's name once it was said], until the next save
 
 
 def _writer_loop(q) -> None:
@@ -143,12 +146,7 @@ def _writer_loop(q) -> None:
             if _BACKLOG:
                 _BACKLOG.append(item[1:])
                 continue
-            payload = fn() if fn is not None else b""
-            with _JLOCK:
-                if j is None or j.closed:
-                    raise OSError("the journal is closed")
-                j.append(rtype, header, payload)
-                j.flush(fsync=False)
+            _write(j, rtype, header, fn)
         except Exception as e:
             _BACKLOG.append(item[1:])
             _JW["error"] = e
@@ -245,13 +243,60 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         note = getattr(p, "note_activity", None)
         if note is not None:
             note()
-    item = (rtype, dict(header, s=_J["sid"]), payload_fn)
+    header = dict(header, s=_J["sid"])
+    if rtype == "STEP":
+        size = getattr(payload_fn, "size", 0)
+        if _BACKLOG and size + sum(getattr(fn, "size", 0) for _t, _h, fn in _BACKLOG) > BACKLOG_MAX[0]:
+            _LOST.setdefault(header["hist"], [MemoryError("too many steps wait for the disk"), None])
+        if header["hist"] in _LOST:          # what follows a lost step can't be recovered either
+            header.update(getattr(payload_fn, "lost", {"lost": True}))
+            payload_fn = None
+    item = (rtype, header, payload_fn)
     if _writer_busy():
         _writer_queue().put((_J["journal"], *item))
         return
     _BACKLOG.append(item)
     if guard.due("journal", "write"):
         write_backlog()
+
+
+def _write(j, rtype, header, fn) -> None:
+    try:
+        payload = fn() if fn is not None else b""
+        with _JLOCK:
+            if j is None or j.closed:
+                raise OSError("the journal is closed")
+            j.append(rtype, header, payload)
+            j.flush(fsync=False)
+    except OSError:
+        raise
+    except Exception as e:
+        _TRIED[0] += 1
+        if _TRIED[0] < TRIES:
+            raise
+        uid = header.get("hist")
+        if uid:
+            _LOST.setdefault(uid, [e, None])
+            _write(j, "STEP", {"hist": uid, "s": header.get("s"), **getattr(fn, "lost", {"lost": True})}, None)
+    _TRIED[0] = 0
+
+
+def _say_lost() -> None:
+    """Name the objects whose steps the journal lacks, until the next save."""
+    for uid, said in list(_LOST.items()):
+        if said[1] is None:
+            said[1] = _object_name(runtime.reg().histories.get(uid)) or "an object"
+        if not guard.waiting("journal", said[1]):
+            guard.fail("journal", said[0], f"a step of {said[1]}", said[1])
+
+
+def _forget_waiting() -> None:
+    """The saved history holds every step: nothing waits and nothing is lost any more."""
+    _BACKLOG.clear()
+    _TRIED[0] = 0
+    for _e, name in _LOST.values():
+        guard.worked("journal", name)
+    _LOST.clear()
 
 
 def _writer_busy() -> bool:
@@ -277,19 +322,17 @@ def write_backlog() -> None:
                     _writer_queue().put((j, *item))       # R079: encoded and written by the helper
                 return                                    # (retry_journal sees how it went)
             while _BACKLOG:
-                rtype, header, fn = _BACKLOG[0]
-                payload = fn() if fn is not None else b""
-                with _JLOCK:
-                    j.append(rtype, header, payload)
-                    j.flush(fsync=False)
+                _write(j, *_BACKLOG[0])
                 del _BACKLOG[0]
         guard.worked("journal", "write")
     except Exception as e:
         guard.fail("journal", e, "write", "write")
+    _say_lost()
 
 
 def retry_journal() -> None:
     """From the timer (#489): what couldn't be written is tried again, also when nothing more is recorded."""
+    _say_lost()
     if (_BACKLOG or _JW["error"] is not None or guard.waiting("journal", "write")) and not _writer_busy() \
             and guard.due("journal", "write"):
         write_backlog()
@@ -300,14 +343,14 @@ def _new_session() -> None:
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
     _J["sid"] = uuid.uuid4().hex[:12]
-    _BACKLOG.clear()
+    _forget_waiting()
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    _BACKLOG.clear()             # the saved history holds those steps
+    _forget_waiting()
     head = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
     try:
         j.append("SAVE", head)
@@ -902,17 +945,19 @@ def _report_load(reg) -> None:
                          f"it is saved as format {persist.FORMAT_VERSION} from now on")
 
 
+def _object_name(h):
+    for m in (h.members if h is not None else []):
+        ob = runtime.find_object(m)
+        if ob is not None:
+            return ob.name
+    return None
+
+
 def _report_replay(reg) -> None:
     """Sidebar notes for steps crash recovery had to leave out (persist.replay says which)."""
     for uid, n in (getattr(reg, "replay_report", None) or {}).get("stopped", {}).items():
-        h = reg.histories.get(uid)
-        obj = None
-        for m in (h.members if h is not None else []):
-            ob = runtime.find_object(m)
-            if ob is not None:
-                obj = ob.name
-                break
-        _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
+        _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s",
+                                              obj=_object_name(reg.histories.get(uid)) or "an object"))
 
 
 def _since_save(recs, save_id=None) -> list:

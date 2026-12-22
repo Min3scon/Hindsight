@@ -598,12 +598,24 @@ TEXT_COL_LOCKED = (0.6, 0.6, 0.6, 0.8)
 def _draw_notice(context):
     """#489: what isn't recorded right now, above the slider's place (also when there is no slider)."""
     text = guard.notice()
-    if text:
-        s = _ui_scale(context)
-        blf.size(0, 12 * s)
-        blf.color(0, *TEXT_COL)
-        blf.position(0, 20 * s, 90 * s, 0)
-        blf.draw(0, text)
+    if not text:
+        return
+    import blf
+    s = _ui_scale(context)
+    left, right, bottom = region_insets(context.area, context.region)
+    blf.size(0, 12 * s)
+    blf.color(0, *TEXT_COL)
+    room = context.region.width - left - right - 40 * s
+    lines = [""]
+    for word in text.split(" "):
+        longer = f"{lines[-1]} {word}".strip()
+        if lines[-1] and blf.dimensions(0, longer)[0] > room:
+            lines.append(word)
+        else:
+            lines[-1] = longer
+    for i, line in enumerate(reversed(lines)):
+        blf.position(0, left + 20 * s, bottom + (90 + 18 * i) * s, 0)
+        blf.draw(0, line)
 
 
 def _draw(context):

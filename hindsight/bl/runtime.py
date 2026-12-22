@@ -213,7 +213,14 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.lost = _lost_mark(entry)
     return fn
+
+
+def _lost_mark(entry):
+    """What the journal keeps of a step it can't write (#489)."""
+    from ..core.persist import _group
+    return {"lost": True, "op": _group(entry), "target": entry.target}
 
 
 def _journal(rtype, header, payload_fn=None):
@@ -232,6 +239,7 @@ def journal_step(h, at: int) -> None:
     except Exception:
         def payload():
             return step_payload(entry)()
+        payload.lost = _lost_mark(entry)
     _journal("STEP", {"hist": h.uid, "at": at}, payload)
 
 
