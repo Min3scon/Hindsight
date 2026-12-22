@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import numpy as np
 from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
@@ -291,6 +292,13 @@ def _recreate_object(scene, uid, body, snap):
         if body.get("data"):
             data[idmap.UID_PROP] = body["data"]
             idmap.note(data, body["data"])
+    elif isinstance(data, bpy.types.Mesh) and snap is not None and not data.users:
+        # #459: left in the file when its object went, maybe with later steps in it: as the recorded step has it
+        from .. import meshio
+        now = meshio.read_snapshot(data)
+        if now.counts != snap.counts or any(not np.array_equal(now.arrays.get(k), a) for k, a in snap.arrays.items()
+                                            if not meshio.is_extra(k)):
+            meshio.write_snapshot(data, snap)
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
