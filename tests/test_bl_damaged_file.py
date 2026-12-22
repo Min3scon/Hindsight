@@ -322,6 +322,11 @@ def where(raw, at):
     return "after the last block"
 
 
+def kind(g):
+    return "crash" if g is None else "refused" if not g["opened"] else "wrong" if g["wrong"] else \
+        "silent" if g["n"] < STEPS and not g["said"] else "said" if g["said"] else "whole"
+
+
 def one(k, raw):
     """Damage number k: its place in the file, and what is wrong with the result ("" if nothing is)."""
     rng = random.Random(k)
@@ -337,13 +342,18 @@ def one(k, raw):
     with open(path, "wb") as fh:
         fh.write(data)
     try:
-        old = child("look", path, "on", script=os.path.join(TMP, "old", "tests", os.path.basename(__file__)))
-        o = "crash" if old is None else "refused" if not old["opened"] else "wrong" if old["wrong"] else \
-            "silent" if old["n"] < STEPS and not old["said"] else "said" if old["said"] else "whole"
+        # the control gets its own copy in its own folder: the arms share the user's folders, by the file's path
+        os.makedirs(os.path.join(TMP, f"c{k}"))
+        own = shutil.copy(path, os.path.join(TMP, f"c{k}"))
+        old = child("look", own, "on", script=os.path.join(TMP, "old", "tests", os.path.basename(__file__)))
         why_old = CRASHES[-1] if old is None else (old["wrong"] or "")[-200:]
-        off = [child("look", path, "off") is None for _ in range(2)]
-        ARMS[k] = (o, any(off), where(raw, at), why_old)
+        off = [child("look", own, "off") is None for _ in range(2)]
         got = child("look", path, "on")
+        why_new = CRASHES[-1] if got is None else ""
+        second = child("look", path, "on")
+        ARMS[k] = (kind(old), any(off), where(raw, at), why_old, kind(second))
+        if got is None:
+            CRASHES.append(why_new)
         if got is None:
             why = CRASHES[-1]
             if any(child("look", path, "off") is None for _ in range(2)):
@@ -371,7 +381,7 @@ def test_damage_everywhere_in_the_file():
     tally = {}
     for k, what, _why in res:
         if k in ARMS:
-            key = f"old {ARMS[k][0]:8} off {'crash' if ARMS[k][1] else 'fine'} -> new {what}"
+            key = f"old {ARMS[k][0]:8} off {'crash' if ARMS[k][1] else 'fine'} -> new {what}, opened again {ARMS[k][4]}"
             tally[key] = tally.get(key, 0) + 1
     for key in sorted(tally):
         print("    ARM", tally[key], key)
