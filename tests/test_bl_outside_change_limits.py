@@ -136,6 +136,77 @@ def test_a_stroke_that_cannot_be_read_is_never_crossed():
     jumps_beside("stroke", False, 1)
 
 
+def test_a_jump_that_fails_leaves_position_and_mesh_together():
+    """A stroke that can be read but doesn't fit the mesh ends the jump with an error; a step further on can't be read.
+    The position stays that of the mesh, and jumps that don't cross the stroke are still right."""
+    got = []
+    for near, far, odd, beside in ((0, 4, 0, None), (4, 0, 2, 3)):
+        _path, states = saved("fit", True)
+        ob, h = bpy.data.objects[NAME], runtime.history_of(bpy.data.objects[NAME])
+        runtime.goto(C, near)
+        e = h.entries[odd]
+        bad = e.load()
+        d = bad.deltas[0]
+        d.idx = d.idx + np.uint32(10_000_000)
+        e.step = bad
+        e.pack()
+        e = h.entries[1]
+        e.pack()
+        e.blob = e.blob[:len(e.blob) // 2]
+        for pos in (far, far, beside, near, far):
+            if pos is None:
+                continue
+            raised = ""
+            try:
+                runtime.goto(C, pos)
+            except Exception as x:
+                raised = type(x).__name__
+            now, want = H.snapshot(ob), near if pos == far else pos
+            right = all(np.array_equal(now[k], states[h.cursor][k]) for k in now)
+            if (h.cursor, right, bool(raised)) != (want, True, pos == far):
+                got.append(f"{near}: to {pos}, at {h.cursor} (not {want}), mesh right {right} {raised}")
+    assert not got, "; ".join(got)
+
+
+def test_a_switch_of_mesh_that_cannot_be_read_is_never_crossed():
+    """The step that can't be read is itself the one that switches the mesh the steps are of (#157)."""
+    from tests import t1_gate_lib as L, t1_ops as T
+
+    def link_data():
+        bpy.data.objects["E"].data = bpy.data.objects["B"].data
+        return {"FINISHED"}
+
+    def move_a_vertex():
+        me = bpy.data.objects["E"].data
+        me.vertices[0].co.x += 0.25
+        me.update()
+        return {"FINISHED"}
+    L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
+           T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]), T.delete(["B", "B.001"]),
+           T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
+    ob = bpy.data.objects["E"]
+    h = runtime.history_of(ob)
+    i, last = next(i for i, e in enumerate(h.entries) if runtime.datarec.is_switch(e.meta)), len(h.entries)
+    whole, got = h.entries[i].to_bytes(), []
+    for near, far, stop in ((last, 0, i + 1), (0, last, i)):
+        e = h.entries[i]
+        e.step, e.blob, e.sound, h.unknown, h._span = None, whole, None, 0, None
+        runtime._goto_history(h, near, True)
+        assert h.cursor == near, (h.cursor, near)
+        e.blob, e.sound = whole[:len(whole) // 2], None        # not looked at since
+        for pos, want in ((far, stop), (far, stop), (near, near), (far, stop)):
+            runtime._TOLD[:] = "", 0.0, False
+            raised = ""
+            try:
+                runtime._goto_history(h, pos, True)
+            except Exception as x:
+                raised = type(x).__name__
+            said = "damaged" in runtime._TOLD[0]
+            if (h.cursor, raised, said) != (want, "", pos == far):
+                got.append(f"{near}: to {pos}, at {h.cursor} (not {want}), said {said} {raised}")
+    assert not got, "; ".join(got)
+
+
 def test_no_step_after_the_cursor_is_taken_unseen_when_opening():
     for backup in (False, True):
         path, _s = saved("later")

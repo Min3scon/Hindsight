@@ -1606,19 +1606,37 @@ def _check_steps(h, pos: int) -> None:
 
 def _cross(h, pos: int, states: dict) -> dict:
     """h.goto(pos). A stroke that can't be read is found only here (looking at each one first would unpack them all
-    twice): the states are then those beside it, so they go back to the cursor, and the jump ends before it."""
+    twice): the states are then those beside it, so they go back to the cursor, and the jump ends before it. Any other
+    error: the cursor stays and the states are read from Blender again, which has nothing of this jump yet."""
     was, fwd = h.cursor, pos > h.cursor
+    lo, hi = h.reach()
     try:
         return h.goto(pos, states, join_hook=_join_hook)
     except Exception:
-        i = next((i for i in (range(was, pos) if fwd else range(was - 1, pos - 1, -1)) if h.entries[i].sound is False),
-                 None)
-        if i is None:
+        i = next((i for i in (range(was, min(pos, hi)) if fwd else range(was - 1, max(pos, lo) - 1, -1))
+                  if h.entries[i].sound is False), None)     # one past reach isn't the one that raised
+        try:
+            if i is None:
+                raise
+            h.unknown += 1
+            h.cursor = i if fwd else i + 1
+            h.goto(was, states, join_hook=_join_hook)
+            return h.goto(pos, states, join_hook=_join_hook)
+        except Exception:
+            h.cursor = was
+            _read_again(states)
             raise
-        h.unknown += 1
-        h.cursor = i if fwd else i + 1
-        h.goto(was, states, join_hook=_join_hook)
-        return h.goto(pos, states, join_hook=_join_hook)
+
+
+def _read_again(states: dict) -> None:
+    for m in states:
+        idb = _find_any(m)
+        if idb is None:
+            continue
+        if isinstance(idb, bpy.types.Object):
+            states[m] = refresh_state_any_mode(idb)
+        if states[m].values:
+            states[m].values = datarec.capture(idb)
 
 
 OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
@@ -1668,6 +1686,8 @@ def _crossings(h, pos: int, states: dict, movers=()):
         if h.cursor != (i if fwd else i + 1):
             return                      # a step before the switch can't be crossed
         h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
+        if h.cursor != (i + 1 if fwd else i):
+            return                      # the switch itself can't be crossed
         target = es[i].target
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(es[i].load().extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
