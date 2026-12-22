@@ -9,7 +9,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import numpy as np
 
 from hindsight.core import delta as D
-from hindsight.core.history import TOPO_MARK, History, MeshState
+from hindsight.core.history import TOPO_MARK, History, MeshState, WrongBase
 from hindsight.core.types import Step, key_dtype, key_width
 
 N = 500

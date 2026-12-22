@@ -307,7 +307,7 @@ def _draw_slider(layout, context, info, units=None):
 
     where = "global history" if info.get("global") else "this object"
     line = f"Step {pos} of {n}, {where}"
-    if runtime.changed_since(context, bool(info.get("global"))):
+    if _call("changed_since", context, bool(info.get("global"))) is True:
         line += ", changed since"
     mt = info.get("morph_target")
     col = layout.column(align=True)
