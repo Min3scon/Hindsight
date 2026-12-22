@@ -167,7 +167,7 @@ def faces(ob):
     return [p.material_index for p in ob.data.polygons]
 
 
-def materials(topo, backup):
+def test_material_index_changed_outside():
     setup()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     try:
@@ -176,9 +176,7 @@ def materials(topo, backup):
         H.enter(ob, "OBJECT")
         runtime.ensure_state(ob, refresh=True)
         stroke(ob, 1)
-        if topo:
-            topo_step(ob)
-        path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), f"mat{int(topo)}{int(backup)}.blend")
+        path = os.path.join(tempfile.mkdtemp(prefix="hs_case_"), "mat.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
 
         def change(o):
@@ -187,7 +185,7 @@ def materials(topo, backup):
             for p in o.data.polygons[:50]:
                 p.material_index = 1
             o.data.update()
-        without_hindsight(path, change, backup)
+        without_hindsight(path, change)
         prefs.FORCE["record_scope"] = "EVERYTHING"
         ob, h = reopen(path)
         want, end = faces(ob), h.cursor
@@ -201,10 +199,6 @@ def materials(topo, backup):
         assert faces(ob) == want, sum(faces(ob))
     finally:
         prefs.FORCE.pop("record_scope", None)
-
-
-def test_material_index_changed_outside():
-    materials(False, False)
 
 
 def join(active):

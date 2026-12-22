@@ -8,9 +8,10 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import meshio, runtime
+from hindsight.core import delta
 from hindsight.core.history import History
-from hindsight.core.step import WALL, step_to_bytes, with_encoding
-from hindsight.core.types import TOPO, Entry, Snapshot, Step
+from hindsight.core.step import WALL, step_to_bytes, unpacked_size, with_encoding
+from hindsight.core.types import DELTA, TOPO, Entry, Snapshot, Step
 from tests.test_bl_no_silent_loss_outside import reopen, saved, walls
 from tests.test_bl_outside_backup import NAME, setup
 from tests.test_bl_outside_change_cases import stroke, weights, without_hindsight
@@ -24,13 +25,12 @@ def names():
 
 
 def resave(change):
-    """Save again with change(records) applied to what is noted of each object."""
+    """Save again with change(records) applied to what is noted of each object, or with what it returns."""
     was = runtime.saved_prints
 
     def prints():
         d = was()
-        change(d)
-        return d
+        return change(d) or d
     runtime.saved_prints = prints
     try:
         bpy.ops.wm.save_mainfile()
@@ -108,6 +108,54 @@ def test_a_record_that_cannot_be_read_stops_only_its_own_object():
         assert any(NAME in t and "can't be read" in t for _sev, t in runtime.load_notes), (bad, runtime.load_notes)
 
 
+def test_notes_that_are_no_notes_at_all_count_for_every_object():
+    for bad in (5, ["x"], "x"):
+        path, _s = saved("notes")
+        reopen(path)
+        other = H.make_mesh(300, name="Other")
+        runtime.ensure_state(other, refresh=True)
+        stroke(other, 5)
+        resave(lambda d: bad)
+        without_hindsight(path, lambda o: [H.fake_stroke(x, 92, n=60) for x in (o, bpy.data.objects["Other"])])
+        ob, h = reopen(path)
+        ho = runtime.history_of(bpy.data.objects["Other"])
+        assert walls(h) and walls(ho), (bad, walls(h), walls(ho))
+
+
+def test_a_copy_far_bigger_than_the_file_is_not_read():
+    cap = runtime.OPENING_COPY
+    for compress in (False, True):
+        for limit, table in ((cap, True), (-1 << 40, True), (cap, False)):
+            path, _s = saved("copy")
+            bpy.ops.wm.save_mainfile(compress=compress)
+            without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60), backup=True)
+            with open(path + "1", "r+b") as f:
+                assert (f.read(7) != b"BLENDER") == compress
+                if not table:                       # the last number of parts, or for a plain file its last bytes
+                    f.seek(-9, 2)
+                    f.write(bytes(4))
+            runtime.OPENING_COPY = limit
+            try:
+                ob, h = reopen(path)
+            finally:
+                runtime.OPENING_COPY = cap
+            assert bool(walls(h)) == (limit < 0 or compress and not table), (compress, limit, table, walls(h))
+
+
+def test_a_step_is_held_to_the_most_it_can_take():
+    key = "mark|POINT|BOOLEAN"
+    n = 1_000_000
+    d = delta.diff(key, np.zeros(n, np.uint8), np.ones(n, np.uint8))
+    s = Step(seq=0, label="T", mode="OBJECT", target="u", time=time.time(), kind=DELTA, deltas=[d])
+    b = step_to_bytes(s)
+    body, most = unpacked_size(b)
+    took = sum(x.idx.nbytes + x.vals.nbytes for x in Entry(blob=b, meta=s.meta()).load().deltas)
+    assert body < took <= most, (body, took, most)
+    for left, ok in ((most - 1, False), (most, True)):
+        got = [left]
+        assert runtime._take(got, [Entry(blob=b, meta=s.meta())]) == ok and got == [left - body * ok], (left, got)
+
+
 def test_nothing_of_the_copy_stays_in_the_session():
     path, _s = saved("stay")
     ob, h = reopen(path)
@@ -138,27 +186,27 @@ def first_step(h, uid, snap):
 
 
 def test_a_step_far_bigger_than_the_mesh_is_not_unpacked_when_opening():
-    path, _s = saved("size")
-    ob, h = reopen(path)
-    n = 40_000_000
-    real = meshio.read_snapshot(ob.data)
-    arrays = {k: np.zeros(n * 3 if k == meshio.POSITION_KEY else 0, a.dtype) for k, a in real.arrays.items()}
-    first_step(h, runtime.obj_uid(ob), Snapshot({k: n if k == "POINT" else 0 for k in real.counts}, arrays))
-    del arrays
-    bpy.ops.wm.save_mainfile()
-    without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
-    was, sizes = Entry.load, []
-
-    def load(e):
-        s = was(e)
-        sizes.append(sum(a.nbytes for x in (s.before, s.after) if x is not None for a in x.arrays.values()))
-        return s
-    Entry.load = load
-    try:
+    for n, read in ((40_000_000, False), (2_000_000, True)):      # the second fits, so it is looked at
+        path, _s = saved("size")
         ob, h = reopen(path)
-    finally:
-        Entry.load = was
-    assert walls(h) and max(sizes, default=0) < 300e6, (walls(h), max(sizes, default=0))
+        real = meshio.read_snapshot(ob.data)
+        arrays = {k: np.zeros(n * 3 if k == meshio.POSITION_KEY else 0, a.dtype) for k, a in real.arrays.items()}
+        first_step(h, runtime.obj_uid(ob), Snapshot({k: n if k == "POINT" else 0 for k in real.counts}, arrays))
+        del arrays
+        bpy.ops.wm.save_mainfile()
+        without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
+        was, sizes = Entry.load, []
+
+        def load(e):
+            s = was(e)
+            sizes.append(sum(a.nbytes for x in (s.before, s.after) if x is not None for a in x.arrays.values()))
+            return s
+        Entry.load = load
+        try:
+            ob, h = reopen(path)
+        finally:
+            Entry.load = was
+        assert walls(h) and (max(sizes, default=0) > 40e6) == read, (n, walls(h), max(sizes, default=0))
 
 
 def test_a_mesh_that_does_not_add_up_is_not_taken():
