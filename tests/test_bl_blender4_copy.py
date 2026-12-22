@@ -131,10 +131,27 @@ def test_only_hindsights_own_keys_go():
 
 
 def test_blender_45_says_when_it_may_have_an_older_copy():
-    opened()
-    text = D.texts[persistence.TEXT_NAME]
+    path = opened()
     bpy.ops.wm.save_mainfile()
-    path = bpy.data.filepath
+    real = persistence._may_be_older_copy
+    persistence._may_be_older_copy = lambda *_a: True
+
+    @bpy.app.handlers.persistent
+    def newer_part(*_args):         # what Blender 4.5 leaves of a newer save: a step part the older index doesn't list
+        D.texts[persistence.TEXT_NAME][persistence.PARTS_PROP]["f" * 32] = {"0": b"steps"}
+    try:
+        for seen in (False, True):
+            if seen:
+                bpy.app.handlers.load_post.insert(0, newer_part)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            told = " ".join(t for _sev, t in runtime.load_notes)
+            assert "may be missing" in told and ("Don't save" in told) == seen, (seen, told)
+            assert steps(), "the history itself is read as before"
+    finally:
+        persistence._may_be_older_copy = real
+        if newer_part in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.remove(newer_part)
+
     bpy.ops.wm.open_mainfile(filepath=path)
     text = D.texts[persistence.TEXT_NAME]
     assert text[persistence.SAVED_IN_PROP] == bpy.app.version[0]
