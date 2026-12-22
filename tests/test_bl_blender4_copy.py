@@ -116,6 +116,39 @@ def test_an_appended_object_brings_no_second_id():
         assert idmap.UID_PROP in x.keys() and idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
 
 
+def test_a_linked_object_made_local_keeps_no_second_id():
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    bpy.ops.wm.link(directory=os.path.join(FILE, "Object") + os.sep, filename="O")
+    tick("Link")
+    o = D.objects["O"].make_local()
+    o.data.make_local()
+    if o.name not in bpy.context.scene.collection.all_objects:
+        bpy.context.scene.collection.objects.link(o)
+    bpy.ops.ed.undo_push(message="Make Local")
+    tick("Make Local")
+    c = o.copy()
+    c.name = "Copy"
+    bpy.context.scene.collection.objects.link(c)
+    bpy.ops.ed.undo_push(message="Duplicate")
+    tick("Duplicate")
+    c.location.x = 5.0
+    bpy.ops.ed.undo_push(message="Move")
+    tick("Move the copy")
+    n = len(steps())
+    bpy.ops.ed.undo()           # Blender's steps are from before the second copy went
+    bpy.ops.ed.redo()
+    for x in D.objects:
+        assert x.library is not None or idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
+    ids = [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")]
+    assert ids[0] and ids[1] and ids[0] != ids[1], ids
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "local.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    reopen(path)
+    assert [D.objects[x].get(idmap.UID_PROP) for x in ("O", "Copy")] == ids, "the copy has the id of the first again"
+    assert len(steps()) == n, (n, steps())
+
+
 def test_only_hindsights_own_keys_go():
     if bpy.app.version < (5, 0, 0):
         return
@@ -128,6 +161,29 @@ def test_only_hindsights_own_keys_go():
     copy = _sys_group(o)
     assert (copy["another_addon"], copy["mine"], o["mine"]) == (5, "kept", "kept too")
     assert idmap.UID_PROP not in copy.keys()
+
+
+def test_dont_save_yet_only_when_a_newer_save_was_seen():
+    path = opened()
+    bpy.ops.wm.save_mainfile()
+    real = persistence._may_be_older_copy
+    persistence._may_be_older_copy = lambda *_a: True
+
+    @bpy.app.handlers.persistent
+    def newer_part(*_args):         # what Blender 4.5 leaves of a newer save: a step part the older index doesn't list
+        D.texts[persistence.TEXT_NAME][persistence.PARTS_PROP]["f" * 32] = {"0": b"steps"}
+    try:
+        for seen in (False, True):
+            if seen:
+                bpy.app.handlers.load_post.insert(0, newer_part)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            told = " ".join(t for _sev, t in runtime.load_notes)
+            assert "may be missing" in told and ("Don't save" in told) == seen, (seen, told)
+            assert steps(), "the history itself is read as before"
+    finally:
+        persistence._may_be_older_copy = real
+        if newer_part in bpy.app.handlers.load_post:
+            bpy.app.handlers.load_post.remove(newer_part)
 
 
 def test_blender_45_says_when_it_may_have_an_older_copy():
@@ -150,6 +206,7 @@ def test_blender_45_says_when_it_may_have_an_older_copy():
 
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
-          test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy):
+          test_a_linked_object_made_local_keeps_no_second_id, test_only_hindsights_own_keys_go,
+          test_dont_save_yet_only_when_a_newer_save_was_seen, test_blender_45_says_when_it_may_have_an_older_copy):
     H.run(t)
 H.finish()

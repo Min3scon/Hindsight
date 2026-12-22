@@ -44,27 +44,20 @@ def drop_second_copies(imported=None) -> None:
     """Blender 5 copies the custom properties of a file from Blender 4 into its system properties and saves both.
     Nothing brings that copy up to date, and Blender 4.5 lays it over the custom properties when it opens the file:
     the history and the ids were those of before Blender 5. Hindsight's own go from the copy, and nobody else's.
-    The copy is made only while Blender 5 reads a file from Blender 4: opened, or appended from (imported: those)."""
-    from . import persistence, rigmark
-    from .adapters.idprops import _sys_group
+    The copy is made only while Blender 5 reads a file from Blender 4: opened, or appended from (imported: those).
+    Linked data can't be changed: its copy goes when Hindsight first meets it as local data (idmap.note)."""
+    from . import persistence
     if bpy.app.version < (5, 0, 0):
         return
-
-    def drop(idb, keys) -> bool:
-        copy = _sys_group(idb)
-        own = [key for key in keys if key in copy.keys()] if copy else ()
-        for key in own:
-            del copy[key]
-        return bool(own)
     if imported is None:
         text = bpy.data.texts.get(persistence.TEXT_NAME)
-        held = text is not None and drop(text, persistence.OWN_PROPS)
+        held = text is not None and idmap.drop_copy(text, persistence.OWN_PROPS)
         if not held and tuple(bpy.data.version) >= (5, 0, 0):
             return          # not from Blender 4, and no build without this saved it: no pass over every datablock
         imported = (idb for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ()))
     for idb in imported:
         if idb.library is None:
-            drop(idb, (idmap.UID_PROP, rigmark.RIG_PROP))
+            idmap.drop_copy(idb)
 
 
 def _movie_fcurves(scene) -> list:
@@ -161,6 +154,7 @@ def remove(delete_folder: bool = False) -> dict:
         if ob.library is None and rigmark.is_rig(ob):
             camrig._delete(ob)
     for idb in _ids_with_uid():
+        idmap.drop_copy(idb)
         del idb[idmap.UID_PROP]
     for sc in bpy.data.scenes:
         if sc.library is None and _has_settings(sc):

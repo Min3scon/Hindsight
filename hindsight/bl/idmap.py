@@ -29,12 +29,16 @@ _owner: dict = {}        # uid -> as_pointer() of the datablock that owns it thi
 # but an id property set after Blender pushed its undo step (Hindsight hands out ids after the
 # operator) isn't in that step: restore_after_undo() puts the ids back.
 _session: dict = {}
+_copied: set = set()    # session_uids of datablocks Blender 5's second copy of our keys was taken from (drop_copy)
 
 
 def note(idb, u) -> None:
     """Remember which id this datablock carries in this session."""
     with contextlib.suppress(Exception):
-        _session[idb.session_uid] = u
+        if idb.library is None:         # linked data is never ours; it is noted once it is made local
+            if idb.session_uid not in _session:
+                drop_copy(idb)
+            _session[idb.session_uid] = u
     idx = _IDX[0]
     if idx is not None:
         # an object that got its id inside a frame (a fresh id: no other datablock has it)
@@ -115,6 +119,19 @@ def _objects_index():
     return idx
 
 
+def drop_copy(idb, keys=None) -> bool:
+    """Take Hindsight's keys off Blender 5's second copy of this datablock's properties (cleanup.drop_second_copies)."""
+    from . import rigmark
+    from .adapters.idprops import _sys_group
+    copy = _sys_group(idb)
+    own = [key for key in keys or (UID_PROP, rigmark.RIG_PROP) if key in copy.keys()] if copy else ()
+    for key in own:
+        del copy[key]
+    if own:
+        _copied.add(idb.session_uid)
+    return bool(own)
+
+
 def unnote(idb) -> None:
     with contextlib.suppress(Exception):
         _session.pop(idb.session_uid, None)
@@ -135,6 +152,8 @@ def restore_after_undo() -> int:
             try:
                 if idb.library is not None:
                     continue
+                if idb.session_uid in _copied:
+                    drop_copy(idb)          # Blender's undo step can be from before it went
                 u = _session.get(idb.session_uid)
                 if u is not None and idb.get(UID_PROP) != u:
                     idb[UID_PROP] = u
@@ -337,3 +356,4 @@ def forget(session: bool = False) -> None:
     _owner.clear()
     if session:
         _session.clear()
+        _copied.clear()

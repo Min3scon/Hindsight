@@ -66,8 +66,9 @@ _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; th
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
 OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
-                   "Don't save it here yet: open it in Blender 5 with this Hindsight, save it there, then open it here "
-                   "again")
+                   "If any are, open it in Blender 5 with this Hindsight, save it there, then open it here again")
+NEWER_SEEN_TEXT = OLDER_COPY_TEXT.replace("If any are, open", "Don't save it here yet: open")
+_UNLISTED = [False]      # the last history read left step parts its index doesn't list: from a newer save (Blender 5's)
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -773,6 +774,7 @@ def _load_registry(path: str, text):
                 text[UNREADABLE_PARTS_PROP] = text.pop(PARTS_PROP)      # kept, out of the way of the next save
             _note("ERROR", UNREADABLE_EMBED_TEXT)
             return None
+        _UNLISTED[0] = any(hasattr(g, "keys") and g.keys() for g in group.values())
         del text[PARTS_PROP]    # its step parts are gone already; parts the index part doesn't list go with it
         return reg
 
@@ -908,9 +910,10 @@ def on_load_post(*args) -> None:
     text = bpy.data.texts.get(TEXT_NAME)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
+    _UNLISTED[0] = False
     reg = _load_registry(path, text)
     if older_copy:
-        _note("WARNING", OLDER_COPY_TEXT)
+        _note("WARNING", NEWER_SEEN_TEXT if _UNLISTED[0] else OLDER_COPY_TEXT)
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways
