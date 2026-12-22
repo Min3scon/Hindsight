@@ -108,6 +108,7 @@ VIEW_ONLY = {"frame_current", "frame_subframe", "frame_float", "tag", "use_extra
              "show_subframe", "use_preview_range", "frame_preview_start", "frame_preview_end", "use_preview_adjustment",
              # the timeline's own view and jumps
              "time_jump_unit", "time_jump_delta", "lock_frame_selection_to_range", "show_keys_from_selected_only",
+             "wrap_timeline_navigation",
              # what the material preview shows, the slot painted on, what painting selects by, the shape key shown alone
              "preview_render_type", "use_preview_world", "paint_active_slot", "use_paint_mask", "use_paint_mask_vertex",
              "use_paint_bone_selection", "show_only_shape_key",
