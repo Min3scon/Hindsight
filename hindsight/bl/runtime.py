@@ -2599,7 +2599,7 @@ def _mesh_steps_elsewhere(ob) -> bool:
             and any(o != ob and o.data == ob.data and holds(o) for o in bpy.data.objects))
 
 
-def _plays_alone(h, uid, lo: int, hi: int) -> bool:
+def _plays_mesh(h, uid, lo: int, hi: int) -> bool:
     """Can uid's mesh be played over entries lo to hi with nothing but its own state?"""
     for e in h.entries[lo:hi]:
         x = e.meta.get("extra") or {}
@@ -2653,7 +2653,7 @@ def _saved_mesh(h, uid, fp, n: int, left) -> MeshState | None:
         if i is None:
             continue
         end = max(n, i + 1)
-        if not _plays_alone(h, uid, min(i, c), end) or not _take(left, h.entries[min(i, c):end]):
+        if not _plays_mesh(h, uid, min(i, c), end) or not _take(left, h.entries[min(i, c):end]):
             continue
         step = h.step(i)
         if step is None:
@@ -2840,7 +2840,7 @@ def _bridge_from_backup(ob, uid, h, fp, vals, left, copy) -> dict | None:
     # crash) are played onto the copy's mesh, so they must not need more than that
     c, n = h.cursor, len(h.entries)
     extras = topo_extras_on(ob, any_size=True)
-    if c < n and (extras or len(h.members) > 1 or not _plays_alone(h, uid, c, n)):
+    if c < n and (extras or len(h.members) > 1 or not _plays_mesh(h, uid, c, n)):
         return None
     snap = copy().pop(uid, None)
     if snap is None:
@@ -2885,7 +2885,7 @@ def _fits_steps(ob, uid, h, left) -> bool:
             near = True                     # of the steps that only move something the nearest is enough
             for i in way:
                 e = h.entries[i]
-                if not _plays_alone(h, uid, i, i + 1):
+                if not _plays_mesh(h, uid, i, i + 1):
                     break                   # what lies beyond is another mesh
                 if e.target != uid or e.kind == DATA or e.kind == DELTA and not near:
                     continue
