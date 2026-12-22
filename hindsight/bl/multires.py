@@ -69,6 +69,13 @@ def snapshot_bytes(me) -> bytes:
             os.remove(path)
 
 
+def _mesh_bytes(obj) -> bytes:
+    """obj's mesh, to be kept or compared. #515: a load clears the mesh's note that its texture space is computed and
+    Blender's next evaluation sets it again, so a mesh nobody changed looked changed: reading the value sets it now."""
+    tuple(obj.data.texspace_location)
+    return snapshot_bytes(obj.data)
+
+
 def pack(raw: bytes) -> np.ndarray:
     """Compressed snapshot as the int8 array a Snapshot holds."""
     return np.frombuffer(codec.compress(raw, "zstd"), dtype=np.int8).copy()
@@ -200,7 +207,7 @@ def begin_visit(obj) -> None:
     uid = runtime.obj_uid(obj, create=True)
     if (uid in _BASE or uid in _PLAIN) and runtime.is_paused(uid):
         return                         # compared with the mesh as it was when the recording was paused
-    raw = snapshot_bytes(obj.data)
+    raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
@@ -212,7 +219,7 @@ def hold(obj) -> None:
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
     if uid not in _BASE or obj.mode != "SCULPT":
-        raw = snapshot_bytes(obj.data)
+        raw = _mesh_bytes(obj)
         rebase(uid, pack(raw), raw)
     _PENDING.pop(uid, None)
 
@@ -228,7 +235,7 @@ def changed(obj) -> bool:
     if uid in _PLAIN and active(obj):
         return True                    # added while paused
     base = _BASE.get(uid)
-    return base is not None and hash_of(snapshot_bytes(obj.data)) != base[0]
+    return base is not None and hash_of(_mesh_bytes(obj)) != base[0]
 
 
 _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken at the next flush, when the
@@ -264,7 +271,7 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     added = uid in _PLAIN and active(obj) and st is not None and bool(st.counts)
     if uid is None or (base is None and not added) or runtime.is_paused(uid):
         return None
-    raw = snapshot_bytes(obj.data)
+    raw = _mesh_bytes(obj)
     digest = hash_of(raw)
     if not added and digest == base[0]:
         return None
@@ -298,7 +305,7 @@ def tick(obj) -> None:
         del _PENDING[uid]
     elif uid in _PENDING and __import__("time").time() - _PENDING[uid] >= SETTLE[0] and not runtime.stroke_running():
         del _PENDING[uid]
-        raw = snapshot_bytes(obj.data)
+        raw = _mesh_bytes(obj)
         _BASE[uid] = (hash_of(raw), pack(raw))
     now = (m.levels, m.sculpt_levels, m.render_levels)
     if now != _LEVEL[uid]:
