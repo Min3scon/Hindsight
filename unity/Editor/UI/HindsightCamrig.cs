@@ -290,7 +290,7 @@ namespace Hindsight.Editor
             }
             finally
             {
-                surroundings.EndPreview();
+                UnityEngine.Object.DestroyImmediate(surroundings.EndStaticPreview()); // 6000.7 reports a pair that doesn't match
                 foreach (Light light in off) if (light != null) light.enabled = true;
             }
         }
