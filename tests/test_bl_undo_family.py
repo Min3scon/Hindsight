@@ -6,6 +6,7 @@ The scene is compared with plain copies this file makes itself, without Hindsigh
 Run: blender -b --factory-startup --python tests/test_bl_undo_family.py (or tests/run_tests.py).
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import random
 import tempfile
 
 import bpy
@@ -17,18 +18,20 @@ from hindsight.bl import datarec, idmap, runtime
 
 C = bpy.context
 NAME = "U"
+SEEDS = int(os.environ.get("HINDSIGHT_UNDO_SEEDS", 4))
+FIRST = int(os.environ.get("HINDSIGHT_UNDO_FIRST", 1))
 
 
-def ob():
-    return bpy.data.objects[NAME]
+def ob(name=NAME):
+    return bpy.data.objects[name]
 
 
-def hist():
-    return runtime.reg().history_for(idmap.uid_of(ob()))
+def hist(name=NAME):
+    return runtime.reg().history_for(idmap.uid_of(ob(name)))
 
 
-def scene():
-    o = ob()
+def scene(name=NAME):
+    o = ob(name)
     a = np.empty(len(o.data.vertices) * 3, np.float32)
     o.data.vertices.foreach_get("co", a)
     return np.concatenate([a, np.array([*o.location, *o.rotation_euler, *o.scale], np.float32)])
@@ -205,6 +208,87 @@ def test_undo_after_new_file():
     seen = start("mesh")
     bpy.ops.ed.undo_history(item=1)
     walk(seen, "after New File")
+
+
+def session(seed, pushed, n=200):
+    """n random edits, jumps and Blender undos on two objects. After each: every object is what it was at the position
+    its cursor shows, or no position is what Blender left (runtime._OFF); a jump always lands on the exact state."""
+    r, names, done = random.Random(seed), ("U", "V"), []
+    H.fresh()
+    for k, name in enumerate(names):
+        H.make_mesh(300 + 100 * k, name=name)
+    L.track_all()
+    push, datarec.PUSH_IN_BACKGROUND[0] = datarec.push_undo, pushed
+    datarec.push_undo = lambda message="Hindsight jump": bpy.ops.ed.undo_push(message=message) and True
+    offs = 0
+    try:
+        bpy.ops.ed.undo_push(message="start")
+        datarec.finish_operation("start")
+        seen = {name: [scene(name)] for name in names}
+        for i in range(n):
+            name = r.choice(names)
+            h = hist(name)
+            what = r.choice(("stroke", "stroke", "move", "undo", "undo", "undo", "redo", "history", "jump", "global"))
+            done = [*done[-11:], (i, what, name)]
+            if what in ("stroke", "move"):
+                cur, o = h.cursor if h else 0, ob(name)
+                if what == "stroke":
+                    H.fake_stroke(o, seed * 1000 + i, n=60)
+                else:
+                    o.location.x += 1 + r.random()
+                o.data.update_tag()
+                C.view_layer.update()
+                bpy.ops.ed.undo_push(message=f"action {i}")
+                datarec.finish_operation(f"action {i}")
+                del seen[name][cur + 1:]
+                seen[name].append(scene(name))
+                assert hist(name).cursor == cur + 1, f"seed {seed}: the edit isn't step {cur + 1}: {done}"
+            elif what == "jump" and h:
+                runtime._goto_history(h, r.randrange(len(h.entries) + 1), True)
+                assert np.array_equal(scene(name), seen[name][h.cursor]), f"seed {seed}: a wrong shape after a jump: {done}"
+            elif what == "global":
+                vis = runtime._visible_uids()
+                runtime.global_goto(C, r.randrange(runtime._gpos(vis, runtime._groups(vis)) + 1), True)
+            else:
+                op, kw = {"redo": (bpy.ops.ed.redo, {}), "history": (bpy.ops.ed.undo_history, {"item": r.randrange(1, 12)})}.get(
+                    what, (bpy.ops.ed.undo, {}))
+                try:
+                    op(**kw)
+                except RuntimeError:
+                    pass                        # nothing to undo or redo
+                if any(x not in bpy.data.objects for x in names):
+                    bpy.ops.ed.redo()           # before the start: the file without the objects
+                tick()
+            for x in names:
+                h, where = hist(x), [k for k, s in enumerate(seen[x]) if np.array_equal(s, scene(x))]
+                cur, length = (h.cursor, len(h.entries)) if h else (0, 0)
+                assert length == len(seen[x]) - 1, f"seed {seed}: {x} has {length} steps, not {len(seen[x]) - 1}: {done}"
+                if where:
+                    assert cur in where, f"seed {seed}: {x} is at {where}, the cursor at {cur}: {done}"
+                else:
+                    offs += 1
+                    assert idmap.uid_of(ob(x)) in runtime._OFF, f"seed {seed}: {x} is at no position: {done}"
+        for x in names:
+            h = hist(x)
+            for pos in [*range(len(seen[x]) - 1, -1, -1), len(seen[x]) - 1] if h else ():
+                runtime._goto_history(h, pos, True)
+                assert np.array_equal(scene(x), seen[x][pos]), f"seed {seed}: {x}, position {pos} is wrong"
+        return offs
+    finally:
+        datarec.push_undo = push
+        datarec.PUSH_IN_BACKGROUND[0] = False
+
+
+def test_random_actions():
+    """Goal 3 of #380, with jumps on Blender's undo (as in a window) and without (as with Global Undo off)."""
+    bad = []
+    for seed in range(FIRST, FIRST + SEEDS):
+        try:
+            print(f"seed {seed}: {session(seed, bool(seed % 2))} checks where no position fits", flush=True)
+        except (AssertionError, KeyError, RuntimeError) as e:
+            bad.append(f"{type(e).__name__}: {e}")
+            print("SEED FAILED", bad[-1][:900], flush=True)
+    assert not bad, f"{len(bad)} of {SEEDS} seeds: {bad[0][:600]}"
 
 
 for fn in [f for k, f in list(globals().items()) if k.startswith("test_")]:

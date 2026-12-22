@@ -1768,8 +1768,10 @@ def _on_undo(direction: str):
                     moved.add(h.uid)
                     break
             else:
-                lost.append((uid, h, st, vals, mesh_step))
-                continue
+                if mesh_step is not None or not _recorded_here(h, uid, diff):
+                    lost.append((uid, h, st, vals, mesh_step))
+                    continue
+                rt._OFF.pop(uid, None)
         elif not diff and mesh_step is None and not (isinstance(idb, bpy.types.Object) and idb.mode != "OBJECT"):
             rt._OFF.pop(uid, None)      # back at the cursor
         _take(uid, st, vals, mesh_step)
@@ -1853,6 +1855,21 @@ def _step_matches(step, uid, diff: dict, mesh_step, st, inverse: bool) -> bool:
     if has_mesh and not _rt()._inverse_matches(mesh_step, step, st, inverse):
         return False
     return _records_match(step, uid, diff, inverse)
+
+
+def _recorded_here(h, uid, diff: dict) -> bool:
+    """Each value that differs is what the steps have at the cursor (the state had lost it: a parent that was deleted
+    reads None until Blender's undo brings it back), or no step has it."""
+    left = {k: new for k, (_old, new) in diff.items()}
+    for idx, after in [*((i, 1) for i in range(h.cursor - 1, -1, -1)), *((i, 0) for i in range(h.cursor, len(h.entries)))]:
+        if not left:
+            break
+        for r in h.entries[idx].load().records:
+            for p, pair in r.changes.items() if r.target == uid else ():
+                k = (r.adapter, p)
+                if k in left and _data_diff({k: left.pop(k)}, {k: pair[after]}):
+                    return False
+    return True
 
 
 def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
