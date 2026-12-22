@@ -111,7 +111,7 @@ namespace Hindsight.Editor
                     foreach (string file in files)
                     {
                         try { HindsightFile.Read(file); }
-                        catch (Exception e) { return (false, Path.GetFileName(file) + " can't be read (" + e.Message + "). Copy diagnostics and report a bug."); }
+                        catch (Exception e) { return (false, "\"" + Path.GetFileName(file) + "\" can't be read (" + e.Message + "). Copy diagnostics and report a bug."); }
                     }
                     return files.Count == 0 ? ((bool?)null, "no saved scene has one yet") : (true, TimelineTexts.Number(files.Count) + " read back");
                 }));
@@ -166,7 +166,7 @@ namespace Hindsight.Editor
         // Diagnostics
 
         /// <summary>What Copy diagnostics puts on the clipboard: versions, settings, history sizes, the last errors and
-        /// self-check, then <paramref name="timeline"/> (the timeline window's state), with no paths or user name.</summary>
+        /// self-check, then <paramref name="timeline"/> (the timeline window's state), with no folder, file, user or PC names.</summary>
         public static string Diagnostics(string timeline)
         {
             var sb = new StringBuilder();
@@ -211,29 +211,78 @@ namespace Hindsight.Editor
             if (EditorWindow.focusedWindow != null) EditorWindow.focusedWindow.ShowNotification(new GUIContent(TimelineTexts.DiagnosticsCopied));
         }
 
-        private static readonly Regex AbsolutePath = new Regex(
-            @"(?<![\w<])(?:[A-Za-z]:[\\/]|\\\\|/(?:Users|home|Volumes|mnt|media|private|tmp|var)/)[^\s""'<>|()]*");
+        // The rules of the Blender add-on (hindsight/bl/log.py): change both. What a bug report may not hold is found by its
+        // form, never by a list of known folders. A name with spaces has no visible end or start, so when in doubt more is
+        // hidden: a path runs to its last file type or to the end of the phrase (": ", a double quote or the line's end), and
+        // a phrase that holds a bare file name goes from its start.
+        // shortcut: a bare name without quotes, folder or known file type looks like any word and stays; write it in quotes
+        // with its type.
+        private const string PathStart = @"(?:[A-Za-z]:[\\/]|~\w*[\\/]|%\w+%[\\/]|\$\{?\w+\}?[\\/]|\.{1,2}[\\/]|[\\/](?=\S))";
+        private static readonly Regex FileType = Rule(
+            @"\.(?:blend\w*|py[cd]?|cs|json|txt|log|journal|hindsight|png|jpe?g|exr|hdr|tiff?|tga|bmp|webp|psd|svg|fbx|obj"
+            + @"|mtl|glb|gltf|abc|usd[acz]?|stl|ply|dae|bvh|vdb|mp4|mov|mkv|avi|webm|gif|wav|mp3|ogg|flac|ttf|otf|csv|zip"
+            + @"|unity|unitypackage|prefab|asset|mat|meta|controller|anim|shader|dll|so|dylib|exe|ini|cfg|toml|xml|ya?ml"
+            + @"|html?|pdf|docx?|xlsx?|tmp|bak)(?!\w)", RegexOptions.IgnoreCase);
+        private static readonly Regex QuotedPath = Rule(@"(?<!\w)(['""`])(?=" + PathStart + @")(.*)\1");
+        // Unlike Blender's, a path also ends where a bracket opens on the next one: "a.journal is locked (/b.log)".
+        private static readonly Regex AbsolutePath = Rule(@"(?<![\w<])" + PathStart
+            + @"(?:(?!(?<=\()(?:[A-Za-z]:)?[\\/]\S)(?:[^"":\r\n]|:(?!\s|$)))*", RegexOptions.Multiline);
+        private static readonly Regex Quoted = Rule(@"(?<!\w)(['""`])((?:(?!\1).)+)\1");
+        private static readonly Regex Phrase = Rule(@"\d\d:\d\d:\d\d(?: [A-Z]+ +)?|(?:[^"":<>\r\n]|:(?!\s|$))+", RegexOptions.Multiline);  // precheck: allow (no path, a regex)
+        // The package's own files, wherever it is installed, and slashes that are no path.
+        private static readonly Regex OwnFile = Rule(@"(?<![\w\\/<])(?:" + PathStart + @"(?:[^"":\r\n]*?[\\/])?)?(?:(?:Library[\\/]PackageCache|Packages)[\\/])?"
+            + @"com\.hindsight(?:@[\w.\-]+)?[\\/]((?:\w+[\\/])+\w+\.cs)(?!\w)");
+        private static readonly Regex Harmless = Rule(@"(?<![\w\\/])(?:and/or|n/a|I/O|[KMG]i?B/s|\d+/\d+|native/[\w./-]+\.rs"
+            + @"|Plugins/(?:\w+/)+(?:lib)?hindsight\.(?:dll|dylib|so))(?![\w\\/])");
 
-        /// <summary>The text with the project's folder, the home folder, any other absolute path and the user's name
-        /// replaced by &lt;project&gt;, &lt;home&gt;, &lt;path&gt; and &lt;user&gt;.</summary>
+        private static Regex Rule(string pattern, RegexOptions options = RegexOptions.None) => new Regex(pattern, options | RegexOptions.CultureInvariant);
+
+        /// <summary>The text for a bug report: without folder and file names, the user's name and the PC's name
+        /// (&lt;path&gt;, &lt;file&gt;, &lt;user&gt; and &lt;pc&gt;).</summary>
         public static string Scrub(string text)
         {
-            text = ReplaceFolder(text, ProjectRoot, "<project>");
-            text = ReplaceFolder(text, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "<home>");
-            text = AbsolutePath.Replace(text, "<path>");
-            string user = Environment.UserName;
-            // shortcut: a name under 3 letters is left, as replacing it would garble ordinary words.
-            if (user != null && user.Length >= 3)
-                text = Regex.Replace(text, @"(?<![A-Za-z0-9])" + Regex.Escape(user) + "(?![A-Za-z0-9])", "<user>", RegexOptions.IgnoreCase);
+            text = text.Normalize().Replace("\x02", "").Replace("\x03", "");
+            text = OwnFile.Replace(text, m => Keep("Packages/com.hindsight/" + m.Groups[1].Value.Replace('\\', '/')));
+            text = QuotedPath.Replace(text, "$1<path>$1");
+            text = AbsolutePath.Replace(text, m => Cut(m.Value, "<path>"));
+            text = Harmless.Replace(text, m => Keep(m.Value));
+            text = Quoted.Replace(text, m => HasName(m.Groups[2].Value) ? m.Groups[1].Value + "<file>" + m.Groups[1].Value : m.Value);
+            text = Phrase.Replace(text, m =>
+            {
+                string body = m.Value.TrimStart();
+                return HasName(body) ? m.Value.Substring(0, m.Length - body.Length) + Cut(body, "<file>") : m.Value;
+            });
+            text = text.Replace('\x02', '/').Replace('\x03', '.');
+            text = HideName(text, Environment.UserName, "<user>");
+            text = HideName(text, Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), "<user>");
+            foreach (string pc in new[] { SystemInfo.deviceName, Environment.MachineName })
+            {
+                text = HideName(text, pc, "<pc>");
+                text = HideName(text, pc?.Split('.')[0], "<pc>");
+            }
             return text;
         }
 
-        private static string ReplaceFolder(string text, string folder, string name)
+        /// <summary>The text with its slashes and dots as marks, so no rule sees a path in it; Scrub puts them back.</summary>
+        private static string Keep(string s) => s.Replace('/', '\x02').Replace('.', '\x03');
+
+        /// <summary>The label for the name at the start of the text: up to its last file type, or all of it.</summary>
+        private static string Cut(string s, string label)
         {
-            if (string.IsNullOrEmpty(folder)) return text;
-            foreach (string form in new[] { folder.Replace('\\', '/'), folder.Replace('/', '\\') })
-                text = Regex.Replace(text, Regex.Escape(form), name, RegexOptions.IgnoreCase);
-            return text;
+            MatchCollection types = FileType.Matches(s);
+            if (types.Count == 0) return label;
+            Match type = types[types.Count - 1];
+            string rest = s.Substring(type.Index + type.Length);
+            return rest.IndexOfAny(new[] { '/', '\\' }) >= 0 ? label : label + rest;
+        }
+
+        private static bool HasName(string s) => Regex.IsMatch(s, @"(?<=\S)[\\/]") || FileType.IsMatch(s);
+
+        private static string HideName(string text, string name, string label)
+        {
+            // shortcut: a one letter name stays, as replacing it would garble the text.
+            return name == null || name.Length < 2 ? text : Regex.Replace(text, @"(?<![^\W_])" + Regex.Escape(name.Normalize()) + @"(?![^\W_])",
+                label, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
         /// <summary>The newest lines of the Editor log that name Hindsight.</summary>
