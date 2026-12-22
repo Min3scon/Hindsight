@@ -158,6 +158,9 @@ def wrong_after(dress, o, at):
             runtime.global_goto(C, n + at)
             bpy.ops.wm.save_as_mainfile(filepath=path)
             bpy.ops.wm.open_mainfile(filepath=path)
+            now = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+            if now != n:
+                wrong[opened, "steps"] = f"opening made {n} steps {now}"
         for g in (*range(n, -1, -1), *range(n + 1)):
             runtime.global_goto(C, g)
             got = everything()
@@ -171,10 +174,10 @@ def check(o, at):
     for dress in (*((k,) for k in KINDS), KINDS):
         w = wrong_after(dress, o, at)
         if w:
-            bad[dress[0].__name__ if len(dress) == 1 else "all"] = (sorted(w), next(iter(w.values())))
+            bad[dress[0].__name__ if len(dress) == 1 else "all"] = (sorted(w, key=str), next(iter(w.values())))
     for k, v in bad.items():
         print("NOT BACK", k, v)
-    assert not bad, sorted(bad)
+    assert not bad, "; ".join(f"{k} {str(v)[:260]}" for k, v in sorted(bad.items()))
 
 
 def test_a_deleted_object_comes_back_whole():
