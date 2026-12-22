@@ -23,9 +23,7 @@ namespace Hindsight.Editor.Tests
             HindsightRecordedAssets.Folder = NewFolder();
             HindsightAssetHistory.Ask = files => 0;
         }
-
-        [OneTimeTearDown]
-        public void Clean() => HindsightRecordedAssets.Folder = null;
+        // Not put back: what the last test deletes is recorded after the run, and would land in the user's list. It ends with the editor.
     }
 
     public class RecordedAssetsTests
@@ -159,6 +157,23 @@ namespace Hindsight.Editor.Tests
         }
 
         // Only a size or date that changed is read again: an edit is still seen.
+        [TestCase(".dat")] [TestCase(".gradle")]
+        public void ABigAssetAJumpWroteIsReadAgainOnlyWhenItsSizeOrDateChanged(string kind)
+        {
+            answer = 2;
+            string path = Folder + "/Big" + kind, guid = Asset(path, "now"), two = Put(new string('2', 2 << 20)), other = new string('3', 2 << 20);
+            Restore(To(guid, path, two));
+            Assert.AreEqual('2', File.ReadAllText(path)[0]);
+            DateTime written = File.GetLastWriteTimeUtc(path);
+            File.WriteAllText(path, other); // only reading it can show this
+            File.SetLastWriteTimeUtc(path, written);
+            Restore(To(guid, path, two));
+            Assert.AreEqual('3', File.ReadAllText(path)[0], "the same size and date: not read again, so nothing to write");
+            File.SetLastWriteTimeUtc(path, written.AddMinutes(1));
+            Restore(To(guid, path, two));
+            Assert.AreEqual('2', File.ReadAllText(path)[0], "another date: read again");
+        }
+
         [Test]
         public void AnEditToAGuardedAssetIsReadAgain()
         {
