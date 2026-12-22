@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["4.2", "5.3"]
+        version: ["4.2"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,89 +104,8 @@ jobs:
           src=$(dirname "$(find /tmp/zip/x -name blender_manifest.toml | head -1)")
           diff -rq "$src" /tmp/t/beta2/hindsight | head -8 || true
           rm -rf /tmp/t/beta2/hindsight; cp -r "$src" /tmp/t/beta2/hindsight
-      - name: Ten attacks
+      - name: Controls
         run: |
           for t in "$PWD" /tmp/t/now; do echo "ATK tree $t"
-            timeout 900 "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tools/ci/brk/atk.py -- "$t" 2>&1 \
+            timeout 900 "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tools/ci/brk/probe.py -- "$t" 2>&1 \
               | grep -a "^ok \|^BAD\|^Fatal\|Error\|File \"" | sed 's/^/ATK /' | head -90 || true; done
-      - name: Visits to the betas
-        if: always()
-        run: |
-          python tools/ci/brk/beta2.py "${{ steps.blender.outputs.exe }}" /tmp/w/pr "$PWD" /tmp/t/beta1 /tmp/t/beta2 2>&1 | sed 's/^/BETA pr /'
-          python tools/ci/brk/beta2.py "${{ steps.blender.outputs.exe }}" /tmp/w/def /tmp/t/now /tmp/t/beta1 /tmp/t/beta2 2>&1 | sed 's/^/BETA def /'
-
-  ui:
-    name: Window probe, Blender ${{ matrix.version }}
-    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: System libraries, Xvfb and Mesa software rendering
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
-            libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick
-      - name: Resolve, cache, install Blender
-        id: resolve
-        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
-      - uses: actions/cache@v4
-        with:
-          path: ~/blender-dl
-          key: blender-tarball-${{ steps.resolve.outputs.filename }}
-      - name: Unpack Blender
-        id: blender
-        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
-      - name: Dependencies and native wheel
-        run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
-      - name: Put a blender command on PATH that asks for the OpenGL backend
-        run: |
-          mkdir -p ~/shim
-          cat > ~/shim/blender <<EOF
-          #!/bin/sh
-          # tests_ui/hs_ui.py finds Blender with "which blender"; --command (extension build/install) must stay first
-          if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
-          exec "${{ steps.blender.outputs.exe }}" --gpu-backend opengl "\$@"
-          EOF
-          chmod +x ~/shim/blender
-          echo "$HOME/shim" >> "$GITHUB_PATH"
-      - name: What OpenGL does Xvfb plus llvmpipe give?
-        continue-on-error: true
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-        run: |
-          xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" glxinfo -B || true
-          timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" \
-            blender --factory-startup --python-expr \
-            "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
-      - name: Build the add-on zip
-        run: python tests_ui/hs_ui.py build
-      - name: Attack on files, by window
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-        run: |
-          for c in ctrl auto unsaved; do
-            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-              python tests_ui/hs_ui.py run brk_files --blender "${{ matrix.version }}" \
-              --fresh --geometry 0,0,1600,900 --timeout 400 --arg case=$c --arg phase=make --arg dir=.tmp/brk_$c || true
-            grep -rah BRKUI .tmp/ui | sort -u || true
-            [ $c = ctrl ] && continue
-            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-              python tests_ui/hs_ui.py run brk_files --blender "${{ matrix.version }}" \
-              --no-install --geometry 0,0,1600,900 --timeout 400 --arg case=$c --arg phase=check --arg dir=.tmp/brk_$c || true
-            grep -rah BRKUI .tmp/ui | sort -u || true
-          done
