@@ -44,7 +44,7 @@ def _gpu_lines():
         return [f"GPU: {p.renderer_get()} ({p.vendor_get()})", f"GPU driver: {p.version_get()}",
                 f"GPU backend: {backend}"]
     except Exception as exc:
-        return [f"GPU: unknown ({exc})"]
+        return [log.scrub(f"GPU: unknown ({exc})")]
 
 
 def _settings_lines():
@@ -86,7 +86,7 @@ def diagnostics_text() -> str:
     lines = [f"Hindsight {addon_version()}",
              f"Blender {bpy.app.version_string} ({getattr(bpy.app, 'build_hash', b'?').decode(errors='replace')})",
              f"OS: {platform.platform()}"]
-    lines += _gpu_lines()
+    gpu = _gpu_lines()      # the driver's own words ("RTX 3060/PCIe/SSE2"): nothing private, not scrubbed
     lines.append(_engine_line())
     with contextlib.suppress(Exception):
         ui = bpy.context.preferences.system
@@ -108,7 +108,7 @@ def diagnostics_text() -> str:
         lines.append(f"  {mark} {name}: {detail}")
     lines.append("Last 50 log lines:")
     lines += ["  " + ln for ln in log.tail(50)]
-    return log.scrub("\n".join(lines))
+    return "\n".join([log.scrub("\n".join(lines[:3])), *gpu, log.scrub("\n".join(lines[3:]))])
 
 
 # ----------------------------------------------------------------------------- checks
