@@ -26,7 +26,7 @@ namespace Hindsight.Editor.Preferences
         private static readonly (string title, string[] fields, string[] prefixes)[] Known =
         {
             ("Recording", new[] { "recordingEnabled" }, new[] { "record", "leaveOut" }),
-            ("History", new[] { "limitHistory", "maxStepsPerScene", "diskBudgetMB" }, new[] { "maxSteps", "disk" }),
+            ("History", new[] { "diskBudgetMB" }, new[] { "disk" }),
             ("Timeline", new[] { "showTimeline", "showPosition", "keepLastTimelineSteps" }, new[] { "timeline", "show", "scrub" }),
             ("Preview", new[] { "previewOperationsPerUpdate", "previewRootsPerUpdate" }, new[] { "preview" }),
             ("Time-lapse", new[] { "timelapseFormat", "timelapseResolution", "timelapseFrameCount", "captureCamera",

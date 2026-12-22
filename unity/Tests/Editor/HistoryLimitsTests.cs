@@ -13,9 +13,8 @@ using Object = UnityEngine.Object;
 
 namespace Hindsight.Editor.Tests
 {
-    /// <summary>#273: a step cap per scene and a disk budget (Blender's Steps per object and Memory limit). Past them the
-    /// oldest steps go from a re-based checkpoint, every branch and position kept still restores, and the asset store
-    /// loses only the versions the dropped steps alone used. The readout is the files' sizes.</summary>
+    /// <summary>#273: taking a scene's oldest steps away for the user's own clearing leaves every branch and position that
+    /// is kept restorable from a re-based checkpoint; the readout is the files' sizes. Nothing drops by itself: NeverDropTests.</summary>
     public class HistoryLimitsTests
     {
         private const string Scene = "hs273-level";
@@ -59,11 +58,11 @@ namespace Hindsight.Editor.Tests
 
                 // 30 is a checkpoint (re-based as it is); 7 of the 17 left is not (one is made from the state there).
                 var dropped = new List<byte[]>();
-                Assert.AreEqual(30, writer.EnforceCap(17, dropped));
+                Assert.AreEqual(30, writer.TrimOldest(Scene, 30, dropped));
                 Assert.AreEqual(30, dropped.Count, "the payloads of the steps that went");
                 Assert.AreEqual(17, writer.StepCount(Scene));
-                Assert.AreEqual(7, writer.EnforceCap(10));
-                Assert.AreEqual(0, writer.EnforceCap(10), "nothing past the cap is left");
+                Assert.AreEqual(7, writer.TrimOldest(Scene, 7));
+                Assert.AreEqual(0, writer.TrimOldest(Scene, 0), "nothing asked, nothing gone");
                 Assert.AreEqual(10, writer.StepCount(Scene));
                 CollectionAssert.AreEqual(ids.Skip(37), Enumerable.Range(0, 10).Select(i => writer.RecordAt(Scene, i).Id), "the newest 10 are kept");
                 for (int k = 0; k <= 10; k++) AssertSame(states[37 + k], writer.StateAt(Scene, k, out _), "kept position " + k);
@@ -99,7 +98,7 @@ namespace Hindsight.Editor.Tests
                 for (int k = 0; k <= 39; k++) late.Add(writer.StateAt(Scene, k, out _).Clone());
 
                 // The scene is on b (39 steps): 19 go from every branch; a left main at 5, so it keeps its newest state.
-                Assert.AreEqual(19, writer.EnforceCap(20));
+                Assert.AreEqual(19, writer.TrimOldest(Scene, 19));
                 AssertBranches(writer, a, b, main, early, late);
             }
             using (EngineStepWriter writer = Open()) AssertBranches(writer, a, b, main, early, late);
@@ -128,7 +127,7 @@ namespace Hindsight.Editor.Tests
                 for (int i = 1; i <= 30; i++) writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i));
                 for (int k = 0; k <= 30; k++) states.Add(writer.StateAt(Scene, k, out _).Clone());
                 writer.MoveCursor(Scene, Main, 4);
-                Assert.AreEqual(4, writer.EnforceCap(10), "only the steps before the position");
+                Assert.AreEqual(4, writer.TrimOldest(Scene, writer.StepCount(Scene) - 10), "only the steps before the position");
                 Assert.AreEqual(0, writer.Position(Scene));
                 Assert.AreEqual(26, writer.StepCount(Scene));
                 for (int k = 0; k <= 26; k++) AssertSame(states[4 + k], writer.StateAt(Scene, k, out _), "position " + k);
@@ -157,63 +156,11 @@ namespace Hindsight.Editor.Tests
                         state.Apply(step);
                         states.Add(state.Clone());
                     }
-                    Assert.AreEqual(steps - cap, writer.EnforceCap(cap));
+                    Assert.AreEqual(steps - cap, writer.TrimOldest(Scene, steps - cap));
                     for (int k = 0; k <= cap; k++) AssertSame(states[steps - cap + k], writer.StateAt(Scene, k, out _), "position " + k);
                 }
             }
             finally { EngineStepWriter.Codec = saved; }
-        }
-
-        [Test]
-        public void TheLimitsDropOnlyTheAssetVersionsOldStepsAloneUsed()
-        {
-            var store = new AssetBlobStore(Assets);
-            var random = new System.Random(273);
-            var versions = new string[31];
-            for (int v = 0; v <= 30; v++)
-            {
-                var bytes = new byte[8192];
-                random.NextBytes(bytes);
-                if (v != 28) versions[v] = store.Put(bytes);
-            }
-            store.Flush();
-            // Step i changes the asset from the version before to version i; step 28 reverts it to version 3.
-            Func<int, string> after = i => versions[i == 28 ? 3 : i];
-            var states = new List<SceneState>();
-            using (EngineStepWriter writer = Open())
-            {
-                writer.Baseline(Scene, HindsightFileTests.Grid(5));
-                for (int i = 1; i <= 30; i++)
-                {
-                    SceneStep step = JournalTests.Move(Scene, "o" + (i % 5), i);
-                    step.Assets.Add(new AssetChange { guid = "0123456789abcdef0123456789abcdef", path = "Assets/A.asset", before = after(i - 1), after = after(i), metaBefore = "", metaAfter = "" });
-                    writer.Write(step);
-                }
-                writer.Saved(Scene);
-                for (int k = 0; k <= 30; k++) states.Add(writer.StateAt(Scene, k, out _).Clone());
-
-                // The cap: steps 1 to 5 go, and of their versions those no step kept names (0, 1, 2 and 4; 5 is step 6's before).
-                Assert.AreEqual(5, HindsightHistoryLimits.Enforce(writer, store, root, 25, long.MaxValue));
-                foreach (int v in new[] { 0, 1, 2, 4 }) Assert.Throws<FileNotFoundException>(() => store.Get(versions[v]), "version " + v);
-                foreach (int v in new[] { 3, 5, 6, 30 }) Assert.DoesNotThrow(() => store.Get(versions[v]), "version " + v);
-
-                // The budget: the oldest steps go until the history is under it, and version 3 stays for step 28.
-                HindsightHistoryLimits.HistorySize before = HindsightHistoryLimits.Measure(root);
-                long budget = before.Total - 8 * 8192;
-                int gone = HindsightHistoryLimits.Enforce(writer, store, root, 25, budget);
-                Assert.Greater(gone, 0);
-                Assert.LessOrEqual(HindsightHistoryLimits.Measure(root).Total, budget, "under the budget");
-                Assert.AreEqual(25 - gone, writer.StepCount(Scene));
-                Assert.DoesNotThrow(() => store.Get(versions[3]), "a version a kept step names stays");
-                for (int s = 0; s < writer.StepCount(Scene); s++)
-                {
-                    int i = 5 + gone + s + 1;
-                    Assert.DoesNotThrow(() => store.Get(after(i)), "step " + i + "'s version");
-                    Assert.DoesNotThrow(() => store.Get(after(i - 1)), "step " + i + "'s version before");
-                }
-                Assert.Throws<FileNotFoundException>(() => store.Get(versions[5 + gone - 1]), "a version only dropped steps named");
-                for (int k = 0; k <= writer.StepCount(Scene); k++) AssertSame(states[5 + gone + k], writer.StateAt(Scene, k, out _), "position " + k);
-            }
         }
 
         [Test]
@@ -244,8 +191,8 @@ namespace Hindsight.Editor.Tests
                 StringAssert.Contains(EditorUtility.FormatBytes(size.Total), HindsightHistoryLimits.Readout(size, 1L << 30));
                 StringAssert.Contains(EditorUtility.FormatBytes(1L << 30), HindsightHistoryLimits.Readout(size, 1L << 30));
 
-                Assert.IsNull(HindsightHistoryLimits.Warning(size, size.Total * 2, true), "far under the budget");
-                StringAssert.Contains("%", HindsightHistoryLimits.Warning(size, size.Total + size.Total / 20, true), "near it");
+                Assert.IsNull(HindsightHistoryLimits.Warning(size, size.Total * 2), "far under the budget");
+                StringAssert.Contains("%", HindsightHistoryLimits.Warning(size, size.Total + size.Total / 20), "near it");
 
                 Assert.AreEqual(15, writer.StepCount(Scene));
                 long payloads = Enumerable.Range(0, 15).Sum(i => (long)writer.RecordAt(Scene, i).CopyPayload().Length);
@@ -254,96 +201,14 @@ namespace Hindsight.Editor.Tests
             }
         }
 
-        // ---- Recording: the preference trims the scene once changes settle.
-
-        [UnityTest]
-        public IEnumerator RecordingKeepsAScenePastTheCapAtTheCap()
-        {
-            HindsightPreferences prefs = HindsightSettings.Preferences;
-            int savedCap = prefs.maxStepsPerScene;
-            bool savedLimit = prefs.limitHistory;
-            prefs.limitHistory = true;   // #283 decision 40: the limits are opt-in
-            prefs.maxStepsPerScene = 3;
-            GameObject cube = null;
-            try
-            {
-                Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                yield return CheckpointTests.WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
-                var writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
-                string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-                cube = new GameObject("HS273");
-                Undo.RegisterCreatedObjectUndo(cube, "Create");
-                for (int i = 1; i <= 6; i++)
-                {
-                    int before = writer.StepCount(sceneId);
-                    Undo.IncrementCurrentGroup();
-                    Undo.RecordObject(cube.transform, "Move");
-                    cube.transform.localPosition = new Vector3(i, 0, 0);
-                    yield return CheckpointTests.WaitUntil(() => writer.StepCount(sceneId) > before || writer.StepCount(sceneId) == 3, "a step after move " + i);
-                }
-                double end = EditorApplication.timeSinceStartup + 20;
-                while (writer.StepCount(sceneId) != 3 && EditorApplication.timeSinceStartup < end) yield return null;
-                Assert.AreEqual(3, writer.StepCount(sceneId), "the scene keeps its newest 3 steps");
-                Assert.AreEqual(3, writer.Position(sceneId));
-                AssertSame(CheckpointTests.Live(scene), writer.StateAt(sceneId, 3, out _), "the newest step");
-                Assert.IsNotEmpty(writer.StateAt(sceneId, 0, out _).Differences(CheckpointTests.Live(scene), 1), "the first step kept is an older state");
-            }
-            finally
-            {
-                prefs.maxStepsPerScene = savedCap;
-                prefs.limitHistory = savedLimit;
-                HindsightSettings.Save();   // a save during the test kept the cap of 3 for the next run
-                if (cube != null) Object.DestroyImmediate(cube);
-            }
-        }
-
-        // #283 decision 40: the limits are off by default and history is never dropped; only the size warning stays.
-        [UnityTest]
-        public IEnumerator ByDefaultNoStepIsEverDropped()
-        {
-            HindsightPreferences prefs = HindsightSettings.Preferences;
-            int savedCap = prefs.maxStepsPerScene;
-            prefs.maxStepsPerScene = 3;   // a cap that is set but not switched on
-            GameObject cube = null;
-            try
-            {
-                Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                yield return CheckpointTests.WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
-                var writer = HindsightSceneCapture.DefaultWriter as EngineStepWriter;
-                string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-                cube = new GameObject("HS283");
-                Undo.RegisterCreatedObjectUndo(cube, "Create");
-                for (int i = 1; i <= 6; i++)
-                {
-                    int before = writer.StepCount(sceneId);
-                    Undo.IncrementCurrentGroup();
-                    Undo.RecordObject(cube.transform, "Move");
-                    cube.transform.localPosition = new Vector3(i, 0, 0);
-                    yield return CheckpointTests.WaitUntil(() => writer.StepCount(sceneId) > before, "a step after move " + i);
-                }
-                int reached = writer.StepCount(sceneId);
-                Assert.Greater(reached, 3);
-                double end = EditorApplication.timeSinceStartup + 6;   // long enough for the recorder's settle pass
-                while (EditorApplication.timeSinceStartup < end) yield return null;
-                Assert.AreEqual(reached, writer.StepCount(sceneId), "no step went: the limits are off");
-            }
-            finally
-            {
-                prefs.maxStepsPerScene = savedCap;
-                HindsightSettings.Save();
-                if (cube != null) Object.DestroyImmediate(cube);
-            }
-        }
-
         [Test]
-        public void TheSizeWarningOfAnUnlimitedHistoryDoesNotPromiseDrops()
+        public void TheSizeWarningSaysThatEveryStepIsKept()
         {
-            var size = new HindsightHistoryLimits.HistorySize { Journal = 100 };
-            string warning = HindsightHistoryLimits.Warning(size, 100, limited: false);
+            string warning = HindsightHistoryLimits.Warning(new HindsightHistoryLimits.HistorySize { Journal = 100 }, 100);
             StringAssert.Contains("100%", warning);
-            StringAssert.DoesNotContain("go", warning.Replace("good", ""), "nothing is dropped, so it does not say steps go");
-            StringAssert.Contains("go", HindsightHistoryLimits.Warning(size, 100, limited: true), "with the limits on, the oldest steps go");
+            StringAssert.Contains("every step is kept", warning);
         }
+
         private static void AssertSame(SceneState expected, SceneState actual, string what)
         {
             List<string> differences = expected.Differences(actual, 12);

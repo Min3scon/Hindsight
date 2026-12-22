@@ -115,24 +115,6 @@ namespace Hindsight.Editor
 
         private string PathOf(string hash) => Path.Combine(Root, hash.Substring(0, 2), hash);
 
-        /// <summary>The bytes a stored version takes on disk; 0 when there is none (#273).</summary>
-        internal long Length(string hash)
-        {
-            var file = new FileInfo(PathOf(hash));
-            return file.Exists ? file.Length : 0;
-        }
-
-        /// <summary>Deletes a stored version, unless it is still being written (#273's limits). Whether it went.</summary>
-        internal bool Remove(string hash)
-        {
-            lock (writing)
-            {
-                if (writing.ContainsKey(hash) || !File.Exists(PathOf(hash))) return false;
-                File.Delete(PathOf(hash));
-                return true;
-            }
-        }
-
         private void Write(string hash, byte[] bytes)
         {
             string why = "it did not read back whole";
@@ -246,18 +228,6 @@ namespace Hindsight.Editor
             // A version a step names must reach the disk before a domain reload or quit ends its write.
             AssemblyReloadEvents.beforeAssemblyReload += () => store?.Flush();
             EditorApplication.quitting += () => store?.Flush();
-        }
-
-        /// <summary>The versions held outside the steps: last recorded or shown, wanted and live while walking, about to be
-        /// deleted. #273's limits never delete these.</summary>
-        internal static IEnumerable<string> HeldVersions()
-        {
-            var versions = new List<(string File, string Meta)>(known.Values);
-            versions.AddRange(wanted.Values);
-            versions.AddRange(live.Values);
-            foreach (var pending in deleting.Values) versions.Add(pending.Last);
-            foreach (var steps in befores.Values) versions.AddRange(steps.Values);
-            foreach (var (file, meta) in versions) { yield return file; yield return meta; }
         }
 
         public static AssetBlobStore Store => store ??(store = new AssetBlobStore(Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight", "assets")));
