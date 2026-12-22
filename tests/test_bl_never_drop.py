@@ -1,10 +1,11 @@
 """No recorded step ever goes by itself: not by number, size or memory (#468, the owner's rule of 2026-12-22).
 
 10,001 and 25,000 strokes on one object, with every 1,000 of them ten on a second object, so the global history is
-longer still. The preferences are those of a beta 2 user with the lowest limits (3 steps per object, 16 MB). The first
-step, the last and random ones in between must be reachable and exact: as recorded, after save and reopen, and after
-the process was killed with half of the steps only in the crash journal. The expected shapes are kept apart from
-Hindsight, and in the killed run they come from the process that died.
+longer still. The preferences are those of a beta 2 user (3 steps per object), and the history is past the memory
+limit. The first step, the last and random ones in between must be reachable and exact, and every position on the way
+must have its checksum: as recorded, after save and reopen, and after the process was killed with half of the steps
+only in the crash journal. The expected shapes are kept apart from Hindsight, and in the killed run they come from the
+process that died.
 Run: <bpy python> tests/test_bl_never_drop.py"""
 import os
 import sys
@@ -14,6 +15,7 @@ import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
+import zlib  # noqa: E402
 
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
@@ -34,11 +36,17 @@ def read(name):
     return co
 
 
+def checksum(a, b):
+    return zlib.crc32(b, zlib.crc32(a))
+
+
 def record(n, path, save_at=None):
     """n strokes on A and the ones on B between them, through the recorder. Returns the truth: at some global
-    positions, (position, A's cursor, B's cursor, A's shape, B's shape). Saves once A has `save_at` steps."""
+    positions, (position, A's cursor, B's cursor, A's shape, B's shape); and the checksum of every position. Saves
+    once A has `save_at` steps."""
     H.fresh()
     H.beta2_limits()
+    SETTINGS.memory_limit_mb = 1     # less than the preferences allow: these small steps don't reach 16 MB
     prefs.FORCE["record_scope"] = "SCULPT"
     obs = {k: H.make_mesh(200, name=k, location=(4 * i, 0, 0)) for i, k in enumerate("AB")}
     shape = {k: read(k) for k in "AB"}
@@ -47,6 +55,7 @@ def record(n, path, save_at=None):
     total = n + (n - 1) // BLOCK * OTHER
     keep = {0, 1, 2, total - 1, total} | {int(g) for g in rng.integers(3, total - 1, 12)}
     truth = [(0, 0, 0, shape["A"].copy(), shape["B"].copy())]
+    sums = [checksum(shape["A"], shape["B"])]
     order = [k for a in range(0, n, BLOCK) for k in "A" * min(BLOCK, n - a) + ("B" * OTHER if a + BLOCK < n else "")]
     assert len(order) == total
     now = None
@@ -63,15 +72,18 @@ def record(n, path, save_at=None):
         me.update()
         assert runtime.commit(obs[k]) is not None, f"stroke {g} on {k} not recorded"
         count[k] += 1
+        sums.append(checksum(shape["A"], shape["B"]))
         if g in keep:
             truth.append((g, count["A"], count["B"], shape["A"].copy(), shape["B"].copy()))
         if k == "A" and count["A"] == save_at:
             bpy.ops.wm.save_as_mainfile(filepath=path)
-    return truth
+    assert runtime.MEMORY["over"], "the history never passed the memory limit"
+    return truth, sums
 
 
-def check(truth, n, what):
-    """Every step is there, and the shapes at the kept positions are the recorded ones, by object and globally."""
+def check(truth, sums, n, what):
+    """Every step is there, every global position has its checksum, and the shapes at the kept positions are the
+    recorded ones, by object and globally."""
     a, b = bpy.data.objects["A"], bpy.data.objects["B"]
     ha, hb = runtime.history_of(a), runtime.history_of(b)
     last = truth[-1]
@@ -82,6 +94,11 @@ def check(truth, n, what):
         bpy.ops.object.mode_set(mode="OBJECT")
     todo = truth[::-1] + truth       # back to the start and forward again
     runtime.set_global(C, True)
+    t = time.perf_counter()
+    for g in range(last[0], -1, -1):
+        runtime.global_goto(C, g)
+        assert checksum(read("A"), read("B")) == sums[g], f"{what}: the shapes at global position {g}"
+    print(f"  {what}: {last[0]} positions walked in {time.perf_counter() - t:.1f} s")
     for g, at_a, at_b, sa, sb in todo:
         runtime.global_goto(C, g)
         assert (ha.cursor, hb.cursor) == (at_a, at_b), (what, g, ha.cursor, hb.cursor)
@@ -99,13 +116,13 @@ def check(truth, n, what):
 def saved_and_reopened(n):
     path = os.path.join(TMP, f"saved_{n}.blend")
     t = time.perf_counter()
-    truth = record(n, path)
+    truth, sums = record(n, path)
     t_rec = time.perf_counter() - t
     assert runtime.memory_stats()["steps"] == truth[-1][0]
-    check(truth, n, "as recorded")
+    check(truth, sums, n, "as recorded")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)
-    check(truth, n, "after save and reopen")
+    check(truth, sums, n, "after save and reopen")
     print(f"  {n} steps: recorded in {t_rec:.1f} s, all of it {time.perf_counter() - t:.1f} s,"
           f" history {runtime.memory_stats()['total_bytes'] / 2**20:.1f} MB")
 
@@ -131,16 +148,18 @@ def killed_and_recovered(n):
     truth = [(*map(int, p), sa, sb) for p, sa, sb in zip(z["pos"], z["a"], z["b"])]
     H.fresh()
     H.beta2_limits()
+    SETTINGS.memory_limit_mb = 1
     prefs.FORCE["record_scope"] = "SCULPT"
     SETTINGS.crash_recovery = "INTERRUPTED"
     bpy.ops.wm.open_mainfile(filepath=path)
-    check(truth, n, "after the kill")
+    check(truth, z["sums"].tolist(), n, "after the kill")
     print(f"  {n} steps, killed and recovered: {time.perf_counter() - t:.1f} s")
 
 
 def child(n, path):
-    truth = record(n, path, save_at=n // 2)
-    np.savez(path + ".npz", pos=[t[:3] for t in truth], a=[t[3] for t in truth], b=[t[4] for t in truth])
+    truth, sums = record(n, path, save_at=n // 2)
+    np.savez(path + ".npz", pos=[t[:3] for t in truth], a=[t[3] for t in truth], b=[t[4] for t in truth],
+             sums=sums)
     print("READY", flush=True)
     time.sleep(120)                  # killed here
 
