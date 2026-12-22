@@ -19,7 +19,6 @@ on:
     branches: [ "claude/lucid-brahmagupta-9gsdsn" ]
   schedule:
     - cron: '20 20 * * 4'
-  workflow_dispatch:
 
 jobs:
   analyze:
