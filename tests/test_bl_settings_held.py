@@ -111,7 +111,7 @@ def test_the_reference_count_rises_only_while_the_settings_are_held():
     """What drop_empty relies on, on every Blender version."""
     H.fresh()
     sc = bpy.context.scene
-    seen = {"start": props._REFS[0], "fresh": props._refs()}
+    seen = {"start": list(props._REFS), "fresh": props._refs()}
     sc.hindsight.filter_collections.add().collection = bpy.data.collections.new("counted")
     sc.hindsight.use_global = True
     seen["written"] = props._refs()
@@ -132,7 +132,7 @@ def test_the_reference_count_rises_only_while_the_settings_are_held():
     seen["removed"] = props._refs()
     print("  reference counts", seen)
     for k, n in seen.items():
-        assert n == seen["start"] + k.endswith("held"), (k, seen)
+        assert n == [seen["start"][0] + (k == "settings held"), seen["start"][1] + (k == "row held")], (k, seen)
 
 
 for fn in (test_a_reference_held_across_a_save_still_works, test_a_reference_held_across_a_removal_still_works,

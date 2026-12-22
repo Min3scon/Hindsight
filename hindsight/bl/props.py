@@ -24,7 +24,7 @@ def stored(scene) -> bool:
 # script may still point at: its writes are lost on every version (#324, #325). So only a change makes it.
 _DEFAULTS = types.MappingProxyType({})      # every setting's default value, while registered
 _IN_HAND = [False]                          # a setting was just changed on the sidebar's stand-in
-_REFS = [0]                                 # _refs() while nobody holds any settings
+_REFS = [0, 0]                              # _refs() while nobody holds any settings
 
 
 class _Defaults:
@@ -72,9 +72,9 @@ def _empty(group) -> bool:
                              and not any(row.keys() for row in group.get("filter_collections", ())))
 
 
-def _refs() -> int:
-    """Goes up while Python holds settings or a filter row: each such object holds its class."""
-    return sys.getrefcount(HINDSIGHT_PG_scene) + sys.getrefcount(HINDSIGHT_PG_coll_item)
+def _refs() -> list:
+    """Two counts that go up while Python holds settings, or a filter row: each such object holds its class."""
+    return [sys.getrefcount(HINDSIGHT_PG_scene), sys.getrefcount(HINDSIGHT_PG_coll_item)]
 
 
 def drop_empty():
@@ -82,12 +82,13 @@ def drop_empty():
     runs after the panels were drawn again, and until it could."""
     # shortcut: a script that holds only the list (scene.hindsight.filter_collections) isn't seen, as Blender
     # counts no reference for it; leave the empty group in the file if that ever matters
-    if _refs() > _REFS[0]:
-        return 1.0
+    held, row_held = (now > start for now, start in zip(_refs(), _REFS))
     for scene in bpy.data.scenes:
-        if scene.library is None and stored(scene) and _empty(_group(scene)):
-            scene.property_unset("hindsight")
-    return None
+        if not row_held and scene.library is None and stored(scene) and _empty(_group(scene)):
+            scene.hindsight.property_unset("filter_collections")
+            if not held:
+                scene.property_unset("hindsight")
+    return 1.0 if held or row_held else None
 
 
 def drop_stand_in():
@@ -235,7 +236,7 @@ def register():
     _DEFAULTS = types.MappingProxyType(
         {p.identifier: () if p.type == "COLLECTION" else getattr(p, "default", None)
          for p in HINDSIGHT_PG_scene.bl_rna.properties if p.identifier not in ("rna_type", "name")})
-    _REFS[0] = _refs()
+    _REFS[:] = _refs()
 
 
 def unregister():
