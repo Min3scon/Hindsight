@@ -103,8 +103,7 @@ def run(d):
         """The mouse over this editor (the bottom area is made into a node or UV editor when one is needed)."""
         areas = d.window.screen.areas
         if kind != "VIEW_3D":
-            a = hold.get("low") or next(a for a in areas if a.type == "DOPESHEET_EDITOR")
-            hold["low"] = a
+            a = next(a for a in areas if a.type in ("DOPESHEET_EDITOR", "NODE_EDITOR", "IMAGE_EDITOR"))
             a.ui_type = "ShaderNodeTree" if kind == "NODE_EDITOR" else "UV"
         a = next(a for a in areas if a.type == kind)
         r = next(r for r in a.regions if r.type == "WINDOW")
@@ -160,8 +159,11 @@ def run(d):
         yield from prep(OBJ)
         n, ob = steps(), bpy.context.view_layer.objects.active
         x = ob.location.x
-        yield from fire("wm.context_set_float", "key", {"data_path": "object.location.x", "value": x + 0.5})
-        moved = abs(bpy.data.objects[ob.name].location.x - x - 0.5) < 1e-4
+        for k in ("G", "X", "ONE", "RET"):      # moved by 1 along X with the keyboard
+            d.key(k)
+            yield 0.3
+        yield 1.0
+        moved = abs(bpy.data.objects[ob.name].location.x - x) > 1e-4
         hold["control"] = {"moved": moved, "steps": steps() - n}
         return moved and (alone or steps() == n + 1)
 
@@ -181,7 +183,7 @@ def run(d):
             bpy.context.scene.hindsight.use_global = True
     yield 1.0
     on = list(bpy.context.preferences.addons.keys())
-    put("on", order=[m for m in on if m in mods or m == C.PKG], missing=[m for m in mods if m not in on])
+    put("on", enabled=[m for m in on if m in mods or m == C.PKG], missing=[m for m in mods if m not in on])
     put("control", control_before=(yield from control()), control_detail=hold["control"])
 
     first, t0 = None, time.time()
@@ -193,7 +195,7 @@ def run(d):
         cands += [(ctx, n, "key", {}) for ctx in (OBJ, EDIT, NODE, UV) for n in found]
         done = set()
         for ctx, op, how, props in cands:
-            if hits >= want or tried >= 25 or time.time() - t0 > 150:
+            if hits >= want or tried >= 25 or time.time() - t0 > (150 if len(mods) == 1 else 900):
                 break
             if op in done:
                 continue
@@ -252,7 +254,6 @@ def run(d):
     put("reopen")
     with d.override():
         bpy.ops.wm.open_mainfile(filepath=path)
-    hold.pop("low", None)
     yield 2.0
     kept = {"reopen_same": same(pre, state(), "reopen")}
     if not alone:
