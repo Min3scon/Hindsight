@@ -532,6 +532,10 @@ namespace Hindsight.Editor.Tests
             HindsightAssetHistory.Collect();
             string madeGuid = Asset(made, "new"), madeMeta = File.ReadAllText(made + ".meta");
             HindsightAssetHistory.Collect();
+            AssetDatabase.DeleteAsset(made); // only a deletion records "no file"; a new asset's first step names no version before it
+            HindsightAssetHistory.Collect();
+            Restore(To(madeGuid, made, Put("new"), Put(madeMeta)));
+            Assert.IsTrue(File.Exists(target + "/New.txt"), "back to before it was deleted");
             HindsightRecordedAssets.Flush();
             if (now == "turned to another place")
             {
@@ -557,9 +561,9 @@ namespace Hindsight.Editor.Tests
             Restore(To(guid, path, Put("two")));
             Assert.AreEqual("two", File.ReadAllText(target + "/Name.txt"), "forward");
             Restore(To(madeGuid, made, "absent", "absent"));
-            Assert.AreEqual(!same, File.Exists(target + "/New.txt"), "back to before it was made");
+            Assert.AreEqual(!same, File.Exists(target + "/New.txt"), "forward to after it was deleted");
             Restore(To(madeGuid, made, Put("new"), Put(madeMeta)));
-            Assert.AreEqual("new", File.ReadAllText(target + "/New.txt"), "and forward");
+            Assert.AreEqual("new", File.ReadAllText(target + "/New.txt"), "and back");
             Assert.AreEqual(0, asked.Count, "no question");
         }
 
