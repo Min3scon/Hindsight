@@ -213,6 +213,15 @@ def run(d):
         yield from _drag(d, len(steps))
         yield 0.3
         d.check("going to the last step gives its shape", _coords(name) == shapes[frozenset(strokes)], C.info(d))
+        # the slider is never stuck: each place it is dragged to is reached, whole
+        end = len(steps)
+        for p in (0, end, end - 1, 0, end):
+            yield from _drag(d, p)
+            yield 0.4
+            at, said = (C.info(d) or {}).get("pos"), frozenset(_before_cursor() & strokes)
+            d.check(f"the slider goes to {p} of {end}, with the shape and the copy of that place",
+                    at == p and _coords(name) == shapes.get(said) and (made[0] in bpy.context.scene.objects) == (p > 0)
+                    and (p < end or said == frozenset(strokes)), [at, sorted(said), C.info(d)])
 
 
 def _scene_now():
