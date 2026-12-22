@@ -6,7 +6,7 @@ import bpy
 import bmesh
 import tests.harness as H
 from tests import oracle as O, t1_gate_lib as L
-from hindsight.bl import runtime
+from hindsight.bl import datarec, runtime
 from hindsight.core import globaltl
 
 C = bpy.context
@@ -123,6 +123,32 @@ def test_back_and_then_forward_past_the_copy_without_a_fake_user():
     assert not bad, f"(order, jump to, wrong objects, steps recorded, steps dropped): {bad}"
 
 
+def test_meshes_that_swapped_names_keep_them_in_every_jump():
+    """A name another mesh holds while the jump runs is given when that one has moved on; no jump makes a step"""
+    H.fresh()
+    a, b = H.make_mesh(20, name="P"), H.make_mesh(20, name="Q")
+    a.data.name, b.data.name = "One", "Two"
+    for o in (a, b):
+        datarec.set_tracked(o, True)
+    datarec.finish_operation("baseline")
+    names = lambda: (a.data.name, b.data.name)
+    at = [names()]
+    for o, name in ((a, "Spare"), (b, "One"), (a, "Two")):
+        o.data.name = name
+        L.tick_like("Rename")
+        at.append(names())
+    seqs = lambda: sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+    first, bad = seqs(), []
+    assert len(first) == 3, first
+    for p in (0, 3, 1, 3, 2, 0, 2, 3):
+        runtime.global_goto(C, p)
+        L.tick_like("tick")
+        if names() != at[p] or seqs() != first:
+            bad.append((p, names(), at[p], len(seqs())))
+            break
+    assert not bad, bad
+
+
 def test_an_open_edit_is_kept_before_the_jump_is_planned():
     """#386: an edit in Edit Mode not recorded yet drops the undone steps when a jump records it: planned before that,
     the jump went past the end of the history (IndexError)"""
@@ -144,5 +170,6 @@ def test_an_open_edit_is_kept_before_the_jump_is_planned():
 if __name__ == "__main__":
     H.run(test_every_jump_gives_both_objects_their_shape)
     H.run(test_back_and_then_forward_past_the_copy_without_a_fake_user)
+    H.run(test_meshes_that_swapped_names_keep_them_in_every_jump)
     H.run(test_an_open_edit_is_kept_before_the_jump_is_planned)
     H.finish()
