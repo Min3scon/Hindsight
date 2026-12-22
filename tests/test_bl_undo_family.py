@@ -1,0 +1,212 @@
+"""#380: after any undo or redo of Blender's that isn't next to the cursor (Undo History crosses several steps), the
+cursor is where the scene is, or cursor and state both stay: no later jump writes a wrong shape.
+
+The scene is compared with plain copies this file makes itself, without Hindsight's code.
+
+Run: blender -b --factory-startup --python tests/test_bl_undo_family.py (or tests/run_tests.py).
+"""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tempfile
+
+import bpy
+import numpy as np
+
+import tests.harness as H
+from tests import t1_gate_lib as L
+from hindsight.bl import datarec, idmap, runtime
+
+C = bpy.context
+NAME = "U"
+
+
+def ob():
+    return bpy.data.objects[NAME]
+
+
+def hist():
+    return runtime.reg().history_for(idmap.uid_of(ob()))
+
+
+def scene():
+    o = ob()
+    a = np.empty(len(o.data.vertices) * 3, np.float32)
+    o.data.vertices.foreach_get("co", a)
+    return np.concatenate([a, np.array([*o.location, *o.rotation_euler, *o.scale], np.float32)])
+
+
+def tick():
+    """The timer's passes between two actions."""
+    C.view_layer.update()
+    datarec.finish_operation("tick")
+
+
+def act(kind, i):
+    o = ob()
+    if kind == "mesh" or (kind == "mixed" and i % 2):
+        H.fake_stroke(o, 5 + i, n=700)
+    else:
+        o.location = (i + 1, 2, 3)
+        o.scale = (1, 1, 1 + i)
+    o.data.update_tag()
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message=f"action {i}")
+    datarec.finish_operation(f"action {i}")
+
+
+def start(kind, n=3):
+    """n recorded changes; the scene at each position."""
+    H.fresh()
+    H.make_mesh(1500, name=NAME)
+    L.track_all()
+    bpy.ops.ed.undo_push(message="start")
+    datarec.finish_operation("start")
+    seen = [scene()]
+    for i in range(n):
+        act(kind, i)
+        seen.append(scene())
+    assert len(hist().entries) == n, len(hist().entries)
+    return seen
+
+
+def walk(seen, what):
+    """Every position is what it was there, twice, in an order that goes both ways."""
+    n = len(seen) - 1
+    for pos in [*range(n, -1, -1), n, 0, n // 2, n]:
+        runtime._goto_history(hist(), pos, True)
+        err = np.abs(scene() - seen[pos]).max()
+        assert np.array_equal(scene(), seen[pos]), f"{what}: position {pos} is wrong by {err}"
+
+
+def at(seen):
+    return [i for i, s in enumerate(seen) if np.array_equal(s, scene())]
+
+
+def test_undo_history_over_several_steps():
+    for kind in ("mesh", "values", "mixed"):
+        for ticks in (0, 2):
+            seen = start(kind)
+            bpy.ops.ed.undo_history(item=1)
+            for _ in range(ticks):
+                tick()
+            assert at(seen), f"{kind}: the undo itself left something else"
+            assert hist().cursor in at(seen), f"{kind}: the scene is at {at(seen)}, the cursor at {hist().cursor}"
+            assert len(hist().entries) == 3, f"{kind}: an undo recorded or dropped steps"
+            walk(seen, f"{kind}, {ticks} ticks")
+
+
+def test_redo_over_several_steps():
+    seen = start("mesh")
+    bpy.ops.ed.undo_history(item=1)
+    where = at(seen)
+    bpy.ops.ed.redo()
+    bpy.ops.ed.redo()
+    assert at(seen) != where and hist().cursor in at(seen), (at(seen), hist().cursor)
+    walk(seen, "redo")
+
+
+def off(kind):
+    """A jump back, a new edit that drops the later steps, then an undo to a dropped step: no position is that."""
+    seen = start(kind)
+    dropped = seen[3]
+    runtime._goto_history(hist(), 1, True)
+    act(kind, 7)
+    seen = [*seen[:2], scene()]
+    assert len(hist().entries) == 2
+    for item in range(12):
+        try:
+            bpy.ops.ed.undo_history(item=item)
+        except RuntimeError:
+            break
+        if np.array_equal(scene(), dropped):
+            break
+    assert np.array_equal(scene(), dropped), "the dropped state isn't on Blender's undo"
+    return seen
+
+
+def test_an_undo_no_position_fits():
+    for kind in ("mesh", "values", "mixed"):
+        seen = off(kind)
+        left = scene()
+        tick()
+        tick()
+        assert np.array_equal(scene(), left), f"{kind}: Blender's undo was changed"
+        assert len(hist().entries) == 2, f"{kind}: the undo was recorded"
+        walk(seen, f"{kind}, not placed")
+
+
+def test_an_edit_after_an_undo_no_position_fits():
+    for kind in ("mesh", "values", "mixed"):
+        seen = off(kind)
+        cur = hist().cursor
+        act(kind, 9)
+        assert len(hist().entries) == cur + 1, f"{kind}: {len(hist().entries)} steps, the cursor was at {cur}"
+        walk([*seen[:cur + 1], scene()], f"{kind}, edit after")
+
+
+def test_the_global_timeline_writes_a_history_it_does_not_move():
+    seen = off("mesh")
+    cur = hist().cursor
+    datarec.flush_pending()
+    vis = runtime._visible_uids()
+    runtime.global_goto(C, runtime._gpos(vis, runtime._groups(vis)), True)
+    assert np.array_equal(scene(), seen[cur]), "the scene isn't the position the timeline shows"
+    walk(seen, "global")
+
+
+def test_undo_past_a_save():
+    seen = start("mixed", 2)
+    with tempfile.TemporaryDirectory() as d:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "u.blend"), copy=True)
+        act("mixed", 2), seen.append(scene())
+        act("mixed", 3), seen.append(scene())
+        bpy.ops.ed.undo_history(item=1)
+        assert hist().cursor in at(seen), (at(seen), hist().cursor)
+        walk(seen, "past a save")
+
+
+def test_undo_past_a_paused_stretch():
+    seen = start("mesh", 2)
+    datarec.set_tracked(ob(), False)
+    ob().location.x = 50
+    H.fake_stroke(ob(), 40, n=700)
+    ob().data.update_tag()
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message="paused")
+    paused = scene()
+    datarec.set_tracked(ob(), True)
+    n = len(hist().entries)
+    if n > 2:                                    # "Changes While Not Recorded"
+        seen.append(paused)
+    act("mesh", 3)
+    seen.append(scene())
+    bpy.ops.ed.undo_history(item=1)
+    tick()
+    walk(seen, "past a pause")
+
+
+def test_undo_after_global_undo_off_and_on():
+    edit = C.preferences.edit
+    seen = start("mesh")
+    try:
+        edit.use_global_undo = False
+        runtime._goto_history(hist(), 0, True)
+        if bpy.ops.ed.undo.poll():
+            bpy.ops.ed.undo()
+        tick()
+        walk(seen, "Global Undo off")
+    finally:
+        edit.use_global_undo = True
+
+
+def test_undo_after_new_file():
+    start("mesh")
+    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+    assert not runtime._OFF, "a state of the old file is left"
+    seen = start("mesh")
+    bpy.ops.ed.undo_history(item=1)
+    walk(seen, "after New File")
+
+
+for fn in [f for k, f in list(globals().items()) if k.startswith("test_")]:
+    H.run(fn)
+H.finish()
