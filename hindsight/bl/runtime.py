@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import struct
 import sys
 import time
 
@@ -2225,6 +2226,7 @@ OUTSIDE_RECORD_TEXT = ("What this file notes about {name} can't be read, so you 
                        "before; they stay in the file, and new steps are recorded after them")
 OPENING_MAX = 256 << 20     # bytes of steps unpacked to compare a file with its history, all objects together, ...
 OPENING_MESHES = 8          # ... and this many times the size of each mesh as it is now
+OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and four times the size of the file itself
 WALL_TEXT = ("The jump stopped at \"Changed outside Hindsight\": the mesh was changed there while Hindsight wasn't "
              "running, so the steps on the other side don't fit it")
 
@@ -2276,11 +2278,26 @@ def _play_alone(h, uid, st, a: int, b: int) -> None:
 
 def _take(left: list, entries) -> bool:
     """May these steps be unpacked while the file opens? Takes their size, from their headers, off what is left."""
-    sizes = [0 if e.step is not None else unpacked_size(e._bc[0]) for e in entries]
-    if None in sizes or sum(sizes) > left[0]:
+    sizes = [unpacked_size(e.blob) for e in entries if e.step is None]
+    if None in sizes or max((most for _n, most in sizes), default=0) > left[0] or sum(n for n, _most in sizes) > left[0]:
         return False
-    left[0] -= sum(sizes)
+    left[0] -= sum(n for n, _most in sizes)
     return True
+
+
+def _blend_size(path) -> int | None:
+    """Bytes a .blend unpacks to. A compressed one ends in a table of its parts' sizes, which Blender holds each part
+    to; None when that table isn't there or doesn't fit the file (Blender would then unpack without it)."""
+    with open(path, "rb") as f:
+        if f.read(7) == b"BLENDER":
+            return os.path.getsize(path)
+        f.seek(-9, 2)
+        n, flags, magic = struct.unpack("<IBI", f.read(9))
+        at = f.seek(-17 - 8 * n, 2)
+        head = struct.unpack("<II", f.read(8))
+        sizes = struct.unpack(f"<{2 * n}I", f.read(8 * n))
+    ok = magic == 0x8F92EAB1 and flags == 0 and head == (0x184D2A5E, 8 * n + 9) and sum(sizes[::2]) == at
+    return sum(sizes[1::2]) if ok else None
 
 
 def _rebuild_from_history(ob, uid, h, fp, vals, left) -> dict | None:
@@ -2437,9 +2454,12 @@ def _bridge_from_backup(ob, uid, h, fp, vals, left) -> dict | None:
     # crash) are played onto the copy's mesh, so they must not need more than that
     c, n = h.cursor, len(h.entries)
     extras = topo_extras_on(ob, any_size=True)
-    if c < n and (extras or len(h.members) > 1 or not _plays_alone(h, uid, c, n) or not _take(left, h.entries[c:n])):
+    if c < n and (extras or len(h.members) > 1 or not _plays_alone(h, uid, c, n)):
         return None
     try:
+        size = _blend_size(path + "1")
+        if size is None or size > OPENING_COPY + 4 * (_blend_size(path) or 0) or not _take(left, h.entries[c:n]):
+            return None
         # read into data of its own, so nothing the copy brings along ever reaches the open file
         with suspended(), bpy.data.temp_data() as data:
             with data.libraries.load(path + "1", link=False) as (src, dst):

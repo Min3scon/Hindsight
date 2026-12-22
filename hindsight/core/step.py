@@ -278,10 +278,12 @@ def with_encoding(b, n: int) -> bytes:
     return bytes(out)
 
 
-def unpacked_size(b) -> int | None:
-    """How many bytes the step's body unpacks to, from its header (the engine refuses a body that is longer); None for
-    formats 1 and 2, which don't say."""
-    return _U32.unpack_from(b, 30)[0] if version_of(b) == 3 and len(b) >= 34 else None
+def unpacked_size(b) -> tuple[int, int] | None:
+    """(bytes the step's body unpacks to, the most the step can take once read), from its header; None for formats 1
+    and 2, which don't say. The engine refuses a longer body. Values stand in it in full, but the index of each (4
+    bytes) can take next to nothing, so values of one byte grow to five."""
+    r = _N.step_info(_plain(b))
+    return None if r[0] == 1 else (r[12], r[12] * (5 if r[8] else 1))
 
 
 def is_wall(b) -> bool:
