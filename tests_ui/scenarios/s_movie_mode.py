@@ -7,6 +7,7 @@ steps. Strokes and the drag are simulated mouse input in the viewport.
 """
 import os
 import tempfile
+import time
 
 import bpy
 
@@ -242,3 +243,81 @@ def run(d):
                 and all(own != lamps for _f, own, lamps in lit) and not all(own for _f, own, _l in lit),
                 (sc.camera and sc.camera.name, lit))
     d.note("render_dir", out)
+    yield from _dragged_while_paused(d, sc)
+
+
+def _timeline_xy(d, frame):
+    """Window coordinates of a frame in the Timeline's scrubbing strip, at its top."""
+    area = next(a for a in d.window.screen.areas if a.type == "DOPESHEET_EDITOR")
+    reg = next(r for r in area.regions if r.type == "WINDOW")
+    return reg.x + reg.view2d.view_to_region(frame, 0, clip=False)[0], reg.y + reg.height - 10
+
+
+def _dragged_while_paused(d, sc):
+    """Generator (#308): work done while recording is paused, then the frame dragged in the Timeline with Movie Mode
+    on. The work is one step at the end, compared for once a drag, and no other step changes."""
+    rt = C.mod("runtime")
+    blob = bpy.data.objects["Blob"]
+    h = rt.history_of(blob)
+    with d.override(area_type="DOPESHEET_EDITOR"):
+        bpy.ops.action.view_all()
+    yield 0.5
+    frames = range(sc.frame_start, sc.frame_end + 1)
+    shown = {}
+    for f in frames:
+        sc.frame_set(f)
+        shown[f] = C.mesh_hash(blob)
+    d.check("the frames show different meshes", len(set(shown.values())) >= 4, len(set(shown.values())))
+    with d.override():
+        rt.turn_off(bpy.context, blob)
+    jumps, compared, scrubbing = [], [], []
+    real_drag, real_changed = rt.drag_goto, rt._changed_while_paused
+
+    def drag_goto(context, pos, what, held, **kw):
+        jumps.append(held and rt._DRAG[0] == what and time.monotonic() - rt._DRAG[1] < 0.3)
+        real_drag(context, pos, what, held, **kw)
+
+    def changed(obj, uid):
+        if obj == blob:
+            compared.append(1)
+        return real_changed(obj, uid)
+
+    def seen(scene, *_):
+        scrubbing.append(d.window.screen.is_scrubbing)
+    rt.drag_goto, rt._changed_while_paused = drag_goto, changed
+    bpy.app.handlers.frame_change_post.append(seen)
+    try:
+        for n, path in enumerate(([sc.frame_end] + list(reversed(frames)), list(frames)), 1):
+            before = len(h.entries)
+            blob.data.vertices[n].co.z += 0.5
+            blob.data.update()
+            work = C.mesh_hash(blob)
+            yield 0.6
+            del jumps[:], compared[:], scrubbing[:]
+            for i, f in enumerate(path):
+                x, y = _timeline_xy(d, f)
+                d.ev("MOUSEMOVE", x=x, y=y)
+                if i == 0:
+                    d.ev("LEFTMOUSE", "PRESS", x=x, y=y)
+                yield 0.05
+            d.ev("LEFTMOUSE", "RELEASE", x=x, y=y)
+            yield 0.5
+            d.check(f"paused, drag {n}: Blender says the frame is dragged", len(jumps) >= 3 and all(scrubbing),
+                    (len(jumps), scrubbing))
+            d.check(f"paused, drag {n}: compared at its first jump and after a rest only",
+                    any(jumps) and len(compared) == jumps.count(False), (jumps, len(compared)))
+            d.check(f"paused, drag {n}: the work is one step at the end", len(h.entries) == before + 1,
+                    (before, len(h.entries)))
+            at = h.cursor
+            rt._goto_history(h, len(h.entries), True)
+            d.check(f"paused, drag {n}: the last step is the work", C.mesh_hash(blob) == work)
+            rt._goto_history(h, at, True)
+    finally:
+        rt.drag_goto, rt._changed_while_paused = real_drag, real_changed
+        bpy.app.handlers.frame_change_post.remove(seen)
+    now = {}
+    for f in frames:
+        sc.frame_set(f)
+        now[f] = C.mesh_hash(blob)
+    d.check("paused, dragged: every frame shows the mesh it showed before", now == shown,
+            [f for f in frames if now[f] != shown[f]])
