@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import guard
+from . import guard, log
 from .notice import ISSUES_URL
 from .prefs import draw_scrubber_props, get_prefs
 from .ctx import active_object as _ctx_active
@@ -181,6 +181,7 @@ def _draw_problems(layout, context, units=None):
         wrap(box, context, "Last error: " + ", ".join(soft) + ". Your history is safe in memory.", 'INFO', units)
     col = box.column(align=True)
     _operator(col, "hindsight.self_check", "Run self-check", 'CHECKMARK')
+    wrap(col, context, log.REPORT_TEXT, units=units)
     _operator(col, "hindsight.copy_diagnostics", "Copy diagnostics", 'COPYDOWN')
 
 
@@ -203,6 +204,7 @@ def _draw_engine_missing(layout, context, err, units=None) -> None:
     box = layout.box()
     wrap(box, context, ENGINE_TEXT, 'ERROR', units)
     wrap(box, context, err, 'BLANK1', units)
+    wrap(box, context, log.REPORT_TEXT, units=units)
     _operator(box, "hindsight.copy_diagnostics", "Copy diagnostics", 'COPYDOWN')
 
 
@@ -374,6 +376,7 @@ def draw_help(layout, context):
     from .selfcheck import addon_version, summary
     col = layout.column(align=True)
     _operator(col, "hindsight.self_check", "Run self-check", 'CHECKMARK')
+    wrap(col, context, log.REPORT_TEXT)
     _operator(col, "hindsight.copy_diagnostics", "Copy diagnostics", 'COPYDOWN')
     op = _operator(col, "wm.url_open", "Report a bug", 'URL')
     if op is not None:

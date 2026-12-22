@@ -227,7 +227,8 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change
-        log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
+        log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e,
+                       name=("datablock", rec[3]))
         return False
     finally:
         for f in (src_path, out):
@@ -243,7 +244,7 @@ def _load_snapshot(uid, rec, values, recorded):
     name = rec[0]
     raw = _with_dna(rec, values, recorded)
     if raw is None:
-        log.warn(f"{rec[3]} can't be made again: the snapshot's DNA wasn't recorded")
+        log.warn(f"{rec[3]} can't be made again: the snapshot's DNA wasn't recorded", name=("datablock", rec[3]))
         return None
     colls = _SNAP_COLLS + ("materials", "node_groups", "texts", "worlds", "objects", "collections", "meshes",
                            "curves", "metaballs", "lattices", "armatures", "cameras", "lights", "lightprobes",
@@ -331,7 +332,8 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             _SNAPS[uid] = _take(rec[0], new, None, bool(c is not None and c[3]))
             _SNAPS[uid][1] = rec
         except Exception as e:
-            log.error_once(("snap_load", uid, str(e)), f"could not make {rec[3]} again: {e}", e)
+            log.error_once(("snap_load", uid, str(e)), f"could not make {rec[3]} again: {e}", e,
+                           name=("datablock", rec[3]))
 
 
 def scene_loose(sc) -> dict:
@@ -448,7 +450,8 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 if meta[2]:
                     idb.use_fake_user = True
             except Exception as e:
-                log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
+                log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e,
+                               name=("datablock", meta[1]))
     _snapshots_back(values, recorded)
 
 

@@ -235,7 +235,7 @@ def _write_group(g, want: dict, owner=None) -> None:
                 del g[k]                 # Blender won't store a dict over an existing group
             g[k] = val
         except Exception as e:
-            log.error_once(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
+            log.error_once(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e, name=("property", k))
 
 
 def write_id_props(idb, values: dict) -> None:

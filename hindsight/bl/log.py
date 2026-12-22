@@ -8,13 +8,18 @@ import os
 import platform
 import re
 import sys
+import threading
 import time
 import traceback
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 
 PREFIX = "Hindsight"
 _LINES = deque(maxlen=400)
+# {name: kind} of each logged text that holds names from the file, noted when it is logged: by the time of the
+# report the object can be deleted, renamed or in another file. As long as _LINES, so no line outlives its names.
+_NAMES = deque(maxlen=_LINES.maxlen)
+REPORT_TEXT = "Versions, settings and recent log, names replaced. Goes to the clipboard only."
 _SEEN = set()
 # error_once stays bounded (S4-2). Keys often carry the error text, so an error whose text varies
 # (an object name, a number) would be a new key on every timer tick. Per place and exception type
@@ -34,7 +39,8 @@ def _kind(key, exc):
     return (key[:-1], type(exc).__name__)
 
 
-def _emit(level, text):
+def _emit(level, text, name=None):
+    _remember(str(text), name)
     stamp = time.strftime("%H:%M:%S")
     for line in str(text).splitlines() or [""]:
         _LINES.append(f"{stamp} {level:5s} {line}")
@@ -42,19 +48,20 @@ def _emit(level, text):
         print(f"{PREFIX}: {text}" if level != "TRACE" else text, file=sys.stdout)
 
 
+# `name`, (kind, name), is for what the open file no longer holds; every other name is found by itself.
 def info(text):
     _emit("INFO", text)
 
 
-def warn(text):
-    _emit("WARN", text)
+def warn(text, name=None):
+    _emit("WARN", text, name)
 
 
 def error(text):
     _emit("ERROR", text)
 
 
-def error_once(key, text, exc=None):
+def error_once(key, text, exc=None, name=None):
     """Log `text` (plus the traceback of `exc`) once per key. Returns True if it was logged now.
     Bounded: see SAME_KIND_MAX and SEEN_MAX."""
     if key in _SEEN or _FULL[0]:
@@ -69,7 +76,7 @@ def error_once(key, text, exc=None):
     _SEEN.add(key)
     if kind is not None:
         _KINDS[kind] = _KINDS.get(kind, 0) + 1
-    _emit("ERROR", text)
+    _emit("ERROR", text, name)
     if exc is not None:
         tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
         _emit("TRACE", tb.rstrip())
@@ -90,7 +97,101 @@ def forget(prefix=None):
 
 
 def tail(n=50):
-    return [scrub(line) for line in list(_LINES)[-n:]]
+    """The last lines as they were logged, names and all: what leaves the PC goes through `report`."""
+    return list(_LINES)[-n:]
+
+
+# Words of Blender itself that a file also has as names; class names ("Scene", "Material") stay too.
+_BLENDER_WORDS = {"position", "radius", "material_index", "sharp_face", "sharp_edge", "crease_edge", "crease_vert",
+                  "bevel_weight_edge", "bevel_weight_vert"}
+# Names Blender quotes that no list has any more: key "X" not found, Object 'X' can't be ..., modifiers["X"].
+_QUOTED_NAME = re.compile(r"""(\bkey |\[|\b(?!File )[A-Z][a-z]\w* )(["'])(.+?)\2(?!\w)""")
+_KEY_ERROR = re.compile(r"""(: )(?!["'][a-z_]+["']$)(["'])((?:(?!\2 ).)+)\2$""")     # the whole message is a name
+_CODE_LINE = re.compile(r"\s*[\d:]{8} TRACE   ")       # file, line and code of a traceback: our own words
+
+
+def _parts(owner, ident):
+    try:
+        return getattr(owner, ident)
+    except Exception:       # while the add-on registers there is no bpy.data yet; `report` looks again
+        return None
+
+
+def _names_in_file():
+    """(name, kind) of everything in the open file that has a name, in any Blender version. Datablocks first and
+    the parts of objects last, so a bone isn't called after its vertex group."""
+    try:
+        import bpy
+        lists = [p for p in bpy.data.bl_rna.properties if p.type == "COLLECTION"]
+    except (ImportError, AttributeError):
+        return
+    lists.sort(key=lambda p: p.identifier != "objects")
+    for p in lists:
+        for idb in _parts(bpy.data, p.identifier) or ():
+            yield idb.name, p.fixed_type.name.lower()
+    named = {}      # type -> its lists of named parts: modifiers, bones, nodes, view layers ...
+    for p in lists[1:] + lists[:1]:
+        for idb in _parts(bpy.data, p.identifier) or ():
+            for owner in (idb, _parts(idb, "node_tree"), _parts(idb, "animation_data")):
+                if owner is None:
+                    continue
+                if type(owner) not in named:
+                    named[type(owner)] = [(q.identifier, q.fixed_type.name.lower()) for q in owner.bl_rna.properties
+                                          if q.type == "COLLECTION" and q.fixed_type.name_property
+                                          and "name_full" not in q.fixed_type.properties]
+                for ident, kind in named[type(owner)]:
+                    for name in (_parts(owner, ident) or {}).keys():
+                        yield name, kind
+
+
+def _tells(name):
+    # shortcut: one letter and a number under five digits stay, as replacing them would garble the text.
+    if len(re.findall(r"\w", name)) < 2 or (name.isdigit() and len(name) < 5) or name in _BLENDER_WORDS:
+        return False
+    return not hasattr(getattr(sys.modules.get("bpy"), "types", None), name)
+
+
+def _remember(text, name=None):
+    found = {name[1]: name[0]} if name and name[1] and _tells(name[1]) else {}
+    if threading.current_thread() is threading.main_thread():       # bpy.data is not for other threads
+        for n, kind in _names_in_file():
+            if n not in found and (n in text or "\\" in text and repr(n)[1:-1] in text) and _tells(n):
+                found[n] = kind
+    if found:
+        _NAMES.append(found)
+
+
+def report(lines):
+    """`lines` for a bug report, as one text: a name from the file becomes "object 1" or "material 2" (the same
+    name the same number in this text), and the rest goes through `scrub`."""
+    _remember("\n".join(lines))       # what a helper thread logged, or nobody
+    known = {}
+    for found in _NAMES:
+        for name, kind in found.items():
+            for form in (name, repr(name)[1:-1]):
+                known.setdefault(unicodedata.normalize("NFC", form), (name, kind))
+    # shortcut: an object and its mesh with one name get one label, the object's.
+    names = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(known, key=len, reverse=True))) + r")(?!\w)")
+    labels, count = {}, Counter()
+
+    def label(m):
+        name, kind = known[m[0]]
+        if name not in labels:
+            count[kind] += 1
+            labels[name] = f"{kind} {count[kind]}"
+        return labels[name]
+
+    def quoted(m):
+        return m[0] if m[3] in labels.values() else f"{m[1]}{m[2]}<name>{m[2]}"
+
+    out = []
+    for line in lines:
+        line = unicodedata.normalize("NFC", line)
+        if not _CODE_LINE.match(line):
+            line = names.sub(label, line) if known else line
+            line = _KEY_ERROR.sub(quoted, _QUOTED_NAME.sub(quoted, line))
+        out.append(line)
+    return scrub("\n".join(out))
 
 
 # What text for a bug report may not hold is found by its form, never by a list of known folders. A name
@@ -103,7 +204,7 @@ _FILE_TYPE = re.compile(
     r"\.(?:blend\w*|py[cd]?|cs|json|txt|log|journal|hindsight|png|jpe?g|exr|hdr|tiff?|tga|bmp|webp|psd|svg|fbx|obj"
     r"|mtl|glb|gltf|abc|usd[acz]?|stl|ply|dae|bvh|vdb|mp4|mov|mkv|avi|webm|gif|wav|mp3|ogg|flac|ttf|otf|csv|zip"
     r"|unity|unitypackage|prefab|asset|mat|meta|controller|anim|shader|dll|so|dylib|exe|ini|cfg|toml|xml|ya?ml"
-    r"|html?|pdf|docx?|xlsx?|tmp|bak)(?!\w)", re.I)
+    r"|html?|pdf|docx?|xlsx?|tmp|bak|kra|xcf|ai|dds|sbsar|heic|dng|ies|cube)(?!\w)", re.I)
 _START = r"(?:[A-Za-z]:[\\/]|~\w*[\\/]|%\w+%[\\/]|\$\{?\w+\}?[\\/]|\.{1,2}[\\/]|[\\/](?=\S))"
 _QUOTED_PATH = re.compile(rf"(?<!\w)(['\"`])(?={_START})(.*)\1")
 _PATH = re.compile(rf"(?<![\w<]){_START}(?:[^\":\n]|:(?!\s|$))*", re.M)

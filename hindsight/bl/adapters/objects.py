@@ -295,10 +295,11 @@ def _recreate_object(scene, uid, body, snap):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
         except Exception as e:
-            log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
+            log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e,
+                           name=("object", body.get("name")))
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
-        log.warn(f"{body.get('name')} can't be brought back: its data is gone")
+        log.warn(f"{body.get('name')} can't be brought back: its data is gone", name=("object", body.get("name")))
         return None
     ob = bpy.data.objects.new(body.get("name") or "Object", data)
     ob[idmap.UID_PROP] = uid

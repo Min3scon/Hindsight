@@ -1274,7 +1274,8 @@ def scene_here(uid: str, sc, st):
             sc.name = name
         adapters.note_name(sc, name)              # D47: another scene may hold the name (#123)
     except Exception as e:
-        log.error_once(("scene_here", str(e)), f"could not make or remove the scene {name or sc.name}: {e}", e)
+        log.error_once(("scene_here", str(e)), f"could not make or remove the scene {name or sc.name}: {e}", e,
+                       name=("scene", name or sc.name))
         return sc if name is not None else None
     return sc
 

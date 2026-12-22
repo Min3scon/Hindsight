@@ -32,7 +32,7 @@ Record is set to Everything by default: in a file you open, every object is reco
 
 ## Reporting a bug
 
-Open the Undo History tab, open Help, click Copy diagnostics and paste the text into a [bug report](https://github.com/Min3scon/Hindsight/issues/new/choose). It has your Blender and Hindsight versions, settings and recent log lines, with your file paths removed.
+Open the Undo History tab, open Help, click Copy diagnostics and paste the text into a [bug report](https://github.com/Min3scon/Hindsight/issues/new/choose). It has your Blender and Hindsight versions, settings and recent log lines. Names in your file and file paths are replaced (an object becomes "object 1"), and the text only goes to your clipboard.
 
 ## Development
 

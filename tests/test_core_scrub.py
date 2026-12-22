@@ -80,9 +80,22 @@ def test_own_files_keep_their_name():
     assert scrub(out) == out, scrub(out)
 
 
+def test_names_become_numbers_in_a_report():
+    """The names come from the open file (test_bl_scrub_names); here what a report makes of them."""
+    log._NAMES.clear()
+    log.warn("Klant Müller can't be brought back", name=("object", "Klant Müller"))
+    log.warn("could not make Secret again", name=("material", "Secret"))
+    log.warn("A and None stay", name=("object", None))
+    out = log.report(["Secret on Klant Müller, then Klant Müller", 'key "Klant Müller" and key "Secret weg" not found',
+                      "KeyError: 'Klant weg'", "KeyError: 'data_type'", "Klant Müllers None", "read Zoë.kra: 40 bytes"])
+    assert out.splitlines() == ["material 1 on object 1, then object 1", 'key "object 1" and key "<name>" not found',
+                                "KeyError: '<name>'", "KeyError: 'data_type'", "Klant Müllers None", "<file>: 40 bytes"], out
+
+
 def main():
     for t in (test_nothing_private_is_left, test_the_error_stays_readable,
-              test_versions_counts_and_error_text_are_kept, test_own_files_keep_their_name):
+              test_versions_counts_and_error_text_are_kept, test_own_files_keep_their_name,
+              test_names_become_numbers_in_a_report):
         R.run(t)
     R.finish()
 
