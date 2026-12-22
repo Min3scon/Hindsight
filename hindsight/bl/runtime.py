@@ -2496,7 +2496,7 @@ def drag_goto(context, pos: int, what, held: bool, **kw) -> None:
     objects are compared at its first jump. held: the mouse button is down, so only the drag itself can have moved
     anything in the last 0.3 s. A longer rest compares again."""
     same = held and _DRAG[0] == what and time.monotonic() - _DRAG[1] < 0.3
-    goto(context, pos, final=True, compared=same, **kw)
+    goto(context, pos, final=True, compared=False, **kw)
     _DRAG[:] = what if held else None, time.monotonic()
 
 
