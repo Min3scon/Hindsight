@@ -171,6 +171,7 @@ def set_registry(r: Registry) -> None:
     MEMORY.update(estimate=0, over=False, warned=False)
     _GEN[0] += 1
     _STATES.clear()
+    _DAMAGED.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
@@ -545,14 +546,29 @@ def _watch_image_paint() -> bool:
     return obj is not None
 
 
-MENDED_MESH_TEXT = ("The mesh of '{obj}' is damaged in this file. Blender's repair was run on it, which can remove "
-                    "faces. Go back in its history to get the saved shape")
-DAMAGED_MESH_TEXT = "The mesh of '{obj}' is damaged in this file, so Hindsight does not read it. Its history is kept"
+DAMAGED_MESH_TEXT = ("The mesh of '{obj}' is damaged, so Hindsight doesn't read or record it until it is repaired "
+                     "(in Blender's Python Console: bpy.data.meshes['{mesh}'].validate())")
+_DAMAGED = {}       # {uid: how the file saved it, or None}: objects with a damaged mesh
 
 
-def _damage_note(text: str, obj) -> None:
-    load_notes.append(("ERROR", text.format(obj=obj.name)))
-    log.warn(load_notes[-1][1])
+def _mesh_damaged(obj, uid) -> bool:
+    """Is the object's mesh one not to touch? One that is sound again (the user repaired it) is read, and
+    compared with how the file saved it, as after a session without Hindsight."""
+    if uid not in _DAMAGED:
+        return False
+    if obj.mode == "EDIT" or not meshio.is_sound(obj.data):
+        return True
+    rec = _DAMAGED.pop(uid)
+    text = _damage_text(obj)
+    load_notes[:] = [n for n in load_notes if n[1] != text]
+    if not _STATES[uid].counts:
+        ensure_state(obj, refresh=True)
+        check_outside_changes({uid: rec})
+    return False
+
+
+def _damage_text(obj) -> str:
+    return DAMAGED_MESH_TEXT.format(obj=obj.name, mesh=obj.data.name)
 
 
 def read_mesh_snapshot(obj):
@@ -560,12 +576,11 @@ def read_mesh_snapshot(obj):
     so the edit mesh is written back first and a plain copy is read instead."""
     ext = extras_on(obj)
     if obj.mode != "EDIT":
-        if not meshio.sound(obj.data):
-            _damage_note(MENDED_MESH_TEXT, obj)
         return meshio.read_snapshot(obj.data, ob=obj, extras=ext)
     with suspended():
         obj.update_from_editmode()
         tmp = obj.data.copy()
+        meshio.trust(tmp)
     try:
         return meshio.read_snapshot(tmp, ob=obj, extras=ext)
     finally:
@@ -593,7 +608,16 @@ def ensure_state(obj, refresh: bool = False) -> MeshState:
     if st is None or refresh or not st.counts:
         if dyntopo_active(obj) and not stroke_running():
             _flush_dyntopo(obj)          # D145: the mesh as Dyntopo has it, not as it was last written back
-        snap = read_mesh_snapshot(obj)
+        try:
+            snap = read_mesh_snapshot(obj)
+        except meshio.DamagedMesh:
+            if uid not in _DAMAGED:             # said once
+                _DAMAGED[uid] = None
+                load_notes.append(("ERROR", _damage_text(obj)))
+                log.warn(load_notes[-1][1])
+            if st is None:
+                st = _STATES[uid] = MeshState({}, {})
+            return st                           # a baseline from before the damage stays, for the repaired mesh
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
@@ -640,10 +664,7 @@ def prime_states() -> None:
     for ob in bpy.data.objects:
         u = obj_uid(ob)
         if u is not None and _REG.history_for(u) is not None and ob.mode != "EDIT":
-            try:
-                ensure_state(ob, refresh=True)
-            except meshio.DamagedMesh:
-                _damage_note(DAMAGED_MESH_TEXT, ob)     # the other objects are read all the same
+            ensure_state(ob, refresh=True)
 
 
 # ----------------------------------------------------------------------------- recording
@@ -703,7 +724,11 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     c = meshio.counts(me)
     ext = full and extras_on(obj)
     if c != st.counts or (full and not meshio.topology_equal(me, st.counts, st.light, deep=deep, hashes=st.topo_hashes())):
-        after = meshio.read_snapshot(me, ob=obj, extras=ext or topo_extras_on(obj))
+        try:
+            after = meshio.read_snapshot(me, ob=obj, extras=ext or topo_extras_on(obj))
+        except meshio.DamagedMesh:
+            ensure_state(obj, refresh=True)       # says so, and keeps the state from before the damage
+            return None
         # `before` takes the state's arrays without copying them: every caller either drops the step
         # or calls _apply_to_state, whose set_snapshot gives the state fresh arrays (never in place)
         before = dict(st.arrays)
@@ -949,6 +974,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     uid = obj_uid(obj, create=True)
     _DIRTY.pop(uid, None)
     _STROKE_SEEN.discard(uid)
+    if _mesh_damaged(obj, uid):
+        return None
     if _mr_step is None and multires.active(obj):
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
     if not _edit and obj.mode != "EDIT":
@@ -1021,6 +1048,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # read a plain copy of the mesh instead (update_from_editmode has made it current).
         with suspended():
             src = obj.data.copy()
+            meshio.trust(src)
     try:
         step = _mr_step if _mr_step is not None else _observe(obj, st, full, label, mode, me=src, deep=_deep)
     finally:
@@ -1633,6 +1661,8 @@ def _crossings(h, pos: int, states: dict, movers=()):
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
+    if any(_mesh_damaged(ob, m) for m in list(h.members) if (ob := find_object(m)) is not None):
+        return {}               # nothing is written onto a damaged mesh
     multires.flush()
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
@@ -1865,6 +1895,7 @@ def mesh_fingerprint(ob, algo: str = "x3", me=None) -> str:
     with suspended():
         ob.update_from_editmode()
         tmp = ob.data.copy()
+        meshio.trust(tmp)
     try:
         return meshio.fingerprint(tmp, with_ob, algo)
     finally:
@@ -2273,7 +2304,9 @@ def saved_prints() -> dict:
             continue
         rec = {}
         try:
-            if isinstance(ob, bpy.types.Object) and ob.type == "MESH" and ob.data is not None:
+            if u in _DAMAGED:
+                rec.update(_DAMAGED[u] or {})   # what its history belongs to is still the mesh saved before
+            elif isinstance(ob, bpy.types.Object) and ob.type == "MESH" and ob.data is not None:
                 rec["mesh"] = mesh_fingerprint(ob)
             if u in tracked:
                 rec["values"] = [[a, p, v] for (a, p), v in sorted(datarec.capture(ob).items())]
@@ -2353,6 +2386,9 @@ def check_outside_changes(saved: dict) -> None:
     for u, rec in (saved or {}).items():
         ob = idmap.find(u) or find_object(u)
         if ob is None or not isinstance(rec, dict):
+            continue
+        if u in _DAMAGED:
+            _DAMAGED[u] = rec           # compared once the mesh is sound
             continue
         h = _REG.history_for(u)
         fp = rec.get("mesh")

@@ -100,9 +100,13 @@ def look(path, on, again=""):
     if on == "on":
         got["said"] = [t for _s, t in runtime.load_notes]
         got["there"] = ob is not None
+        text = bpy.data.texts.get(persistence.TEXT_NAME)
+        got["text"] = sorted(text.keys()) if text is not None else [t.name for t in bpy.data.texts]
+        got["ids"] = sorted(ob.keys()) if ob is not None else None
         if ob is not None:
             got["n"] = n = steps(ob)
-            C.view_layer.objects.active = ob
+            if "A" in C.view_layer.objects:     # damage can leave it in no collection
+                C.view_layer.objects.active = ob
             same = len(ob.data.vertices) * 3 == shapes.shape[1] and np.array_equal(co(ob), shapes[-1])
             if n and (n == STEPS or got["said"]):
                 for i in range(n, -1, -1) if n <= STEPS and same else ():
@@ -110,16 +114,51 @@ def look(path, on, again=""):
                     if not np.array_equal(co(ob), shapes[STEPS - n + i]):
                         got["wrong"] = f"position {i} of {n}"
                         break
-            got["back"] = False
-            if n > STEPS:               # the repaired mesh is a step of its own: the one before is the saved shape
-                runtime.goto(C, STEPS)
-                got["back"] = bool(np.array_equal(co(ob), shapes[-1])) and len(ob.data.polygons) == ob["faces"]
     if again:
         save(again)
         bpy.ops.wm.open_mainfile(filepath=again)
         text = bpy.data.texts.get(persistence.TEXT_NAME)
         got["kept"] = len(text.get(persistence.LOST_PROP, b"")) if text is not None else 0
         got["said again"] = [t for _s, t in runtime.load_notes]
+    return got
+
+
+def numbers(me):
+    """The mesh's own numbers as stored, one by one (never what Blender derives from them)."""
+    return [list(e.vertices) for e in me.edges], [(c.vertex_index, c.edge_index) for c in me.loops], \
+        [p.loop_start for p in me.polygons]
+
+
+def broken(path):
+    """A file with a damaged mesh, opened, used, saved and opened again, then repaired by the user."""
+    got = {"said": {}, "n": {}, "same": {}}
+
+    def note(when):
+        ob = bpy.data.objects["A"]
+        got["said"][when] = [t for _s, t in runtime.load_notes]
+        got["n"][when], got["same"][when] = steps(ob), numbers(ob.data) == first
+    H.fresh()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = bpy.data.objects["A"]
+    C.view_layer.objects.active = ob
+    first = numbers(ob.data)
+    note("opened")
+    assert runtime.commit(ob, label="Stroke", mode="SCULPT") is None
+    runtime.goto(C, 2)
+    note("used")
+    save(path + "2.blend")
+    bpy.ops.wm.open_mainfile(filepath=path + "2.blend")
+    note("again")
+    ob = bpy.data.objects["A"]
+    C.view_layer.objects.active = ob
+    ob.data.validate()
+    runtime.commit(ob, label="Repair", mode="SCULPT")
+    note("repaired")
+    a = co(ob)
+    a[:90] += 0.5
+    ob.data.vertices.foreach_set("co", a)
+    n = steps(ob)
+    got["stroke"] = (runtime.commit(ob, label="Stroke", mode="SCULPT") is not None) and steps(ob) - n
     return got
 
 
@@ -164,20 +203,29 @@ def changed(kind, again=False):
 
 # --------------------------------------------------------------------------------- the tests
 def damaged_mesh(kind):
-    got = changed(kind)
-    assert len(got["said"]) == 1 and "'A' is damaged" in got["said"][0], got
-    assert got["n"] == STEPS + 1 and got["back"], got
+    """Blender stays open, the mesh and its history are left as they are, and one sentence says so. Repaired by
+    the user, it is recorded again."""
+    path = os.path.join(TMP, kind + ".blend")
+    assert child("change", kind, path) == {}, CRASHES[-1:]
+    got = child("broken", path)
+    assert got is not None, f"Blender closed: {CRASHES[-1]}"
+    assert not got.get("wrong"), got
+    for when in ("opened", "used", "again"):
+        assert len(got["said"][when]) == 1 and "'A' is damaged" in got["said"][when][0], got
+        assert got["n"][when] == STEPS and got["same"][when], got
+    assert not any("is damaged" in s for s in got["said"]["repaired"]), got
+    assert got["stroke"] == 1, got
 
 
-def test_damaged_faces_are_repaired_before_they_are_read():
+def test_a_mesh_with_damaged_faces_is_left_alone():
     damaged_mesh("faces")
 
 
-def test_damaged_corners_are_repaired_before_they_are_read():
+def test_a_mesh_with_damaged_corners_is_left_alone():
     damaged_mesh("corners")
 
 
-def test_damaged_edges_are_repaired_before_they_are_read():
+def test_a_mesh_with_damaged_edges_is_left_alone():
     damaged_mesh("edges")
 
 
@@ -271,7 +319,7 @@ if __name__ == "__main__":
         _c, GOOD_FROM, out_path, what, *rest = sys.argv[sys.argv.index("child"):]
         GOOD = GOOD_FROM
         try:
-            res_ = (change if what == "change" else look)(*rest) or {}
+            res_ = {"change": change, "look": look, "broken": broken}[what](*rest) or {}
         except Exception:
             res_ = {"opened": True, "there": False, "n": 0, "said": [], "wrong": traceback.format_exc()[-600:]}
         with open(out_path + ".part", "w", encoding="utf-8") as fh_:

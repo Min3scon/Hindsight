@@ -148,17 +148,17 @@ def _set_ints(me, name: str, domain: str, dtype: str, count: int, arr, legacy, l
 
 
 class DamagedMesh(RuntimeError):
-    """The mesh's own numbers point outside it, and Blender's repair didn't help."""
+    """The mesh's own numbers point outside it (a damaged file, a faulty script). It is not read."""
 
 
-_SOUND = set()      # session_uids of the meshes sound() has looked at
+_SOUND = set()      # (session_uid, element counts) of the meshes check_sound has found sound
 
 
 def _in_range(a, top: int) -> bool:
     return not len(a) or (int(a.min()) >= 0 and int(a.max()) < top)
 
 
-def _is_sound(me) -> bool:
+def is_sound(me) -> bool:
     """Every edge, corner and face number points inside the mesh. Reads the stored numbers only: Blender
     follows them without a check in all it derives (triangles, normals, BMesh)."""
     c = counts(me)
@@ -176,18 +176,19 @@ def _is_sound(me) -> bool:
             and _in_range(_corner_ints(me, ".corner_edge", "edge_index", corners), c["EDGE"]))
 
 
-def sound(me) -> bool:
-    """Called before a mesh is first read, as a damaged file can hold any number. False: it was damaged, and
-    Blender's own repair (Mesh.validate) made it safe to read. DamagedMesh: it still isn't."""
-    if me.session_uid in _SOUND:
-        return True
-    ok = _is_sound(me)
-    if not ok:
-        me.validate(clean_customdata=False)
-        if not _is_sound(me):
-            raise DamagedMesh(f"the mesh '{me.name}' is damaged")
-    _SOUND.add(me.session_uid)
-    return ok
+def trust(me) -> None:
+    """A mesh Blender itself just wrote from Edit Mode: its numbers are sound."""
+    _SOUND.add((me.session_uid, *counts(me).values()))
+
+
+def check_sound(me) -> None:
+    """DamagedMesh if the mesh can't be read safely. Looked at once per open and after a change of its element
+    counts, never per stroke. Nothing is repaired here: that can remove faces, so it is the user's to do."""
+    if (me.session_uid, *counts(me).values()) in _SOUND:
+        return
+    if not is_sound(me):
+        raise DamagedMesh(f"the mesh '{me.name}' is damaged")
+    trust(me)
 
 
 def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
@@ -222,6 +223,8 @@ def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
 
 
 def _topology_readers(me, c: dict) -> dict:
+    check_sound(me)         # every reading of a whole mesh comes through here
+
     def ev():
         return _edge_verts(me, c["EDGE"])
 
