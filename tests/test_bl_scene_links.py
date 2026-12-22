@@ -24,13 +24,19 @@ def coll(name, *parents):
     return c
 
 
+def new(name):
+    me = D.meshes.new(name)
+    me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])     # one without points is #361
+    return D.objects.new(name, me)
+
+
 def setup():
     L.fresh_scene()
     a = coll("A", one().collection)
     b = coll("B", a)
     coll("Kit").use_fake_user = True          # in no scene, as a collection an instance shows
     for name, c in (("X", one().collection), ("Y", one().collection), ("InA", a), ("InB", b)):
-        c.objects.link(D.objects.new(name, D.meshes.new(name)))
+        c.objects.link(new(name))
 
 
 def copy_scene(kind, name):
@@ -86,14 +92,22 @@ def wrong(got, want):
     return out + [f"{a} not {b}" for a, b in zip(got[1:], want[1:]) if a != b]
 
 
-def walk(ops, reopen=False):
+def shapes():
+    """{object in a scene: (location, points of its mesh)}"""
+    return {o.name: (tuple(o.location), [tuple(v.co) for v in o.data.vertices] if o.type == "MESH" else None)
+            for sc in D.scenes for o in sc.objects}
+
+
+def walk(ops, reopen=False, saved_at=None):
+    """saved_at: the step the file is at when it is saved and opened again (twice), before the walk."""
     L.track_all()
     L.tick_like("baseline")
-    states, seqs = [look()], [L.max_seq()]
+    states, seqs, forms = [look()], [L.max_seq()], [shapes()]
     for i, fn in enumerate(ops):
         fn()
         L.tick_like(f"op {i + 1}")
         states.append(look())
+        forms.append(shapes())
         seqs.append(L.max_seq())
         assert seqs[-1] > seqs[-2], f"operation {i + 1} made no step"
     tmp, keep, bad = tempfile.mkdtemp(prefix="hs_links_"), log.error_once, []
@@ -101,15 +115,21 @@ def walk(ops, reopen=False):
     try:
         if reopen:
             path = os.path.join(tmp, "f.blend")
-            bpy.ops.wm.save_as_mainfile(filepath=path)
-            bpy.ops.wm.open_mainfile(filepath=path)
-            prefs.FORCE["record_scope"] = "EVERYTHING"
+            if saved_at is not None:
+                L.goto_after(seqs[saved_at])
+            for _ in range(1 if saved_at is None else 2):     # what has no user is gone after the second at the latest
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                bpy.ops.wm.open_mainfile(filepath=path)
+                prefs.FORCE["record_scope"] = "EVERYTHING"
         n = len(states)
         for i in range(n):
             for j in range(n):
                 for k in (i, j):
                     L.goto_after(seqs[k])
                     bad += [f"{i}->{j}, at {k}: {w}" for w in wrong(look(), states[k])]
+                    now = shapes()
+                    bad += [f"{i}->{j}, at {k}: {o} is {now.get(o)}, not {v}" for o, v in forms[k].items()
+                            if now.get(o) != v]
     finally:
         log.error_once = keep
         shutil.rmtree(tmp, ignore_errors=True)
@@ -156,6 +176,31 @@ def test_object_in_several_collections():
     setup()
     walk([link("X", "A"), link("X", "B"), link("X", "Kit"), unlink("X", "Scene"), unlink("X", "A"), unlink("X", "B"),
           move_y, link("X", "A"), lambda: D.objects.remove(D.objects["X"])])
+
+
+def in_two_only():
+    """A second scene, and all that is in no other: an object made there, one moved there, edited there."""
+    def edit():
+        D.objects["New"].data.vertices[1].co.x = 5
+        D.objects["New"].data.update()
+
+    def move():
+        D.objects["New"].location.y = 3
+    return [copy_scene("EMPTY", "Two"), lambda: where("Two").objects.link(new("New")), edit, move,
+            link("X", "Two"), unlink("X", "Scene"), move_y]
+
+
+def test_saved_before_a_scene_was_made():
+    """#110: going back over a scene's making leaves what only it held in no scene; Blender drops that when the
+    file is saved. Going forward again brings all of it back."""
+    setup()
+    walk(in_two_only(), reopen=True, saved_at=0)
+
+
+def test_saved_before_a_full_copy_was_made():
+    setup()
+    walk([copy_scene("FULL_COPY", "Two"), lambda: setattr(D.objects["X.001"].location, "z", 4), move_y],
+         reopen=True, saved_at=0)
 
 
 def test_excluded_in_one_view_layer():
