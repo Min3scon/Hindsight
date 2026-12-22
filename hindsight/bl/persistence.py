@@ -402,18 +402,22 @@ def _unrecorded(reg) -> dict:
 
 
 def _record_unrecorded(reg, held: dict) -> None:
-    """After opening a file whose last save could not make a step of a change (_unrecorded): it becomes one now."""
+    """After opening a file whose last save could not make a step of a change (_unrecorded): it becomes one now. In the
+    middle of the history it goes after the last step (commit_paused), so no later step is cut."""
     from ..core.history import MeshState
     from ..core.step import snapshot_from_bytes
+    hists = {}
     for u, b in held.items():
-        ob, h = runtime.find_object(u), reg.history_for(u)
-        if ob is None or h is None:
+        h = reg.history_for(u)
+        if h is None or runtime.find_object(u) is None:
             continue
-        snap, st, on = snapshot_from_bytes(b), runtime._STATES.get(u), h.enabled
+        snap, st = snapshot_from_bytes(b), runtime._STATES.get(u)
         runtime._STATES[u] = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
-        h.enabled = True
+        hists[h.uid] = h
+    for h in hists.values():
+        on, h.enabled = h.enabled, True
         try:
-            if runtime.commit(ob, label="Changes While Off", full=True):
+            if runtime.commit_paused(h):
                 _on_journal("META", {"hist": h.uid, "file_at": h.cursor})    # D83: the file is after this step
         finally:
             h.enabled = on
@@ -664,6 +668,13 @@ def _after_save(path) -> None:
         try:
             if not _J["unsaved"]:       # else the journal of the path stays as it was, and the session unsaved (#128)
                 _carry_journal(path)
+                if not _FALLBACK["missed"]:
+                    # D83: the .blend's meshes are at these positions, not at the last save's. Without this, opening
+                    # takes the steps since for a change made without Hindsight and leaves the histories out
+                    for h in runtime.reg().histories.values():
+                        if h.entries:
+                            _on_journal("META", {"hist": h.uid, "file_at": h.cursor})
+                    _on_journal("META", {"saved": runtime.saved_prints()})
         except Exception as e:
             guard.fail("saving", e, "journal error on save")
         return
@@ -935,12 +946,12 @@ def _since_save(recs, save_id=None) -> list:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     # Here and not in load_pre: Blender runs that one also for a file it then refuses, and the open file stays
+    runtime.set_registry(Registry())        # first: whatever fails below, the last file's history isn't this one's
     _close_journal(remove_untitled=True)
     runtime.load_notes.clear()
     _PROTECT["sidecar"] = _PROTECT["embed"] = False
     _new_session()
     _J["unsaved"] = False
-    runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
