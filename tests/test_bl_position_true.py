@@ -138,15 +138,20 @@ class Desk:
             for f in quiet:
                 posts.remove(f)
             try:
-                run()
+                done = "FINISHED" in run()
             except RuntimeError:            # nothing left to undo or redo
-                pass
+                done = False
             finally:
                 posts.extend(quiet)
-            if not quiet:
+            if at_once and i and not done:
+                for f in list(posts):       # a pick ends at the last step there is, and Blender calls them after it
+                    f(C.scene)
+            if not quiet or not done:
                 self.check(way)
                 runtime._tick_once()
                 self.check(way + ", Hindsight's timer")
+            if not done:
+                break
 
     def every_position(self):
         """All that was recorded can still be reached, and looks as it did."""
@@ -299,14 +304,22 @@ def walk(seed, **kw):
         d.close()
 
 
-def test_any_mix_on_one_object():
+def every_seed(**kw):
+    red = []
     for seed in range(8):
-        walk(seed)
+        try:
+            walk(seed, **kw)
+        except AssertionError as e:
+            red.append(str(e))
+    assert not red, f"{len(red)} of 8 seeds: " + "\n".join(red)
+
+
+def test_any_mix_on_one_object():
+    every_seed()
 
 
 def test_any_mix_in_the_global_history():
-    for seed in range(8):
-        walk(seed, names=("Ball", "Cube"), everywhere=True)
+    every_seed(names=("Ball", "Cube"), everywhere=True)
 
 
 if __name__ == "__main__":
