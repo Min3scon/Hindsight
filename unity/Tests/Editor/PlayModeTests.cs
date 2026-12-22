@@ -62,9 +62,7 @@ namespace Hindsight.Editor.Tests
         public IEnumerator TwiceFromThePreviewWithNothingReloaded()
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
-            journalPath = Path.Combine(Path.GetTempPath(), "hsplay-" + Guid.NewGuid().ToString("N") + ".journal");
-            var own = new EngineStepWriter(journalPath);
-            HindsightSceneCapture.StepWriter = own;
+            var own = (EngineStepWriter)HindsightSceneCapture.DefaultWriter; // a preview shows the project's journal, no other
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             GameObject.CreatePrimitive(PrimitiveType.Cube).name = "HS_a";
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
