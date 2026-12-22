@@ -82,6 +82,7 @@ def spoil(h, kind):
 
 
 def join():
+    H.enter(obj(), "OBJECT")
     other = H.make_mesh(300, name="Other")
     bpy.ops.object.select_all(action="DESELECT")
     other.select_set(True)
@@ -91,6 +92,7 @@ def join():
 
 
 def duplicate():
+    H.enter(obj(), "OBJECT")
     bpy.ops.object.select_all(action="DESELECT")
     obj().select_set(True)
     bpy.ops.object.duplicate()
@@ -114,19 +116,26 @@ ACTIONS = {"stroke": lambda: H.fake_stroke(obj(), 50, n=80), "undo": lambda: bpy
 def test_every_action_beside_before_and_after_every_such_step():
     path, truth = saved("table", False, 6)
     bad = []
-    for kind, pos, act in itertools.product(("locked", "unknown", "damaged"), (0, AT, AT + 1, 6), ACTIONS):
+    for kind, pos, act in itertools.product(("locked", "unknown", "damaged"), (0, AT, AT + 1, 9), ACTIONS):
         guard.reset()
         ob, h = reopen(path)
         C.view_layer.objects.active = ob
         datarec.set_tracked(ob, True)
+        H.enter(ob, "SCULPT")
+        u, err, want = RealUndo(), "", dict(enumerate(truth))
+        for s in (11, 12, 13):          # what Blender's undo goes back to is past the step
+            u.op(f"stroke {s}", lambda: H.fake_stroke(obj(), s, n=80))
+            runtime.commit(obj())
+            want[h.cursor] = H.snapshot(obj())
         runtime.goto(C, pos)
-        n, u, err = len(h.entries), RealUndo(), ""
+        n = len(h.entries)
         spoil(h, kind)
         kept = [e.to_bytes() for e in h.entries]
         try:
-            u.push("before")
-            u.push("here")
-            u.op(act, ACTIONS[act])
+            if act in ("undo", "redo"):
+                ACTIONS[act]()
+            else:
+                u.op(act, ACTIONS[act])
             if act == "stroke":
                 runtime.commit(obj())
             L.tick_like("later")
@@ -147,7 +156,7 @@ def test_every_action_beside_before_and_after_every_such_step():
         n = pos if replaces else n
         gone = [i for i in range(n) if i >= len(h.entries) or h.entries[i].to_bytes() != kept[i]]
         unrecorded = act in ("stroke", "join") and (not replaces or len(h.entries) != n)
-        if err or off or gone or not (unrecorded or m <= n and eq(H.snapshot(obj()), truth[m])):
+        if err or off or gone or not (unrecorded or m <= n and eq(H.snapshot(obj()), want[m])):
             bad.append(f"{kind} at {pos}, {act}: at {m} of {len(h.entries)} {err} off {off} gone {gone}")
     guard.reset()
     assert not bad, f"{len(bad)}: " + "; ".join(bad)
@@ -234,6 +243,18 @@ def test_a_failed_jump_of_an_object_that_left_its_mesh():
 
 def test_a_failed_jump_over_a_switch_of_mesh():
     """L, second case"""
+    h = switched()
+    n = len(h.entries)
+    for k in (0, 1):
+        runtime._goto_history(h, n, True)
+        failing(once(History, "_cross", MemoryError("planted"), lambda e, *x: e is h.entries[k]),
+                runtime._goto_history, h, 0, True)
+        runtime._goto_history(h, 0, True)
+        assert h.cursor == 0, (k, h.cursor)
+
+
+def switched():
+    """E's history, with a switch of mesh in it."""
     def link_data():
         bpy.data.objects["E"].data = bpy.data.objects["B"].data
         return {"FINISHED"}
@@ -244,14 +265,39 @@ def test_a_failed_jump_over_a_switch_of_mesh():
     L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
            T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]), T.delete(["B", "B.001"]),
            T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
-    h = runtime.history_of(bpy.data.objects["E"])
-    n = len(h.entries)
-    for k in (0, 1):
-        runtime._goto_history(h, n, True)
-        failing(once(History, "_cross", MemoryError("planted"), lambda e, *x: e is h.entries[k]),
-                runtime._goto_history, h, 0, True)
-        runtime._goto_history(h, 0, True)
-        assert h.cursor == 0, (k, h.cursor)
+    return runtime.history_of(bpy.data.objects["E"])
+
+
+def test_no_memory_for_the_switch_ahead_while_a_change_is_recorded():
+    """Nothing is switched off or cut, no jump writes over the change, and it is recorded when there is memory again."""
+    h = switched()
+    guard.reset()
+    at = next(i for i, e in enumerate(h.entries) if datarec.is_switch(e.meta))
+    runtime._goto_history(h, at, True)
+    e, kept, real = bpy.data.objects["E"], [x.to_bytes() for x in h.entries], Entry.load
+    uid, switch, x = runtime.obj_uid(e), h.entries[at], e.location.x
+    assert datarec.next_switch(h, uid, h.cursor) == at
+    C.view_layer.objects.active = e
+    e.location.x = x + 3.0
+
+    def load(entry):
+        if entry is switch:
+            raise MemoryError("planted")
+        return real(entry)
+    Entry.load = load
+    try:
+        L.tick_like("move")
+        runtime.goto(C, 0)
+        assert not guard.failed(), guard.failed()
+        assert h.cursor == at and [x.to_bytes() for x in h.entries] == kept and e.location.x == x + 3.0
+    finally:
+        Entry.load = real
+    datarec.flush_pending()
+    assert not guard.failed() and h.cursor > at and datarec.next_switch(h, uid, at) is not None
+    runtime._goto_history(h, at, True)
+    assert bpy.data.objects["E"].location.x == x
+    runtime._goto_history(h, len(h.entries), True)
+    assert bpy.data.objects["E"].location.x == x + 3.0
 
 
 def test_writing_fails_after_another_object_is_written():

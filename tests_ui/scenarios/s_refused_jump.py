@@ -180,3 +180,74 @@ def _run(d, rt, said, asked):
     yield from _over(d, at)
     yield from _type(d, "5")
     d.check("and the slider still works", h.cursor == 5, h.cursor)
+    yield from _undo(d, rt, ob.name)
+
+
+def _undo(d, rt, name):
+    """Blender's own undo and redo beside the step no jump gets past: slider and scene stay together, nothing is cut."""
+    guard, seen = C.mod("guard"), {}
+
+    def hist():
+        return rt.history_of(bpy.data.objects[name])
+
+    def shape():
+        ob = bpy.data.objects[name]
+        return C.mesh_hash(ob), tuple(round(v, 4) for v in (*ob.location, *ob.rotation_euler))
+
+    def over():
+        _w, _a, reg, _ui, _s = d.view3d()
+        d.ev("MOUSEMOVE", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
+
+    def walk(what, n):
+        yield from C.drag_slider_to(d, 2)       # stops at 4
+        seen.setdefault(4, shape())
+        for way, shift in (("undo", False), ("undo", False), ("redo", True), ("undo", False)):
+            over()
+            d.key("Z", ctrl=True, shift=shift)
+            yield 0.8
+            h = hist()
+            d.check(f"{what}, slider at the step, {way}: slider and scene agree",
+                    seen.get(h.cursor) == shape() and len(h.entries) == n and not guard.failed(),
+                    (h.cursor, len(h.entries), n, guard.failed()))
+        yield from C.drag_slider_to(d, n)
+        d.check(f"{what}: and to the end again", hist().cursor == n and seen[n] == shape(), hist().cursor)
+
+    C.mod("datarec").set_tracked(bpy.data.objects[name], True)
+    guard.reset()
+    seen[5] = shape()
+    for k in (4, 5, 6):
+        yield from C.real_stroke(d, k)
+        seen[hist().cursor] = shape()
+    n = len(hist().entries)
+    d.check("three more strokes", n == 8 and sorted(seen) == [5, 6, 7, 8], (n, sorted(seen)))
+    yield from walk("Sculpt Mode", n)
+    ours = [k for km in bpy.context.window_manager.keyconfigs.addon.keymaps for k in km.keymap_items
+            if k.idname.startswith("hindsight.step")]
+    for k in ours:
+        k.active = False
+    try:
+        yield from walk("Sculpt Mode, Blender's own Ctrl+Z", n)
+    finally:
+        for k in ours:
+            k.active = True
+
+    C.set_mode(d, "OBJECT")
+    yield 0.8
+    for keys in ("gz2", "rx45"):
+        over()
+        yield 0.1
+        C.type_text(d, keys)
+        d.key("RET")
+        yield 1.2
+        seen[hist().cursor] = shape()
+    n = len(hist().entries)
+    d.check("a move and a turn are steps", n == 10 and 10 in seen, (n, sorted(seen)))
+    yield from walk("Object Mode", n)
+    over()
+    yield 0.1
+    C.type_text(d, "gz1")
+    d.key("RET")
+    yield 1.2
+    d.check("a change after it is one more step, nothing is cut", len(hist().entries) == n + 1 == hist().cursor,
+            (len(hist().entries), hist().cursor))
+    d.shot("refused_undo")

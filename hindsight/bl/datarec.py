@@ -59,6 +59,7 @@ _BODIES: dict = {}           # object uid -> its latest body, packed (see _body)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
+_WAITS: set = set()          # #309: those a lack of memory kept from being recorded (_commit)
 _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry update in Object Mode
 _MESH_USERS: dict = {}       # mesh pointer -> [the tracked object that records it (its owner)]
 _MESH_OWNER: dict = {}       # mesh pointer -> owner uid (kept while it uses the mesh, D39)
@@ -1001,11 +1002,13 @@ def _mesh_step(ob, uid: str, label: str):
 
 
 @guard.guarded("datarec")
-def flush_pending() -> None:
+def flush_pending() -> bool | None:
     """#107: an operator that ended since the timer last ran, or a change still waiting to settle, is
     recorded before a jump moves any history. Kept for later, it would count as made at the new
-    position and throw away every step after it."""
+    position and throw away every step after it. #309: True when one still waits for memory: no jump then."""
+    _WAITS.clear()
     tick(flush=True)
+    return bool(_WAITS)
 
 
 @guard.guarded("datarec")
@@ -1107,8 +1110,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             step = h.step(ahead) if ahead is not None else None
             if step is not None:
                 sw = step.extra[SNAPSHOTS_KEY]["before"]
-            elif ahead is not None and not h.held():    # recording now would cut the switch and not make it again
-                raise MemoryError(rt.NO_MEMORY_TEXT.format(n=ahead + 1))
+            elif ahead is not None and not h.held():
+                # no memory to read it: recording now would cut it and not make it again, so the change waits
+                _DIRTY[uid] = _now()
+                if mesh_step is not None:
+                    _MESH_DIRTY.add(uid)
+                _WAITS.add(uid)
+                rt.tell(rt.WAITS_TEXT)
+                continue
         switch = None
         if sw is not None and h is not None and h.enabled and not h.held():
             # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is

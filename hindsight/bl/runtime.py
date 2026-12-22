@@ -1584,6 +1584,7 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
 
@@ -1795,9 +1796,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor + (h.cursor < pos)) if h.cursor != pos else "")
-    if why and (why != _TOLD[0] or time.monotonic() >= _TOLD[1]):
-        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
-        log.warn(why)
+    if why:
+        tell(why)
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}
@@ -1849,7 +1849,8 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
-    datarec.flush_pending()
+    if datarec.flush_pending():
+        return
     if use_global(context):
         global_goto(context, pos, final, compared)
     else:
@@ -2274,6 +2275,13 @@ OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and at most f
 WALL_TEXT = ("You can't go {way} past step {n}. The mesh was changed without "
              "Hindsight\u00a0there.")       # a no-break space: "there." isn't left alone on a line in the sidebar
 TOLD_SECONDS = 10.0
+def tell(why: str) -> None:
+    """Say it once, and again only after TOLD_SECONDS."""
+    if why != _TOLD[0] or time.monotonic() >= _TOLD[1]:
+        _TOLD[:] = why, time.monotonic() + TOLD_SECONDS, True
+        log.warn(why)
+
+
 _TOLD = ["", 0.0, False]    # the last refusal, until when the status bar shows it, and is it still to be put there?
 
 
