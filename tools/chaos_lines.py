@@ -96,7 +96,6 @@ def worker(a):
             self.subdivide("A")
             active("A")
             self.stroke("A", 5)
-            runtime.set_global(C, False)        # a new file starts with it on
 
         def stroke(self, name, seed, channel="position", keep=True):
             ob = bpy.data.objects[name]
@@ -220,7 +219,8 @@ def worker(a):
         return seen, out, fired[0]
 
     def judge(w, new, gone, wiped, out):
-        """[(what broke, detail)], most serious first. new: the shapes after the action without a fault."""
+        """[(what broke, detail)], most serious first. new: where the action ends without a fault, see expected()."""
+        new = {n: w.shapes[n][i] if isinstance(i, int) else i for n, i in new.items()}
         bad = []
         names = [n for n in ("A", "B")]
         old = w.old
@@ -299,6 +299,11 @@ def worker(a):
                 bad.append((f"next_{name or 'jump'}_fails", f"{type(e).__name__}: {str(e).strip().splitlines()[-1][:120]}"))
         return bad
 
+    def expected(w):
+        """The step each mesh stands at now; its shape if it is none of them. Not the shape itself: run 1 showed that two
+        runs of the same preparation don't always give the same bytes."""
+        return {n: w.shapes[n].index(now) if (now := shape(n)) in w.shapes[n] else now for n in ("A", "B")}
+
     def told(out, texts):
         """How the user heard of it: no, plain, technical (an exception's name), twice."""
         said = [t for t in texts if "chaos" not in t and "Injected" not in t and "Traceback" not in t]
@@ -319,7 +324,7 @@ def worker(a):
     for name in ACTIONS if a.actions in ("", "all") else a.actions.split(","):
         w, act, gone, wiped = prepare(name)
         seen, out, _f = traced(act, w)
-        new = {o: shape(o) for o in ("A", "B")}
+        new = expected(w)
         if name == "recover":
             w.old["A"] = w.shapes["A"][w.at_open]
         said, bad = list(TOLD), judge(w, new, gone, wiped, out)
