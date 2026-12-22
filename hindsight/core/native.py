@@ -44,7 +44,7 @@ def _load():
     if api != API:
         raise EngineMissing(
             f"Hindsight's engine doesn't match this version of the add-on (needs {API}, found {api}: {getattr(m, '__file__', '?')}). "
-            "Reinstall the add-on and restart Blender.")
+            "Restart Blender. If this comes back, reinstall the add-on.")
     return m
 
 

@@ -2171,7 +2171,7 @@ def reset_all(context) -> None:
             reset_history(context, ob)
 
 
-OUTSIDE_LABEL = "Changes Outside Hindsight"
+OUTSIDE_LABEL = "Changed outside Hindsight"
 OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history is kept, with that change "
                         "as one step.")
 OUTSIDE_MESH_TEXT = ("{name} was changed while Hindsight wasn't running, so its steps no longer fit its mesh and "
