@@ -12,6 +12,9 @@ _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_after_undo_push", b"session_uid")
+# #443: pointers a snapshot loaded into a separate main gets or loses while the datablock is the same: where it was
+# appended from (4.2 notes that at every load), and whose an embedded node tree is (5.3: a light's, not set there)
+_PTR_RUNTIME = (b"*library_weak_reference", b"*owner_id")
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
@@ -25,8 +28,8 @@ def _heads(raw: bytes):
 
 def _dna_info(raw: bytes, blocks: list) -> tuple:
     """From the snapshot's DNA block: (the SDNA number of IDProperty, -1 when it isn't found; {SDNA number:
-    (struct size, byte offsets of its pointers, byte offsets of its IDs' _ID_RUNTIME fields and padding)});
-    (-1, {}) when it isn't read."""
+    (struct size, byte offsets of its pointers, byte offsets of its IDs' _ID_RUNTIME fields and padding)}; the
+    SDNA number of LibraryWeakReference, whose blocks are left out); (-1, {}) when it isn't read."""
     try:
         hs = _heads(raw)[0]
         pos, n = next((p, n) for p, c, n in blocks if c == b"DNA1")
@@ -64,7 +67,10 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                 for x in re.findall(rb"\[(\d+)\]", nm):
                     dims *= int(x)
                 if nm[:1] == b"*" or nm[:2] == b"(*":
-                    out += range(at, at + 8 * dims, 8)
+                    if nm in _PTR_RUNTIME:
+                        run += range(at, at + 8)
+                    else:
+                        out += range(at, at + 8 * dims, 8)
                     at += 8 * dims
                     continue
                 if (types[t] == b"ID" and nm in _ID_RUNTIME) or nm.startswith(b"_pad"):
@@ -83,7 +89,8 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
     ptrs = {k: (tlen[t], *(np.array(x, dtype=np.int64) for x in ptr_offsets(t)))
             for t, (k, _) in strc.items() if k}
     idp = types.index(b"IDProperty") if b"IDProperty" in types else -1
-    return (strc[idp][0] if idp in strc else -1), ptrs
+    return (strc[idp][0] if idp in strc else -1), ptrs, *(
+        k for t, (k, _) in strc.items() if types[t] == b"LibraryWeakReference")
 
 
 def _ptr_words(n: int, info: tuple, sdna: int):
@@ -112,7 +119,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = (-1, {})) -> bytes:
     for (p, _, n), s in zip(blocks, sdna):
         if s == idprop >= 0:
             held.update(np.frombuffer(raw, np.uint64, (n - hs) // 8, p + hs)[_ptr_words(n - hs, info, s)].tolist())
-    left = [c in _NOT_OWN or s == idprop or (c == b"DATA" and int(a) in held)
+    left = [c in _NOT_OWN or s == idprop or s in info[2:] or (c == b"DATA" and int(a) in held)
             for (p, c, _), s, a in zip(blocks, sdna, addr)]
     num = np.cumsum([not x for x in left], dtype=np.uint64) * np.array([not x for x in left], dtype=np.uint64)
     order = np.argsort(addr)

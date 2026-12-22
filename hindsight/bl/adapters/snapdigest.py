@@ -5,7 +5,8 @@ replaced by block numbers and what Blender gives again on reading left out. It r
   _heads(raw) -> (block head size, offset of the SDNA number in a head) of a .blend written by 4.2 to 5.x.
   _dna_info(raw, blocks) -> (the SDNA number of IDProperty, -1 when it isn't found; {SDNA number: (struct size, byte
       offsets of its pointers, byte offsets of its IDs' runtime fields and padding, (offset, length) of its names and
-      paths)}), the arrays int64; (-1, {}) when the DNA block isn't read.
+      paths)}, the SDNA number of LibraryWeakReference, whose blocks are left out), the arrays int64; (-1, {}) when the
+      DNA block isn't read.
   _ptr_words(n, info, sdna) -> the numbers of the 8-byte words that are pointers in n bytes of struct sdna.
   _digest(raw, blocks, info) -> the hash of a snapshot's own blocks (not the file's: GLOB holds the .blend's path),
       every block address and pointer to one as the block's number, a pointer to nothing as 0; with info (_dna_info)
