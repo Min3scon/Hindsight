@@ -406,7 +406,8 @@ namespace Hindsight.Editor.Tests
         [UnityTest]
         public IEnumerator RecordTurnedOnWhileUnityCompilesStartsWhenItIsDone()
         {
-            const string rules = "Assets/HS_Compile.ruleset";
+            const string rules = "Assets/Default.ruleset"; // Unity logs an error for another name here
+            Assume.That(File.Exists(rules), Is.False, "the project's own rule set");
             yield return RecordThreeCubes();
             yield return SetRecord(false);
             recorded.Add(rules);
