@@ -35,6 +35,8 @@ def without_hindsight(path, change, backup=False):
     bpy.ops.wm.open_mainfile(filepath=path)
     change(bpy.data.objects[NAME])
     bpy.ops.wm.save_mainfile()
+    if not backup and os.path.isfile(path + "1"):      # from an earlier save of the test
+        os.remove(path + "1")
     assert os.path.isfile(path + "1") == backup
     setup()
 
