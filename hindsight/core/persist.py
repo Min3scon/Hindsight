@@ -395,10 +395,34 @@ def index_doc(index, index_copy):
     """The index part's JSON as a dict (`index_copy`'s when `index` is damaged), None when neither can be read."""
     from .native import ENGINE
     for b in (index, index_copy):
-        js = ENGINE.index_read(b) if b is not None else None
+        js = ENGINE.index_read(b) if isinstance(b, bytes) else None      # a damaged type byte: no bytes at all
         if js is not None:
             return json.loads(bytes(js).decode("utf-8"))
     return None
+
+
+_PART_HEAD, _PART_ROW = struct.Struct("<4sQII"), struct.Struct("<QI")      # format5.rs: magic, first, n, metas; a step
+
+
+def _is_another(p, pd) -> bool:
+    """Whether `p`, which isn't the step part the index part lists as `pd`, is a different one (Blender followed a
+    damaged pointer to it) and not that one damaged: its step table is sound and has other sizes, or nothing in it
+    is damaged. Its steps are sound, but another object's or another moment's."""
+    if len(p) < _PART_HEAD.size:
+        return False
+    mv = memoryview(p)
+    _magic, _first, n, ml = _PART_HEAD.unpack_from(mv)
+    end = _PART_HEAD.size + _PART_ROW.size * n
+    if end + 4 > len(mv) or crc32(mv[:end]) & 0xFFFFFFFF != _U32.unpack_from(mv, end)[0]:
+        return False
+    at = begin = end + 4 + ml + 4
+    pieces = [(end + 4, ml, _U32.unpack_from(mv, begin - 4)[0] if begin <= len(mv) else None)]
+    for size, crc in _PART_ROW.iter_unpack(mv[_PART_HEAD.size:end]):
+        pieces.append((at, size, crc))
+        at += size
+    if (n, begin, at) != (int(pd["n"]), int(pd.get("begin", begin)), int(pd["len"])):
+        return True
+    return all(crc32(mv[o:o + size]) & 0xFFFFFFFF == crc for o, size, crc in pieces)
 
 
 def registry_from_format5(index, index_copy, take):
@@ -423,7 +447,7 @@ def registry_from_format5(index, index_copy, take):
     report["unknown"] = []      # #66: only format 5 holds steps in a later encoding; formats 1 to 4 report as before
     report["mended"] = []       # #69: damage that lost nothing (an index copy, a step part's metas or step table)
     strings, max_seq = {}, [0]
-    if index is None or ENGINE.index_read(index) is None:
+    if not isinstance(index, bytes) or ENGINE.index_read(index) is None:
         report["mended"].append({"index": 0})       # read from index_copy; the next save writes both
     for hd in doc.get("histories", []):
         slots = []
@@ -433,6 +457,7 @@ def registry_from_format5(index, index_copy, take):
             if not 0 <= n <= int(pd["len"]) // 8:
                 # each step takes 8 bytes or more; the engine and the slots below trust n (#127 review 5)
                 raise ValueError(f"the index part lists {n} steps for a step part of {pd['len']} bytes")
+            p = p[:int(pd["len"])] if isinstance(p, bytes) else None     # damage can change its type or its length
             if p is not None:
                 try:
                     whole = len(p) == int(pd["len"]) and crc32(p) & 0xFFFFFFFF == int(pd["crc"])
@@ -440,6 +465,8 @@ def registry_from_format5(index, index_copy, take):
                         _first, offs, lens, crcs, metas = ENGINE.part_read(p)
                         rows = list(zip(offs, lens, crcs)) if len(offs) == n else None
                         part = _Part(p, _first, dict(pd), offs, lens, crcs)     # #125: steps read out of it
+                    elif _is_another(p, pd):
+                        metas = None                    # sound, but not this part's steps: all of them are lost
                     else:           # #69: checked finer; its steps found from the step table or by prefix
                         metas, rows = ENGINE.part_salvage(p, n, int(pd.get("begin", 0)))
                     metas = json.loads(bytes(metas).decode("utf-8")) if metas is not None else []

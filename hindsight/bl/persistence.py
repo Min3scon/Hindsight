@@ -817,7 +817,7 @@ def _load_registry(path: str, text):
 
         def take(uid, i):
             g, k = group.get(uid), str(i)
-            if g is None or k not in g:
+            if not hasattr(g, "keys") or k not in g:       # a damaged type byte: no group
                 return None
             b = g[k]
             del g[k]            # Blender's copy goes as soon as Hindsight holds the part (#41)
