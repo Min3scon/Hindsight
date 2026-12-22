@@ -15,6 +15,11 @@ def steps():
     return sorted((e.seq, e.load().label) for h in runtime.reg().histories.values() for e in h.entries)
 
 
+def names_now():
+    """The objects something uses (Blender leaves a deleted one its deleted user pointed at, and drops it at save)."""
+    return sorted(o.name for o in D.objects if o.users)
+
+
 def last():
     """The slider's last position: the steps of one operation are one position."""
     return globaltl.global_length(runtime.reg(), runtime._visible_uids())
@@ -76,16 +81,6 @@ def r_constraint():
 def r_modifier():
     mesh("User").modifiers.new("B", "BOOLEAN").object = mesh("Target")
     return lambda: D.objects["User"].modifiers[0].object
-
-
-def r_field():
-    ob = mesh("User")
-    C.view_layer.objects.active = ob
-    bpy.ops.object.forcefield_toggle()
-    ob.field.type = "GUIDE"
-    ob.field.type = "FORCE"
-    ob.field.source_object = add("Target")
-    return lambda: D.objects["User"].field.source_object
 
 
 def r_focus():
@@ -182,25 +177,25 @@ def start(ref, first="Target"):
 
 def there_and_back(ref, gone, first):
     read = start(ref, first)
-    names = sorted(o.name for o in D.objects)
+    names = names_now()
     delete(*[n for n in gone if n in D.objects])
     L.tick_like("delete")
     bpy.ops.object.empty_add()
     L.tick_like("add")
-    made, after = steps(), sorted(o.name for o in D.objects)
+    made, after = steps(), names_now()
     n = last()
     for turn in range(2):
         runtime.global_goto(C, 0)
         L.tick_like("at the start")
         assert steps() == made, f"turn {turn}: a jump to the start made a step: {made} became {steps()}"
-        assert sorted(o.name for o in D.objects) == names, f"turn {turn}, start: {sorted(o.name for o in D.objects)}"
+        assert names_now() == names, f"turn {turn}, start: {names_now()}"
         assert read() == D.objects["Target"], f"turn {turn}: the reference isn't back: {read()}"
         # nothing waits any more: no "Bring back" button, no warning, nothing in the saved file
         assert not adapters.MISSING_REFS, f"turn {turn}, start: still waiting {adapters.MISSING_REFS}"
         runtime.global_goto(C, n)
         L.tick_like("at the end")
         assert steps() == made, f"turn {turn}: a jump to the end made a step: {made} became {steps()}"
-        assert sorted(o.name for o in D.objects) == after, f"turn {turn}, end: {sorted(o.name for o in D.objects)}"
+        assert names_now() == after, f"turn {turn}, end: {names_now()}"
         assert not adapters.MISSING_REFS, f"turn {turn}, end: still waiting {adapters.MISSING_REFS}"
 
 
