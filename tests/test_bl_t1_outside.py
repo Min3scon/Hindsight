@@ -475,7 +475,13 @@ def test_mesh_and_values_changed_while_back_keep_the_steps_ahead():
 
 
 def test_mesh_changed_while_back_without_a_backup_keeps_the_steps_ahead():
-    back_and_changed_outside(move_a_vertex, keep_backup=False)
+    """No step here holds the whole mesh, so it can't be built again: all steps stay, behind the one not to be crossed."""
+    _states, labels = back_at_the_first_step()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "outside_back.blend")
+    outside = save_and_change_outside(path, move_a_vertex, keep_backup=False)
+    h = runtime.history_of(bpy.data.objects["A"])
+    got = [e.meta.get("label") for e in h.entries]
+    assert got[:len(labels) + 1] == [*labels, runtime.OUTSIDE_WALL_LABEL] and state() == outside, got
 
 
 def test_mesh_switched_ahead_and_values_changed_while_back_keeps_the_steps():
