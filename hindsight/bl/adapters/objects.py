@@ -25,7 +25,7 @@ from .materials import (
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
 from .loose import _make_loose_again, queue_left, queue_left_group
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -87,6 +87,13 @@ class ObjectAdapter(Adapter):
                 for k, v in (props if props is not _FAILED else {}).items():
                     out[SK_PREFIX + k] = v
         return out
+
+    def changed(self, path: str, old, new) -> bool:
+        if path.startswith(MOD_PREFIX) and isinstance(old, dict) and isinstance(new, dict):
+            # #442: a modifier's own properties that are true or false come back from a file as 1 or 0 (4.2)
+            old, new = ({**r, "custom": {k: int(v) if isinstance(v, bool) else v for k, v in r["custom"].items()}}
+                        if isinstance(r.get("custom"), dict) else r for r in (old, new))
+        return super().changed(path, old, new)
 
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
