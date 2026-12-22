@@ -82,86 +82,113 @@ def setup():
     return ob
 
 
-def places(ob):
-    """(tab, struct) for the tabs of the Properties editor."""
+def places():
+    """(tab, function that gives the struct) for the tabs of the Properties editor. A function: a jump makes an
+    add-on's group (sc.cycles) again, and Blender crashes on, or loses, what is written to the one before."""
     sc, ds = C.scene, bpy.data.objects
-    out = [("render", sc.render), ("render", sc.eevee), ("render", sc.display), ("render", sc.view_settings),
-           ("render", sc.display_settings), ("render", sc.sequencer_colorspace_settings),
-           ("render", sc.render.bake), ("output", sc.render.image_settings), ("output", sc.render.ffmpeg),
-           ("view layer", C.view_layer), ("view layer", getattr(C.view_layer, "eevee", None)),
-           ("scene", sc), ("scene", sc.unit_settings), ("world", sc.world),
-           ("world", getattr(sc.world, "light_settings", None)), ("world", getattr(sc.world, "mist_settings", None)),
-           ("object", ob), ("object", ob.display), ("modifiers", ob.modifiers[0]), ("modifiers", ob.modifiers[1]),
-           ("constraints", ob.constraints[0]), ("data", ob.data), ("data", ds["Lamp"].data),
-           ("data", ds["Cam"].data), ("data", ds["Cam"].data.dof), ("data", ds["Curve"].data),
-           ("material", ob.data.materials[0])]
-    if hasattr(sc, "cycles"):
-        out.append(("render", sc.cycles))
-    return [(t, s) for t, s in out if s is not None]
+    ob = ds["Crate"]
+    return [("render", lambda: sc.render), ("render", lambda: sc.eevee), ("render", lambda: sc.display),
+            ("render", lambda: sc.view_settings), ("render", lambda: sc.display_settings),
+            ("render", lambda: sc.sequencer_colorspace_settings), ("render", lambda: sc.render.bake),
+            ("output", lambda: sc.render.image_settings), ("output", lambda: sc.render.ffmpeg),
+            ("view layer", lambda: C.view_layer), ("view layer", lambda: C.view_layer.eevee),
+            ("scene", lambda: sc), ("scene", lambda: sc.unit_settings), ("world", lambda: sc.world),
+            ("world", lambda: sc.world.light_settings), ("world", lambda: sc.world.mist_settings),
+            ("object", lambda: ob), ("object", lambda: ob.display), ("modifiers", lambda: ob.modifiers[0]),
+            ("modifiers", lambda: ob.modifiers[1]), ("constraints", lambda: ob.constraints[0]),
+            ("data", lambda: ob.data), ("data", lambda: ds["Lamp"].data), ("data", lambda: ds["Cam"].data),
+            ("data", lambda: ds["Cam"].data.dof), ("data", lambda: ds["Curve"].data),
+            ("material", lambda: ob.data.materials[0]), ("render", lambda: sc.cycles)]
 
 
 # what only the interface shows, or isn't a setting of the project
-VIEW_ONLY = {"frame_current", "frame_subframe", "frame_float", "name", "tag", "use_fake_user", "use_extra_user",
-             "show_expanded", "is_active", "active_shape_key_index", "active_material_index", "use_nodes",
+VIEW_ONLY = {"frame_current", "frame_subframe", "frame_float", "tag", "use_extra_user",
+             "show_expanded", "is_active", "active_shape_key_index", "active_material_index",
              "show_subframe", "use_preview_range", "frame_preview_start", "frame_preview_end", "use_preview_adjustment"}
 
 
 def other(st, p):
+    """Another value the property can have, or None."""
     v = getattr(st, p.identifier)
-    if p.type == 'BOOLEAN' and not p.is_array:
-        return not v
-    if p.type == 'ENUM' and not p.is_enum_flag:
+    if p.type == 'BOOLEAN':
+        return (not v[0], *v[1:]) if p.is_array and p.array_dimensions[1] == 0 else None if p.is_array else not v
+    if p.type == 'ENUM' and p.is_enum_flag:
+        return next((v ^ {i.identifier} for i in p.enum_items), None)
+    if p.type == 'ENUM':
         return next((i.identifier for i in p.enum_items if i.identifier != v), None)
+    if p.type == 'STRING':
+        return v + "1"
     if p.type in ('INT', 'FLOAT') and not p.is_array:
         for w in (v + 1, v - 1, v / 2):
             w = int(w) if p.type == 'INT' else w
             if p.hard_min <= w <= p.hard_max and w != v:
                 return w
-    if p.type == 'FLOAT' and p.is_array and p.subtype != 'MATRIX' and p.array_dimensions[1] == 0:
-        return tuple(x + 0.25 if x + 0.25 <= p.hard_max else x - 0.25 for x in v)
+    if p.type in ('INT', 'FLOAT') and p.is_array and p.subtype != 'MATRIX' and p.array_dimensions[1] == 0:
+        d = 1 if p.type == 'INT' else 0.25
+        return tuple(x + d if x + d <= p.hard_max else x - d for x in v)
     return None
 
 
 def same(a, b):
-    f = lambda v: tuple(round(x, 4) for x in v) if hasattr(v, "__len__") and not isinstance(v, str) else (
+    f = lambda v: tuple(round(x, 4) for x in v) if hasattr(v, "__len__") and not isinstance(v, (str, set)) else (
         round(v, 4) if isinstance(v, float) else v)
     return f(a) == f(b)
 
 
+def plain(v):
+    return tuple(v) if hasattr(v, "__len__") and not isinstance(v, (str, set)) else v
+
+
 def test_every_property_is_one_step():
-    ob = setup()
-    seen, wrong = 0, []
-    for tab, st in places(ob):
-        print(f"  {tab}/{st.bl_rna.identifier}: {seen} so far, {len(wrong)} wrong", flush=True)
-        for p in st.bl_rna.properties:
+    setup()
+    seen = wrong = 0
+    for tab, get in places():
+        try:
+            props = list(get().bl_rna.properties)
+        except AttributeError:
+            continue                                # not in this Blender, or without this add-on
+        rows = {}                                   # what is wrong -> the properties, on one line: CI shows 30
+        print(f"{tab}/{get().bl_rna.identifier}:", end=" ", flush=True)
+        for p in props:
             if p.is_readonly or p.is_hidden or p.identifier in VIEW_ONLY or p.identifier in ("rna_type", "hindsight"):
                 continue
-            where = f"{tab}/{st.bl_rna.identifier}.{p.identifier}"
+            k = p.identifier
+
+            def change():
+                # the interface tags the datablock for every property; Python only for those with an update
+                setattr(get(), k, new)
+                get().id_data.update_tag()
             try:
-                old, new = getattr(st, p.identifier), other(st, p)
-                old = tuple(old) if hasattr(old, "__len__") and not isinstance(old, str) else old
+                old, new = plain(getattr(get(), k)), other(get(), p)
                 if new is None:
                     continue
-                made = ui(lambda: setattr(st, p.identifier, new))
-                if same(getattr(st, p.identifier), old):
+                made = ui(change)
+                now = plain(getattr(get(), k))
+                if same(now, old):
                     continue
-            except (TypeError, AttributeError, RuntimeError):
+            except (TypeError, AttributeError, RuntimeError, ValueError):
                 continue
             seen += 1
+            bad = []
             if len(made) != 1:
-                wrong.append(f"{where}: {len(made)} steps {[s.label for _h, s in made]}")
+                bad.append(f"{len(made)} steps" + "".join(f" [{s.label}]" for _h, s in made))
             elif made[0][1].label == "Change":
-                wrong.append(f"{where}: called Change")
+                bad.append("called Change")
             for h, _s in made:
                 runtime._goto_history(h, h.cursor - 1, True)
-            if made and not same(getattr(st, p.identifier), old):
-                wrong.append(f"{where}: going back left {getattr(st, p.identifier)!r}, was {old!r}")
+            back = plain(getattr(get(), k))
+            if made and not same(back, old):
+                bad.append("going back changed nothing" if same(back, now) else f"going back gave {back!r} for {old!r}")
+            for b in bad:
+                rows.setdefault(b, []).append(k)
+            wrong += bool(bad)
             if not made:
-                setattr(st, p.identifier, old)
+                setattr(get(), k, old)
             ui(lambda: None)
-    print(f"WHAT-COUNTS {bpy.app.version_string}: {seen} properties, {len(wrong)} wrong")
+        print("; ".join(f"{b}: {' '.join(ks)}" for b, ks in rows.items()) or "good", flush=True)
+    print(f"WHAT-COUNTS {bpy.app.version_string}: {seen} properties, {wrong} wrong", flush=True)
     assert seen > 300, seen
-    assert not wrong, f"{len(wrong)} of {seen} wrong:\n" + "\n".join(wrong)
+    assert not wrong, f"{wrong} of {seen} wrong, listed above"
 
 
 def test_names_say_what_changed():

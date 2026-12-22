@@ -1202,7 +1202,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             mode = getattr(idb, "mode", "OBJECT") or "OBJECT"
             name = naming.step_name(idb, changes, label) if label == "Change" else label
             if settled and label == "Change" and not extra and group is None:
-                cont = _continue(h, uid, records, began, name)
+                cont = _continue(h, uid, records, began)
                 if cont is not None:
                     _apply_continued(h, st, uid, cont, records)
                     steps.append(cont)
@@ -1292,8 +1292,8 @@ def _same_value(a, b) -> bool:
         return False
 
 
-def _continue(h, uid, records, began=None, name="Change"):
-    """D147: the step this change continues, merged with it: a step of the same name committed by the settle
+def _continue(h, uid, records, began=None):
+    """D147: the step this change continues, merged with it: a step of the same setting committed by the settle
     timer less than CONTINUE seconds ago, still the newest step of the history (a UI drag whose redraws
     were slow enough for the timer to commit in the middle of it). The merged step goes from the older
     step's old values to the new values; None when this change is not a continuation."""
@@ -1309,14 +1309,13 @@ def _continue(h, uid, records, began=None, name="Change"):
         return None
     if prev.kind != DATA or prev.extra or prev.target != uid:
         return None
-    # another name is another setting, unless the step before made the group both are in (an add-on's, first used)
-    if prev.label != name and not any(o is MISSING for r in prev.records for o, _n in r.changes.values()):
-        return None
     by = {}
     for r in prev.records:
         by.setdefault(r.adapter, {}).update(r.changes)
     if any(path not in by.get(r.adapter, ()) for r in records for path in r.changes):
         return None          # it changes something the step before did not: a separate edit, a step of its own
+    if not any(naming.settings_of(by.get(r.adapter, {})) & naming.settings_of(r.changes) for r in records):
+        return None          # many settings share a path (all of a scene's do): another one is another step
     for r in records:
         d = by.setdefault(r.adapter, {})
         for path, (old, new) in r.changes.items():
@@ -1326,7 +1325,7 @@ def _continue(h, uid, records, began=None, name="Change"):
         d = {p: (o, n) for p, (o, n) in d.items() if not _same_value(o, n)}
         if d:
             out.append(DataChange(a, uid, d))
-    return Step(seq=prev.seq, label=name, mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
+    return Step(seq=prev.seq, label=prev.label, mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
 
 
 def _apply_continued(h, st, uid, step, records) -> None:

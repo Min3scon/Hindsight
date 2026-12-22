@@ -2,8 +2,9 @@
 import bpy
 
 from ..core.types import MISSING
+from .adapters.keys import IDPROPS_KEY, SYSPROPS_KEY
 
-_PLAIN = {"scene", "settings", "values", "data", "object", "props"}     # keys of records that name nothing
+_PLAIN = {"scene", "settings", "values", "data", "object", "props", IDPROPS_KEY, SYSPROPS_KEY}     # keys of records that name nothing
 _STRUCT = (bpy.types.bpy_struct, bpy.types.bpy_prop_collection)
 
 
@@ -12,12 +13,29 @@ def _changed(old, new) -> list:
     if isinstance(old, dict) and isinstance(new, dict):
         for k in [*new, *(k for k in old if k not in new)]:
             if k not in old or k not in new or old[k] != new[k]:
-                return [k] + _changed(old.get(k), new.get(k))
+                return [k] + _changed(old.get(k, {}), new.get(k, {}))     # {}: a group its first value makes
     elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new):
         for i, (a, b) in enumerate(zip(old, new)):
             if a != b and isinstance(a, dict) and isinstance(b, dict):
                 return [(i, b.get("name"))] + _changed(a, b)
     return []
+
+
+def settings_of(changes: dict, at=()) -> set:
+    """The paths of the single values that differ, groups made or taken away included: which settings changed."""
+    out = set()
+    for k, (old, new) in changes.items():
+        if isinstance(old, dict) or isinstance(new, dict):
+            o, n = (v if isinstance(v, dict) else {} for v in (old, new))
+        elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) \
+                and all(isinstance(v, dict) for v in (*old, *new)):
+            o, n = dict(enumerate(old)), dict(enumerate(new))
+        else:
+            out.add((*at, k))
+            continue
+        out |= settings_of({i: (o.get(i, MISSING), n.get(i, MISSING)) for i in {**o, **n}
+                            if i not in o or i not in n or o[i] != n[i]}, (*at, k)) or {(*at, k)}
+    return out
 
 
 def _down(st, key):
