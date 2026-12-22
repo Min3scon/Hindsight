@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(github.event.inputs.versions || '["4.2","4.5","5.2","5.3"]') }}
-        part: ["diag"]
+        part: ["diag", "off"]
         include:
           - {version: "4.5", part: long}
           - {version: "5.3", part: long}
@@ -90,6 +90,12 @@ jobs:
           python tools/ci/monkey.py --self-test
           if [ "$PART" = diag ]; then
             xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tools/ci/diag.py "$VERSION" | tee monkey.txt
+            exit 0
+          fi
+          if [ "$PART" = off ]; then              # the control: the driver must pass without Hindsight
+            case "$VERSION" in 4.2) v=301-303;; 4.5) v=304-306;; 5.2) v=307-309;; *) v=310-312;; esac
+            MONKEY_OFF=1 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tools/ci/monkey.py --blender "$VERSION" --seeds "$v" --actions 100 --minutes 34 | tee monkey.txt
             exit 0
           fi
           if [ "$PART" = long ]; then

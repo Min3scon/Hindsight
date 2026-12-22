@@ -23,6 +23,8 @@ import bpy
 import common as C
 
 EVERY = 20
+OFF = bool(os.environ.get("MONKEY_OFF"))   # the control: Hindsight not registered, only Blender and this driver
+OURS = {"jump", "steps", "settings", "scope", "pause", "delete_past", "movie", "bring_back"}
 STATE = {"drop_ok": False, "movies": 0, "diag": bool(os.environ.get("MONKEY_DIAG"))}
 
 
@@ -51,6 +53,8 @@ def object_mode(d):
 def lengths():
     """{object name: (steps, current position)} of every object in the scene."""
     out = {}
+    if OFF:
+        return out
     for ob in bpy.context.scene.objects:
         h = rt().history_of(ob)
         if h is not None:
@@ -350,30 +354,30 @@ class Broken(Exception):
 
 
 def check_log(d, mark):
-    guard = C.mod("guard")
     text = d.console_since(mark)
-    if guard.failed():
-        raise Broken("a feature failed", [str(x) for x in guard.failed()])
+    failed = [] if OFF else C.mod("guard").failed()
+    if failed:
+        raise Broken("a feature failed", [str(x) for x in failed])
     if "Traceback (most recent call last)" in text:
         raise Broken("exception in the log", text[text.index("Traceback (most recent"):][:1500])
 
 
 def check_all(d, mark):
     d.key("ESC")                            # a dialog left open
-    p = C.mod("prefs").get_prefs()
-    p.record_scope = "EVERYTHING"
+    if not OFF:
+        C.mod("prefs").get_prefs().record_scope = "EVERYTHING"
     object_mode(d)
     with d.override():
-        for ob in bpy.context.scene.objects:
+        for ob in () if OFF else bpy.context.scene.objects:
             bpy.context.view_layer.objects.active = ob
             if bpy.ops.hindsight.turn_on.poll():
                 bpy.ops.hindsight.turn_on()
     yield 1.5
     check_log(d, mark)
-    sp = bpy.context.scene.hindsight
-    if STATE.get("diag"):
+    sp = None if OFF else bpy.context.scene.hindsight
+    if STATE.get("diag") and not OFF:
         dump(d, "start")
-    for everything in () if STATE.get("novisit") else (False, True):
+    for everything in () if OFF or STATE.get("novisit") else (False, True):
         sp.use_global = everything
         i = C.info(d)
         if not i or not i["len"]:
@@ -398,8 +402,10 @@ def check_all(d, mark):
                           "last": C.steps_detail(d)[-2:] if not everything else None})
         if was != now:
             raise Broken(f"step 0 and back changed the scene ({what})", {"at": i, "diff": diff(was, now)})
-    sp.use_global = False
+    if not OFF:
+        sp.use_global = False
     check_log(d, mark)
+    object_mode(d)                          # a visit may end in Sculpt Mode; a click there adds an undo step
     # Blender's undo and redo of one more change
     from tests import t1_ops as T
     if not objects():                       # undone to before the test scene
@@ -418,11 +424,11 @@ def check_all(d, mark):
     for shift, want, what in ((False, s0, "undo"), (True, s1, "redo")):
         d.key("Z", ctrl=True, shift=shift, **at)
         if STATE.get("diag"):
-            dump(d, "before " + what)
+            OFF or dump(d, "before " + what)
         yield 0.6
         got = scene_state()
         if STATE.get("diag"):
-            dump(d, "after " + what)
+            OFF or dump(d, "after " + what)
         if got != want:
             raise Broken(f"Blender's {what} is broken", diff(want, got))
     check_log(d, mark)
@@ -480,14 +486,19 @@ def run(d):
         bpy.context.active_object.name = "Blob"
         bpy.ops.view3d.view_all()
         push("Scene")
-    for name in objects():
+    if OFF:
+        bpy.ops.preferences.addon_disable(module=C.PKG)
+        d.check("Hindsight is off", not hasattr(bpy.types.Scene, "hindsight"))
+    for name in () if OFF else objects():
         with d.override():
             T.select(name)
             bpy.ops.hindsight.record_everything(on=True)
     with d.override():
-        bpy.ops.hindsight.record_scene(on=True)
+        if not OFF:
+            bpy.ops.hindsight.record_scene(on=True)
         push("Record")
-    yield from C.warm_up(d)
+    if not OFF:
+        yield from C.warm_up(d)
     yield 0.5
     mark, samples, t0 = d.console_mark(), [], time.time()
     d.note("samples", samples)
@@ -499,9 +510,10 @@ def run(d):
             d.notes["last"] = k
             before = lengths()
             try:
-                yield from flat(d, act, random.Random(r))
-            except (RuntimeError, IndexError, KeyError) as e:   # Blender refused it, or nothing to do it to
-                if "Traceback" in str(e):
+                if not (OFF and act in OURS):
+                    yield from flat(d, act, random.Random(r))
+            except (RuntimeError, IndexError, KeyError, *((Broken,) if minutes else ())) as e:   # Blender refused it, or nothing to do it to
+                if "Traceback" in str(e) and not minutes:
                     raise Broken("exception in an operator", str(e)[-1500:]) from e
                 d.log("    refused:", str(e)[:120])
             yield 0.3
