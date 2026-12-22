@@ -314,7 +314,6 @@ Known failing tests:
 
 | Test | Where | Why |
 |---|---|---|
-| `test_bl_t1_migrate` | everywhere | needs `.tmp/old/b1.zip` (the beta 1 release zip), which is not in the repository |
 | `test_core_reference::test_hostile_blobs` | real Blender 5.3, Windows module (random draws) | engine and reference both accept a damaged step but the engine's recompress keeps a header byte the reference writes as 0; with the Rust agent |
 
 Other limits of the verification:

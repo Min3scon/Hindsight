@@ -3,7 +3,7 @@
 
     python tools/ci/run_suite.py --blender ~/blender/blender-5.3.0-linux-x64/blender --log out/log.txt
     python tools/ci/run_suite.py --python <venv>/bin/python core_codec
-    python tools/ci/run_suite.py --python PY --known-fail test_bl_t1_migrate.py
+    python tools/ci/run_suite.py --python PY --known-fail test_bl_metadata.py
 
 A positional argument is a substring of test file names (what run_tests.py takes). The
 environment passes through. --known-fail NAME (repeatable) names a test file whose failure
