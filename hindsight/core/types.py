@@ -186,7 +186,8 @@ class Step:
             n += self.before.nbytes()
         if self.after is not None:
             n += self.after.nbytes()
-        return n
+        snaps = (self.extra or {}).get("_snapshots") or {}      # one mesh of several objects: held once
+        return n + sum(s.nbytes() for s in {id(s): s for s in snaps.values()}.values())
 
     def meta(self) -> dict:
         return {"seq": self.seq, "label": self.label, "mode": self.mode,
