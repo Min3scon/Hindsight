@@ -202,10 +202,15 @@ class suspended:
         _SUSPEND[0] -= 1
 
 
+# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
+# is written on the main thread there.
+MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+
+
 def step_payload(entry):
     """The journal payload of a step: a function giving its bytes, with `.size` (the step's size as it is held)
     for the journal to decide where to encode it (R079: a big step's record is encoded and written on a helper
-    thread). The step is taken now: the packer may pack the entry meanwhile."""
+    thread), and `.on_main` where that thread isn't safe. The step is taken now: the packer may pack the entry meanwhile."""
     st, blob = entry.step, entry.blob
 
     def fn():
@@ -214,6 +219,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
 

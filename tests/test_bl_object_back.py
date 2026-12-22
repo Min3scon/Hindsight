@@ -217,8 +217,9 @@ def test_the_step_keeps_what_the_state_changes_later():
 
 def test_a_crash_right_after_the_delete():
     """A big step's journal record is made by the helper thread, a delete's too. A crash while the delete still waits
-    there loses the delete, one after it nothing; either way the object, which only the journal has, comes back whole."""
-    real, big = stepmod.step_to_bytes, persistence.BIG_RECORD[0]
+    there loses the delete, one after it nothing; either way the object, which only the journal has, comes back whole.
+    Up to Blender 5.0 the delete is written on the main thread (#448): a crash after it never loses it."""
+    real, big, on_main = stepmod.step_to_bytes, persistence.BIG_RECORD[0], bpy.app.version < (5, 1, 0)
     for written in (False, True):
         L.fresh_scene()
         SETTINGS.crash_recovery, persistence.BIG_RECORD[0] = "INTERRUPTED", 1 << 16
@@ -260,14 +261,14 @@ def test_a_crash_right_after_the_delete():
         finally:
             go.set()
             stepmod.step_to_bytes, persistence.BIG_RECORD[0] = real, big
-        assert threads and threading.main_thread() not in threads, "the delete was encoded while the user waits"
+        assert threads and all((t is threading.main_thread()) == on_main for t in threads), (on_main, threads)
         H.fresh()                                   # lets go of the file and its journal
         SETTINGS.crash_recovery = "INTERRUPTED"
         for f, keep in left:
             shutil.copyfile(keep, f)
         bpy.ops.wm.open_mainfile(filepath=path)
         n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
-        assert n == 1 + written, (written, n)
+        assert n == 1 + (written or on_main), (written, n)
         for g in (*range(n, -1, -1), *range(n + 1)):
             runtime.global_goto(C, g)
             got = everything()

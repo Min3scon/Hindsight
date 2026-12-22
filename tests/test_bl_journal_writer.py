@@ -168,6 +168,25 @@ def test_crash_in_the_middle_of_a_save_loses_no_step():
     H.assert_same(H.snapshot(ob), state, "every step after the last save")
 
 
+def test_a_step_for_the_main_thread_waits_for_the_helper():
+    setup(big=1)
+    H.make_mesh(1500, name="W")
+    done = []
+
+    def record(name, wait, **kw):
+        def fn():
+            time.sleep(wait)
+            done.append((name, threading.get_ident() == MAIN))
+            return b""
+        fn.size = 2
+        vars(fn).update(kw)
+        persistence._on_journal("STEP", {"hist": "none", "at": 0}, fn)
+    record("big", 0.3)
+    record("mesh", 0, on_main=True)
+    assert done == [("big", False), ("mesh", True)], done
+    H.fresh()
+
+
 def test_small_records_stay_on_the_main_thread():
     setup(big=1 << 40)
     ob, _after, path = start("small", 1)
@@ -185,6 +204,7 @@ if __name__ == "__main__":
     try:
         for t in (test_big_records_are_encoded_off_the_main_thread_in_order,
                   test_recovery_after_records_written_by_the_helper, test_a_save_waits_for_the_helper,
+                  test_a_step_for_the_main_thread_waits_for_the_helper,
                   test_small_records_stay_on_the_main_thread, test_crash_in_the_middle_of_a_save_loses_no_step):
             H.run(t)
     finally:
