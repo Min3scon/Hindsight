@@ -2302,7 +2302,7 @@ def _bridge_from_backup(ob, uid, h, fp):
     is kept. False when there is no such copy or it doesn't match (then the history is left out)."""
     path = bpy.data.filepath
     if not path or ob.mode == "EDIT" or not os.path.isfile(path + "1"):
-        return False
+        return None
     name = ob.data.name
     kinds = ("meshes", "materials", "images", "textures", "node_groups")
     before_ids = {k: {d.as_pointer() for d in getattr(bpy.data, k)} for k in kinds}
@@ -2311,15 +2311,15 @@ def _bridge_from_backup(ob, uid, h, fp):
         with suspended():
             with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
                 if name not in src.meshes:
-                    return False
+                    return None
                 dst.meshes = [name]
             loaded = dst.meshes[0] if dst.meshes else None
         if loaded is None:
-            return False
+            return None
         ext = extras_on(ob)
         algo = meshio.print_algo(fp)
         if algo is None or meshio.fingerprint(loaded, ob if ext else None, algo) != fp:
-            return False
+            return None
         with_extras = ext or topo_extras_on(ob)
         before = meshio.read_snapshot(loaded, ob=ob, extras=with_extras)
         after = meshio.read_snapshot(ob.data, ob=ob, extras=with_extras)
