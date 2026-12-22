@@ -329,12 +329,14 @@ def register():
     reg.register_classes(classes)
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
-    with contextlib.suppress(Exception):     # bpy.data is restricted while Blender starts: load_post does it
-        if _movie_mode_somewhere():
-            start()
+    with contextlib.suppress(Exception):     # Blender keeps bpy.data closed inside register(): then the timer does it
+        _on_load_post()
+    bpy.app.timers.register(_on_load_post, first_interval=0)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_on_load_post):
+        bpy.app.timers.unregister(_on_load_post)
     while _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
     hl = bpy.app.handlers.frame_change_post

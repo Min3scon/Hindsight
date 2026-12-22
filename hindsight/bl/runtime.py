@@ -85,7 +85,7 @@ def _keep_paused_baseline(obj, uid, st) -> bool:
     mesh again here, as before, left the history's earlier steps to be applied to another mesh."""
     if not dyntopo_active(obj) or st is None or not st.counts:
         return False
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     if h is None or not h.entries or not h.enabled:
         return False
     _PAUSED.add(uid)
@@ -154,7 +154,12 @@ packer = None
 
 
 # ----------------------------------------------------------------------------- basics
+resume_hook = None         # persistence's: reads the open file's history at the first use after switching on
+
+
 def reg() -> Registry:
+    if resume_hook is not None:
+        resume_hook()
     return _REG
 
 
@@ -252,10 +257,10 @@ def ids_in_use() -> set:
     """The ids a save may not take off for good: of a history (also an empty one), of an object switched on or
     off, of the object whose mode is being recorded now (its next stroke is compared with the state kept under
     that id), and, once something is recorded, the ids recorded data refers to."""
-    used = set(_REG.everything) | set(_REG.disabled)
-    for h in _REG.histories.values():
+    used = set(reg().everything) | set(reg().disabled)
+    for h in reg().histories.values():
         used.update(h.members)
-    if _REG.everything or _REG.disabled or any(h.entries for h in _REG.histories.values()):
+    if reg().everything or reg().disabled or any(h.entries for h in reg().histories.values()):
         used.update(idmap._owner)
     if _TRACK["mode"] in TRACK_MODES:
         used.add(_TRACK["uid"])
@@ -334,14 +339,14 @@ def history_of(obj):
     uid = any_uid(obj)
     if uid is None or is_excluded(obj) or getattr(obj, "library", None) is not None:
         return None                       # linked data never has a history here (D28)
-    return _REG.history_for(uid)
+    return reg().history_for(uid)
 
 
 def is_recording(obj) -> bool:
     uid = obj_uid(obj)
-    if uid is None or uid in _REG.disabled:
+    if uid is None or uid in reg().disabled:
         return False
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     return h is None or h.enabled
 
 
@@ -354,9 +359,9 @@ def can_record(obj) -> bool:
     uid = obj_uid(obj)
     if uid is None:
         return True
-    if uid in _REG.disabled:
+    if uid in reg().disabled:
         return False
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     return h is None or (h.enabled and not h.held())
 
 
@@ -367,7 +372,7 @@ def _scene_props(context=None):
 
 def use_global(context=None) -> bool:
     p = _scene_props(context)
-    return bool(p.use_global) if p is not None else _REG.use_global
+    return bool(p.use_global) if p is not None else reg().use_global
 
 
 def _movie_locked(context=None) -> bool:
@@ -613,7 +618,7 @@ def _visible_uids() -> set:
         if any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
             # with the scene recorded, a deleted object can come back: its history stays on the
             # global timeline (so the timeline doesn't change length when objects come and go)
-            for h in _REG.histories.values():
+            for h in reg().histories.values():
                 for m in h.members:
                     if m not in out and idmap.find(m) is None:
                         out.add(m)
@@ -624,7 +629,7 @@ def prime_states() -> None:
     """Read a baseline for every object that has a history (after loading a file)."""
     for ob in bpy.data.objects:
         u = obj_uid(ob)
-        if u is not None and _REG.history_for(u) is not None and ob.mode != "EDIT":
+        if u is not None and reg().history_for(u) is not None and ob.mode != "EDIT":
             ensure_state(ob, refresh=True)
 
 
@@ -853,7 +858,7 @@ def _shared_owner(obj, uid):
     me = getattr(obj, "data", None)
     if me is None or me.users < 2 or getattr(obj, "library", None) is not None:
         return None
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     if h is not None and h.members and h.members[0] != uid:
         o = find_object(h.members[0])
         if o is not None and o.data == me:
@@ -865,8 +870,8 @@ def _shared_owner(obj, uid):
         if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
             continue
         ou = obj_uid(o)
-        ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled:
+        ho = reg().history_for(ou) if ou else None
+        if ho is None or not ho.entries or ou in reg().disabled:
             continue
         key = (o.name,)
         if best is None or key < best[0]:
@@ -877,12 +882,12 @@ def _shared_owner(obj, uid):
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     if h is None or len(h.members) < 2 or h.members[0] == uid or getattr(obj, "data", None) is None:
         return
     if obj.data.users > 1 or any(e.target == uid for e in h.entries):
         return
-    _REG.remove_object(uid)
+    reg().remove_object(uid)
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
                       "morph_target": h.morph_target})
     ensure_state(obj, refresh=obj.mode != "EDIT")
@@ -905,9 +910,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
-            ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
-                _REG.attach(uid, ho)
+            ho = reg().history_for(ou)
+            if reg().history_for(uid) is not ho and uid not in reg().disabled:
+                reg().attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
@@ -920,7 +925,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
         return None
-    if uid in _REG.disabled or is_excluded(obj):
+    if uid in reg().disabled or is_excluded(obj):
         return None
     mode = _shared(mode or obj.mode)
     st = _STATES.get(uid)
@@ -937,7 +942,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _PAUSED.discard(uid)
         full = True
         label = DYNTOPO_VISIT_LABEL
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     if h is not None and (not h.enabled or h.held()):
         return None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
@@ -1022,10 +1027,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _ask_truncate(fut)
                 return None
     else:
-        h = _REG.create(uid)
+        h = reg().create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    step.seq = _REG.new_seq()
+    step.seq = reg().new_seq()
     group = OP_GROUP[0]
     if group is not None:                    # D52: one operator's steps are one global position
         if group[0] is None:
@@ -1143,7 +1148,7 @@ def _enforce(h=None) -> None:
                     h.entries[k].pack(SETTINGS.compression)
             return
         stats = {}
-        store.enforce(_REG.all(), SETTINGS, packer, stats)
+        store.enforce(reg().all(), SETTINGS, packer, stats)
         MEMORY["estimate"] = stats["total"]
         _note_over_limit(stats["over_limit"])
     except Exception as e:
@@ -1163,7 +1168,7 @@ def _enter(obj) -> None:
     _WROTE.discard(uid)      # entering a mode starts a fresh Blender undo context for it
     if obj.mode == "SCULPT" and multires.active(obj):
         multires.begin_visit(obj)
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     st = _STATES.get(uid)
     if _mesh_owned_elsewhere(obj):
         # D39: a linked duplicate's mesh is recorded by its owner; this object starts from the mesh
@@ -1183,7 +1188,7 @@ def _enter(obj) -> None:
         # D-f: a state read without weights (a file just loaded) takes them as they are now: the
         # weights of strokes are compared with this baseline, nothing outside a stroke is a step
         refresh_extras(obj, st)
-    if h is not None and st is not None and h.enabled and uid not in _REG.disabled:
+    if h is not None and st is not None and h.enabled and uid not in reg().disabled:
         # Anything changed while the object was not being tracked becomes one step.
         commit(obj, label="Changes Outside History", mode=obj.mode, full=True)
     else:
@@ -1800,7 +1805,7 @@ def _gpos(vis, groups) -> int:
 
 def _position(vis, groups) -> int:
     """globaltl.global_position, kept until a cursor moves."""
-    key = (_GROUPS.get("ver"), id(groups), tuple(h.cursor for h in _REG.histories.values()))
+    key = (_GROUPS.get("ver"), id(groups), tuple(h.cursor for h in reg().histories.values()))
     if _GROUPS.get("pos_key") != key:
         _GROUPS.update(pos_key=key, pos=_gpos(vis, groups))
     return _GROUPS["pos"]
@@ -1820,12 +1825,12 @@ def global_goto(context, g: int, final: bool = True) -> None:
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
     for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
-        h = _REG.histories.get(hid)
+        h = reg().histories.get(hid)
         if h is not None and h.cursor != cur:
             _goto_history(h, cur, final, acc)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
     p = _scene_props(context)
-    preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
+    preserve = bool(p.preserve_modes) if p is not None else reg().preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
     if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and pre is not None:
         if datarec.push_undo():
@@ -1834,7 +1839,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
         if piv is not None:
-            h = _REG.histories.get(piv[0])
+            h = reg().histories.get(piv[0])
             e = h.entries[piv[1]] if h else None
             if e is not None:
                 tgt = find_object(e.target) or _find_any(e.target)
@@ -1893,9 +1898,9 @@ def _scrub_key(context):
         tracked = None
     # rigmark.GEN: counts Movie Mode marks set or taken off, where rigmark has it (setting a custom
     # property sends no depsgraph update)
-    return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
+    return (id(_REG), reg().next_seq, reg().use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
             filt, tracked, tuple(getattr(rigmark, "GEN", ())),
-            histories_key(_REG.histories))
+            histories_key(reg().histories))
 
 
 def scrub_info(context, cached: bool = False):
@@ -1949,7 +1954,7 @@ def step_list(context, around: int = 12) -> list:
 
             def label(k):                            # one position per operation
                 _seq, hid, i = groups[k][0]
-                h = _REG.histories.get(hid)
+                h = reg().histories.get(hid)
                 return h.entries[i].meta.get("label", "Step") if h else "Step"
         else:
             h = history_of(_ctx_active(context))
@@ -1987,7 +1992,7 @@ def set_global(context, on: bool) -> None:
     p = _scene_props(context)
     if p is not None:
         p.use_global = on
-    _REG.use_global = on
+    reg().use_global = on
     tag_redraw_all()
 
 
@@ -1995,7 +2000,7 @@ def set_preserve_modes(context, on: bool) -> None:
     p = _scene_props(context)
     if p is not None:
         p.preserve_modes = on
-    _REG.preserve_modes = on
+    reg().preserve_modes = on
 
 
 def set_morph_target(context) -> None:
@@ -2033,7 +2038,7 @@ def reset_history(context, obj) -> None:
 
 def reset_all(context) -> None:
     for ob in bpy.data.objects:
-        if _REG.history_for(obj_uid(ob) or "") is not None:
+        if reg().history_for(obj_uid(ob) or "") is not None:
             reset_history(context, ob)
 
 
@@ -2102,7 +2107,7 @@ def saved_prints() -> dict:
     opening the file can tell whether it was changed in a session without Hindsight."""
     tracked = datarec.tracked_uids()
     uids = set(tracked)
-    for h in _REG.histories.values():
+    for h in reg().histories.values():
         if h.entries:
             uids.update(h.members)
     out = {}
@@ -2160,7 +2165,7 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
         with_extras = ext or topo_extras_on(ob)
         before = meshio.read_snapshot(loaded, ob=ob, extras=with_extras)
         after = meshio.read_snapshot(ob.data, ob=ob, extras=with_extras)
-        step = Step(seq=_REG.new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(),
+        step = Step(seq=reg().new_seq(), label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(),
                     kind=TOPO, before=before, after=after)
         at = h.cursor
         removed = h.push(step)
@@ -2193,7 +2198,7 @@ def check_outside_changes(saved: dict) -> None:
         ob = idmap.find(u) or find_object(u)
         if ob is None or not isinstance(rec, dict):
             continue
-        h = _REG.history_for(u)
+        h = reg().history_for(u)
         fp = rec.get("mesh")
         if fp and isinstance(ob, bpy.types.Object) and ob.type == "MESH" and h is not None and h.entries:
             changed = mesh_changed(ob, fp)           # R045: hashed once (it was twice when unchanged)
@@ -2215,7 +2220,7 @@ def check_outside_changes(saved: dict) -> None:
                         prints[m] = mesh_fingerprint(o)
                 _journal("RESET", {"hist": h.uid, "mesh": prints})
                 for m in list(h.members):
-                    _REG.remove_object(m)
+                    reg().remove_object(m)
                 load_notes.append(("ERROR", OUTSIDE_MESH_TEXT.format(name=ob.name)))
                 ensure_state(ob, refresh=ob.mode != "EDIT")
                 continue
@@ -2231,7 +2236,7 @@ def check_outside_changes(saved: dict) -> None:
         # after the step just made, and the values to compare with next time are today's
         prints = saved_prints()
         for u in sorted(outside):
-            h = _REG.history_for(u)
+            h = reg().history_for(u)
             if h is not None:
                 _journal("META", {"hist": h.uid, "file_at": h.cursor})
         _journal("META", {"saved": {u: prints[u] for u in sorted(outside) if u in prints}})
@@ -2256,9 +2261,9 @@ def turn_off(context, obj) -> None:
     uid = obj_uid(obj, create=True)
     if uid in _STATES and obj.mode in RECORD_MODES and uid in _DIRTY:
         commit(obj)
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     if h is None:
-        h = _REG.create(uid)
+        h = reg().create(uid)
     h.enabled = False
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": False,
                       "morph_target": h.morph_target})
@@ -2267,8 +2272,8 @@ def turn_off(context, obj) -> None:
 
 def turn_on(context, obj) -> None:
     uid = obj_uid(obj, create=True)
-    _REG.disabled.discard(uid)
-    h = _REG.history_for(uid)
+    reg().disabled.discard(uid)
+    h = reg().history_for(uid)
     if h is not None:
         h.enabled = True
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
@@ -2292,13 +2297,13 @@ def turn_on(context, obj) -> None:
 
 def reset_and_turn_off(context, obj) -> None:
     uid = obj_uid(obj, create=True)
-    h = _REG.history_for(uid)
+    h = reg().history_for(uid)
     if h is not None:
         at = h.cursor
         h.reset()
         _journal("RESET", {"hist": h.uid, "at": at})
-        _REG.remove_object(uid)
-    _REG.disabled.add(uid)
+        reg().remove_object(uid)
+    reg().disabled.add(uid)
     _STATES.pop(uid, None)
     _DIRTY.pop(uid, None)
     tag_redraw_all()
@@ -2331,7 +2336,7 @@ def memory_stats() -> dict:
     with contextlib.suppress(Exception):
         ah = history_of(_ctx_active(bpy.context))
     gkey = (store._packer_key(packer), _ENFORCE_COUNT[0], id(_REG))   # read before any size
-    hs = _REG.all()
+    hs = reg().all()
     if len(_HIST_BYTES) > 2 * len(hs) + 16:
         _HIST_BYTES.clear()                          # histories gone: don't keep their sizes
     for h in hs:
@@ -2342,7 +2347,7 @@ def memory_stats() -> dict:
             active_b, active_s = b, len(h.entries)
     base = baseline_bytes()
     return {"total_bytes": total, "ram_bytes": total + base, "steps": steps,
-            "objects": len(_REG.by_object), "active_bytes": active_b, "active_steps": active_s}
+            "objects": len(reg().by_object), "active_bytes": active_b, "active_steps": active_s}
 
 
 def warnings_for(context, obj) -> list:

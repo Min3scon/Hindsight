@@ -866,6 +866,7 @@ _since_save = _ENGINE.journal_since_save
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
+    runtime.resume_hook = None
     _new_session()
     _J["unsaved"] = False
     runtime.set_registry(Registry())
@@ -996,6 +997,30 @@ _HANDLERS = (
 )
 
 
+def _resume() -> None:
+    """Go on with the open file's history after Hindsight is switched on. Blender keeps bpy.data closed inside every
+    register(), not only while it starts, so this waits for the first use or the next event (#396)."""
+    if runtime.resume_hook is None or not hasattr(bpy.data, "texts"):
+        return
+    runtime.resume_hook = None
+    text = bpy.data.texts.get(TEXT_NAME)
+    if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
+        # #125: another file was opened while Hindsight was off (no load handler ran), or it was never on:
+        # the session is that file's, never what is left of the one turned off in
+        on_load_post()
+    elif text is not None and PARTS_PROP in text and not _PROTECT["embed"]:
+        g, sid = text[PARTS_PROP], None
+        with contextlib.suppress(Exception):
+            sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
+        if sid and sid == getattr(runtime.reg(), "save_id", None):
+            _take_parts_back()  # #124: the session still holds the history unregister() put on the Text
+        else:
+            on_load_post()      # #11 review 2: a file opened while Hindsight was off: its parts are read
+    elif not _PROTECT["embed"]:
+        # #125: step parts unregister() handed over to a Text deleted since, in this file: their steps go
+        persist.take_back(runtime.reg(), lambda uid, i: None)
+
+
 def register() -> None:
     with contextlib.suppress(Exception):
         from .selfcheck import addon_version
@@ -1005,26 +1030,17 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
-    with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
-        text = bpy.data.texts.get(TEXT_NAME)
-        if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
-            # #125: another file was opened while Hindsight was off (no load handler ran), or it was never on:
-            # the session is that file's, never what is left of the one turned off in
-            on_load_post()
-        elif text is not None and PARTS_PROP in text and not _PROTECT["embed"]:
-            g, sid = text[PARTS_PROP], None
-            with contextlib.suppress(Exception):
-                sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
-            if sid and sid == getattr(runtime.reg(), "save_id", None):
-                _take_parts_back()  # #124: the session still holds the history unregister() put on the Text
-            else:
-                on_load_post()      # #11 review 2: a file opened while Hindsight was off: its parts are read
-        elif not _PROTECT["embed"]:
-            # #125: step parts unregister() handed over to a Text deleted since, in this file: their steps go
-            persist.take_back(runtime.reg(), lambda uid, i: None)
+    runtime.resume_hook = _resume
+    _resume()
+    if runtime.resume_hook is not None:
+        bpy.app.timers.register(_resume, first_interval=0)
 
 
 def unregister() -> None:
+    _resume()                   # switched off again at once: the Text's history is read first, or it is written empty below
+    runtime.resume_hook = None
+    if bpy.app.timers.is_registered(_resume):
+        bpy.app.timers.unregister(_resume)
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}

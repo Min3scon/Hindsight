@@ -39,8 +39,16 @@ if PAUSED:              # the new version waits for the restart: the file is sav
     bpy.ops.wm.read_homefile(use_empty=True)
     bpy.ops.wm.open_mainfile(filepath=path)
 import hindsight
-hindsight.register()
+from _bpy_restrict_state import RestrictBlend
+with RestrictBlend():               # as Blender switches every add-on on
+    hindsight.register()
 from hindsight.bl import runtime
+ob = bpy.context.view_layer.objects.active
+if ob.mode != "SCULPT":
+    bpy.ops.object.mode_set(mode="SCULPT")
+runtime.check_mode_transition()
+ob.data.vertices[0].co.x += 0.5
+runtime.commit(ob)                  # the first step after the update goes on the same history
 print("AFTER", [len(h.entries) for h in runtime.reg().histories.values()])
 '''
 
@@ -56,7 +64,7 @@ def _probe(mode, paused):
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     tail = (r.stdout[-1500:], r.stderr[-1500:])
     assert "BEFORE [3]" in r.stdout, tail
-    assert "AFTER [3]" in r.stdout, tail
+    assert "AFTER [4]" in r.stdout, tail
 
 
 def test_unsaved_steps_stay_in_a_file_whose_history_was_saved():

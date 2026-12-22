@@ -13,7 +13,7 @@ def _wheel():
     ext = {"win32": "win_", "darwin": "macosx_"}.get(sys.platform, "manylinux")
     arm = platform.machine().lower() in ("arm64", "aarch64")
     return next(w for w in glob.glob(os.path.join(ROOT, "hindsight", "wheels", "*.whl"))
-                if ext in w and any(a in w for a in (("arm64", "aarch64") if arm else ("amd64", "x86_64"))))
+                if ext in os.path.basename(w) and any(a in os.path.basename(w) for a in (("arm64", "aarch64") if arm else ("amd64", "x86_64"))))
 
 
 def _run(change="", before=""):
@@ -32,7 +32,8 @@ def _run(change="", before=""):
                 f"ENGINE = os.path.join(SITE, 'hindsight_native')\n{change}\n{before}\n"
                 "try:\n    from bl_ext.user_default.hindsight.core import native\n    print('LOADED')\n"
                 "except ImportError as err:\n    print(type(err).__name__, err, 'IMPORTED', 'hindsight_native' in sys.modules)\n")
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}      # a second engine there would be found
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
         assert r.returncode == 0, r.stderr[-1500:]
         return r.stdout.strip()
     finally:
