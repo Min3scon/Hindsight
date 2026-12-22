@@ -293,6 +293,17 @@ def _wrong_shapes(seen, wrong, count, what):
             print("SAID: WRONG SHAPE", wrong[-1], flush=True)
 
 
+def _where():
+    """One line a failure can be read from: each history's place and labels, and its mesh as a short number."""
+    rt, out = C.mod("runtime"), []
+    for h in rt._REG.histories.values():
+        ob = rt.find_object(next(iter(h.members), None))
+        if ob is not None and ob.type == "MESH":
+            out.append(f"{ob.name} {ob.mode} {h.cursor}/{len(h.entries)} {[e.label for e in h.entries][-6:]} "
+                       f"shape {hash(tuple(_coords(ob.name))) % 9973}{' loose' if getattr(h, 'loose', ()) else ''}")
+    return "; ".join(out)
+
+
 def _random(d, seed):
     broken, seen, wrong, count = [], {}, [], {"compared": 0, "loose": 0, "strokes": 0}
     acts = ("dup", "tab", "tab", "tab", "drag", "drag", "undo", "undo", "redo", "sculpt", "move", "delete")
@@ -301,18 +312,20 @@ def _random(d, seed):
     if not d.args.get("plain"):
         _watch_jumps(broken)
     rnd = random.Random(seed)
-    for n in range(200):
-        act = rnd.choice(acts)
+    fixed = [a.partition("*") for a in d.args.get("seq", "").split(",") if a]       # seq=sculpt,stroke,undo*3
+    for n in range(len(fixed) or 200):
+        act = fixed[n][0] if fixed else rnd.choice(acts)
+        times = int(fixed[n][2] or 1) if fixed else 0
         print(f"SAID: {seed}/{n} {act} {bpy.context.mode}", flush=True)
         if act == "tab":
-            yield from _key(d, "TAB", n=rnd.randint(1, 5))
+            yield from _key(d, "TAB", n=times or rnd.randint(1, 5))
         elif act == "drag":
             yield from _drag(d, rnd.randint(0, d.args.get("plain") is None and (C.info(d) or {}).get("len") or 0))
         elif act in ("undo", "redo"):
-            yield from _key(d, "Z", n=rnd.randint(1, 9), ctrl=True, shift=act == "redo")
+            yield from _key(d, "Z", n=times or rnd.randint(1, 9), ctrl=True, shift=act == "redo")
         elif act == "stroke":
             if bpy.context.mode == "SCULPT":
-                yield from C.real_stroke(d, rnd.randint(0, 1))
+                yield from C.real_stroke(d, times - 1 if fixed else rnd.randint(0, 1))
                 count["strokes"] += 1
                 yield 0.4
         elif act == "sculpt":
@@ -335,10 +348,12 @@ def _random(d, seed):
         if d.args.get("strokes"):
             yield 0.2
             _wrong_shapes(seen, wrong, count, f"{seed}/{n} {act}")
+            print("SAID: AT", _where(), flush=True)
     yield 0.6
     if d.args.get("strokes"):
         print("SAID: COUNT", count, flush=True)
         d.check("every mesh has the shape of the step its cursor names", not wrong, wrong[:6])
-        d.check("strokes were made and shapes compared", count["strokes"] > 5 and count["compared"] > 100, count)
+        if not fixed:
+            d.check("strokes were made and shapes compared", count["strokes"] > 5 and count["compared"] > 100, count)
     d.check("every jump that changed the scene ended in a full undo step", not broken, broken[:5])
     _whole(d, f"after 200 actions of seed {seed}")

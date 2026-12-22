@@ -91,6 +91,37 @@ def raising():
     print("ok  " if ok else "FAIL", "a jump that raises leaves the mark, the next one writes the mesh whole")
 
 
+def half_way():
+    """A jump that raised after its first step: the next one, also to the same place, starts from the recorded shape."""
+    global failed
+    key = KEYS[0]
+    at = shapes(key)
+    for goal in (1, 0, 3):
+        st = MeshState({"POINT": N}, {key: at[0].copy()})
+        h, states = History("u"), {"u": st}
+        for i in range(3):
+            h.push(Step(seq=i + 1, label="Stroke", mode="SCULPT", target="u", deltas=[D.diff(key, at[i], at[i + 1])]))
+        h.cursor = 0
+        h.sums["u"] = {i: [MeshState({"POINT": N}, {key: at[i].copy()}).checksums()] for i in range(4)}     # as recorded in this session
+        h.goto(1, states)
+        for e in h.entries:
+            e.pack()
+        good, h.entries[2].blob = h.entries[2].blob, b"damaged"
+        try:
+            h.goto(3, states)
+            raised = False
+        except Exception:
+            raised = h.cursor == 1
+        h.entries[2].blob = good
+        st.light[key][:] = at[2]             # as far as the engine can have come
+        h.loose.add("u")
+        changed = h.goto(goal, states)
+        ok = (raised and TOPO_MARK in changed["u"]
+              and np.array_equal(D.view_bits(states["u"].light[key]), D.view_bits(at[goal])))
+        failed += not ok
+        print("ok  " if ok else "FAIL", f"a jump to {goal} after one that raised half way gives the recorded shape")
+
+
 def two_meshes():
     """An object that changed its mesh can have either mesh's data at one place: both are recorded, a third isn't."""
     global failed
@@ -114,6 +145,7 @@ def two_meshes():
 
 
 raising()
+half_way()
 two_meshes()
 for key in KEYS:
     for start, goal in ((1, 3), (1, 0), (3, 2)):
