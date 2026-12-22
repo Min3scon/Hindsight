@@ -165,7 +165,7 @@ def drain_journal_writer() -> None:
         q.join()
     e, _JW["error"] = _JW["error"], None
     if e is not None:
-        log.error_once(("journal_writer", str(e)), f"crash-recovery file error: {e}", e)
+        log.error_once(("journal_writer", str(e)), f"crash recovery file error: {e}", e)
 
 
 def _stop_journal_writer() -> None:
@@ -187,7 +187,7 @@ def _close_journal(remove_untitled: bool = False) -> None:
         try:
             j.close()
         except Exception as e:
-            guard.fail("saving", e, "could not close the crash-recovery file")
+            guard.fail("saving", e, "could not close the crash recovery file")
         if remove_untitled and path == journal_path(""):
             with contextlib.suppress(OSError):
                 os.remove(path)
@@ -598,7 +598,7 @@ def on_save_post(*args) -> None:
             if not _J["unsaved"]:       # else the journal of the path stays as it was, and the session unsaved (#128)
                 _carry_journal(path)
         except Exception as e:
-            guard.fail("saving", e, "crash-recovery file error on save")
+            guard.fail("saving", e, "crash recovery file error on save")
         _take_parts_back()
         return
     if not _parts_all_there():
@@ -626,7 +626,7 @@ def on_save_post(*args) -> None:
         j.truncate(0)            # everything before this point is in the saved file
         _mark_saved(j, path, getattr(runtime.reg(), "save_id", None))
     except Exception as e:
-        guard.fail("saving", e, "crash-recovery file error on save")
+        guard.fail("saving", e, "crash recovery file error on save")
     _take_parts_back()
     _drop_save_notes()                 # the history is stored: an earlier save's failure no longer holds
     if _MOVED_IN["folder"] and os.path.isdir(persist.sidecar_dir(path)):
@@ -908,7 +908,7 @@ def on_load_post(*args) -> None:
             # without recovery the journal is emptied below in any case (not kept): R067 lets it go now
             j = _open_journal(path, keep=recover, discard=not recover)
         except Exception as e:
-            guard.fail("loading", e, "could not open the crash-recovery file")
+            guard.fail("loading", e, "could not open the crash recovery file")
     else:
         _close_journal(remove_untitled=True)
 
@@ -950,7 +950,7 @@ def on_load_post(*args) -> None:
             j.truncate(0)
             _mark_saved(j, path, getattr(reg, "save_id", None) if reg is not None else None)
         except Exception as e:
-            guard.fail("loading", e, "crash-recovery file error on load")
+            guard.fail("loading", e, "crash recovery file error on load")
 
     if reg is not None:
         with contextlib.suppress(Exception):

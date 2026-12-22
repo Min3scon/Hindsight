@@ -352,7 +352,7 @@ class HINDSIGHT_OT_self_check(bpy.types.Operator):
 
 class HINDSIGHT_OT_copy_diagnostics(bpy.types.Operator):
     bl_idname = "hindsight.copy_diagnostics"
-    bl_label = "Copy Diagnostics"
+    bl_label = "Copy diagnostics"
     bl_description = "Copy versions, settings and recent log lines to the clipboard for a bug report"
 
     def execute(self, context):

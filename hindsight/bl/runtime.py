@@ -216,7 +216,7 @@ def _journal(rtype, header, payload_fn=None):
         try:
             journal_hook(rtype, header, payload_fn)
         except Exception as e:  # never break recording because of IO
-            log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+            log.error_once(("journal", str(e)), f"crash recovery file error: {e}", e)
 
 
 _FRESH_UIDS: set = set()     # ids given out for recording that may never happen (see drop_unused_uids)
