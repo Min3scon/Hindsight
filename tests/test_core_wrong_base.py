@@ -1,0 +1,71 @@
+"""A difference is applied only to the data it was made from. Here the cursor says step 1 while the data has the shape
+of step 3 (seen after a quick run of Blender's undo): a jump must end in exactly the recorded shape, or refuse and
+leave data and cursor as they were. Never a third shape. No bpy.
+
+Run: python tests/test_core_wrong_base.py (or tests/run_tests.py).
+"""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import numpy as np
+
+from hindsight.core import delta as D
+from hindsight.core.history import History, MeshState
+from hindsight.core.types import Step, key_dtype, key_width
+
+N = 500
+KEYS = ("position|POINT|FLOAT_VECTOR", ".sculpt_mask|POINT|FLOAT", ".sculpt_face_set|POINT|INT",
+        "attr|POINT|FLOAT_COLOR", "sk:Key 1|POINT|FLOAT_VECTOR", "vg:Group|POINT|FLOAT")
+failed = 0
+
+
+def shapes(key):
+    """What the channel holds at steps 0 to 3; each step changes some elements of the one before."""
+    rng = np.random.default_rng(7)
+    a = (rng.random(N * key_width(key)) * 9).astype(key_dtype(key))
+    out = [a]
+    for _ in range(3):
+        b = out[-1].copy()
+        i = rng.choice(b.size, b.size // 3, replace=False)
+        b[i] = (rng.random(i.size) * 9 - 4).astype(b.dtype)
+        out.append(b)
+    return out
+
+
+def case(key, start, goal, packed):
+    global failed
+    at = shapes(key)
+    st = MeshState({"POINT": N}, {key: at[0].copy()})
+    h, states = History("u"), {"u": st}
+    for i in range(3):
+        h.push(Step(seq=i + 1, label="Stroke", mode="SCULPT", target="u", deltas=[D.diff(key, at[i], at[i + 1])]))
+    h.cursor = 0
+    for p in (1, 2, 3, 2, 1, 0, start):                       # every position seen once, all right
+        h.goto(p, states)
+        assert np.array_equal(D.view_bits(st.light[key]), D.view_bits(at[p])), "the recording itself is wrong"
+    if packed:
+        for e in h.entries:
+            e.pack()
+    wrong = 3 if start != 3 else 1
+    st = states["u"] = MeshState({"POINT": N}, {key: at[wrong].copy()})      # read again: another step's shape
+    try:
+        h.goto(goal, states)
+        want, cursor = at[goal], goal
+    except ValueError:
+        want, cursor = at[wrong], start
+    got = states["u"].light[key]
+    bad = int((D.view_bits(got) != D.view_bits(want)).sum())
+    ok = bad == 0 and h.cursor == cursor
+    failed += not ok
+    with np.errstate(all="ignore"):
+        big = np.abs(got.astype(np.float64))
+    print(f"{'ok  ' if ok else 'FAIL'} {key.split('|')[0]:16} cursor {start}, shape of {wrong}, jump to {goal}, "
+          f"{'packed' if packed else 'raw'}: {bad} of {got.size} values wrong, largest {np.nanmax(big):.3g}, "
+          f"not finite {int((~np.isfinite(big)).sum())}")
+
+
+for key in KEYS:
+    for start, goal in ((1, 3), (1, 0), (3, 2)):
+        for packed in (False, True):
+            case(key, start, goal, packed)
+print("RESULT", "FAIL" if failed else "PASS", failed, "wrong")
+sys.exit(1 if failed else 0)

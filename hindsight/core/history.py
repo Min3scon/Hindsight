@@ -168,6 +168,16 @@ class MeshState:
         return Snapshot(dict(self.counts), {k: v.copy() for k, v in self.arrays.items()})
 
 
+def _sums(st) -> dict:
+    """{channel: checksum} of a mesh state's channels (not the topology: no difference is ever applied to it)."""
+    from .topopack import TOPO_KEYS, hash_of
+    return {k: hash_of(a) for k, a in st.light.items() if k not in TOPO_KEYS}
+
+
+def _agree(a: dict, b: dict) -> bool:
+    return all(a[k] == b[k] for k in a.keys() & b.keys())
+
+
 def _share_chain(prev: Entry, step: Step) -> None:
     """A TOPO step's `before` is the mesh the TOPO step before it left (its `after`): where the two
     are bit for bit the same, the new step holds the older step's arrays, not a second copy of them.
@@ -187,6 +197,10 @@ def _share_chain(prev: Entry, step: Step) -> None:
             step.before.arrays[key] = b
 
 
+class WrongBase(ValueError):
+    """The data isn't what the steps to cross were made from, and that can't be made again. Nothing was changed."""
+
+
 class History:
     """Undo timeline of one object (or of several after a join)."""
 
@@ -197,6 +211,8 @@ class History:
         self.cursor = 0
         self.enabled = True
         self.morph_target = None
+        self.sums = {}          # target -> {position id: {channel: checksum}} of the positions seen, this session only
+        self.first = 0          # id of position 0: the seq of the last step dropped before it
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
     def __len__(self) -> int:
@@ -245,6 +261,7 @@ class History:
         n = max(0, min(int(n), len(self.entries)))
         if n == 0:
             return 0
+        self.first = self.entries[n - 1].seq
         del self.entries[:n]
         self.cursor = max(0, self.cursor - n)
         if self.morph_target is not None:
@@ -273,9 +290,56 @@ class History:
             forward = pos > cur
             order = range(cur, pos) if forward else range(cur - 1, pos - 1, -1)
             entries = [self.entries[i] for i in order]
+            for target in {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states):
+                if self._right_base(target, states[target]):
+                    changed[target] = {TOPO_MARK}        # the mesh holds something else: written whole
             self._cross_runs(_native.ENGINE.apply_steps, entries, forward, states, join_hook, changed)
+            for target in changed:
+                if target in states:
+                    self.note(target, states[target], pos)
         self.cursor = pos
         return changed
+
+    def _id(self, pos: int) -> int:
+        return self.entries[pos - 1].seq if pos else self.first
+
+    def note(self, target: str, st, pos: int | None = None) -> None:
+        """st holds target's data as recorded at pos (the cursor): remember what that looks like."""
+        self.sums.setdefault(target, {})[self._id(self.cursor if pos is None else pos)] = _sums(st)
+
+    def _right_base(self, target: str, st) -> bool:
+        """The one check before differences are applied: is st the data of the cursor's position? If it isn't, that
+        data is made again in st, from the nearest position whose whole data is at hand (st itself when it is another
+        position's, or a step's snapshot). True if it had to be; WrongBase, with st as it was, if it can't be."""
+        seen, cur, now = self.sums.get(target, {}), self.cursor, _sums(st)
+        want = seen.get(self._id(cur))
+        if want is None or _agree(now, want):
+            return False
+        starts = []
+        for p in range(len(self.entries) + 1):
+            if (s := seen.get(self._id(p))) is not None and _agree(now, s):
+                starts.append((abs(p - cur), p, None))
+        for i, e in enumerate(self.entries):
+            if e.target == target and e.meta.get("kind") == TOPO:
+                starts += [(abs(i - cur), i, "before"), (abs(i + 1 - cur), i, "after")]
+        for _far, p, side in sorted(starts, key=lambda s: s[0]):
+            tmp = MeshState(st.counts, {k: v.copy() for k, v in st.light.items()})
+            if side is not None:
+                snap = getattr(self.entries[p].load(), side)
+                if snap is None:
+                    continue
+                tmp.set_snapshot(snap)
+                p += side == "after"
+            path = [self.entries[i] for i in (range(p, cur) if p < cur else range(p - 1, cur - 1, -1))]
+            path = [e for e in path if e.target == target]
+            if any(e.meta.get("kind", DELTA) not in (DELTA, DATA, TOPO) for e in path):
+                continue
+            self._cross_runs(_native.ENGINE.apply_steps, path, p < cur, {target: tmp}, None, {})
+            if _agree(_sums(tmp), want):
+                topo = {} if side is None else tmp.arrays
+                st.set_snapshot(Snapshot(dict(tmp.counts), {**st.arrays, **topo, **tmp.light}))
+                return True
+        raise WrongBase(f"{target}: the data is not that of step {cur}")
 
     @staticmethod
     def _cross_runs(run, entries: list, forward: bool, states: dict, join_hook, changed: dict) -> None:
