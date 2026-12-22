@@ -10,7 +10,7 @@ warm), analyse (an untimed export with a lossless master: repeats, changed block
 table. Every result is a JSON line in DIR/results.jsonl. Run time and floors with nothing else running on the PC.
 Needs Unity 6000.0.56f1, a graphics card and ffmpeg with libx264 on PATH.
 """
-import argparse, json, os, pathlib, re, shutil, statistics, subprocess, sys, threading, time
+import argparse, json, os, pathlib, re, shutil, statistics, subprocess, sys, tempfile, threading, time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 UNITY = os.environ.get("UNITY_EXE") or os.path.join(os.environ.get("ProgramFiles", ""), "Unity", "Hub", "Editor", "6000.0.56f1", "Editor", "Unity.exe")
@@ -27,12 +27,19 @@ def cells(args):
             yield frames, camera
 
 
+def replace_tree(source, target):
+    if source.exists():
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(source, target)
+
+
 def unity(args, method, **env):
     project, log = args.work / args.pipeline, args.work / f"{args.pipeline}-{method}-{time.strftime('%H%M%S')}.log"
     cmd = [UNITY, "-projectPath", str(project), "-logFile", str(log), "-executeMethod",
            "Hindsight.Editor.Tests.TimelapseExportBench." + method] + ([] if args.window else ["-batchmode"])
     values = {"HSVB_" + k: str(v) for k, v in env.items()}
     print("unity", method, args.pipeline, env, flush=True)
+    replace_tree(project / ".hindsight-built", project / ".hindsight")   # opening a scene records a step: every run gets the history as built
     results = args.work / "results.jsonl"
     before = results.stat().st_size if results.exists() else 0
     process = subprocess.Popen(cmd, env={**os.environ, **values, "HSVB_OUT": str(args.work), "HSVB_PIPELINE": args.pipeline})
@@ -47,6 +54,8 @@ def unity(args, method, **env):
     if code:
         text = log.read_text("utf-8", "replace") if log.exists() else ""
         sys.exit(f"{method} failed ({code}), log {log}\n" + "\n".join(re.findall(r".*(?:HSVB failed|error CS|Aborting batchmode).*", text)[:10]))
+    if method == "Build":
+        replace_tree(project / ".hindsight", project / ".hindsight-built")
 
 
 def watch(pid, samples):
@@ -57,7 +66,7 @@ def watch(pid, samples):
     try:
         editor = psutil.Process(pid)
         for line in card.stdout:
-            helpers = [p for p in editor.children() if p.name().lower().startswith("ffmpeg")]
+            helpers = [p for p in editor.children(recursive=True) if p.name().lower().startswith("ffmpeg")]
             samples.append((time.time(), editor.memory_info().rss / 1e6, sum(p.memory_info().rss for p in helpers) / 1e6, *map(float, line.split(","))))
     except psutil.NoSuchProcess:
         pass
@@ -178,6 +187,16 @@ def table(rows):
 
 
 def selftest():
+    with tempfile.TemporaryDirectory() as folder:
+        built, live = pathlib.Path(folder, "built"), pathlib.Path(folder, "live")
+        live.mkdir()
+        (live / "grown").touch()
+        replace_tree(built, live)
+        assert (live / "grown").exists()
+        built.mkdir()
+        (built / "journal").touch()
+        replace_tree(built, live)
+        assert [f.name for f in live.iterdir()] == ["journal"]
     run = dict(kind="export", name="x", cold=True, started=100, total_ms=2000, first_frame_ms=500, bytes=21_000_000, drawn=10, written=8, longest_block_ms=5, stages=dict.fromkeys(STAGES, 10))
     run = loads(run, [(99, 9e9, 0, 99, 99, 0), (100, 10, 1, 20, 0, 700), (101, 30, 2, 40, 0, 800), (103, 9e9, 0, 99, 99, 0)])
     text = table([run, {**run, "cold": False, "total_ms": 1000}, {**run, "cold": False, "total_ms": 3000}, dict(kind="ssim", name="x", ssim=0.99),
