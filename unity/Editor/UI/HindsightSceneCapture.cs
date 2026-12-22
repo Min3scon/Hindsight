@@ -314,8 +314,10 @@ namespace Hindsight.Editor
                 EditorSceneManager.sceneSaved += OnSceneSaved;
                 EditorApplication.update += CompactWhenIdle;
                 EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+                bool onlyUnread = captureError == null;
                 captureError = null;
-                if (failures <= 1 && retryAt == 0) Notice = null; // it came back before: only a step recorded since proves it is over
+                // An error that came back before: only a step recorded since proves it is over. An unreadable object: this whole read does.
+                if (retryAt == 0 && (failures <= 1 || onlyUnread)) Notice = null;
                 NotifyStatusChanged();
                 Tell(() => CaptureSessionChanged?.Invoke());
                 Tell(() => HistoryChanged?.Invoke());
@@ -1995,7 +1997,8 @@ namespace Hindsight.Editor
         private static readonly HashSet<string> said = new HashSet<string>(StringComparer.Ordinal);
         private static int failures;
         private static double failedAt, retryAt, saidAt;
-        private static bool unreadAtStart;
+        private static bool unreadAtStart, assetUnread;
+        private static readonly HashSet<UnityEngine.Object> unread = new HashSet<UnityEngine.Object>();
 
         /// <summary>What the Hindsight window says about the last error, until recording works again; null when it does.</summary>
         public static string Notice { get; private set; }
@@ -2019,11 +2022,27 @@ namespace Hindsight.Editor
             string text = "Hindsight could not read " + (target != null ? "'" + target.name + "'" : "a setting or asset")
                 + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")";
             Say(text, false, target != null ? "read " + target.name : null); // once per object, also when its message changes
+            if (target != null) unread.Add(target);
             return text;
         }
 
         internal static void AssetNotRead(string path, Exception exception)
-            => RetryLater("Hindsight could not read " + path + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")");
+        {
+            assetUnread = true;
+            RetryLater("Hindsight could not read " + path + ", so its latest change isn't recorded yet. Everything else is. (" + exception.Message + ")");
+        }
+
+        /// <summary>Objects are all that is missing and not one of them can be read yet: starting again would read every
+        /// scene, which is felt, and find nothing new.</summary>
+        private static bool NothingNewToRead()
+        {
+            if (!Active || captureError != null || assetUnread) return false;
+            unread.RemoveWhere(target => target == null);
+            foreach (UnityEngine.Object target in unread)
+                try { HindsightPropertyValues.Read(target); return false; }
+                catch (Exception) { } // said already
+            return unread.Count > 0;
+        }
 
         /// <summary>A window or tool that listens fails: the recorder and its step are fine.</summary>
         private static void Tell(Action listeners)
@@ -2068,15 +2087,18 @@ namespace Hindsight.Editor
         {
             // An operation still being gathered commits first; Animation Mode's sampled poses are no edits.
             if (EditorApplication.timeSinceStartup < retryAt || (pending && captureError == null) || AnimationMode.InAnimationMode()) return;
-            RetryNow();
+            RetryNow(due: true);
         }
 
-        private static void RetryNow()
+        private static void RetryNow(bool due = false)
         {
             if (retryAt == 0 || configuring || Suspended || HindsightTimelineReplay.IsPreviewing || PlayModeChanging
                 || EditorApplication.isPlayingOrWillChangePlaymode) return;
             retryAt = 0;
+            if (due && NothingNewToRead()) { RetryLater(Notice); return; }
             EditorApplication.update -= RetryWhenDue;
+            unread.Clear();
+            assetUnread = false;
             StopCapture();
             Configure();
         }

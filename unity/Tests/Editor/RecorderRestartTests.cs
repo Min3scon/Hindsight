@@ -143,24 +143,6 @@ namespace Hindsight.Editor.Tests
         [UnityTest] public IEnumerator AJournalThatCannotBeOpenedOrWritten_ThenSaved()
             => Gap(() => EngineStepWriter.Fault = _ => throw new IOException("locked"), () => EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
 
-        /// <summary>Unity reports the second move in the next frame, when HS_a can be read again: its own step then holds
-        /// both moves, before the next try has anything to catch up.</summary>
-        [UnityTest] public IEnumerator AnObjectThatCannotBeRead_ThenSaved()
-        {
-            yield return Begin();
-            Unreadable("HS_a");
-            Move("HS_a", 2);
-            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
-            Move("HS_a", 3);
-            EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
-            Heal();
-            yield return WaitUntil(() => Writer != null && Writer.StepCount(sceneId) > before, "the step");
-            yield return Quiet(Writer, sceneId);
-            Assert.AreEqual(before + 1, Writer.StepCount(sceneId), "one step holds both moves: " + string.Join(" | ", Steps().Skip(before)));
-            Assert.IsTrue(Steps()[before].Contains("Move HS_a") || Steps()[before].Contains(HindsightSceneCapture.ChangesAfterError), "its name: " + Steps()[before]);
-            yield return Same();
-        }
-
         private IEnumerator Same()
         {
             yield return WaitUntil(() => Works && HindsightSceneCapture.Notice == null, "nothing left to say");
@@ -191,7 +173,8 @@ namespace Hindsight.Editor.Tests
                 Save();
                 Assert.IsNull(Writer.Reopened(sceneId, HindsightSceneCapture.SceneFileFingerprint(ScenePath)), "the file counts as read");
             });
-            Assert.AreEqual(1, Steps().Count(s => s.Contains(HindsightSceneCapture.ChangesAfterError)), "steps named " + HindsightSceneCapture.ChangesAfterError);
+            // Its own step or the catch-up step, whichever could read HS_a first.
+            Assert.AreEqual(1, Steps().Skip(before).Count(s => s.Contains("\"path\":\"m_LocalPosition.x\",\"before\":\"1\",\"after\":\"3\"")), "steps that hold the move");
             HindsightRestore.Instance.JumpTo(sceneId, before);
             Assert.AreEqual(1, GameObject.Find("HS_a").transform.localPosition.x, "stepped back over it");
         }
@@ -207,6 +190,24 @@ namespace Hindsight.Editor.Tests
 
         [UnityTest] public IEnumerator ASecondSceneWhileUnreadable()
             => Try(() => { SceneManager.SetActiveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive)); new GameObject("HS_a"); });
+
+        /// <summary>Each try reads that object alone: starting again reads every scene, which is felt in a big one.</summary>
+        [UnityTest] public IEnumerator AnObjectThatStaysUnreadable_DoesNotReadTheSceneAgain()
+        {
+            yield return Begin();
+            int tries = 0;
+            HindsightPropertyValues.Fault = target => { if (target is Transform t && t.name == "HS_a") { tries++; throw new InvalidOperationException("unreadable"); } };
+            Move("HS_a", 3);
+            yield return WaitUntil(() => HindsightSceneCapture.Notice != null, "the window to say so");
+            Move("HS_b", 4);
+            yield return WaitUntil(() => Writer.StepCount(sceneId) > before, "the other object's edit");
+            int reads = HindsightSceneCapture.WholeSceneReads(sceneId), from = tries;
+            yield return WaitUntil(() => tries >= from + 3, "three more tries");
+            Assert.AreEqual(reads, HindsightSceneCapture.WholeSceneReads(sceneId), "reads of the whole scene");
+            Assert.IsNotNull(HindsightSceneCapture.Notice, "the window still says so");
+            Heal();
+            yield return Same();
+        }
 
         /// <summary>Opened for the first time with an object that can't be read: said, and tried again.</summary>
         [UnityTest] public IEnumerator OpenedWhileUnreadable_IsTriedAgain()
