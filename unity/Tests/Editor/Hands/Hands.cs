@@ -45,7 +45,7 @@ namespace Hindsight.Editor.Tests
             MethodInfo get = Debugger.GetMethod("GetDrawInstructions", Any);
             var list = (IList)Activator.CreateInstance(get.GetParameters()[0].ParameterType);
             Call(null, Debugger, "DebugWindow", view);
-            try { Repaint(w); get.Invoke(null, new object[] { list }); }
+            try { Repaint(w); get.Invoke(null, get.GetParameters().Length == 1 ? new object[] { list } : new object[] { list, false }); }
             finally { Call(null, Debugger, "StopDebugging"); }
             return list.Cast<object>().Select(i => new Drawn
             {

@@ -71,7 +71,7 @@ namespace Hindsight.Editor.Tests
         {
             ["colours"] = "opens Unity's object picker, a window of Unity's own",
             ["Center Point (Optional)"] = "takes an object from Unity's own picker or a drag from the Hierarchy",
-            ["Report a problem"] = "opens the web browser",
+            ["Report a bug"] = "opens the web browser",
         };
 
         private EditorWindow window;
@@ -105,7 +105,7 @@ namespace Hindsight.Editor.Tests
             if (HindsightTimelapseExport.IsRunning) HindsightTimelapseExport.Cancel();
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             EditorJsonUtility.FromJsonOverwrite(prefsWere, HindsightSettings.Preferences);
-            Skin(skinWas);
+            yield return Skin(skinWas);
             if (window != null && !(window is SceneView)) window.Close();
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.DeleteAsset(Folder);
@@ -124,10 +124,12 @@ namespace Hindsight.Editor.Tests
             yield return Hands.Settle(8);
         }
 
-        private static void Skin(int dark)
+        /// <summary>Unity switches the theme some frames after it is asked to.</summary>
+        private static IEnumerator Skin(int dark)
         {
-            if (EditorGUIUtility.isProSkin == (dark == 1)) return;
+            if (EditorGUIUtility.isProSkin == (dark == 1)) yield break;
             InternalEditorUtility.SwitchSkinAndRepaintAllViews();
+            for (int i = 0; i < 120 && EditorGUIUtility.isProSkin != (dark == 1); i++) yield return null;
         }
 
         private IEnumerator Open(Place place, float width = 420, float height = 640)
@@ -155,7 +157,7 @@ namespace Hindsight.Editor.Tests
             if (!System.Text.RegularExpressions.Regex.Matches(view.Counter.text, @"\d+").Cast<System.Text.RegularExpressions.Match>().Any(m => int.Parse(m.Value) >= 5))
                 Assert.That(EditorApplication.ExecuteMenuItem(Tools + TimelineTexts.GlobalToggle));
             yield return Hands.Settle();
-            yield return Hands.Click(window, "◀", times: 2);
+            if (Now("◀")) yield return Hands.Click(window, "◀", times: 2);   // reopened at step 0 there is nothing before it
         }
 
         /// <summary>What a person could tell apart: settings, clipboard, preview, export, and (all) every text on show.</summary>
@@ -260,7 +262,7 @@ namespace Hindsight.Editor.Tests
         public IEnumerator Window_LooksRight([Values(Place.Timeline, Place.Preferences, Place.Settings, Place.SceneView)] Place place,
             [Values(240, 420, 1800)] int width, [Values(0, 1)] int dark)
         {
-            Skin(dark);
+            yield return Skin(dark);
             yield return Open(place, width, 420);
             Assert.AreEqual(dark == 1, EditorGUIUtility.isProSkin, "the theme didn't switch");
             Hands.Picture(window, $"{place} {width} {(dark == 1 ? "dark" : "light")}");
@@ -277,6 +279,93 @@ namespace Hindsight.Editor.Tests
                 if (no != null) bad.Add(no);
             }
             Assert.That(bad, Is.Empty, string.Join("\n", bad));
+        }
+
+        private static string Cubes() => string.Join(" ", GameObject.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None)
+            .OrderBy(m => m.name).Select(m => m.name + m.transform.position));
+
+        /// <summary>The questions that delete steps, answered yes: steps go, the scene stays as it is.
+        /// "Remove Hindsight data" is not answered yes: it takes the package's data away under the other tests.</summary>
+        [UnityTest]
+        public IEnumerator DeletingSteps_Accepted([Values("Delete earlier steps", "Clear history", "Clear Recorded Timeline")] string what)
+        {
+            yield return Open(Place.Timeline);
+            if (what != "Delete earlier steps" && HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            yield return Hands.Settle();
+            int steps = Steps(); string cubes = Cubes();
+            if (what == "Clear Recorded Timeline")
+            {
+                window.Close();
+                yield return Open(Place.Settings);
+                NativeHands.Expect("Clear history", "OK");
+                yield return Hands.Click(window, what);
+                Hands.Picture(window, what + " accepted, settings");
+                window.Close();
+                HindsightTimelineWindow.Open();
+                window = EditorWindow.GetWindow<HindsightTimelineWindow>();
+            }
+            else
+            {
+                NativeHands.Expect(what);
+                Assert.That(EditorApplication.ExecuteMenuItem(Tools + what), "the menu entry is greyed out");
+            }
+            yield return Hands.Settle(20);
+            NativeHands.Check();
+            Hands.Picture(window, what + " accepted");
+            Assert.That(Steps(), Is.LessThan(steps), "no step went");
+            Assert.AreEqual(cubes, Cubes(), "the scene changed");
+            Assert.That(HindsightSceneCapture.LastError, Is.Null);
+        }
+
+        /// <summary>The last number of the counter ("4 / 6"), 0 when there is none.</summary>
+        private int Steps() => System.Text.RegularExpressions.Regex.Matches(((HindsightTimelineWindow)window).View.Counter.text, @"\d+")
+            .Cast<System.Text.RegularExpressions.Match>().Select(m => int.Parse(m.Value)).LastOrDefault();
+
+        [UnityTest]
+        public IEnumerator StepRow_GoesToItsStep()
+        {
+            yield return Open(Place.Timeline);
+            string row = window.rootVisualElement.Q("steps").Query<TextElement>().ToList().Select(t => t.text).FirstOrDefault(t => t.EndsWith("Start"));
+            Assert.That(row, Is.Not.Null, "no Start row; it shows: " + Hands.Texts(window));
+            yield return Hands.Click(window, row);
+            Hands.Picture(window, "Step row Start");
+            Assert.That(((HindsightTimelineWindow)window).View.Counter.text, Does.StartWith("0"));
+            Assert.That(HindsightTimelineReplay.IsPreviewing);
+        }
+
+        [UnityTest]
+        public IEnumerator Inspector_StepsBackAndForward([Values(280, 420)] int width)
+        {
+            Selection.activeGameObject = GameObject.Find("Cube 0");
+            window = EditorWindow.GetWindow(typeof(EditorWindow).Assembly.GetType("UnityEditor.InspectorWindow"));
+            window.position = new Rect(60, 60, width, 640);
+            yield return Hands.Settle(20);
+            Hands.Picture(window, $"Inspector {width}");
+            string newest = Hands.Texts(window);
+            yield return Hands.Click(window, TimelineTexts.StepBack);
+            Hands.Picture(window, $"Inspector {width} step back");
+            Assert.AreNotEqual(newest, Hands.Texts(window), "Step back did nothing");
+            yield return Hands.Click(window, TimelineTexts.StepForward);
+            Assert.AreEqual(newest, Hands.Texts(window), "Step forward didn't come back");
+        }
+
+        [UnityTest]
+        public IEnumerator SceneViewStrip_ScrubsAndEscapeLeaves()
+        {
+            yield return Open(Place.SceneView, 900);
+            Vector2 label = default;
+            yield return Hands.Reach(window, "Hindsight", false, x => label = x);
+            Vector2 at = label + new Vector2(70, 0);   // the strip starts right of its name
+            Hands.Send(window, EventType.MouseDown, at);
+            Hands.Send(window, EventType.MouseDrag, at + new Vector2(60, 0), 1, new Vector2(60, 0));
+            Hands.Send(window, EventType.MouseUp, at + new Vector2(60, 0));
+            yield return Hands.Settle();
+            Hands.Picture(window, "Scene view scrubbed");
+            Assert.That(HindsightTimelineReplay.IsPreviewing, "the strip didn't react");
+            Hands.Key(window, KeyCode.Escape);
+            yield return Hands.Settle();
+            Hands.Picture(window, "Scene view after Escape");
+            Assert.That(HindsightTimelineReplay.IsPreviewing, Is.False, "Escape didn't leave the past");
         }
 
         [UnityTest]
