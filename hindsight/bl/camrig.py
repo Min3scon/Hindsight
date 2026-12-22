@@ -306,10 +306,35 @@ def _user_lights() -> list:
     return [ob for ob in bpy.data.objects if ob.type == "LIGHT" and not ob.hide_render and not rigmark.is_rig(ob)]
 
 
+WORLD = "_hindsight_world"       # on the scene while a render has it: the user's worlds, each a real user
+
+
+def _worlds(scene) -> list:
+    """(key on the scene, owner, property) of every world the scene renders with."""
+    return [(WORLD, scene, "world")] + [(f"{WORLD}{i}", vl, "world_override")
+                                        for i, vl in enumerate(scene.view_layers) if hasattr(vl, "world_override")]
+
+
+def _own_world():
+    """A plain grey world, as in a new file: the user's would tint the model."""
+    w = bpy.data.worlds.new("Hindsight World")
+    if bpy.app.version < (5, 0, 0):                    # Blender 5 always uses the nodes
+        w.use_nodes = True
+    nt = w.node_tree
+    nt.nodes.clear()
+    bg, out = nt.nodes.new("ShaderNodeBackground"), nt.nodes.new("ShaderNodeOutputWorld")
+    bg.inputs[0].default_value = (0.05, 0.05, 0.05, 1.0)
+    nt.links.new(bg.outputs[0], out.inputs[0])
+    return w
+
+
 def begin(scene, first: int, last: int, step: int) -> None:
     """Set the scene up for a time-lapse render of frames first to last. `step`: where the history is."""
     sh = scene.hindsight
+    with runtime.suspended():
+        world = _own_world() if sh.movie_lighting else None
     scene[STATE] = json.dumps({
+        "own world": world.name if world is not None else "",
         "camera": scene.camera.name_full if scene.camera is not None else "",
         "markers": [[i, m.camera.name_full] for i, m in enumerate(scene.timeline_markers) if m.camera is not None],
         "lights": [ob.name_full for ob in _user_lights()] if sh.movie_lighting else [],
@@ -317,6 +342,14 @@ def begin(scene, first: int, last: int, step: int) -> None:
         "now": [scene.frame_current, scene.frame_subframe],
         "lock": scene.render.use_lock_interface,
         "step": step})
+    if world is not None:
+        with runtime.suspended():
+            for key, owner, prop in _worlds(scene):
+                theirs = getattr(owner, prop)
+                if theirs is not None:
+                    scene[key] = theirs                # a file saved now, or after a crash, keeps it
+                    setattr(owner, prop, None)
+            scene.world = world
     if sh.movie_camera:
         with runtime.suspended():
             for m in scene.timeline_markers:       # a bound marker switches the camera on any frame change,
@@ -353,6 +386,12 @@ def finish(scene) -> bool:
         for name in was["lights"]:
             if name in obs:
                 obs[name].hide_render = False
+        if was.get("own world"):
+            for key, owner, prop in _worlds(scene):
+                setattr(owner, prop, scene.pop(key, None))
+            own = bpy.data.worlds.get(was["own world"])
+            if own is not None:
+                bpy.data.worlds.remove(own)
         scene.frame_start, scene.frame_end = was["range"]
         scene.render.use_lock_interface = was["lock"]
         del scene[STATE]
@@ -1113,12 +1152,21 @@ def _is_sheet(ob, dg) -> bool:
     return bool(np.linalg.norm(area @ normal.reshape(-1, 3)) > 0.4 * area.sum())
 
 
+def _table(objs, key) -> bool:
+    """Something stands wholly under this flat object: a table top, a shelf or an upper storey, no floor."""
+    lo, hi = np.asarray(objs[key][2], np.float64)
+    wide = float((hi - lo).max())
+    return hi[2] - lo[2] <= 0.05 * wide and any(
+        b is not None and b[1][2] <= hi[2] + 1e-4 * wide and (b[0][2] + b[1][2]) * 0.5 < lo[2]
+        for k, (_ob, _e, b) in objs.items() if k != key)
+
+
 def _floors(objs, basis, tx, ty, dg) -> set:
-    """Keys of the floors and backdrops among the objects of one step: {key: (object, extents)}."""
+    """Keys of the floors and backdrops among the objects of one step: {key: (object, extents, bounds)}."""
     def size(e):
         return framing.fit(e, basis, tx, ty)["depth"]
     out, rest = set(), None
-    for key, (ob, e) in sorted(((k, v) for k, v in objs.items() if v[1] is not None), key=lambda r: size(r[1][1])):
+    for key, (ob, e, _b) in sorted(((k, v) for k, v in objs.items() if v[1] is not None), key=lambda r: size(r[1][1])):
         if rest is not None and size(e) >= HUGE * size(rest) and _is_sheet(ob, dg):
             out.add(key)
         else:
@@ -1204,7 +1252,7 @@ def frame(scene) -> bool:
 
     from . import movie as mv
     flown = cam is not None and mv._step_fcurve(scene) is not None
-    steps, floors = [], set()                          # per measured frame of the movie: see _in_view
+    steps, floors, tables = [], set(), set()                          # per measured frame of the movie: see _in_view
     walked = []                                        # per step of the walk: {name: (ext, bnd, bound)}
                                                        # of the objects that render without a history
     def measure(now_only=False):
@@ -1220,7 +1268,7 @@ def frame(scene) -> bool:
                 hit.add(ob.name)
             ext = framing.merge(ext, e)
             bnd = framing.merge_bounds(bnd, b)
-            objs[runtime.any_uid(ob) or ob.name] = (ob, e)
+            objs[runtime.any_uid(ob) or ob.name] = (ob, e, b)
         names = {o.name for o in obs}
         shown = _rendered_objects(scene)               # #117 review 3: not in a collection disabled in renders
         here = {}
@@ -1233,8 +1281,9 @@ def frame(scene) -> bool:
         if flown and now_only:
             pos = {u: h.cursor for h in runtime.reg().histories.values() for u in h.members}
             floors.update(_floors(objs, basis, tx, ty, depsgraph()))
+            tables.update(k for k in floors if k in objs and objs[k][2] is not None and _table(objs, k))
             steps.append((scene.frame_current, scene.hindsight.movie_step,
-                          {**{k: (e, pos.get(k), True) for k, (_ob, e) in objs.items()},
+                          {**{k: (e, pos.get(k), True) for k, (_ob, e, _b) in objs.items()},
                            **{n: (e, None, n) for n, (e, _b, _hit) in here.items()}}))
 
     walk = _at_every_step(lambda: measure(True))
@@ -1282,7 +1331,7 @@ def frame(scene) -> bool:
                 # an object without a history counts when the history plays it back (D181, above)
                 _fly(scene, cam, basis, tx, ty, steps[0][0], *_in_view(
                     [(f, s, {k: (e, p, c is True or c in counted) for k, (e, p, c) in o.items()})
-                     for f, s, o in steps], floors))
+                     for f, s, o in steps], floors - tables))
         lo, hi = np.asarray(bnd[0], np.float64), np.asarray(bnd[1], np.float64)
         center = (lo + hi) * 0.5
         radius = max(float(np.linalg.norm(hi - lo)) * 0.5, 1e-3)

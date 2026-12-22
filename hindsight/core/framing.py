@@ -237,21 +237,27 @@ def camera_path(exts, basis, tan_x, tan_y, reach: int):
     rows, last = np.empty((n, 7)), exts[known[0]]
     for i, e in enumerate(exts):
         last = last if e is None else e
-        rows[i] = *last, fit(last, basis, tan_x, tan_y)["depth"]
+        rows[i] = *last, 0.0
     rows[:, 4] *= -1.0                                  # zmin: now the largest of every column is the union
     wide = _slide(rows, reach)
+
+    def depth(r):                                       # of the camera that holds all of r
+        return fit((*r[:4], -r[4], r[5]), basis, tan_x, tan_y)["depth"]
+    wide[:, 6] = [depth(r) for r in wide]
     at, size, run = np.empty((n, 3)), np.empty(n), np.empty(n, np.int64)
-    a, lo, hi = 0, wide[0, 6], wide[0, 6]
+    a, union, lo = 0, wide[0], wide[0, 6]
     for i in range(n + 1):
-        if i < n and max(hi, wide[i, 6]) <= STILL * min(lo, wide[i, 6]):
-            lo, hi = min(lo, wide[i, 6]), max(hi, wide[i, 6])
-            continue
-        e = wide[a:i, :6].max(axis=0)
+        if i < n:                                       # by the union: a model that moves far is no speck either
+            both, low = np.maximum(union, wide[i]), min(lo, wide[i, 6])
+            if max(both[6], depth(both)) <= STILL * low:
+                union, lo = both, low
+                continue
+        e = union[:6].copy()
         e[4] *= -1.0
         f = fit(e, basis, tan_x, tan_y)
         at[a:i], size[a:i], run[a:i] = np.asarray(f["location"]) @ np.asarray(basis, np.float64), f["depth"], a
         if i < n:
-            a, lo, hi = i, wide[i, 6], wide[i, 6]
+            a, union, lo = i, wide[i], wide[i, 6]
     if reach < 1:
         return at
     k = np.hanning(2 * reach + 3)[1:-1]
