@@ -16,7 +16,7 @@ from .idprops import _ID_EMPTY4, _ID_EMPTY5, _MARKED, _only_marked, asset_as_rec
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
-from .materials import group_owner_map, material_owner_map, write_material
+from .materials import _MAT_GROUPS, group_owner_map, material_owner_map, write_material
 from .snapdigest import _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
@@ -595,6 +595,8 @@ def _remove_unused(todo: dict) -> dict:
                     _LEFT[uid] = _take(kind, idb, None, False)[1]
             idmap.unnote(idb)
             _remove(_LOOSE_COLL.get(kind, kind), idb)
+            if kind == "ng":
+                _MAT_GROUPS.clear()       # it holds the groups themselves: a removed one can't be read
         except Exception as e:
             log.error_once(("loose_rm", uid, str(e)), f"could not take away {getattr(idb, 'name', uid)}: {e}", e)
     return used
