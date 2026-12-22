@@ -634,6 +634,7 @@ def _folder_message(path) -> None:
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_pre(*args) -> None:
+    props.drop_stand_in()
     _close_journal(remove_untitled=True)
     runtime.missing_message[0] = None
     runtime.load_notes.clear()

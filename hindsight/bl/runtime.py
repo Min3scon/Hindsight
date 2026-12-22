@@ -1430,6 +1430,7 @@ UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movi
 @guard.guarded("undo_sync")
 def on_undo(*_a) -> None:
     """After Blender's undo."""
+    props.drop_stand_in()
     UNDO_DIRECTION[0] = "undo"
     _after_native_undo()
 

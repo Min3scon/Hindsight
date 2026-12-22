@@ -47,15 +47,23 @@ def ui_settings(context):
     return scene.hindsight if stored(scene) and not _IN_HAND[0] else bpy.context.window_manager.hindsight_unset
 
 
+def drop_stand_in():
+    """The panels draw the scene's group again. Also before a load and after an undo: the change is gone."""
+    _IN_HAND[0] = False
+    if bpy.app.timers.is_registered(_let_go):
+        bpy.app.timers.unregister(_let_go)
+    for k in _DEFAULTS:
+        bpy.context.window_manager.hindsight_unset.property_unset(k)
+
+
 def _let_go():
     """The change on the stand-in is over: it becomes one undo step, and the panels draw the scene's group."""
-    _IN_HAND[0] = False
+    drop_stand_in()
     wm = bpy.context.window_manager
-    for k in _DEFAULTS:
-        wm.hindsight_unset.property_unset(k)
     if wm.windows and not bpy.app.background:
         with bpy.context.temp_override(window=wm.windows[0]):
-            if bpy.ops.ed.undo_push.poll():      # Blender adds no undo step for the window manager's properties
+            # Blender adds no undo step for the window manager's properties, and in Sculpt Mode none for any
+            if bpy.context.mode != "SCULPT" and bpy.ops.ed.undo_push.poll():
                 bpy.ops.ed.undo_push(message="Hindsight Settings")
     _upd_redraw(None, None)
 
@@ -69,13 +77,16 @@ def _on(then=None):
             return
         _IN_HAND[0] = True
         sh = context.scene.hindsight
+        wait = 0.0                      # a checkbox or a menu is one click, a number may be dragged
         for k in _DEFAULTS:
             if self.is_property_set(k) and getattr(self, k) != getattr(sh, k):
                 setattr(sh, k, getattr(self, k))
+                if self.bl_rna.properties[k].type in {"INT", "FLOAT"}:
+                    wait = 1.0
         # shortcut: a slider held still for a second in its first drag lets go, use the button's end if it matters
         if bpy.app.timers.is_registered(_let_go):
             bpy.app.timers.unregister(_let_go)
-        bpy.app.timers.register(_let_go, first_interval=1.0)
+        bpy.app.timers.register(_let_go, first_interval=wait)
     return update
 
 
