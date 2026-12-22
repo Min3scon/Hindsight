@@ -442,6 +442,7 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void WithoutAUserFolderNoListIsReadOrWritten()
         {
+            Assert.AreEqual("", HindsightRecordedAssets.Under(""), "the system names no folder");
             HindsightRecordedAssets.Folder = "";
             string path = Folder + "/a.txt", guid = Asset(path, "now");
             try
