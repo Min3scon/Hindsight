@@ -674,31 +674,59 @@ def _operation_running() -> bool:
 _NO_EDIT = frozenset({"OBJECT_OT_mode_set", "OBJECT_OT_editmode_toggle", "OBJECT_OT_mode_set_with_submode",
                       "SCULPT_OT_sculptmode_toggle", "PAINT_OT_weight_paint_toggle", "PAINT_OT_vertex_paint_toggle",
                       "PAINT_OT_texture_paint_toggle", "ED_OT_undo", "ED_OT_redo", "ED_OT_undo_history"})
-_JUMPED = [0]          # the last operator in Blender's list when the last jump ended
+MARK = "HINDSIGHT_OT_mark"
+_MAX_OPS = 32          # Blender keeps this many operators in its list (MAX_OP_REGISTERED)
+_MARKED = [0, False]   # the operator in Blender's list from which on we look, and whether it is our own mark
 _EDITED = [False]      # an edit has ended since then (kept: Blender empties its list)
 _STROKED: set = set()  # uid of each object stroked since then (a stroke isn't in Blender's list)
 
 
 def jumped() -> None:
     marker = _ops_marker()
-    _JUMPED[0] = marker[1] if marker else 0
+    _MARKED[:] = [marker[1] if marker else 0, False]
     _EDITED[0] = False
     _STROKED.clear()
 
 
-def user_edited(uid=None) -> bool:
-    """Has an edit of the user's own ended since the last jump? Only that may drop later steps."""
-    if _EDITED[0] or uid in _STROKED:
-        return True
+def _put_mark() -> None:
+    """Blender pushes an undo step for a value typed or dragged in the interface and empties its operator list at
+    that moment (nothing else tells Python). In a list that is empty already that can't be seen, so our own mark
+    goes in. Not while an operator that has just ended still has to be recorded."""
+    before = _ops_marker()
+    if before is None or (before[0] and before != _OPS["marker"]):
+        return
     with contextlib.suppress(Exception):
-        for op in reversed(bpy.context.window_manager.operators):
-            if op.as_pointer() == _JUMPED[0]:
+        bpy.ops.hindsight.mark('EXEC_DEFAULT', True)
+        ops = bpy.context.window_manager.operators
+        if len(ops) and ops[-1].bl_idname == MARK:
+            _OPS["marker"] = _ops_marker()
+            _MARKED[:] = [ops[-1].as_pointer(), True]
+
+
+def _look_for_edits() -> None:
+    if _EDITED[0]:
+        return
+    with contextlib.suppress(Exception):
+        ops = bpy.context.window_manager.operators
+        for op in reversed(ops):
+            if op.as_pointer() == _MARKED[0] and (op.bl_idname == MARK or not _MARKED[1]):
                 break
             name = op.bl_idname
             if name not in _NO_EDIT and name not in _SELECT_ONLY and not name.startswith("HINDSIGHT_OT_"):
                 _EDITED[0] = True
-                return True
-    return False
+                return
+        else:
+            if _MARKED[1] and len(ops) < _MAX_OPS:        # emptied, not only pushed out by newer ones
+                _EDITED[0] = True
+                return
+        if not _MARKED[1]:
+            _put_mark()
+
+
+def user_edited(uid=None) -> bool:
+    """Has an edit of the user's own ended since the last jump? Only that may drop later steps."""
+    _look_for_edits()
+    return _EDITED[0] or uid in _STROKED
 
 
 def _ops_marker():
@@ -806,6 +834,7 @@ def tick(flush: bool = False) -> None:
     idle = not any_tracked()
     if not idle:
         check_exclusion()
+        _look_for_edits()
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
     # drag or click pushed (Blender clears the list then): no operation ended, the settle path records it
@@ -832,8 +861,6 @@ def tick(flush: bool = False) -> None:
                              user=user_edited())
         else:
             refresh_mesh_users()
-            # the list got emptied: a value dragged or typed in the interface
-            _EDITED[0] = _EDITED[0] or bool(marker and prev and marker != prev and marker[0] == 0)
             commit(label="Change", uids=None, mesh=True, settled=True, user=user_edited())
 
 

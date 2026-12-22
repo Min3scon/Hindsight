@@ -1,8 +1,9 @@
 """Later steps go only through the user's own new edit: no timer, save, mode change or jump may drop them."""
-import os, random, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, random, shutil, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, persistence, runtime
+from hindsight.bl import datarec, joinsep, persistence, runtime
+from hindsight.core.history import StepsAhead
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
@@ -11,9 +12,8 @@ C = bpy.context
 def scene(n=6):
     """An object with n steps, moved each time, and the cursor at 2"""
     H.fresh()
-    H.prefs.FORCE["record_scope"] = "EVERYTHING"
     ob = H.make_mesh(200)
-    datarec.finish_operation("Add")
+    datarec.set_tracked(ob, True)
     for i in range(n):
         ob.location.x = i + 1.0
         datarec.finish_operation("Move")
@@ -21,6 +21,156 @@ def scene(n=6):
     assert h is not None and len(h.entries) >= n, h
     runtime.goto(C, 2)
     return ob, h
+
+
+class Asked(list):
+    """The questions, instead of the dialog"""
+    def __enter__(self):
+        self.was, runtime._ask_truncate = runtime._ask_truncate, lambda n, **q: self.append((n, q))
+        return self
+
+    def __exit__(self, *_):
+        runtime._ask_truncate = self.was
+
+
+def typed(ob, y):
+    """A value typed in the interface: Blender empties its operator list as it pushes the undo step. Unregistering
+    an operator empties the same list, the only way to it from Python."""
+    ob.location.y = y
+    cls = type("HS_OT_t", (bpy.types.Operator,), {"bl_idname": "hs.t", "bl_label": "t"})
+    bpy.utils.register_class(cls)
+    bpy.utils.unregister_class(cls)
+    settle(ob)
+
+
+def settle(ob):
+    datarec._DIRTY[runtime.obj_uid(ob)] = 0.0
+    datarec.tick(flush=True)
+
+
+def steps():
+    return sum(len(h.entries) for h in runtime.reg().histories.values())
+
+
+def test_core_refuses_a_push_nobody_claims():
+    ob, h = scene()
+    n, step = len(h.entries), h.entries[-1]
+    try:
+        h.push(step)
+        raise AssertionError("later steps were dropped")
+    except StepsAhead:
+        assert len(h.entries) == n and h.cursor == 2
+
+
+def test_typed_values_are_the_users_edit_also_with_an_empty_list():
+    ob, h = scene()
+    for y in (7.0, 8.0):
+        datarec.tick()                    # the timer between the jump and the edit
+        typed(ob, y)
+        assert (len(h.entries), h.cursor) == (3, 3) and not datarec._WAITING, (y, h, datarec._WAITING)
+        runtime.goto(C, 2)
+
+
+def test_a_jump_never_writes_over_a_change_that_waits():
+    for record in (True, False):
+        ob, h = scene()
+        n = len(h.entries)
+        ob.location.x = 50.0
+        settle(ob)
+        with Asked() as q:
+            runtime.goto(C, 5, final=False)
+            runtime.goto(C, 5)
+        assert ob.location.x == 50.0 and (len(h.entries), h.cursor) == (n, 2), (ob.location, h)
+        assert q == [(n - 2, {"pos": 5})], q
+        runtime.answer_jump(C, 5, record)
+        assert (len(h.entries), h.cursor) == ((3, 3) if record else (n, 5)), h
+        assert ob.location.x == (50.0 if record else 5.0), ob.location
+
+
+def test_the_global_slider_asks_too():
+    ob, h = scene()
+    n = len(h.entries)
+    ob.location.x = 50.0
+    settle(ob)
+    with Asked() as q:
+        runtime.global_goto(C, 0)
+    assert q and ob.location.x == 50.0 and (len(h.entries), h.cursor) == (n, 2), (q, ob.location, h)
+
+
+def test_an_edit_in_the_object_that_is_not_active_is_kept():
+    H.fresh()
+    a, b = H.make_mesh(200, "A"), H.make_mesh(200, "B")
+    for o in (a, b):
+        H.enter(o, "SCULPT")
+        for seed in (1, 2):
+            H.fake_stroke(o, seed)
+            H.commit(o)
+        H.enter(o, "OBJECT")
+    for o in (a, b):
+        o.select_set(True)
+    C.view_layer.objects.active = a
+    bpy.ops.object.mode_set(mode="EDIT")
+    runtime.check_mode_transition()
+    assert b.mode == "EDIT"
+    n = len(runtime.history_of(b).entries)
+    import bmesh
+    bm = bmesh.from_edit_mesh(b.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].co.x = 50.0
+    bmesh.update_edit_mesh(b.data)
+    runtime.goto(C, 1)
+    h = runtime.history_of(b)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert len(h.entries) == n + 1, h
+    assert b.data.vertices[0].co.x == 50.0
+
+
+def test_join_asks_from_the_threshold_on():
+    a, h = scene()
+    b = H.make_mesh(200, "B")
+    a.select_set(True)
+    b.select_set(True)
+    C.view_layer.objects.active = a
+    SETTINGS.truncation_threshold = 3
+    try:
+        n = len(h.entries)
+        with Asked() as q:
+            joinsep.join_with_history(C)
+        assert q == [(n - 2, {"join": True})] and "B" in bpy.data.objects and len(h.entries) == n, (q, h)
+        assert joinsep.join_with_history(C, confirmed=True)
+        assert "B" not in bpy.data.objects
+    finally:
+        SETTINGS.truncation_threshold = 10
+
+
+def test_a_moved_project_folder_keeps_the_later_steps():
+    root = tempfile.mkdtemp()
+    old, new = os.path.join(root, "old"), os.path.join(root, "new")
+    os.mkdir(old)
+    H.fresh()
+    col = bpy.data.collections.new("Lib")
+    col.objects.link(H.make_mesh(50, "InLib"))
+    bpy.data.libraries.write(os.path.join(old, "lib.blend"), {col})
+    ob, h = scene()
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(old, "main.blend"))
+    with bpy.data.libraries.load(os.path.join(old, "lib.blend"), link=True, relative=True) as (src, dst):
+        dst.collections = ["Lib"]
+    datarec.set_tracked(C.scene, True)
+    C.scene.collection.children.link(bpy.data.collections["Lib"])
+    datarec.finish_operation("Link")
+    for i in range(3):
+        C.scene.frame_end = 300 + i
+        datarec.finish_operation("Scene")
+    runtime.goto(C, 2)
+    hs = runtime.reg().history_for(runtime.datarec.idmap.uid_of(C.scene))
+    hs and runtime._goto_history(hs, 2, True)
+    n = steps()
+    bpy.ops.wm.save_mainfile()
+    shutil.move(old, new)
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(new, "main.blend"))
+    datarec.tick(flush=True)
+    assert steps() >= n, (steps(), n)
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def test_a_settled_change_waits_and_goes_into_the_next_edit():
@@ -69,21 +219,38 @@ def test_200_actions_without_an_edit_never_drop_a_step():
             bpy.ops.object.mode_set(mode=m)
             runtime.check_mode_transition()
 
+        def typed_value():
+            typed(ob, ob.location.y + 1.0)
+
+        def yes():
+            runtime.answer_jump(C, rng.randint(0, n), True)
+
         acts = {"jump": lambda: runtime.goto(C, rng.randint(0, n)), "global": lambda: runtime.global_goto(C, rng.randint(0, n)),
                 "drag": lambda: runtime.goto(C, rng.randint(0, n), final=False), "change": change,
                 "tick": lambda: (runtime._tick_once(), datarec.tick(flush=True)), "sculpt": lambda: mode("SCULPT"),
                 "edit": lambda: mode("EDIT"), "object": lambda: mode("OBJECT"), "undo": runtime._after_native_undo,
                 "save": lambda: persistence._bridge_paused(runtime.reg()),
-                "pause": lambda: (runtime.turn_off(C, ob), runtime.turn_on(C, ob))}
+                "pause": lambda: (runtime.turn_off(C, ob), runtime.turn_on(C, ob)),
+                "no": lambda: runtime.answer_jump(C, rng.randint(0, n), False), "yes": yes, "typed": typed_value}
+        edited = False                        # an edit of the user's own since the last jump: it may drop steps
         for _ in range(200):
             name = rng.choice(list(acts))
             log.append(name)
+            edited = edited or name in ("yes", "typed")
             acts[name]()
-            assert len(h.entries) >= n, (seed, len(h.entries), n, log[-8:])
+            assert edited or len(h.entries) >= n, (seed, len(h.entries), n, log[-8:])
+            edited = edited and name not in ("jump", "global", "drag", "yes", "no")
             n = len(h.entries)
 
 
 if __name__ == "__main__":
+    H.run(test_core_refuses_a_push_nobody_claims)
+    H.run(test_typed_values_are_the_users_edit_also_with_an_empty_list)
+    H.run(test_a_jump_never_writes_over_a_change_that_waits)
+    H.run(test_the_global_slider_asks_too)
+    H.run(test_an_edit_in_the_object_that_is_not_active_is_kept)
+    H.run(test_join_asks_from_the_threshold_on)
+    H.run(test_a_moved_project_folder_keeps_the_later_steps)
     H.run(test_a_settled_change_waits_and_goes_into_the_next_edit)
     H.run(test_moving_an_object_asks_like_a_stroke)
     H.run(test_200_actions_without_an_edit_never_drop_a_step)

@@ -178,6 +178,8 @@ def set_registry(r: Registry) -> None:
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
     _CLEAN_ENTRY.clear()
+    _WAITING.clear()
+    ASKED.clear()
     datarec._WAITING.clear()
     datarec.jumped()
     WEIGHTS_CLAMPED.clear()
@@ -1059,6 +1061,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         fut = h.future_count()
         if fut > 0 and not user:
             _DYN_LAST[uid] = was                 # the state stays as recorded: the next edit's step holds this change too
+            _WAITING[uid] = mode or obj.mode
             tell_waiting(obj.name, fut)
             return None
         if fut > 0:
@@ -1138,7 +1141,7 @@ def tell_waiting(name: str, n: int) -> None:
         flash_status("Hindsight: " + text, 10.0)
 
 
-def _ask_truncate(n: int, kept: bool = False) -> None:
+def _ask_truncate(n: int, **question) -> None:
     if bpy.app.background:
         return
     try:
@@ -1147,9 +1150,74 @@ def _ask_truncate(n: int, kept: bool = False) -> None:
         area = next((a for a in win.screen.areas if a.type == "VIEW_3D"), None)
         region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
         with bpy.context.temp_override(window=win, area=area, region=region):
-            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n, kept=kept)
+            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n, **question)
     except Exception as e:
         log.error_once(("truncate_dialog", str(e)), f"could not show the new-branch dialog: {e}", e)
+
+
+def drop_future(h) -> int:
+    """The user's own edit or yes: the later steps go, in the journal too."""
+    n = len(h.truncate_future(user=True))
+    if n:
+        _journal("TRUNC", {"hist": h.uid, "keep": h.cursor})
+    return n
+
+
+# uid of a mesh object whose change waits, because later steps are ahead -> the mode it was made in
+_WAITING: dict = {}
+ASKED: dict = {}           # uid -> later steps ahead, of the changes a jump asks about right now
+_ANSWERED = [False]        # the user said: jump all the same
+
+
+def _record_again(uids) -> None:
+    """Each of these changes that waits is compared once more: recorded where no later steps are ahead (any more),
+    forgotten where it isn't there any more, and otherwise it goes on waiting."""
+    for uid in [u for u in _WAITING if u in uids]:
+        mode, ob = _WAITING.pop(uid), find_object(uid)
+        if ob is not None and ob.mode != "EDIT":
+            commit(ob, label="Edit Mode" if mode == "EDIT" else None, mode=mode, full=True)
+        elif ob is not None:
+            _WAITING[uid] = mode
+    data = {u for u in datarec._WAITING if u in uids}
+    for u in data:
+        del datarec._WAITING[u]
+    if data:
+        datarec.commit(uids=data)
+
+
+def _jump_asks(uids, pos: int) -> bool:
+    """Would this jump write over a change that waits? Then it doesn't happen: the user is asked first."""
+    if _ANSWERED[0] or not (_WAITING or datarec._WAITING):
+        return False
+    uids = set(uids)
+    _record_again(uids)
+    left = {u: h.future_count() for u in {*_WAITING, *datarec._WAITING} & uids
+            if (h := _REG.history_for(u)) is not None}
+    if left and left != ASKED and not IN_HANDLER[0]:     # a drag asks once, not at every move of the mouse
+        ASKED.clear()
+        ASKED.update(left)
+        _ask_truncate(max(left.values()), pos=pos)
+    return bool(left)
+
+
+def answer_jump(context, pos: int, record: bool) -> None:
+    """The answer to _jump_asks: record the change (the later steps go), or jump and let the change go."""
+    asked = dict(ASKED)
+    ASKED.clear()
+    if record:
+        for u, n in asked.items():
+            h = _REG.history_for(u)
+            if h is not None and h.future_count() == n:
+                drop_future(h)
+        _record_again(set(asked))
+        h = history_of(_ctx_active(context))
+        goto(context, pos if use_global(context) or h is None else min(pos, len(h.entries)))
+        return
+    _ANSWERED[0] = True
+    try:
+        goto(context, pos)
+    finally:
+        _ANSWERED[0] = False             # what the jump didn't write is still there, and still waits
 
 
 def confirm_truncate(obj) -> int:
@@ -1159,10 +1227,7 @@ def confirm_truncate(obj) -> int:
     asked = _PENDING_TRUNCATE.pop(uid, None)
     if h is None or (asked is not None and asked != h.future_count()):
         return 0                             # the cursor moved since the question: it was about other steps
-    at = h.cursor
-    n = len(h.truncate_future(user=True))
-    if n:
-        _journal("TRUNC", {"hist": h.uid, "keep": at})
+    n = drop_future(h)
     tag_redraw_all()
     return n
 
@@ -1679,18 +1744,25 @@ def _crossings(h, pos: int, states: dict, movers=()):
 def _keep_open_edits(uids) -> bool:
     """#386: the open edit of each of these objects in Edit Mode, kept as a step (a jump may leave Edit Mode). Only
     before a jump is planned: that step drops the undone ones, so during it the plan would point past the end"""
-    found = False
-    for u in uids:
-        ob = find_object(u)
-        if ob is None or ob.mode != "EDIT":
-            continue
-        found = True
-        with suspended():
-            bpy.ops.object.mode_set(mode="OBJECT")
-        commit(ob, label="Edit Mode", mode="EDIT", full=True, user=edited_here(ob))
-        with suspended():
-            bpy.ops.object.mode_set(mode="EDIT")
-    return found
+    if not any(ob is not None and ob.mode == "EDIT" for ob in map(find_object, uids)):
+        return False
+    _close_edits()
+    with suspended():
+        bpy.ops.object.mode_set(mode="EDIT")
+    return True
+
+
+def _close_edits() -> None:
+    """Leave Edit Mode with every open edit kept as a step: Blender leaves it on all objects at once, not only on
+    the active one."""
+    editing = [o for o in bpy.context.view_layer.objects if o.type == "MESH" and o.mode == "EDIT"]
+    with suspended():
+        bpy.ops.object.mode_set(mode="OBJECT")
+    seen = set()
+    for ob in editing:
+        if ob.data not in seen and obj_uid(ob) in _STATES:
+            seen.add(ob.data)
+            commit(ob, label="Edit Mode", mode="EDIT", full=True, user=edited_here(ob))
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
@@ -1700,6 +1772,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     multires.flush()
     if acc is None and _keep_open_edits(list(h.members)):
         pos = min(pos, len(h.entries))       # the step asked for can be one the edit dropped
+    if acc is None and pos != h.cursor and _jump_asks(h.members, pos):
+        return {}
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
@@ -1895,9 +1969,7 @@ def _leave_edit_for_push(context, final: bool):
         return None
     if not any(datarec.is_tracked(o) for o in context.view_layer.objects if o.mode == "EDIT"):
         return None
-    with suspended():
-        bpy.ops.object.mode_set(mode="OBJECT")
-    commit(ob, label="Edit Mode", mode="EDIT", full=True, user=edited_here(ob))
+    _close_edits()
     return ob.name
 
 
@@ -2057,6 +2129,10 @@ def global_goto(context, g: int, final: bool = True) -> None:
         groups = _groups(vis)
         old = _gpos(vis, groups)
         moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    if _jump_asks({m for hid, cur in moves if hid in _REG.histories and _REG.histories[hid].cursor != cur
+                   for m in _REG.histories[hid].members}, g):
+        _reenter_edit(context, held)
+        return
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:

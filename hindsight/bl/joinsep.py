@@ -79,7 +79,7 @@ def _any_history(objs) -> bool:
 
 
 # ----------------------------------------------------------------------------- join
-def join_with_history(context) -> bool:
+def join_with_history(context, confirmed: bool = False) -> bool:
     """Join the selected meshes into the active one and merge their histories.
 
     Returns True if a JOIN step was recorded, False for a plain join / failure."""
@@ -90,6 +90,16 @@ def join_with_history(context) -> bool:
         _plain_join(context)
         return False
     R = runtime.reg()
+
+    # (0) the join is a new action: later steps of every member go, after the same question as for a stroke
+    ahead = {h.uid: h for o in [A] + others
+             if (h := R.history_for(runtime.obj_uid(o))) is not None and h.future_count()}
+    most, thr = max((h.future_count() for h in ahead.values()), default=0), runtime.SETTINGS.truncation_threshold
+    if most >= thr > 0 and not confirmed:
+        runtime._ask_truncate(most, join=True)
+        return False
+    for h in ahead.values():
+        runtime.drop_future(h)
 
     # (1) leave non-object modes and commit pending changes
     if A.mode == "EDIT":
@@ -103,10 +113,6 @@ def join_with_history(context) -> bool:
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
-        if h is not None and h.future_count():
-            at = h.cursor
-            h.truncate_future(user=True)     # the join is a new action: redo steps go, like any new step
-            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
 
