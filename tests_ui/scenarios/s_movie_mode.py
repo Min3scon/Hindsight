@@ -257,19 +257,23 @@ def _dragged_while_paused(d, sc):
     """Generator (#308): work done while recording is paused, then the frame dragged in the Timeline with Movie Mode
     on. The work is one step at the end, compared for once a drag, and no other step changes."""
     rt = C.mod("runtime")
-    blob = bpy.data.objects["Blob"]
-    h = rt.history_of(blob)
+
+    def blob():
+        return bpy.data.objects.get("Blob")
+    sc.frame_set(sc.frame_end)
+    h = rt.history_of(blob())
     with d.override(area_type="DOPESHEET_EDITOR"):
         bpy.ops.action.view_all()
     yield 0.5
-    frames = range(sc.frame_start, sc.frame_end + 1)
     shown = {}
-    for f in frames:
+    for f in range(sc.frame_start, sc.frame_end + 1):
         sc.frame_set(f)
-        shown[f] = C.mesh_hash(blob)
+        if blob() is not None:             # the first frames can be from before it was made
+            shown[f] = C.mesh_hash(blob())
+    frames = sorted(shown)
     d.check("the frames show different meshes", len(set(shown.values())) >= 4, len(set(shown.values())))
     with d.override():
-        rt.turn_off(bpy.context, blob)
+        rt.turn_off(bpy.context, blob())
     jumps, compared, scrubbing = [], [], []
     real_drag, real_changed = rt.drag_goto, rt._changed_while_paused
 
@@ -278,7 +282,7 @@ def _dragged_while_paused(d, sc):
         real_drag(context, pos, what, held, **kw)
 
     def changed(obj, uid):
-        if obj == blob:
+        if obj == blob():
             compared.append(1)
         return real_changed(obj, uid)
 
@@ -287,11 +291,11 @@ def _dragged_while_paused(d, sc):
     rt.drag_goto, rt._changed_while_paused = drag_goto, changed
     bpy.app.handlers.frame_change_post.append(seen)
     try:
-        for n, path in enumerate(([sc.frame_end] + list(reversed(frames)), list(frames)), 1):
+        for n, path in enumerate((frames[::-1], frames), 1):
             before = len(h.entries)
-            blob.data.vertices[n].co.z += 0.5
-            blob.data.update()
-            work = C.mesh_hash(blob)
+            blob().data.vertices[n].co.z += 0.5
+            blob().data.update()
+            work = C.mesh_hash(blob())
             yield 0.6
             del jumps[:], compared[:], scrubbing[:]
             for i, f in enumerate(path):
@@ -310,7 +314,7 @@ def _dragged_while_paused(d, sc):
                     (before, len(h.entries)))
             at = h.cursor
             rt._goto_history(h, len(h.entries), True)
-            d.check(f"paused, drag {n}: the last step is the work", C.mesh_hash(blob) == work)
+            d.check(f"paused, drag {n}: the last step is the work", C.mesh_hash(blob()) == work)
             rt._goto_history(h, at, True)
     finally:
         rt.drag_goto, rt._changed_while_paused = real_drag, real_changed
@@ -318,6 +322,6 @@ def _dragged_while_paused(d, sc):
     now = {}
     for f in frames:
         sc.frame_set(f)
-        now[f] = C.mesh_hash(blob)
+        now[f] = blob() and C.mesh_hash(blob())
     d.check("paused, dragged: every frame shows the mesh it showed before", now == shown,
             [f for f in frames if now[f] != shown[f]])
