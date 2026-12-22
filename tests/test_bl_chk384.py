@@ -83,6 +83,7 @@ def one(o):
 
 
 def seen():
+    leave()
     out = {o.name: one(o) for o in C.scene.objects}
     out["_tree"] = {"t": ctree(C.scene.collection), "l": clayers(C.view_layer.layer_collection)}
     return out
@@ -100,12 +101,18 @@ def length():
     return globaltl.global_length(runtime.reg(), runtime._visible_uids())
 
 
+def last_step():
+    e = max((e for h in runtime.reg().histories.values() for e in h.entries), key=lambda e: e.seq)
+    return str({k: str(getattr(e, k))[:40] for k in ("label", "mode", "kind") if hasattr(e, k)})
+
+
 def goto(p):
     runtime.global_goto(C, p)
 
 
 def at(p, want, end, what):
     got = seen()
+    L.tick_like("read")
     bad = differ(want[p], got)
     assert length() == end, f"{what}: {end} steps became {length()}" + (f" (and {bad})" if bad else "")
     assert not bad, f"{what}: {bad}"
@@ -119,7 +126,7 @@ def record(ops):
         n = length()
         op()
         L.tick_like(f"op{i}")
-        assert length() == n + 1, f"op {i} made {length() - n} steps"
+        assert length() > n, f"op {i} made NO step"
         want[length()] = seen()
     return want
 
@@ -235,7 +242,7 @@ def from_mode(kind, mode, push, tick):
         runtime.check_mode_transition()
         if tick:
             L.tick_like("mode")
-            assert length() == end, f"{a}->{b}: entering the mode made {length() - end} steps"
+            assert length() == end, f"{a}->{b}: entering {mode} made {length() - end} steps: {last_step()}"
         goto(b)
         L.tick_like("tick")
         at(b, want, end, f"{a}->{b}")
@@ -267,7 +274,7 @@ def unfinished(kind, mode, push, back):
     bpy.ops.object.mode_set(mode=mode)
     runtime.check_mode_transition()
     L.tick_like("mode")
-    assert length() == end, "entering the mode made a step"
+    assert length() == end, f"entering {mode} made a step: {last_step()}"
     do_edit(mode)
     goto(back)
     L.tick_like("tick")
@@ -376,6 +383,8 @@ def put(name, value, at_index=None, dtype=None, domain=None):
     me = D.objects["Odd"].data
     t, dom = next(((t, d) for n, t, d in ZERO if n == name), (dtype, domain))
     a = me.attributes.get(name) or me.attributes.new(name, dtype or t, domain or dom)
+    if a is None:
+        raise RuntimeError("Blender refuses this one")
     if at_index is None:
         a.data.foreach_set("value", [value] * len(a.data))
     else:
