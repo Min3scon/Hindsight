@@ -43,6 +43,20 @@ def steps():
     return {h.uid: [str(e.meta.get("label")) for e in h.entries] for h in runtime.reg().all()}
 
 
+def made():
+    """Every step by its number, on whatever slider it is."""
+    return {e.seq: str(e.meta.get("label")) for h in runtime.reg().all() for e in h.entries}
+
+
+def applied():
+    """Per object: the numbers of its steps that the sliders stand after."""
+    out = {}
+    for h in runtime.reg().all():
+        for e in h.entries[:h.cursor]:
+            out.setdefault(e.target, set()).add(e.seq)
+    return out
+
+
 def activate(ob):
     for o in C.view_layer.objects:
         o.select_set(o == ob)
@@ -67,15 +81,15 @@ class Session:
         self.mark()
 
     def mark(self):
-        self.marks.append(({h.uid: h.cursor for h in runtime.reg().all()}, state()))
+        self.marks.append((applied(), state()))
 
     def op(self, what, fn, adds=1, label=None):
-        old = steps()
+        old = made()
         datarec._RECENT.clear()      # by hand it comes seconds later: no part of the change before (D147)
         fn()
         settle()
         self.mark()
-        new = [t for u, ls in steps().items() for t in ls[len(old.get(u, ())):]]
+        new = [t for n, t in sorted(made().items()) if n not in old]
         if adds is not None and len(new) != adds:
             self.problems.append(f"number: {what} made {len(new)} steps {new}")
         if label is not None and label not in new:
@@ -101,8 +115,8 @@ class Session:
         self.compare(what)
 
     def compare(self, what):
-        """Every object is as it was after some operation at which its histories stood where they stand now."""
-        now, cur = state(), {h.uid: h.cursor for h in runtime.reg().all()}
+        """Every object is as it was after some operation at which the same steps of it were applied."""
+        now, cur = state(), applied()
         places = [s[n][0] for s in (now,) for n in sorted(s)]
         if len(set(places)) != len(places):
             self.problems.append(f"place: {what} all at {places[0]}")
@@ -111,8 +125,7 @@ class Session:
             return
         for name, got in now.items():
             uid = datarec.idmap.uid_of(bpy.data.objects[name])
-            hs = [h for h in runtime.reg().all() if any(e.target == uid for e in h.entries)]
-            fits = [s[name] for c, s in self.marks if name in s and all(c.get(h.uid, 0) == cur[h.uid] for h in hs)]
+            fits = [s[name] for c, s in self.marks if name in s and c.get(uid) == cur.get(uid)]
             if fits and got[:2] not in [f[:2] for f in fits]:
                 self.problems.append(f"place: {what} {name} {got[:2]}, not {fits[-1][:2]}")
         meshes = {s[n][2] for _c, s in self.marks for n in s}
@@ -194,7 +207,101 @@ def _case(kind, mode, through):
     assert not s.problems
 
 
+def labels(name):
+    """What a person sees who selects this object: the steps on its slider."""
+    activate(bpy.data.objects[name])
+    h = runtime.history_of(bpy.data.objects[name])
+    n = (runtime.scrub_info(C) or {"len": 0})["len"]
+    assert runtime.use_global(C) or n == len(h.entries), (n, len(h.entries))
+    return [str(e.meta.get("label")) for e in h.entries]
+
+
+def moved_copy(mode="own"):
+    """Head moved, Alt+D, the copy moved three times (steps of its own), two strokes on the copy."""
+    s = Session(mode)
+    s.op("move Head", lambda: setattr(bpy.data.objects["Head"], "location", (0, 0, 1)))
+
+    def dup():
+        activate(bpy.data.objects["Head"])
+        bpy.ops.object.duplicate(linked=True)
+        C.active_object.location = (0, 3, 1)
+    s.op("Alt+D", dup, None)
+    for y in (4, 5, 6):
+        s.op(f"move the copy to {y}", lambda y=y: setattr(bpy.data.objects["Head.001"], "location", (0, y, 1)))
+    s.enter("Head.001", "SCULPT")
+    s.stroke("Head.001", 1)
+    s.stroke("Head.001", 2)
+    s.enter("Head.001", "OBJECT")
+    return s
+
+
+def test_strokes_on_a_moved_copy_are_on_its_slider():
+    """The strokes are the copy's newest steps: whoever selects the copy sees them, and so does whoever selects Head."""
+    s = moved_copy()
+    seen = {n: labels(n) for n in ("Head.001", "Head")}
+    ROWS.append(f"moved copy: {seen}")
+    final = state()
+    for name in ("Head.001", "Head"):
+        assert seen[name] == ["Change"] * 4 + ["Draw"] * 2, (name, seen[name])
+    for name in ("Head.001", "Head"):
+        activate(bpy.data.objects[name])
+        n = s.length()
+        for pos in (n - 1, n - 2, n // 2, 0, n):
+            s.jump(pos, f"{name} to {pos}")
+        assert state() == final, name
+    runtime.set_global(C, True)
+    n = s.length()
+    for pos in (n - 2, 0, n):
+        s.jump(pos, f"global to {pos}")
+    assert state() == final
+    assert not s.problems, s.problems
+
+
+def test_three_objects_on_one_mesh_have_one_list():
+    """Each was moved before anyone sculpted: the strokes of all three are one line of steps, whoever makes them."""
+    s = Session("own")
+    names = ["Head", "Head.001", "Head.002"]
+
+    def dup():
+        activate(bpy.data.objects["Head"])
+        bpy.ops.object.duplicate(linked=True)
+        C.active_object.location = (0, 3, 1 + i)      # each in a place of its own from the start
+    for i, name in enumerate(names):
+        if i:
+            s.op("Alt+D", dup, None)
+        s.op(f"move {name}", lambda: setattr(bpy.data.objects[name], "location", (i, 3, 1)))
+    for i, name in enumerate(("Head", "Head.002", "Head.001", "Head", "Head.002")):
+        s.enter(name, "SCULPT")
+        s.stroke(name, i + 1)
+        s.enter(name, "OBJECT")
+    final = state()
+    for name in names:
+        assert labels(name) == ["Change"] * 3 + ["Draw"] * 5, (name, labels(name))
+        for pos in (7, 5, 3, 0, 8):
+            s.jump(pos, f"{name} to {pos}")
+        assert state() == final, name
+    assert not s.problems, s.problems
+
+
+def test_first_stroke_when_only_the_copy_was_read():
+    """Sculpt Mode reads the mesh of the object it is on: the first stroke on a copy is a step, not its owner's baseline."""
+    s = Session("own")
+    s.op("move Head", lambda: setattr(bpy.data.objects["Head"], "location", (0, 0, 1)))
+    s.op("Alt+D", lambda: (activate(bpy.data.objects["Head"]), bpy.ops.object.duplicate(linked=True)), None)
+    s.op("move the copy", lambda: setattr(bpy.data.objects["Head.001"], "location", (0, 4, 1)))
+    s.enter("Head.001", "SCULPT")
+    runtime._STATES.pop(runtime.obj_uid(bpy.data.objects["Head"]))
+    s.stroke("Head.001", 1)
+    s.enter("Head.001", "OBJECT")
+    for pos in (0, 3):
+        s.jump(pos, f"to {pos}")
+    assert not s.problems, s.problems
+
+
 if __name__ == "__main__":
+    H.run(test_three_objects_on_one_mesh_have_one_list)
+    H.run(test_first_stroke_when_only_the_copy_was_read)
+    H.run(test_strokes_on_a_moved_copy_are_on_its_slider)
     for mode_ in MODES:
         for kind_ in KINDS:
             for through_ in ("Head", "Head.001"):
