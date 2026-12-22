@@ -14,12 +14,12 @@ Modes (scene.hindsight.filter_mode):
 import contextlib
 import bpy
 
-from . import reg
+from . import props, reg
 from bpy.props import StringProperty
 
 
 def _scene_props(scene):
-    return getattr(scene, "hindsight", None) if scene is not None else None
+    return props.settings(scene)
 
 
 def listed_collections(scene) -> list:
@@ -113,7 +113,7 @@ class HINDSIGHT_OT_filter_add(bpy.types.Operator):
         return _scene_props(getattr(context, "scene", None)) is not None
 
     def execute(self, context):
-        sh = _scene_props(context.scene)
+        sh = context.scene.hindsight
         name = self.collection_name
         if not name:
             try:
@@ -151,7 +151,7 @@ class HINDSIGHT_OT_filter_remove(bpy.types.Operator):
         return sh is not None and len(sh.filter_collections) > 0
 
     def execute(self, context):
-        sh = _scene_props(context.scene)
+        sh = context.scene.hindsight
         idx = sh.filter_index
         n = len(sh.filter_collections)
         if not 0 <= idx < n:

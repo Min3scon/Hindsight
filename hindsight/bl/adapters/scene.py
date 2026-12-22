@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import bpy
 from ...core.types import MISSING
-from .. import idmap, log, rigmark
+from .. import idmap, log, props, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
 from .core import Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
@@ -145,7 +145,7 @@ def _movie_playing() -> bool:
 
 
 def _movie_on(sc) -> bool:
-    p = getattr(sc, "hindsight", None)
+    p = props.settings(sc)
     return bool(p is not None and getattr(p, "movie_mode", False))
 
 

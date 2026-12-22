@@ -208,22 +208,29 @@ def id_props(idb, anim=None) -> dict:
     return out
 
 
-def _write_group(g, want: dict, owner=None) -> None:
+def _write_group(g, want: dict, owner=None, inside=False) -> None:
+    """inside: g is a group an add-on registered, not a datablock. Such a group is written into and at most
+    emptied, never taken off or replaced: that frees it, and the add-on's panel or script may hold it (#324)."""
     if g is None:
         return
     want = want or {}
     owner = g if owner is None else owner
-    for k in [k for k in g.keys() if not _skipped(owner, k) and k not in want]:
+    rna = getattr(owner, "bl_rna", None)
+    for k in [k for k in g.keys() if k not in want and (inside or not _skipped(owner, k))]:
         try:
-            del g[k]                     # not set then: back to the add-on's default
+            if hasattr(g[k], "to_dict") and (inside or (rna is not None and k in rna.properties)):
+                _write_group(g[k], {}, inside=True)      # an empty group reads as the defaults
+            else:
+                del g[k]                 # not set then: back to the add-on's default
         except Exception:
             pass
     for k, v in want.items():
-        if _skipped(owner, k):
-            continue
+        if v == ANIMATED or (not inside and _skipped(owner, k)):
+            continue                     # ANIMATED: the value stored now stays
         try:
             cur = g[k] if k in g else MISSING
-            curv = cur.to_dict() if hasattr(cur, "to_dict") else cur.to_list() if hasattr(cur, "to_list") else cur
+            curv = cur.to_dict() if hasattr(cur, "to_dict") else cur.to_list() if hasattr(cur, "to_list") else \
+                [x.to_dict() if hasattr(x, "to_dict") else x for x in cur] if isinstance(cur, list) else cur
             if cur is not MISSING and _idp_json(curv) == v:
                 continue
             val = _idp_py(v, curv)
@@ -231,9 +238,19 @@ def _write_group(g, want: dict, owner=None) -> None:
                 continue
             if isinstance(v, dict) and set(v) == {REF_KEY} and val is None and v[REF_KEY]:
                 continue                 # the datablock it points to is deleted now: left as it is
+            if isinstance(val, dict) and hasattr(cur, "to_dict"):
+                _write_group(cur, v, inside=True)
+                continue
+            # shortcut: a collection that gets longer or shorter is still replaced, its items are freed
+            if isinstance(v, list) and isinstance(cur, list) and len(v) == len(cur) and \
+                    all(isinstance(x, dict) and hasattr(c, "to_dict") for x, c in zip(v, cur)):
+                for x, c in zip(v, cur):
+                    _write_group(c, x, inside=True)
+                continue
             if k in g:
-                del g[k]                 # Blender won't store a dict over an existing group
-            g[k] = val
+                del g[k]                 # the stored type may be another one
+            if val is not None:          # a pointer to nothing can't be stored: not set is the same
+                g[k] = val
         except Exception as e:
             log.error_once(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
 

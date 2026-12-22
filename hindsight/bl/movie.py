@@ -11,7 +11,7 @@ import bpy
 from . import reg
 from bpy.app.handlers import persistent
 
-from . import guard, runtime
+from . import guard, props, runtime
 
 DATA_PATH = "hindsight.movie_step"
 _BUSY = [False]   # re-entrancy guard (goto / keying write meshes and the Step value)
@@ -31,7 +31,7 @@ _GOTO_TAKES_VIS = _takes_vis(runtime.goto)
 
 
 def _props(scene):
-    return getattr(scene, "hindsight", None) if scene is not None else None
+    return props.settings(scene)
 
 
 def _active(sh) -> bool:

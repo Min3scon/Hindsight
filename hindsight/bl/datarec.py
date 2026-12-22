@@ -20,7 +20,7 @@ from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
-from . import adapters, guard, idmap, log, naming, rigmark
+from . import adapters, guard, idmap, log, naming, props, rigmark
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -221,7 +221,7 @@ def check_exclusion() -> None:
     """D54: objects excluded by Collection Filtering record nothing; when one stops being excluded,
     what changed meanwhile becomes one step, so its history stays a line of real states."""
     rt = _rt()
-    sh = getattr(getattr(bpy.context, "scene", None), "hindsight", None)
+    sh = props.settings(getattr(bpy.context, "scene", None))
     if not _EXCLUDED and (sh is None or sh.filter_mode == 'NONE'):
         return      # nothing is or was excluded: don't walk every recorded object on every tick
     with idmap.frame():

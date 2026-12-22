@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import idmap, log, runtime
+from . import idmap, log, props, runtime
 
 # Files Hindsight writes in the history folder (see core/persist.py); nothing else is ever deleted.
 _FOLDER_FILES = ("history.hsr", "index.json")
@@ -106,9 +106,7 @@ def _stored(idb):
     return get() if get is not None else idb
 
 
-def _has_settings(scene) -> bool:
-    sp = _stored(scene)
-    return sp is not None and "hindsight" in sp.keys()
+_has_settings = props.stored
 
 
 def report() -> dict:
@@ -164,7 +162,7 @@ def remove(delete_folder: bool = False) -> dict:
         del idb[idmap.UID_PROP]
     for sc in bpy.data.scenes:
         if sc.library is None and _has_settings(sc):
-            sc.property_unset("hindsight")
+            props.reset(sc)
         for curves, fc in _movie_fcurves(sc):
             curves.remove(fc)
     text = bpy.data.texts.get(TEXT_NAME)
@@ -191,6 +189,10 @@ def remove(delete_folder: bool = False) -> dict:
     except Exception as e:
         log.error_once(("cleanup_journal", str(e)), f"could not remove the crash journal: {e}", e)
     runtime.tag_redraw_all()
+    if bpy.app.background:
+        props.drop_empty()
+    elif not bpy.app.timers.is_registered(props.drop_empty):      # the buttons still point at the settings
+        bpy.app.timers.register(props.drop_empty, first_interval=0.1)
     return dict(r, removed_files=removed_files)
 
 

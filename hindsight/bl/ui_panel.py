@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import guard, slider_prop
+from . import guard, props, slider_prop
 from .notice import ISSUES_URL
 from .prefs import draw_scrubber_props, get_prefs
 from .ctx import active_object as _ctx_active
@@ -69,8 +69,7 @@ def _call(name, *args):
 
 
 def _scene_props(context):
-    scene = getattr(context, "scene", None)
-    return getattr(scene, "hindsight", None) if scene is not None else None
+    return props.ui_settings(context)
 
 
 def _mb(nbytes) -> str:
