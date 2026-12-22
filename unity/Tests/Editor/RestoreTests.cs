@@ -42,6 +42,7 @@ namespace Hindsight.Editor.Tests
         public void TearDown()
         {
             EngineStepWriter.CheckpointEvery = savedEvery;
+            HindsightSceneCapture.RecordCaptured -= NoteCatchUp; // left on, the next test counts each step twice
             catchUps.Clear();
             if (HindsightSceneCapture.StepWriter is EngineStepWriter own) { HindsightSceneCapture.StepWriter = null; own.Dispose(); }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -326,7 +327,6 @@ namespace Hindsight.Editor.Tests
 
         private readonly List<KeyValuePair<string, int>> catchUps = new List<KeyValuePair<string, int>>();
 
-        /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
         // c under b under a, then a under c: b stays under a, and each way one object goes below its own child (#366).
         [UnityTest]
         public IEnumerator AJumpAcrossSwappedParentsRestoresBothWays()
@@ -356,6 +356,7 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(wasFirst + " | " + wasLast, back + " | " + Parents());
         }
 
+        /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
         private void NoteCatchUp(Hindsight.Data.HistoryRecord record)
         {
             string payload = System.Text.Encoding.UTF8.GetString(record.CopyPayload());

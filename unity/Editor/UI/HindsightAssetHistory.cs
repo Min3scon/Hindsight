@@ -36,7 +36,8 @@ namespace Hindsight.Editor
         internal static long MaxUnpacked = 1L << 30;
         public readonly string Root;
         private readonly Dictionary<string, byte[]> writing = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        private readonly HashSet<string> sound = new HashSet<string>(StringComparer.Ordinal); // read back whole in this session
+        // hash -> the size and date its file had when it was read back whole in this session
+        private readonly Dictionary<string, (long Size, long Date)> sound = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
         private readonly List<Task> tasks = new List<Task>();
 
         public AssetBlobStore(string root)
@@ -48,7 +49,8 @@ namespace Hindsight.Editor
         public static string Hash(byte[] bytes) => Hash128.Compute(bytes).ToString();
 
         /// <summary>Stores the bytes unless the same content is already stored; returns their hash. A file that only has
-        /// the right name is not trusted: the first time in a session it is read back, and written again if damaged (#365).</summary>
+        /// the right name is not trusted: the first time in a session, and when its size or date changed since, it is read
+        /// back, and written again if damaged (#365).</summary>
         public string Put(byte[] bytes)
         {
             string hash = Hash(bytes);
@@ -82,7 +84,7 @@ namespace Hindsight.Editor
         /// <summary>The version is being written, or was read back whole in this session and is still there.</summary>
         internal bool Has(string hash)
         {
-            lock (writing) return writing.ContainsKey(hash) || (sound.Contains(hash) && File.Exists(PathOf(hash)));
+            lock (writing) return writing.ContainsKey(hash) || (sound.TryGetValue(hash, out var was) && was == Stamp(hash));
         }
 
         /// <summary>Waits for every write started so far.</summary>
@@ -93,15 +95,25 @@ namespace Hindsight.Editor
             Task.WaitAll(pending);
         }
 
-        /// <summary>The version is on disk, whole: read back, unpacked and hashed.</summary>
+        private (long Size, long Date) Stamp(string hash)
+        {
+            var file = new FileInfo(PathOf(hash));
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc.Ticks) : (-1, 0);
+        }
+
+        /// <summary>The version is on disk, whole: read back, unpacked and hashed, unless its file still has the size and date
+        /// it had the last time (a 500 MB asset would hold up every jump).</summary>
         internal bool Holds(string hash)
         {
             bool whole = false;
+            (long, long) stamp = Stamp(hash); // before the read: a change during it is seen the next time
+            lock (writing)
+                if (sound.TryGetValue(hash, out var was) && was == stamp) return true;
             try { whole = Hash(Decode(File.ReadAllBytes(PathOf(hash)))) == hash; }
             catch (Exception) { } // missing, damaged or not readable: not something to rely on
             lock (writing)
             {
-                if (whole) sound.Add(hash);
+                if (whole) sound[hash] = stamp;
                 else sound.Remove(hash);
             }
             return whole;
@@ -719,7 +731,7 @@ namespace Hindsight.Editor
                     {
                         // Both are read, and so checked, before either is written.
                         byte[] file = Bytes(w.File), meta = Bytes(w.Meta);
-                        if (HindsightRecordedAssets.Guards(w.Path) && !HindsightRecordedAssets.Has(w.Path, file, meta))
+                        if (HindsightRecordedAssets.Guards(w.Path, meta) && !HindsightRecordedAssets.Has(w.Path, file, meta))
                             throw new InvalidDataException("this computer didn't record that version");
                         // Not a deletion of the asset's history (its history is kept).
                         if (!deletes) WriteBoth(w.Path, file, meta, w.Now);
@@ -780,8 +792,11 @@ namespace Hindsight.Editor
         // A version that can't be read is no question: writing it back fails, and that is said.
         private static bool Recorded(string path, string file, string meta)
         {
-            if (!HindsightRecordedAssets.Guards(path)) return true;
-            try { return HindsightRecordedAssets.Has(path, Bytes(file), Bytes(meta)); }
+            try
+            {
+                byte[] metaBytes = Bytes(meta);
+                return !HindsightRecordedAssets.Guards(path, metaBytes) || HindsightRecordedAssets.Has(path, Bytes(file), metaBytes);
+            }
             catch (Exception exception) when (exception is IOException || exception is InvalidDataException || exception is UnauthorizedAccessException) { return true; }
         }
 

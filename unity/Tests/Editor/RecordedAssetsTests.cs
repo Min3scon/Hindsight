@@ -99,7 +99,7 @@ namespace Hindsight.Editor.Tests
 
         // ---- Versions this computer didn't record
 
-        [TestCase(".gradle", 0, "now")] [TestCase(".gradle", 1, "now")] [TestCase(".gradle", 2, "then")] [TestCase(".xex", 0, "now")]
+        [TestCase(".gradle", 0, "now")] [TestCase(".gradle", 1, "now")] [TestCase(".gradle", 2, "then")] [TestCase(".xex", 0, "now")] [TestCase(".nro", 0, "now")] [TestCase(".storyboard", 0, "now")]
         public void AnotherComputersVersionIsWrittenOnlyAfterAYes(string kind, int reply, string expected)
         {
             answer = reply;
@@ -216,6 +216,16 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual("then", File.ReadAllText(path), "the other asset");
         }
 
+        // A .meta can choose an importer that the project or a package brings, for any kind of file.
+        [TestCase("ScriptedImporter:\n  script: {fileID: 11500000}\n")] [TestCase("\"Scripted\\x49mporter\":\n  script: {fileID: 11500000}\n")]
+        public void AMetaThatChoosesAnImporterIsAskedAbout(string importer)
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta");
+            Restore(To(guid, path, Put("then"), Put("fileFormatVersion: 2\nguid: " + guid + "\n" + importer)));
+            Assert.AreEqual(1, asked.Count, "asked");
+            Assert.AreEqual(("now", meta), (File.ReadAllText(path), File.ReadAllText(path + ".meta")), "left");
+        }
+
         // ---- The list of a closed preview's assets
 
         [Test]
@@ -241,7 +251,8 @@ namespace Hindsight.Editor.Tests
         [TestCase("shown", "live")] [TestCase("edited", "edited")]
         public void AnAssetLeftBehindIsPutBackUnlessEdited(string onDisk, string expected)
         {
-            string path = Folder + "/A.txt", guid = Asset(path, onDisk), meta = HindsightAssetHistory.Store.Put(File.ReadAllBytes(path + ".meta"));
+            // Its own name: Unity gives a deleted asset's GUID to the next one at its path, and what was known of it.
+            string path = Folder + "/" + NewGuid() + ".txt", guid = Asset(path, onDisk), meta = HindsightAssetHistory.Store.Put(File.ReadAllBytes(path + ".meta"));
             Directory.CreateDirectory(HindsightRecordedAssets.Folder);
             File.WriteAllText(HindsightAssetHistory.LivePath, "{\"assets\":[{\"guid\":\"" + guid + "\",\"path\":\"" + path + "\",\"before\":\"" + Put("shown") + "\",\"metaBefore\":\"" + meta
                 + "\",\"after\":\"" + Put("live") + "\",\"metaAfter\":\"" + meta + "\"}]}");
