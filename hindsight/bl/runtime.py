@@ -3102,16 +3102,16 @@ def bridge_paused(hists) -> int:
     return n
 
 
-_DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
+_LAST_DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
 
 
 def drag_goto(context, pos: int, what, held: bool, **kw) -> bool | None:
     """goto for a value Blender drags without saying when the drag began (sidebar slider, Movie Mode): the paused
     objects are compared at its first jump. held: the mouse button is down, so only the drag itself can have moved
     anything in the last 0.3 s. A longer rest compares again."""
-    same = held and _DRAG[0] == what and time.monotonic() - _DRAG[1] < 0.3
+    same = held and _LAST_DRAG[0] == what and time.monotonic() - _DRAG[1] < 0.3
     done = goto(context, pos, final=True, compared=same, **kw)
-    _DRAG[:] = what if held else None, time.monotonic()
+    _LAST_DRAG[:] = what if held else None, time.monotonic()
     return done
 
 
