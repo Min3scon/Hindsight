@@ -69,6 +69,8 @@ def read_channel(me, key: str, out: np.ndarray | None = None, reuse: bool = Fals
     """Read a channel as a flat native array. None if the attribute does not exist."""
     name, domain, dtype_name = split_key(key)
     attr = me.attributes.get(name)
+    if attr is None and key == POSITION_KEY and not len(me.vertices):
+        return np.empty(0, np.float32)     # without points Blender keeps the attribute or not: the same mesh
     if attr is None or attr.data_type != dtype_name or attr.domain != domain:
         return None
     native, width, prop = CHANNEL_TYPES[dtype_name]
@@ -442,8 +444,7 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
         return
     blocks = list(key.key_blocks)
     if rebuilt or any(len(sk_points(kb)) != n for kb in blocks):
-        pos = np.empty(n * 3, np.float32)
-        me.attributes["position"].data.foreach_get("vector", pos)
+        pos = read_channel(me, POSITION_KEY)
         keep = [(kb.name, kb.value, kb.slider_min, kb.slider_max, kb.mute, kb.relative_key.name,
                  kb.vertex_group, kb.interpolation) for kb in blocks]
         use_relative, eval_time = key.use_relative, key.eval_time

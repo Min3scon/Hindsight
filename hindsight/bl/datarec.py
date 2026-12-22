@@ -1098,6 +1098,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            if ("scene", "collections") in changes:
+                adapters.update_older_rows(st.values, new, changes)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:

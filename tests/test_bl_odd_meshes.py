@@ -55,7 +55,9 @@ def seen():
         if o.type == "MESH":
             row += [len(d.vertices), len(d.edges), len(d.polygons), len(d.loops), [tuple(v.co) for v in d.vertices],
                     [tuple(e.vertices) for e in d.edges], [tuple(p.vertices) for p in d.polygons],
-                    sorted(g.name for g in o.vertex_groups)]
+                    sorted(g.name for g in o.vertex_groups),
+                    sorted((a.name, a.domain, a.data_type) for a in d.attributes if a.name[0] != "." and a.name != "position"),
+                    [(k.name, len(k.data)) for k in (d.shape_keys.key_blocks if d.shape_keys else ())]]
         elif o.type == "CURVE":
             row += [[tuple(p.co) for p in (s.bezier_points or s.points)] for s in d.splines]
         out[o.name] = row
@@ -91,11 +93,18 @@ def jumps(setup, ops, check=lambda: None):
 
 
 def no_points():
-    kinds = {"points": ([(i, 0, 0) for i in range(20)],), "edges": (CUBE[0], [(0, 1), (1, 3)]), "faces": (CUBE[0], (), CUBE[1])}
+    kinds = {"points": ([(i, 0, 0) for i in range(20)],), "edges": (CUBE[0], [(0, 1), (1, 3)]), "faces": (CUBE[0], (), CUBE[1]),
+             "keys": (CUBE[0], (), CUBE[1])}
     for kind, parts in kinds.items():
         def setup():
             ob = mesh("Odd", *parts)
             ob.vertex_groups.new(name="G").add([0], 0.5, "REPLACE")
+            if kind in ("faces", "keys"):
+                ob.data.uv_layers.new(name="UV")
+                for dtype, domain in (("FLOAT", "POINT"), ("BOOLEAN", "EDGE"), ("INT", "FACE"), ("BYTE_COLOR", "CORNER")):
+                    ob.data.attributes.new(f"my_{domain}", dtype, domain)
+            for name in ("Basis", "K") if kind == "keys" else ():
+                ob.shape_key_add(name=name)
             mesh("Z", CUBE[0], (), CUBE[1])
         jumps(setup, [lambda: move("Odd"), lambda: in_edit("Odd", lambda: bpy.ops.mesh.delete(type="VERT")),
                       lambda: move("Z"), lambda: move("Odd")])
@@ -174,6 +183,30 @@ def linked_rows_of_older_files():
     assert list(top.children) == [c] and len(D.collections) == n, tree(top)
 
 
+def older_file_first_comparison():
+    for uid in (None, "0123456789abcdef"):
+        H.fresh()
+        link_library(uid)
+        L.track_all()
+        L.tick_like("start")
+        st = runtime._STATES[idmap.uid_of(C.scene)]
+        tree_now, sets = st.values["scene", "collections"], st.values["scene", "coll_settings"]
+        # as builds before #359 recorded them: the id in the library's file, or none; and what is inside
+        st.values["scene", "collections"] = [[uid, "LibColl", "scene"], [None, "Inner", uid]]
+        st.values["scene", "coll_settings"] = dict(sets, layers={
+            vl: {uid: f for u, f in rows.items() if u.endswith("LibColl") and uid} for vl, rows in sets["layers"].items()})
+        n = length()
+        L.tick_like("first")
+        assert length() == n, "the first comparison of an older file made a step"
+        assert st.values["scene", "collections"] == tree_now and st.values["scene", "coll_settings"] == sets
+        move("Local")
+        L.tick_like("move")
+        lc = next(c for c in C.view_layer.layer_collection.children if c.collection == linked())
+        lc.exclude = True
+        L.tick_like("exclude")
+        assert length() == n + 2, length() - n
+
+
 def linked_one_gone():
     H.fresh()
     link_library()
@@ -191,7 +224,8 @@ def linked_one_gone():
 
 try:
     for fn in (no_points, starts_empty, only_faces_gone, curve_without_splines, linked_collection,
-               linked_and_local_of_one_name, linked_rows_of_older_files, linked_one_gone):
+               linked_and_local_of_one_name, linked_rows_of_older_files,
+               older_file_first_comparison, linked_one_gone):
         H.run(fn)
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

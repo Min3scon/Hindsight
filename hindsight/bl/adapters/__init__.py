@@ -23,7 +23,7 @@ from .bones import (  # noqa: F401
     _BONE_SKIP, _POSE_FIELDS, _bone_shape, _edit_bones, bones_of, pose_values, write_bones, write_pose)
 from .colls import (  # noqa: F401
     _COLL_SKIP, _LC_FLAGS, _walk_colls, _write_collection_tree, collection_settings, collection_tree,
-    write_collection_settings)
+    update_older_rows, write_collection_settings)
 from .core import (  # noqa: F401
     ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, REF_NAMES, RNAAdapter,
     WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
