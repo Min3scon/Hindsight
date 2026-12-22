@@ -7,10 +7,10 @@ import tempfile
 
 import bpy
 
-import hindsight
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import cleanup, idmap, persistence, prefs, runtime
+from hindsight.bl.adapters.idprops import _sys_group
 
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "old_records", "land_bpy42.blend")
 D = bpy.data
@@ -47,11 +47,11 @@ def _over(copy, props):
         props[k] = v.to_dict() if hasattr(v, "to_dict") else v
 
 
+@bpy.app.handlers.persistent
 def as_blender_45_reads_it(*_args):
     for col in cleanup._id_collections():
         for idb in col:
-            get = getattr(idb, "bl_system_properties_get", None)
-            copy = get() if get is not None and idb.library is None else None
+            copy = _sys_group(idb) if idb.library is None else None
             if copy is not None:
                 _over(copy, idb)
 
@@ -114,8 +114,7 @@ def test_an_object_appended_from_a_blender_4_file():
     before = D.objects["O"].get(idmap.UID_PROP), steps()
     path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "scene.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
-    left = [idb.name for idb in cleanup._ids_with_uid() if hasattr(idb, "bl_system_properties_get")
-            and idmap.UID_PROP in (idb.bl_system_properties_get() or {}).keys()]
+    left = [idb.name for idb in cleanup._ids_with_uid() if idmap.UID_PROP in (_sys_group(idb) or {}).keys()]
     assert not left, f"the id of the other file is still in the second copy: {left}"
     reopen(path)
     assert (D.objects["O"].get(idmap.UID_PROP), steps()) == before
@@ -124,11 +123,9 @@ def test_an_object_appended_from_a_blender_4_file():
 def test_the_history_is_held_once_after_opening():
     opened()
     text = D.texts[persistence.TEXT_NAME]
-    copy = text.bl_system_properties_get() if hasattr(text, "bl_system_properties_get") else None
-    assert persistence.PARTS_PROP not in (copy or {}).keys(), "an autosave would give Blender 4.5 the last save's history"
+    assert persistence.PARTS_PROP not in (_sys_group(text) or {}).keys(), "an autosave would give Blender 4.5 the last save's history"
 
 
-hindsight.register()
 for t in (test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_an_object_appended_from_a_blender_4_file, test_the_history_is_held_once_after_opening):
     H.run(t)
