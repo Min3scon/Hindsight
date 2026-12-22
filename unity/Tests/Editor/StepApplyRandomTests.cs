@@ -24,12 +24,12 @@ namespace Hindsight.Editor.Tests
         [SetUp] public void SetUp() { folder = Path.Combine(Path.GetTempPath(), "hs185-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder); every = EngineStepWriter.CheckpointEvery; }
         [TearDown] public void TearDown() { EngineStepWriter.CheckpointEvery = every; if (Directory.Exists(folder)) Directory.Delete(folder, true); }
 
-        // ---- exact dump: float bits, every string escaped, null told from ""
-        private static string S(string s) => s == null ? "<null>" : "\"" + string.Concat(s.Select(c => c < 32 || c > 126 ? "\\u" + ((int)c).ToString("x4") : c.ToString())) + "\"";
+        // ---- exact dump: float bits, every string with its length, null told from ""
+        private static string S(string s) => s == null ? "<null>" : s.Length + ":" + s;
         private static string F(float f) => f == 0 ? "0" : BitConverter.SingleToInt32Bits(f).ToString("x8");
-        private static SortedDictionary<string, string> Dump(SceneState st)
+        private static Dictionary<string, string> Dump(SceneState st)
         {
-            var d = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            var d = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var p in st.Objects)
             {
                 SceneObjectState s = p.Value.State;

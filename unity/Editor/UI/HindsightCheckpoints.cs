@@ -254,6 +254,7 @@ namespace Hindsight.Editor
         private void ReadTree(Transform transform, Func<GameObject, string> idOf)
         {
             GameObject gameObject = transform.gameObject;
+            if ((gameObject.hideFlags & HideFlags.HideInHierarchy) != 0) return; // as the recorder's walk: no step ever names these
             Component[] components = gameObject.GetComponents<Component>();
             var types = new string[components.Length];
             var values = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)

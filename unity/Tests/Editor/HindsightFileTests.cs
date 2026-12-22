@@ -293,6 +293,7 @@ namespace Hindsight.Editor.Tests
             {
                 writer.Baseline(Scene, Grid(3));
                 writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Write(JournalTests.Move(Scene, "o2", 1));
                 writer.Saved(Scene);
                 theirs = File.ReadAllBytes(File5);
                 if (which == "a newer version") theirs[4] = HindsightFile.Version + 1;
@@ -332,6 +333,7 @@ namespace Hindsight.Editor.Tests
             using (EngineStepWriter writer = Open())
             {
                 writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o2", 1)); // no file is written before the first step
                 writer.Saved(Scene);
                 byte[] theirs = File.ReadAllBytes(File5);
                 for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o1", i));

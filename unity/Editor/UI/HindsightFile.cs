@@ -90,12 +90,14 @@ namespace Hindsight.Editor
                     || Signature(contents, first, was.count, MetasOf(contents, first, was.count)) != (uint)was.sig) break; // the steps from here on are not the file's
                 first += was.count;
             }
-            long fresh = 0;
-            for (int i = first; i < contents.Steps.Count; i++) fresh += contents.Steps[i].Length + contents.Metas[i].Length;
-            for (; reuse > 0 && old[reuse - 1].Key.raw <= fresh && fresh + old[reuse - 1].Key.raw <= PartRaw; reuse--)
+            long fresh = SizeOf(contents, first, contents.Steps.Count - first);
+            for (; reuse > 0; reuse--)
             {
-                first -= old[reuse - 1].Key.count;
-                fresh += old[reuse - 1].Key.raw;
+                int count = old[reuse - 1].Key.count;
+                long last = SizeOf(contents, first - count, count); // not the part's raw size: that has the part's own tables in it, so equal steps never joined
+                if (last > fresh || fresh + last > PartRaw) break;
+                first -= count;
+                fresh += last;
             }
             foreach (KeyValuePair<Part, byte[]> kept in old.GetRange(0, reuse))
             {
@@ -133,6 +135,13 @@ namespace Hindsight.Editor
             output.Write(index, 0, index.Length);
             foreach (byte[] blob in blobs) output.Write(blob, 0, blob.Length);
             return output.ToArray();
+        }
+
+        private static long SizeOf(HindsightFileContents c, int first, int n)
+        {
+            long size = 0;
+            for (int i = first; i < first + n; i++) size += c.Steps[i].Length + c.Metas[i].Length;
+            return size;
         }
 
         private static byte[] MetasOf(HindsightFileContents c, int first, int n) => Encoding.UTF8.GetBytes("[" + string.Join(",", c.Metas.GetRange(first, n)) + "]");
