@@ -453,7 +453,7 @@ namespace Hindsight.Packages.Tests
                 Name = "VisualEffectGraph",
                 Setup = () =>
                 {
-                    Assert.IsTrue(AssetDatabase.CopyAsset("Packages/com.unity.visualeffectgraph/Editor/Templates/01_Minimal_System.vfx", Folder + "/HS_Effect.vfx"), "the graph from the package's template");
+                    Assert.IsTrue(AssetDatabase.CopyAsset("Packages/com.unity.visualeffectgraph/Editor/Templates/" + (AssetDatabase.AssetPathExists("Packages/com.unity.visualeffectgraph/Editor/Templates/Minimal_System.vfx") ? "Minimal_System.vfx" : "01_Minimal_System.vfx"), Folder + "/HS_Effect.vfx"), "the graph from the package's template");
                     effect = new GameObject("HS_Effect").AddComponent<VisualEffect>();
                     effect.visualEffectAsset = AssetDatabase.LoadAssetAtPath<VisualEffectAsset>(Folder + "/HS_Effect.vfx");
                 },
