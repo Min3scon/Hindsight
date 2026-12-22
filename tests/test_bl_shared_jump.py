@@ -105,14 +105,16 @@ def test_every_jump_gives_both_objects_their_shape():
 
 
 def test_back_and_then_forward_past_the_copy_without_a_fake_user():
-    """Make Single User and Link Object Data, the copy without a fake user: from the end to 1, then forward to 4, past
-    the step where E got its own mesh. Both have the shape of each position and no jump records or drops a step"""
+    """Make Single User and Link Object Data, the copy without a fake user: from the end to 1, then forward to 4 or to
+    3, past the step where E got its own mesh. Both have the shape of each position and no jump records or drops a
+    step (a step recorded at 3 drops the undone ones after it)"""
     bad = []
-    for script in ("eLfe", "fLfe", "eLef", "fLef", "eLefBe"):
+    seqs = lambda: sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+    orders = ("eLfe", "fLfe", "eLef", "fLef", "eLefBe", "eLBL", "eLfB", "fLBL", "fLfB")
+    for script, to in itertools.product(orders, (4, 3)):
         shapes, pos = build(script, do_menu)
-        seqs = lambda: sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
         first = seqs()
-        for p in (1, 4):
+        for p in (1, to):
             runtime.global_goto(C, p)
             L.tick_like("tick")
             wrong = sorted({d.split("/")[1].split(":")[0] for d in shapes.wrong(p)})
