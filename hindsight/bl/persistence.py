@@ -55,6 +55,7 @@ HELD_TEXT = ". Until then '{obj}' isn't recorded, as recording would cut {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
+SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
 KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the history of the save before "
                        "this one: objects changed since that save may open without their history. Free some "
@@ -64,6 +65,9 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
+OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
+                   "Don't save it here yet: open it in Blender 5 with this Hindsight, save it there, then open it here "
+                   "again")
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -469,6 +473,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         _MOVED_IN["folder"] = (bool(text.get(SIDECAR_PROP)) and not _PROTECT["sidecar"]
                                and _same_path(_handler_path(args), _current_blend()))
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
+        text[SAVED_IN_PROP] = bpy.app.version[0]
         old = None
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
@@ -494,6 +499,22 @@ def on_save_pre(*args, turning_off=False) -> None:
 
 
 _STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP)      # what a save replaces on the Text
+OWN_PROPS = (*_STORED, SIDECAR_PROP, SAVED_IN_PROP, UNREADABLE_PROP, UNREADABLE_PARTS_PROP)        # all Hindsight keeps on it
+
+
+def _drop_second_copies(imported=None) -> None:
+    from . import cleanup
+    try:
+        cleanup.drop_second_copies(imported)
+    except Exception as e:
+        log.error_once(("second_copies", str(e)), f"could not remove Blender 5's second copy of the history: {e}", e)
+
+
+def _may_be_older_copy(text, blender, saved_by) -> bool:
+    """Blender 4.5 opens a file Blender 5 saved, and the history in it wasn't written there by a build that calls
+    drop_second_copies: what 4.5 found can be the copy from before Blender 5."""
+    return (blender < (5, 0, 0) <= saved_by and text is not None and _holds_history(text)
+            and text.get(SAVED_IN_PROP, 0) < 5)
 
 
 def _holds_history(text) -> bool:
@@ -882,10 +903,14 @@ def on_load_post(*args) -> None:
     _J["unsaved"] = False
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
+    _drop_second_copies()
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
+    older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
     reg = _load_registry(path, text)
+    if older_copy:
+        _note("WARNING", OLDER_COPY_TEXT)
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways
@@ -997,10 +1022,17 @@ def on_load_post(*args) -> None:
             flash_status("Hindsight: " + problems[0] + more, 15.0)
 
 
+@bpy.app.handlers.persistent
+@guard.guarded("loading")
+def on_import_post(context, *_a) -> None:
+    _drop_second_copies([item.id for item in context.import_items if item.id is not None])
+
+
 # ----------------------------------------------------------------------------- register
 _HANDLERS = (
     ("save_pre", on_save_pre), ("save_post", on_save_post), ("save_post_fail", on_save_post_fail),
     ("load_pre", on_load_pre), ("load_post", on_load_post), ("save_post_fail", _default_ids_back),
+    *([("blend_import_post", on_import_post)] if bpy.app.version >= (5, 0, 0) else []),
 )
 
 
