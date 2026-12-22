@@ -265,6 +265,91 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void SavingAfterEveryStepKeepsTheFileSmall()
+        {
+            const int saves = 300;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(5));
+                HindsightFile.StepsPacked = 0;
+                for (int i = 1; i <= saves; i++) { writer.Write(JournalTests.Move(Scene, "o" + (i % 5), i)); writer.Saved(Scene); }
+            }
+            long packed = HindsightFile.StepsPacked;
+            string whole = Path.Combine(folder, "Whole.hindsight");
+            HindsightFileContents contents = HindsightFile.Read(File5);
+            HindsightFile.Write(whole, contents);
+            Assert.Less(new FileInfo(File5).Length, new FileInfo(whole).Length * 1.25, "the file saved after every step, against the same history packed at once");
+            Assert.Less(packed, saves * 12, "steps packed over " + saves + " saves: the small parts are joined without packing the whole history each time");
+        }
+
+        // ---- A file that arrives while the editor is open (a teammate's, git's) is never overwritten (#284).
+
+        [Test]
+        public void AFileThatArrivesWhileTheEditorIsOpenIsKeptAndSoIsThisHistory([Values("a newer version", "a teammate's steps")] string which)
+        {
+            string own = Path.Combine(folder, "Level (yours).hindsight");
+            byte[] theirs;
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Write(JournalTests.Move(Scene, "o1", 1));
+                writer.Saved(Scene);
+                theirs = File.ReadAllBytes(File5);
+                if (which == "a newer version") theirs[4] = HindsightFile.Version + 1;
+                else
+                {
+                    HindsightFileContents other = HindsightFile.Read(File5);
+                    other.Steps.RemoveAt(1);
+                    other.Metas.RemoveAt(1);
+                    other.Checkpoints.RemoveAll(c => c.Step > 1);
+                    theirs = HindsightFile.Build(other);
+                }
+                File.WriteAllBytes(File5, theirs);
+
+                LogAssert.Expect(LogType.Error, new Regex("changed on disk.*not overwritten.*Level \\(yours\\)\\.hindsight"));
+                writer.Write(JournalTests.Move(Scene, "o1", 2));
+                writer.Saved(Scene);
+                CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5), "the file that arrived is byte for byte as it was");
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(own).Steps.Count, "this editor's history is whole in its own file");
+
+                writer.Write(JournalTests.Move(Scene, "o1", 3));
+                writer.Saved(Scene); // said once: a second error would fail the test
+                CollectionAssert.AreEqual(theirs, File.ReadAllBytes(File5));
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(own).Steps.Count, "later saves go on in the same own file");
+
+                File.Delete(File5);
+                File.Move(own, File5); // the user picks this editor's history
+                writer.Write(JournalTests.Move(Scene, "o1", 4));
+                writer.Saved(Scene);
+                Assert.AreEqual(writer.StepCount(Scene), HindsightFile.Read(File5).Steps.Count, "saves are back in the scene's file");
+                Assert.IsFalse(File.Exists(own));
+            }
+        }
+
+        [Test]
+        public void AfterReopeningTheFileThatArrivedIsTheScenesHistory()
+        {
+            using (EngineStepWriter writer = Open())
+            {
+                writer.Baseline(Scene, Grid(3));
+                writer.Saved(Scene);
+                byte[] theirs = File.ReadAllBytes(File5);
+                for (int i = 1; i <= 5; i++) writer.Write(JournalTests.Move(Scene, "o1", i));
+                writer.Saved(Scene);
+                File.WriteAllBytes(File5, theirs);
+                LogAssert.Expect(LogType.Error, new Regex("changed on disk"));
+                writer.Write(JournalTests.Move(Scene, "o1", 6));
+                writer.Saved(Scene);
+            }
+            int steps = HindsightFile.Read(File5).Steps.Count;
+            using (EngineStepWriter writer = Open())
+            {
+                Assert.AreEqual(steps, writer.StepCount(Scene), "the scene's own file is its history again, with none of this editor's steps mixed in");
+                Assert.IsNotNull(writer.StateAt(Scene, steps, out _));
+            }
+        }
+
+        [Test]
         public void AStepChangedSinceTheLastSaveIsNeverTakenFromTheOldFile()
         {
             using (EngineStepWriter writer = Open())

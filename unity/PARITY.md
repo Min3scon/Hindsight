@@ -102,7 +102,7 @@ Baseline run on this commit: EditMode, batchmode with `-nographics`, 234 tests, 
 | 63 | Delete earlier steps | keep the last N steps when clearing | done | JournalTests.ClearingAScenesHistoryKeepsTheLastStepsFromTheirCheckpoint |
 | 64 | Clear history for this object or for all | per scene only | partial | #271 |
 | 65 | Clear and stop recording; Remove Hindsight Data from This File | Remove Hindsight data: asks first, takes the journal, the `.hindsight` files and the stored asset versions | done | HindsightDataTests.RemoveAsksFirstThenClearsTheRecordedHistory, AlsoDeletesTheScenesHistoryFilesAndTheStoredAssetCopies, DeletesOnlyHindsightsFiles, ThePreferencesPageOffersIt |
-| 66 | Steps per object (10,000, up to 100,000) and a memory limit | 10,000 steps per scene by default and a 4,096 MB disk budget; the oldest steps and the asset versions only they used are dropped | done | HistoryLimitsTests.TheCapKeepsTheNewestStepsAndEveryPositionStillRestores, TheLimitsDropOnlyTheAssetVersionsOldStepsAloneUsed |
+| 66 | Steps per object (10,000, up to 100,000) and a memory limit | No step is dropped by default, only a warning near a 4,096 MB disk budget; with Limit History on, 10,000 steps per scene and that budget: the oldest steps and the asset versions only they used are dropped | done | HistoryLimitsTests.TheCapKeepsTheNewestStepsAndEveryPositionStillRestores, TheLimitsDropOnlyTheAssetVersionsOldStepsAloneUsed |
 | 67 | Live memory and step readout | steps, memory and disk by kind against the budget, in the Timeline window and Preferences | done | HistoryLimitsTests.TheReadoutIsTheFilesSizes |
 
 ## Movie Mode and time-lapse
