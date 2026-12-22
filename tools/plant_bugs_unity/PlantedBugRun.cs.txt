@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Hindsight.Data;
+using UnityEditor;
+using UnityEditor.TestTools.TestRunner.Api;
+using UnityEngine;
+
+namespace Hindsight.Editor.Tests
+{
+    /// <summary>Runs the tests once per planted bug in one editor session, each run on a fresh domain (job.py starts it).
+    /// plan.txt: a line per bug, "number|classes". Phases: own classes, then every other test, then what went red again
+    /// with the bug off. Bug 0 runs everything; what is red there is left out of every later run.</summary>
+    [InitializeOnLoad]
+    internal static class PlantedBugRun
+    {
+        private static readonly string Out = Environment.GetEnvironmentVariable("HS_BUG_OUT");
+        private static readonly string[] LeftOut = { "PerfTests", "StepApplyBench", "TimelapseVideoBench" }; // they time things
+        private static readonly MethodInfo IsRunActive = typeof(TestRunnerApi).GetMethod("IsRunActive", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        private static double readyAt;
+        private static bool busy;
+
+        static PlantedBugRun()
+        {
+            if (string.IsNullOrEmpty(Out) || AssetDatabase.IsAssetImportWorkerProcess()) return;
+            ScriptableObject.CreateInstance<TestRunnerApi>().RegisterCallbacks(new Callbacks());
+            readyAt = EditorApplication.timeSinceStartup + 1;
+            EditorApplication.update += Tick;
+        }
+
+        private static int Index { get => SessionState.GetInt("hsb.index", 0); set => SessionState.SetInt("hsb.index", value); }
+        private static string Phase { get => SessionState.GetString("hsb.phase", ""); set => SessionState.SetString("hsb.phase", value); }
+        private static bool Fresh { get => SessionState.GetBool("hsb.fresh", false); set => SessionState.SetBool("hsb.fresh", value); }
+        private static bool Running { get => SessionState.GetBool("hsb.running", false); set => SessionState.SetBool("hsb.running", value); }
+        private static string[] Red { get => Lines(SessionState.GetString("hsb.red", "")); set => SessionState.SetString("hsb.red", string.Join("\n", value)); }
+        private static string[] Lines(string text) => text.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+        private static string[] FileLines(string name) => File.Exists(Path.Combine(Out, name)) ? Lines(File.ReadAllText(Path.Combine(Out, name))) : new string[0];
+
+        private static void Tick()
+        {
+            if (busy || Running || EditorApplication.timeSinceStartup < readyAt || EditorApplication.isCompiling || EditorApplication.isUpdating
+                || EditorApplication.isPlayingOrWillChangePlaymode || (bool)IsRunActive.Invoke(null, null)) return;
+            string[] plan = FileLines("plan.txt");
+            if (Index >= plan.Length) { busy = true; EditorApplication.Exit(0); return; }
+            string[] entry = plan[Index].Split('|');
+            int bug = int.Parse(entry[0]);
+            if (Phase == "") Phase = bug == 0 ? "all" : "own";
+            busy = true;
+            if (!Fresh)
+            {
+                Environment.SetEnvironmentVariable("HS_BUG", Phase == "check" ? "0" : bug.ToString());
+                Fresh = true;
+                EditorUtility.RequestScriptReload();
+                return;
+            }
+            ScriptableObject.CreateInstance<TestRunnerApi>().RetrieveTestList(TestMode.EditMode, root => Run(root, bug, entry[1].Split(' ')));
+        }
+
+        private static void Run(ITestAdaptor root, int bug, string[] own)
+        {
+            var skip = new HashSet<string>(FileLines("red0.txt"));
+            var all = new List<ITestAdaptor>();
+            void Collect(ITestAdaptor test)
+            {
+                if (test.HasChildren) { foreach (ITestAdaptor child in test.Children) Collect(child); return; }
+                if (!test.IsSuite && test.RunState == RunState.Runnable && !LeftOut.Contains(Class(test)) && !skip.Contains(test.FullName)) all.Add(test);
+            }
+            Collect(root);
+            string phase = Phase;
+            string[] red = Red;
+            string[] names = all.Where(test => phase == "all" || (phase == "check" ? red.Contains(test.FullName) : own.Contains(Class(test)) == (phase == "own")))
+                .Select(test => test.FullName).Distinct().ToArray();
+            Fresh = false;
+            Running = true;
+            busy = false;
+            SessionState.SetInt("hsb.expected", names.Length);
+            File.WriteAllText(Path.Combine(Out, "progress.txt"), bug + "\t" + phase + "\tstarting " + names.Length + " tests, switch at " + PlantedBug.On);
+            if (names.Length == 0) { Finished(0, new List<string>(), 0); return; }
+            ScriptableObject.CreateInstance<TestRunnerApi>().Execute(new ExecutionSettings(new Filter { testMode = TestMode.EditMode, testNames = names }));
+        }
+
+        private static string Class(ITestAdaptor test) => test.TypeInfo == null ? "" : test.TypeInfo.Type.Name;
+
+        private static void Finished(int ran, List<string> failed, double seconds)
+        {
+            int bug = int.Parse(FileLines("plan.txt")[Index].Split('|')[0]);
+            string phase = Phase;
+            string[] names = failed.Select(f => f.Split('\t')[0]).ToArray();
+            File.AppendAllText(Path.Combine(Out, "results.tsv"), string.Join("\t", bug, phase, ran, SessionState.GetInt("hsb.expected", 0), failed.Count,
+                seconds.ToString("0"), "", string.Join(" ;; ", failed.Select(f => f.Replace('\t', ' ')))) + "\n");
+            if (bug == 0) File.AppendAllText(Path.Combine(Out, "red0.txt"), string.Concat(names.Select(name => name + "\n")));
+            Running = false;
+            if (phase == "check" && failed.Count > 0) { busy = true; EditorApplication.Exit(3); return; } // something was left behind: job.py cleans up
+            if (phase != "check" && bug != 0 && failed.Count > 0) { Red = names; Phase = "check"; }
+            else if (phase == "own") Phase = "rest";
+            else { Phase = ""; Index++; }
+            readyAt = EditorApplication.timeSinceStartup + 1;
+        }
+
+        private sealed class Callbacks : ICallbacks
+        {
+            public void RunStarted(ITestAdaptor tests) { }
+            public void TestStarted(ITestAdaptor test)
+            {
+                if (Running && !test.IsSuite) File.WriteAllText(Path.Combine(Out, "progress.txt"), FileLines("plan.txt")[Index].Split('|')[0] + "\t" + Phase + "\t" + test.FullName);
+            }
+            public void TestFinished(ITestResultAdaptor result) { }
+            public void RunFinished(ITestResultAdaptor result)
+            {
+                if (!Running) return;
+                int ran = 0;
+                var failed = new List<string>();
+                void Collect(ITestResultAdaptor r)
+                {
+                    if (r.HasChildren) { foreach (ITestResultAdaptor child in r.Children) Collect(child); return; }
+                    if (r.Test.IsSuite) return;
+                    ran++;
+                    if (r.TestStatus == TestStatus.Failed)
+                    {
+                        string message = string.Join(" ", (r.Message ?? "").Split(new[] { ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+                        failed.Add(r.Test.FullName + "\t" + message.Substring(0, Math.Min(140, message.Length)));
+                    }
+                }
+                Collect(result);
+                Finished(ran, failed, result.Duration);
+            }
+        }
+    }
+}

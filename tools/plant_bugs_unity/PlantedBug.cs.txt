@@ -1,0 +1,25 @@
+using System;
+using System.IO;
+
+namespace Hindsight.Data
+{
+    /// <summary>The switch of tools/plant_bugs_unity: which planted bug is on, 0 for none. Never on a real branch.</summary>
+    public static class PlantedBug
+    {
+        public static readonly int On = int.TryParse(Environment.GetEnvironmentVariable("HS_BUG"), out int bug) ? bug : 0;
+        private static bool reached;
+
+        public static bool Is(int bug)
+        {
+            if (On != bug) return false;
+            if (!reached)
+            {
+                reached = true;
+                string folder = Environment.GetEnvironmentVariable("HS_BUG_OUT");
+                try { if (folder != null) File.AppendAllText(Path.Combine(folder, "reached.txt"), bug + "\n"); }
+                catch (IOException) { reached = false; }
+            }
+            return true;
+        }
+    }
+}
