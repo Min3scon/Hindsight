@@ -10,7 +10,7 @@ warm), analyse (an untimed export with a lossless master: repeats, changed block
 table. Every result is a JSON line in DIR/results.jsonl. Run time and floors with nothing else running on the PC.
 Needs Unity 6000.0.56f1, a graphics card and ffmpeg with libx264 on PATH.
 """
-import argparse, json, os, pathlib, re, shutil, statistics, subprocess, sys, time
+import argparse, json, os, pathlib, re, shutil, statistics, subprocess, sys, threading, time
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 UNITY = os.environ.get("UNITY_EXE") or os.path.join(os.environ.get("ProgramFiles", ""), "Unity", "Hub", "Editor", "6000.0.56f1", "Editor", "Unity.exe")
@@ -33,10 +33,46 @@ def unity(args, method, **env):
            "Hindsight.Editor.Tests.TimelapseExportBench." + method] + ([] if args.window else ["-batchmode"])
     values = {"HSVB_" + k: str(v) for k, v in env.items()}
     print("unity", method, args.pipeline, env, flush=True)
-    code = subprocess.call(cmd, env={**os.environ, **values, "HSVB_OUT": str(args.work), "HSVB_PIPELINE": args.pipeline})
+    results = args.work / "results.jsonl"
+    before = results.stat().st_size if results.exists() else 0
+    process = subprocess.Popen(cmd, env={**os.environ, **values, "HSVB_OUT": str(args.work), "HSVB_PIPELINE": args.pipeline})
+    samples = []
+    watcher = threading.Thread(target=watch, args=(process.pid, samples), daemon=True)
+    watcher.start()
+    code = process.wait()
+    watcher.join()
+    if results.exists():
+        old, new = results.read_bytes()[:before], results.read_bytes()[before:].decode("utf-8").splitlines()
+        results.write_bytes(old + "".join(json.dumps(loads(json.loads(line), samples)) + "\n" for line in new).encode("utf-8"))
     if code:
         text = log.read_text("utf-8", "replace") if log.exists() else ""
         sys.exit(f"{method} failed ({code}), log {log}\n" + "\n".join(re.findall(r".*(?:HSVB failed|error CS|Aborting batchmode).*", text)[:10]))
+
+
+def watch(pid, samples):
+    """Four times a second until the editor quits: its memory, its ffmpeg's memory, and the graphics card's load."""
+    import psutil
+    card = subprocess.Popen(["nvidia-smi", "--query-gpu=utilization.gpu,utilization.encoder,memory.used", "--format=csv,noheader,nounits", "-lms", "250"],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        editor = psutil.Process(pid)
+        for line in card.stdout:
+            helpers = [p for p in editor.children() if p.name().lower().startswith("ffmpeg")]
+            samples.append((time.time(), editor.memory_info().rss / 1e6, sum(p.memory_info().rss for p in helpers) / 1e6, *map(float, line.split(","))))
+    except psutil.NoSuchProcess:
+        pass
+    finally:
+        card.kill()
+
+
+def loads(row, samples):
+    """An export's line with the peaks and the median card load of the samples taken while it ran."""
+    during = [s[1:] for s in samples if row.get("started", 1e99) <= s[0] <= row.get("started", 0) + row.get("total_ms", 0) / 1000]
+    if during:
+        editor, helper, gpu, encoder, card = zip(*during)
+        row.update(editor_mb=round(max(editor)), ffmpeg_mb=round(max(helper)), gpu_load=statistics.median(gpu), gpu_load_max=max(gpu),
+                   gpu_encoder_load=statistics.median(encoder), gpu_mb=round(max(card)), samples=len(during))
+    return row
 
 
 def prepare(args):
@@ -124,6 +160,11 @@ def table(rows):
     lines += ["", "Milliseconds per drawn frame in each stage (median over all runs):", "", "| export | " + " | ".join(STAGES) + " |", "|---" * (len(STAGES) + 1) + "|"]
     for name, runs in exports.items():
         lines.append(f"| {name} | " + " | ".join(f"{statistics.median(r['stages'][s] / r['drawn'] for r in runs):.2f}" for s in STAGES) + " |")
+    lines += ["", "| export | editor's peak memory MB | ffmpeg's peak MB | card load %, median (highest) | card's encoder % | card memory MB |", "|---|---|---|---|---|---|"]
+    for name, runs in exports.items():
+        if runs := [r for r in runs if "samples" in r]:
+            lines.append(f"| {name} | {max(r['editor_mb'] for r in runs)} | {max(r['ffmpeg_mb'] for r in runs)} | {statistics.median(r['gpu_load'] for r in runs):.0f} "
+                         f"({max(r['gpu_load_max'] for r in runs):.0f}) | {statistics.median(r['gpu_encoder_load'] for r in runs):.0f} | {max(r['gpu_mb'] for r in runs)} |")
     lines += ["", "| history | exact repeats | 16x16 blocks changed, all frames | and between written frames |", "|---|---|---|---|"]
     for r in rows:
         if r["kind"] == "analysis":
@@ -136,11 +177,13 @@ def table(rows):
 
 
 def selftest():
-    run = dict(kind="export", name="x", cold=True, total_ms=2000, first_frame_ms=500, bytes=21_000_000, drawn=10, written=8, longest_block_ms=5, stages=dict.fromkeys(STAGES, 10))
+    run = dict(kind="export", name="x", cold=True, started=100, total_ms=2000, first_frame_ms=500, bytes=21_000_000, drawn=10, written=8, longest_block_ms=5, stages=dict.fromkeys(STAGES, 10))
+    run = loads(run, [(99, 9e9, 0, 99, 99, 0), (100, 10, 1, 20, 0, 700), (101, 30, 2, 40, 0, 800), (103, 9e9, 0, 99, 99, 0)])
     text = table([run, {**run, "cold": False, "total_ms": 1000}, {**run, "cold": False, "total_ms": 3000}, dict(kind="ssim", name="x", ssim=0.99),
                   dict(kind="analysis", name="x-master", repeats=2, drawn=10, changed_blocks=0.25, changed_blocks_kept=0.5), dict(kind="floor", stage="s", ms=2.0)])
     assert "| x | 2.0 | 2.0 (1.0 to 3.0) | 0.50 (0.50 to 0.50) | 21.00 | NO | 0.99 | 10 / 8 |" in text, text
     assert "| x | 1.00 |" in text and "| x | 2 of 10 | 25.0% | 50.0% |" in text and "| s | 2.000 | 2.000 to 2.000 | 500 |" in text, text
+    assert "| x | 30 | 2 | 30 (40) | 0 | 800 |" in text, text
     print("ok")
 
 

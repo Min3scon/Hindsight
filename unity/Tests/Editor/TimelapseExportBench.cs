@@ -267,6 +267,7 @@ namespace Hindsight.Editor.Tests
                 }
                 HindsightTimelapseExport.FrameAdded += Added;
                 EditorApplication.update += Tick;
+                double started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
                 HindsightTimelapseExport.Start();
                 if (!HindsightTimelapseExport.IsRunning) throw new InvalidOperationException(HindsightTimelapseExport.Status);
                 yield return Until(() => !HindsightTimelapseExport.IsRunning, "the export", 7000);
@@ -288,7 +289,7 @@ namespace Hindsight.Editor.Tests
                 }
                 else File.Copy(file, kept4, true);
                 Write("\"kind\":\"" + (analyse ? "analysis" : "export") + "\",\"name\":\"" + name + "\",\"frames\":" + Frames + ",\"camera\":\"" + Env("CAMERA")
-                    + "\",\"encoder\":\"" + Env("ENCODER") + "\",\"run\":" + run + ",\"cold\":" + (run == 0 ? "true" : "false") + ",\"total_ms\":" + F(total)
+                    + "\",\"encoder\":\"" + Env("ENCODER") + "\",\"run\":" + run + ",\"cold\":" + (run == 0 ? "true" : "false") + ",\"started\":" + F(started) + ",\"total_ms\":" + F(total)
                     + ",\"first_frame_ms\":" + F(Ms(first - HindsightExportClock.Started)) + ",\"longest_block_ms\":" + F(Ms(longest)) + ",\"updates\":" + updates
                     + ",\"drawn\":" + drawn + ",\"written\":" + written + ",\"bytes\":" + bytes + ",\"stages\":{" + stages + "}"
                     + (analyse ? ",\"every\":" + every + ",\"repeats\":" + repeats + ",\"changed_blocks\":" + F(changedAll / (drawn - 1)) + ",\"changed_blocks_kept\":" + F(changedKept / (written - 1)) : ""));
