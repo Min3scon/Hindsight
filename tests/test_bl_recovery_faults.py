@@ -193,8 +193,13 @@ def _save_fails_and_keeps_the_last_save(fails, tag, fake=None, save_as=False):
         ha = runtime.history_of(bpy.data.objects["A"])
         # A's history is from the save before: left out, or (D107) bridged by Blender's backup copy,
         # which holds A as that save had it, with one step to A as it is now
-        assert ha is None or not ha.entries or ha.entries[-1].load().label == runtime.OUTSIDE_LABEL, \
-            f"{tag} {rec}: A's history from the save before is never played onto this mesh"
+        if rec == "INTERRUPTED":
+            # #350: the journal says where the .blend's meshes are, so A's own steps all come back (`check` plays them)
+            assert ha is not None and len(ha.entries) == 4, f"{tag}: A's steps were not brought back"
+            assert all(e.load().label != runtime.OUTSIDE_LABEL for e in ha.entries), f"{tag}: A was bridged"
+        else:
+            assert ha is None or not ha.entries or ha.entries[-1].load().label == runtime.OUTSIDE_LABEL, \
+                f"{tag} {rec}: A's history from the save before is never played onto this mesh"
         hb = runtime.history_of(bpy.data.objects["B"])
         assert hb is not None and len(hb.entries) >= 3, (tag, rec, hb)
         if rec == "INTERRUPTED":

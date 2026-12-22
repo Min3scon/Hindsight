@@ -213,24 +213,53 @@ def test_a_step_part_that_did_not_arrive_keeps_the_last_save():
     assert not bad, bad
 
 
-def test_a_step_part_damaged_in_the_session_never_stops_a_save():
-    """The save after it stores what it can: only the damaged first step is lost, there and in the session."""
-    path = at("damaged.blend")
-    states = two_steps(path)
-    ps = next(iter(runtime.reg().parts.values()))
-    p = ps[0]
+def damage_first_step():
+    """One byte of the first step goes bad in the step part the session holds."""
+    p = next(iter(runtime.reg().parts.values()))[0]
     i = p.offs[0] + p.lens[0] // 2
     p.bytes = p.bytes[:i] + bytes([p.bytes[i] ^ 255]) + p.bytes[i + 1:]
-    save(path)
-    assert not said(), said()
-    n = opened(path, False)
-    assert n == 1 and not wrong(states[1:]), (n, notes())
-    stroke(3)
-    states = [*states[1:], shot()]
+
+
+def test_a_step_part_damaged_in_the_session_never_stops_a_save():
+    """The step itself is still held unpacked: the save after it encodes it again and nothing is lost."""
+    path = at("damaged.blend")
+    states = two_steps(path)
+    damage_first_step()
     save(path)
     assert not said(), said()
     n = opened(path, False)
     assert n == 2 and not wrong(states), (n, notes())
+    stroke(3)
+    states.append(shot())
+    save(path)
+    assert not said(), said()
+    n = opened(path, False)
+    assert n == 3 and not wrong(states), (n, notes())
+
+
+def test_a_packed_step_damaged_in_the_session_is_the_only_one_lost_and_is_told():
+    """A packed step is held only in its step part. The save that builds the part again must not pass the bad bytes
+    off as whole: the step goes, in the session and in the .blend, and the user is told."""
+    path = at("damaged_packed.blend")
+    states = two_steps(path)
+    first = runtime.history_of(bpy.data.objects["W"]).entries[0]
+    first.pack()
+    save(path)
+    assert type(first._bc[0]) is persist.Slice, "the first step isn't read out of its step part"
+    damage_first_step()
+    del first
+    stroke(3)
+    states = [*states[1:], shot()]
+    save(path)
+    assert steps() == 2, steps()
+    assert any("steps were lost" in f[2] for f in guard.failed()), guard.failed()
+    n = opened(path, False)
+    assert n == 2 and notes() and not wrong(states), (n, notes())
+    stroke(4)
+    states.append(shot())
+    save(path)
+    n = opened(path, False)
+    assert n == 3 and not wrong(states), (n, notes())
 
 
 def calls(fn, target=None):
