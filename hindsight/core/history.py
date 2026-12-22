@@ -324,7 +324,11 @@ class History:
                     e = entries[i]     # the step it stopped at, crossed below
                 else:
                     continue
-            step = e.load()
+            try:
+                step = e.load()
+            except Exception:
+                e.sound = False        # #309: the states are those beside it; the caller can stop there
+                raise
             History._cross(e, step, forward, states, join_hook, changed)
             i += 1
 
