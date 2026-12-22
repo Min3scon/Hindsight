@@ -155,13 +155,20 @@ namespace Hindsight.Editor
             {
                 EngineStepWriter writer = defaultWriter ?? (temporary = new EngineStepWriter(EngineJournalPath));
                 // shortcut: reads every scene's file on each deletion; an asset list in the index part would skip most.
+                var copies = new List<string>();
                 foreach (string file in files)
                 {
                     string scene = "Assets" + Path.ChangeExtension(file, ".unity").Substring(Application.dataPath.Length).Replace('\\', '/');
                     string id = AssetDatabase.AssetPathToGUID(scene, AssetPathToGUIDOptions.OnlyExistingAssets);
-                    if (!string.IsNullOrEmpty(id)) writer.StepCount(id); // reads the scene's file
+                    if (string.IsNullOrEmpty(id) || writer.StepCount(id) == 0) copies.Add(file); // StepCount reads the scene's file
                 }
                 writer.PurgeAssets(assetGuids);
+                foreach (string file in copies)
+                    try { EngineStepWriter.PurgeCopy(file, assetGuids); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
+                    {
+                        Debug.LogError("Hindsight could not remove deleted assets from " + file + " (" + e.Message + "). It is left as it is.");
+                    }
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
             {
