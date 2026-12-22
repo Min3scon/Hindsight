@@ -58,8 +58,77 @@ namespace Hindsight.Editor.Tests
             var renamed = Step(("a", "HS_A", ObjectChangeType.Changed));
             renamed.Objects[0].After.name = "HS_Renamed";
             Assert.AreEqual("Changed HS_Renamed", SceneHistorySource.Label(Record(renamed)), "a rename is not a move");
-            var other = new HistoryRecord(Guid.NewGuid(), 1, "s", "main", "scene-saved", 1, Encoding.UTF8.GetBytes("{}"), null);
-            Assert.AreEqual("scene-saved", SceneHistorySource.Label(other), "kinds it has no verb for show as they are");
+        }
+
+        [Test]
+        [TestCase("scene-created", "Created the scene")]
+        [TestCase("scene-opened", "Opened the scene")]
+        [TestCase("scene-closed", "Closed the scene")]
+        [TestCase("scene-saved", "Saved the scene")]
+        [TestCase("scene-renamed", "Renamed the scene")]
+        [TestCase("asset-changed", "Changed assets")]
+        [TestCase("asset-deleted", "Removed with its asset")]
+        [TestCase("kind-of-a-newer-version", "Changed the scene")]
+        public void Label_NeverShowsAnInternalName(string kind, string label)   // #433
+            => Assert.AreEqual(label, SceneHistorySource.Label(new HistoryRecord(Guid.NewGuid(), 1, "s", "main", kind, 1, Encoding.UTF8.GetBytes("{}"), null)));
+
+        [UnityTest]
+        public IEnumerator AnotherSceneAndBack_ShowsAndMovesThisScene([Values(false, true)] bool click)   // #432
+        {
+            const string a = "Assets/HS_BackA.unity", b = "Assets/HS_BackB.unity";
+            var active = new SceneHistorySource();
+            var vm = new TimelineViewModel(active);
+            try
+            {
+                using (var view = new TimelineView(vm))
+                {
+                    Assert.IsTrue(EditorSceneManager.SaveScene(scene, a));
+                    sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+                    yield return Frames();
+                    int start = Jumps.Length(sceneId);
+                    yield return MadeAndMoved(_ => { }, start);
+                    Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                    yield return Frames();
+                    Scene other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                    Assert.IsTrue(EditorSceneManager.SaveScene(other, b));
+                    string otherId = HindsightSceneCapture.GetSceneIdForHistory(other);
+                    yield return Frames();
+                    scene = EditorSceneManager.OpenScene(a, OpenSceneMode.Single);
+                    yield return Frames();
+                    int length = Jumps.Length(sceneId), otherLength = Jumps.Length(otherId), shown = vm.Length;
+                    Debug.Log("HS432 A has " + length + " steps, B " + otherLength + ", the view shows " + vm.CounterText);
+                    if (!click)
+                    {
+                        Assert.AreEqual(length, shown, "the counter is this scene's");
+                        foreach (Button row in view.StepRows)
+                            if (row.userData is int step && step > 0 && row.style.display.value == DisplayStyle.Flex)
+                                StringAssert.EndsWith("  " + active.StepLabel(TimelineScope.Global, step), row.text);
+                        yield break;
+                    }
+                    vm.Goto(start + 1);     // the object is made, not yet moved
+                    yield return Frames();
+                    Debug.Log("HS432 after the click A is at " + Jumps.Position(sceneId) + " of " + Jumps.Length(sceneId) + ", B has " + Jumps.Length(otherId));
+                    Assert.AreEqual(otherLength, Jumps.Length(otherId), "the other scene's history is left alone");
+                    Assert.AreEqual(length, Jumps.Length(sceneId), "no step is lost");
+                    Assert.AreEqual(start + 1, Jumps.Position(sceneId), "the click goes to the step it names");
+                    Assert.AreEqual(Vector3.zero, GameObject.Find("HS_TlRestore").transform.localPosition);
+                    Jumps.JumpTo(sceneId, length);
+                    Assert.AreEqual(new Vector3(3, 0, 0), GameObject.Find("HS_TlRestore").transform.localPosition, "and the later work comes back");
+                }
+            }
+            finally
+            {
+                vm.Dispose();
+                active.Dispose();
+                scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                AssetDatabase.DeleteAsset(a);
+                AssetDatabase.DeleteAsset(b);
+            }
+        }
+
+        private static IEnumerator Frames()
+        {
+            for (int i = 0; i < 20; i++) yield return null;
         }
 
         [UnityTest]
