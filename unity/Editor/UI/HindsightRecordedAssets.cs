@@ -126,21 +126,10 @@ namespace Hindsight.Editor
             return false;
         }
 
-        // An alias (*a) stands for what is named &a, also around itself: a .meta without an end. Unity writes none, and no name in a text is after both.
-        private static readonly Regex Anchor = new Regex("[&*][0-9A-Za-z_-]+", RegexOptions.CultureInvariant);
-
-        private static bool HasAlias(string text)
-        {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Match name in Anchor.Matches(text)) names.Add(name.Value);
-            foreach (string name in names) if (name[0] == '*' && names.Contains("&" + name.Substring(1))) return true;
-            return false;
-        }
-
         // The lines that aren't empty and don't start with a space. Null: over 1,000, which no .meta of Unity's has, and which would take long to look at.
         private static List<string> TopLines(string text)
         {
-            if (IsDeep(text) || HasAlias(text)) return null;
+            if (IsDeep(text)) return null;
             var top = new List<string>();
             for (int start = text.StartsWith("\uFEFF", StringComparison.Ordinal) ? 1 : 0, end; start < text.Length; start = end + 1)
             {
