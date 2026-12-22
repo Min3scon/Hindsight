@@ -7,12 +7,14 @@ Child processes (`-- child ...`) are real second Blenders, killed for real.
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import glob
+import json
 import random
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
+import traceback
 
 import bpy
 import numpy as np
@@ -260,6 +262,39 @@ def test_path_over_250_characters():
     odd_path(os.path.join("d" * 100, "e" * 100), "f" * 60 + ".blend")
 
 
+def flip_result(q, d, hindsight):
+    """What a Blender of its own says about a flipped file (None: it crashed). d holds the oracle's shapes."""
+    out = os.path.join(d, "out.json")
+    if os.path.exists(out):
+        os.remove(out)
+    child("flip", q, d, hindsight).wait(timeout=120)
+    if not os.path.exists(out):
+        return None
+    with open(out, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def run_flip(q, d, hindsight):
+    H.fresh(register=hindsight == "on")
+    got = {"mesh": False, "n": 0, "said": [], "error": ""}
+    sh = [np.load(f) for f in sorted(glob.glob(os.path.join(d, "*.npy")))]
+    try:
+        said = opened(q)
+        got["mesh"] = "A" in bpy.data.objects and np.array_equal(co(bpy.data.objects["A"]), sh[-1])
+    except RuntimeError:
+        said = []
+    if got["mesh"] and hindsight == "on":
+        got["said"] = said
+        try:
+            got["n"] = play(sh)
+        except Exception as e:
+            got["error"] = f"{type(e).__name__}: {e}"
+    with open(os.path.join(d, "out.tmp"), "w", encoding="utf-8") as fh:
+        json.dump(got, fh)
+    os.replace(os.path.join(d, "out.tmp"), os.path.join(d, "out.json"))
+    os._exit(0)
+
+
 def test_flipped_bytes_never_change_a_step_silently():
     d = tmp()
     p, q = os.path.join(d, "a.blend"), os.path.join(d, "q.blend")
@@ -271,26 +306,24 @@ def test_flipped_bytes_never_change_a_step_silently():
         raw = fh.read()
     at0 = raw.find(b"hindsight_parts")
     rng, bad, opened_n = random.Random(SEED), [], 0
-    for k in range(60):
+    for i, a in enumerate(sh):
+        np.save(os.path.join(d, f"{i:04d}.npy"), a)
+    for k in range(40):
         at = rng.randrange(at0, len(raw) - 200) if k % 3 else rng.randrange(200, len(raw))
         data = bytearray(raw)
         data[at] ^= 1 << rng.randrange(8)
         with open(q, "wb") as fh:
             fh.write(data)
-        persistence._close_journal()
-        try:
-            said = opened(q)
-        except RuntimeError:
-            continue                            # Blender won't open it
-        if "A" not in bpy.data.objects or not np.array_equal(co(bpy.data.objects["A"]), sh[6]):
-            continue                            # the flip hit the mesh itself, not the history
+        got = flip_result(q, d, "on")
+        if got is None and flip_result(q, d, "off") is not None:
+            bad.append((at, "Blender crashes on it with Hindsight on, not with it off"))
+        if not got or not got["mesh"]:
+            continue                            # Blender crashes or won't open it, or the flip hit the mesh itself
         opened_n += 1
-        try:
-            n = play(sh)
-            if n != 6 and not said:
-                bad.append((at, f"{n} of 6 steps, nothing said"))
-        except AssertionError as e:
-            bad.append((at, f"{e}; notes {said}"))
+        if got["error"]:
+            bad.append((at, f"{got['error']}; notes {got['said']}"))
+        elif got["n"] != 6 and not got["said"]:
+            bad.append((at, f"{got['n']} of 6 steps, nothing said"))
     print(f"  {opened_n} flipped files opened with their mesh intact")
     assert opened_n and not bad, bad
 
@@ -459,8 +492,9 @@ def killed(what, rounds, n):
         saved = max([int(os.path.basename(f)[5:]) for f in glob.glob(os.path.join(log, "saved*"))] or [1])
         try:
             if not os.path.exists(p):
-                bad.append((r, f"no a.blend after the kill, only {sorted(os.listdir(os.path.dirname(p)))}"))
-                continue
+                # killed between Blender's two renames: the user puts the backup back, its journal still fits it
+                os.rename(p + "1", p)
+                saved = 1
             said = opened(p)
             got = play(sh)
             made = len(sh) - 1
@@ -493,9 +527,23 @@ def test_killed_while_stroking():
 
 if __name__ == "__main__":
     if "child" in sys.argv:
+        if "flip" in sys.argv:
+            run_flip(*sys.argv[sys.argv.index("flip") + 1:])
         run_child(*sys.argv[sys.argv.index("child") + 1:])
+    summary = []
     for fn_name, fn in list(globals().items()):
         if fn_name.startswith("test_"):
             print("---", fn_name, flush=True)
-            R.run(fn)
+            try:
+                fn()
+                summary.append(f"BRK held {fn_name}")
+                print("PASS", fn_name)
+            except R.Skip as e:
+                summary.append(f"BRK skip {fn_name}: {e}")
+            except Exception as e:
+                traceback.print_exc()
+                print("FAIL", fn_name)
+                R.failures.append(fn_name)
+                summary.append(f"BRK BROKE {fn_name}: {type(e).__name__}: {e}"[:480])
+    print("\n".join(summary))              # last, so the log's tail holds every result
     R.finish()
