@@ -1,0 +1,59 @@
+# Long random sessions against a model (tests/test_bl_stateful.py), at night and by hand. The 2 minute run on
+# every change is part of the whole suite (blender.yml).
+# Read a run: the lines SHORT and HINDSIGHT_STATEFUL_REPLAY= in the log are the shortest failing lists.
+name: Stateful
+
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'Seconds of random sessions per Blender'
+        default: '3600'
+      seed:
+        description: 'First seed (empty = the run number times 10000)'
+        default: ''
+  schedule:
+    - cron: "41 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  sessions:
+    name: Blender ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["4.2", "5.3"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: System libraries Blender needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
+            libgl1 libegl1 libgl1-mesa-dri
+      - name: Install Blender
+        id: blender
+        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+      - name: Install the test dependencies
+        run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Random sessions
+        env:
+          HINDSIGHT_VERIFY: "1"
+          HINDSIGHT_STATEFUL_SECONDS: ${{ github.event.inputs.seconds || '3600' }}
+          SEED: ${{ github.event.inputs.seed }}
+        run: |
+          export HINDSIGHT_STATEFUL_SEED="${SEED:-$((GITHUB_RUN_NUMBER * 10000))}"
+          mkdir -p ci-out
+          set -o pipefail
+          "${{ steps.blender.outputs.exe }}" -b --factory-startup --python tests/test_bl_stateful.py 2>&1 | tee ci-out/stateful.log | grep -vE "^seed "
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stateful-${{ matrix.version }}
+          path: ci-out
