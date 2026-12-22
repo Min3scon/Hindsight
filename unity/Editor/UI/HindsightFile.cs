@@ -64,6 +64,7 @@ namespace Hindsight.Editor
         {
             if (!Guid.TryParseExact(sceneId ?? string.Empty, "N", out _)) return null;
             string scene = AssetDatabase.GUIDToAssetPath(sceneId);
+            if (!File.Exists(scene)) return null; // Unity still names a deleted scene's path for a while (#310)
             if (!scene.StartsWith("Assets/", StringComparison.Ordinal) || !scene.EndsWith(".unity", StringComparison.OrdinalIgnoreCase)) return null;
             return Path.GetFullPath(SiblingOf(scene));
         }
@@ -195,7 +196,7 @@ namespace Hindsight.Editor
             contents.Mark = back.Mark;
         }
 
-        private static long MarkOf(byte[] bytes) => (long)bytes.Length << 32 | HindsightEngine.Crc32(bytes);
+        internal static long MarkOf(byte[] bytes) => (long)bytes.Length << 32 | HindsightEngine.Crc32(bytes);
 
         /// <summary>A free name next to a history file for this editor's own history: <c>Level (yours).hindsight</c>.</summary>
         internal static string OwnPathBeside(string path)
