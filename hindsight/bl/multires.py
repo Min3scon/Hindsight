@@ -16,7 +16,6 @@ Multires object as before.
 """
 import contextlib
 import os
-import re
 import tempfile
 
 import bpy
@@ -57,27 +56,13 @@ def _tmp_path() -> str:
     return path
 
 
-_FOLDER = re.compile(rb"\0((?:[A-Za-z]:)?[\\/][^\0]+)")
-
-
-def without_folder(raw: bytes) -> bytes:
-    """A .blend's bytes without the path of the file it was written from: its GLOB block has that, no load of a
-    datablock reads it, and it would stay in the history of a file given to someone else."""
-    at = raw.find(b"GLOB")
-    m = _FOLDER.search(raw, at, at + 1200) if at >= 0 else None     # the path (1024 bytes) starts about 110 bytes in
-    if m is None or m.start() > at + 200:
-        return raw
-    a, b = m.span(1)
-    return b"".join((raw[:a], bytes(b - a), raw[b:]))
-
-
 def snapshot_bytes(me) -> bytes:
     """The mesh datablock as the bytes of a .blend file."""
     path = _tmp_path()
     try:
         bpy.data.libraries.write(path, {me}, fake_user=False)
         with open(path, "rb") as fh:
-            return without_folder(fh.read())
+            return fh.read()
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
