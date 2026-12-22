@@ -130,7 +130,7 @@ def test_the_wall_is_said_once_and_not_crossed():
 def test_a_refused_jump_says_why():
     """#309: the note at the opening is gone soon; the slider, the list and undo say themselves why they stop."""
     from types import SimpleNamespace
-    from hindsight.bl import ops_core, scrubber, selfcheck, ui_panel
+    from hindsight.bl import ops_core, scrubber, ui_panel
     path, _states = saved("refused")
     change_outside(path, 98)
     ob, h = reopen(path)
@@ -139,8 +139,8 @@ def test_a_refused_jump_says_why():
     assert runtime.commit(ob) is not None and h.reach() == (4, 5)
     why = "You can't go back past step 4: the mesh was changed outside Hindsight there, so the steps before it don't fit"
     bar, said = {"bar": (0.0, 0.0, 100.0, 10.0)}, []
-    keep = selfcheck.flash_status, scrubber.THROTTLE
-    selfcheck.flash_status, scrubber.THROTTLE = lambda text, seconds=12.0: said.append(text), 0.0
+    keep = runtime.flash_status, scrubber.THROTTLE
+    runtime.flash_status, scrubber.THROTTLE = lambda text, seconds=12.0: said.append(text), 0.0
 
     def once(what):
         assert said == ["Hindsight: " + why], (what, said)
@@ -167,7 +167,7 @@ def test_a_refused_jump_says_why():
         runtime.goto(C, 99)                  # past the end is no refusal
         assert h.cursor == 5 and not said, (h.cursor, said)
     finally:
-        selfcheck.flash_status, scrubber.THROTTLE = keep
+        runtime.flash_status, scrubber.THROTTLE = keep
 
     class Layout:
         def __init__(self, rows):
