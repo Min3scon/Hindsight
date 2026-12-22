@@ -369,7 +369,14 @@ def _write_vgroup(g, n: int, arr) -> None:
         g.add(members[inv == k].tolist(), float(val), 'REPLACE')
 
 
-def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> None:
+def _shape_settings(me):
+    """(use_relative, one tuple per shape key), or None without shape keys."""
+    key = me.shape_keys
+    return key and (key.use_relative, [(kb.name, kb.value, kb.slider_min, kb.slider_max, kb.mute, kb.relative_key.name,
+                                        kb.vertex_group, kb.interpolation) for kb in key.key_blocks])
+
+
+def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False, settings=None) -> None:
     """Weights and shape key positions back onto ob's mesh (rebuilt: the mesh was just rebuilt, so
     every shape key is made again at its new size, with its settings kept)."""
     n = len(me.vertices)
@@ -389,17 +396,16 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
             if g is not None:
                 g.remove(list(range(n)))
     sk_arrays = {_sk_name(k): a for k, a in arrays.items() if split_key(k)[0].startswith(SK_PREFIX)}
-    key = me.shape_keys
-    if key is None:
+    settings = settings or _shape_settings(me)
+    if settings is None:
         return
-    blocks = list(key.key_blocks)
-    if rebuilt or any(len(sk_points(kb)) != n for kb in blocks):
+    use_relative, keep = settings
+    blocks = list(me.shape_keys.key_blocks) if me.shape_keys else []
+    if rebuilt or [kb.name for kb in blocks] != [k[0] for k in keep] or any(len(sk_points(kb)) != n for kb in blocks):
         pos = np.empty(n * 3, np.float32)
         me.attributes["position"].data.foreach_get("vector", pos)
-        keep = [(kb.name, kb.value, kb.slider_min, kb.slider_max, kb.mute, kb.relative_key.name,
-                 kb.vertex_group, kb.interpolation) for kb in blocks]
-        use_relative = key.use_relative
-        ob.shape_key_clear()
+        if blocks:
+            ob.shape_key_clear()
         made = {}
         for name, *_rest in keep:
             kb = ob.shape_key_add(name=name, from_mix=False)
@@ -500,20 +506,91 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
     return same(EDGE_VERTS_KEY, _edge_verts(me, snap_counts["EDGE"]))
 
 
+class BadArrays(ValueError):
+    """The arrays don't make the mesh they are said to be: nothing was written."""
+
+
+def check_arrays(c: dict, arrays: dict) -> None:
+    """Every attribute array must have exactly the values the element counts c ask for."""
+    for key, arr in arrays.items():
+        if key in TOPO_KEYS or is_extra(key):
+            continue
+        _name, domain, dtype_name = split_key(key)
+        if arr.size != c[domain] * CHANNEL_TYPES[dtype_name][1]:
+            raise BadArrays(f"{key} has {arr.size} values for {c[domain]} elements")
+
+
+def check_mesh(c: dict, arrays: dict) -> None:
+    """A whole mesh: all of it there, and no index outside it (Blender crashes on one when it evaluates the mesh)."""
+    check_arrays(c, arrays)
+    if c["POINT"] and POSITION_KEY not in arrays:       # a mesh with no points has no position attribute
+        raise BadArrays(f"{POSITION_KEY} is missing for {c['POINT']} points")
+    for key, size, top in ((EDGE_VERTS_KEY, c["EDGE"] * 2, c["POINT"]), (CORNER_VERT_KEY, c["CORNER"], c["POINT"]),
+                           (CORNER_EDGE_KEY, c["CORNER"], max(c["EDGE"], 1))):   # faces without edges: all 0
+        if size:
+            arr = arrays.get(key)
+            if arr is None or arr.size != size or arr.min() < 0 or arr.max() >= top:
+                raise BadArrays(f"{key} is missing or damaged")
+    if c["FACE"]:
+        o = arrays.get(FACE_OFFSETS_KEY)
+        if (o is None or o.size != c["FACE"] + 1 or o[0] != 0 or o[-1] != c["CORNER"]
+                or (o[1:] < o[:-1]).any()):
+            raise BadArrays(f"{FACE_OFFSETS_KEY} is missing or damaged")
+
+
+def _layers(me) -> tuple:
+    ca, uv = me.color_attributes, me.uv_layers
+    return (ca.active_color_name, ca.default_color_name, uv.active_index,
+            next((u.name for u in uv if u.active_render), None))
+
+
+def _put_layers(me, kept: tuple) -> None:
+    ca, uv = me.color_attributes, me.uv_layers
+    ca.active_color_name, ca.default_color_name = kept[:2]
+    if len(uv):
+        uv.active_index = kept[2]
+        if kept[3] in uv:
+            uv[kept[3]].active_render = True
+
+
+def _read_all(me, ob) -> dict:
+    """The mesh with what is never recorded too (selection, hidden parts), to put it back as it was."""
+    arrays = read_topology(me)
+    for attr in me.attributes:
+        if attr.data_type in CHANNEL_TYPES and attr.name not in (".edge_verts", ".corner_vert", ".corner_edge"):
+            key = make_key(attr.name, attr.domain, attr.data_type)
+            arrays[key] = read_channel(me, key)
+    if ob is not None:
+        arrays.update(read_extras(ob, me))
+    return arrays
+
+
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
-    vertex group weights and shape keys are put back too (D43)."""
-    c = snap.counts
-    a = snap.arrays
+    vertex group weights and shape keys are put back too (D43). If anything fails, the mesh is as it was
+    before the call and the error goes on to the caller."""
+    check_mesh(snap.counts, snap.arrays)
+    before, arrays, layers = counts(me), _read_all(me, ob), _layers(me)
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0
+    kept = groups, active_group, _shape_settings(me) if ob is not None else None
+    try:
+        _rebuild(me, snap.counts, snap.arrays, ob, *kept)
+    except BaseException:
+        _rebuild(me, before, arrays, ob, *kept)
+        _put_layers(me, layers)
+        raise
+
+
+def _rebuild(me, c: dict, a: dict, ob, groups, active_group, settings) -> None:
     me.clear_geometry()
     me.vertices.add(c["POINT"])
     me.edges.add(c["EDGE"])
     me.loops.add(c["CORNER"])
     me.polygons.add(c["FACE"])
-    me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
+    if c["POINT"]:
+        me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
     if c["EDGE"]:
         _set_ints(me, ".edge_verts", "EDGE", "INT32_2D", c["EDGE"], a[EDGE_VERTS_KEY], me.edges, "vertices")
     if c["CORNER"]:
@@ -521,13 +598,14 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
         _set_ints(me, ".corner_edge", "CORNER", "INT", c["CORNER"], a[CORNER_EDGE_KEY], me.loops, "edge_index")
     if c["FACE"]:
         me.polygons.foreach_set("loop_start", a[FACE_OFFSETS_KEY][:-1])
+    failed = None
     for key, arr in a.items():
         if key in TOPO_KEYS or key == POSITION_KEY or is_extra(key):
             continue
         try:
             write_channel(me, key, arr)
-        except Exception:
-            pass
+        except Exception as e:      # the others are still written: this can be the way back
+            failed = failed or e
     if ob is not None:
         for name, lock in groups:
             if ob.vertex_groups.get(name) is None:
@@ -535,11 +613,43 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
                 g.lock_weight = lock
         if groups:
             ob.vertex_groups.active_index = active_group
-        write_extras(ob, me, {k: v for k, v in a.items() if is_extra(k)}, rebuilt=True)
+        write_extras(ob, me, {k: v for k, v in a.items() if is_extra(k)}, rebuilt=True, settings=settings)
     me.update()
+    if failed is not None:
+        raise failed
 
 
 def write_changes(me, arrays: dict, keys, removed=(), ob=None) -> None:
+    """Write the channels in keys and take away those in removed. If anything fails, the mesh is as it was before
+    the call and the error goes on to the caller."""
+    check_arrays(counts(me), {k: arrays[k] for k in keys if k in arrays and k not in removed})
+    touched = {k for k in (*keys, *removed) if k not in TOPO_KEYS and k != "__TOPO__"}
+    kept, layers = {}, _layers(me)
+    for name in {split_key(k)[0] for k in touched if not is_extra(k)}:
+        attr = me.attributes.get(name)
+        key = make_key(name, attr.domain, attr.data_type) if attr and attr.data_type in CHANNEL_TYPES else None
+        kept[name] = key, key and read_channel(me, key)
+    extras, settings = {}, _shape_settings(me)
+    if ob is not None and any(split_key(k)[0].startswith(VG_PREFIX) for k in touched):
+        extras = read_weights(ob, me)
+    if ob is not None and any(split_key(k)[0].startswith(SK_PREFIX) for k in touched):
+        extras.update(read_shapes(me))
+    try:
+        _write_changes(me, arrays, keys, removed, ob)
+    except BaseException:
+        for name, (key, arr) in kept.items():
+            if key is not None:
+                write_channel(me, key, arr)
+            elif name in me.attributes:
+                me.attributes.remove(me.attributes[name])
+        if extras:
+            write_extras(ob, me, extras, settings=settings)
+        _put_layers(me, layers)
+        me.update()
+        raise
+
+
+def _write_changes(me, arrays: dict, keys, removed, ob) -> None:
     extra, extra_removed = {}, []
     for key in keys:
         if key in TOPO_KEYS or key == "__TOPO__":
