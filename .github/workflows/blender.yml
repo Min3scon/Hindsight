@@ -144,4 +144,5 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run render_thread --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 1200 --arg plant=leak && exit 1 || echo RED AS IT SHOULD BE
+            --fresh --geometry 0,0,1600,900 --timeout 1200 --arg plant=leak > leak.txt 2>&1 && exit 1
+          tail -40 leak.txt; grep -rn --include=*.txt --include=*.json --include=*.log planted leak.txt .tmp/ui | cut -c1-300 | grep planted && echo RED FOR THE PLANTED THREAD
