@@ -175,6 +175,9 @@ namespace Hindsight.Editor
         // Scenes have their own history; code would recompile on every walk, so it is left out.
         // A scene's .hindsight file is its history, not an asset change: walking it back would overwrite the history (#224).
         private static readonly string[] Unrecorded = { ".unity", "." + HindsightFile.Extension, ".cs", ".asmdef", ".asmref", ".dll", ".rsp" };
+        // A time-lapse export's own files, in the folder it names after the scene, the time and 8 hex digits.
+        private static readonly System.Text.RegularExpressions.Regex TimelapseOutput = new System.Text.RegularExpressions.Regex(
+            @"-\d{8}-\d{6}-[0-9a-f]{8}/timelapse\.(partial\.)?(mp4|gif|json)$");
         private static AssetBlobStore store;
         // guid -> the hashes of the asset's file and .meta on disk, as last recorded or shown
         private static readonly Dictionary<string, (string File, string Meta)> known = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
@@ -225,7 +228,7 @@ namespace Hindsight.Editor
         internal static bool Recordable(string path)
         {
             if (string.IsNullOrEmpty(path) || !path.StartsWith("Assets/", StringComparison.Ordinal) || !UnderAssets(path) || AssetDatabase.IsValidFolder(path)
-                || HindsightRecordFilter.ExcludesAsset(path)) return false;
+                || HindsightRecordFilter.ExcludesAsset(path) || TimelapseOutput.IsMatch(path)) return false;
             foreach (string extension in Unrecorded)
                 if (path.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) return false;
             return true;
