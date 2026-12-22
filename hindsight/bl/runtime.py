@@ -1645,6 +1645,42 @@ def _keep_open_edits(uids) -> bool:
     return found
 
 
+MESH_GONE_TEXT = ("The jump wasn't made: it crosses steps of '{obj}' on a mesh that is no longer in the file and that "
+                  "this history can't make again, so they would be written to another mesh")
+
+
+def _mesh_gap(moves) -> str | None:
+    """#375: a mesh step is only written to the mesh it was recorded on. moves: (history, position) in the order they
+    are made. The name of the first object a move puts on a mesh that isn't in the file and that nothing makes again
+    (datarec.remake_mesh; a Scene's record of it, adapters.loose), else None: asked before anything is written"""
+    at = {}
+    for h, pos in moves:
+        cur = at.get(h.uid, h.cursor)
+        at[h.uid] = pos
+        fwd, es = pos > cur, h.entries
+        for i in (range(cur, pos) if fwd else range(cur - 1, pos - 1, -1)):
+            x = es[i].meta.get("extra") or {}
+            if not x.get("mesh") or x.get("mesh") == "switched":
+                continue
+            for r in es[i].load().records:
+                v = r.changes["data"][fwd] if r.adapter == "rna" and "data" in r.changes else None
+                if not isinstance(v, str) or idmap.find(v) is not None:
+                    continue
+                near = es[i:] if not fwd else es[:i + 1]
+                if any(((e.meta.get("extra") or {}).get(k) or [None])[0] == v
+                       for e in near for k in (("mesh_left",) if not fwd else ("mesh_left", "mesh_made"))):
+                    continue
+                # shortcut: a Scene's record counts wherever it is, though it comes back only when its step is
+                # crossed (histories from before mesh_made), and a mesh an earlier move of this jump makes again
+                # another way (a join undone) doesn't count: that direct jump is refused, step by step it is made
+                if any(adapters.keys.SNAP_PREFIX + v in c.changes for s in _REG.histories.values() if _scene_history(s)
+                       for e in s.entries if e.meta.get("kind") == DATA for c in e.load().records):
+                    continue
+                ob = _find_any(es[i].target)
+                return getattr(ob, "name", es[i].target)
+    return None
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
@@ -1652,6 +1688,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     multires.flush()
     if acc is None and _keep_open_edits(list(h.members)):
         pos = min(pos, len(h.entries))       # the step asked for can be one the edit dropped
+    if acc is None and (gap := _mesh_gap([(h, pos)])):
+        if final:
+            log.warn(MESH_GONE_TEXT.format(obj=gap))
+        return {}
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
@@ -2000,6 +2040,11 @@ def global_goto(context, g: int, final: bool = True) -> None:
         groups = _groups(vis)
         old = _gpos(vis, groups)
         moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    gap = _mesh_gap([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories])
+    if gap:
+        moves = []
+        if final:
+            log.warn(MESH_GONE_TEXT.format(obj=gap))
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:

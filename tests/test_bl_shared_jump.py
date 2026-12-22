@@ -13,6 +13,9 @@ C = bpy.context
 OPS = {"e": "move a vertex of E", "f": "move a vertex of F", "L": "E gets a copy of its own", "B": "E goes back to F's mesh"}
 
 
+FAKE = [True]       # L keeps the copy with a fake user (a jump to before it takes it out of the file)
+
+
 def scripts(n: int) -> list:
     """Every order of up to n of OPS in which E leaves before it comes back"""
     out = []
@@ -28,7 +31,7 @@ def do(op: str, i: int) -> None:
     e, f = bpy.data.objects["E"], bpy.data.objects["F"]
     if op == "L":
         e.data = e.data.copy()
-        e.data.use_fake_user = True
+        e.data.use_fake_user = FAKE[0]
     elif op == "B":
         e.data = f.data
     else:
@@ -86,6 +89,16 @@ def test_every_jump_gives_both_objects_their_shape():
     assert not bad, f"{len(bad)} orders leave a wrong shape (from, to, objects): {list(bad.items())[:6]}"
 
 
+def test_every_jump_is_right_with_a_copy_nothing_keeps():
+    """#375 as filed: the copy has no fake user, so it stays in the file with no user"""
+    FAKE[0] = False
+    try:
+        bad = {s: b for s in scripts(3) + ["LefB", "eLeB", "eLefB", "eLefBe"] if (b := wrong_jumps(s)[0])}
+    finally:
+        FAKE[0] = True
+    assert not bad, f"{len(bad)} orders leave a wrong shape (from, to, objects): {list(bad.items())[:6]}"
+
+
 def test_an_open_edit_is_kept_before_the_jump_is_planned():
     """#386: an edit in Edit Mode not recorded yet drops the undone steps when a jump records it: planned before that,
     the jump went past the end of the history (IndexError)"""
@@ -106,5 +119,6 @@ def test_an_open_edit_is_kept_before_the_jump_is_planned():
 
 if __name__ == "__main__":
     H.run(test_every_jump_gives_both_objects_their_shape)
+    H.run(test_every_jump_is_right_with_a_copy_nothing_keeps)
     H.run(test_an_open_edit_is_kept_before_the_jump_is_planned)
     H.finish()

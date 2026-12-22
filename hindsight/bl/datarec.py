@@ -1184,6 +1184,16 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                                           adapters.id_props(me), adapters.shape_key_list(keys) if keys else None,
                                           adapters.anim_values(me), adapters.anim_values(keys) if keys else None,
                                           idmap.ref_of(keys)]     # D222: drivers that read the Key find it by this
+            new = idb.data
+            if extra["mesh"] == READ and isinstance(new, bpy.types.Mesh) and (mu := idmap.uid_of(new)):
+                # #375: the mesh it starts to use, as it is now (its state was read from it): nothing else can make it
+                # again going forward once it is out of the file (taken away at a position before it, or not saved)
+                keys = new.shape_keys
+                extra.setdefault("_snapshots", {})[mu] = st.to_snapshot()
+                extra["mesh_made"] = [mu, new.name, [adapters.ref_of_material(m) for m in new.materials],
+                                      adapters.id_props(new), adapters.shape_key_list(keys) if keys else None,
+                                      adapters.anim_values(new), adapters.anim_values(keys) if keys else None,
+                                      idmap.ref_of(keys)]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -1897,7 +1907,10 @@ def remake_mesh(h, mu: str, back: bool):
     from before #163 has none of them), D211: and vertex group weights, D220: and the actions it and its shape keys
     play (references, looked up now: one deleted since plays nothing). Returns it, or None."""
     for e in (h.entries[h.cursor:] if back else reversed(h.entries[:h.cursor])):
-        left = (e.meta.get("extra") or {}).get("mesh_left")
+        x = e.meta.get("extra") or {}
+        left = x.get("mesh_left")
+        if not back and not (left and left[0] == mu):
+            left = x.get("mesh_made")       # #375: as the step that started to use it found it
         if left and left[0] == mu:
             snap = ((e.load().extra or {}).get("_snapshots") or {}).get(mu)
             if snap is None:
