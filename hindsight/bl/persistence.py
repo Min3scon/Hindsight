@@ -316,17 +316,24 @@ _UNSAVED: list = []      # (datablock, id) left out of one save, put back after 
 
 
 def _default_ids_off() -> list:
-    """D29: in a file where nothing is recorded and only the default switched everything on (#10),
-    the ids it gave out are left out of the save; _default_ids_back puts them back after it."""
-    if not getattr(runtime.reg(), "file_default", False):
-        return []
+    """D29: in a file where nothing is recorded (this runs only when _writes_anything is False), every id is
+    left out of the save. The ones the default (#10) gave out are put back after it by _default_ids_back (the
+    default goes on recording), and so are the ones still in use (runtime.ids_in_use: a mode visit, an emptied
+    history); any other id is a leftover that nothing refers to, so it is taken off for good."""
+    default = getattr(runtime.reg(), "file_default", False)
+    used = runtime.ids_in_use()
     out = []
     for c in idmap.COLLECTIONS:
         for idb in getattr(bpy.data, c, ()):
             u = idb.get(idmap.UID_PROP) if idb.library is None else None
             if u is not None:
-                out.append((idb, u))
+                if default or u in used:
+                    out.append((idb, u))
+                else:
+                    idmap.unnote(idb)
                 del idb[idmap.UID_PROP]
+    if not default:
+        idmap.forget()
     return out
 
 
