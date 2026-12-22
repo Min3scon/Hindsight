@@ -196,7 +196,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
 def _track_new(uid: str) -> None:
     """D36: an object added or duplicated while the scene is recorded is recorded fully from the
     start. Otherwise its later changes were lost when the global history took it away and brought
-    it back (it came back as it was when added)."""
+    it back (it came back as it was when added). The caller then calls refresh_mesh_users, once for all."""
     rt = _rt()
     ob = idmap.find(uid)
     if ob is None or is_linked(ob) or not isinstance(ob, bpy.types.Object):
@@ -208,7 +208,6 @@ def _track_new(uid: str) -> None:
     rt.reg().everything.add(uid)
     baseline(ob, uid, refresh=True)
     rt._journal("META_EVERYTHING", {"uid": uid, "on": True})
-    refresh_mesh_users()
 
 
 CHANGES_WHILE_OFF = "Changes While Not Recorded"
@@ -920,6 +919,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 refresh_bodies(idb, only=new_set - old_set)
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
+            if new_set - old_set:
+                refresh_mesh_users()
             tracked = tracked_uids()
             snaps = {}
             for ou in sorted(old_set ^ new_set):

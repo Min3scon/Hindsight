@@ -17,6 +17,8 @@
     each time they are read, about 150 bytes held per step);
   - a commit reads the Object rows that are numbers or flags (transforms, the parent inverse, hide flags)
     of every object at once, and what it reads that way is exactly what one object at a time reads (#18);
+  - recording a duplicate of many objects works out the mesh owners and walks bpy.data's lists as often as
+    for a few (#364);
   - opening a file hashes each recorded mesh once to tell whether it changed without Hindsight (R045:
     it was hashed twice when unchanged, the usual case).
 
@@ -365,11 +367,60 @@ def test_batched_rows_are_the_rows_read_one_at_a_time():
         assert datarec._STRICT_SAME(st[("rna", path)], rna.capture(ob[name])[path]), name
 
 
+def test_duplicate_costs_what_was_duplicated():
+    """#364: the ids and mesh owners of N objects are looked at a fixed number of times per step, not once
+    per duplicated object (500 of 5,000 took 339 s)."""
+    class Walks:
+        """bpy for idmap, counting how often one of bpy.data's lists is walked from its start."""
+        def __init__(self):
+            self.n = 0
+
+        def __getattr__(self, name):
+            return self if name == "data" else getattr(bpy.data if hasattr(bpy.data, name) else bpy, name)
+
+    class Col:
+        def __init__(self, col, w):
+            self._c, self._w = col, w
+
+        def __iter__(self):
+            self._w.n += len(self._c) > 0
+            return iter(self._c)
+
+        def __getattr__(self, name):
+            return getattr(self._c, name)
+
+    def cost(k):
+        scene(40, tracked=True)
+        obs = list(C.scene.objects)
+        for i, o in enumerate(obs):
+            o.select_set(i < k)
+        C.view_layer.objects.active = obs[0]
+        datarec.finish_operation("select")
+        bpy.ops.object.duplicate()
+        w = Walks()
+        cols = {c: Col(getattr(bpy.data, c), w) for c in idmap.COLLECTIONS if hasattr(bpy.data, c)}
+        w.__dict__.update(cols)
+        idmap.bpy = w
+        try:
+            with counting((datarec, "_refresh_mesh_users"), (idmap, "find")) as c:
+                steps = datarec.finish_operation("Duplicate Objects")
+        finally:
+            idmap.bpy = bpy
+        assert len(datarec.tracked_uids()) == 41 + k, len(datarec.tracked_uids())
+        assert any(len(p) == 2 for s in steps for r in s.records for p in r.changes.values()), steps
+        return c["_refresh_mesh_users"], c["find"], w.n
+    few, many = cost(4), cost(24)
+    assert many[0] == few[0], f"mesh owners worked out {few[0]} times for 4 duplicates, {many[0]} for 24"
+    assert many[2] == few[2], f"bpy.data's lists walked {few[2]} times for 4 duplicates, {many[2]} for 24"
+    assert many[1] - few[1] <= 20 * 8, f"{few[1]} id lookups for 4 duplicates, {many[1]} for 24"
+
+
 for fn in (test_sculpting_only_timer_reads_nothing, test_depsgraph_update_does_not_search_every_id,
            test_one_objects_read_per_commit, test_prime_reads_each_mesh_once,
            test_open_hashes_each_mesh_once, test_selection_only_operator_reads_the_selection,
            test_selection_only_operator_in_edit_mode_reads_no_mesh, test_transform_in_edit_mode_reads_no_topology,
            test_global_drag_reads_no_recorded_values, test_steps_share_their_strings,
-           test_commit_reads_object_rows_in_one_batch, test_batched_rows_are_the_rows_read_one_at_a_time):
+           test_commit_reads_object_rows_in_one_batch, test_batched_rows_are_the_rows_read_one_at_a_time,
+           test_duplicate_costs_what_was_duplicated):
     H.run(fn)
 H.finish()

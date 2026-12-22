@@ -41,6 +41,11 @@ def note(idb, u) -> None:
         with contextlib.suppress(Exception):
             if u not in idx[1] and isinstance(idb, bpy.types.Object) and idb.library is None:
                 idx[1][u] = idb
+    ids = _FCACHE[0].get("ids") if _FCACHE[0] is not None else None
+    if ids is not None and u not in ids:
+        with contextlib.suppress(Exception):
+            if idb.library is None:
+                ids[u] = [(_collection_of(idb), idb)]
 
 
 # ----------------------------------------------------------------------------- frames
@@ -113,6 +118,24 @@ def _objects_index():
                 continue
         idx = _IDX[0] = (names, first)
     return idx
+
+
+def _frame_ids() -> dict:
+    """uid -> [(collection name, local datablock)] of everything that carries it, in the order a search
+    finds them: read once per frame, where a search for each id walks every list (#364)."""
+    ids = _FCACHE[0].get("ids")
+    if ids is None:
+        ids = _FCACHE[0]["ids"] = {}
+        for c in COLLECTIONS:
+            for idb in getattr(bpy.data, c, None) or ():
+                try:
+                    if idb.library is None:
+                        u = idb.get(UID_PROP)
+                        if u is not None:
+                            ids.setdefault(u, []).append((c, idb))
+                except Exception:
+                    continue
+    return ids
 
 
 def unnote(idb) -> None:
@@ -273,6 +296,14 @@ def _find_linked(ref: str):
 
 
 def _all_with(uid: str):
+    if _DEPTH[0]:
+        for _c, idb in _frame_ids().get(uid, ()):
+            try:
+                if idb.get(UID_PROP) == uid:
+                    yield idb
+            except Exception:
+                continue
+        return
     for c in COLLECTIONS:
         col = getattr(bpy.data, c, None)
         if col is None:
@@ -320,6 +351,10 @@ def find(uid: str):
             except Exception:
                 pass
             # the index is out of date for this one: search as usual
+        elif idx is not None:
+            hits = _frame_ids().get(uid, ())
+            if all(k is not None for k, _i in hits):     # None: note() can't name its list, so search
+                col = [i for k, i in hits if k == c]
         for idb in col:
             try:
                 if idb.library is None and idb.get(UID_PROP) == uid:
