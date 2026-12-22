@@ -8,6 +8,7 @@ thread of ours may exist. hs_ui.py fails the run on any exit code but 0, so a cr
 import faulthandler
 import glob
 import os
+import sys
 import threading
 import time
 
@@ -97,7 +98,7 @@ def busy(d, ob, rt, J, engine):
 
 
 def run(d):
-    faulthandler.enable()
+    faulthandler.enable(sys.__stderr__)      # sys.stderr is the driver's own, without a file number
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
