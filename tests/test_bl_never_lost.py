@@ -188,6 +188,14 @@ def test_added():
     check([make_all, edit()])
 
 
+def test_a_mesh_with_no_points_comes_back():
+    """A mesh that has no points yet has no position attribute: its making, undone and saved, is still made again."""
+    def make():
+        S.one().collection.objects.link(D.objects.new("T_NOPOINTS", D.meshes.new("NoPoints")))
+    S.setup()
+    check([make])
+
+
 def test_kept_objects_are_in_no_scene_and_make_no_note():
     """What the history can't make again stays in the file when its making is undone: in no scene (so in no render
     and no time lapse), and the data only it uses is nothing to tell the user about."""
