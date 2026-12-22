@@ -662,7 +662,7 @@ def _mesh_snapshot(body):
                          if e.target == u and e.meta.get("kind") != DATA), -1) if h is not None else -1
         have = [(u in _MESH_OF, newest(u), u) for u, s in _rt()._STATES.items()
                 if s.counts and s.values.get(("rna", "data")) == body["data"]]
-        return _state(max(have)[2]).to_snapshot() if have else None
+        return _state(min(have)[2]).to_snapshot() if have else None
     from . import meshio
     return meshio.read_snapshot(me)
 
