@@ -29,8 +29,8 @@ NO_HISTORY_OTHER = "To record this object, switch on Record > Everything on this
 OBJECTS_OFF = ("Object recording is off: only sculpting is recorded. To record objects, set Record to "
                "Everything in the add-on preferences.")
 SWITCHES_TITLE = "Record:"
-FILE_OFF = "Not recorded now: changes to settings, the scene and this object, except sculpting."
-OBJECT_OFF = "Not recorded now: changes to this object, except sculpting."
+FILE_OFF = "Not recorded now: changes to settings, the scene and this object, except sculpting, vertex and weight painting."
+OBJECT_OFF = "Not recorded now: changes to this object, except sculpting, vertex and weight painting."
 SCENE_OFF = "Not recorded now: scene, render and world settings, objects added or deleted."
 SWITCH_OBJECT = "Everything on this object"
 SWITCH_SCENE = "Objects added and deleted"

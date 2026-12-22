@@ -296,6 +296,37 @@ def test_a_crash_after_one_switch_off_keeps_the_default_on_the_rest():
         prefs.FORCE["record_scope"] = None
 
 
+def test_painting_is_recorded_with_the_switches_off():
+    """The panel's sentence names what still gets a step with everything off: it has to be so."""
+    from hindsight.bl import ui_panel
+    L.fresh_scene()
+    ob = bpy.data.objects["A"]
+    datarec.set_tracked(ob, False)
+    datarec.set_tracked(C.scene, False)
+    col = ob.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    ob.data.color_attributes.active_color = col
+    group = ob.vertex_groups.new(name="G")
+    group.add([0, 1], 0.2, "REPLACE")
+
+    def paint():
+        ob.data.color_attributes["Col"].data[0].color = (1.0, 0.0, 0.0, 1.0)
+
+    def weight():
+        ob.data.vertices[0].groups[0].weight = 0.9
+    for mode, change in (("VERTEX_PAINT", paint), ("WEIGHT_PAINT", weight)):
+        H.enter(ob, mode)
+        h = runtime.history_of(ob)
+        n = len(h.entries) if h else 0
+        change()
+        ob.data.update()
+        H.commit(ob)
+        h = runtime.history_of(ob)
+        assert h is not None and len(h.entries) == n + 1, f"{mode}: no step"
+        H.enter(ob, "OBJECT")
+    for text in (ui_panel.FILE_OFF, ui_panel.OBJECT_OFF):
+        assert text.endswith("except sculpting, vertex and weight painting."), text
+
+
 def test_the_panel_says_what_is_not_recorded():
     """Switched off, the panel says in one sentence what gets no step."""
     from hindsight.bl import ui_panel
@@ -325,6 +356,7 @@ def test_the_panel_says_what_is_not_recorded():
 
 
 if __name__ == "__main__":
+    H.run(test_painting_is_recorded_with_the_switches_off)
     H.run(test_the_panel_says_what_is_not_recorded)
     H.run(test_one_switch_for_the_file)
     H.run(test_the_tooltip_says_what_is_never_recorded)
