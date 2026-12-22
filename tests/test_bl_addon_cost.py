@@ -7,6 +7,9 @@ from tests import t1_gate_lib as L
 from hindsight.bl import datarec
 
 
+COST = []
+
+
 def _steps(label, ob):
     calls, ms = [], []
     for i in range(24):
@@ -20,7 +23,7 @@ def _steps(label, ob):
         ms.append((time.perf_counter() - t) * 1000)
         assert L.max_seq() > s, "no step"
         if p: calls.append(pstats.Stats(p).total_calls)
-    print(f"COST {label}: calls {calls[-1]}, median {statistics.median(ms[4:]):.3f} ms, min {min(ms[4:]):.3f} ms", flush=True)
+    COST.append(f"{label}: calls {calls[-1]}, median {statistics.median(ms[4:]):.3f} ms, min {min(ms[4:]):.3f} ms")
 
 
 def _mat(i):
@@ -37,11 +40,15 @@ def test_cost():
         o = bpy.data.objects.new(f"O{i}", bpy.data.meshes.new(f"O{i}")); o.data.materials.append(_mat(i))
         bpy.context.scene.collection.objects.link(o)
     L.track_all(); L.tick_like("baseline")
-    _steps("200 objects, a material and group each, one moved", bpy.data.objects["O5"])
+    _steps("200 objects", bpy.data.objects["O5"])
     L.fresh_scene(); a = bpy.data.objects["A"]
     for i in range(200): a.data.materials.append(_mat(i))
     L.track_all(); L.tick_like("baseline")
-    _steps("one object with 200 materials and groups, moved", a)
+    _steps("200 materials on one", a)
 
 
-H.run(test_cost); H.finish()
+def test_print():
+    assert False, "COST " + " | ".join(COST)
+
+
+H.run(test_cost); H.run(test_print); H.finish()
