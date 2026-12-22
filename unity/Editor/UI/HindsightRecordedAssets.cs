@@ -5,9 +5,12 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 using UnityEditor;
+using UnityEditor.AssetImporters;
 using UnityEngine;
 
 namespace Hindsight.Editor
@@ -23,9 +26,15 @@ namespace Hindsight.Editor
         {
             ".winmd", ".so", ".dylib", ".bundle", ".framework", ".a", ".lib", ".jar", ".aar", ".androidlib", ".java", ".kt", ".jslib", ".jspre",
             ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".swift", ".bc", ".def", ".xib", ".plugin", ".xcframework", ".prx", ".sprx", ".suprx", ".rpl", ".xex", ".nro", ".storyboard",
-            ".inputactions", ".gradle", ".properties", ".config",
+            ".xcprivacy", ".inputactions", ".gradle", ".properties", ".config",
             ".blend", ".ma", ".mb", ".max", ".c4d", ".jas", ".lxo"
         };
+        private static readonly Regex NumberedLibrary = new Regex(@"\.so(\.\d+)+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); // libx.so.1
+        private const string BuildFolder = "Assets/WebGLTemplates/"; // a web build runs and ships what lies there
+        // A .meta line by line: Unity's own importers that only read data, and what else stands at the start of a line. Any other importer is guarded.
+        private static readonly Regex DataMeta = new Regex(@"^(\z| |-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|NativeFormat|Prefab|TextScript|Texture|IHVImageFormat|Model|SpeedTree|SketchUp"
+            + @"|Audio|VideoClip|TrueTypeFont|Shader|ShaderInclude|ComputeShader|RayTracingShader|VisualEffect|LibraryAsset|BuildArchive|PackageManifest)Importer):)", RegexOptions.CultureInvariant);
+        private static readonly Regex PlainMeta = new Regex(@"^(\z| |-( |\z)|\w+:)", RegexOptions.CultureInvariant);
         internal static readonly string UserFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Hindsight");
         // Tests put their own here (null: the user's again); it stays over a domain reload and ends with the editor.
         internal static string Folder
@@ -45,13 +54,42 @@ namespace Hindsight.Editor
 
         internal static bool Guards(string path) => IsKind(path) || ThroughLink(path);
 
-        /// <summary>Also a version whose .meta can choose a project's or package's own importer. A backslash can spell the name.</summary>
-        internal static bool Guards(string path, byte[] meta)
+        /// <summary>Also a version a project's or package's own importer would read: for its ending, or because its .meta
+        /// names one or anything else than Unity's importers of data. A backslash can spell the name.</summary>
+        internal static bool Guards(string path, byte[] meta) => Guards(path) || IsScriptRead(path) || IsScriptMeta(meta);
+
+        private static string[] scriptEndings;
+
+        // The first call is the main thread's: it asks Unity for its importers.
+        private static bool IsScriptRead(string path)
         {
-            if (Guards(path)) return true;
-            string text = meta == null ? "" : Encoding.UTF8.GetString(meta);
-            return text.IndexOf("ScriptedImporter", StringComparison.Ordinal) >= 0 || text.IndexOf('\\') >= 0;
+            if (scriptEndings == null)
+            {
+                var found = new List<string>();
+                foreach (Type type in TypeCache.GetTypesWithAttribute<ScriptedImporterAttribute>())
+                    foreach (ScriptedImporterAttribute importer in type.GetCustomAttributes(typeof(ScriptedImporterAttribute), false))
+                        if (importer.fileExtensions != null) foreach (string ending in importer.fileExtensions) found.Add("." + ending.TrimStart('.'));
+                scriptEndings = found.ToArray();
+            }
+            return Array.Exists(scriptEndings, ending => path.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
         }
+
+        private static bool IsScriptMeta(byte[] meta)
+        {
+            if (meta == null) return false;
+            string text = Encoding.UTF8.GetString(meta);
+            return text.IndexOf("ScriptedImporter", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf("importerOverride", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf('\\') >= 0 || !Array.TrueForAll(Lines(text), DataMeta.IsMatch);
+        }
+
+        /// <summary>A .meta as Unity writes it, with this GUID and no other.</summary>
+        internal static bool IsMetaOf(byte[] meta, string guid)
+        {
+            string[] metaLines = Lines(Encoding.UTF8.GetString(meta)), guids = Array.FindAll(metaLines, line => line.StartsWith("guid:", StringComparison.Ordinal));
+            return guids.Length == 1 && string.Equals(guids[0].Substring(5).Trim(), guid, StringComparison.OrdinalIgnoreCase) && Array.TrueForAll(metaLines, PlainMeta.IsMatch);
+        }
+
+        private static string[] Lines(string text) => text.TrimStart('\uFEFF').Split('\n', '\r', '\u0085', '\u2028', '\u2029');
 
         /// <summary>This version was at this path on this computer, or its user said yes to it. Null: no file.</summary>
         internal static void Add(string path, byte[] file, byte[] meta)
@@ -84,25 +122,68 @@ namespace Hindsight.Editor
             catch (AggregateException e) { Debug.LogException(e); } // nothing is added: asked about
         }
 
-        private static void AddScriptImported(List<(string Path, string File, string Meta)> versions, AssetBlobStore store) => Later("", _ =>
+        // shortcut: 3 seconds of reading for one yes, since a jump right after it waits for this; what is left is asked about. Raise it if a big project is asked twice.
+        private static readonly TimeSpan MostReading = TimeSpan.FromSeconds(3);
+        private static CancellationTokenSource stopping = new CancellationTokenSource();
+        private static readonly List<Task> rests = new List<Task>(); // those of `adding` that read the rest of a history
+
+        private static void AddScriptImported(List<(string Path, string File, string Meta)> versions, AssetBlobStore store)
         {
-            var added = new List<string>();
-            foreach (var version in versions)
-                try
+            IsScriptRead(""); // here, on the main thread
+            CancellationToken stop = stopping.Token;
+            rests.RemoveAll(t => t.IsCompleted);
+            rests.Add(Later("", _ =>
+            {
+                var added = new List<string>();
+                // Each stored version is unpacked once, however many paths name it. Null: it can't be read.
+                var files = new Dictionary<string, string>(StringComparer.Ordinal);
+                var metas = new Dictionary<string, (string Hash, bool Script)>(StringComparer.Ordinal);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                foreach (var version in versions)
                 {
-                    byte[] meta = store.Get(version.Meta);
-                    if (!Guards(version.Path) && Guards(version.Path, meta)) added.Add(Hash(Place(version.Path)) + " " + Version(store.Get(version.File), meta));
+                    if (stop.IsCancellationRequested || watch.Elapsed > MostReading) break;
+                    try
+                    {
+                        if (!metas.TryGetValue(version.Meta, out (string Hash, bool Script) meta))
+                        {
+                            metas[version.Meta] = default;
+                            byte[] bytes = store.Get(version.Meta);
+                            metas[version.Meta] = meta = (Hash(bytes), IsScriptMeta(bytes));
+                        }
+                        if (meta.Hash == null || Guards(version.Path) || !(meta.Script || IsScriptRead(version.Path))) continue;
+                        if (!files.TryGetValue(version.File, out string file))
+                        {
+                            files[version.File] = null;
+                            files[version.File] = file = Hash(store.Get(version.File));
+                        }
+                        if (file != null) added.Add(Hash(Place(version.Path)) + " " + Hash(file + "\n" + meta.Hash));
+                    }
+                    catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { } // not on the list: asked about
                 }
-                catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { } // not on the list: asked about
-            return added;
-        });
+                return added;
+            }));
+        }
+
+        /// <summary>Unity quits or recompiles: what a yes still reads is given up, and asked about later. Only versions
+        /// that were at their path are waited for.</summary>
+        internal static void Stop()
+        {
+            EditorApplication.update -= AfterReading;
+            reading = null;
+            stopping.Cancel();
+            stopping = new CancellationTokenSource();
+            Task.WaitAll(adding.FindAll(t => !rests.Contains(t)).ToArray());
+            Task.WaitAll(rests.ToArray(), 250); // to note what it has
+        }
 
         // Off the main thread, since hashing a big file takes a while. Until it is done the version counts as not recorded, and Has waits for it.
-        private static void Later(string place, Func<string, List<string>> make)
+        private static Task Later(string place, Func<string, List<string>> make)
         {
             string list = ListPath;
             adding.RemoveAll(t => t.IsCompleted);
-            adding.Add(Task.Run(() => Write(list, make(place))));
+            Task task = Task.Run(() => Write(list, make(place)));
+            adding.Add(task);
+            return task;
         }
 
         /// <summary>Waits until every version added so far is on the list. Main thread.</summary>
@@ -147,7 +228,8 @@ namespace Hindsight.Editor
 
         private static bool IsListed(string line) { lock (lines) return lines.Contains(line); }
 
-        private static bool IsKind(string path) => Array.Exists(Kinds, k => path.EndsWith(k, StringComparison.OrdinalIgnoreCase));
+        private static bool IsKind(string path) => Array.Exists(Kinds, k => path.EndsWith(k, StringComparison.OrdinalIgnoreCase)) || NumberedLibrary.IsMatch(path)
+            || path.StartsWith(BuildFolder, StringComparison.OrdinalIgnoreCase);
 
         private static string Version(byte[] file, byte[] meta) => Hash(Hash(file) + "\n" + Hash(meta));
 

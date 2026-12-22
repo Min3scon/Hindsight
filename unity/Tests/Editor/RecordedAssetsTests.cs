@@ -114,6 +114,165 @@ namespace Hindsight.Editor.Tests
             HindsightAssetHistory.Ask = askBefore;
         }
 
+        // ---- A file, its .meta and what Unity would do with them
+
+        [TestCase("same")] [TestCase("")] [TestCase("absent")] [TestCase("zzz")]
+        public void AJumpAsksWhateverTheMetaIsCalled(string named)
+        {
+            string path = Folder + "/A.hsown", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta");
+            Assert.IsTrue(meta.Contains("ScriptedImporter"), meta);
+            LogAssert.ignoreFailingMessages = true;
+            Restore(To(guid, path, Put("other"), named == "same" ? Put(meta) : named));
+            Assert.AreEqual("now", File.ReadAllText(path));
+        }
+
+        [TestCase("same")] [TestCase("")] [TestCase(null)] [TestCase("absent")]
+        public void APreviewLeavesAnUnknownVersionWhateverTheMetaIsCalled(string named)
+        {
+            string path = Folder + "/A.hsown", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), shown;
+            LogAssert.ignoreFailingMessages = true;
+            var change = new AssetChange { guid = guid, path = path, before = Put("other"), after = Put("now"), metaBefore = named == "same" ? Put(meta) : named, metaAfter = Put(meta) };
+            HindsightAssetHistory.Walk(new[] { change }, false, 1);
+            try { HindsightAssetHistory.ShowWalked(false); shown = File.ReadAllText(path); }
+            finally { HindsightAssetHistory.ShowLive(); }
+            Assert.AreEqual("now", shown);
+        }
+
+        [TestCase("utf8")] [TestCase("utf16le")] [TestCase("utf16be")] [TestCase("cut")]
+        public void AMetaThatNamesAnotherImporterIsAskedAbout(string how)
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now");
+            AssetDatabase.SetImporterOverride<OwnKindImporter>(path);
+            string meta = File.ReadAllText(path + ".meta");
+            AssetDatabase.ClearImporterOverride(path);
+            Assert.IsFalse(AssetImporter.GetAtPath(path) is OwnKindImporter, "cleared");
+            LogAssert.ignoreFailingMessages = true;
+            if (how == "cut") meta = meta.Substring(0, meta.IndexOf("TextScriptImporter:", StringComparison.Ordinal));
+            Encoding code = how == "utf16le" ? Encoding.Unicode : how == "utf16be" ? Encoding.BigEndianUnicode : new UTF8Encoding(false);
+            var bytes = new List<byte>(code.GetPreamble());
+            bytes.AddRange(code.GetBytes(meta));
+            Restore(To(guid, path, Put("other"), HindsightAssetHistory.Store.Put(bytes.ToArray())));
+            bool own = AssetImporter.GetAtPath(path) is OwnKindImporter;
+            Assert.IsFalse(own && asked.Count == 0);
+        }
+
+        [Test]
+        public void EveryKindUnityRunsIsGuarded()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            var open = new List<string>();
+            foreach (string kind in ("exe pdb mdb so.1 so.debug js mjs kts gradle.kts srcaar pom xml plist entitlements html php css json py lua bat cmd ps1 sh tlb ocx lib o wasm symbols hxx cxx c++ inl inc mk cmake ruleset targets props csproj "
+                + "tt uxml uss tss skp sbsar spm st9 xaml metal modulemap tbd xcprivacy strings pro aidl dex apk rs jsproj jsextern winmd so jslib").Split(' '))
+            {
+                string path = Folder + "/K_" + kind.Replace('.', '_').Replace('+', 'p') + "." + kind;
+                File.WriteAllText(path, "x");
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                Type type = AssetDatabase.GetImporterType(path);
+                if (type != typeof(PluginImporter) && type != typeof(MonoImporter) && !typeof(UnityEditor.AssetImporters.ScriptedImporter).IsAssignableFrom(type) && File.Exists(path + ".meta")
+                    && !HindsightRecordedAssets.Guards(path) && HindsightRecordedAssets.Guards(path, File.ReadAllBytes(path + ".meta"))) open.Add(kind + " is only data");
+                bool free = HindsightAssetHistory.Recordable(path) && !HindsightRecordedAssets.Guards(path);
+                if (free && (type == typeof(PluginImporter) || type == typeof(MonoImporter))) open.Add(kind);
+            }
+            foreach (string file in new[] { "index.html", "a.js", "a.css", "a.php" })
+                if (!HindsightRecordedAssets.Guards("Assets/WebGLTemplates/T/" + file)) open.Add(file);
+            Assert.IsEmpty(open);
+        }
+
+        [Test]
+        public void OnlyPlainPathsUnderAssetsAreRecorded()
+        {
+            var taken = new List<string>();
+            foreach (string path in new[] { "Assets/x.cs ", "Assets/x.cs.", "Assets/x.txt::$DATA", "Assets/x.CS", "Assets/x.DLL", "Assets/x.dll\u00a0", "Assets/CON.txt", "Assets/com1 .txt", "Assets/../x.txt", "../x.txt", "//srv/s/x.txt",
+                "Assets//x.txt", "Assets/a/../../x.txt", "Assets\\x.txt", "Assets/a\\..\\x.txt", "assets/x.txt", "Assets/.x/a.txt", "Assets/x.txt.meta", "Assets/p.androidlib/a.txt", "Assets/x.txt\n", "Packages/a/x.txt", "ProjectSettings/x.asset", "Assets/" + new string('a', 40000) + ".cs", "Assets/a\u202Ex.txt" })
+                try { if (HindsightAssetHistory.Recordable(path)) taken.Add(path.Length > 60 ? "long" : path.Replace("\u202E", "<RLO>")); }
+                catch (Exception e) { taken.Add(e.GetType().Name + " " + path.Length); }
+            Assert.IsEmpty(taken);
+        }
+
+        [Test]
+        public void TheQuestionNamesEveryFile()
+        {
+            answer = 2;
+            var steps = new List<AssetChange>();
+            for (int i = 0; i < 9; i++) { string path = Folder + "/F" + i + ".gradle"; steps.Add(To(Asset(path, "now"), path, Put("then" + i))); }
+            Restore(steps.ToArray());
+            StringAssert.Contains("F8.gradle", asked[0]);
+        }
+
+        [TestCase(20)] [TestCase(3000000)]
+        public void AFileSavedDuringTheQuestionIsKept(int size)
+        {
+            string path = Folder + "/A.gradle", guid = Asset(path, new string('n', size)), mine = new string('m', size + 5);
+            LogAssert.ignoreFailingMessages = true;
+            HindsightAssetHistory.Ask = files => { File.WriteAllText(path, mine); return 2; };
+            Restore(To(guid, path, Put("then")));
+            bool there = File.ReadAllText(path) == mine, stored;
+            try { stored = HindsightAssetHistory.Store.Get(AssetBlobStore.Hash(Encoding.UTF8.GetBytes(mine))) != null; } catch (IOException) { stored = false; }
+            Assert.IsTrue(there || stored);
+        }
+
+        [Test]
+        public void AMetaWithAnotherAssetsGuidIsNotWritten()
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), other = Folder + "/B.txt", otherGuid = Asset(other, "b");
+            LogAssert.ignoreFailingMessages = true;
+            Restore(To(guid, path, Put("other"), Put(File.ReadAllText(path + ".meta").Replace(guid, otherGuid))));
+            AssetDatabase.Refresh();
+            Assert.AreEqual((other, path), (AssetDatabase.GUIDToAssetPath(otherGuid), AssetDatabase.GUIDToAssetPath(guid)));
+        }
+
+        [TestCase(0)] [TestCase(4)] [TestCase(12)]
+        public void OneVersionWithManyPathsIsReadOnce(int count)
+        {
+            answer = 2;
+            string path = Folder + "/A.hsown", guid = Asset(path, "now"), meta = Put(File.ReadAllText(path + ".meta")), big = HindsightAssetHistory.Store.Put(new byte[256 << 20]);
+            HindsightAssetHistory.Store.Flush();
+            var history = new List<AssetChange>();
+            for (int i = 0; i < count; i++) history.Add(To(NewGuid(), Folder + "/N" + i + ".hsown", big, meta));
+            Restore(() => history, To(guid, path, Put("then"), meta));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            HindsightRecordedAssets.Flush(); // what quitting and a recompile wait for
+            Assert.Less(watch.ElapsedMilliseconds, 3000);
+        }
+
+        // The .meta there stays or is made complete by the import: that is no edit, so closing brings the file back.
+        [TestCase("")] [TestCase(null)] [TestCase("short")]
+        public void APreviewPutsTheFileBackWhateverItsMetaWas(string named)
+        {
+            string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), shown;
+            var change = new AssetChange { guid = guid, path = path, before = Put("other"), after = Put("now"), metaBefore = named == "short" ? Put("fileFormatVersion: 2\nguid: " + guid + "\n") : named, metaAfter = Put(meta) };
+            try
+            {
+                HindsightAssetHistory.Walk(new[] { change }, false, 1);
+                HindsightAssetHistory.ShowWalked(false);
+                shown = File.ReadAllText(path);
+                HindsightAssetHistory.Walk(new[] { change }, false, 1);
+                HindsightAssetHistory.ShowWalked(false);
+            }
+            finally { HindsightAssetHistory.ShowLive(); }
+            Assert.AreEqual(("other", "now", meta), (shown, File.ReadAllText(path), File.ReadAllText(path + ".meta")));
+        }
+
+        [Test]
+        public void QuittingDoesNotWaitForTheRestOfTheHistory()
+        {
+            answer = 2;
+            string path = Folder + "/A.hsown", guid = Asset(path, "now"), meta = Put(File.ReadAllText(path + ".meta"));
+            var late = Task.Run(() => { System.Threading.Thread.Sleep(5000); return new List<AssetChange>(); });
+            Restore(() => late, To(guid, path, Put("then"), meta));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            HindsightRecordedAssets.Stop();
+            Assert.Less(watch.ElapsedMilliseconds, 2000);
+            HindsightRecordedAssets.Forget();
+            Restore(To(guid, path, Put("now"), meta));
+            Restore(To(guid, path, Put("then"), meta));
+            Assert.AreEqual(1, asked.Count, "the version the yes was for is noted");
+        }
+
+        [Test]
+        public void CharactersThatCantBeSeenAreWrittenOut()
+            => Assert.AreEqual("a<U+202E>b<U+200B>c<U+E0041>\n<U+0009>d", HindsightAssetHistory.Shown("a\u202Eb\u200Bc\U000E0041\n\td"));
+
         // ---- Versions this computer didn't record
 
         [TestCase(".gradle", 0, "now")] [TestCase(".gradle", 1, "now")] [TestCase(".gradle", 2, "then")] [TestCase(".xex", 0, "now")] [TestCase(".nro", 0, "now")] [TestCase(".storyboard", 0, "now")]
