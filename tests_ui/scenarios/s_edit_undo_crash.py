@@ -20,6 +20,8 @@ crash ends Blender: then there is no result.json and the runner says FAIL.
 import os
 import random
 
+import bmesh
+
 import bpy
 
 import common as C
@@ -157,7 +159,58 @@ def run(d):
     _kept(d, steps, "Ctrl+Shift+Z")
 
 
+def _scene_now():
+    """What Blender's undo steps rely on: which objects there are, by name, with their data and its shape."""
+    out = {}
+    for o in bpy.data.objects:
+        me = o.data if o.type == "MESH" else None
+        co = None
+        if me is not None and me.is_editmode:
+            co = [tuple(v.co) for v in bmesh.from_edit_mesh(me).verts]
+        elif me is not None:
+            co = [tuple(v.co) for v in me.vertices]
+        out[o.name] = (o.type, o.data.name if o.data else None, len(co or ()), hash(tuple(co or ())))
+    return out
+
+
+def _watch_jumps(broken):
+    """The rule, checked at every jump and not at the crash later: a jump that changed the scene ends in a full step
+    on Blender's undo stack (Edit Mode and Texture Paint push a partial one), and nothing is written after it."""
+    from hindsight.bl import datarec, runtime
+    goto, push, was, pushed = runtime.goto, datarec.push_undo, [None], [None]
+
+    def watched_push(*a, **k):
+        ok = push(*a, **k)
+        if ok:
+            pushed[0] = (bpy.context.mode, _scene_now())
+        return ok
+
+    def watched_goto(context, pos, final=True, **k):
+        if was[0] is None:
+            was[0], pushed[0] = _scene_now(), None
+        goto(context, pos, final=final, **k)
+        if not final:
+            return
+        now, before, was[0] = _scene_now(), was[0], None
+        why = None
+        if now != before and pushed[0] is None:
+            why = "no undo step"
+        elif pushed[0] is not None and (pushed[0][0].startswith("EDIT") or pushed[0][0] == "PAINT_TEXTURE"):
+            why = f"a partial undo step ({pushed[0][0]})"
+        elif pushed[0] is not None and pushed[0][1] != now:
+            why = "written after the undo step"
+        if why:
+            broken.append(f"jump to {pos} in {bpy.context.mode}: {why}")
+            print("SAID: RULE BROKEN", broken[-1], flush=True)
+
+    for k, v in vars(goto).items():
+        setattr(watched_goto, k, v)
+    runtime.goto, datarec.push_undo = watched_goto, watched_push
+
+
 def _random(d, seed):
+    broken = []
+    _watch_jumps(broken)
     rnd = random.Random(seed)
     for n in range(200):
         act = rnd.choice(("dup", "tab", "tab", "tab", "drag", "drag", "undo", "undo", "redo", "sculpt", "move", "delete"))
@@ -186,4 +239,5 @@ def _random(d, seed):
                 yield from _key(d, "DEL", wait=0.3)
         yield 0.05
     yield 0.6
+    d.check("every jump that changed the scene ended in a full undo step", not broken, broken[:5])
     _whole(d, f"after 200 actions of seed {seed}")
