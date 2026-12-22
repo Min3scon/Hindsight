@@ -1829,7 +1829,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     before = h.cursor
-    datarec.come_back(h, states)
+    if datarec.come_back(h, states) and not _bases_right([(h, pos)], final):
+        return {}
     datarec.put_back(h)
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
@@ -2217,10 +2218,16 @@ def global_goto(context, g: int, final: bool = True) -> None:
         _reenter_edit(context, held)
         return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
+    # only a scene's step brings an object back: as it was when it was deleted, whatever its own cursor says
+    gone = [(h, m) for h in globaltl._visible_histories(_REG, vis) for m in h.members if find_object(m) is None] \
+        if any(isinstance(_find_any(m), bpy.types.Scene) for hid in going if hid in _REG.histories
+               for m in _REG.histories[hid].members) else []
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and (h.cursor != cur or h.away()):
             _goto_history(h, cur, final, acc)
+    for h in {h.uid: h for h, m in gone if datarec.is_back(h, m) and find_object(m) is not None}.values():
+        _goto_history(h, h.cursor, final, acc)
     acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]     # D37: objects brought back get their references back
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes

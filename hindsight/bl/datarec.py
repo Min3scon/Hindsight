@@ -1900,14 +1900,21 @@ def only_left(h, uid: str, st, step) -> bool:
 
 def forget_gone(h, was: int) -> None:
     """The cursor went from was to where it is: a member that isn't in Blender now (deleted) has no state from here on.
-    It is read when it is back (come_back). A scene that isn't there has one: that is what is recorded there."""
-    rt = _rt()
-    if h.cursor != was and not rt._scene_history(h):
+    It is read when it is back (come_back), and its mesh is compared then (half): what it looked like at was is noted.
+    A scene that isn't there has one: that is what is recorded there."""
+    rt, here = _rt(), h.cursor
+    if here != was and not rt._scene_history(h):
         for m in h.members:
-            if m in rt._STATES and rt._find_any(m) is None:
-                del rt._STATES[m]
+            if rt._find_any(m) is None:
+                st = rt._STATES.pop(m, None)
+                if st is not None and st.counts and m not in h.loose:
+                    h.cursor = was
+                    h.note(m, st)
+                    h.cursor = here
                 h.loose.discard(m)
                 h.off.pop(m, None)
+                if any(h.own_mesh(e, m) for e in h.entries):
+                    h.half.add(m)
 
 
 def is_back(h, uid: str) -> bool:
@@ -1940,27 +1947,30 @@ def take_back(h, uid: str, st, vals: dict, p) -> None:
     if p is not None:
         st.values = vals
         h.off.pop(uid, None)
+        h.half.discard(uid)
         if uid not in h.loose:
             h.note(uid, st)
         return
     h.off[uid] = vals
-    if st.counts and h.sums.get(uid):
+    if st.counts and (h.sums.get(uid) or uid in h.half):
         h.loose.add(uid)
         h.half.add(uid)
         _LEFT[uid] = st.checksums()
 
 
-def come_back(h, states: dict) -> None:
-    """Before a jump: the members of states that are back are read, and the cursor goes to the step they are at."""
+def come_back(h, states: dict) -> bool:
+    """Before a jump: the members of states that are back are read, and the cursor goes to the step they are at.
+    Returns whether there were any."""
     back = {m: read_back(h, m, idb) for m in states if is_back(h, m) and (idb := _rt()._find_any(m)) is not None}
     if not back:
-        return
+        return False
     states.update((m, st) for m, (st, _v) in back.items())
     p = position_of(h, {m: (*back.get(m, (st, h.off.get(m, st.values))), None) for m, st in states.items()}, "undo")
     if p is not None:
         h.cursor = p
     for m, (st, vals) in back.items():
         take_back(h, m, st, vals, p)
+    return True
 
 
 def _off(st, vals: dict) -> dict:
@@ -1975,10 +1985,16 @@ def position_of(h, found: dict, direction: str) -> int | None:
     values on screen, the step from its state's mesh to the one on screen). Of two as near, the way Blender went: after a
     step that returned to an earlier state both can fit."""
     off = {u: _off(st, vals) for u, (st, vals, _m) in found.items()}
-    # whose mesh isn't the one on screen: a step says so, or (read when it came back) not one it had here
-    away = {u for u, (st, _v, m) in found.items()
-            if m is not None or st.at != (h.uid, h._id(h.cursor)) and h.seen(u) and u not in h.loose
-            and not h.fits(u, h.cursor, st)}
+    # whose mesh isn't the one on screen: a step says so, or (read when it came back) not one it had here. Not known
+    # what it had here: an object that was gone while the cursor moved (half) isn't taken for this position either
+    away = set()
+    for u, (st, _v, m) in found.items():
+        if m is not None:
+            away.add(u)
+        elif st.at != (h.uid, h._id(h.cursor)) and u not in h.loose:
+            known = h.mesh_at(u, h.cursor)
+            if known and not _is_one_of(known, st.checksums().items()) or not known and u in h.half:
+                away.add(u)
     if not any(off.values()) and not away:
         return h.cursor
     sums = {u: (st if m is None else _after(st, m)).checksums().items() for u, (st, _v, m) in found.items()}
@@ -1992,6 +2008,10 @@ def position_of(h, found: dict, direction: str) -> int | None:
             elif p >= 0:
                 return p
     return None
+
+
+def _is_one_of(known: list, now) -> bool:
+    return any(s.items() <= now for s in known)
 
 
 def _walk(h, found: dict, off: dict, away: set, sums: dict, way: int):
@@ -2010,8 +2030,8 @@ def _walk(h, found: dict, off: dict, away: set, sums: dict, way: int):
                         off[u].pop(k, None)
                     off[u].update(_diff({k: v for k, v in here.items() if v is not MISSING},
                                         {k: vals[k] for k in here if k in vals}))
-            if kind != DATA or u in away:
-                fits = any(s.items() <= sums[u] for s in h.sums.get(u, {}).get(h._id(p), ()))
+            if h.own_mesh(e, u):
+                fits = _is_one_of(h.mesh_at(u, p), sums[u])
                 if not fits and kind != DATA and u in first and mesh_step is not None:
                     fits = _rt()._inverse_matches(mesh_step, e.load(), st, way < 0)     # a position not seen this session
                 (away.discard if fits else away.add)(u)

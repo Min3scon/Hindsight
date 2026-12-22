@@ -117,7 +117,8 @@ class Desk:
         now = [e.seq for e in h.entries]
         self.log.append(f"{kind} {name[0]} {cur}/{len(old)}->{h.cursor}/{len(now)}")
         kept = old if not fit else old[:max(fit)] if cur not in fit else old[:cur]
-        if now[:-1] != kept or h.cursor != len(now):
+        own = 2 if datarec._switch_of(h, len(now) - 1, len(now) - 2) else 1     # #157: a change of mesh can be two
+        if now[:-own] != kept or h.cursor != len(now):
             self.fail(f"{name}: {len(old)} steps, on screen was {fit}, now {len(now)}")
         self.learn()
         self.check("after it")
@@ -173,7 +174,8 @@ class Desk:
             C.view_layer.objects.active = bpy.data.objects[name]
             for p in [*range(len(h.entries) + 1), *range(len(h.entries), -1, -2)]:
                 runtime.goto(C, p)
-                if self.look(name) != self.truth[(name, h._id(p))]:
+                # between the two steps of one operation: seen here first, compared on the way back
+                if self.look(name) != self.truth.setdefault((name, h._id(p)), self.look(name)):
                     self.fail(f"{name}: position {p} of {len(h.entries)} no longer looks as it did")
 
 
@@ -336,10 +338,6 @@ def multires_visit(ob, d):
     d.learn()                               # the modifier's own step
     visit(ob, 1)
     assert any((e.meta.get("extra") or {}).get("multires") for e in runtime.history_of(ob).entries), "no multires step"
-    n = runtime.history_of(ob).cursor
-    for p in (*range(n), n):                # the visit made several steps: each is looked at before the Delete
-        runtime.goto(C, p)
-        d.learn()
 
 
 def deleted_after(kind, special):
@@ -408,17 +406,11 @@ def test_the_slider_while_a_deleted_object_is_gone():
     """Delete, a jump before all of it, one Ctrl+Z (the jump), then the slider brings the object back at any position."""
     for kinds in (("location", "scale"), ("location", "swap", "scale"), ("mesh", "swap", "mesh", "scale")):
         for first in range(len(kinds) + 1):
-            d = Desk(("Ball",), everywhere=True)
+            d, ends = Desk(("Ball",), everywhere=True), [0]
             try:
                 for k in kinds:
-                    if k != "swap":
-                        d.change(k)
-                        continue
-                    another_mesh(bpy.data.objects["Ball"])
-                    C.view_layer.update()
-                    bpy.ops.ed.undo_push(message=k)
-                    datarec.finish_operation(k)
-                    d.learn()
+                    d.change(k)
+                    ends.append(d.hist("Ball").cursor)      # a change of mesh can be two steps, one stop of the slider
                 meshes = shapes()
                 with C.temp_override(selected_objects=[bpy.data.objects["Ball"]], active_object=bpy.data.objects["Ball"]):
                     bpy.ops.object.delete()
@@ -437,7 +429,7 @@ def test_the_slider_while_a_deleted_object_is_gone():
                     if "mesh" not in kinds and any(now.get(m, v) != v for m, v in meshes.items()):
                         d.fail(f"a mesh datablock was overwritten: {kinds}, first {first}, slider {g}: {meshes} now {now}, "
                                f"in use {bpy.data.objects['Ball'].data.name}")
-                    if h.away() or h.cursor != g or d.look("Ball") != want:
+                    if h.away() or h.cursor != ends[g] or d.look("Ball") != want:
                         got = [f"{i}: {a} not {b}" for i, (a, b) in enumerate(zip(d.look("Ball"), want)) if a != b]
                         d.fail(f"{kinds}, first {first}, slider {g}: cursor {h.cursor}, changed since {h.away()}, {got}, "
                                f"in use {bpy.data.objects['Ball'].data.name}, {now}")

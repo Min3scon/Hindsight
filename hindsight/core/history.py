@@ -359,6 +359,26 @@ class History:
         now = st.checksums().items()
         return any(s.items() <= now for s in self.sums.get(target, {}).get(self._id(pos), ()))
 
+    @staticmethod
+    def own_mesh(e, target: str) -> bool:
+        """Is e a step of target that can change what its mesh looks like (its mesh, or which mesh it uses)?"""
+        return e.target == target and (e.meta.get("kind", DELTA) != DATA or bool((e.meta.get("extra") or {}).get("mesh")))
+
+    def mesh_at(self, target: str, pos: int) -> list:
+        """The checksums target's mesh had at pos, empty: not known. A step of values alone leaves the mesh as it is, so
+        a position noted across such steps says it too."""
+        seen = self.sums.get(target, {})
+        for way in (-1, 1):
+            p = pos
+            while not (known := seen.get(self._id(p))):
+                i = p - 1 if way < 0 else p
+                if not 0 <= i < len(self.entries) or self.own_mesh(self.entries[i], target):
+                    break
+                p += way
+            if known:
+                return known
+        return []
+
     def find(self, target: str, st) -> int | None:
         """The position nearest the cursor whose recorded data st holds, or None."""
         order = sorted(range(len(self.entries) + 1), key=lambda p: abs(p - self.cursor))
