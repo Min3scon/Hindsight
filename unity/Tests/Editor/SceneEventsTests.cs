@@ -143,7 +143,7 @@ namespace Hindsight.Editor.Tests
         public IEnumerator StartingCaptureWhileItMovesStepsIntoASceneFileHooksEachEventOnce()
         {
             // #199: a scene saved under a new path keeps its steps in the journal until its .hindsight file is written. Capture
-            // starting then (Record Everything turned on, or after a domain reload) moves them into the file, and that file's
+            // starting then (Record everything turned on, or after a domain reload) moves them into the file, and that file's
             // import tells the settings the project changed, which started capture a second time inside the first: every
             // scene event after it was recorded twice (OpeningUnloadingLoadingAndClosingASceneAreSteps' doubled steps).
             string path = MakeSceneAsset("HS_Moved");

@@ -88,7 +88,7 @@ namespace Hindsight.Editor.Tests
             var m = AssertOnly(TimelineMessageKind.Error, TimelineTexts.EngineMissing);
             Assert.AreEqual("DllNotFoundException: hindsight_native", m.Detail);
             Assert.AreEqual(TimelineMessageAction.CopyDiagnostics, m.Action);
-            Assert.AreEqual("Hindsight can't record: its engine didn't load. Nothing is recorded until it does.", m.Text,
+            Assert.AreEqual("Hindsight's engine didn't load, so nothing is recorded. Reinstall the package.", m.Text,
                 "the Blender wording");
             StringAssert.Contains("DllNotFoundException: hindsight_native", vm.Diagnostics());
         }

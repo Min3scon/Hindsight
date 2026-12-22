@@ -38,8 +38,8 @@ namespace Hindsight.Editor
 
     public sealed class HindsightPreferences : ScriptableObject
     {
-        [Tooltip("Record everything Hindsight captures in Edit Mode scenes. On by default. The choice is kept for this "
-                 + "project in UserSettings/Hindsight/Settings.asset, so package updates keep it.")]
+        [Tooltip("Record changes to your scenes while you edit, not in Play Mode. On by default. Saved in "
+                 + "UserSettings/Hindsight/Settings.asset, so updating Hindsight keeps your choice.")]
         public bool recordingEnabled = true;
         // #271: what is left out. A left-out object (and everything below it) makes no step and jumps leave it alone.
         [Tooltip("Objects with one of these tags, and everything below them, are not recorded.")]
@@ -56,29 +56,29 @@ namespace Hindsight.Editor
         [HideInInspector] public List<string> leftOutObjects = new List<string>();
         public bool showTimeline = true;
         public bool showPosition;
-        [Min(16), Tooltip("Maximum scene-history operations applied during each Editor update while scrubbing. Lower values keep the Editor more responsive on large histories.")]
+        [Min(16), Tooltip("How much history is applied in each Editor update while you drag. Higher gets there sooner; lower keeps the Editor smoother.")]
         public int previewOperationsPerUpdate = 256;
-        [Range(1, 128), Tooltip("Maximum scene root objects cloned during each Editor update when opening a preview.")]
+        [Range(1, 128), Tooltip("How many top-level objects are copied in each Editor update when a preview opens. Higher opens sooner; lower keeps the Editor smoother.")]
         public int previewRootsPerUpdate = 8;
-        [Tooltip("Project-relative folder where Hindsight timelapses are saved.")]
+        [Tooltip("The folder in this project where time lapses are saved.")]
         public string timelapseOutputFolder = "Assets/Plugins/Hindsight/Exports";
         /// <summary>#185: 10 minutes at 30 fps; every step of a shorter history is a frame.</summary>
         internal const int MaxTimelapseFrames = 18000;
-        [Range(2, MaxTimelapseFrames), Tooltip("Every step is a frame up to this limit; past it, steps are sampled evenly across the history.")]
+        [Range(2, MaxTimelapseFrames), Tooltip("Every step gets a frame up to this number. A longer history uses evenly spaced steps, so some steps aren't shown.")]
         public int timelapseFrameCount = MaxTimelapseFrames;
-        [Tooltip("File format used for the captured timelapse.")]
+        [Tooltip("The file format of the time lapse.")]
         public HindsightTimelapseFormat timelapseFormat = HindsightTimelapseFormat.MP4;
-        [Tooltip("The MP4's codec: H.264 by default (plays everywhere; #283 decision 27), H.265 smaller, AV1 the smallest (not every player has either). It needs an ffmpeg on PATH; without one Unity writes H.264.")]
+        [Tooltip("H.264 plays everywhere. H.265 is smaller and AV1 the smallest, but not every player can play them. Both need ffmpeg on PATH; without it the video is H.264.")]
         public HindsightVideoCodec timelapseCodec = HindsightVideoCodec.H264;
-        [Tooltip("Number of newest timeline steps to retain when clearing history. -1 clears all steps.")]
+        [Tooltip("How many of the newest steps Clear history keeps. -1 deletes them all.")]
         public int keepLastTimelineSteps = -1;
-        [Tooltip("Off (the default, #283 decision 40): no step is ever dropped and the readout only warns when the history nears the disk size below. On: the two limits below drop the oldest steps.")]
+        [Tooltip("Off by default: no steps are deleted, and you get a warning when the history nears the disk size below. On: the oldest steps are deleted to stay under the two limits below. This can't be undone.")]
         public bool limitHistory = false;
-        [Min(1), Tooltip("With the limits on: most steps kept for one scene, up to 100,000 (Blender's Steps per object). Past it the oldest go, from a checkpoint, so every step kept still restores.")]
+        [Min(1), Tooltip("With Limit History on: the most steps kept for each scene, up to 100,000. Beyond that the oldest are deleted; you can still jump to every step that is left.")]
         public int maxStepsPerScene = HindsightHistoryLimits.DefaultMaxSteps;
-        [Min(16), Tooltip("Most disk space the history takes, in MB: the journal, the scenes' .hindsight files and the stored asset versions. Warns near it; with the limits on, past it the oldest steps go, with the asset versions only they used.")]
+        [Min(16), Tooltip("The disk space for the whole history, in MB. You get a warning near it. With Limit History on, the oldest steps are deleted once it is full, with the stored asset copies only they used.")]
         public int diskBudgetMB = HindsightHistoryLimits.DefaultDiskBudgetMB;
-        [Tooltip("Output dimensions for the Hindsight capture.")]
+        [Tooltip("The picture size of the time lapse.")]
         public HindsightTimelapseResolution timelapseResolution = HindsightTimelapseResolution.HD720;
         [Tooltip("Camera view used when rendering the Hindsight timelapse.")]
         public HindsightCaptureCamera captureCamera = HindsightCaptureCamera.SceneView;

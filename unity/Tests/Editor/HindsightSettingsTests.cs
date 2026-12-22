@@ -151,9 +151,9 @@ namespace Hindsight.Editor.Tests
         {
             SettingsProvider provider = HindsightSettingsProvider.Create();
             Assert.AreEqual("Preferences/Hindsight", provider.settingsPath);
-            Assert.IsTrue(provider.HasSearchInterest("Record Everything"));
+            Assert.IsTrue(provider.HasSearchInterest("Record everything"));
 
-            Assert.AreEqual("Record Everything", HindsightSettings.RecordLabel.text);
+            Assert.AreEqual("Record everything", HindsightSettings.RecordLabel.text);
             StringAssert.Contains("On by default", HindsightSettings.RecordLabel.tooltip);
             var tooltip = (TooltipAttribute)Attribute.GetCustomAttribute(
                 typeof(HindsightPreferences).GetField(nameof(HindsightPreferences.recordingEnabled)), typeof(TooltipAttribute));

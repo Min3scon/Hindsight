@@ -21,7 +21,7 @@ namespace Hindsight.Editor.Tests
     public class HistoryMenuTests
     {
         private const double TimeoutSeconds = 300;
-        private static readonly string[] Checks = { "Engine plugin", "Recording", "Journal", "Checkpoints", "History files" };
+        private static readonly string[] Checks = { "Engine", "Recording", "Scene history", "Saved states", "History files" };
 
         [Test]
         public void TimelineWindow_MenuHasTheHistoryMenuAndRunsAToolsItemOnceItsViewIsBuilt()
@@ -104,8 +104,8 @@ namespace Hindsight.Editor.Tests
                 var results = HindsightHelp.SelfCheck();
                 CollectionAssert.AreEqual(Checks, results.Select(r => r.Name));
                 Assert.IsFalse(results.Any(r => r.Ok == false), string.Join("\n", results));
-                Assert.AreEqual(true, results.Single(r => r.Name == "Journal").Ok, string.Join("\n", results));
-                Assert.AreEqual(true, results.Single(r => r.Name == "Checkpoints").Ok, string.Join("\n", results));
+                Assert.AreEqual(true, results.Single(r => r.Name == "Scene history").Ok, string.Join("\n", results));
+                Assert.AreEqual(true, results.Single(r => r.Name == "Saved states").Ok, string.Join("\n", results));
                 StringAssert.StartsWith("All 5 checks passed", HindsightHelp.Summary);
                 StringAssert.Contains(HindsightHelp.Summary, HindsightHelp.Diagnostics(null), "the last self-check is in the diagnostics");
             }
@@ -123,7 +123,7 @@ namespace Hindsight.Editor.Tests
             var plugin = results[0];
             Assert.AreEqual(false, plugin.Ok);
             StringAssert.Contains(HindsightEngine.PluginFile, plugin.Detail, "it names the file");
-            foreach (var needsEngine in results.Where(r => r.Name == "Journal" || r.Name == "Checkpoints" || r.Name == "History files"))
+            foreach (var needsEngine in results.Where(r => r.Name == "Scene history" || r.Name == "Saved states" || r.Name == "History files"))
                 Assert.IsNull(needsEngine.Ok, needsEngine + ": not checked without the engine");
             StringAssert.Contains("failed", HindsightHelp.Summary);
         }
@@ -138,7 +138,7 @@ namespace Hindsight.Editor.Tests
                 var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
                 int step = writer.CheckpointSteps(sceneId)[0];
                 writer.DamageCheckpoint(sceneId, step);
-                var check = HindsightHelp.SelfCheck().Single(r => r.Name == "Checkpoints");
+                var check = HindsightHelp.SelfCheck().Single(r => r.Name == "Saved states");
                 Assert.AreEqual(false, check.Ok);
                 StringAssert.Contains("step " + step, check.Detail);
             }
