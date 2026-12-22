@@ -1640,6 +1640,7 @@ def _crossings(h, pos: int, states: dict, movers=()):
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
+    pos = max(0, min(int(pos), len(h.entries)))
     multires.flush()
     stops = _multires_stops(h, pos)          # Record Multires on or off: the restores don't ask either
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
