@@ -178,6 +178,7 @@ def set_registry(r: Registry) -> None:
     _NATIVE_PENDING.clear()
     WEIGHTS_CLAMPED.clear()
     _TRACK.update(name=None, uid=None, mode=None)
+    multires.forget()
     with contextlib.suppress(Exception):
         datarec.forget()
         idmap.forget(session=True)

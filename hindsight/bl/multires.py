@@ -208,6 +208,12 @@ _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken
                           # mesh has settled (inside the mode change Blender hasn't written sculpt data back)
 
 
+def forget() -> None:
+    """Another file is opened: a visit ends with its file."""
+    for d in (_BASE, _LEVEL, _PENDING, _ENDING):
+        d.clear()
+
+
 def leave(obj) -> None:
     from . import runtime
     uid = runtime.obj_uid(obj)
