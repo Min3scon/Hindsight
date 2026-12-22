@@ -1562,7 +1562,28 @@ OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh
                      "written, so '{owner}' keeps its changes of it")
 
 
-def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False) -> MeshState | None | bool:
+def _elsewhere(owner: str, ob, h, b: int, goals: dict) -> bool:
+    """#303: at the steps h just crossed (from b to its cursor) of a global jump, owner, which recorded ob's mesh
+    before the jump, isn't on that mesh: it left it already, or the jump takes it (goals: history -> position) over a
+    change of mesh made before those steps (after them, going back). The path is the order the steps were made in,
+    not the order the histories are moved in"""
+    o = find_object(owner)
+    if o is None:
+        return False
+    if o.data is not ob.data:
+        return True
+    oh = _REG.history_for(owner)
+    goal = goals.get(id(oh), oh.cursor) if oh is not None else None
+    part = [e.seq for e in h.entries[min(b, h.cursor):max(b, h.cursor)]]
+    if goal is None or goal == oh.cursor or not part:
+        return False
+    changes = [e.seq for e in oh.entries[min(goal, oh.cursor):max(goal, oh.cursor)]
+               if (e.meta.get("extra") or {}).get("mesh")]
+    return any(c < max(part) for c in changes) if goal > oh.cursor else any(c > min(part) for c in changes)
+
+
+def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False,
+                 path=None) -> MeshState | None | bool:
     """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
     the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
     D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
@@ -1571,7 +1592,7 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     crosses the steps of both in the order they were made, so only that object's steps up to its cursor count"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
-    if ost is None:
+    if ost is None or path is not None and _elsewhere(owner, ob, *path):
         return None
     now, old, theirs = st.light, was.arrays, ost.light
     if not st.removed and ost.counts == st.counts == was.counts and not any(
@@ -1743,7 +1764,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target), bool(acc and acc.get("ordered")))
+            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target), bool(acc and acc.get("ordered")),
+                                  (h, b, acc["goals"]) if acc and "goals" in acc else None)
             if merged is not False:
                 _write_state(ob, merged or st, mesh_keys, final)
             elif final:
@@ -2000,6 +2022,7 @@ def global_goto(context, g: int, final: bool = True) -> None:
         groups = _groups(vis)
         old = _gpos(vis, groups)
         moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur:
