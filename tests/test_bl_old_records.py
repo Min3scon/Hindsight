@@ -10,7 +10,7 @@ import bpy
 import hindsight
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import prefs, runtime
+from hindsight.bl import datarec, prefs, runtime
 
 FILES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "old_records")
 D = bpy.data
@@ -107,7 +107,7 @@ def outside_labels() -> list:
 
 def changed_without_hindsight(name, change):
     """The file, changed and saved in a session without Hindsight, opened again with it."""
-    at = os.path.join(tempfile.mkdtemp(prefix="hs_old_"), name)
+    at = os.path.join(tempfile.mkdtemp(prefix="hs_old_"), os.path.basename(name))
     shutil.copy(os.path.join(FILES, name), at)
     H.fresh()
     hindsight.unregister()
@@ -150,7 +150,78 @@ def test_an_object_added_or_deleted_outside_is_one_step():
     assert not bad, bad
 
 
+def file_of_an_older_hindsight() -> str:
+    """A curve moved once, in a file that says another Hindsight saved it."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    prefs.FORCE["record_kinds"] = None
+    cu = D.curves.new("Wire", "CURVE")
+    cu.splines.new("POLY").points.add(3)
+    ob = D.objects.new("Wire", cu)
+    bpy.context.scene.collection.objects.link(ob)
+    datarec.set_tracked(ob, True)
+    datarec.finish_operation("baseline")
+    ob.location.x = 1.0
+    tick("Move")
+    at = os.path.join(tempfile.mkdtemp(prefix="hs_old_"), "curve.blend")
+    was = runtime._made_by
+    runtime._made_by = lambda: ["0.9.0", [4, 2, 0]]
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=at)
+    finally:
+        runtime._made_by = was
+    return at
+
+
+def test_geometry_changed_outside_is_one_step():
+    def mesh():
+        D.objects["O"].data.vertices[0].co.z += 1.0
+
+    def curve():
+        D.objects["Wire"].data.splines[0].points[1].co = (5, 0, 0, 1)
+    bad = []
+    for what, name, change, z in (
+            ("mesh", "land_bpy42.blend", mesh, lambda: round(D.objects["O"].data.vertices[0].co.z, 4)),
+            ("curve", file_of_an_older_hindsight(), curve, lambda: D.objects["Wire"].data.splines[0].points[1].co.x)):
+        changed_without_hindsight(name, change)
+        at = [i for i, (_s, x) in enumerate(steps()) if x == OUTSIDE]
+        after, n, jumped = z(), len(steps()), None
+        if len(at) == 1:                        # the step goes back and forward
+            runtime.global_goto(bpy.context, at[0])
+            before = z()
+            runtime.global_goto(bpy.context, n)
+            tick()
+            jumped = (before != after, z() == after, len(steps()) == n)
+        if jumped != (True, True, True):
+            bad.append((what, steps(), jumped))
+    assert not bad, bad
+
+
+def test_blenders_undo_after_a_jump_makes_no_step():
+    opened("land_bpy42.blend")
+    first = steps()
+    datarec.PUSH_IN_BACKGROUND[0] = True
+    try:
+        bpy.ops.ed.undo_push(message="start")
+        had = [(new_values(), D.objects["O"].location.x)]
+        runtime.global_goto(bpy.context, 0)
+        tick()
+        had.append((new_values(), D.objects["O"].location.x))
+        for what, op, want in (("undo", bpy.ops.ed.undo, 0), ("redo", bpy.ops.ed.redo, 1), ("undo again", bpy.ops.ed.undo, 0)):
+            op()
+            tick()
+            now = (new_values(), D.objects["O"].location.x)
+            assert steps() == first and now == had[want], (what, steps(), now, had[want])
+    finally:
+        datarec.PUSH_IN_BACKGROUND[0] = False
+    D.objects["O"].location.y = 3.0
+    tick("Move")
+    assert len(steps()) == len(first) + 1, steps()
+
+
 if __name__ == "__main__":
+    H.run(test_geometry_changed_outside_is_one_step)
+    H.run(test_blenders_undo_after_a_jump_makes_no_step)
     H.run(test_settings_changed_outside_are_taken_over)
     H.run(test_an_object_added_or_deleted_outside_is_one_step)
     files = sorted(f for f in os.listdir(FILES) if f.endswith(".blend"))
