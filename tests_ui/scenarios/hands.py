@@ -67,3 +67,31 @@ def clean(d, tag, mark):
     text = d.console_since(mark)
     hits = [ln for ln in text.splitlines() if "Traceback" in ln or "Error" in ln or "EXCEPTION" in ln]
     d.check(f"{tag}: no error in the console", not hits, (hits[:4], text[-900:] if hits else ""))
+
+
+def start(d, strokes=6):
+    """A framed sphere in Sculpt Mode with a few recorded strokes."""
+    yield 1.0
+    C.dismiss_splash(d)
+    C.fresh_sphere(d)
+    C.frame_view(d)
+    C.set_mode(d, "SCULPT")
+    yield 1.0
+    for k in range(strokes):
+        yield from C.real_stroke(d, k)
+
+
+def part(d, name, gen):
+    """One careless act: a fault in it is a failed check, and the session goes on with the next."""
+    import traceback
+    mark = d.console_mark()
+    d.log("PART", name)
+    try:
+        yield from gen
+    except Exception:
+        d.check(f"{name}: played to the end", False, traceback.format_exc()[-900:])
+    for key in ("LEFTMOUSE", "RIGHTMOUSE"):
+        d.ev(key, "RELEASE")
+    yield 0.3
+    clean(d, name, mark)
+    d.shot(name.replace(" ", "_"))
