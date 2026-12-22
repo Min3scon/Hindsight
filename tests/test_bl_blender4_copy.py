@@ -68,6 +68,7 @@ def reopen(path):
 def opened() -> str:
     path = os.path.join(tempfile.mkdtemp(prefix="hs_b4_"), "scene.blend")
     shutil.copy(FILE, path)
+    H.fresh()
     bpy.ops.wm.open_mainfile(filepath=path)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     tick()
@@ -117,7 +118,8 @@ def test_an_object_appended_from_a_blender_4_file():
     left = [idb.name for idb in cleanup._ids_with_uid() if idmap.UID_PROP in (_sys_group(idb) or {}).keys()]
     assert not left, f"the id of the other file is still in the second copy: {left}"
     reopen(path)
-    assert (D.objects["O"].get(idmap.UID_PROP), steps()) == before
+    now = D.objects["O"].get(idmap.UID_PROP), steps()
+    assert now == before, (before, now)
 
 
 def test_the_history_is_held_once_after_opening():
