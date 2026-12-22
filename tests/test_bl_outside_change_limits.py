@@ -193,7 +193,7 @@ def test_a_switch_of_mesh_that_cannot_be_read_is_never_crossed():
         e.step, e.blob, e.sound, h.unknown, h._span = None, whole, None, 0, None
         runtime._goto_history(h, near, True)
         assert h.cursor == near, (h.cursor, near)
-        e.blob = whole[:len(whole) // 2]
+        e.blob, e.sound = whole[:len(whole) // 2], None        # not looked at since
         for pos, want in ((far, stop), (far, stop), (near, near), (far, stop)):
             runtime._TOLD[:] = "", 0.0, False
             raised = ""
