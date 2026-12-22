@@ -279,7 +279,6 @@ one is missing or a name here is no longer found. Owner point 7 says where glue 
 - `bl/reg.py` `remove_keymaps`: removes keymap items (`km.keymap_items`).
 - `bl/runtime.py` `_journal`: hands a record to the crash journal's hook.
 - `bl/runtime.py` `_trim_fn`, `_trim_heap`: hand freed heap back to the system through libc's `malloc_trim` (#19, R117): neither Blender nor the engine, a call into the C library the process runs on.
-- `bl/persistence.py` `_remove_later`, `wait_removals`: move the untitled journal out of the way and delete it on a thread (#19, R119): neither Blender nor the engine, a file deleted through the OS.
 - `bl/runtime.py` `_pack_job`, `_scene_history`, `baseline_bytes`: ask the engine's mesh states and histories (through
   `st`, `h` and `_STATES`).
 - `bl/runtime.py` `ids_in_use`: which ids a save may not take off, from the registry's sets and `_TRACK` (#321).
