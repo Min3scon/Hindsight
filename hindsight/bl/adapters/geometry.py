@@ -38,7 +38,8 @@ _GPP_FIELDS = (("co", 3), ("pressure", 1), ("strength", 1), ("vertex_color", 4),
                ("uv_rotation", 1), ("uv_fill", 2))
 
 
-_LEGACY_RADIUS = 1 / 2000        # a stroke's thickness in pixels (1 px = 0.001) -> a radius
+# Grease Pencil data whose step this Blender can't show: session_uid -> left as it was by the jump going on
+GP_NOT_SHOWN: dict = {}
 
 
 def _is_legacy_gp(gp) -> bool:
@@ -98,42 +99,18 @@ def _gp_record(gp) -> dict:
     return {"legacy": False, "layers": layers}
 
 
-def _drawing_of_legacy(fr) -> dict:
-    """A frame recorded in 4.2, as the drawing 4.3 and later make of it when they open the file (Blender's
-    grease_pencil_convert_legacy.cc)."""
-    strokes = [st for st in fr.get("strokes") or [] if st["n"]]
-    if not strokes:
-        return {"sizes": [], "attrs": {}}
-    vals = [st.get("values") or {} for st in strokes]
-
-    def points(fld):
-        return [x for st in strokes for x in st[fld]]
-
-    def cap(ident):
-        return ["CURVE", "INT8", [int(v.get(ident) == "FLAT") for v in vals]]
-    return {"sizes": [st["n"] for st in strokes], "attrs": {
-        "position": ["POINT", "FLOAT_VECTOR", points("co")],
-        "radius": ["POINT", "FLOAT", [x * v.get("line_width", 0) * _LEGACY_RADIUS
-                                      for st, v in zip(strokes, vals) for x in st["pressure"]]],
-        "opacity": ["POINT", "FLOAT", points("strength")],
-        "rotation": ["POINT", "FLOAT", points("uv_rotation")],
-        "vertex_color": ["POINT", "FLOAT_COLOR", points("vertex_color")],
-        "cyclic": ["CURVE", "BOOLEAN", [int(v.get("use_cyclic", False)) for v in vals]],
-        "material_index": ["CURVE", "INT", [int(v.get("material_index", 0)) for v in vals]],
-        "start_cap": cap("start_cap_mode"),
-        "end_cap": cap("end_cap_mode"),
-        "softness": ["CURVE", "FLOAT", [1.0 - v.get("hardness", 1.0) for v in vals]],
-        "aspect_ratio": ["CURVE", "FLOAT", [a / max(b, 1e-8) for a, b in (v.get("aspect", (1.0, 1.0)) for v in vals)]],
-        "fill_color": ["CURVE", "FLOAT_COLOR", [x for v in vals for x in v.get("vertex_color_fill", (0.0,) * 4)]],
-    }}
-
-
 def _write_gp(gp, rec) -> None:
     want = rec.get("layers") or []
     names = [w["name"] for w in want]
     legacy = _is_legacy_gp(gp)
-    if rec.get("legacy") and not legacy:        # recorded in 4.2: its frames hold no "sizes", which read as no strokes
-        want = [dict(w, frames=[[fn, _drawing_of_legacy(fr)] for fn, fr in w.get("frames") or ()]) for w in want]
+    if bool(rec.get("legacy")) != legacy:
+        # 4.2's record holds no stroke times, so what Blender itself makes of the strokes can't be made from it
+        if gp.session_uid not in GP_NOT_SHOWN:
+            from ..warnings import TXT_GP_OTHER
+            log.warn(f"{gp.name}: {TXT_GP_OTHER}")
+        GP_NOT_SHOWN[gp.session_uid] = True
+        return
+    GP_NOT_SHOWN.pop(gp.session_uid, None)
     lname = (lambda l: l.info) if legacy else (lambda l: l.name)
     for l in [l for l in gp.layers if lname(l) not in names]:
         gp.layers.remove(l)

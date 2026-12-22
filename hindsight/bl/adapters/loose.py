@@ -66,6 +66,14 @@ def _where(coll: str, data) -> list:
     return [c for c in _GP_COLLS if hasattr(data, c)] if coll in _GP_COLLS else [coll]
 
 
+def _listed(coll: str, inv) -> bool:
+    """Whether an inventory says which datablocks of a collection there were. The Blender it was made in may have
+    had Grease Pencil and annotations under other names; where it can't be told, nothing counts as listed."""
+    if coll in _GP_COLLS and ("@annotations" in inv or "@grease_pencils_v3" in inv):
+        return True
+    return "@" + coll in inv and not (coll == "grease_pencils" and hasattr(bpy.data, "annotations"))
+
+
 def _ids(name: str):
     """bpy.data.<name>; of a kind recorded with what uses it, only those nothing uses (object data: but a fake
     user), found without a Python loop over the rest (foreach_get: a file has a mesh per object)."""
@@ -476,7 +484,7 @@ def _queue_loose_removals(sc, values: dict) -> None:
     todo = []
     if isinstance(values.get(INV_LOOSE), list):
         inv = values[INV_LOOSE]
-        todo.append((inv, ("tx", "lm", "lw") + tuple(k for k in _SNAP_COLLS if "@" + k in inv)))
+        todo.append((inv, ("tx", "lm", "lw") + tuple(k for k in _SNAP_COLLS if _listed(k, inv))))
     if isinstance(values.get(INV_GROUPS), list):
         todo.append((values[INV_GROUPS], ("ng",)))
     if not todo or not _loose_owner(sc):

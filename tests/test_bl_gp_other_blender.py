@@ -18,7 +18,8 @@ import bpy
 
 import tests.harness as H
 import tests.t1_gate_lib as L
-from hindsight.bl import adapters, prefs, runtime
+from hindsight.bl import adapters, log, prefs, runtime
+from hindsight.bl.warnings import TXT_GP_OTHER
 from hindsight.core.types import SETTINGS
 from tests.test_bl_t1_loose_data import datarec_resolve
 
@@ -182,18 +183,65 @@ def make_old():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(FIX, "gp_4.2.blend"), compress=True)
 
 
+def _pen():
+    return json.loads(json.dumps(adapters._gp_record(D.objects["Pen"].data)))
+
+
+def _said() -> bool:
+    return any(t == TXT_GP_OTHER for _s, t in runtime.warnings_for(bpy.context, D.objects["Pen"]))
+
+
+def _go(h, pos):
+    """Jump, then let Hindsight look at the file: a jump is not a change."""
+    n = len(h.entries)
+    runtime._goto_history(h, pos, True)
+    datarec_resolve()
+    got = _pen()
+    L.tick_like("look")
+    assert len(h.entries) == n and h.pos == pos, (pos, h.pos, n, len(h.entries))
+    return got
+
+
 def test_made_in_4_2():
+    """4.2 shows every step. Later Blenders can't make 4.2's strokes exactly: the drawing stays, and it is said."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     bpy.ops.wm.open_mainfile(filepath=os.path.join(FIX, "gp_4.2.blend"))
     h, n = histories()["Pen"], len(OLD_OPS)
     want = [json.loads(json.dumps(adapters._gp_record(D.objects[f"State {i}"].data))) for i in range(n + 1)]
     assert all(a != b for a, b in zip(want, want[1:])) and len(h.entries) >= n, len(h.entries)
-    for pos in [*range(n, -1, -1), *range(n + 1)]:
-        runtime._goto_history(h, pos, True)
-        datarec_resolve()
-        got = json.loads(json.dumps(adapters._gp_record(D.objects["Pen"].data)))
-        _same_drawing(got, want[pos], f"step {pos}")
+    old = bpy.app.version < (4, 3)
+    opened = _pen()
+    _same_drawing(opened, want[n], "as opened")
+    for pos in [*range(n - 1, -1, -1), *range(n + 1)]:
+        _same_drawing(_go(h, pos), want[pos] if old else opened, f"step {pos}")
+        assert _said() != old, pos
+    if old:
+        return
+    g = D.objects["Pen"].data                   # a step made here: thickness, opacity, stroke times, a moved layer
+    a = g.layers[0].frames[0].drawing.attributes
+    for name, kind, domain in (("radius", "FLOAT", "POINT"), ("opacity", "FLOAT", "POINT"),
+                               ("delta_time", "FLOAT", "POINT"), ("init_time", "FLOAT", "CURVE")):
+        x = a.get(name) or a.new(name, kind, domain)
+        x.data.foreach_set("value", [0.25 * (i + 1) for i in range(len(x.data))])
+    g.layers[0].translation = (1.0, 2.0, 3.0)
+    g.update_tag()
+    bpy.context.view_layer.update()
+    L.tick_like("here")
+    here, last = _pen(), h.pos
+    assert here != opened and last > n, (last, n)
+    for pos in (0, last, n - 1, last):
+        _same_drawing(_go(h, pos), here, f"step {pos} after one made here")
+        assert _said() == (pos != last), pos
+
+
+def test_an_older_inventory_takes_no_strokes():
+    """4.5's grease_pencils are annotations: a list of those doesn't say which strokes 5.x had."""
+    from hindsight.bl.adapters.loose import _listed
+    if hasattr(D, "annotations"):
+        assert not _listed("grease_pencils", ["@grease_pencils"])
+    for k in ("grease_pencils", "grease_pencils_v3", "annotations"):
+        assert _listed(k, ["@grease_pencils", "@annotations"]) and _listed(k, ["@grease_pencils", "@grease_pencils_v3"])
 
 
 def _same_drawing(got, want, where):
@@ -227,6 +275,7 @@ def opens(path):
             raise
         print(f"    Blender itself doesn't open a file this new: {str(e).strip()}")
         return
+    log._LINES.clear()
     for whose, h in histories().items():
         states = want["states"][whose]
         n = len(states) - 1
@@ -236,6 +285,8 @@ def opens(path):
             runtime._goto_history(h, pos, True)
             datarec_resolve()
             assert read()[whose] == states[pos], (whose, pos, read()[whose], states[pos])
+            bad = [x for x in log._LINES if "could not" in x]
+            assert not bad, (whose, pos, bad)
 
 
 def _test(path):
@@ -253,6 +304,7 @@ if __name__ == "__main__":
     else:
         assert TESTS, "tests/fixtures/other_blender has no files"
         H.run(test_made_in_4_2)
+        H.run(test_an_older_inventory_takes_no_strokes)
         if hasattr(D, "grease_pencils_v3") or hasattr(D, "annotations"):
             for t in TESTS:
                 H.run(t)
