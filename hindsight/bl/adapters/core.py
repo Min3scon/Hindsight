@@ -389,6 +389,12 @@ def _props(st, skip, skip_prefix):
     return rows
 
 
+def struct_keys(v: dict) -> frozenset:
+    """The properties of the struct type struct_values read v from; empty for a dict keyed by the user's names."""
+    best = max((rows for rows in _PROPS.values() if all(r[0] in v for r in rows)), key=len, default=())
+    return frozenset(r[0] for r in best) if len(best) > 3 else frozenset()      # (3 names or fewer: could be chance)
+
+
 def _anim_base(st, anim):
     """The struct's RNA path prefix when its owner has animated paths, else None."""
     if not anim:

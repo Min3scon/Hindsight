@@ -4,10 +4,10 @@ from __future__ import annotations
 import bpy
 import contextlib
 from .. import idmap, log
-from .core import ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .core import ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_keys, struct_values
 from .keys import (
-    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
-    _OBMAT_CACHE, _VAL_CACHE)
+    ANIMATED, IDPROPS_KEY, REF_KEY, SETTINGS_KEY, SYSPROPS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS,
+    _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 from .materials import group_owner_map
 
 
@@ -158,6 +158,37 @@ def settings_of(idb, skip, nested=()) -> dict:
             v[n] = struct_values(st, anim=anim or None)
     _VAL_CACHE[k] = v
     return v
+
+
+# Structs recorded since beta 3, under their own name in the record of what they belong to
+_ADDED = frozenset({"display", "light_settings", "mist_settings", "render.bake", "sequencer_colorspace_settings"})
+
+
+def complete(path: str, old, new):
+    """A recorded value, with what an older Hindsight or Blender didn't record as it is now (new): that a record
+    lacks a property says nothing about it, not that it changed."""
+    if path in (IDPROPS_KEY, SYSPROPS_KEY):
+        return old                                  # the user's own names
+    return _complete(old, new, _ADDED)
+
+
+def _complete(old, new, names=()):
+    if old == new:
+        return old
+    if isinstance(old, dict) and isinstance(new, dict):
+        own = struct_keys(new) if old.keys() != new.keys() else ()
+        out = {k: _complete(v, new[k]) if k in new else v for k, v in old.items()}
+        out.update((k, v) for k, v in new.items() if k not in old and (k in own or k in names))
+        gone = [k for k in old if k not in new]     # a property this Blender doesn't have (any more)
+        if own and gone and not any(isinstance(old[k], dict) and "ref" not in old[k] for k in gone):
+            rest = {k: v for k, v in out.items() if k in new}
+            if rest == new:                         # (else kept: undoing Sun to Point needs what only a point light has)
+                return rest
+        return out
+    if isinstance(old, list) and isinstance(new, list) and len(old) == len(new) and old and isinstance(
+            old[0], (dict, list)):
+        return [_complete(a, b) for a, b in zip(old, new)]
+    return old
 
 
 def write_settings(idb, v, nested=(), owner=None) -> None:

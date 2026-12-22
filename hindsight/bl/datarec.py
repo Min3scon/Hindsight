@@ -910,7 +910,7 @@ def _fast_diff_ok() -> bool:
 def _diff(old: dict, new: dict) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal."""
+    which isn't a removal. What an older version didn't record (adapters.complete) is no change: old gets it."""
     out = {}
     failed = set()
     exact = _fast_diff_ok()
@@ -938,6 +938,11 @@ def _diff(old: dict, new: dict) -> dict:
                 pass
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
+            if changed and a is not MISSING and b is not MISSING:
+                whole = adapters.complete(k[1], a, b)
+                if whole != a:
+                    a = old[k] = whole
+                    changed = adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
             _adapter_failed(aid, e, "diff")
             failed.add(aid)

@@ -77,7 +77,7 @@ from .scene import (  # noqa: F401
     owned_world, scene_groups, scene_settings, write_scene_settings)
 from .settings import (  # noqa: F401
     DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _ID_SKIP, _OBJ_SETTINGS_SKIP, _RT_SKIP, _id_props,
-    _skip_with_runtime, forget_loose_groups, forget_selected_values, settings_of, value_changed,
+    _skip_with_runtime, complete, forget_loose_groups, forget_selected_values, settings_of, value_changed,
     write_settings)
 
 
