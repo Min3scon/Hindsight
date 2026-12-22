@@ -76,7 +76,7 @@ namespace Hindsight.Editor
             results.Add(Recording());
             if (!engine)
             {
-                foreach (string name in new[] { "Scene history", "Saved states", "History files" })
+                foreach (string name in new[] { "Scene history", "Full scene copies", "History files" })
                     results.Add(new Check(null, name, "not checked without the engine"));
             }
             else
@@ -95,15 +95,15 @@ namespace Hindsight.Editor
                     }
                     return (true, Steps(n) + (n > 0 ? " in this scene; the first and last can be read" : " in this scene"));
                 }));
-                results.Add(Guarded("Saved states", () =>
+                results.Add(Guarded("Full scene copies", () =>
                 {
                     if (history == null) return (null, "nothing recorded yet");
                     List<int> damaged = history.DamagedCheckpoints(out int count);
                     if (damaged.Count > 0)
-                        return (false, (damaged.Count == 1 ? "the saved state at step " : "the saved states at steps ") + string.Join(", ", damaged)
+                        return (false, (damaged.Count == 1 ? "the full scene copy at step " : "the full scene copies at steps ") + string.Join(", ", damaged)
                             + (damaged.Count == 1 ? " is" : " are") + " damaged, so jumps near there start from an earlier one. Copy diagnostics and report a bug.");
                     if (count == 0) return (null, history.Count == 0 ? "none yet" : "none: this history is from an older version of Hindsight");
-                    return (true, TimelineTexts.Number(count) + (count == 1 ? " saved state" : " saved states") + " in this scene, none damaged");
+                    return (true, TimelineTexts.Number(count) + (count == 1 ? " full scene copy" : " full scene copies") + " in this scene, none damaged");
                 }));
                 results.Add(Guarded("History files", () =>
                 {
