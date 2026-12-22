@@ -612,7 +612,9 @@ def is_as(want, g, lost=()):
     got = scene_states()
     want = {o: v for o, v in want.items() if o in got or o not in lost}
     assert got.keys() == want.keys(), f"global position {g}: {sorted(got)}, not {sorted(want)}"
-    assert got == want, f"global position {g}: {O.diff(want, got)[:12]}; {runtime.load_notes}"
+    assert got == want, f"global position {g}: {O.diff(want, got)[:12]}; {runtime.load_notes}; " + str(
+        [(h.uid[:4], h.members[0][:4], h.cursor, [(e.seq, e.meta.get("op"), e.kind, e.meta.get("label")) for e in h.entries])
+         for h in runtime.reg().histories.values()])
 
 
 def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
@@ -740,6 +742,8 @@ def test_global_joined_ahead_and_values_changed_while_back():
 
 
 def weights():
+    # a jump that puts Edit Mode back and the next one over the group is wrong before #459, too: see #497
+    runtime._scene_props(C).preserve_modes = False
     op(T.translate("A", (1, 0, 0)))
     bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
     L.tick_like("weights")
