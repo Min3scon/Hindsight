@@ -109,11 +109,12 @@ namespace Hindsight.Editor.Tests
             var child = new GameObject("child");
             child.transform.SetParent(a.transform);
             Undo.RegisterCreatedObjectUndo(child, "make child");
+            MoveTo(child, 7);
             yield return Settle();
             Scene to = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             EditorSceneManager.SaveScene(to, B);
             SceneManager.SetActiveScene(to);
-            Make("other"); // B has a step to go back to
+            GameObject other = Make("other"); // B has a step to go back to
             yield return Settle();
             string idA = Id(from), idB = Id(to);
             int beforeA = Writer.Position(idA), beforeB = Writer.Position(idB);
@@ -121,6 +122,7 @@ namespace Hindsight.Editor.Tests
             yield return Settle();
             int afterA = Writer.Position(idA), afterB = Writer.Position(idB);
             Assert.AreEqual("0 0 1 1", Count(from, "a") + " " + Count(from, "child") + " " + Count(to, "a") + " " + Count(to, "child"), "setup");
+            Assert.AreNotEqual(HindsightSceneCapture.GetObjectIdForHistory(other), HindsightSceneCapture.GetObjectIdForHistory(a), "two objects of B with one ID");
             Assert.Greater(afterA, beforeA, "the move is a step in the scene it left");
             Assert.Greater(afterB, beforeB, "the move is a step in the scene it came to");
             EditorSceneManager.SaveOpenScenes();
@@ -140,10 +142,63 @@ namespace Hindsight.Editor.Tests
             HindsightRestore.Instance.JumpTo(id, after);
             yield return Settle();
             if (otherClosed) there = EditorSceneManager.OpenScene(closed, OpenSceneMode.Additive);
+            else
+            {
+                Assert.AreEqual(7f, child.transform.localPosition.x, "the same child, with its values" + facts);
+                Assert.AreEqual(after, Writer.Position(id), "going forward made a step in the scene jumped in");
+                Undo.PerformUndo(); // of the jump forward: the object is where the jump back put it
+                yield return Settle();
+                Assert.AreEqual("1 1", Count(from, "a") + Count(to, "a") + " " + (Count(from, "child") + Count(to, "child")), "after Undo" + facts);
+                Assert.AreEqual(from, a.scene, "after Undo, the object's scene" + facts);
+                Undo.PerformRedo();
+                yield return Settle();
+                Assert.AreEqual(to, a.scene, "after Redo, the object's scene" + facts);
+            }
+            if (!otherClosed || back == "B") Assert.AreEqual("other", other != null ? other.name : "destroyed", "B's own object" + facts);
             string again = Count(here, "a") + Count(there, "a") + " " + (Count(here, "child") + Count(there, "child"));
             // Decided: a closed scene can't be changed, so each scene follows its own history. Back in A brings the object back
             // while B's file holds it too; back in B leaves none open, as it wasn't there yet.
             Assert.AreEqual((otherClosed && back == "B" ? "0 0" : "1 1") + ", then 1 1", gone + ", then " + again, facts);
+        }
+
+        [UnityTest]
+        public IEnumerator AnObjectMovedIntoACopyOfItsSceneIsNotTakenForItsTwin([Values("A", "B")] string back)
+        {
+            Scene from = Fresh();
+            GameObject a = Make("a");
+            MoveTo(a, 1);
+            yield return Settle();
+            EditorSceneManager.SaveScene(from, A);
+            Assert.IsTrue(EditorSceneManager.SaveScene(from, B, true), "setup: save a copy");
+            Assert.AreEqual(A, from.path, "setup: the open scene stays A");
+            Scene to = EditorSceneManager.OpenScene(B, OpenSceneMode.Additive);
+            GameObject twin = to.GetRootGameObjects().Single();
+            Assert.AreEqual(GlobalObjectId.GetGlobalObjectIdSlow(a).targetObjectId, GlobalObjectId.GetGlobalObjectIdSlow(twin).targetObjectId, "setup: the copy's object has the same local ID");
+            MoveTo(twin, 2);
+            yield return Settle();
+            string Look() => "A " + string.Join(",", from.GetRootGameObjects().Select(g => g.transform.localPosition.x).OrderBy(x => x))
+                + " B " + string.Join(",", to.GetRootGameObjects().Select(g => g.transform.localPosition.x).OrderBy(x => x));
+            string id = back == "A" ? Id(from) : Id(to);
+            int before = Writer.Position(id);
+            Undo.MoveGameObjectToScene(a, to, "move to the copy");
+            yield return Settle();
+            int after = Writer.Position(id);
+            Assert.Greater(after, before, "the move is a step");
+            Assert.AreEqual("A  B 1,2", Look(), "setup: moved");
+            string idA = HindsightSceneCapture.GetObjectIdForHistory(a), idTwin = HindsightSceneCapture.GetObjectIdForHistory(twin);
+            Assert.AreNotEqual(idTwin, idA, "two objects of B with one ID");
+            HindsightRestore.Instance.JumpTo(id, before);
+            yield return Settle();
+            Assert.AreEqual("A 1 B 2", Look(), "back before the move");
+            HindsightRestore.Instance.JumpTo(id, after);
+            yield return Settle();
+            Assert.AreEqual("A  B 1,2", Look(), "forward again");
+            // Saving gives one of the two a new local ID; each keeps its own history when B is opened again.
+            EditorSceneManager.SaveOpenScenes();
+            EditorSceneManager.CloseScene(to, true);
+            to = EditorSceneManager.OpenScene(B, OpenSceneMode.Additive);
+            string Reopened(float x) => HindsightSceneCapture.GetObjectIdForHistory(to.GetRootGameObjects().Single(g => g.transform.localPosition.x == x));
+            Assert.AreEqual(idA + " " + idTwin, Reopened(1) + " " + Reopened(2), "the moved object's and its twin's history IDs after B was reopened");
         }
 
         [UnityTest]
