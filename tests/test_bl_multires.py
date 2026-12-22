@@ -444,6 +444,32 @@ def test_jumps_in_sculpt_mode_over_an_object_mode_change():
     print("PASS test_jumps_in_sculpt_mode_over_an_object_mode_change")
 
 
+def test_digest_ignores_where_a_material_was_in_memory():
+    """4.5 writes a material under a new address each time, and the mesh's list of materials (raw data) holds
+    it: a visit that changed nothing was a step now and then."""
+    H.fresh()
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+    me = C.active_object.data
+    me.materials.append(bpy.data.materials.new("Skin"))
+    raw = multires.snapshot_bytes(me)
+    bh = 32 if raw[7:9] == b"17" else 24
+    ma = next(p for p, c, _n in multires.blend_blocks(raw) if c == b"MA\x00\x00")
+    old = raw[ma + 8:ma + 16]
+    held = [p + bh for p, c, n in multires.blend_blocks(raw) if c == b"DATA" and n == bh + 8 and raw[p + bh:p + n] == old]
+    assert held, "the mesh's list of materials isn't in the file"
+
+    def put(ma_at, slot):
+        x = bytearray(raw)
+        x[ma + 8:ma + 16] = ma_at
+        for p in held:
+            x[p:p + 8] = slot
+        return multires.hash_of(bytes(x))
+
+    moved = bytes([old[0] ^ 0x40]) + old[1:5] + b"\x5a" + old[6:]
+    assert put(moved, moved) == multires.hash_of(raw), "the material's address is in the digest"
+    assert put(old, bytes(8)) != multires.hash_of(raw), "a slot emptied isn't seen"
+
+
 def test_digest_reads_the_mesh_not_its_materials():
     """D150: a visit is compared by a digest of the mesh's own blocks in the written file. Blender 5.0 to
     5.2 write a material a little differently each time (one byte in its data changes between two writes
@@ -508,6 +534,7 @@ def test_digest_reads_the_mesh_not_its_addresses():
 
 if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_digest_reads_the_mesh_not_its_addresses,
+              test_digest_ignores_where_a_material_was_in_memory,
               test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
