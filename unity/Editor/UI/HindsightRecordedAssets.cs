@@ -26,14 +26,14 @@ namespace Hindsight.Editor
         {
             ".winmd", ".so", ".dylib", ".bundle", ".framework", ".a", ".lib", ".jar", ".aar", ".androidlib", ".java", ".kt", ".jslib", ".jspre",
             ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".swift", ".bc", ".def", ".xib", ".plugin", ".xcframework", ".prx", ".sprx", ".suprx", ".rpl", ".xex", ".nro", ".storyboard",
-            ".xcprivacy", ".inputactions", ".gradle", ".properties", ".config",
+            ".xcprivacy", ".ruleset", ".inputactions", ".gradle", ".properties", ".config",
             ".blend", ".ma", ".mb", ".max", ".c4d", ".jas", ".lxo"
         };
         private static readonly Regex NumberedLibrary = new Regex(@"\.so(\.\d+)+\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant); // libx.so.1
         private const string BuildFolder = "Assets/WebGLTemplates/"; // a web build runs and ships what lies there
         // A .meta line by line: Unity's own importers that only read data, and what else stands at the start of a line. Any other importer is guarded.
         private static readonly Regex DataMeta = new Regex(@"^(\z| |-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|NativeFormat|Prefab|TextScript|Texture|IHVImageFormat|Model|SpeedTree|SketchUp"
-            + @"|Audio|VideoClip|TrueTypeFont|Shader|ShaderInclude|ComputeShader|RayTracingShader|VisualEffect|LibraryAsset|BuildArchive|PackageManifest)Importer):)", RegexOptions.CultureInvariant);
+            + @"|Audio|VideoClip|TrueTypeFont|Shader|ShaderInclude|ComputeShader|RayTracingShader|VisualEffect|LibraryAsset|BuildArchive|PackageManifest|Substance)Importer):)", RegexOptions.CultureInvariant);
         private static readonly Regex PlainMeta = new Regex(@"^(\z| |-( |\z)|\w+:)", RegexOptions.CultureInvariant);
         internal static readonly string UserFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Hindsight");
         // Tests put their own here (null: the user's again); it stays over a domain reload and ends with the editor.
@@ -96,6 +96,11 @@ namespace Hindsight.Editor
         {
             if (Guards(path, meta)) Later(Hash(Place(path)) + " ", place => new List<string> { place + Version(file, meta) });
         }
+
+        /// <summary>The versions a yes is for. The jump writes them next, so they don't wait for a free worker as <see cref="Add"/> does.</summary>
+        internal static void AddNow(List<string> versions) => Write(ListPath, versions);
+
+        internal static string Line(string path, byte[] file, byte[] meta) => Hash(Place(path)) + " " + Version(file, meta);
 
         // A yes for the whole history, while that is read. Only the main thread knows where an asset is now, so the task
         // can't add the versions itself: the first update after it does, or Flush.
@@ -195,7 +200,7 @@ namespace Hindsight.Editor
 
         internal static bool Has(string path, byte[] file, byte[] meta)
         {
-            string line = Hash(Place(path)) + " " + Version(file, meta);
+            string line = Line(path, file, meta);
             if (IsListed(line)) return true;
             // The jump the user just said yes to doesn't wait for the rest of the history.
             foreach (Task task in adding.ToArray())

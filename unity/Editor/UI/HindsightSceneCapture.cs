@@ -245,6 +245,13 @@ namespace Hindsight.Editor
             if (!shouldRecord) SessionState.SetBool(RecordOffKey, true);
             if (shouldRecord == (defaultWriter != null)) return;
             if (!shouldRecord) { StopCapture(); return; }
+            // The deletion check below can't run now. A compile that fails ends without a domain reload, so nothing else would start capture then.
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                EditorApplication.delayCall -= Configure;
+                EditorApplication.delayCall += Configure;
+                return;
+            }
 
             try
             {

@@ -402,6 +402,26 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
         }
 
+        // A rule set makes Unity compile the scripts, which waits until the test asks for it.
+        [UnityTest]
+        public IEnumerator RecordTurnedOnWhileUnityCompilesStartsWhenItIsDone()
+        {
+            const string rules = "Assets/HS_Compile.ruleset";
+            yield return RecordThreeCubes();
+            yield return SetRecord(false);
+            recorded.Add(rules);
+            File.WriteAllText(rules, "<RuleSet Name=\"x\" ToolsVersion=\"10.0\" />");
+            AssetDatabase.ImportAsset(rules);
+            Assert.IsTrue(EditorApplication.isCompiling, "a compile is waiting");
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSettings.Save();
+            Assert.IsNull(HindsightSceneCapture.LastError, "it waits, it didn't fail");
+            Assert.IsFalse(HindsightSceneCapture.IsRecording);
+            AssetDatabase.DeleteAsset(rules);
+            yield return new RecompileScripts(false);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+        }
+
         [UnityTest]
         public IEnumerator ChangesWhileRecordWasOffAreOneStepThatGoesBackToTheRecordedValues()
         {

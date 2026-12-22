@@ -161,7 +161,7 @@ namespace Hindsight.Editor.Tests
         {
             LogAssert.ignoreFailingMessages = true;
             var open = new List<string>();
-            foreach (string kind in ("exe pdb mdb so.1 so.debug js mjs kts gradle.kts srcaar pom xml plist entitlements html php css json py lua bat cmd ps1 sh tlb ocx lib o wasm symbols hxx cxx c++ inl inc mk cmake ruleset targets props csproj "
+            foreach (string kind in ("exe pdb mdb so.1 so.debug js mjs kts gradle.kts srcaar pom xml plist entitlements html php css json py lua bat cmd ps1 sh tlb ocx lib o wasm symbols hxx cxx c++ inl inc mk cmake targets props csproj "
                 + "tt uxml uss tss skp sbsar spm st9 xaml metal modulemap tbd xcprivacy strings pro aidl dex apk rs jsproj jsextern winmd so jslib").Split(' '))
             {
                 string path = Folder + "/K_" + kind.Replace('.', '_').Replace('+', 'p') + "." + kind;
@@ -175,6 +175,8 @@ namespace Hindsight.Editor.Tests
             }
             foreach (string file in new[] { "index.html", "a.js", "a.css", "a.php" })
                 if (!HindsightRecordedAssets.Guards("Assets/WebGLTemplates/T/" + file)) open.Add(file);
+            // Not imported here: Unity would compile the scripts, and in a test run that waits until its end.
+            if (!HindsightRecordedAssets.Guards(Folder + "/a.ruleset")) open.Add("ruleset");
             Assert.IsEmpty(open);
         }
 
@@ -410,12 +412,13 @@ namespace Hindsight.Editor.Tests
         }
 
         // A .meta can choose an importer that the project or a package brings, for any kind of file.
-        [TestCase("ScriptedImporter:\n  script: {fileID: 11500000}\n")] [TestCase("\"Scripted\\x49mporter\":\n  script: {fileID: 11500000}\n")]
-        public void AMetaThatChoosesAnImporterIsAskedAbout(string importer)
+        [TestCase("ScriptedImporter:\n  script: {fileID: 11500000}\n", 1)]
+        [TestCase("\"Scripted\\x49mporter\":\n  script: {fileID: 11500000}\n", 0)] // not how Unity writes it: refused, a yes can't allow it
+        public void AMetaThatChoosesAnImporterIsAskedAbout(string importer, int questions)
         {
             string path = Folder + "/A.txt", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta");
             Restore(To(guid, path, Put("then"), Put("fileFormatVersion: 2\nguid: " + guid + "\n" + importer)));
-            Assert.AreEqual(1, asked.Count, "asked");
+            Assert.AreEqual(questions, asked.Count, "asked");
             Assert.AreEqual(("now", meta), (File.ReadAllText(path), File.ReadAllText(path + ".meta")), "left");
         }
 
@@ -470,7 +473,7 @@ namespace Hindsight.Editor.Tests
             AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two");
             using (var read = new ManualResetEventSlim())
             {
-                // Every worker is busy when the yes comes, so the version is not on the list yet when the jump looks for it.
+                // Every worker is busy when the yes comes: the jump needs none of them.
                 HindsightAssetHistory.Ask = files =>
                 {
                     asked.Add(files);

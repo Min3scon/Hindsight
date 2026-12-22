@@ -760,7 +760,7 @@ namespace Hindsight.Editor
                     foreach (var w in writes) known[w.Guid] = w.Now;
                     return false;
                 }
-                if (answer == 2) foreach (var w in unknown) HindsightRecordedAssets.Add(w.Path, Bytes(w.File), Bytes(w.Meta));
+                if (answer == 2) HindsightRecordedAssets.AddNow(unknown.ConvertAll(w => HindsightRecordedAssets.Line(w.Path, Bytes(w.File), Bytes(w.Meta))));
                 if (scriptImported && answer == 2 && history != null) HindsightRecordedAssets.AddScriptImported(history(), Versions, Store);
                 if (scriptImported && answer == 0) SessionState.SetBool(LeftScriptImported, true);
                 WriteVersions(writes);
