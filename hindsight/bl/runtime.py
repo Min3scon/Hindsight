@@ -689,6 +689,8 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
         _read_back(obj, st)
         return None
     me = me if me is not None else obj.data
+    if me.is_editmode:      # open in Edit Mode (maybe through a linked copy): "position" would look deleted
+        return None
     uid = obj_uid(obj)
     c = meshio.counts(me)
     ext = full and extras_on(obj)
@@ -816,6 +818,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 st.removed.clear()
                 return
             if mode != "OBJECT" and is_active:
+                if "__TOPO__" in keys and multires.MR_KEY not in st.light:
+                    meshio.check_snapshot(st.to_snapshot())     # refused before the mode changes too
                 bpy.ops.object.mode_set(mode="OBJECT")
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
@@ -1025,7 +1029,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
     if step is None and h is not None and full:
-        h.loose.discard(uid)                 # the mesh is what its state says again
+        h.settle(uid, st)                    # the mesh is what its state says again
     if step is None or h is not None and not native and datarec.only_left(h, uid, st, step):
         return None
     was = bool(_DYN_LAST.get(uid))
@@ -1855,7 +1859,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="OBJECT")
-            fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
+            # in every mode: without it any undo that left the values alone was taken for this jump's (#446)
+            fp = pushing and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":

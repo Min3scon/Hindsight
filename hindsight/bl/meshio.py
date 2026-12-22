@@ -503,9 +503,46 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
     return same(EDGE_VERTS_KEY, _edge_verts(me, snap_counts["EDGE"]))
 
 
+def check_snapshot(snap: Snapshot) -> None:
+    """ValueError if the snapshot can't be written as a whole mesh. Blender crashes on a mesh with elements
+    but no valid indices, so this comes before anything is cleared."""
+    c, a = snap.counts, snap.arrays
+    n = {d: c.get(d, -1) for d in ("POINT", "EDGE", "CORNER", "FACE")}
+    if min(n.values()) < 0:
+        raise ValueError(f"this recorded mesh is incomplete (counts {c}); the mesh was left as it is")
+    need = ((POSITION_KEY, n["POINT"] * 3, None), (EDGE_VERTS_KEY, n["EDGE"] * 2, n["POINT"]),
+            (CORNER_VERT_KEY, n["CORNER"], n["POINT"]), (CORNER_EDGE_KEY, n["CORNER"], n["EDGE"]),
+            (FACE_OFFSETS_KEY, n["FACE"] + 1 if n["FACE"] else 0, n["CORNER"] + 1))
+    bad = None
+    for key, size, limit in need:
+        arr = a.get(key)
+        if not size:
+            continue
+        if arr is None or arr.size != size:
+            bad = f"{key} has {'nothing' if arr is None else arr.size}, not {size} values"
+        elif limit is None:
+            bad = None if np.isfinite(arr).all() else f"{key} holds numbers that aren't finite"
+        elif arr.min() < 0 or arr.max() >= limit:
+            bad = f"{key} points outside the mesh"
+        elif key == FACE_OFFSETS_KEY and (arr[0] != 0 or arr[-1] != n["CORNER"] or (np.diff(arr) < 0).any()):
+            bad = f"{key} doesn't cover the corners"
+        if bad:
+            break
+    for key, arr in a.items():
+        if bad or key in TOPO_KEYS or key == POSITION_KEY or is_extra(key):
+            continue
+        _name, domain, dtype_name = split_key(key)
+        if domain in n and dtype_name in CHANNEL_TYPES and arr.size != n[domain] * CHANNEL_TYPES[dtype_name][1]:
+            bad = f"{key} has {arr.size} values for {n[domain]} elements"
+    if bad:
+        raise ValueError(f"this recorded mesh is incomplete ({bad}); the mesh was left as it is")
+
+
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
-    vertex group weights and shape keys are put back too (D43)."""
+    vertex group weights and shape keys are put back too (D43). ValueError, and an untouched mesh, if the
+    snapshot is incomplete."""
+    check_snapshot(snap)
     c = snap.counts
     a = snap.arrays
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
@@ -516,7 +553,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     me.edges.add(c["EDGE"])
     me.loops.add(c["CORNER"])
     me.polygons.add(c["FACE"])
-    me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
+    if c["POINT"]:
+        me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
     if c["EDGE"]:
         _set_ints(me, ".edge_verts", "EDGE", "INT32_2D", c["EDGE"], a[EDGE_VERTS_KEY], me.edges, "vertices")
     if c["CORNER"]:

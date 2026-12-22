@@ -5,7 +5,7 @@ of them. Its state was kept with counts and no positions, and the next jump or u
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tests.harness as H
-from hindsight.bl import meshio, runtime
+from hindsight.bl import datarec, meshio, runtime
 from tests.test_bl_linked_dup import linked_dup, stroke
 
 
@@ -42,6 +42,15 @@ def test_the_state_read_through_the_other_object_has_positions():
         H.assert_same(H.snapshot(a), states[pos], f"position {pos}")
 
 
+def test_a_comparison_through_the_other_object_never_drops_the_positions():
+    a, _b, _states = _pair()
+    st, uid = runtime._STATES[runtime.obj_uid(a)], runtime.obj_uid(a)
+    for step in (runtime._observe(a, st, True, "Undo", "OBJECT"), datarec._mesh_step(a, uid, "Shade Smooth")):
+        assert step is None, f"an unfinished edit became a step: {[d.key for d in step.deltas]}"
+    datarec.on_undo()                      # what Blender's undo calls: the state lost its positions here
+    assert _whole(a), "the state has counts and no positions after Blender's undo"
+
+
 def test_two_copies_that_name_each_other_as_the_owner():
     a, b, _states = _pair()
     H.enter(b, "OBJECT")
@@ -54,6 +63,7 @@ def test_two_copies_that_name_each_other_as_the_owner():
 
 if __name__ == "__main__":
     for t in (test_the_state_read_through_the_other_object_has_positions,
+              test_a_comparison_through_the_other_object_never_drops_the_positions,
               test_two_copies_that_name_each_other_as_the_owner):
         H.run(t)
     H.finish()

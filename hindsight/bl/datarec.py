@@ -988,12 +988,12 @@ def _mesh_step(ob, uid: str, label: str):
         # leaves (extra["mesh"] LEFT), never of this one compared with that state, which stays of the mesh it leaves
         was = st.values.get(("rna", "data"))
         left = idmap.find(was) if isinstance(was, str) else None
-        if left is not me:
-            h = rt.reg().history_for(uid)
-            if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
-                    or h is not None and _left_since_mesh_step(h, uid):
-                return None     # D203: also when its state is of a mesh an earlier change of mesh left
-            me = left
+        h = rt.reg().history_for(uid)
+        # #446: it still uses that mesh: a change of it is its owner's step (or our jump's write), whenever it was marked
+        if left is me or not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
+                or h is not None and _left_since_mesh_step(h, uid):
+            return None     # D203: also when its state is of a mesh an earlier change of mesh left
+        me = left
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
@@ -1790,7 +1790,7 @@ def _on_undo(direction: str):
             if h is not None:
                 h.note(uid, st)
         elif mesh_step is None and h is not None and read:
-            h.loose.discard(uid)
+            h.settle(uid, st)
             if held:
                 h.note(uid, st)             # a step of values alone: its mesh is the recorded one there too
     for uid in set(_SWITCHES) - queued:
