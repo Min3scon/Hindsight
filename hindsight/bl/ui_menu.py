@@ -56,6 +56,13 @@ def _confirm(op, context, event, message):
         return wm.invoke_confirm(op, event)
 
 
+def _confirm_delete(op, context, event, n, what, ob):
+    """#312: ask before n steps of ob go; nothing to delete, nothing to ask."""
+    if not n:
+        return op.execute(context)
+    return _confirm(op, context, event, f"Delete {n} {what}{'' if n == 1 else 's'} of {ob.name}? This can't be undone.")
+
+
 class _ObjectHistoryOp:
     """Mixin: needs an active mesh object that has a history."""
 
@@ -144,6 +151,10 @@ class HINDSIGHT_OT_delete_past(_ObjectHistoryOp, bpy.types.Operator):
     bl_description = "Delete the steps before the current one to free memory. Later steps stay"
     bl_options = {'REGISTER'}
 
+    def invoke(self, context, event):
+        ob = _active_mesh(context)
+        return _confirm_delete(self, context, event, _history(ob).cursor, "earlier step", ob)
+
     def execute(self, context):
         n = int(_rt().delete_past(context, _active_mesh(context)) or 0)
         if n:
@@ -159,13 +170,9 @@ class HINDSIGHT_OT_reset_history(_ObjectHistoryOp, bpy.types.Operator):
     bl_description = "Delete this object's history. The mesh as it is now becomes the new start"
     bl_options = {'REGISTER'}
 
-    @classmethod
-    def poll(cls, context):
+    def invoke(self, context, event):
         ob = _active_mesh(context)
-        if super().poll(context):
-            return True
-        uid = _rt().obj_uid(ob) if ob is not None else None
-        return uid is not None and any(uid in _rt().aside_uids(h) for h in _rt().reg().all())
+        return _confirm_delete(self, context, event, len(_history(ob).entries), "step", ob)
 
     def execute(self, context):
         _rt().reset_history(context, _active_mesh(context))

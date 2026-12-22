@@ -135,8 +135,10 @@ def aside(path, then=""):
     H.fresh()
     bpy.ops.wm.open_mainfile(filepath=path)
     ob = bpy.data.objects["A"]
-    got = {"said": [t for _s, t in runtime.load_notes], "here": steps(ob),
-           "aside": [len(h.entries) for h in runtime.reg().all() if runtime.aside_uids(h) and h.entries]}
+    h = runtime.history_of(ob)
+    behind = h.reach()[0] if h is not None else 0       # the step no jump crosses is the last one of these (#309)
+    got = {"said": [t for _s, t in runtime.load_notes], "here": len(h.entries) - behind if h is not None else 0,
+           "aside": [behind - 1] if behind else []}
     C.view_layer.objects.active = ob
     if then == "clear":
         runtime.reset_all(C)
@@ -348,6 +350,21 @@ def test_a_history_under_another_name_is_found():
 def test_a_history_without_its_object_is_said():
     got = changed("unlinked")
     assert len(got["said"]) == 1 and "no object in this file" in got["said"][0], got
+
+
+def test_a_history_without_its_object_is_said_until_it_is_cleared():
+    path = os.path.join(TMP, "gone.blend")
+    assert child("change", "unlinked", path) == {}, CRASHES[-1:]
+    H.fresh()
+    for _ in range(3):
+        bpy.ops.wm.open_mainfile(filepath=path)
+        said = [t for _s, t in runtime.load_notes]
+        assert len(said) == 1 and "no object in this file" in said[0], said
+        save(path)
+    runtime.reset_all(C)
+    save(path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert not runtime.load_notes, runtime.load_notes
 
 
 def test_the_unreadable_history_is_found_in_the_file():

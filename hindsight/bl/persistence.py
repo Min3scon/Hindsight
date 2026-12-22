@@ -29,6 +29,7 @@ import bpy
 from ..core import persist
 from ..core.journal import Journal
 from ..core.registry import Registry
+from ..core.step import is_wall
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
 
@@ -381,27 +382,7 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    from . import datarec
-    n = 0
-    thr = SETTINGS.truncation_threshold
-    for h in list(reg.histories.values()):
-        if h.enabled or not h.entries:
-            continue
-        for m in list(h.members):
-            ob = runtime.find_object(m)
-            if ob is None or ob.type != "MESH" or ob.mode == "EDIT":
-                continue
-            h.enabled = True
-            SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back) while saving
-            try:
-                if datarec.is_tracked(ob):
-                    n += len(datarec.catch_up(ob, "Changes While Off") or ())
-                elif m in runtime._STATES and runtime.commit(ob, label="Changes While Off", full=True):
-                    n += 1
-            finally:
-                h.enabled = False
-                SETTINGS.truncation_threshold = thr
-    return n
+    return runtime.bridge_paused(list(reg.histories.values()))
 
 
 @bpy.app.handlers.persistent
@@ -757,18 +738,17 @@ def forget_unreadable() -> None:
             del text[key]
 
 
-def _report_aside(reg, text) -> None:
+def _report_kept(reg, text) -> None:
     """#355: what the file keeps and can't use is said at every opening, until the user clears it."""
-    said = {t for _s, t in runtime.load_notes}
     gone = 0
     for h in reg.all() if reg is not None else ():
-        was = runtime.aside_uids(h) if h.entries else []
-        names = [ob.name for ob in map(runtime.find_object, was) if ob is not None]
-        gone += bool(was) and not names
-        for t in (runtime.OUTSIDE_MESH_TEXT.format(name=n) for n in names):
-            if t not in said:
-                said.add(t)
-                _note("ERROR", t)
+        lo = h.reach()[0] if h.unknown else 0
+        if lo and is_wall(h.entries[lo - 1]._bc[0]):        # #309
+            ob = runtime.find_object(h.entries[lo - 1].target)
+            if ob is not None and not any(t.startswith(f"{ob.name} was changed") for _s, t in runtime.load_notes):
+                n = sum(not is_wall(e._bc[0]) for e in h.entries[:lo])
+                _note("WARNING", runtime.OUTSIDE_MESH_TEXT.format(name=ob.name, n=n, s="" if n == 1 else "s"))
+        gone += bool(h.entries) and runtime.is_aside(h)
     if gone:
         _note("ERROR", UNLINKED_TEXT.format(n=gone, y="y has" if gone == 1 else "ies have",
                                             they="It is" if gone == 1 else "They are"))
@@ -779,13 +759,18 @@ def _report_aside(reg, text) -> None:
             _note("ERROR", UNREADABLE_EMBED_TEXT)
 
 
-def _report_unlinked(reg) -> None:
-    """Histories whose object was there at the save and can't be found now are set aside (_report_aside says it)."""
+def _mark_unlinked(reg) -> None:
+    """A history whose object was there at the save and can't be found gets one member more, "aside:<history>",
+    which the file keeps, so every later opening can say it too; found again, it loses it."""
     saved = getattr(reg, "saved", None) or {}
     for h in reg.all():
-        if (h.entries and any(m in saved for m in h.members)
-                and not any(runtime.find_object(m) or idmap.find(m) for m in h.members)):
-            runtime.set_aside(h, reg)
+        mark = f"aside:{h.uid}"
+        if any(runtime.find_object(m) or idmap.find(m) for m in h.members):
+            if mark in h.members:
+                reg.remove_object(mark)
+        elif h.entries and mark not in h.members and any(m in saved for m in h.members):
+            h.members.append(mark)
+            reg.by_object[mark] = h.uid
 
 
 def _load_registry(path: str, text):
@@ -1007,7 +992,7 @@ def on_load_post(*args) -> None:
         if reg is None:
             _find_lost(path, text)
         else:
-            _report_unlinked(reg)
+            _mark_unlinked(reg)
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways
@@ -1110,7 +1095,7 @@ def on_load_post(*args) -> None:
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
-    _report_aside(reg, bpy.data.texts.get(TEXT_NAME))
+    _report_kept(reg, bpy.data.texts.get(TEXT_NAME))
     runtime.tag_redraw_all()
     problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"]
     if problems:
