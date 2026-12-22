@@ -76,9 +76,36 @@ def test_two_outside_saves_still_leave_it_out():
     assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for _s, t in runtime.load_notes)
 
 
+def test_saved_with_the_cursor_back_keeps_every_step():
+    """Three steps, one back, save; the mesh is changed without Hindsight: no step goes, the later one neither."""
+    setup()
+    ob = H.make_mesh(1500, name=NAME)
+    H.enter(ob, "SCULPT")
+    for s in range(3):
+        H.fake_stroke(ob, s, n=80)
+        assert runtime.commit(ob) is not None
+    runtime.goto(C, 2)
+    H.enter(ob, "OBJECT")
+    h = runtime.history_of(ob)
+    made = [e.seq for e in h.entries]
+    assert len(made) == 3 and h.cursor == 2, (made, h.cursor)
+    path = os.path.join(TMP, "back.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    outside_session(path, 99)
+    setup()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    h = runtime.history_of(bpy.data.objects[NAME])
+    assert h is not None, f"the whole history is gone: {runtime.load_notes}"
+    assert [e.seq for e in h.entries][:3] == made, (made, h.entries)
+    bpy.ops.wm.save_mainfile()
+    kept = [e.seq for h in H.stored_registry(path).histories.values() for e in h.entries]
+    assert kept[:3] == made, f"in the file after saving it again: {kept}, made: {made}"
+
+
 if __name__ == "__main__":
     try:
-        for t in (test_backup_bridges_the_change, test_two_outside_saves_still_leave_it_out):
+        for t in (test_backup_bridges_the_change, test_two_outside_saves_still_leave_it_out,
+                  test_saved_with_the_cursor_back_keeps_every_step):
             H.run(t)
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
