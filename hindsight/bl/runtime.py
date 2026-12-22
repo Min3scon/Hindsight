@@ -1789,7 +1789,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-    why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor + (h.cursor < pos)) if h.cursor != pos else "")
+    why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
     ob = find_object(h.members[0]) if h.members else None
@@ -3021,7 +3021,7 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
         try:
             h.goto(len(h.entries), states, join_hook=joinsep.join_states)
             if h.future_count():        # a step there can't be read: recording now would cut the later ones
-                raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor + 1))
+                raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
         except Exception:
             h.cursor = was
             for m, (snap, values) in kept.items():

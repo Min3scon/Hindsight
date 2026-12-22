@@ -241,10 +241,10 @@ class History:
         e = self.entries[i]
         try:
             step = e.load()
-            if e.sound is None and step.kind != DELTA:
-                extra = step.extra or {}
-                snaps = extra.get(SNAPSHOTS_KEY) or {}
-                e.sound = (extra.get("mesh") != "switched" or snaps.keys() >= {"before", "after"}) and all(
+            switch = (e.meta.get("extra") or {}).get("mesh") == "switched"      # as runtime._crossings asks
+            if e.sound is None and (switch or step.kind != DELTA):
+                snaps = (step.extra or {}).get(SNAPSHOTS_KEY) or {}
+                e.sound = (not switch or all(isinstance(snaps.get(k), Snapshot) for k in ("before", "after"))) and all(
                     self.adds_up(x.counts, x.arrays) for x in (step.before, step.after, *snaps.values())
                     if isinstance(x, Snapshot))
             if e.sound is not False:

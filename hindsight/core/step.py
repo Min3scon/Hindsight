@@ -182,16 +182,10 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
         _dumps(extra) if extra else b"", parts, before, after, snap_parts,
         records_to_bytes(step.records) if step.records else None, effort == QUICK, codec, strong)
     if extra.get(UNJOIN):
-        blob = _numbered(blob, UNJOIN_ENCODING)
+        blob = with_encoding(blob, UNJOIN_ENCODING)
     if VERIFY and not same_step(step, step_from_bytes(blob)):
         raise AssertionError(f"step {step.seq}: written blob does not read back the same")
     return blob
-
-
-def _numbered(b, n: int) -> bytes:
-    """Step bytes with encoding number n in their prefix (dev/FORMAT5_ENCODINGS.md)."""
-    body = b"".join((bytes(b[8:10]), bytes((n,)), bytes(b[11:])))
-    return STEP_MAGIC + struct.pack("<I", crc32(body)) + body
 
 
 def _plain(b):
@@ -200,7 +194,7 @@ def _plain(b):
         return b
     if crc32(bytes(b[8:])) != struct.unpack("<I", bytes(b[4:8]))[0]:
         raise CorruptStep("step blob: checksum mismatch")
-    return _numbered(b, 3)
+    return with_encoding(b, 3)
 
 
 def is_unjoin(b) -> bool:
@@ -271,7 +265,7 @@ def version_of(b) -> int:
 
 
 def with_encoding(b, n: int) -> bytes:
-    """Format 3 step bytes with another encoding number, the prefix CRC made right again."""
+    """Format 3 step bytes with another encoding number (dev/FORMAT5_ENCODINGS.md), the prefix CRC made right again."""
     out = bytearray(b)
     out[10] = n
     out[4:8] = (crc32(bytes(out[8:])) & 0xFFFFFFFF).to_bytes(4, "little")

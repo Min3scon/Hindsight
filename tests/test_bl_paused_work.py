@@ -168,6 +168,28 @@ def test_multires():
                 assert MR.top_hash(ob) == tops[i], (at, work, i)
 
 
+def test_multires_slider_moves():
+    """#515: only what was changed while paused gets a step, once, however often the slider moves."""
+    for at in (4, 2):
+        for work in (False, True):
+            for mode in ("OBJECT", "SCULPT"):
+                ob, h, tops = multires_paused(4, at)
+                if work:
+                    MR.visit(ob, 9)
+                    tops.append(MR.top_hash(ob))
+                H.enter(ob, mode)
+                for i in (3, 1, 4, 2, 0) * 2:
+                    runtime.goto(C, i)
+                    C.view_layer.update()              # as a window does between two moves
+                    assert len(h.entries) == len(tops) - 1, (at, work, mode, i, len(h.entries))
+                H.enter(ob, "OBJECT")
+                runtime.turn_on(C, ob)
+                assert len(h.entries) == len(tops) - 1, (at, work, mode, len(h.entries))
+                for i in [*range(len(tops) - 1, -1, -1), *range(len(tops))]:
+                    runtime.goto(C, i)
+                    assert MR.top_hash(ob) == tops[i], (at, work, mode, i)
+
+
 def test_multires_applied_or_removed():
     for how in ("apply", "remove"):
         ob, h, tops = multires_paused(3, 1)
@@ -284,7 +306,7 @@ def test_encoding_32_is_only_an_unjoin_step():
     b = S.step_to_bytes(S.Step(seq=1, label="x", mode="SCULPT", target="t", time=1.0, kind=S.DELTA))
     for read in (S.step_from_bytes, S.read_header):
         try:
-            read(S._numbered(b, S.UNJOIN_ENCODING))
+            read(S.with_encoding(b, S.UNJOIN_ENCODING))
         except S.CorruptStep:
             continue
         raise AssertionError(f"{read.__name__} accepted it")
@@ -312,7 +334,8 @@ def test_an_older_version_keeps_the_unjoin_step_and_never_plays_it():
 
 if __name__ == "__main__":
     for t in (test_leaving_and_entering_the_mode, test_a_jump_while_paused, test_edit_mode, test_weight_paint,
-              test_three_objects_two_joins, test_multires, test_multires_applied_or_removed,
+              test_three_objects_two_joins, test_multires, test_multires_slider_moves,
+              test_multires_applied_or_removed,
               test_multires_added, test_blenders_own_undo, test_a_drag_compares_once,
               test_the_sidebar_slider_compares_once_a_drag, test_encoding_32_is_only_an_unjoin_step,
               test_an_older_version_keeps_the_unjoin_step_and_never_plays_it):
