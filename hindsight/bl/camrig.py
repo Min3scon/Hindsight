@@ -211,8 +211,19 @@ def _create(scene, role):
     return ob
 
 
+def _unkey(*ids) -> None:
+    """Take the keys the camera path put on these out, with their actions."""
+    for i in ids:
+        ad = i.animation_data
+        act = ad.action if ad is not None else None
+        i.animation_data_clear()
+        if act is not None and act.users == 0:
+            bpy.data.actions.remove(act)
+
+
 def _delete(ob) -> None:
     data = ob.data
+    _unkey(ob, *([data] if data is not None and data.users == 1 else []))
     bpy.data.objects.remove(ob, do_unlink=True)
     if data is None:
         return
@@ -1081,8 +1092,99 @@ def _same_extents(a, b) -> bool:
     return (a is None and b is None) or (a is not None and b is not None and np.array_equal(a, b))
 
 
+HUGE = 5.0       # a floor or backdrop is at least this many times as big as everything else
+
+
+def _is_sheet(ob, dg) -> bool:
+    """A floor or backdrop by its shape: flat, or an open sheet (an L, a curved backdrop, a landscape),
+    whose faces look one way on the whole. Those of a solid model look every way and cancel out."""
+    dims = ob.dimensions
+    if min(dims) <= 0.05 * max(dims):
+        return True
+    if ob.type != "MESH":
+        return False
+    me = ob.evaluated_get(dg).data
+    n = len(me.polygons)
+    if not n:
+        return False
+    normal, area = np.empty(n * 3, np.float32), np.empty(n, np.float32)
+    me.polygons.foreach_get("normal", normal)
+    me.polygons.foreach_get("area", area)
+    return bool(np.linalg.norm(area @ normal.reshape(-1, 3)) > 0.4 * area.sum())
+
+
+def _floors(objs, basis, tx, ty, dg) -> set:
+    """Keys of the floors and backdrops among the objects of one step: {key: (object, extents)}."""
+    def size(e):
+        return framing.fit(e, basis, tx, ty)["depth"]
+    out, rest = set(), None
+    for key, (ob, e) in sorted(((k, v) for k, v in objs.items() if v[1] is not None), key=lambda r: size(r[1][1])):
+        if rest is not None and size(e) >= HUGE * size(rest) and _is_sheet(ob, dg):
+            out.add(key)
+        else:
+            rest = framing.merge(rest, e)
+    return out
+
+
+def _in_view(steps, floors) -> tuple:
+    """Per frame of the movie, (extents to keep in the picture, extents of everything there is). A floor
+    counts on the steps that add or change it, and where there is nothing else.
+    `steps`: per measured frame (frame, step, {key: (extents, history position, counts)})."""
+    keep, every = [], []
+    before, last, at = {}, {}, None
+    for i, (f, step, objs) in enumerate(steps):
+        if step != at:
+            before, at = last, step
+        last = {k: (None if e is None else tuple(e), pos) for k, (e, pos, _c) in objs.items()}
+        main = floor = whole = None
+        for k, (e, _pos, counts) in objs.items():
+            whole = framing.merge(whole, e)
+            if counts and k not in floors:
+                main = framing.merge(main, e)
+            elif counts:
+                floor = framing.merge(floor, e)
+                if before.get(k) != last[k]:
+                    main = framing.merge(main, e)
+        until = steps[i + 1][0] if i + 1 < len(steps) else f + 1
+        keep += [floor if main is None else main] * (until - f)
+        every += [whole] * (until - f)
+    return keep, every
+
+
+def _fly(scene, cam, basis, tx, ty, first: int, keep, every) -> bool:
+    """Key the camera's place on every frame of the movie. False when no frame shows anything."""
+    n = len(keep)
+    fps = scene.render.fps / (scene.render.fps_base or 1.0)
+    # shortcut: every ease is as long; make it longer for a bigger change if 1000 times in 2 s is too fast.
+    reach = min(max(1, round(fps)), n // 6)             # 2 s, or a third of a short movie; under 6 frames: none
+    path = framing.camera_path(keep, basis, tx, ty, reach)
+    if path is None:
+        return False
+    clips = []
+    for at, e, w in zip(path, keep, every):
+        e = w if e is None else e
+        clips.append(_clips(at[2] - e[5], at[2] - w[4]) if w is not None else (clips[-1] if clips else (0.1, 1000.0)))
+    cam.matrix_world = _basis_matrix(basis, basis @ path[0])
+    _camera_data(cam.data, *clips[0])
+    for owner, prop, rows in ((cam, "location", [tuple(p) for p in path @ basis.T]),
+                              (cam.data, "clip_start", [c[0] for c in clips]),
+                              (cam.data, "clip_end", [c[1] for c in clips])):
+        for i, v in enumerate(rows):
+            if 0 < i < n - 1 and rows[i - 1] == v == rows[i + 1]:
+                continue
+            setattr(owner, prop, v)
+            owner.keyframe_insert(prop, frame=first + i)
+    from . import movie as mv
+    for owner in (cam, cam.data):
+        for fc in mv.action_fcurves(owner.animation_data):
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"             # there is a key on every frame it moves
+    return True
+
+
 def frame(scene) -> bool:
-    """Place the camera and lighting around the model. False when there is nothing to frame."""
+    """Place the camera and lighting around the model. False when there is nothing to frame.
+    A time lapse that is keyed gets a camera that follows the model's size; otherwise it stands still."""
     sh = _props(scene)
     if sh is None:
         return False
@@ -1100,6 +1202,9 @@ def frame(scene) -> bool:
             dg[:] = [_depsgraph(scene, refresh)]
         return dg[0]
 
+    from . import movie as mv
+    flown = cam is not None and mv._step_fcurve(scene) is not None
+    steps, floors = [], set()                          # per measured frame of the movie: see _in_view
     walked = []                                        # per step of the walk: {name: (ext, bnd, bound)}
                                                        # of the objects that render without a history
     def measure(now_only=False):
@@ -1107,6 +1212,7 @@ def frame(scene) -> bool:
         if now_only:                                   # a jump changed the scene: evaluate it again
             depsgraph(True)                            # (matrix_world too, which a mesh is placed by)
         obs = model_objects(scene)
+        objs = {}
         for ob in obs:
             _BOUND_HIT[0] = False
             e, b = _measure(ob, basis, tx, ty, depsgraph, scene, now_only)
@@ -1114,6 +1220,7 @@ def frame(scene) -> bool:
                 hit.add(ob.name)
             ext = framing.merge(ext, e)
             bnd = framing.merge_bounds(bnd, b)
+            objs[runtime.any_uid(ob) or ob.name] = (ob, e)
         names = {o.name for o in obs}
         shown = _rendered_objects(scene)               # #117 review 3: not in a collection disabled in renders
         here = {}
@@ -1123,6 +1230,12 @@ def frame(scene) -> bool:
                 _BOUND_HIT[0] = False
                 e, b = _measure(ob, basis, tx, ty, depsgraph, scene, True)
                 here[ob.name] = (e, b, _BOUND_HIT[0])
+        if flown and now_only:
+            pos = {u: h.cursor for h in runtime.reg().histories.values() for u in h.members}
+            floors.update(_floors(objs, basis, tx, ty, depsgraph()))
+            steps.append((scene.frame_current, scene.hindsight.movie_step,
+                          {**{k: (e, pos.get(k), True) for k, (_ob, e) in objs.items()},
+                           **{n: (e, None, n) for n, (e, _b, _hit) in here.items()}}))
 
     walk = _at_every_step(lambda: measure(True))
     if not walk:
@@ -1152,17 +1265,24 @@ def frame(scene) -> bool:
         _COUNTED[scene.name_full] = counted
     _BOUNDED[scene.name_full] = tuple(sorted(hit))
     fitted = framing.fit(ext, basis, tx, ty) if ext is not None else None
+    if cam is not None:
+        _unkey(cam, cam.data)
     with runtime.suspended():
         if fitted is None or bnd is None:
             back = basis[:, 2]
             if cam is not None:
                 cam.matrix_world = _basis_matrix(basis, back * 10.0)
-                _camera_data(cam.data, 1.0, 11.0)
+                _camera_data(cam.data, *_clips(1.0, 11.0))
             _place_lights(have, basis, (0.0, 0.0, 0.0), 1.0)
             return False
         if cam is not None:
             cam.matrix_world = _basis_matrix(basis, fitted["location"])
-            _camera_data(cam.data, float(fitted["near"]), float(fitted["far"]))
+            _camera_data(cam.data, *_clips(float(fitted["near"]), float(fitted["far"])))
+            if flown and walk:
+                # an object without a history counts when the history plays it back (D181, above)
+                _fly(scene, cam, basis, tx, ty, steps[0][0], *_in_view(
+                    [(f, s, {k: (e, p, c is True or c in counted) for k, (e, p, c) in o.items()})
+                     for f, s, o in steps], floors))
         lo, hi = np.asarray(bnd[0], np.float64), np.asarray(bnd[1], np.float64)
         center = (lo + hi) * 0.5
         radius = max(float(np.linalg.norm(hi - lo)) * 0.5, 1e-3)
@@ -1170,11 +1290,14 @@ def frame(scene) -> bool:
     return True
 
 
-def _camera_data(cd, near, far) -> None:
+def _clips(near, far) -> tuple:
+    start = max(float(near) * 0.1, 1e-4)    # well in front of the model, whatever its size
+    return start, max(float(far) * 2.0, start * 10.0)
+
+
+def _camera_data(cd, clip_start, clip_end) -> None:
     cd.type = 'PERSP'
-    clip_start = max(near * 0.1, 1e-4)      # well in front of the model, whatever its size
-    cd.clip_start = clip_start
-    cd.clip_end = max(far * 2.0, clip_start * 10.0)
+    cd.clip_start, cd.clip_end = clip_start, clip_end
     with contextlib.suppress(AttributeError):
         cd.dof.use_dof = False
 
