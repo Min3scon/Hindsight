@@ -1,0 +1,12 @@
+# PROTOTYPE, throwaway: answers one question for issue "video speed"; not product code.
+[package]
+name = "vid_blocks_proto"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1

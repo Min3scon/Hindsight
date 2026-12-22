@@ -1,0 +1,4 @@
+# shortcut: needs a 2013+ processor (AVX2); a product build would pick at run time
+[build]
+rustflags = ["-C", "target-cpu=haswell"]
+target-dir = "WORKDIR/target"
