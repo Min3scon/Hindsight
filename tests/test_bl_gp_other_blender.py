@@ -3,7 +3,9 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 bpy.data.grease_pencils_v3 and annotations in grease_pencils; 5.0 on keeps them in grease_pencils and annotations.
 
 tests/fixtures/other_blender holds, for Blender 4.5 and 5.3, gp_<version>.blend (history embedded) and gp_<version>.json
-(what read() gave after each step there: the oracle). Made by this file, in each of the two:
+(what read() gave after each step there: the oracle). gp_4.2.blend has the strokes 4.2 and older kept, and an object
+"State <n>" with a copy of the drawing after each step, so the Blender that opens it converts the oracle itself.
+Made by this file, in each of the three:
 
     blender -b --factory-startup --python tests/test_bl_gp_other_blender.py -- make
 
@@ -16,7 +18,7 @@ import bpy
 
 import tests.harness as H
 import tests.t1_gate_lib as L
-from hindsight.bl import prefs, runtime
+from hindsight.bl import adapters, prefs, runtime
 from hindsight.core.types import SETTINGS
 from tests.test_bl_t1_loose_data import datarec_resolve
 
@@ -105,13 +107,108 @@ def make():
         states[whose].append(now[whose])
         assert now == {k: v[-1] for k, v in states.items()}, (i, now)
     for whose, h in histories().items():
-        assert len(h.entries) == len(states[whose]) - 1, (whose, [e.label for e in h.entries])
+        assert len(h.entries) == len(states[whose]) - 1, (whose, len(h.entries), len(states[whose]))
     SETTINGS.save_mode = "EMBED"
     os.makedirs(FIX, exist_ok=True)
     path = os.path.join(FIX, "gp_%d.%d" % bpy.app.version[:2])
     bpy.ops.wm.save_as_mainfile(filepath=path + ".blend", compress=True)
     with open(path + ".json", "w", encoding="utf-8", newline="\n") as fh:
         json.dump({"blender": list(bpy.app.version), "states": states}, fh)
+
+
+def _old_stroke(frame, points, **values):
+    st = frame.strokes.new()
+    st.points.add(len(points))
+    for p, co in zip(st.points, points):
+        p.co, p.pressure, p.strength = co, 1.0, 1.0
+    for k, v in values.items():
+        setattr(st, k, v)
+
+
+def _old_points(g):
+    for i, p in enumerate(g.layers["Ink"].frames[0].strokes[0].points):
+        p.co, p.pressure, p.strength = (i, 0.25, 2.0), 0.5 + 0.25 * i, 0.9 - 0.25 * i
+        p.vertex_color, p.uv_rotation = (0.1, 0.2, 0.3, 0.25 * i), 0.5
+
+
+def _old_values(g):
+    st = g.layers["Ink"].frames[0].strokes[0]
+    st.line_width, st.hardness, st.use_cyclic, st.material_index = 60, 0.25, True, 1
+    st.start_cap_mode, st.vertex_color_fill, st.aspect = "FLAT", (0.5, 0.25, 0.75, 1.0), (1.0, 2.0)
+
+
+def _old_layer(g):
+    l = g.layers.new("Fill")
+    _old_stroke(l.frames.new(5), [(0, 0, 1), (0, 1, 1)], line_width=10)
+    l.opacity, l.tint_factor, l.tint_color = 0.5, 0.25, (1.0, 0.5, 0.0)
+    l.location = (1.0, 2.0, 3.0)
+
+
+def _old_remove(g):
+    f = g.layers["Ink"].frames[0]
+    f.strokes.remove(f.strokes[0])
+
+
+OLD_OPS = [_old_points, _old_values, _old_layer, _old_remove]
+
+
+def make_old():
+    """In Blender 4.2."""
+    L.fresh_scene()
+    g = D.grease_pencils.new("Pen")
+    f = g.layers.new("Ink").frames.new(1)
+    _old_stroke(f, [(0, 0, 0), (1, 0, 0), (2, 0, 0)], line_width=30)
+    _old_stroke(f, [(0, 1, 0), (1, 1, 0)], line_width=20)
+    for name in ("Line", "Other"):
+        m = D.materials.new(name)
+        D.materials.create_gpencil_data(m)
+        g.materials.append(m)
+    bpy.context.scene.collection.objects.link(D.objects.new("Pen", g))
+    L.track_all()
+    L.tick_like("baseline")
+    kept = [g.copy()]
+    for i, fn in enumerate(OLD_OPS):
+        fn(g)
+        g.update_tag()
+        bpy.context.view_layer.update()
+        L.tick_like(f"step {i}")
+        kept.append(g.copy())
+    n = len(runtime.history_of(D.objects["Pen"]).entries)
+    assert n == len(OLD_OPS), n
+    for i, k in enumerate(kept):
+        bpy.context.scene.collection.objects.link(D.objects.new(f"State {i}", k))
+    SETTINGS.save_mode = "EMBED"
+    os.makedirs(FIX, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(FIX, "gp_4.2.blend"), compress=True)
+
+
+def test_made_in_4_2():
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    bpy.ops.wm.open_mainfile(filepath=os.path.join(FIX, "gp_4.2.blend"))
+    h, n = histories()["Pen"], len(OLD_OPS)
+    want = [json.loads(json.dumps(adapters._gp_record(D.objects[f"State {i}"].data))) for i in range(n + 1)]
+    assert all(a != b for a, b in zip(want, want[1:])) and len(h.entries) >= n, len(h.entries)
+    for pos in [*range(n, -1, -1), *range(n + 1)]:
+        runtime._goto_history(h, pos, True)
+        datarec_resolve()
+        got = json.loads(json.dumps(adapters._gp_record(D.objects["Pen"].data)))
+        _same_drawing(got, want[pos], f"step {pos}")
+
+
+def _same_drawing(got, want, where):
+    if isinstance(want, dict) and isinstance(got, dict):
+        assert got.keys() == want.keys(), (where, "has", sorted(got), "want", sorted(want))
+        for k in want:
+            _same_drawing(got[k], want[k], f"{where} / {k}")
+    elif isinstance(want, list) and isinstance(got, list):
+        assert len(got) == len(want), (where, got, want)
+        for i, (a, b) in enumerate(zip(got, want)):
+            _same_drawing(a, b, f"{where} / {i}")
+    elif isinstance(want, float) and isinstance(got, float):
+        assert abs(got - want) < 1e-5, (where, got, want)
+    else:
+        assert got == want, (where, got, want)
 
 
 def histories():
@@ -148,16 +245,17 @@ def _test(path):
     return t
 
 
-TESTS = [_test(p) for p in sorted(glob.glob(os.path.join(FIX, "gp_*.blend")))]
+TESTS = [_test(p) for p in sorted(glob.glob(os.path.join(FIX, "gp_*.blend"))) if not p.endswith("gp_4.2.blend")]
 
 if __name__ == "__main__":
     if "make" in sys.argv:
-        make()
+        make_old() if bpy.app.version < (4, 3) else make()
     else:
         assert TESTS, "tests/fixtures/other_blender has no files"
+        H.run(test_made_in_4_2)
         if hasattr(D, "grease_pencils_v3") or hasattr(D, "annotations"):
             for t in TESTS:
                 H.run(t)
         else:
-            print("Blender 4.2 has the older Grease Pencil and opens neither file")
+            print("Blender 4.2 has the older Grease Pencil and opens neither of the newer files")
         H.finish()

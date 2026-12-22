@@ -30,12 +30,15 @@ _DATA_COLLS = ("meshes", "curves", "metaballs", "lattices", "armatures", "camera
                "speakers", "volumes", "pointclouds", "hair_curves")
 _SNAP_COLLS = ("images", "actions", "palettes", "brushes", "linestyles", "masks", "movieclips", "sounds",
                "fonts", "cache_files", "paint_curves", "textures", "particles", "grease_pencils",
-               "collections", "annotations") + _DATA_COLLS
+               "collections", "annotations", "grease_pencils_v3") + _DATA_COLLS
+# grease_pencils is annotations up to 4.5 and Grease Pencil from 5.0 on: a record made in another Blender is found by
+# its id, in whichever of these this Blender has
+_GP_COLLS = ("grease_pencils", "grease_pencils_v3", "annotations")
 # D174/D175: of these only _ids' are recorded here; with no user at all they are left alone (dropped at save)
 _OFF_SCENE = _DATA_COLLS + ("collections",)
 # recorded with what uses them; snapshotted when nothing does (grease_pencils: 4.2 annotations, 5.0 on objects' data;
-# annotations: 5.0 on, D176)
-_WHEN_UNUSED = ("actions", "particles", "grease_pencils", "annotations") + _DATA_COLLS
+# annotations: 5.0 on, D176; grease_pencils_v3: 4.3 to 4.5, on objects' data)
+_WHEN_UNUSED = ("actions", "particles") + _GP_COLLS + _DATA_COLLS
 _PROP_COLLS = _SNAP_COLLS + ("texts",)
 _LOOSE_TURN = [0]
 SNAP_READ_MAX = 2          # D154: datablocks there were at the first read, snapshotted again per operation, in turn
@@ -54,8 +57,13 @@ def _unused(idb) -> bool:
 
 def _remove(coll: str, idb) -> None:
     """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove)."""
-    c = getattr(bpy.data, coll)
+    c = None if coll in _GP_COLLS else getattr(bpy.data, coll)
     c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
+
+
+def _where(coll: str, data) -> list:
+    """The collections of data (bpy.data or a temporary one) that can hold a datablock recorded in coll."""
+    return [c for c in _GP_COLLS if hasattr(data, c)] if coll in _GP_COLLS else [coll]
 
 
 def _ids(name: str):
@@ -218,9 +226,11 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
         with open(src_path, "wb") as fh:
             fh.write(raw)
         with bpy.data.temp_data() as td:
+            names = _where(rec[0], td)
             with td.libraries.load(src_path, link=False) as (src, dst):
-                setattr(dst, rec[0], list(getattr(src, rec[0])))
-            x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
+                for k in names:
+                    setattr(dst, k, list(getattr(src, k)))
+            x = next((i for k in names for i in getattr(td, k) if i.get(idmap.UID_PROP) == uid), None)
             if x is None:
                 return False
             td.libraries.write(out, {x}, fake_user=False)
@@ -240,7 +250,7 @@ def _load_snapshot(uid, rec, values, recorded):
     """D154: load a recorded snapshot (libraries.load). What it brought along that is in the file already
     (by id) is replaced by that; what nothing uses is removed. Returns the loaded datablock or None."""
     from .. import multires
-    name = rec[0]
+    names = _where(rec[0], bpy.data)
     raw = _with_dna(rec, values, recorded)
     if raw is None:
         log.warn(f"{rec[3]} can't be made again: the snapshot's DNA wasn't recorded")
@@ -255,7 +265,8 @@ def _load_snapshot(uid, rec, values, recorded):
         with open(path, "wb") as fh:
             fh.write(raw)
         with bpy.data.libraries.load(path, link=False) as (src, dst):
-            setattr(dst, name, list(getattr(src, name)))
+            for k in names:
+                setattr(dst, k, list(getattr(src, k)))
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -263,7 +274,7 @@ def _load_snapshot(uid, rec, values, recorded):
     new = [(c, x) for c in colls for x in getattr(bpy.data, c) if x not in before[c]]
     for c, x in new:
         xu = x.get(idmap.UID_PROP)
-        if xu == uid and c == name and got is None:
+        if xu == uid and c in names and got is None:
             got = x
             continue
         have = idmap.find(xu) if xu else None
