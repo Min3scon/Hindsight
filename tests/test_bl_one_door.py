@@ -310,6 +310,16 @@ def test_no_memory_for_the_switch_ahead_while_a_change_is_recorded():
     assert bpy.data.objects["E"].location.x == x + 3.0
 
 
+def test_a_switch_of_mesh_that_lacks_a_mesh_is_damaged():
+    """Q"""
+    h = switched()
+    e = next(e for e in h.entries if datarec.is_switch(e.meta))
+    step = e.load()
+    del step.extra["_snapshots"]["after"]
+    e.step, e.sound = step, None
+    assert h.step(h.entries.index(e)) is None and e.sound is False
+
+
 def test_writing_fails_after_another_object_is_written():
     """The strokes of two objects from before they were joined are in one history: going back, one of the objects is
     written, then the other raises."""
