@@ -36,13 +36,13 @@ def strokes(ob, m="SCULPT", n=2):
 from hindsight.core.history import History
 _old = History.push
 TR = [False]
-def _push(self, step):
+def _push(self, step, **kw):
     at, n = self.cursor, len(self.entries)
     if TR[0]:
         what = [(r.adapter, str(r.target)[:4], str(r.changes)[:300]) for r in step.records][:4]
         print("  PUSH", self.uid[:4], "at", at, "of", n, "LOSES" if at < n else "", step.label, step.mode, step.kind, [(x.key, len(x.idx)) for x in step.deltas][:6], str(what)[:800])
         print("  STACK", " < ".join("%s:%d" % (f.name, f.lineno) for f in reversed(traceback.extract_stack(limit=12)[:-1])))
-    return _old(self, step)
+    return _old(self, step, **kw)
 History.push = _push
 def total(): return sorted((h.uid[:4], len(h.entries)) for h in runtime.reg().histories.values())
 def look(tag, x):
