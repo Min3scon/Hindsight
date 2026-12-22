@@ -8,6 +8,7 @@ use lz4_sys as _; // links the C library the codec module calls
 
 #[macro_use]
 pub mod delta;
+pub mod blend;
 pub mod codec;
 pub mod format5;
 pub mod history;
