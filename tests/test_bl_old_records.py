@@ -141,9 +141,12 @@ def test_settings_changed_outside_are_taken_over():
 def test_an_object_added_or_deleted_outside_is_one_step():
     def add():
         bpy.context.scene.collection.objects.link(D.objects.new("New", None))
-    for change in (add, lambda: D.objects.remove(D.objects["Lamp"])):
+    bad = []
+    for what, change in (("added", add), ("deleted", lambda: D.objects.remove(D.objects["Lamp"]))):
         changed_without_hindsight("land_bpy42.blend", change)
-        assert len(outside_labels()) == 1, steps()
+        if len(outside_labels()) != 1:
+            bad.append((what, [[p for p, _d in values(s)] for s, x in steps() if x == OUTSIDE]))
+    assert not bad, bad
 
 
 if __name__ == "__main__":
