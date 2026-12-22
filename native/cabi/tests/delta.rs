@@ -110,7 +110,8 @@ fn delta_bad_arguments_are_errors_and_leave_the_array_alone() {
 fn codec_round_trips_and_names_damage() {
     let data: Vec<u8> = (0..5000u32).flat_map(|i| (i % 7).to_le_bytes()).collect();
     unsafe {
-        for name in [c"auto", c"zlib", c"lz4", c"none"] {
+        let all = [c"none", c"auto", c"zlib", c"lz4"];
+        for name in &all[..if cfg!(miri) { 1 } else { 4 }] {      // the others are C, which Miri can't run
             let mut z = empty();
             assert_eq!(hs_codec_compress(data.as_ptr(), data.len(), name.as_ptr(), false, &mut z), HS_OK, "{name:?}");
             let z = take(z);
@@ -122,7 +123,7 @@ fn codec_round_trips_and_names_damage() {
             assert_eq!(take(back), data);
         }
         let mut z = empty();
-        assert_eq!(hs_codec_compress(data.as_ptr(), data.len(), c"auto".as_ptr(), false, &mut z), HS_OK);
+        assert_eq!(hs_codec_compress(data.as_ptr(), data.len(), all[usize::from(!cfg!(miri))].as_ptr(), false, &mut z), HS_OK);
         let mut z = take(z);
         let n = z.len();
         z[n / 2] ^= 0xFF;
@@ -142,7 +143,7 @@ fn step(key: &str, idx: &[u8], vals: &[u8]) -> Vec<u8> {
         kind: "DELTA", seq: 1, time: 0.0, label: "move", mode: "OBJECT", target: "Cube", extra: b"",
         n_deltas: 1, before: None, after: None, snaps: None, records: None, quick: false,
     };
-    assemble(&l, &raw, 3, false).ok().expect("a step")
+    assemble(&l, &raw, if cfg!(miri) { 0 } else { 3 }, false).ok().expect("a step")
 }
 
 #[test]

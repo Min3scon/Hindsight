@@ -179,11 +179,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Nightly Rust
         run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
-      - name: Miri, delta and journal (it can't run C, so nothing that compresses)
+      - name: Miri, delta, journal and the C ABI (it can't run C, so nothing that compresses)
         env:
           MIRIFLAGS: -Zmiri-disable-isolation   # the journal's tests use real files
         run: |
-          cargo "+$NIGHTLY" miri test --locked -p hindsight_core --lib -- delta:: journal::
+          cargo "+$NIGHTLY" miri test --locked -p hindsight_core --lib -- delta:: journal:: another_step_part
+          cargo "+$NIGHTLY" miri test --locked --no-fail-fast -p hindsight_cabi
           if cargo "+$NIGHTLY" miri test --locked -p hindsight_core --test planted -- --ignored overread_in_rust > "$RUNNER_TEMP/miri.txt" 2>&1; then
             echo "the planted overread was not reported"; exit 1
           fi

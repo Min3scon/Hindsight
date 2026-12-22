@@ -111,6 +111,9 @@ pub fn part_read(data: &[u8]) {
         }
         p.metas.map(format5::json_unpack);
     }
+    for steps in [None, Some(n as u32)] {
+        format5::is_another(&b, n, begin, b.len(), steps);
+    }
     let (metas, found) = format5::part_salvage(&b, n, begin);
     metas.map(format5::json_unpack);
     for (slot, (o, l, c)) in found {
