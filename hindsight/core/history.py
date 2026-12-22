@@ -221,7 +221,7 @@ class History:
         self.cursor = 0
         self.enabled = True
         self.morph_target = None
-        self.sums = {}          # target -> {position id: {channel: checksum}} of the positions seen, this session only
+        self.sums = {}          # target -> {position id: [{channel: checksum}, one per mesh its state was of there]}, this session
         self.loose = set()      # targets whose mesh isn't what their state says: the next jump writes them whole
         self.first = 0          # id of position 0: the seq of the last step dropped before it
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
@@ -329,27 +329,32 @@ class History:
     def note(self, target: str, st) -> None:
         """st and the mesh both hold target's data as recorded at the cursor: remember what that looks like."""
         here = self._id(self.cursor)
-        self.sums.setdefault(target, {})[here] = st.checksums()
+        if not self.fits(target, self.cursor, st):
+            self.sums.setdefault(target, {}).setdefault(here, []).append(st.checksums())
         st.at = (self.uid, here)
         self.loose.discard(target)
 
+    def seen(self, target: str) -> bool:
+        """Is it known what target's data looks like at the cursor?"""
+        return bool(self.sums.get(target, {}).get(self._id(self.cursor)))
+
+    def fits(self, target: str, pos: int, st) -> bool:
+        now = st.checksums().items()
+        return any(s.items() <= now for s in self.sums.get(target, {}).get(self._id(pos), ()))
+
     def find(self, target: str, st) -> int | None:
         """The position nearest the cursor whose recorded data st holds, or None."""
-        seen, now = self.sums.get(target, {}), st.checksums()
-        for p in sorted(range(len(self.entries) + 1), key=lambda p: abs(p - self.cursor)):
-            if (s := seen.get(self._id(p))) and s.items() <= now.items():
-                return p
-        return None
+        order = sorted(range(len(self.entries) + 1), key=lambda p: abs(p - self.cursor))
+        return next((p for p in order if self.fits(target, p, st)), None)
 
     def check(self, target: str, st) -> None:
         """The one check before differences are applied: is st the data of the cursor's position? If it isn't, that
         data is made again in st, from the nearest position whose whole data is at hand (st itself when it is another
         position's, or a step's snapshot), and target is loose. WrongBase, with st as it was, if it can't be."""
         cur, here = self.cursor, self._id(self.cursor)
-        want = self.sums.get(target, {}).get(here)
-        if st.at == (self.uid, here) or want is None:
+        if st.at == (self.uid, here) or not self.seen(target):
             return
-        if want.items() <= st.checksums().items():
+        if self.fits(target, cur, st):
             st.at = (self.uid, here)
             return
         p = self.find(target, st)
@@ -370,7 +375,7 @@ class History:
             if any(e.meta.get("kind", DELTA) not in (DELTA, DATA, TOPO) for e in path):
                 continue
             self._cross_runs(_native.ENGINE.apply_steps, path, p < cur, {target: tmp}, None, {})
-            if want.items() <= tmp.checksums().items():
+            if self.fits(target, cur, tmp):
                 st.set_snapshot(Snapshot(dict(tmp.counts), tmp.arrays))
                 st.at = (self.uid, here)
                 self.loose.add(target)

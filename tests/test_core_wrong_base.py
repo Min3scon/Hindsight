@@ -91,7 +91,30 @@ def raising():
     print("ok  " if ok else "FAIL", "a jump that raises leaves the mark, the next one writes the mesh whole")
 
 
+def two_meshes():
+    """An object that changed its mesh can have either mesh's data at one place: both are recorded, a third isn't."""
+    global failed
+    key = KEYS[0]
+    at = shapes(key)
+    h = History("u")
+    states = [MeshState({"POINT": N}, {key: at[i].copy()}) for i in range(3)]
+    h.note("u", states[0])
+    h.note("u", states[1])
+    for st in states:
+        st.at = None
+    ok = []
+    for st in states:
+        try:
+            h.check("u", st)
+            ok.append(True)
+        except WrongBase:
+            ok.append(False)
+    failed += ok != [True, True, False]
+    print("ok  " if ok == [True, True, False] else "FAIL", "either mesh is recorded data at the place of a change of mesh", ok)
+
+
 raising()
+two_meshes()
 for key in KEYS:
     for start, goal in ((1, 3), (1, 0), (3, 2)):
         for packed in (False, True):
