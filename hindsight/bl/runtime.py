@@ -1259,7 +1259,7 @@ def _enter(obj) -> None:
     uid = obj_uid(obj, create=True)
     _WROTE.discard(uid)      # entering a mode starts a fresh Blender undo context for it
     if obj.mode == "SCULPT" and multires.active(obj):
-        multires.begin_visit(obj)
+        multires.begin_visit(obj, flush=False)
     h = _REG.history_for(uid)
     st = _STATES.get(uid)
     if _mesh_owned_elsewhere(obj):

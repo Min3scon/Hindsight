@@ -197,20 +197,21 @@ def hash_of(raw: bytes) -> bytes:
     return h.digest()
 
 
-def _read_base(obj, uid) -> None:
+def _read_base(obj, uid, flush=True) -> None:
     from . import runtime
-    if FLUSH_REWRITES and obj.mode == "SCULPT" and not runtime.IN_HANDLER[0]:     # in a handler: tick reads it again
+    if flush and FLUSH_REWRITES and obj.mode == "SCULPT" and not runtime.IN_HANDLER[0]:
         with runtime.suspended():
             bpy.ops.ed.flush_edits()
     raw = snapshot_bytes(obj.data)
     _BASE[uid] = (hash_of(raw), pack(raw))
 
 
-def begin_visit(obj) -> None:
-    """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
+def begin_visit(obj, flush=True) -> None:
+    """Sculpt Mode starts on a Multires object: remember the mesh as it is. flush=False in Blender's handlers, where no
+    operator may run: tick reads it again."""
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
-    _read_base(obj, uid)
+    _read_base(obj, uid, flush)
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
