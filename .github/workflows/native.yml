@@ -77,7 +77,7 @@ jobs:
           tool: cargo-deny@0.22.3
       - name: Known holes and licences of every crate
         working-directory: native
-        run: cargo deny --locked check --config ../tools/ci/deny.toml advisories licenses
+        run: cargo deny --locked --config ../tools/ci/deny.toml check advisories licenses
 
   # Not a score: the list of error branches that never ran. The core tests run against an instrumented engine.
   coverage:
