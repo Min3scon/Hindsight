@@ -663,7 +663,21 @@ def test_global_mesh_changed_while_back():
 
 
 def test_global_mesh_changed_while_back_without_a_backup():
-    global_back_and_opened_again(head_and_copy, 2, move_a_vertex, keep_backup=False)
+    """No step and no backup copy holds the mesh as it was saved: A's steps stay behind one that isn't crossed (#309). The
+    slider is at what is on screen all the same, and the copy added ahead comes and goes."""
+    setup()
+    runtime.set_global(C, True)
+    head_and_copy()
+    runtime.global_goto(C, 2)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
+    save_and_change_outside(path, move_a_vertex, keep_backup=False)
+    saved = scene_states()
+    assert where() == (2, 2) and "A.001" not in saved, (where(), sorted(saved))
+    assert any("A was changed" in text for _level, text in runtime.load_notes), runtime.load_notes
+    runtime.global_goto(C, 1)
+    assert "A.001" in bpy.data.objects and state() == saved["A"]
+    runtime.global_goto(C, 2)
+    assert scene_states() == saved
 
 
 def test_global_mesh_and_values_changed_while_back():
@@ -676,18 +690,17 @@ def test_global_nothing_changed_while_back():
 
 def test_global_only_another_version_while_back():
     """Nobody changed anything, but this Blender reads a value the file wasn't saved with."""
-    real, capture = runtime.saved_prints, []
+    real, first = runtime.saved_prints, [True]
 
     def other_version():
         out = real()
-        for rec in out.values():
-            if isinstance(rec, dict) and rec.get("values") and not capture:
-                rec["values"] = [*rec["values"], ["rna", "a_setting_of_another_version", 1.0]]
-                capture.append(1)
+        rec = out.get(runtime.obj_uid(bpy.data.objects["A"]))
+        if first and rec and rec.get("values"):
+            rec["values"] = [*rec["values"], ["rna", "a_setting_of_another_version", 1.0]]
         return out
     runtime.saved_prints = other_version
     try:
-        global_back_and_opened_again(head_and_copy, 2, lambda: None)
+        global_back_and_opened_again(head_and_copy, 2, first.clear)
     finally:
         runtime.saved_prints = real
 
@@ -707,6 +720,23 @@ def test_global_between_the_steps_of_the_copy():
     def change():
         bpy.data.objects["A.001"].location.z += 4
     global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, change)
+
+
+def test_global_joined_ahead_and_values_changed_while_back():
+    """A join ahead can't be crossed while the file opens: no history moves, so the slider stays where the file was saved."""
+    back_before_a_join()
+    runtime.set_global(C, True)
+    runtime.global_goto(C, 1)
+    before = where()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "global.blend")
+    save_and_change_outside(path, move_outside)
+    saved = scene_states()
+    assert where() == before == (1, 3), (where(), before)
+    assert any("no step for the change" in text for _level, text in runtime.load_notes), runtime.load_notes
+    runtime.global_goto(C, 3)
+    assert "B" not in bpy.data.objects
+    runtime.global_goto(C, 1)
+    assert sorted(scene_states()) == sorted(saved), "both objects are back"
 
 
 for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, test_values_changed_without_hindsight,
@@ -734,6 +764,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_only_another_version_while_back,
            test_global_objects_added_and_deleted_ahead_with_their_own_steps,
            test_global_the_object_deleted_ahead_is_the_one_changed,
-           test_global_between_the_steps_of_the_copy):
+           test_global_between_the_steps_of_the_copy,
+           test_global_joined_ahead_and_values_changed_while_back):
     H.run(fn)
 H.finish()
