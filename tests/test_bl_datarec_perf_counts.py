@@ -17,8 +17,8 @@
     each time they are read, about 150 bytes held per step);
   - a commit reads the Object rows that are numbers or flags (transforms, the parent inverse, hide flags)
     of every object at once, and what it reads that way is exactly what one object at a time reads (#18);
-  - recording a duplicate of many objects works out the mesh owners and walks bpy.data's lists as often as
-    for a few (#364);
+  - recording a duplicate costs per object in the scene and per duplicated object, never the one times the
+    other (#364);
   - opening a file hashes each recorded mesh once to tell whether it changed without Hindsight (R045:
     it was hashed twice when unchanged, the usual case).
 
@@ -368,51 +368,51 @@ def test_batched_rows_are_the_rows_read_one_at_a_time():
 
 
 def test_duplicate_costs_what_was_duplicated():
-    """#364: the ids and mesh owners of N objects are looked at a fixed number of times per step, not once
-    per duplicated object (500 of 5,000 took 339 s)."""
-    class Walks:
-        """bpy for idmap, counting how often one of bpy.data's lists is walked from its start."""
-        def __init__(self):
-            self.n = 0
-
-        def __getattr__(self, name):
-            return self if name == "data" else getattr(bpy.data if hasattr(bpy.data, name) else bpy, name)
-
-    class Col:
-        def __init__(self, col, w):
-            self._c, self._w = col, w
-
-        def __iter__(self):
-            self._w.n += len(self._c) > 0
-            return iter(self._c)
-
-        def __getattr__(self, name):
-            return getattr(self._c, name)
-
-    def cost(k):
-        scene(40, tracked=True)
+    """#364: a duplicate costs so much per object in the scene plus so much per duplicated object, never the
+    one times the other (500 of 5,000 took 339 s). Counted in calls, Python's and Blender's."""
+    def cost(n, k):
+        scene(n, tracked=True)
         obs = list(C.scene.objects)
         for i, o in enumerate(obs):
             o.select_set(i < k)
         C.view_layer.objects.active = obs[0]
         datarec.finish_operation("select")
         bpy.ops.object.duplicate()
-        w = Walks()
-        cols = {c: Col(getattr(bpy.data, c), w) for c in idmap.COLLECTIONS if hasattr(bpy.data, c)}
-        w.__dict__.update(cols)
-        idmap.bpy = w
-        try:
-            with counting((datarec, "_refresh_mesh_users"), (idmap, "find")) as c:
+        calls = [0]
+
+        def count(_frame, event, _arg):
+            calls[0] += event in ("call", "c_call")
+        with counting((datarec, "_refresh_mesh_users")) as c:
+            sys.setprofile(count)
+            try:
                 steps = datarec.finish_operation("Duplicate Objects")
-        finally:
-            idmap.bpy = bpy
-        assert len(datarec.tracked_uids()) == 41 + k, len(datarec.tracked_uids())
+            finally:
+                sys.setprofile(None)
+        assert len(datarec.tracked_uids()) == len(obs) + k + 1, len(datarec.tracked_uids())
         assert any(len(p) == 2 for s in steps for r in s.records for p in r.changes.values()), steps
-        return c["_refresh_mesh_users"], c["find"], w.n
-    few, many = cost(4), cost(24)
-    assert many[0] == few[0], f"mesh owners worked out {few[0]} times for 4 duplicates, {many[0]} for 24"
-    assert many[2] == few[2], f"bpy.data's lists walked {few[2]} times for 4 duplicates, {many[2]} for 24"
-    assert many[1] - few[1] <= 20 * 8, f"{few[1]} id lookups for 4 duplicates, {many[1]} for 24"
+        return c["_refresh_mesh_users"], calls[0]
+    (few, a), (many, b) = cost(40, 4), cost(40, 24)
+    c, d = cost(160, 4)[1], cost(160, 24)[1]
+    assert many == few, f"mesh owners worked out {few} times for 4 duplicates, {many} for 24"
+    both = (d - c) - (b - a)        # what 20 more duplicates cost more among 120 more objects
+    assert both < 20 * 120 / 4, f"{both} calls for 20 duplicates times 120 objects ({a}, {b}, {c}, {d})"
+
+
+def test_a_frame_finds_what_replaced_a_datablock():
+    """#364: the ids are read once per frame; a mesh rebuilt with its id inside the frame is found."""
+    H.fresh()
+    old = bpy.data.meshes.new("Old")
+    u = idmap.uid_of(old, create=True)
+    with idmap.frame():
+        for _i in range(20):
+            assert idmap.find(u) == old
+        assert list(idmap._all_with(u)) == [old]
+        bpy.data.meshes.remove(old)
+        new = bpy.data.meshes.new("New")
+        new[idmap.UID_PROP] = u
+        idmap.note(new, u)
+        assert idmap.find(u) == new, idmap.find(u)
+        assert list(idmap._all_with(u)) == [new]
 
 
 for fn in (test_sculpting_only_timer_reads_nothing, test_depsgraph_update_does_not_search_every_id,
@@ -421,6 +421,6 @@ for fn in (test_sculpting_only_timer_reads_nothing, test_depsgraph_update_does_n
            test_selection_only_operator_in_edit_mode_reads_no_mesh, test_transform_in_edit_mode_reads_no_topology,
            test_global_drag_reads_no_recorded_values, test_steps_share_their_strings,
            test_commit_reads_object_rows_in_one_batch, test_batched_rows_are_the_rows_read_one_at_a_time,
-           test_duplicate_costs_what_was_duplicated):
+           test_duplicate_costs_what_was_duplicated, test_a_frame_finds_what_replaced_a_datablock):
     H.run(fn)
 H.finish()

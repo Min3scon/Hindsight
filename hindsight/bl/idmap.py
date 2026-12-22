@@ -42,10 +42,11 @@ def note(idb, u) -> None:
             if u not in idx[1] and isinstance(idb, bpy.types.Object) and idb.library is None:
                 idx[1][u] = idb
     ids = _FCACHE[0].get("ids") if _FCACHE[0] is not None else None
-    if ids is not None and u not in ids:
+    if ids is not None:
         with contextlib.suppress(Exception):
-            if idb.library is None:
-                ids[u] = [(_collection_of(idb), idb)]
+            hits = ids.setdefault(u, [])     # (it can hold the removed datablock this one replaces)
+            if idb.library is None and all(i != idb for _c, i in hits):
+                hits.append((_collection_of(idb), idb))
 
 
 # ----------------------------------------------------------------------------- frames

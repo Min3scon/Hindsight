@@ -113,6 +113,7 @@ def restore(obj, arr) -> None:
     new.name = name
     if uid is not None:     # #104: and its id (one from an older snapshot is another mesh to Record everything)
         new[idmap.UID_PROP] = uid
+        idmap.note(new, uid)
     for cat in ("materials", "images", "shape_keys"):
         coll = getattr(bpy.data, cat)
         for idb in [x for x in coll if x not in before[cat] and x.users == 0]:

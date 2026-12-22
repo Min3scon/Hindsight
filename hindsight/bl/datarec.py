@@ -410,7 +410,13 @@ def _mesh_busy(ob) -> bool:
     if getattr(me, "is_editmode", False):
         return True
     try:
-        return any(o is not ob and o.data == me and o.mode != "OBJECT" for o in bpy.context.view_layer.objects)
+        fc = idmap.frame_cache()
+        busy = fc.get("busy_meshes") if fc is not None else None
+        if busy is None:     # once per frame, not once per object (#364); ob itself is in Object Mode
+            busy = {o.data.as_pointer() for o in bpy.context.view_layer.objects if o.mode != "OBJECT" and o.data}
+            if fc is not None:
+                fc["busy_meshes"] = busy
+        return me.as_pointer() in busy
     except Exception:
         return False
 
