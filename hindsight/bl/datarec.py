@@ -131,9 +131,12 @@ def _rebase(uid, st, new: dict) -> None:
     """What was never read, or a jump couldn't put back, starts from what is there: that is no step."""
     for aid in [a for a in _REBASE.get(uid, ()) if not guard.waiting("adapter:" + a, uid)]:
         _REBASE[uid].discard(aid)
+        objs = st.values.get(("scene", "objects")) if aid == "scene" else None    # read all along (capture)
         for k in [k for k in st.values if k[0] == aid]:
             del st.values[k]
         st.values.update({k: v for k, v in new.items() if k[0] == aid})
+        if objs is not None:
+            st.values[("scene", "objects")] = objs
 
 
 def file_candidates() -> list:
@@ -351,6 +354,9 @@ def capture(idb) -> dict:
                 _REBASE.setdefault(uid, set()).add(a.id)
             else:
                 out.update({k: v for k, v in st.values.items() if k[0] == a.id})
+            if a.id == "scene" and adapters.kind_on("objects"):    # which objects there are is known all the same
+                with contextlib.suppress(Exception):
+                    out[("scene", "objects")] = adapters.object_ids(idb)
             continue
         keys = _KEYS.get(a.id)
         if keys is None:
@@ -1122,11 +1128,11 @@ def _commit(label: str, targets: list, mesh: bool, settled: bool, steps: list) -
         if h.push(step):
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
         steps.append(step)
+        rt.journal_step(h, at)
         try:
-            rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
             rt._enforce(h)
         except Exception as e:          # the step is in the history: never recorded a second time
-            guard.fail("saving", e, "journal error")
+            guard.fail("saving", e, "history limit")
     for uid in targets:
         _AT[:] = uid, False
         if uid not in tracked:
@@ -1172,6 +1178,10 @@ def _commit(label: str, targets: list, mesh: bool, settled: bool, steps: list) -
             new = {}
         else:
             new = capture(idb)
+            if made and guard.waiting("adapter:scene", uid):    # its making is a step once it can be read
+                _MADE.add(uid)
+                _REBASE.pop(uid, None)
+                continue
             _rebase(uid, st, new)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, uid)
         if changes and not (made or gone):

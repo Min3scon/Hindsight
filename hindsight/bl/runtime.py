@@ -157,6 +157,7 @@ _PENDING_TRUNCATE: dict = {}  # object uid -> number of future steps awaiting co
 missing_message = [None]      # history folder missing for this file, set by persistence
 load_notes = []               # [(severity, text)] problems found while loading this file
 
+journal_retry = None          # persistence sets: writes what the journal couldn't take, from the timer
 journal_hook = None           # persistence sets: fn(rtype: str, header: dict, payload_fn or None)
 packer = None
 
@@ -221,6 +222,17 @@ def _journal(rtype, header, payload_fn=None):
             journal_hook(rtype, header, payload_fn)
         except Exception as e:  # never break recording because of IO
             log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+
+
+def journal_step(h, at: int) -> None:
+    """The step just placed at position `at`. An error leaves it to be written later, never out (#489)."""
+    entry = h.entries[-1]
+    try:
+        payload = step_payload(entry)
+    except Exception:
+        def payload():
+            return step_payload(entry)()
+    _journal("STEP", {"hist": h.uid, "at": at}, payload)
 
 
 _FRESH_UIDS: set = set()     # ids given out for recording that may never happen (see drop_unused_uids)
@@ -1100,8 +1112,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
     if removed:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
-    entry = h.entries[-1]
-    _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
+    journal_step(h, at)
     _enforce(h)
     with contextlib.suppress(Exception):
         datarec.drop_undone_jumps()
@@ -1336,6 +1347,8 @@ def _tick_once() -> bool:
     for key, fn in (("on_undo", on_undo), ("on_redo", on_redo)):
         if guard.waiting("undo_sync", key):
             fn()
+    if journal_retry is not None:
+        journal_retry()
     guard.run("recorder", check_mode_transition)
     painting = guard.run("recorder", _watch_image_paint)
     guard.run("recorder", multires.flush)
@@ -2351,8 +2364,7 @@ def _bridge_from_backup(ob, uid, h, fp) -> bool:
         removed = h.push(step)
         if removed:
             _journal("TRUNC", {"hist": h.uid, "keep": at})
-        entry = h.entries[-1]
-        _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
+        journal_step(h, at)
         return True
     except Exception as e:
         log.error_once(("blend1_bridge", str(e)), f"could not read the backup copy of the file: {e}", e)

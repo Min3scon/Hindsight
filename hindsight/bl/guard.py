@@ -28,6 +28,7 @@ LABELS = {
     "morph": "Morph History brush",
     "dupsep": "Duplicate and separate tracking",
     "datarec": "Recording other data (Record everything)",
+    "journal": "Protecting new steps against a crash",
     "adapter:rna": "Recording transforms, parenting, visibility and names",
     "adapter:object": "Recording collections, hiding and constraints",
     "adapter:scene": "Recording adding and deleting objects",
@@ -39,7 +40,7 @@ LABELS = {
 SOFT = {"saving", "loading", "registration"}
 
 # What records: never switched off (#489), like every "adapter:..." (see keeps)
-KEEP = {"recorder", "undo_sync", "dupsep", "datarec"}
+KEEP = {"recorder", "undo_sync", "dupsep", "datarec", "journal"}
 RETRY_MAX_S = 5.0
 _RETRY = {}       # (name, key) -> [changes to wait for, changes since the last try, time of the last try]
 # what the person reads; the adapters' labels already say it
@@ -102,9 +103,13 @@ def new_file():
 
 
 def notice():
-    """One plain sentence about what isn't recorded right now, or ""."""
-    what = [_MISSED.get(n) or LABELS.get(n, n).replace("Recording ", "", 1) for n in sorted(_FAILED) if keeps(n)]
-    return f"Not recorded right now: {', '.join(what)}. Hindsight keeps trying." if what else ""
+    """What isn't recorded or protected right now, in plain words, or ""."""
+    what = [_MISSED.get(n) or LABELS.get(n, n).replace("Recording ", "", 1)
+            for n in sorted(_FAILED) if keeps(n) and n != "journal"]
+    out = [f"Not recorded right now: {', '.join(what)}. Hindsight keeps trying."] if what else []
+    if "journal" in _FAILED:
+        out.append("The newest steps aren't protected against a crash: save the file now.")
+    return " ".join(out)
 
 
 def failed():

@@ -67,17 +67,27 @@ def run(d):
     yield from C.real_stroke(d, 3)
     log = d.console_since(mark)
     d.check("recorder failure logged once", log.count("Traceback") == 1, log[-800:])
-    d.check("recorder switched off, history kept", not guard.ok("recorder") and C.info(d)["len"] == 2, C.info(d))
-    d.shot("recorder_off")
-    rt._observe = real_obs
+    # #489: recording is never switched off: it is tried again, and the header, sidebar, menu and slider say so
+    d.check("the strokes aren't recorded, history kept", C.info(d)["len"] == 2, C.info(d))
+    d.check("the person reads it", guard.notice().startswith("Not recorded right now"), guard.notice())
+    d.redraw()
+    yield 0.3
+    d.shot("not_recorded")
     with d.override():
-        bpy.ops.hindsight.self_check()
+        bpy.ops.wm.call_panel(name="VIEW3D_PT_hindsight_popover", keep_open=True)
+    yield 0.5
+    d.shot("not_recorded_menu")
+    rt._observe = real_obs
+    yield guard.RETRY_MAX_S + 1.0          # no self-check, no new stroke: it is tried again by itself
+    d.check("recorded and the message gone when it works again", not guard.notice() and C.info(d)["len"] == 3,
+            (guard.notice(), C.info(d)))
+    d.shot("recorded_again")
     yield from C.real_stroke(d, 4)
     # D46, D95: the two strokes made while the recorder was off become one step of their own, then the
     # new stroke is the next: nothing made while it was off is lost
     h = rt.history_of(bpy.context.active_object)
     labels = [e.meta.get("label") for e in h.entries] if h else None
-    d.check("recording resumes after self-check; the strokes made while it was off are one step",
+    d.check("recording resumes by itself; the strokes made meanwhile are one step",
             guard.ok("recorder") and C.info(d)["len"] == 4, (C.info(d), labels))
 
     # ---------------------------------------------------------------- File > Open keeps recording
