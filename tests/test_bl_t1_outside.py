@@ -238,10 +238,34 @@ def test_mesh_changed_without_hindsight():
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "outside_mesh.blend")
 
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False)
-    a = bpy.data.objects["A"]
-    assert runtime.history_of(a) is None, "a history that can't match the mesh is left out"
+    kept_behind_a_wall(3, outside)
+
+
+def kept_behind_a_wall(n, outside):
+    """#459: the mesh before the change isn't known: the n steps are kept, said so, and never played back onto the
+    changed mesh; the history goes on after the change, also when saved and opened again."""
     assert any(runtime.OUTSIDE_MESH_TEXT.format(name="A") == t for _s, t in runtime.load_notes), runtime.load_notes
-    assert state() == outside
+    h = runtime.history_of(bpy.data.objects["A"])
+    assert h is not None and len(h.entries) == h.cursor == n + 1, "the steps are kept, then one for the change"
+    assert h.entries[-1].meta.get("label") == runtime.OUTSIDE_LABEL and state() == outside
+    T.select("A")
+    if bpy.context.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    before = state()
+    op(T.translate("A", (0, 0, 2)))
+    after = state()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "wall.blend")
+    for again in (False, True):
+        if again:
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            h = runtime.history_of(bpy.data.objects["A"])
+            assert not runtime.load_notes, runtime.load_notes
+        assert len(h.entries) == n + 2
+        runtime._goto_history(h, 0, True)
+        assert (h.cursor, state()) == (n + 1, before), "back as far as the change"
+        runtime._goto_history(h, n + 2, True)
+        assert state() == after
 
 
 def bridged_case_states():
@@ -348,10 +372,7 @@ def test_mesh_changed_without_hindsight_against_blake2b_prints():
 
     outside = save_and_change_outside(path, move_a_vertex, keep_backup=False, prints=blake2b_print)
     loaded_prints(OLD_FORM)
-    a = bpy.data.objects["A"]
-    assert runtime.history_of(a) is None, "a history that can't match the mesh is left out"
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name="A") == t for _s, t in runtime.load_notes), runtime.load_notes
-    assert state() == outside
+    kept_behind_a_wall(3, outside)
 
 
 def test_bridged_by_the_backup_against_blake2b_prints():
@@ -414,8 +435,7 @@ def nothing_ahead_was_lost(states, labels, outside):
     h = runtime.history_of(bpy.data.objects["A"])
     assert h is not None, runtime.load_notes
     got = [e.meta.get("label") for e in h.entries]
-    # (a mesh changed without Hindsight and values are two steps, as when the position is at the last step)
-    assert got[:len(labels)] == labels and set(got[len(labels):]) == {runtime.OUTSIDE_LABEL}, \
+    assert got == labels + [runtime.OUTSIDE_LABEL], \
         f"the steps ahead, then the change: {got}, not {labels}"
     assert state() == outside, "opening the file changes nothing in it"
     for pos in (len(labels), 1, 0, *range(len(labels) + 1)):
@@ -467,6 +487,46 @@ def test_mesh_and_values_changed_while_back_keep_the_steps_ahead():
     back_and_changed_outside(lambda: (move_a_vertex(), move_outside()))
 
 
+def test_mesh_changed_while_back_without_a_backup_keeps_the_steps():
+    _states, labels = back_at_the_first_step()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "outside_back.blend")
+    kept_behind_a_wall(len(labels), save_and_change_outside(path, move_a_vertex, keep_backup=False))
+
+
+def test_mesh_and_values_changed_at_the_last_step_are_one_step():
+    bridged_case_states()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "one.blend")
+    outside = save_and_change_outside(path, lambda: (move_a_vertex(), move_outside()))
+    h = runtime.history_of(bpy.data.objects["A"])
+    assert [e.meta.get("label") for e in h.entries][3:] == [runtime.OUTSIDE_LABEL] and state() == outside
+
+
+def back_before_a_join():
+    setup()
+    op(T.translate("A", (1, 0, 0)))
+    op(T.Op("join A+B", T._sel_then(["A", "B"], bpy.ops.object.join), ["A"]))
+    op(T.translate("A", (0, 1, 0)))
+    h = runtime.history_of(bpy.data.objects["A"])
+    runtime._goto_history(h, 1, True)
+    return h, len(h.entries)
+
+
+def test_joined_ahead_and_values_changed_while_back_keeps_the_steps():
+    _h, n = back_before_a_join()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "joined.blend")
+    outside = save_and_change_outside(path, move_outside)
+    h = runtime.history_of(bpy.data.objects["A"])
+    assert h is not None and len(h.entries) >= n and state() == outside, "no step was cut"
+
+
+def test_joined_ahead_and_mesh_changed_while_back_keeps_the_steps():
+    _h, n = back_before_a_join()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "joined.blend")
+    outside = save_and_change_outside(path, move_a_vertex)
+    h = runtime.history_of(bpy.data.objects["A"])
+    assert h is not None and len(h.entries) > n and state() == outside, "no step was cut, one for the change"
+
+
 def test_nothing_changed_while_back_stays_at_the_position():
     states, labels = back_at_the_first_step()
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "back.blend")
@@ -505,7 +565,7 @@ def test_another_blenders_values_while_back_keep_the_steps_ahead():
 
 def test_objects_added_and_deleted_ahead_come_back_after_a_change_while_back():
     setup()
-    for o in (T.translate("A", (1, 0, 0)), T.duplicate("A"), T.delete(["B"]), T.translate("A", (0, 1, 0))):
+    for o in (T.translate("A", (1, 0, 0)), T.duplicate("A"), T.translate("A.001", (3, 0, 0)), T.delete(["B"]), T.translate("A", (0, 1, 0))):
         op(o)
 
     def scene_now():
@@ -543,6 +603,10 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_bridged_by_the_backup_against_blake2b_prints, test_an_unknown_tag_is_never_a_change,
            test_moved_without_hindsight_while_back_keeps_the_steps_ahead, test_moved_in_sculpt_mode_while_back_keeps_the_steps_ahead,
            test_mesh_changed_while_back_keeps_the_steps_ahead, test_mesh_and_values_changed_while_back_keep_the_steps_ahead,
+           test_mesh_changed_while_back_without_a_backup_keeps_the_steps,
+           test_mesh_and_values_changed_at_the_last_step_are_one_step,
+           test_joined_ahead_and_values_changed_while_back_keeps_the_steps,
+           test_joined_ahead_and_mesh_changed_while_back_keeps_the_steps,
            test_nothing_changed_while_back_stays_at_the_position, test_another_blenders_values_while_back_keep_the_steps_ahead,
            test_objects_added_and_deleted_ahead_come_back_after_a_change_while_back):
     H.run(fn)

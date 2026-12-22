@@ -187,6 +187,11 @@ def _share_chain(prev: Entry, step: Step) -> None:
             step.before.arrays[key] = b
 
 
+def is_wall(entry) -> bool:
+    """A change made without Hindsight that nothing can undo (#459): the position can't go back past it."""
+    return bool((entry.meta.get("extra") or {}).get("wall"))
+
+
 class History:
     """Undo timeline of one object (or of several after a join)."""
 
@@ -198,6 +203,7 @@ class History:
         self.enabled = True
         self.morph_target = None
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
+        self.walled = False     # has it had a step with extra["wall"] (#459)? reach() looks for them only then
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -210,14 +216,17 @@ class History:
 
     def reach(self) -> tuple:
         """(first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't
-        cross a step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md)."""
+        cross a step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md), nor go back over a wall
+        (#459: a change of mesh made without Hindsight that nothing can undo; the steps before it are kept)."""
         lo, hi = 0, len(self.entries)
+        if self.walled:
+            lo = next((i + 1 for i in range(self.cursor - 1, -1, -1) if is_wall(self.entries[i])), 0)
         if self.unknown:
             for i, e in enumerate(self.entries):
                 if e.step is None and _is_unknown(e._bc[0]):
                     if i >= self.cursor:
                         return lo, i
-                    lo = i + 1
+                    lo = max(lo, i + 1)
         return lo, hi
 
     def held(self) -> bool:
@@ -238,6 +247,7 @@ class History:
         if isinstance(step, Step) and self.entries:
             _share_chain(self.entries[-1], step)
         self.entries.append(step if isinstance(step, Entry) else Entry(step))
+        self.walled = self.walled or is_wall(self.entries[-1])
         self.cursor = len(self.entries)
         return dropped
 

@@ -638,6 +638,8 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
                                   "lost": want - len(entries), "before_saved": bool(early),
                                   "lost_before": lo})
     h.entries = entries
+    from .history import is_wall
+    h.walled = any(map(is_wall, entries))
     h.cursor = cursor
     h.enabled = bool(hd.get("enabled", True))
     h.morph_target = mt
@@ -777,7 +779,7 @@ def replay(reg, records: list) -> int:
 
     ``reg.replay_report`` is {"stopped": {history uid: steps left out}}. The last journaled cursor of a
     history is kept in ``h.recovered_cursor``."""
-    from .history import History
+    from .history import History, is_wall
     from .step import step_from_bytes
 
     strings = {}                     # label, mode, target and kind values shared between the steps
@@ -877,6 +879,7 @@ def replay(reg, records: list) -> int:
             if 0 <= at < len(h.entries):
                 h.entries = h.entries[:at]
             h.entries.append(entry)
+            h.walled = h.walled or is_wall(entry)
             live[uid] = len(h.entries)
             _clamp_hist(h)
         elif rtype == "CURSOR":

@@ -16,7 +16,7 @@ import bpy
 from . import reg
 from mathutils import Matrix
 
-from ..core.history import MeshState, TOPO_MARK
+from ..core.history import MeshState, TOPO_MARK, is_wall
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import JOIN, Step, split_key
 from . import log, meshio, runtime
@@ -183,6 +183,7 @@ def join_with_history(context) -> bool:
     rewrite = bool(absorbed and any(hb.entries for hb in absorbed))
     entries.sort(key=lambda e: e.seq)
     hist.entries = entries
+    hist.walled = any(map(is_wall, entries))
     hist.cursor = len(entries)
     hist.members = all_members
     if not hist.enabled and any(hb.enabled for hb in absorbed):

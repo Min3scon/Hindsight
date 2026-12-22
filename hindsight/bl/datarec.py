@@ -1132,11 +1132,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             snaps = {}
             for ou in sorted(old_set ^ new_set):
                 body = _body(ou)
+                snap = _mesh_snapshot(body)
+                if body is None:        # #459: not in the file that was opened: as the step that added it has it
+                    body, snap = st.values.get(("scene", f"body:{ou}")), st.snaps.get(ou)
                 if ou in new_set:
                     by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                 else:
                     by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
-                snap = _mesh_snapshot(body)
                 if snap is not None:
                     snaps[ou] = snap
             if snaps:
