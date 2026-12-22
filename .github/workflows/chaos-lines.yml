@@ -1,0 +1,104 @@
+# Fails every line of Hindsight once and looks whether the user's work survives (tools/chaos_lines.py). Every night,
+# by hand here, or on a branch through "Blender tests" with the input chaos (this file must be on the default branch
+# for the other two). The job "table" is red as long as one line can break something.
+name: Chaos lines
+
+on:
+  workflow_dispatch:
+    inputs:
+      actions:
+        description: 'Comma list (jump_back,record,...), empty = all'
+        type: string
+        default: ''
+      limit:
+        description: 'At most this many injections per action and machine, 0 = all'
+        type: string
+        default: '0'
+      machines:
+        description: 'JSON list of machine numbers from 0'
+        type: string
+        default: '[0,1,2,3]'
+      versions:
+        description: 'JSON list of Blender versions'
+        type: string
+        default: '["4.2","5.3"]'
+  workflow_call:
+    inputs:
+      actions:
+        description: 'Comma list (jump_back,record,...), empty = all'
+        type: string
+        default: ''
+      limit:
+        description: 'At most this many injections per action and machine, 0 = all'
+        type: string
+        default: '0'
+      machines:
+        description: 'JSON list of machine numbers from 0'
+        type: string
+        default: '[0,1,2,3]'
+      versions:
+        description: 'JSON list of Blender versions'
+        type: string
+        default: '["4.2","5.3"]'
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  lines:
+    name: Lines ${{ matrix.version }} (${{ matrix.machine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(inputs.versions || '["4.2","5.3"]') }}
+        machine: ${{ fromJSON(inputs.machines || '[0,1,2,3]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries Blender needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 \
+            libgl1 libegl1 libgl1-mesa-dri
+      - id: resolve
+        run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
+      - uses: actions/cache@v4
+        with:
+          path: ~/blender-dl
+          key: blender-tarball-${{ steps.resolve.outputs.filename }}
+      - id: blender
+        run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
+      - run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Fail each line once
+        env:
+          EXE: ${{ steps.blender.outputs.exe }}
+          ACTIONS: ${{ inputs.actions }}
+          LIMIT: ${{ inputs.limit || '0' }}
+          SHARD: ${{ matrix.machine }}/${{ strategy.job-total }}
+          VERSIONS: ${{ inputs.versions || '["4.2","5.3"]' }}
+        run: |
+          n=$(python -c "import json,os;print(int(os.environ['SHARD'].split('/')[1])//len(json.loads(os.environ['VERSIONS'])))")
+          python tools/chaos_lines.py --blender "$EXE" --actions "$ACTIONS" --limit "$LIMIT" \
+            --shard "${{ matrix.machine }}/$n" --out chaos-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chaos-${{ matrix.version }}-${{ matrix.machine }}
+          path: chaos-out
+  table:
+    if: always()
+    needs: lines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chaos-*
+          path: all
+      - run: python3 tools/chaos_lines.py --report all

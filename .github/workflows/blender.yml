@@ -29,6 +29,12 @@ on:
         description: 'Run the window probe (Xvfb, software OpenGL)'
         type: boolean
         default: true
+      chaos:
+        description: 'Only tools/chaos_lines.py: "all" or a comma list of its actions (empty = the normal tests)'
+        default: ''
+      chaos_limit:
+        description: 'chaos: at most this many injections per action and machine (0 = every line)'
+        default: '0'
   push:
     paths:
       - "hindsight/**"
@@ -44,7 +50,14 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
+  chaos:
+    if: github.event.inputs.chaos != '' && github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/chaos-lines.yml
+    with:
+      actions: ${{ github.event.inputs.chaos }}
+      limit: ${{ github.event.inputs.chaos_limit }}
   binary:
+    if: github.event_name == 'push' || github.event.inputs.chaos == ''
     name: Blender ${{ matrix.version }} (Linux binary)
     runs-on: ubuntu-latest
     timeout-minutes: 180
