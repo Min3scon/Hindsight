@@ -148,7 +148,8 @@ use the Ponytail and CodeOptiX repositories to optimise; rewrite in Rust.
   COVERAGE statuses are unchanged, and this build goes out on headless tests plus Cycles
   CPU renders that were looked at.
 - Three test cases can't pass here on any version: test_bl_metadata::test_opens_without_hindsight (needs
-  a Blender binary), test_bl_t1_migrate (needs .tmp/old/b1.zip), and anything that draws.
+  a Blender binary), test_bl_t1_migrate (needs .tmp/old/b1.zip; corrected 2026-12-21: it
+  needs only the git history and runs on every version), and anything that draws.
 - The venvs also have the optional `lz4` package, which the owner's Blender doesn't: it showed a real bug
   (a damaged lz4 frame raised instead of being refused).
 
