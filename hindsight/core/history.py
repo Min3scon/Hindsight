@@ -224,6 +224,7 @@ class History:
         self.sums = {}          # target -> {position id: [{channel: checksum}, one per mesh its state was of there]}, this session
         self.loose = set()      # targets whose mesh isn't what their state says: the next jump writes them whole
         self.off = {}           # target -> its values on screen, where Blender's undo left some no position has
+        self.at = {}            # target -> id of the position its state is of, where that isn't the cursor's (deleted, see datarec.follow)
         self.half = set()       # targets a jump that raised can have left half crossed: checked before anything else
         self.first = 0          # id of position 0: the seq of the last step dropped before it
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
@@ -296,7 +297,7 @@ class History:
         self.entries = []
         self.cursor = 0
         self.morph_target = None
-        self.sums, self.loose, self.half, self.off = {}, set(), set(), {}
+        self.sums, self.loose, self.half, self.off, self.at = {}, set(), set(), {}, {}
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]

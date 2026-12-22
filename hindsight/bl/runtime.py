@@ -1836,6 +1836,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
         log.warn(STOPPED_TEXT)
     before = h.cursor
+    datarec.rejoin(h, states)
     changes = {}
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)

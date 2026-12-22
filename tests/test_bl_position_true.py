@@ -12,8 +12,9 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import datarec, idmap, joinsep, runtime
+from hindsight.bl import datarec, idmap, joinsep, multires, prefs, runtime
 from hindsight.core import globaltl
+from tests.test_bl_multires import visit
 
 C = bpy.context
 FAILED = []      # one short line each: the runner shows only the end of what a file prints
@@ -313,10 +314,19 @@ def join_other(ob):
     assert joinsep.join_with_history(C) is True
 
 
-def multires_level(ob):
+def multires_visit(ob):
+    """One visit of Sculpt Mode on a Multires mesh (tests/test_bl_multires.py), and its step"""
+    prefs.FORCE["record_multires"] = True
+    multires.SETTLE[0] = 0.0
     C.view_layer.objects.active = ob
     ob.modifiers.new("Multires", "MULTIRES")
     bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+    H.enter(ob, "SCULPT")
+    runtime._tick_once()
+    H.enter(ob, "OBJECT")
+    runtime._tick_once()
+    visit(ob, 1)
+    assert any((e.meta.get("extra") or {}).get("multires") for e in runtime.history_of(ob).entries), "no multires step"
 
 
 def deleted_after(kind, special):
@@ -345,7 +355,7 @@ def deleted_after(kind, special):
         h = d.hist("Ball")
         assert d.look("Ball") == screen, f"{kind}: Blender's undo gave something else"
         print(f"FACT {kind}: cursor {h.cursor} of {len(h.entries)}, want {n}, away {h.away()}, off {list(h.off.values())}"[:300])
-        assert h.away() or h.cursor == n, f"{kind}: cursor {h.cursor}, want {n}, and nothing says so"
+        assert h.cursor == n and not h.away(), f"{kind}: cursor {h.cursor}, want {n}, changed since: {h.away()}"
         d.change("location")
         assert [h._id(p) for p in range(n + 1)] == ids and len(h.entries) == n + 1, \
             f"{kind}: {n} steps and one change, now {len(h.entries)}"
@@ -363,7 +373,12 @@ def test_deleted_after_a_join():
 
 
 def test_deleted_after_a_multires_step():
-    deleted_after("multires", multires_level)
+    was = multires.SETTLE[0]
+    try:
+        deleted_after("multires", multires_visit)
+    finally:
+        prefs.FORCE["record_multires"] = None
+        multires.SETTLE[0] = was
 
 
 def test_a_deleted_scene_after_a_jump():
