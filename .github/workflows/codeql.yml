@@ -18,6 +18,7 @@ on:
     branches: [ "claude/lucid-brahmagupta-9gsdsn" ]
   schedule:
     - cron: '20 20 * * 4'
+  workflow_dispatch:
 
 jobs:
   analyze:
@@ -50,6 +51,8 @@ jobs:
         - language: python
           build-mode: none
         - language: rust
+          build-mode: none
+        - language: csharp
           build-mode: none
         # CodeQL supports the following values keywords for 'language': 'actions', 'c-cpp', 'csharp', 'go', 'java-kotlin', 'javascript-typescript', 'python', 'ruby', 'rust', 'swift'
         # Use `c-cpp` to analyze code written in C, C++ or both
