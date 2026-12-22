@@ -15,7 +15,7 @@ import time
 
 import bpy
 
-from ..core.history import DATA_MARK, MeshState, WrongBase
+from ..core.history import DATA_MARK, MeshState
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
@@ -1725,7 +1725,7 @@ def _on_undo(direction: str):
         for hid, (cb, ca, *_ids) in j["hists"].items():
             h, was = rt.reg().histories[hid], cb if j["undone"] else ca
             h.cursor = cb if not j["undone"] else ca
-            follow(h, was, h.members)
+            forget_gone(h, was)
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
@@ -1751,9 +1751,12 @@ def _on_undo(direction: str):
         if h is not None and h.uid in jumped:
             st.values = vals                # its mesh state was read again above
             h.off.pop(uid, None)
-            h.at.pop(uid, None)
             continue
         idb = idmap.find(uid)
+        if h is not None and is_back(h, uid):
+            st, vals = read_back(h, uid, idb)
+            todo.setdefault(h.uid, (h, {}))[1][uid] = (st, vals, None, None, None)
+            continue
         mesh_step, read = None, False
         me = left.get(uid)
         if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode in ("OBJECT", "EDIT") and st.counts \
@@ -1763,8 +1766,6 @@ def _on_undo(direction: str):
             read = True
             rt._NATIVE_PENDING.discard(uid)
         if h is not None:
-            if not st.values and not rt._scene_history(h):
-                st.values = vals                # never read: nothing to compare with yet (a scene: it wasn't there)
             todo.setdefault(h.uid, (h, {}))[1][uid] = (st, vals, mesh_step, read, me)
             continue
         st.values = vals
@@ -1772,15 +1773,16 @@ def _on_undo(direction: str):
             rt._apply_to_state(st, mesh_step)
     for h, found in todo.values():
         here = h.cursor
-        lost = [] if rejoin(h, found) else [u for u in found if h.at.pop(u, None) is not None]
-        for u in lost:
-            found[u][0].values = found[u][1]        # its state is of no position any more: read again, and said below
         p = position_of(h, {u: f[:3] for u, f in found.items()}, direction)
         if p is not None:
             h.cursor = p
         if h.cursor != here:
             moved.add(h.uid)
+            forget_gone(h, here)
         for uid, (st, vals, mesh_step, read, me) in found.items():
+            if read is None:
+                take_back(h, uid, st, vals, p)
+                continue
             # the state is always the cursor's: it takes over what is on screen only with a position that fits
             if p is None and _off(st, vals):
                 h.off[uid] = vals
@@ -1797,7 +1799,6 @@ def _on_undo(direction: str):
                 h.settle(uid, st)
                 if h.uid in moved:
                     h.note(uid, st)         # a step of values alone: its mesh is the recorded one there too
-        h.off.update((u, found[u][1]) for u in lost)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
@@ -1897,42 +1898,69 @@ def only_left(h, uid: str, st, step) -> bool:
     return uid in h.loose and uid in _LEFT and _after(st, step).checksums() == _LEFT[uid]
 
 
-def follow(h, was: int, members) -> None:
-    """The cursor went from was to where it is: so do the states of the members that aren't in Blender now (deleted),
-    or the undo that brings one back finds the state of another position. Values and mesh, nothing is written. A step
-    that needs Blender's data (another mesh) can't be crossed so: h.at says which position the state is of (rejoin)."""
-    rt, at = _rt(), h.cursor
-    # a state without values was never read (deleted before the file was opened): it is read whole when it comes back
-    gone = {m: st for m in members if (st := rt._STATES.get(m)) is not None and st.values and m not in h.loose
-            and rt._find_any(m) is None}
-    if not gone or was == at:
+def forget_gone(h, was: int) -> None:
+    """The cursor went from was to where it is: a member that isn't in Blender now (deleted) has no state from here on.
+    It is read when it is back (come_back). A scene that isn't there has one: that is what is recorded there."""
+    rt = _rt()
+    if h.cursor != was and not rt._scene_history(h):
+        for m in h.members:
+            if m in rt._STATES and rt._find_any(m) is None:
+                del rt._STATES[m]
+                h.loose.discard(m)
+                h.off.pop(m, None)
+
+
+def is_back(h, uid: str) -> bool:
+    """Is uid in Blender again (or not read since the file was opened), with no state?"""
+    st = _rt()._STATES.get(uid)
+    return (st is None or not st.values) and not _rt()._scene_history(h)
+
+
+def read_back(h, uid: str, idb) -> tuple:
+    """(state, values on screen) of an object that is back: its mesh as it is, its values those the steps say it has at
+    the cursor (the last one recorded before it, or the first one after it), so position_of can look for its step."""
+    st = baseline(idb, uid)
+    vals, known = st.values, set()
+    st.values = dict(vals)
+    for new, entries in ((1, h.entries[:h.cursor][::-1]), (0, h.entries[h.cursor:])):
+        for e in entries:
+            for r in e.load().records:
+                for k, change in r.changes.items() if r.target == uid else ():
+                    if (r.adapter, k) not in known:
+                        known.add((r.adapter, k))
+                        st.values.pop((r.adapter, k), None)
+                        if change[new] is not MISSING:
+                            st.values[(r.adapter, k)] = change[new]
+    return st, vals
+
+
+def take_back(h, uid: str, st, vals: dict, p) -> None:
+    """st becomes the state of position p, the cursor's; None: no step has what is on screen, and the next jump makes the
+    cursor's again (History.check) and writes it whole."""
+    if p is not None:
+        st.values = vals
+        h.off.pop(uid, None)
+        if uid not in h.loose:
+            h.note(uid, st)
         return
-    loose, states = set(h.loose), {m: st for m, st in gone.items() if m not in h.at}
-    try:
-        if not rt._plays_alone(h, min(was, at), max(was, at)):
-            raise WrongBase
-        h.cursor = was
-        h.goto(at, states, final=False)
-    except WrongBase:
-        h.at.update(dict.fromkeys(states, h._id(was)))      # its state stays where it was
-    h.cursor, h.loose = at, loose
-    for m in gone:
-        if h.at.get(m) == h._id(at):
-            del h.at[m]
+    h.off[uid] = vals
+    if st.counts and h.sums.get(uid):
+        h.loose.add(uid)
+        h.half.add(uid)
+        _LEFT[uid] = st.checksums()
 
 
-def rejoin(h, uids) -> bool:
-    """The cursor goes to the position the states of uids were left at (see follow). False: they aren't all of one."""
-    ids = {h.at.get(u) for u in uids}
-    if ids <= {None}:
-        return True
-    p = next((p for p in range(len(h.entries) + 1) if {h._id(p)} == ids), None)
-    if p is None:
-        return False
-    h.cursor = p
-    for u in uids:
-        del h.at[u]
-    return True
+def come_back(h, states: dict) -> None:
+    """Before a jump: the members of states that are back are read, and the cursor goes to the step they are at."""
+    back = {m: read_back(h, m, idb) for m in states if is_back(h, m) and (idb := _rt()._find_any(m)) is not None}
+    if not back:
+        return
+    states.update((m, st) for m, (st, _v) in back.items())
+    p = position_of(h, {m: (*back.get(m, (st, h.off.get(m, st.values))), None) for m, st in states.items()}, "undo")
+    if p is not None:
+        h.cursor = p
+    for m, (st, vals) in back.items():
+        take_back(h, m, st, vals, p)
 
 
 def _off(st, vals: dict) -> dict:
@@ -1947,10 +1975,14 @@ def position_of(h, found: dict, direction: str) -> int | None:
     values on screen, the step from its state's mesh to the one on screen). Of two as near, the way Blender went: after a
     step that returned to an earlier state both can fit."""
     off = {u: _off(st, vals) for u, (st, vals, _m) in found.items()}
-    if not any(off.values()) and all(m is None for _s, _v, m in found.values()):
+    # whose mesh isn't the one on screen: a step says so, or (read when it came back) not one it had here
+    away = {u for u, (st, _v, m) in found.items()
+            if m is not None or st.at != (h.uid, h._id(h.cursor)) and h.sums.get(u) and u not in h.loose
+            and not h.fits(u, h.cursor, st)}
+    if not any(off.values()) and not away:
         return h.cursor
     sums = {u: (st if m is None else _after(st, m)).checksums().items() for u, (st, _v, m) in found.items()}
-    ways = [_walk(h, found, {u: dict(d) for u, d in off.items()}, sums, way)
+    ways = [_walk(h, found, {u: dict(d) for u, d in off.items()}, set(away), sums, way)
             for way in ((1, -1) if direction == "redo" else (-1, 1))]
     while ways:
         for w in list(ways):
@@ -1962,10 +1994,9 @@ def position_of(h, found: dict, direction: str) -> int | None:
     return None
 
 
-def _walk(h, found: dict, off: dict, sums: dict, way: int):
+def _walk(h, found: dict, off: dict, away: set, sums: dict, way: int):
     """Position by position from the cursor, the way given: the position if it fits, else -1. off: uid -> the values that
-    differ from the screen there, kept up to date from the records of each step crossed."""
-    away = {u for u, (_s, _v, m) in found.items() if m is not None}     # whose mesh isn't the one on screen there
+    differ from the screen there, away: whose mesh isn't the one there, both kept up to date step by step."""
     first, p = set(found), h.cursor
     while 0 <= (i := p if way > 0 else p - 1) < len(h.entries):
         e, p = h.entries[i], p + way

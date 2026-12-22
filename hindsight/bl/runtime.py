@@ -1827,13 +1827,9 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             continue
         if ob is not None:
             states[m] = ensure_state(ob)
-            if not states[m].values:            # never read (it was gone when the file was opened): whole, not only
-                states[m] = datarec.baseline(ob, m)     # the few values of the steps crossed
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
-    before, left = h.cursor, [m for m in states if m in h.at]
-    if left and datarec.rejoin(h, states):              # Blender kept them as they were when they were deleted: put back whole
-        h.off.update(dict.fromkeys(left, {}))
-        h.loose.update(m for m in left if states[m].counts)
+    before = h.cursor
+    datarec.come_back(h, states)
     datarec.put_back(h)
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     lo, hi = h.reach()
@@ -1913,7 +1909,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
-    datarec.follow(h, before, [m for m in h.members if m not in states])
+    datarec.forget_gone(h, before)
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
         entry = acc["hists"].setdefault(h.uid, [before, h.cursor, h._id(before), h._id(h.cursor)])
