@@ -533,6 +533,14 @@ def made_again(uid: str):
     return _load_snapshot(uid, rec, {}, None) if rec else None
 
 
+def _only_kept_use(idb, depth=3) -> bool:
+    """#385: everything that uses idb is an object a jump left in the file, in no scene (or such an object's data):
+    it goes with them, and is nothing to tell the user about."""
+    users = bpy.data.user_map(subset=[idb]).get(idb) or ()
+    return bool(users) and all((KEPT in u) if isinstance(u, bpy.types.Object)
+                               else (depth > 0 and _only_kept_use(u, depth - 1)) for u in users)
+
+
 def flush_loose_removals() -> bool:
     """D152: end of a jump: remove the datablocks it went back (or forward) over the making of, unless
     something uses them now (never a datablock an object or scene uses: it is said in a note).
@@ -548,7 +556,7 @@ def flush_loose_removals() -> bool:
             continue
         try:
             if not _unused(idb):
-                if not _kept_by_record(idb, kind):
+                if not _kept_by_record(idb, kind) and not _only_kept_use(idb):
                     log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")
                     stays = True
                 continue

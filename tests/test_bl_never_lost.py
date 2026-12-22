@@ -188,6 +188,28 @@ def test_added():
     check([make_all, edit()])
 
 
+def test_kept_objects_are_in_no_scene_and_make_no_note():
+    """What the history can't make again stays in the file when its making is undone: in no scene (so in no render
+    and no time lapse), and the data only it uses is nothing to tell the user about."""
+    from hindsight.bl import log
+    S.setup()
+    L.track_all()
+    L.tick_like("baseline")
+    at0 = L.max_seq()
+    make_all()
+    L.tick_like("made")
+    said, keep = [], log.warn
+    log.warn = said.append
+    try:
+        L.goto_after(at0)
+    finally:
+        log.warn = keep
+    kept = [o for o in D.objects if o.name.startswith("T_")]
+    assert kept, "nothing was kept: this test needs an object the history can't make again"
+    assert not [o.name for o in kept if o.users_scene or o.users_collection], "a kept object is still in a scene"
+    assert not [t for t in said if "can't be taken away" in t], said
+
+
 def test_duplicated():
     S.setup()
     make_all()
