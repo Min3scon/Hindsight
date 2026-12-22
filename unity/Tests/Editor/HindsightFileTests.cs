@@ -20,7 +20,8 @@ namespace Hindsight.Editor.Tests
     {
         // An asset that exists: the baseline policy turns a .hnd step of a missing scene into an asset-deleted marker.
         private static readonly string Scene = AssetDatabase.AssetPathToGUID("Packages/com.hindsight/package.json");
-        private const string TestFolder = "Assets/HS198Test";
+        // A new one for each test: Unity gives a scene made at a deleted one's path the same GUID, and the recycle bin keeps every run's files.
+        private string TestFolder;
         private string folder;
         private int savedEvery;
 
@@ -33,6 +34,7 @@ namespace Hindsight.Editor.Tests
         [SetUp]
         public void SetUp()
         {
+            TestFolder = "Assets/HS198Test" + Guid.NewGuid().ToString("N");
             folder = Path.Combine(Path.GetTempPath(), "hs198-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             Assert.IsNotEmpty(Scene);
@@ -341,6 +343,48 @@ namespace Hindsight.Editor.Tests
                 }
             }
             finally { Application.logMessageReceived -= Count; }
+        }
+
+        /// <summary>Delete a scene, make one in its place, then take the deleted one's history out of the recycle bin over
+        /// the new one's: every step of both is still somewhere, and the messages name the places.</summary>
+        [Test]
+        public void ADeletedScenesHistoryPutBackOverTheNewScenesLosesNeither()
+        {
+            CreateTestFolder();
+            string history = TestFolder + "/Level.hindsight", yours = TestFolder + "/Level (yours).hindsight", guid;
+            var said = new List<string>();
+            void Hear(string message, string stack, LogType type) => said.Add(message);
+            Application.logMessageReceived += Hear;
+            try
+            {
+                using (var writer = new EngineStepWriter(Journal))
+                {
+                    guid = DeletedScene(writer, TestFolder + "/Level.unity", out Action putBack); // 5 steps in the file, 3 only in the journal
+                    putBack(); // a scene at the same path has the same GUID
+                    writer.Baseline(guid, Grid(3));
+                    writer.Write(JournalTests.Move(guid, "o1", 1));
+                    writer.Write(JournalTests.Move(guid, "o1", 2));
+                    writer.Saved(guid);
+                    File.Delete(history); // "Replace the file in the destination"
+                    Assert.AreEqual(1, PutBackFromTheRecycleBin(Path.GetFullPath(history)));
+                    byte[] old = File.ReadAllBytes(history);
+                    writer.Write(JournalTests.Move(guid, "o1", 3));
+                    writer.Saved(guid);
+                    CollectionAssert.AreEqual(old, File.ReadAllBytes(history), "the file put back is not overwritten");
+                    Assert.IsTrue(File.Exists(yours), "the new scene's history is beside it");
+                }
+                using (var writer = new EngineStepWriter(Journal))
+                {
+                    Assert.AreEqual(5, writer.StepCount(guid), "the deleted scene's saved steps are the scene's again");
+                    Assert.AreEqual(3, writer.ReadBack().Count(r => r.SceneId.StartsWith(guid + "~")), "its other steps are kept in the journal");
+                }
+                File.Delete(history);
+                File.Move(yours, history); // what the message says to do
+                using (var writer = new EngineStepWriter(Journal)) Assert.AreEqual(3, writer.StepCount(guid), "the new scene's steps are all in its file");
+                Assert.AreEqual(1, said.Count(m => m.Contains("back without its .hindsight file")), "says where the old steps are");
+                Assert.AreEqual(1, said.Count(m => m.Contains("Level (yours).hindsight")), "says where the new steps are");
+            }
+            finally { Application.logMessageReceived -= Hear; }
         }
 
         [Test]
@@ -857,9 +901,9 @@ namespace Hindsight.Editor.Tests
         private static List<HistoryRecord> Records(HindsightFileContents contents, string sceneId)
             => Enumerable.Range(0, contents.Steps.Count).Select(i => contents.RecordAt(i)).ToList();
 
-        private static void CreateTestFolder()
+        private void CreateTestFolder()
         {
-            if (!AssetDatabase.IsValidFolder(TestFolder)) AssetDatabase.CreateFolder("Assets", "HS198Test");
+            if (!AssetDatabase.IsValidFolder(TestFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(TestFolder));
         }
 
         private static SceneStep WithAsset(SceneStep step, string guid)
