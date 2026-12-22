@@ -67,11 +67,17 @@ namespace Hindsight.Editor
             if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Hindsight restores the scene in Edit Mode only.");
             Scene scene = LoadedScene(sceneId);
             if (HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
+            string shown = writer.BranchOf(sceneId);
+            int at = writer.Position(sceneId);
             if (RecordUnwatchedEdits) HindsightSceneCapture.CheckEveryObject();
             HindsightSceneCapture.CommitNow();
+            // Back in the history, a step made just now starts a branch: a later step is still one of the branch it was asked for on.
+            string To() => branch ?? (step > at ? shown : writer.BranchOf(sceneId));
+            HindsightAssetHistory.TakeInOutside(writer.AssetsBetween(sceneId, writer.BranchOf(sceneId), writer.Position(sceneId), To(), step),
+                writer.AssetsBetween(sceneId, To(), step, writer.BranchOf(sceneId), writer.Position(sceneId)), writer.AllAssets);
             string fromBranch = writer.BranchOf(sceneId);
             int from = writer.Position(sceneId);
-            branch = branch ?? fromBranch;
+            branch = To();
             step = Math.Max(0, Math.Min(step, writer.StepCount(sceneId, branch)));
             if (branch == fromBranch && step == from) return;
 
@@ -303,7 +309,10 @@ namespace Hindsight.Editor
                 GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id);
             });
-            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step), false);
+            var assets = writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step);
+            // No step can be made in the middle of an Undo: what another program changed is left as it is and named (#423).
+            HindsightAssetHistory.TakeInOutside(assets, writer.AssetsBetween(jump.scene, branch, step, writer.BranchOf(jump.scene), writer.Position(jump.scene)), writer.AllAssets, false);
+            HindsightAssetHistory.Restore(assets, false);
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;

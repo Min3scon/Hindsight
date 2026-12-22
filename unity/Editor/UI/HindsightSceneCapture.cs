@@ -125,6 +125,28 @@ namespace Hindsight.Editor
         /// <summary>The name of the step that records what changed on an object while it was left out (#271).</summary>
         public const string ChangesWhileExcluded = "Changes While Excluded";
 
+        /// <summary>The name of the step that records what another program changed in the project's assets (#423).</summary>
+        public const string ChangesOutside = "Changes Outside Unity";
+
+        /// <summary>The assets <paramref name="report"/> notes become one step of their own (#423). False, and nothing is
+        /// noted, when no step can be made now.</summary>
+        internal static bool RecordOutside(Action report)
+        {
+            if (!Active || !IsCaptureScene(SceneManager.GetActiveScene())) return false;
+            Timed(() =>
+            {
+                CommitPending();
+                report();
+                pending = true;
+                pendingGroup = -1;
+                pendingSerial = ++operationSerial;
+                pendingName = ChangesOutside;
+                CommitPending();
+                operationSerial++;
+            });
+            return true;
+        }
+
         /// <summary>An asset changed (#195): it joins the current operation's step. False when nothing is being recorded.</summary>
         internal static bool AssetChanged()
         {
