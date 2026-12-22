@@ -322,6 +322,22 @@ def test_draw_same_as_before():
 
 
 @_with_fakes
+def test_hint_fits_or_is_left_out():
+    """#336: in a narrow 3D view the hint started under the toolbar ("a stroke to start recording")."""
+    info = {"pos": 0, "len": 0, "cap": 10000, "global": False, "locked": False, "morph_target": None, "empty": True}
+    tw = len(S.HINT) * 6.5                      # as the blf recorder measures it
+    drawn = 0
+    for w in range(120, 700, 20):
+        for left, right in ((56.0, 0.0), (56.0, 250.0), (0.0, 0.0)):
+            log = _new_draw(_ctx(Region(w, 400, 7100), 1.0, left, right), info, Prefs(), None)
+            at = [c[2] for c in log if c[0] == "blf.position"]
+            room = w - left - right >= tw
+            assert len(at) == room and all(left <= x <= w - right - tw for x in at), (w, left, right, at)
+            drawn += room
+    assert drawn
+
+
+@_with_fakes
 def test_geometry_same_as_before():
     for w, h, scale, left, right in _SIZES:
         lay = S.layout(w, h, scale, Prefs(), (left, right, 0.0), 4)

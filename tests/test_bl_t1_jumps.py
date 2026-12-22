@@ -232,8 +232,23 @@ def test_a_redo_is_matched_on_meshes_too():
 def test_blender_undo_never_records_a_step():
     """D40: with Global Undo off a jump isn't on Blender's undo, so Blender's own Ctrl+Z in Edit Mode
     can land on an edit state that isn't next to Hindsight's place. It was recorded as a new step,
-    cutting off the steps after the cursor. Now the mesh is put back with a message, nothing is
-    recorded and no step is lost."""
+    cutting off the steps after the cursor. The mesh stays as Blender's undo left it, nothing is
+    recorded, no step is lost, and the slider still goes to exact recorded states."""
+    prefs = bpy.context.preferences.edit
+    said, flash = [], runtime.flash_status
+    runtime.flash_status = lambda *a, **k: said.append(a[0])
+    try:
+        for on in (False, True):
+            prefs.use_global_undo = on
+            said.clear()
+            _undo_off_the_path()
+            assert len(said) == (0 if on else 1), (on, said)
+    finally:
+        prefs.use_global_undo = True
+        runtime.flash_status = flash
+
+
+def _undo_off_the_path():
     H.fresh()
     T.build_scene()
     L.track_all()
@@ -248,6 +263,9 @@ def test_blender_undo_never_records_a_step():
     end = meshio.read_snapshot(e.data)
     runtime._goto_history(h, 1, True)                    # back over three Edit Mode steps
     at_one = meshio.read_snapshot(e.data)
+    runtime._goto_history(h, 2, True)
+    at_two = meshio.read_snapshot(e.data)
+    runtime._goto_history(h, 1, True)
     T.select("E")
     bpy.ops.object.mode_set(mode="EDIT")
     runtime.check_mode_transition()
@@ -260,8 +278,28 @@ def test_blender_undo_never_records_a_step():
     runtime._after_native_undo()
     assert len(h.entries) == n and h.cursor == 1, (len(h.entries), h.cursor, n)
     bpy.ops.object.mode_set(mode="OBJECT")
-    got = meshio.read_snapshot(e.data)
-    assert _digest(got) == _digest(at_one), "the mesh is back at the history's place"
+    runtime.check_mode_transition()                      # leaving Edit Mode isn't an edit either
+    assert len(h.entries) == n and h.cursor == 1, (len(h.entries), h.cursor, n)
+    assert _digest(meshio.read_snapshot(e.data)) == _digest(end), "Blender's undo was reversed"
+    runtime._goto_history(h, 2, True)
+    assert _digest(meshio.read_snapshot(e.data)) == _digest(at_two), "the slider went to a wrong state"
+    # again, then an edit by the user: one new step after the cursor, and back over it
+    runtime._goto_history(h, 1, True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    runtime.check_mode_transition()
+    with runtime.suspended():
+        bpy.ops.object.mode_set(mode="OBJECT")
+        meshio.write_snapshot(e.data, end)
+        bpy.ops.object.mode_set(mode="EDIT")
+    runtime._after_native_undo()
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.transform.translate(value=(0, 0, 1))
+    runtime.commit_edit(e, "Move")
+    assert len(h.entries) == 2 and h.cursor == 2, (len(h.entries), h.cursor)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    runtime.check_mode_transition()
+    runtime._goto_history(h, 1, True)
+    assert _digest(meshio.read_snapshot(e.data)) == _digest(at_one), "back over the new edit"
 
 
 for fn in (test_undo_and_redo_across_a_global_walk, test_a_jump_from_edit_mode_is_undone_in_one_go,
