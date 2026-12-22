@@ -1,6 +1,6 @@
 """#174: Create time lapse sets a compact video output, so the movie is small enough not to worry about.
 
-The owner's budgets for a ~3 minute time lapse: at most 10 MB at 720p, 50 MB at 1080p and 100 MB at 4K
+The owner's budgets for a ~3 minute time lapse: at most 10 MB at 720p, 50 MB at 1080p and 20 MB at 4K
 (bench/bench_video_size.py measures the real 3 minutes: 9.7 and 1.4 MB at 1080p, 30.7 and 4.2 MB at 4K, Blender default and
 ours, R109). Here: the settings
 Create time lapse leaves on the scene, and short time lapses rendered with them at 720p, 1080p and 4K, which must
@@ -21,7 +21,7 @@ from hindsight.bl import runtime
 C = bpy.context
 BUDGET_720P = 10e6 / 180         # bytes per second: 10 MB for 3 minutes
 BUDGET_1080P = 50e6 / 180
-BUDGET_4K = 100e6 / 180
+BUDGET_4K = 20e6 / 180
 SSIM_FLOOR = 0.99                # luma SSIM against the lossless render (0.9955 measured with CRF 26)
 # Blender's own FFmpeg Video output (4.2 to 5.3): the "before" of R097
 BLENDER_DEFAULT = {"format": "MKV", "codec": "H264", "constant_rate_factor": "MEDIUM", "ffmpeg_preset": "GOOD",
@@ -156,7 +156,7 @@ def test_the_budget_follows_the_resolution_and_the_length():
     """#174 (decision 28, as for Unity): a miss is told, so the budget is known per resolution tier and per second."""
     from hindsight.bl import movie
     H.fresh()
-    for (w, h), mb in (((1280, 720), 10), ((1920, 1080), 50), ((3840, 2160), 100), ((854, 480), 10)):
+    for (w, h), mb in (((1280, 720), 10), ((1920, 1080), 50), ((3840, 2160), 20), ((854, 480), 10)):
         assert movie.video_budget(_scene_at(w, h, 5400)) == mb * 1e6, (w, h)
     assert movie.video_budget(_scene_at(1280, 720, 2700)) == 5e6      # half the frames, half the bytes
     sc = _scene_at(1920, 1080, 5400)
