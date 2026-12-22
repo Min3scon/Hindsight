@@ -28,7 +28,6 @@ TMP = tempfile.mkdtemp(prefix="hindsight_recovery_faults_")
 def setup(recovery="INTERRUPTED"):
     H.fresh()
     SETTINGS.crash_recovery = recovery
-    SETTINGS.max_steps = 10000
     runtime.missing_message[0] = None
 
 
@@ -488,10 +487,8 @@ def run_session(seed, n_actions=24):
                 H.enter(ob, "SCULPT")
                 runtime.goto(C, rng.randint(0, len(h.entries)))
             elif a < 0.7:
-                SETTINGS.max_steps = rng.choice((3, 4, 10000))
                 if h is not None and h.enabled:
                     book.stroke(ob, rng.randrange(10 ** 6))
-                SETTINGS.max_steps = 10000
             elif a < 0.75 and h is not None:
                 H.enter(ob, "SCULPT")
                 runtime.delete_past(C, ob)

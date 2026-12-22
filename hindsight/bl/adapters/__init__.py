@@ -51,7 +51,7 @@ from .keys import (  # noqa: F401
 from .loose import (  # noqa: F401
     LOOSE_READ_MAX, _LOOSE_COLL, _LOOSE_GONE, _LOOSE_REC, _LOOSE_TURN, _PROP_COLLS, _TEXT_PROPS,
     _kept_by_record, _loose_mats, _loose_meta, _loose_owner, _make_loose_again, _queue_loose_removals,
-    _unused, flush_loose_removals, forget_loose_data, scene_loose, write_loose)
+    _unused, first_group_snapshots, flush_loose_removals, forget_loose_data, scene_loose, write_loose)
 from .materials import (  # noqa: F401
     _IFACE_SKIP, _ITEM_COLLS_SKIP, _ITEM_SKIP, _MAT_GROUPS, _MAT_OWNER_OF, _MAT_SKIP, _NODE_SKIP, _TREE_MAT,
     _groups_in_tree, _item_key, _node_items, _owned_refs, _set_socket, _sock_index, _socket_value,
@@ -63,11 +63,11 @@ from .membership import (  # noqa: F401
     _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)
 from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
-    after_mesh_write, drop_recreated_orphans, mesh_lists, write_mesh_lists)
+    after_mesh_write, drop_recreated_orphans, mesh_lists, shape_key_list, write_mesh_lists)
 from .modifiers import (  # noqa: F401
     MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401
-    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data,
+    OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data, finish_remade,
     _remove_object, object_body)
 from .particles import (  # noqa: F401
     _PART_SKIP, _particles, _physics, _set_physics, _set_physics_modifier, owned_particles,

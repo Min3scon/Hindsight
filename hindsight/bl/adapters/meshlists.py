@@ -26,24 +26,27 @@ def mesh_lists(ob) -> dict:
     if key is None:
         out["shapekeys"] = None
     else:
-        blocks = []
-        anim = animated_slots(key) if key.animation_data is not None else {}
-        for kb in key.key_blocks:
-            row = [kb.name] + [core.normalise(getattr(kb, f)) for f in _SK_FIELDS]
-            if anim:
-                pre = f'key_blocks["{bpy.utils.escape_identifier(kb.name)}"].'
-                for j, f in enumerate(_SK_FIELDS):
-                    if pre + f in anim:
-                        row[1 + j] = ANIMATED     # D124: keyed or driven, it follows the frame
-            row.append(kb.relative_key.name if kb.relative_key is not None else "")
-            blocks.append(row)
-        out["shapekeys"] = {"blocks": blocks, "use_relative": bool(key.use_relative),
-                            "active": int(ob.active_shape_key_index),
-                            "only": bool(ob.show_only_shape_key)}
+        out["shapekeys"] = dict(shape_key_list(key, animated_slots(key) if key.animation_data is not None else {}),
+                                active=int(ob.active_shape_key_index), only=bool(ob.show_only_shape_key))
     return out
 
 
-_PENDING_UV: dict = {}       # object pointer -> UV map flags to set once the mesh is written
+def shape_key_list(key, anim=None) -> dict:
+    """A mesh's shape keys with their settings, as _write_shapekeys takes them (#163: without an object)."""
+    blocks = []
+    for kb in key.key_blocks:
+        row = [kb.name] + [core.normalise(getattr(kb, f)) for f in _SK_FIELDS]
+        if anim:
+            pre = f'key_blocks["{bpy.utils.escape_identifier(kb.name)}"].'
+            for j, f in enumerate(_SK_FIELDS):
+                if pre + f in anim:
+                    row[1 + j] = ANIMATED     # D124: keyed or driven, it follows the frame
+        row.append(kb.relative_key.name if kb.relative_key is not None else "")
+        blocks.append(row)
+    return {"blocks": blocks, "use_relative": bool(key.use_relative)}
+
+
+_PENDING_UV: dict = {}       # object session_uid -> UV map flags to set once the mesh is written
 
 
 def write_mesh_lists(ob, values: dict) -> None:
@@ -66,12 +69,12 @@ def write_mesh_lists(ob, values: dict) -> None:
         _fill_made(ob, made)
     uv = values.get("uvmaps")
     if isinstance(uv, list):
-        _PENDING_UV[ob.as_pointer()] = uv
+        _PENDING_UV[ob.session_uid] = uv
 
 
 def after_mesh_write(ob) -> None:
     """UV maps are attributes of the mesh, written after the data: their flags go on now."""
-    uv = _PENDING_UV.pop(ob.as_pointer(), None)
+    uv = _PENDING_UV.pop(ob.session_uid, None)
     if not uv or ob.data is None:
         return
     layers = ob.data.uv_layers

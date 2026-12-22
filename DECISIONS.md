@@ -125,6 +125,15 @@ as the only persistent state. Decisions taken for that plan:
 - Work is done by at most four agents at a time (two bursts of ten hit the usage limit); the main
   session reviews, re-runs the tests and merges. Nothing counts as done on an agent's word.
 
+## Movie Mode decisions 14 and 18 (#283, recommendations applied 2026-12-20)
+
+- 14: the Movie Mode panel switch can only switch Movie Mode off (greyed while off, `ui_panel.py`);
+  Create time lapse is the only way to switch it on. Test: `test_panel_switch_only_switches_movie_mode_off`.
+- 18: both #107 bugs are fixed before release by #108's commits (stroke at the end moves the Step value;
+  a change still settling, or an operator that just ended, is recorded before a jump). The two tests the
+  first patch broke, `test_save_and_reload` and `test_crash_recovery_replays_the_visits`, pass on all five
+  Blenders.
+
 ## Beta 3 job (owner, 2026-11-18, in a cloud sandbox)
 
 Owner's requests, in order: Movie Mode camera that has the whole model in frame, good lighting even
@@ -528,7 +537,7 @@ Checklist items that were checked and are NOT the cause:
 12. **Shift+D duplicate** starts its own, empty history (it is not a copy of the original's history).
 13. **Changes made outside recording modes** (e.g. Object Mode operations that alter the mesh) are
     recorded as one "Changes Outside History" step when the object next enters Sculpt/Vertex Paint.
-14. **Memory limit** default 4096 MB covers all histories; oldest steps (by global sequence) evicted first.
+14. **Memory limit** default 4096 MB covers all histories; past it a warning shows and nothing is dropped (decision 3, #283; was: oldest steps evicted first).
 15. **Sidecar folder** name: `<blend name>_hindsight` next to the .blend. Missing-folder message:
     "Undo History Not Found".
 16. **Morph History** respects the sculpt mask (masked areas are not morphed).

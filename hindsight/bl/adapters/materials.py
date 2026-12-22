@@ -179,6 +179,8 @@ def write_interface(ng, rows) -> None:
         except Exception as e:
             log.error_once(("iface", str(e)), f"could not restore a group input or output: {e}", e)
     order = [have[r[4]] for r in rows if r[0] == "SOCKET" and r[4] in have]
+    if [x.identifier for x in iface.items_tree if x.item_type == "SOCKET"] == [x.identifier for x in order]:
+        order = []                       # (a position counts within the panel: never moved without need)
     for pos, it in enumerate(order):
         try:
             if it.position != pos:

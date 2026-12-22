@@ -116,6 +116,7 @@ INV_LOOSE = "@inv:loose"   # the ids of the texts, unused materials and worlds t
 INV_GROUPS = "@inv:groups"  # the same for the node groups no object uses (D133)
 # D154: file-level datablocks (images, palettes, actions nothing uses...) as .blend snapshots, made again from them
 SNAP_PREFIX = "@ls:"       # [collection, DNA id, the snapshot's blocks but its DNA (zstd, base64), name, fake user]
+                           # (a node group's: of its sockets and panels only, which come last in the list; #426)
 DNA_PREFIX = "@dna:"       # DNA id -> the DNA block those snapshots were written with (zstd, base64): kept once
 
 

@@ -23,9 +23,9 @@ from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import queue_left
+from .loose import _make_loose_again, queue_left, queue_left_group
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -80,14 +80,31 @@ class ObjectAdapter(Adapter):
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
                 out[DATA_PREFIX + k] = v      # the mesh's (curve's, light's, ...) own, with its owner
+            key = getattr(d, "shape_keys", None)
+            if key is not None:             # #360: they go with the mesh
+                props = _part("the shape keys' custom properties", id_props, key,
+                              animated_paths(key) if key.animation_data is not None else None)
+                for k, v in (props if props is not _FAILED else {}).items():
+                    out[SK_PREFIX + k] = v
         return out
+
+    def changed(self, path: str, old, new) -> bool:
+        if path.startswith(MOD_PREFIX) and isinstance(old, dict) and isinstance(new, dict):
+            # #442: a modifier's own properties that are true or false come back from a file as 1 or 0 (4.2)
+            old, new = ({**r, "custom": {k: int(v) if isinstance(v, bool) else v for k, v in r["custom"].items()}}
+                        if isinstance(r.get("custom"), dict) else r for r in (old, new))
+        return super().changed(path, old, new)
 
     def write(self, idb, values: dict, recorded=None) -> None:
         _OBMAT_CACHE.pop(idb.session_uid, None)
         _EXT_CACHE.pop(idb.session_uid, None)
+        if any(path.startswith(NG_PREFIX) for path in values):
+            _make_loose_again(values, recorded)       # #360: all of them before one is written (a group in a group)
         for path, v in values.items():          # D126: node groups before the modifiers using them
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
                 write_group(path[len(NG_PREFIX):], v)
+            elif path.startswith(NG_PREFIX):
+                queue_left_group(path[len(NG_PREFIX):])
             elif path.startswith(PART_PREFIX) and isinstance(v, dict):     # D137
                 st = idmap.find(path[len(PART_PREFIX):])
                 if st is not None:
@@ -147,8 +164,18 @@ class ObjectAdapter(Adapter):
                 write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
+        kv = {k[len(SK_PREFIX):]: v for k, v in values.items() if k.startswith(SK_PREFIX)}
+        key = getattr(idb.data, "shape_keys", None) if kv else None
+        if key is not None and idb.data.library is None:
+            write_id_props(key, kv)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
             write_settings(idb, values[SETTINGS_KEY], owner=idb)
+        b = values.get(DATA_PREFIX + BONES, MISSING)
+        if b is not MISSING and idb.type == "ARMATURE":
+            write_bones(idb, b)                 # D129: the bones before their pose; both before
+                                                # the drivers on them (#360: a bone's constraint)
+        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
+            write_pose(idb, values[POSE_KEY])
         for path, v in values.items():          # D120: the actions, then which one it plays
             if path.startswith(ACT_PREFIX) and v is not MISSING:
                 write_action(path, v)
@@ -166,11 +193,6 @@ class ObjectAdapter(Adapter):
                 m = idmap.find(mu)
                 if m is not None and getattr(m, "node_tree", None) is not None and k == ANIM_KEY:
                     write_anim(m.node_tree, v)
-        b = values.get(DATA_PREFIX + BONES, MISSING)
-        if b is not MISSING and idb.type == "ARMATURE":
-            write_bones(idb, b)                 # D129: the bones before their pose
-        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
-            write_pose(idb, values[POSE_KEY])
 
 
 def object_body(ob) -> dict:
@@ -219,11 +241,25 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "Volume": lambda n, v: bpy.data.volumes.new(n),
            "Curve": lambda n, v: bpy.data.curves.new(n, type="CURVE"),
            "SurfaceCurve": lambda n, v: bpy.data.curves.new(n, type="SURFACE"),
-           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT")}
+           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT"),
+           "Armature": lambda n, v: bpy.data.armatures.new(n),
+           "Curves": lambda n, v: bpy.data.hair_curves.new(n),
+           "PointCloud": lambda n, v: bpy.data.pointclouds.new(n)}
+_REMAKE["GreasePencil"] = _REMAKE["GreasePencilv3"] = (     # Blender 4.3 to 4.5 have both kinds
+    lambda n, v: getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils).new(n))
+# their shape is only in what their object records: a second copy in each body would double big hair and drawings
+_SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM, "GreasePencil": GEOM, "GreasePencilv3": GEOM}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
                                  "FONT", "LIGHT", "VOLUME"})
+
+
+def _shape_recorded(t, uid) -> bool:
+    """The record of the object uid holds the shape of its data of type t (bones, points, strokes)."""
+    from .. import runtime
+    st = runtime._STATES.get(uid)
+    return st is not None and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict)
 
 
 def _data_body(d) -> dict:
@@ -232,17 +268,19 @@ def _data_body(d) -> dict:
     t = d.bl_rna.identifier
     out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
            "data_props": id_props(d)}
-    geo = geometry_of(d)
+    geo = geometry_of(d) if t not in _SHAPE_RECORDED else None
     if geo is not None:
         out["data_geom"] = geo
     return out
 
 
-def _remake_data(body):
+def _remake_data(body, uid):
     t = body.get("data_type")
     make = _REMAKE.get(t)
     if make is None:
         return None
+    if t in _SHAPE_RECORDED and not _shape_recorded(t, uid):
+        return None                 # finish_remade writes it; without it the object would come back empty, unsaid
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):
@@ -275,6 +313,33 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+_REMADE: dict = {}         # uid of object data _recreate_object made again -> its mesh snapshot (None: no mesh)
+
+
+def finish_remade(obs) -> None:
+    """#360: the data of these objects, just made again, may be new too: a body holds its settings and shape only.
+    The rest (shape keys, vertex groups, custom properties, drivers and animation) is what the object that records
+    the data holds. After every object is there: drivers and modifiers point to others. A material, node group,
+    action or particle settings still in the file stay as they are: they may have been changed since."""
+    from .. import datarec, meshio, runtime
+    remade = dict(_REMADE)
+    _REMADE.clear()
+    for ob in obs:
+        du = idmap.uid_of(ob.data) if ob.data is not None else None
+        st = runtime._STATES.get(idmap.uid_of(ob))
+        if du not in remade or st is None or st.values.get(("rna", "data")) != du:
+            continue
+        paths: dict = {}
+        for aid, path in st.values:
+            if aid != "rna" and not (path.startswith("@") and
+                                     idmap.find(path.partition(":")[2].partition("|")[0]) is not None):
+                paths.setdefault(aid, set()).add(path)
+        datarec.write(ob, st, paths)
+        if remade[du] is not None:
+            meshio.write_extras(ob, ob.data, {k: a for k, a in remade[du].arrays.items()
+                                              if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))})
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
@@ -291,9 +356,12 @@ def _recreate_object(scene, uid, body, snap):
         if body.get("data"):
             data[idmap.UID_PROP] = body["data"]
             idmap.note(data, body["data"])
+            _REMADE[body["data"]] = snap
     if data is None and body.get("data_type"):
         try:
-            data = _remake_data(body)                # D122: its data left the file: made again
+            data = _remake_data(body, uid)                # D122: its data left the file: made again
+            if data is not None and body.get("data"):
+                _REMADE[body["data"]] = None
         except Exception as e:
             log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
