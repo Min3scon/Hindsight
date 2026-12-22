@@ -155,10 +155,11 @@ def _attrs_of(owner) -> dict:
 
 def _write_attrs(owner, want: dict) -> None:
     # D192: an attribute of a type that is never recorded (STRING, INT16_2D) isn't the record's to remove
-    for a in [a for a in owner.attributes
-              if a.name not in want and not a.name.startswith(".") and a.data_type in _ATTR_KEY]:
+    # by name: removing one moves the others in memory before 5.0, so a list of them goes stale
+    for name in [a.name for a in owner.attributes
+                 if a.name not in want and not a.name.startswith(".") and a.data_type in _ATTR_KEY]:
         try:
-            owner.attributes.remove(a)
+            owner.attributes.remove(owner.attributes[name])
         except Exception:
             pass
     for name, (domain, dtype, vals) in want.items():
