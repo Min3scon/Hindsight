@@ -306,7 +306,7 @@ namespace Hindsight.Editor.Tests
             yield return null;
 
             // A new editor session keeps no SessionState (the key is the recorder's), and the scene is read again.
-            SessionState.EraseString("Hindsight.ObjectRestored." + made.GetInstanceID());
+            SessionState.EraseString("Hindsight.ObjectRestored." + SessionId.Of(made));
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return null;
             scene = EditorSceneManager.OpenScene(ReopenPath, OpenSceneMode.Single);

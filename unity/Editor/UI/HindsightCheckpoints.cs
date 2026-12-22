@@ -1445,7 +1445,7 @@ namespace Hindsight.Editor
     public sealed class SceneRebuild : IDisposable
     {
         private readonly Dictionary<string, GameObject> objects = new Dictionary<string, GameObject>(StringComparer.Ordinal);
-        private readonly Dictionary<int, string> ids = new Dictionary<int, string>();
+        private readonly Dictionary<SessionId, string> ids = new Dictionary<SessionId, string>();
         private SceneState built = new SceneState();
         private readonly bool live;
         private readonly Func<string, GameObject> findLive;
@@ -1475,7 +1475,7 @@ namespace Hindsight.Editor
         {
             if (gameObject == null) return string.Empty;
             if (live) return idOfLive(gameObject);
-            return ids.TryGetValue(gameObject.GetInstanceID(), out string id) ? id : string.Empty;
+            return ids.TryGetValue(SessionId.Of(gameObject), out string id) ? id : string.Empty;
         }
 
         public GameObject Find(string objectId)
@@ -1510,7 +1510,7 @@ namespace Hindsight.Editor
                     else
                     {
                         objects[id] = gameObject;
-                        ids[gameObject.GetInstanceID()] = id;
+                        ids[SessionId.Of(gameObject)] = id;
                     }
                     fresh.Add(id);
                 }
@@ -1545,7 +1545,7 @@ namespace Hindsight.Editor
                 if (gameObject != null)
                 {
                     if (live) Undo.DestroyObjectImmediate(gameObject);
-                    else { ids.Remove(gameObject.GetInstanceID()); UnityEngine.Object.DestroyImmediate(gameObject); }
+                    else { ids.Remove(SessionId.Of(gameObject)); UnityEngine.Object.DestroyImmediate(gameObject); }
                 }
                 objects.Remove(id);
             }
