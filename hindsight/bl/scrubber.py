@@ -595,12 +595,24 @@ TEXT_COL = (1.0, 1.0, 1.0, 0.9)
 TEXT_COL_LOCKED = (0.6, 0.6, 0.6, 0.8)
 
 
+def _draw_notice(context):
+    """#489: what isn't recorded right now, above the slider's place (also when there is no slider)."""
+    text = guard.notice()
+    if text:
+        s = _ui_scale(context)
+        blf.size(0, 12 * s)
+        blf.color(0, *TEXT_COL)
+        blf.position(0, 20 * s, 90 * s, 0)
+        blf.draw(0, text)
+
+
 def _draw(context):
     region = context.region
     if region is None or region.type != 'WINDOW':
         return
     info = slider_info(context)
     guard.mark_ok("slider")
+    _draw_notice(context)
     if not info:
         return
     prefs = _prefs(context)

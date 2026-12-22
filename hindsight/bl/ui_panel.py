@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import guard, slider_prop
+from . import guard
 from .notice import ISSUES_URL
 from .prefs import draw_scrubber_props, get_prefs
 from .ctx import active_object as _ctx_active
@@ -167,12 +167,15 @@ def _startup_errors():
 def _draw_problems(layout, context, units=None):
     """A short box when part of the add-on is switched off or failed to start."""
     failed = guard.failed()
-    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT]
+    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT and not guard.keeps(name)]
     soft = [lbl for name, lbl, _, _ in failed if name in guard.SOFT and name != "registration"]
     start = _startup_errors()
-    if not (off or soft or start):
+    kept = guard.notice()
+    if not (off or soft or start or kept):
         return
     box = layout.box()
+    if kept:
+        wrap(box, context, kept, 'ERROR', units)
     if start:
         wrap(box, context, "Some parts did not start: " + ", ".join(start) + ".", 'ERROR', units)
     if off:
@@ -297,8 +300,8 @@ def _draw_slider(layout, context, info, units=None):
     back = row.row(align=True)
     back.enabled = pos > 0
     _operator(back, "hindsight.step_back", "", 'TRIA_LEFT', native_fallback=False)
-    if hasattr(wm, slider_prop.shown()):
-        row.prop(wm, slider_prop.shown(), text="", slider=True)
+    if hasattr(wm, "hindsight_step"):
+        row.prop(wm, "hindsight_step", text="", slider=True)
     else:
         row.label(text=f"{pos} / {n}")
     fwd = row.row(align=True)

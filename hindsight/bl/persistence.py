@@ -127,6 +127,10 @@ BIG_RECORD_DEFAULT = 4 << 20     # a step held with this many bytes or more is j
 BIG_RECORD = [BIG_RECORD_DEFAULT]
 _JW = {"q": None, "thread": None, "error": None}
 _JLOCK = threading.Lock()        # one writer at a time into the journal file
+# #489: records that couldn't be written, oldest first. Later ones wait behind them (replay needs them in order)
+# until all can be written or a save starts the journal again.
+# shortcut: held in memory without a limit, set one if a disk that stays full for hours runs Blender out of memory
+_BACKLOG: list = []
 
 
 def _writer_loop(q) -> None:
@@ -136,12 +140,17 @@ def _writer_loop(q) -> None:
             if item is None:
                 return
             j, rtype, header, fn = item
+            if _BACKLOG:
+                _BACKLOG.append(item[1:])
+                continue
             payload = fn() if fn is not None else b""
             with _JLOCK:
-                if not j.closed:
-                    j.append(rtype, header, payload)
-                    j.flush(fsync=False)
+                if j is None or j.closed:
+                    raise OSError("the journal is closed")
+                j.append(rtype, header, payload)
+                j.flush(fsync=False)
         except Exception as e:
+            _BACKLOG.append(item[1:])
             _JW["error"] = e
         finally:
             q.task_done()
@@ -164,7 +173,7 @@ def drain_journal_writer() -> None:
         q.join()
     e, _JW["error"] = _JW["error"], None
     if e is not None:
-        log.error_once(("journal_writer", str(e)), f"crash-recovery journal error: {e}", e)
+        guard.fail("journal", e, "write", "write")
 
 
 def _stop_journal_writer() -> None:
@@ -236,18 +245,54 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         note = getattr(p, "note_activity", None)
         if note is not None:
             note()
-    j = _J["journal"]
-    if j is None or j.closed:
-        j = _open_journal("" if _J["unsaved"] else _current_blend())
-    header = dict(header, s=_J["sid"])
-    q = _JW["q"]
-    if (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
-        _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
+    item = (rtype, dict(header, s=_J["sid"]), payload_fn)
+    if _writer_busy():
+        _writer_queue().put((_J["journal"], *item))
         return
-    payload = payload_fn() if payload_fn is not None else b""
-    with _JLOCK:
-        j.append(rtype, header, payload)
-        j.flush(fsync=False)
+    _BACKLOG.append(item)
+    if guard.due("journal", "write"):
+        write_backlog()
+
+
+def _writer_busy() -> bool:
+    q = _JW["q"]
+    return q is not None and q.unfinished_tasks > 0
+
+
+def write_backlog() -> None:
+    """Write every record that waits, oldest first. The first that can't be written stays, and all after it."""
+    e, _JW["error"] = _JW["error"], None
+    try:
+        if e is not None:
+            raise e
+        if _BACKLOG:
+            j = _J["journal"]
+            if j is None or j.closed:
+                _J["journal"] = None          # (closed by an error: its file stays)
+                j = _open_journal("" if _J["unsaved"] else _current_blend())
+            if any(getattr(fn, "size", 0) >= BIG_RECORD[0] for _t, _h, fn in _BACKLOG):
+                items = _BACKLOG[:]
+                _BACKLOG.clear()
+                for item in items:
+                    _writer_queue().put((j, *item))       # R079: encoded and written by the helper
+                return                                    # (retry_journal sees how it went)
+            while _BACKLOG:
+                rtype, header, fn = _BACKLOG[0]
+                payload = fn() if fn is not None else b""
+                with _JLOCK:
+                    j.append(rtype, header, payload)
+                    j.flush(fsync=False)
+                del _BACKLOG[0]
+        guard.worked("journal", "write")
+    except Exception as e:
+        guard.fail("journal", e, "write", "write")
+
+
+def retry_journal() -> None:
+    """From the timer (#489): what couldn't be written is tried again, also when nothing more is recorded."""
+    if (_BACKLOG or _JW["error"] is not None or guard.waiting("journal", "write")) and not _writer_busy() \
+            and guard.due("journal", "write"):
+        write_backlog()
 
 
 def _new_session() -> None:
@@ -255,15 +300,22 @@ def _new_session() -> None:
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
     _J["sid"] = uuid.uuid4().hex[:12]
+    _BACKLOG.clear()
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    j.append("SAVE", {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None,
-                      "s": _J["sid"]})
-    j.flush(fsync=True)
+    _BACKLOG.clear()             # the saved history holds those steps
+    head = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
+    try:
+        j.append("SAVE", head)
+        j.flush(fsync=True)
+    except Exception:
+        _BACKLOG.append(("SAVE", head, None))
+        raise
+    guard.worked("journal", "write")
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -1013,6 +1065,7 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
+    runtime.journal_retry = retry_journal
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
@@ -1048,4 +1101,5 @@ def unregister() -> None:
             hl.remove(fn)
     if runtime.journal_hook is _on_journal:
         runtime.journal_hook = None
+        runtime.journal_retry = None
     _close_journal(remove_untitled=True)
