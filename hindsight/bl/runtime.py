@@ -1559,8 +1559,7 @@ def _after_mesh_write(ob) -> None:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
 
 
-STOPPED_TEXT = ("The jump stopped at a step saved by a newer Hindsight: every step undoes and redoes itself, so "
-                "this one can't be crossed. Update Hindsight to go past it")
+STOPPED_TEXT = "You can't go {way} past step {n}: a newer Hindsight saved a step there that this version can't read"
 
 
 def _multires_stops(h, pos: int) -> list:
@@ -1675,9 +1674,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
-    lo, hi = h.reach()
-    if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
-        log.warn(WALL_TEXT if is_wall(h.entries[lo - 1 if pos < lo else hi]._bc[0]) else STOPPED_TEXT)
+    if not _TOLD[0] and (why := _refused(h, pos)):
+        _TOLD[0] = True                        # once per drag, not per frame
+        log.warn(why)
+        flash_status("Hindsight: " + why, 10.0)
     before = h.cursor
     changes = {}
     wrote_data = False
@@ -1795,6 +1795,8 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
+    if not compared:
+        _TOLD[0] = False
     if stroke_running():
         log.warn("history jump skipped: a stroke is still in progress")
         return
@@ -2107,7 +2109,7 @@ def scrub_info(context, cached: bool = False):
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "global": False,
+        return {"pos": h.cursor, "len": len(h.entries), "reach": h.reach(), "global": False,
                 "locked": locked, "morph_target": h.morph_target}
     except Exception:
         return None
@@ -2227,8 +2229,26 @@ OUTSIDE_RECORD_TEXT = ("What this file notes about {name} can't be read, so you 
 OPENING_MAX = 256 << 20     # bytes of steps unpacked to compare a file with its history, all objects together, ...
 OPENING_MESHES = 8          # ... and this many times the size of each mesh as it is now
 OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and four times the size of the file itself
-WALL_TEXT = ("The jump stopped at \"Changed outside Hindsight\": the mesh was changed there while Hindsight wasn't "
-             "running, so the steps on the other side don't fit it")
+WALL_TEXT = ("You can't go {way} past step {n}: the mesh was changed outside Hindsight there, so the steps {side} it "
+             "don't fit")
+_TOLD = [False]             # was the refusal of this drag said already?
+
+
+def _refused(h, pos: int) -> str:
+    """Why no jump of h gets to pos, in one sentence; "" when one does."""
+    lo, hi = h.reach()
+    pos = max(0, min(pos, len(h.entries)))
+    if lo <= pos <= hi:
+        return ""
+    back = pos < lo
+    text = WALL_TEXT if is_wall(h.entries[lo - 1 if back else hi]._bc[0]) else STOPPED_TEXT
+    return text.format(way="back" if back else "forward", n=lo if back else hi, side="before" if back else "after")
+
+
+def refusal(context, pos: int) -> str:
+    """_refused for the active object. The global timeline has no position out of reach."""
+    h = None if use_global(context) else history_of(_ctx_active(context))
+    return _refused(h, pos) if h is not None else ""
 
 
 def _append_outside(h, step) -> None:

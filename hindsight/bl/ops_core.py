@@ -58,6 +58,10 @@ class HINDSIGHT_OT_goto(bpy.types.Operator):
     bl_description = "Jump to a step in the history"
     position: bpy.props.IntProperty(name="Position", default=0, min=0)
 
+    @classmethod
+    def description(cls, context, properties):
+        return runtime.refusal(context, properties.position) or cls.bl_description
+
     def execute(self, context):
         runtime.goto(context, self.position, final=True)
         return {'FINISHED'}
