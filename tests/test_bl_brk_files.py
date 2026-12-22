@@ -6,6 +6,7 @@ kept in .npy files. A case fails when a step is missing or plays back another sh
 Child processes (`-- child ...`) are real second Blenders, killed for real.
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import contextlib
 import glob
 import json
 import random
@@ -21,10 +22,11 @@ import numpy as np
 
 import tests.harness as H
 import tests.runner as R
-from hindsight.bl import persistence, runtime
+from hindsight.bl import guard, persistence, runtime
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
+summary = []                                    # printed last: the log's tail holds every result
 SEED = int(os.environ.get("BRK_SEED", "1"))
 
 
@@ -224,6 +226,38 @@ def test_append_and_link_from_a_file_of_the_same_origin():
     assert n == 4, f"4 steps made, {n} there; notes {said}"
 
 
+def test_append_everything_from_an_unrelated_file_with_history():
+    d = tmp()
+    a, b = os.path.join(d, "a.blend"), os.path.join(d, "b.blend")
+    ob, sa = start("A", 300)
+    for s in (1, 2):
+        stroke(ob, s, sa)
+    save(a)
+    ob, sb = start("B", 500)
+    stroke(ob, 11, sb)
+    save(b)
+    stroke(ob, 12, sb)
+    obj_mode()
+    with bpy.data.libraries.load(a) as (src, dst):      # Hindsight's own Text comes along too
+        dst.objects, dst.scenes, dst.texts = list(src.objects), list(src.scenes), list(src.texts)
+    got = next(o for o in dst.objects if o.name.startswith("A"))
+    if C.scene.collection.objects.get(got.name) is None:
+        C.scene.collection.objects.link(got)
+    name, sa = got.name, [co(got)]
+    for how in ("save", "crash"):
+        for nm, sh, s in (("B", sb, 13), (name, sa, 3)):
+            obj_mode()
+            C.view_layer.objects.active = bpy.data.objects[nm]
+            stroke(bpy.data.objects[nm], s + 50 * (how == "crash"), sh)
+        if how == "save":
+            save(b)
+        else:
+            crash()
+        said = opened(b)
+        n = play(sb, "B"), play(sa, name)
+        assert n == (len(sb) - 1, len(sa) - 1) and said == [], (how, n, len(sb) - 1, len(sa) - 1, said)
+
+
 def test_compression_switched_between_saves():
     p = os.path.join(tmp(), "a.blend")
     ob, sh = start()
@@ -328,6 +362,74 @@ def test_flipped_bytes_never_change_a_step_silently():
     assert opened_n and not bad, bad
 
 
+def run_cut(p, q, log):
+    """Unsaved steps on p, then the cut file q is opened; the session on p must come through it."""
+    H.fresh()
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    got = {"opened": False, "n": 0, "said": [], "error": "", "back": -1}
+    try:
+        opened(p)
+        sh = on_disk(log)
+        stroke(bpy.data.objects["A"], 101, sh)
+        obj_mode()
+        try:
+            got["said"] = opened(q)
+            got["opened"] = True
+        except RuntimeError:
+            stroke(bpy.data.objects["A"], 102, sh)
+            crash()
+            got["said"] = opened(p)
+        got["n"] = play(sh)
+        got["back"] = len(sh) - 1
+    except Exception as e:
+        got["error"] = f"{type(e).__name__}: {e}"
+    with open(os.path.join(log, "out.json"), "w", encoding="utf-8") as fh:
+        json.dump(got, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os._exit(0)
+
+
+def truncated(compress):
+    """A .blend cut short (a copy that stopped, a full stick, a power cut) opened over a session with unsaved steps."""
+    p, log = base()
+    raw_p = os.path.join(os.path.dirname(p), "whole.blend")
+    opened(p)
+    save(raw_p, compress=compress)
+    crash()
+    H.fresh()
+    with open(raw_p, "rb") as fh:
+        raw = fh.read()
+    bad = []
+    for cut in (0, 7, len(raw) // 3, 2 * len(raw) // 3, len(raw) - 2000, len(raw) - 30):
+        q = os.path.join(os.path.dirname(p), f"cut{cut}.blend")
+        with open(q, "wb") as fh:
+            fh.write(raw[:cut])
+        out = os.path.join(log, "out.json")
+        if os.path.exists(out):
+            os.remove(out)
+        mine = os.path.join(os.path.dirname(p), f"mine{cut}.blend")    # a path, so a journal, of its own
+        shutil.copyfile(p, mine)
+        code = child("cut", mine, q, log).wait(timeout=120)
+        if not os.path.exists(out):
+            bad.append((cut, f"Blender ended ({code})"))
+            continue
+        with open(out, encoding="utf-8") as fh:
+            got = json.load(fh)
+        summary.append(f"BRK note cut at {cut} of {len(raw)}: {got}")
+        if got["error"] or not (got["n"] == got["back"] or got["said"]):
+            bad.append((cut, got))
+    assert not bad, bad
+
+
+def test_truncated_file():
+    truncated(False)
+
+
+def test_truncated_compressed_file():
+    truncated(True)
+
+
 def refused(make_ro, undo_ro, d):
     """A save Blender refuses must leave the session, the file and the journal whole."""
     p = os.path.join(d, "a.blend")
@@ -363,14 +465,16 @@ def test_read_only_folder():
     refused(lambda p: os.chmod(os.path.dirname(p), 0o555), lambda p: os.chmod(os.path.dirname(p), 0o755), tmp())
 
 
-def test_disk_full():
+@contextlib.contextmanager
+def small_disk():
+    """A 6 MB disk of its own; full(path) leaves no room on it, room(path) gives it back."""
     d = tmp()
     if os.name == "nt" or subprocess.run(["sudo", "-n", "mount", "-t", "tmpfs", "-o", "size=6m", "tmpfs", d],
                                          stderr=subprocess.DEVNULL).returncode:
         raise R.Skip("needs a small tmpfs (sudo)")
     fill = os.path.join(d, "fill")
 
-    def full(_p):
+    def full(_p=None):
         with open(fill, "wb", buffering=0) as fh:
             try:
                 while fh.write(b"x" * 4096) == 4096:
@@ -378,9 +482,57 @@ def test_disk_full():
             except OSError:
                 pass
     try:
-        refused(full, lambda _p: os.remove(fill), d)
+        yield d, full, lambda _p=None: os.remove(fill)
     finally:
         subprocess.run(["sudo", "-n", "umount", "-l", d])
+
+
+def test_disk_full():
+    with small_disk() as (d, full, room):
+        refused(full, room, d)
+
+
+def journal_disk_full(save_after):
+    """Only the crash journal's disk is full: the session goes on, and what a crash then loses is said."""
+    p = os.path.join(tmp(), "a.blend")
+    where = persistence.journal_dir
+    with small_disk() as (jd, full, room):
+        ob, sh = start()
+        failed = guard.failed()
+        persistence._close_journal()
+        persistence.journal_dir = lambda: jd
+        try:
+            stroke(ob, 1, sh)
+            save(p)
+            stroke(ob, 2, sh)
+            full()
+            for i in range(20):                 # more than the slack of the journal's last block
+                stroke(ob, 10 + i, sh)
+            persistence.drain_journal_writer()
+            told = [t for _s, t in runtime.load_notes] + [f[:3] for f in guard.failed() if f not in failed]
+            assert play(sh) == 22
+            room()
+            if save_after:
+                save(p)
+                stroke(bpy.data.objects["A"], 50, sh)
+            crash()
+            said = opened(p)
+            n = play(sh)
+            summary.append(f"BRK note journal's disk full: {n} of {len(sh) - 1} came back; told while it was "
+                           f"full: {told}; on opening: {said}")
+            assert n == len(sh) - 1 or (said and not save_after), \
+                f"{n} of {len(sh) - 1} came back; told while it was full: {told}; on opening: {said}"
+        finally:
+            persistence._close_journal()
+            persistence.journal_dir = where
+
+
+def test_journal_disk_full_then_a_crash():
+    journal_disk_full(False)
+
+
+def test_journal_disk_full_then_a_save_and_a_crash():
+    journal_disk_full(True)
 
 
 # ------------------------------------------------------------------------------- real processes
@@ -529,8 +681,9 @@ if __name__ == "__main__":
     if "child" in sys.argv:
         if "flip" in sys.argv:
             run_flip(*sys.argv[sys.argv.index("flip") + 1:])
+        if "cut" in sys.argv:
+            run_cut(*sys.argv[sys.argv.index("cut") + 1:])
         run_child(*sys.argv[sys.argv.index("child") + 1:])
-    summary = []
     for fn_name, fn in list(globals().items()):
         if fn_name.startswith("test_"):
             print("---", fn_name, flush=True)
@@ -545,5 +698,5 @@ if __name__ == "__main__":
                 print("FAIL", fn_name)
                 R.failures.append(fn_name)
                 summary.append(f"BRK BROKE {fn_name}: {type(e).__name__}: {e}"[:480])
-    print("\n".join(summary))              # last, so the log's tail holds every result
+    print("\n".join(summary))
     R.finish()
