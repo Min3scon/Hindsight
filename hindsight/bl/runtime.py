@@ -1026,7 +1026,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     _NATIVE_PENDING.discard(uid)
     if step is None and h is not None and full:
         h.loose.discard(uid)                 # the mesh is what its state says again
-    if step is None:
+    if step is None or h is not None and not native and datarec.only_left(h, uid, st, step):
         return None
     was = bool(_DYN_LAST.get(uid))
     if dyn or was:                           # D145: going back and forward puts Dyntopo on or off with it
@@ -1071,7 +1071,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
         if _undo:
-            h.loose.add(uid)      # its state stays the recorded one: the next jump writes the mesh whole
+            datarec.leave_loose(h, uid, st, step, obj)
             return None
     if h is not None:
         fut = h.future_count()
@@ -1486,6 +1486,8 @@ def _after_native_undo() -> None:
         moved = datarec.on_undo(UNDO_DIRECTION[0]) or set()
     except Exception as e:
         log.error_once(("datarec_undo", str(e)), f"data recorder error after undo: {e}", e)
+        for h in _REG.histories.values():
+            h.loose.update(m for m in h.members if m in _STATES and _STATES[m].counts)   # not looked at: written whole
     obj = _active()
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
@@ -1495,7 +1497,7 @@ def _after_native_undo() -> None:
         if obj_uid(obj) in _STATES:
             commit(obj, _undo=True)
     elif obj is not None and obj.type == "MESH" and obj.mode == "EDIT" and edit_steps_on(obj):
-        if obj_uid(obj) in _STATES:
+        if obj_uid(obj) in _STATES and not (h is not None and obj_uid(obj) in h.loose):
             commit_edit(obj, "Edit")
 
 
@@ -1659,6 +1661,8 @@ def _hand_over(uid: str, ob, states: dict) -> None:
                 st = ensure_state(o, refresh=True)
                 if new in states:
                     states[new] = st
+                if (nh := _REG.history_for(new)) is not None:
+                    nh.note(new, st)
                 datarec._MESH_OF[new] = ptr
         else:
             del datarec._MESH_OWNER[ptr]
@@ -1729,19 +1733,30 @@ WRONG_BASE_TEXT = ("Nothing was moved: {name} was changed outside Hindsight's hi
                    "so going to that step would have damaged it.")
 
 
-def _bases_right(moves) -> bool:
+def changed_since(context, everywhere: bool) -> bool:
+    """Did Blender's undo leave a mesh that no step has? The next jump writes it whole."""
+    h = None if everywhere else history_of(_ctx_active(context))
+    return any(x.loose for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
+
+
+def _bases_right(moves, final: bool) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
-        for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA}:
+        for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose:
             ob = find_object(u)
-            if ob is None:
+            st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
+            if st is None:
                 continue
             try:
-                h.check(u, ensure_state(ob))
+                h.check(u, st)
             except WrongBase:
-                log.warn(WRONG_BASE_TEXT.format(name=ob.name))
+                text = WRONG_BASE_TEXT.format(name=ob.name if ob is not None else "an object")
+                log.warn(text)
+                if final and not bpy.app.background:
+                    bpy.context.window_manager.popup_menu(lambda menu, _c: menu.layout.label(text=text),
+                                                          title="Hindsight", icon="ERROR")
                 return False
     return True
 
@@ -1754,7 +1769,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     if acc is None:
         if _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))   # the step asked for can be one the edit dropped
-        if not _bases_right([(h, pos)]):
+        if not _bases_right([(h, pos)], final):
             return {}
         acc = _new_acc()
         changes = _goto_history(h, pos, final, acc)
@@ -1954,7 +1969,7 @@ def _goto(context, pos: int, final: bool) -> None:
         held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
         if acc is not None and _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))
-        if acc is None or _bases_right([(h, pos)]):
+        if acc is None or _bases_right([(h, pos)], final):
             _goto_history(h, pos, final, acc)
         if acc is not None:
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
@@ -2154,13 +2169,17 @@ def global_goto(context, g: int, final: bool = True) -> None:
         groups = _groups(vis)
         old = _gpos(vis, groups)
         moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
-    if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories]):
+    # an object whose mesh isn't its cursor's is written too when its own cursor doesn't move
+    going = {hid for hid, _cur in moves}
+    moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
+                       if h.loose and h.uid not in going)]
+    if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
         _reenter_edit(context, held)
         return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
     for hid, cur in moves:
         h = _REG.histories.get(hid)
-        if h is not None and h.cursor != cur:
+        if h is not None and (h.cursor != cur or h.loose):
             _goto_history(h, cur, final, acc)
     acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]     # D37: objects brought back get their references back
     p = _scene_props(context)
