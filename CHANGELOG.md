@@ -83,7 +83,7 @@ Faster and lighter:
 
 Fixed:
 
-- Unity: going to a step asks before it writes back a file that can run code when this computer didn't record it. A file another program changed in the meantime is left as it is.
+- Unity: going to a step asks before it writes back an asset version this computer didn't record, except ordinary pictures and sounds. One yes covers the whole history for everyday kinds such as prefabs and materials. A file another program changed in the meantime is left as it is. A folder linked into Assets takes back only what this computer recorded there.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.

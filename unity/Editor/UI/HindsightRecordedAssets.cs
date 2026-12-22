@@ -62,7 +62,7 @@ namespace Hindsight.Editor
 
         /// <summary>Asked about at all: everything but a picture or a sound that Unity itself reads. Not one an importer of
         /// the project or a package claims, for its ending or in its .meta. A backslash can spell the name.</summary>
-        internal static bool Guards(string path, byte[] meta) => Guards(path) || !Is(Media, path) || IsScriptRead(path) || IsScriptMeta(meta);
+        internal static bool Guards(string path, byte[] meta) => !Is(Media, path) || IsScriptRead(path) || IsScriptMeta(meta) || ThroughLink(path);
 
         private static bool Is(string[] kinds, string path) => Array.Exists(kinds, k => path.EndsWith(k, StringComparison.OrdinalIgnoreCase));
 
