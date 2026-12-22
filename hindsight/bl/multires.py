@@ -22,10 +22,9 @@ import bpy
 import numpy as np
 
 from ..core import codec
-from ..core.types import TOPO, Snapshot, Step, make_key
+from ..core.types import MR_KEY, TOPO, Snapshot, Step
 from .prefs import value as _pref
 
-MR_KEY = make_key("multires:blob", "POINT", "INT8")
 _BASE: dict = {}          # object uid -> (raw blob digest, compressed blob array) at the start of the visit
 _LEVEL: dict = {}         # object uid -> (levels, sculpt_levels, render_levels) seen while sculpting
 _PENDING: dict = {}       # uid -> time the visit began; its baseline is read again at the first tick after SETTLE
@@ -246,7 +245,10 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
-    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    st = runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    h = runtime.history_of(obj)
+    if r is not None and h is not None:
+        h.note(uid, st)
     _BASE[uid] = (digest, after)
     return r
 

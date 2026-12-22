@@ -1868,7 +1868,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             merged = _owner_merge(ob, target, st, mesh_keys, was.get(target), bool(acc and acc.get("ordered")),
                                   (h, b, acc["goals"]) if acc and "goals" in acc else None)
             if merged is not False:
+                alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
+                if alone and final and multires.MR_KEY not in st.light:
+                    h.note(target, st)          # the snapshot's mesh, read back
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)

@@ -17,7 +17,7 @@ from . import delta as _delta
 from . import native as _native
 from .step import is_unknown as _is_unknown
 from .types import (
-    DATA, DELTA, JOIN, MISSING, TOPO,
+    DATA, DELTA, JOIN, MISSING, MR_KEY, TOPO,
     ChannelDelta, DataChange, Entry, Snapshot, Step,
     key_dtype, key_width, split_key,
 )
@@ -333,6 +333,8 @@ class History:
 
     def note(self, target: str, st) -> None:
         """st and the mesh both hold target's data as recorded at the cursor: remember what that looks like."""
+        if MR_KEY in st.light:                   # a Multires snapshot alone isn't the mesh: noted when it is read back
+            return
         here = self._id(self.cursor)
         if not self.fits(target, self.cursor, st):
             self.sums.setdefault(target, {}).setdefault(here, []).append(st.checksums())
