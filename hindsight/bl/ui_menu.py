@@ -148,7 +148,7 @@ class HINDSIGHT_OT_morph_brush(_ObjectHistoryOp, bpy.types.Operator):
 class HINDSIGHT_OT_delete_past(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.delete_past"
     bl_label = "Delete earlier steps"
-    bl_description = "Delete this object's steps before the current one to free memory. Later steps stay. Can't be undone"
+    bl_description = "Delete this object's steps before the current one to free memory. Linked duplicates share them and lose them too. Later steps stay. Can't be undone"
     bl_options = {'REGISTER'}
 
     def invoke(self, context, event):
@@ -167,7 +167,7 @@ class HINDSIGHT_OT_delete_past(_ObjectHistoryOp, bpy.types.Operator):
 class HINDSIGHT_OT_reset_history(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.reset_history"
     bl_label = "Clear history"
-    bl_description = "Delete this object's history. The model stays as it is now. Can't be undone"
+    bl_description = "Delete this object's history. Linked duplicates share it and lose it too. The model stays as it is now. Can't be undone"
     bl_options = {'REGISTER'}
 
     def invoke(self, context, event):
@@ -199,11 +199,11 @@ class HINDSIGHT_OT_turn_off(_ObjectHistoryOp, bpy.types.Operator):
 class HINDSIGHT_OT_reset_and_turn_off(_ObjectHistoryOp, bpy.types.Operator):
     bl_idname = "hindsight.reset_and_turn_off"
     bl_label = "Clear and stop recording"
-    bl_description = "Delete this object's history and stop recording it. The model stays as it is. Can't be undone"
+    bl_description = "Delete this object's history and stop recording it. This also applies to its linked duplicates, which share the history. The model stays as it is. Can't be undone"
     bl_options = {'REGISTER'}
 
     def invoke(self, context, event):
-        return _confirm(self, context, event, "Delete this object's history and stop recording it? This can't be undone.")
+        return _confirm(self, context, event, "Delete this history, also for linked duplicates? This can't be undone.")
 
     def execute(self, context):
         _rt().reset_and_turn_off(context, _active_mesh(context))

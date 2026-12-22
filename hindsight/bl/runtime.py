@@ -2473,7 +2473,7 @@ def reset_all(context) -> None:
     tag_redraw_all()
 
 
-OUTSIDE_LABEL = "Changes Outside Hindsight"
+OUTSIDE_LABEL = "Changed outside Hindsight"
 OUTSIDE_BRIDGED_TEXT = ("{name} was changed while Hindsight wasn't running. Its history is kept, with that change "
                         "as one step.")
 OUTSIDE_REBUILT_TEXT = ("{name} was changed while Hindsight wasn't running. Its history goes on, with the change as "

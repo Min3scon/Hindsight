@@ -88,15 +88,12 @@ def report() -> dict:
     """What Remove Hindsight data would take out of this file."""
     from .persistence import TEXT_NAME
     ids = _ids_with_uid()
-    kinds = {}
-    for idb in ids:
-        kinds[type(idb).__name__] = kinds.get(type(idb).__name__, 0) + 1
     settings = [sc for sc in bpy.data.scenes if sc.library is None and _has_settings(sc)]
     keys = sum(len(_movie_fcurves(sc)) for sc in bpy.data.scenes if sc.library is None)
     files = folder_files()
     from . import rigmark
     movie_objects = sum(1 for ob in bpy.data.objects if ob.library is None and rigmark.is_rig(ob))
-    return {"ids": len(ids), "kinds": kinds, "settings": len(settings), "text": TEXT_NAME in bpy.data.texts,
+    return {"ids": len(ids), "settings": len(settings), "text": TEXT_NAME in bpy.data.texts,
             "keyframes": keys, "movie_objects": movie_objects, "folder": folder() if files else None,
             "folder_bytes": sum(os.path.getsize(f) for f in files),
             "steps": sum(len(h.entries) for h in runtime.reg().histories.values())}
@@ -108,12 +105,11 @@ def describe(r: dict) -> list:
     if r["steps"]:
         lines.append(f"All recorded history: {r['steps']} step{'s' if r['steps'] != 1 else ''}")
     if r["ids"]:
-        what = ", ".join(f"{n} {k.lower()}{'' if n == 1 else 'es' if k == 'Mesh' else 's'}" for k, n in sorted(r["kinds"].items()))
-        lines.append(f"The hidden id Hindsight put on {what}")
+        lines.append(f"Hindsight's hidden ids on {r['ids']} item{'s' if r['ids'] != 1 else ''}")
     if r["settings"]:
-        lines.append("Hindsight's settings in each scene, with the collection filter list")
+        lines.append("Hindsight's settings and collection filter in each scene")
     if r["text"]:
-        lines.append("The history saved in this .blend file (text .hindsight_history)")
+        lines.append("The history saved in this .blend file (.hindsight_history)")
     if r["keyframes"]:
         lines.append("Movie Mode keyframes")
     if r.get("movie_objects"):
@@ -199,7 +195,7 @@ class HINDSIGHT_OT_remove_data(bpy.types.Operator):
             mb = r["folder_bytes"] / 1e6
             self.layout.label(text=f"  {os.path.basename(r['folder'])} ({mb:.1f} MB)")
         self.layout.label(text="Your models and other settings stay as they are.")
-        self.layout.label(text="Save the file to finish. Your next sculpt stroke is recorded again.")
+        self.layout.label(text="Save the file to finish. Your next stroke is recorded again.")
 
     def execute(self, context):
         done = remove(self.delete_folder)
