@@ -10,6 +10,7 @@ import functools
 import time
 
 from . import log
+from .meshio import DamagedMesh
 
 # name -> label shown to the user
 LABELS = {
@@ -66,6 +67,8 @@ def fail(name, exc, where=""):
     text = f"{type(exc).__name__}: {exc}"
     label = LABELS.get(name, name)
     log.error_once((name, where, text), f"{label} failed{(' in ' + where) if where else ''}: {text}", exc)
+    if isinstance(exc, DamagedMesh):
+        return                  # the file's fault, not the feature's: it stays on for the other objects
     if name in SOFT:
         _FAILED[name] = (time.time(), text)
         return

@@ -147,6 +147,62 @@ def _set_ints(me, name: str, domain: str, dtype: str, count: int, arr, legacy, l
         legacy.foreach_set(legacy_prop, arr)
 
 
+class DamagedMesh(RuntimeError):
+    """The mesh's own numbers point outside it (a damaged file, a faulty script). It is not read."""
+
+
+_SOUND = set()      # (session_uid, element counts) of the meshes check_sound has found sound
+
+
+def _in_range(a, top: int) -> bool:
+    return not len(a) or (int(a.min()) >= 0 and int(a.max()) < top)
+
+
+def _sound_numbers(c, fo, ev, cv, ce) -> bool:
+    if c["FACE"] and (fo[0] != 0 or fo[-1] != c["CORNER"] or int(np.diff(fo).min()) < 3):
+        return False
+    return _in_range(ev, c["POINT"]) and _in_range(cv, c["POINT"]) and _in_range(ce, c["EDGE"])
+
+
+def is_sound(me) -> bool:
+    """Every edge, corner and face number points inside the mesh. Reads the stored numbers only: Blender
+    follows them without a check in all it derives (triangles, normals, BMesh)."""
+    c = counts(me)
+    n, corners, fo = c["FACE"], c["CORNER"], None
+    if n:
+        fo = np.empty(n + 1, np.int64)
+        starts = np.empty(n, np.int32)
+        me.polygons.foreach_get("loop_start", starts)
+        fo[:-1] = starts
+        fo[-1] = fo[-2] + me.polygons[n - 1].loop_total
+    return _sound_numbers(c, fo, _edge_verts(me, c["EDGE"]),
+                          _corner_ints(me, ".corner_vert", "vertex_index", corners),
+                          _corner_ints(me, ".corner_edge", "edge_index", corners))
+
+
+def trust(me) -> None:
+    """A mesh Blender itself just wrote from Edit Mode: its numbers are sound."""
+    _SOUND.add((me.session_uid, *counts(me).values()))
+
+
+def check_sound(me) -> None:
+    """DamagedMesh if the mesh can't be read safely. Looked at once per open and after a change of its element
+    counts, never per stroke. Nothing is repaired here: that can remove faces, so it is the user's to do."""
+    if (me.session_uid, *counts(me).values()) in _SOUND:
+        return
+    if not is_sound(me):
+        raise DamagedMesh(f"the mesh '{me.name}' is damaged")
+    trust(me)
+
+
+def read_sound(me, **kw):
+    """read_snapshot, or None for a damaged mesh: what goes with it is left out, as if the mesh were gone."""
+    try:
+        return read_snapshot(me, **kw)
+    except DamagedMesh:
+        return None
+
+
 def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
     """Where each face's corners start, and the corner count last (n_faces + 1 ints). R077: from Blender's
     triangles (a face of n corners is n - 2 triangles, whatever its shape), counted per face and summed:
@@ -179,6 +235,8 @@ def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
 
 
 def _topology_readers(me, c: dict) -> dict:
+    check_sound(me)         # every reading of a whole mesh comes through here
+
     def ev():
         return _edge_verts(me, c["EDGE"])
 
@@ -462,6 +520,11 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         readers[key] = lambda key=key: read_channel(me, key)
     if ob is not None:
         readers.update({k: (lambda a=a: a) for k, a in read_extras(ob, me).items()})
+    return digest(c, readers, algo)
+
+
+def digest(c: dict, readers: dict, algo: str) -> str:
+    """The fingerprint of a mesh with counts c whose arrays readers ({key: function}) give."""
     h = _hasher(algo)
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
@@ -505,6 +568,10 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     vertex group weights and shape keys are put back too (D43)."""
     c = snap.counts
     a = snap.arrays
+    # an older build could record a damaged mesh: such a step is never written (#355)
+    if not _sound_numbers(c, a.get(FACE_OFFSETS_KEY), a.get(EDGE_VERTS_KEY, ()),
+                          a.get(CORNER_VERT_KEY, ()), a.get(CORNER_EDGE_KEY, ())):
+        raise DamagedMesh(f"the saved shape of '{me.name}' is damaged")
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0
