@@ -13,9 +13,10 @@ from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
 from ..core.history import MeshState
 from ..core.registry import Registry, new_uid
+from ..core.step import SNAPSHOTS_KEY
 from ..core.store import Packer
 from ..core.types import (
-    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
+    JOURNAL_CODEC, SETTINGS, Snapshot, Step, DATA, DELTA, TOPO, CHANNEL_TYPES, split_key, key_width, key_dtype,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -167,10 +168,8 @@ def reg() -> Registry:
 def set_registry(r: Registry) -> None:
     global _REG
     _REG = r
-    MEMORY.update(estimate=0, evicted=0, warned=False)
+    MEMORY.update(estimate=0, over=False, warned=False)
     _GEN[0] += 1
-    if _CAPS_MEMO is not None:
-        _CAPS_MEMO.clear()
     _STATES.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
@@ -252,15 +251,27 @@ def obj_uid(obj, create: bool = False):
     return u
 
 
-def drop_unused_uids() -> int:
-    """D30: entering Sculpt, Vertex Paint or Edit Mode gives an object an id so a first stroke can be
-    recorded. If nothing was ever recorded with it (no history, not switched on, not referred to by
-    recorded data), take it off again, so saving a file without recording adds nothing to it."""
-    if not _FRESH_UIDS:
-        return 0
-    used = set(_REG.everything) | set(_REG.disabled) | set(idmap._owner)
+def ids_in_use() -> set:
+    """The ids a save may not take off for good: of a history (also an empty one), of an object switched on or
+    off, of the object whose mode is being recorded now (its next stroke is compared with the state kept under
+    that id), and, once something is recorded, the ids recorded data refers to."""
+    used = set(_REG.everything) | set(_REG.disabled)
     for h in _REG.histories.values():
         used.update(h.members)
+    if _REG.everything or _REG.disabled or any(h.entries for h in _REG.histories.values()):
+        used.update(idmap._owner)
+    if _TRACK["mode"] in TRACK_MODES:
+        used.add(_TRACK["uid"])
+    return used
+
+
+def drop_unused_uids() -> int:
+    """D30: entering Sculpt, Vertex Paint or Edit Mode gives an object an id so a first stroke can be
+    recorded. If that visit is over and nothing uses the id (ids_in_use), take it off again, so saving a
+    file without recording adds nothing to it."""
+    if not _FRESH_UIDS:
+        return 0
+    used = ids_in_use()
     n = 0
     for ob in bpy.data.objects:
         u = ob.get(UID_PROP) if ob.library is None else None
@@ -1136,17 +1147,15 @@ def confirm_truncate(obj) -> int:
 
 
 _ENFORCE_COUNT = [0]
-_CAPS_MEMO = None             # store.CapsMemo, made on first use (core.store is imported lazily here)
-# Memory accounting: "estimate" is an upper bound of the history size (new steps are added at their
-# unpacked size), so the exact (slower) check only runs when the limit might be crossed.
-MEMORY = {"estimate": 0, "evicted": 0, "warned": False}
-MEMORY_TEXT = ("Memory limit reached: the oldest steps are being dropped to stay under {limit} MB. "
-               "Raise the limit in Preferences if you want to keep more")
+MEMORY = {"estimate": 0, "over": False, "warned": False}
+MEMORY_TEXT = ("Memory limit passed: the history is using more than {limit} MB. Nothing is dropped. "
+               "Raise the limit in Preferences, or save and delete earlier steps to free memory")
 
 
-def _note_eviction(n: int) -> None:
-    MEMORY["evicted"] += n
-    if not MEMORY["warned"]:
+def _note_over_limit(over: bool) -> None:
+    """The exact size was measured: remember if it is over the limit; say so once."""
+    MEMORY["over"] = over
+    if over and not MEMORY["warned"]:
         MEMORY["warned"] = True
         text = MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
         log.warn(text)
@@ -1154,36 +1163,16 @@ def _note_eviction(n: int) -> None:
             flash_status("Hindsight: " + text, 15.0)
 
 
-def _journal_drop(h, n) -> None:
-    """The step cap or the memory limit dropped the n oldest steps of h: the crash journal has to
-    know, or recovery puts later steps in the wrong place."""
-    if n:
-        _journal("DROP", {"hist": h.uid, "n": int(n)})
-
-
-def _after_caps(drops, stats) -> None:
-    """The caps of a full pass have dropped steps (before any packing starts)."""
-    for x, n in drops:
-        _journal_drop(x, n)
-    if stats.get("memory_dropped"):
-        _note_eviction(int(stats["memory_dropped"]))
-
-
 def _enforce(h=None) -> None:
-    """Keep caps and tiers. Incremental per commit (O(1)); full rescans every 64 commits or when
-    the memory estimate crosses the limit, so recording cost does not grow with history length."""
+    """Keep tiers (packing). Incremental per commit (O(1)); a full pass every 64 commits or when
+    the memory estimate crosses the limit, so recording cost does not grow with history length.
+    Nothing is ever dropped: past the memory limit only a warning shows (decision 3, #283)."""
     try:
-        global _CAPS_MEMO
-        if _CAPS_MEMO is None:
-            _CAPS_MEMO = store.CapsMemo()
         _ENFORCE_COUNT[0] += 1
         if h is not None and h.entries:
             MEMORY["estimate"] += h.entries[-1].nbytes()
-        over_limit = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20)
-        if h is not None and _ENFORCE_COUNT[0] % 64 and not over_limit:
-            excess = len(h.entries) - SETTINGS.max_steps
-            if excess > 0:
-                _journal_drop(h, h.drop_oldest(excess))
+        crossed = MEMORY["estimate"] > int(SETTINGS.memory_limit_mb) * (1 << 20) and not MEMORY["over"]
+        if h is not None and _ENFORCE_COUNT[0] % 64 and not crossed:
             k = len(h.entries) - max(0, SETTINGS.raw_steps) - 1
             if k >= 0 and not h.entries[k].is_packed():
                 if packer is not None:
@@ -1192,10 +1181,9 @@ def _enforce(h=None) -> None:
                     h.entries[k].pack(SETTINGS.compression)
             return
         stats = {}
-        # S4-3: over the limit with nothing that may be dropped, a pass after one history changed
-        # only looks at that history (store.CapsMemo); otherwise every history is checked
-        store.enforce(_REG.all(), SETTINGS, packer, stats, _CAPS_MEMO, h, on_caps=_after_caps)
+        store.enforce(_REG.all(), SETTINGS, packer, stats)
         MEMORY["estimate"] = stats["total"]
+        _note_over_limit(stats["over_limit"])
     except Exception as e:
         log.error_once(("store", str(e)), f"history store error: {e}", e)
 
@@ -1570,6 +1558,63 @@ def _multires_stops(h, pos: int) -> list:
     return [stop] if stop is not None and delta else []
 
 
+OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
+                     "written, so '{owner}' keeps its changes of it")
+
+
+def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None | bool:
+    """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
+    the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
+    D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
+    of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
+    nothing is written. None: target's own state is written (nothing to merge)"""
+    owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
+    ost = _STATES.get(owner) if owner not in (None, target) else None
+    if ost is None:
+        return None
+    now, old, theirs = st.light, was.arrays, ost.light
+    if not st.removed and ost.counts == st.counts == was.counts and not any(
+            k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
+            or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
+        for k in keys:
+            i = np.flatnonzero(old[k] != now[k])
+            theirs[k][i] = now[k][i]
+        return ost
+    h = _REG.history_for(owner)
+    mine = ost.arrays
+    if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
+            or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
+        return False
+    ost.set_snapshot(st.to_snapshot())
+    return ost
+
+
+def _crossings(h, pos: int, states: dict, movers=()):
+    """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
+    which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
+    of the mesh it leaves, what is written after it of the mesh it starts. D233: each part with the mesh state of
+    each of movers before it (for _owner_merge)"""
+    es, fwd = h.entries, pos > h.cursor
+
+    def was():
+        return {m: states[m].to_snapshot() for m in movers}
+    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
+    for i in (sw if fwd else sw[::-1]):
+        b, w = h.cursor, was()
+        yield b, h.goto(i if fwd else i + 1, states, join_hook=_join_hook), w
+        h.goto(i + 1 if fwd else i, states, join_hook=_join_hook)
+        target = es[i].target
+        if target in states:            # D197: a DATA step with no records, so its state is set here
+            states[target].set_snapshot(es[i].load().extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
+        ob = find_object(target)
+        if fwd and ob is not None:
+            datarec._MESH_OF[target] = ob.data.as_pointer()
+        else:
+            datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
+    b, w = h.cursor, was()
+    yield b, h.goto(pos, states, join_hook=_join_hook), w
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1611,57 +1656,80 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     if final and not lo <= pos <= hi:          # once per jump, not per scrub frame
         log.warn(STOPPED_TEXT)
     before = h.cursor
-    changes = h.goto(pos, states, join_hook=_join_hook)
+    changes = {}
     wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = final and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
-    for target, keys in changes.items():
-        ob = _find_any(target)
-        st = states.get(target) or _STATES.get(target)
-        mesh_keys, data_keys = datarec.split_keys(keys)
-        if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
-            ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
-        if ob is None or st is None:
-            continue
-        if not isinstance(ob, bpy.types.Object):
-            if data_keys:
+    # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
+    # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
+    crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+    swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh") not in (None, "switched")}
+    movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
+    movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
+    for b, part, was in _crossings(h, pos, states, movers):
+        for target, keys in part.items():
+            changes.setdefault(target, set()).update(keys)
+            ob = _find_any(target)
+            st = states.get(target) or _STATES.get(target)
+            mesh_keys, data_keys = datarec.split_keys(keys)
+            if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
+                ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
+            if ob is None or st is None:
+                continue
+            if not isinstance(ob, bpy.types.Object):
+                if data_keys:
+                    datarec.write(ob, st, data_keys)
+                    wrote_data = True
+                continue
+            # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
+            # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
+            # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
+            relink_last = False
+            if "data" in data_keys.get("rna", ()):
+                v = st.values.get(("rna", "data"))
+                if isinstance(v, str) and idmap.find(v) is None:
+                    datarec.remake_mesh(h, v, h.cursor < b)     # #160: a mesh nothing used, so Blender didn't save it
+                later = ob.data if h.cursor < b else idmap.find(v) if isinstance(v, str) else None
+                mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
+                relink_last = (h.cursor < b) == (mine and datarec.next_switch(h, target, max(b, h.cursor)) is None)
+                if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
+                    with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+                        bpy.ops.object.mode_set(mode="OBJECT")
+            if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-            continue
-        # D44: steps that change which mesh the object uses: going back, its mesh is written before it
-        # goes back to the earlier mesh; going forward, after it uses the later one
-        relink_last = pos < before and "data" in data_keys.get("rna", ())
-        if data_keys and not relink_last:
-            datarec.write(ob, st, data_keys)
-            wrote_data = True
-        if not mesh_keys:
+            if not mesh_keys:
+                if relink_last:
+                    datarec.write(ob, st, data_keys)
+                    wrote_data = True
+                _after_mesh_write(ob)
+                continue
+            # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
+            editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
+            if editor is not None:
+                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+                    bpy.ops.object.mode_set(mode="OBJECT")
+            fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
+            if fp and target not in meshes:
+                meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
+            if ob.type == "MESH":
+                _DYN_WANT[target] = _dyn_at(h, pos)
+            merged = _owner_merge(ob, target, st, mesh_keys, was.get(target))
+            if merged is not False:
+                _write_state(ob, merged or st, mesh_keys, final)
+            elif final:
+                log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
+            _after_mesh_write(ob)
+            if fp:
+                meshes[target][1] = mesh_fingerprint(ob)
+            if editor is not None:
+                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+                    bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
                 wrote_data = True
-            _after_mesh_write(ob)
-            continue
-        # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
-        editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
-        if editor is not None:
-            with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                bpy.ops.object.mode_set(mode="OBJECT")
-        fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
-        if fp and target not in meshes:
-            meshes[target] = [mesh_fingerprint(ob), None]
-        if ob.type == "MESH":
-            _DYN_WANT[target] = _dyn_at(h, pos)
-        _write_state(ob, st, mesh_keys, final)
-        _after_mesh_write(ob)
-        if fp:
-            meshes[target][1] = mesh_fingerprint(ob)
-        if editor is not None:
-            with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                bpy.ops.object.mode_set(mode="EDIT")
-        if relink_last:
-            datarec.write(ob, st, data_keys)
-            wrote_data = True
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
     va = {m: dict(states[m].values) for m in tracked if m in states}
@@ -1771,9 +1839,12 @@ def mesh_changed(ob, stored) -> bool:
     return algo is not None and mesh_fingerprint(ob, algo) != stored
 
 
-def mesh_fingerprint(ob, algo: str = "x3") -> str:
-    """meshio.fingerprint of an object's mesh (algo "x3" or "blake2b"), also in Edit Mode (read from a copy)."""
+def mesh_fingerprint(ob, algo: str = "x3", me=None) -> str:
+    """meshio.fingerprint of an object's mesh (algo "x3" or "blake2b"), also in Edit Mode (read from a copy). me: another
+    mesh, read with the object's extras (D205: one it doesn't use now)."""
     with_ob = ob if extras_on(ob) else None
+    if me is not None and me != ob.data:
+        return meshio.fingerprint(me, with_ob, algo)
     if ob.mode != "EDIT":
         return meshio.fingerprint(ob.data, with_ob, algo)
     with suspended():
@@ -1972,12 +2043,12 @@ def _scrub_key(context):
     # rigmark.GEN: counts Movie Mode marks set or taken off, where rigmark has it (setting a custom
     # property sends no depsgraph update)
     return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
-            filt, int(SETTINGS.max_steps), tracked, tuple(getattr(rigmark, "GEN", ())),
+            filt, tracked, tuple(getattr(rigmark, "GEN", ())),
             tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in _REG.histories.values()))
 
 
 def scrub_info(context, cached: bool = False):
-    """Where the slider is: {"pos", "len", "cap", "global", "locked", "morph_target"} or None.
+    """Where the slider is: {"pos", "len", "global", "locked", "morph_target"} or None.
     cached (for drawing only, which asks several times per redraw): in global mode the answer is
     kept until _scrub_key changes. Operators that act on the answer leave it off."""
     if cached:
@@ -2000,12 +2071,12 @@ def scrub_info(context, cached: bool = False):
             if not n:
                 return None
             return {"pos": _position(vis, groups), "len": n,
-                    "cap": SETTINGS.max_steps, "global": True, "locked": locked, "morph_target": None}
+                    "global": True, "locked": locked, "morph_target": None}
         obj = _ctx_active(context)
         h = history_of(obj)
         if h is None:
             return None
-        return {"pos": h.cursor, "len": len(h.entries), "cap": SETTINGS.max_steps, "global": False,
+        return {"pos": h.cursor, "len": len(h.entries), "global": False,
                 "locked": locked, "morph_target": h.morph_target}
     except Exception:
         return None
@@ -2425,9 +2496,8 @@ def warnings_for(context, obj) -> list:
     if missing_message[0]:
         out.append(("ERROR", missing_message[0]))
     out.extend(load_notes)
-    if MEMORY["evicted"]:
-        out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))
-                    + f". Dropped so far: {MEMORY['evicted']} steps"))
+    if MEMORY["over"]:
+        out.append(("WARNING", MEMORY_TEXT.format(limit=int(SETTINGS.memory_limit_mb))))
     with contextlib.suppress(Exception):
         out.extend(_warn.collect(context, obj))
     return out
