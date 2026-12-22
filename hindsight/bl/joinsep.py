@@ -85,7 +85,7 @@ def _info(o, uid) -> dict:
 
 
 # ----------------------------------------------------------------------------- join
-def join_with_history(context) -> bool:
+def join_with_history(context, confirmed: bool = False) -> bool:
     """Join the selected meshes into the active one and merge their histories.
 
     Returns True if a JOIN step was recorded, False for a plain join / failure."""
@@ -97,22 +97,28 @@ def join_with_history(context) -> bool:
         return False
     R = runtime.reg()
 
+    # (0) the join is a new action: later steps of every member go, after the same question as for a stroke
+    ahead = {h.uid: h for o in [A] + others
+             if (h := R.history_for(runtime.obj_uid(o))) is not None and h.future_count()}
+    most, thr = max((h.future_count() for h in ahead.values()), default=0), runtime.SETTINGS.truncation_threshold
+    if most >= thr > 0 and not confirmed:
+        runtime._ask_truncate(most, join=True)
+        return False
+    for h in ahead.values():
+        runtime.drop_future(h)
+
     # (1) leave non-object modes and commit pending changes
     if A.mode == "EDIT":
         _set_mode("OBJECT")
-        runtime.commit(A, label="Edit Mode", mode="EDIT", full=True)
+        runtime.commit(A, label="Edit Mode", mode="EDIT", full=True, user=True)
     elif A.mode != "OBJECT":
         if A.mode in runtime.RECORD_MODES:
-            runtime.commit(A)
+            runtime.commit(A, user=True)
         _set_mode("OBJECT")
     members = [A] + others
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
-        if h is not None and h.future_count():
-            at = h.cursor
-            h.truncate_future()     # the join is a new action: redo steps go, like any new step
-            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
 
@@ -216,7 +222,7 @@ def join_with_history(context) -> bool:
                        "target_materials_after": _mat_names(A.data),
                        SNAPSHOTS_KEY: snaps})
     at = hist.cursor
-    hist.push(step)
+    hist.push(step, user=True)
     entry = hist.entries[-1]
     runtime._journal("STEP", {"hist": hist.uid, "at": at}, runtime.step_payload(entry))
 

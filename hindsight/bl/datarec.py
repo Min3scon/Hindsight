@@ -185,7 +185,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
                 _MESH_DIRTY.add(uid)
             commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
-        baseline(idb, uid, refresh=True)
+        baseline(idb, uid, refresh=uid not in _WAITING)
     else:
         rt.reg().everything.discard(uid)
     rt._journal("META_EVERYTHING", {"uid": uid, "on": bool(on)})
@@ -670,6 +670,65 @@ def _operation_running() -> bool:
     return False
 
 
+# operators that end without an edit of the user's: changing the mode, and Blender's own undo
+_NO_EDIT = frozenset({"OBJECT_OT_mode_set", "OBJECT_OT_editmode_toggle", "OBJECT_OT_mode_set_with_submode",
+                      "SCULPT_OT_sculptmode_toggle", "PAINT_OT_weight_paint_toggle", "PAINT_OT_vertex_paint_toggle",
+                      "PAINT_OT_texture_paint_toggle", "ED_OT_undo", "ED_OT_redo", "ED_OT_undo_history"})
+MARK = "HINDSIGHT_OT_mark"
+_MAX_OPS = 32          # Blender keeps this many operators in its list (MAX_OP_REGISTERED)
+_MARKED = [0, False]   # the operator in Blender's list from which on we look, and whether it is our own mark
+_EDITED = [False]      # an edit has ended since then (kept: Blender empties its list)
+_STROKED: set = set()  # uid of each object stroked since then (a stroke isn't in Blender's list)
+
+
+def jumped() -> None:
+    marker = _ops_marker()
+    _MARKED[:] = [marker[1] if marker else 0, False]
+    _EDITED[0] = False
+    _STROKED.clear()
+
+
+def _put_mark() -> None:
+    """Blender pushes an undo step for a value typed or dragged in the interface and empties its operator list at
+    that moment (nothing else tells Python). In a list that is empty already that can't be seen, so our own mark
+    goes in. Not while an operator that has just ended still has to be recorded."""
+    before = _ops_marker()
+    if before is None or (before[0] and before != _OPS["marker"]):
+        return
+    with contextlib.suppress(Exception):
+        bpy.ops.hindsight.mark('EXEC_DEFAULT', True)
+        ops = bpy.context.window_manager.operators
+        if len(ops) and ops[-1].bl_idname == MARK:
+            _OPS["marker"] = _ops_marker()
+            _MARKED[:] = [ops[-1].as_pointer(), True]
+
+
+def _look_for_edits() -> None:
+    if _EDITED[0]:
+        return
+    with contextlib.suppress(Exception):
+        ops = bpy.context.window_manager.operators
+        for op in reversed(ops):
+            if op.as_pointer() == _MARKED[0] and (op.bl_idname == MARK or not _MARKED[1]):
+                break
+            name = op.bl_idname
+            if name not in _NO_EDIT and name not in _SELECT_ONLY and not name.startswith("HINDSIGHT_OT_"):
+                _EDITED[0] = True
+                return
+        else:
+            if _MARKED[1] and len(ops) < _MAX_OPS:        # emptied, not only pushed out by newer ones
+                _EDITED[0] = True
+                return
+        if not _MARKED[1]:
+            _put_mark()
+
+
+def user_edited(uid=None) -> bool:
+    """Has an edit of the user's own ended since the last jump? Only that may drop later steps."""
+    _look_for_edits()
+    return _EDITED[0] or uid in _STROKED
+
+
 def _ops_marker():
     try:
         ops = bpy.context.window_manager.operators
@@ -775,6 +834,7 @@ def tick(flush: bool = False) -> None:
     idle = not any_tracked()
     if not idle:
         check_exclusion()
+        _look_for_edits()
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
     # drag or click pushed (Blender clears the list then): no operation ended, the settle path records it
@@ -797,13 +857,14 @@ def tick(flush: bool = False) -> None:
             return
         if finished:
             kind = _last_op_kind(prev)
-            finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+            finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform",
+                             user=user_edited())
         else:
             refresh_mesh_users()
-            commit(label="Change", uids=None, mesh=True, settled=True)
+            commit(label="Change", uids=None, mesh=True, settled=True, user=user_edited())
 
 
-def finish_operation(label: str, select_only: bool = False, topology: bool = True) -> list:
+def finish_operation(label: str, select_only: bool = False, topology: bool = True, user: bool = True) -> list:
     """What happens when an operator has finished: everything it changed is recorded as one
     operation (the scene, object data, meshes, every object in Edit Mode: one position on the
     global timeline, D52 and D58). Tests call this for what the timer does.
@@ -828,15 +889,15 @@ def finish_operation(label: str, select_only: bool = False, topology: bool = Tru
     rt.OP_GROUP[0] = [None]
     try:
         uids = (_selected_uids() if select_only else tracked_uids()) | set(_DIRTY)
-        steps = commit(label=label, uids=uids, mesh=True)
+        steps = commit(label=label, uids=uids, mesh=True, user=user)
         if not select_only:
-            _edit_step(label, deep=topology)
+            _edit_step(label, deep=topology, user=user)
     finally:
         rt.OP_GROUP[0] = None
     return steps
 
 
-def _edit_step(label: str, deep: bool = True) -> None:
+def _edit_step(label: str, deep: bool = True, user: bool = False) -> None:
     """Edit Mode step by step: the operation that just finished, on every recorded object in Edit Mode
     (D52: with several objects in Edit Mode, each gets its step, as one operation)."""
     rt = _rt()
@@ -849,7 +910,7 @@ def _edit_step(label: str, deep: bool = True) -> None:
     for obj in editing:
         if rt.edit_steps_on(obj) and adapter_ok("edit_steps"):
             try:
-                rt.commit_edit(obj, label, deep=deep)
+                rt.commit_edit(obj, label, deep=deep, user=user)
             except Exception as e:
                 _adapter_failed("edit_steps", e, "capture")
                 break
@@ -1006,18 +1067,79 @@ def flush_pending() -> None:
     tick(flush=True)
 
 
+# uid of a datablock whose change waits, because later steps are ahead -> how many steps the user was asked about (0:
+# not asked, it isn't known to be their edit)
+_WAITING: dict = {}
+_CONFIRMED: set = set()      # the user said yes for these
+
+
+def _changed_mesh(idb, uid: str, label: str):
+    """The unsaved step of a marked mesh object in Object Mode, or None. Its mark goes, except while the mesh is busy."""
+    ob = isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT"
+    if uid not in _MESH_DIRTY or ob and _mesh_busy(idb):
+        return None
+    _MESH_DIRTY.discard(uid)
+    if ob and adapter_ok("object_mesh"):
+        try:
+            return _mesh_step(idb, uid, label)
+        except Exception as e:
+            _adapter_failed("object_mesh", e, "capture")
+    return None
+
+
+def _must_wait(idb, uid: str, h, user: bool) -> bool:
+    """Later steps are ahead of h's cursor: may this change drop them? Not if it isn't the user's own edit; from the
+    preference's number of steps on, the user is asked first (as for a stroke; here the change stays in the scene and
+    is recorded when they say yes). Nothing is noted as recorded, so a change that waits is found again."""
+    n = h.future_count() if h is not None and h.enabled and not h.held() else 0
+    thr = _rt().SETTINGS.truncation_threshold
+    if not n or (user and (thr <= 0 or n < thr or uid in _CONFIRMED)):
+        return False
+    st = _state(uid)
+    if not st.values:
+        return False
+    if _changed_mesh(idb, uid, "") is not None:
+        _MESH_DIRTY.add(uid)              # found again when it's recorded
+    elif idb is not None and not _diff(st.values, capture(idb)):
+        return True                       # only an echo of the jump: there is nothing to record
+    _WAITING[uid] = n if user else 0
+    if not user:
+        _rt().tell_waiting(getattr(idb, "name", ""), n)
+    return True
+
+
+def confirm_waiting() -> int:
+    """The user said yes: the later steps go, and the change that waited is recorded. Not where the cursor has moved
+    since the question: it was about other steps."""
+    reg = _rt().reg()
+    asked = {u: n for u, n in _WAITING.items() if n and (h := reg.history_for(u)) is not None and h.future_count() == n}
+    _CONFIRMED.update(asked)
+    try:
+        commit(uids=set(asked), user=True)
+    finally:
+        _CONFIRMED.clear()
+    return sum(asked.values())
+
+
 @guard.guarded("datarec")
-def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = False) -> list:
+def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = False, user: bool = False) -> list:
     """Record what changed on the dirty (or given) datablocks as one step per history. With mesh,
     a tracked mesh object in Object Mode whose mesh got an update is compared too, and what changed
     goes into the same step."""
     with idmap.frame():
-        return _commit(label, uids, mesh, settled)
+        steps = _commit(label, uids, mesh, settled, user)
+    asked = sum(_WAITING.values()) if user else 0
+    if asked:
+        _rt()._ask_truncate(asked, kept=True)
+    return steps
 
 
-def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
+def _commit(label: str, uids, mesh: bool, settled: bool = False, user: bool = False) -> list:
     rt = _rt()
     targets = list(uids) if uids is not None else list(_DIRTY)
+    if user:
+        targets = list(dict.fromkeys(targets + list(_WAITING)))
+        _WAITING.clear()
     for u in targets:
         _DIRTY.pop(u, None)
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
@@ -1042,7 +1164,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        if h.push(step):
+        if h.push(step, user=user):
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
@@ -1057,16 +1179,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             continue
-        mesh_step = None
-        if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
-                                                and idb.mode == "OBJECT" and _mesh_busy(idb)):
-            _MESH_DIRTY.discard(uid)
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-                if adapter_ok("object_mesh"):
-                    try:
-                        mesh_step = _mesh_step(idb, uid, label)
-                    except Exception as e:
-                        _adapter_failed("object_mesh", e, "capture")
+        if _must_wait(idb, uid, rt.reg().history_for(uid), user):
+            continue
+        mesh_step = _changed_mesh(idb, uid, label) if mesh else None
         st = _state(uid)
         is_scene = gone or isinstance(idb, bpy.types.Scene)
         if is_scene and _BODY_DIRTY and not gone:

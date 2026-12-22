@@ -85,6 +85,7 @@ Faster and lighter:
 
 Fixed:
 
+- After you go back in the history, only your own next edit replaces the later steps. A change from anything else waits, and moving the slider over it asks whether to record it or keep the later steps. Open edits of every object in Edit Mode are kept before a jump, not only the active one's.
 - Changing a mesh without Hindsight (the add-on off, another computer, a script) no longer deletes that object's steps when you open and save the file. If the last recorded mesh can still be had, the change is one more step and you can go back over it; if not, the earlier steps stay in the file behind a step "Changed outside Hindsight" that can't be crossed. A note tells you which of the two it is.
 - Pausing a recording and changing the object no longer loses anything: when you resume, save or move the slider, what you changed while paused becomes one step at the end, and the later steps stay. This also holds for every object of a joined history, for Edit Mode and Multires, and after Blender's own undo.
 - Clear history and Delete earlier steps ask first, with the number of steps and the object's name.

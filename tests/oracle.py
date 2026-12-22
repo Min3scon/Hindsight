@@ -293,3 +293,25 @@ def diff(a, b, path="") -> list:
     elif a != b:
         out.append(f"{path}: {str(a)[:80]} != {str(b)[:80]}")
     return out
+
+
+class Shapes:
+    """The mesh of each object at each position of a timeline, read from Blender only. note(pos) after each step made;
+    check(pos) after each jump: every object there must have the mesh it had at pos."""
+
+    def __init__(self):
+        self.at = {}
+
+    @staticmethod
+    def now() -> dict:
+        return {ob.name: read_mesh(ob, mesh_state) for ob in bpy.context.scene.objects if ob.type == "MESH"}
+
+    def note(self, pos: int) -> None:
+        self.at[pos] = self.now()
+
+    def wrong(self, pos: int) -> list:
+        return diff(self.at[pos], self.now())
+
+    def check(self, pos: int, how: str = "") -> None:
+        bad = self.wrong(pos)
+        assert not bad, f"{how}: position {pos} has another shape than when it was made: {bad[:3]}"

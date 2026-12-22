@@ -1042,6 +1042,8 @@ def _at_every_step(measure) -> bool:
     if getattr(ctx, "mode", "OBJECT").startswith("EDIT") or runtime.IN_HANDLER[0] or _render_running() or _playing():
         return False
     vis = runtime._visible_uids()
+    if runtime.waits(vis):              # measured as it is now, and the status bar says which change waits
+        return False
     groups = runtime._groups(vis)
     if not groups:
         return False
