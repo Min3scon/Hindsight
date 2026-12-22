@@ -100,7 +100,12 @@ namespace Hindsight.Editor
                 Undo.RegisterCreatedObjectUndo(new TextAsset { name = name, hideFlags = HideFlags.DontSave }, name);
                 using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
                            (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
-                    rebuild.SyncTo(target, touched);
+                    foreach (string id in rebuild.SyncTo(target, touched))
+                    {
+                        // Written without a step naming it: taken in like the rest, here and on Undo or Redo of the jump (#419).
+                        touched.Add(id);
+                        if (!made.ContainsKey(id)) jump.Note(id, Find(id));
+                    }
                 Undo.CollapseUndoOperations(group);
             }
             catch (Exception e)
@@ -160,6 +165,7 @@ namespace Hindsight.Editor
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
             GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(scene, id);
             HindsightSceneCapture.ReadValues(ids, Find);
+            List<string> pointed;
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(name);
@@ -168,7 +174,7 @@ namespace Hindsight.Editor
             {
                 using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
                            (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
-                    rebuild.SyncTo(target, ids);
+                    pointed = rebuild.SyncTo(target, ids);
                 Undo.CollapseUndoOperations(group);
             }
             catch (Exception e)
@@ -178,6 +184,8 @@ namespace Hindsight.Editor
             }
             finally { HindsightSceneCapture.Suspended = false; }
             // Unlike a jump, a restore is a step of its own: Undo of its group moves the position back over it.
+            pointed.RemoveAll(ids.Contains);
+            HindsightSceneCapture.Adopt(scene, pointed, Find); // their record named the object all along: no change to record (#419)
             HindsightSceneCapture.RecordRestore(scene, ids, Find, group, name);
             Undo.IncrementCurrentGroup();
             Changed?.Invoke();
@@ -265,9 +273,7 @@ namespace Hindsight.Editor
             foreach (KeyValuePair<string, Dictionary<string, string>> component in recorded.Values)
                 foreach (KeyValuePair<string, string> value in component.Value)
                 {
-                    if (!value.Value.StartsWith("scene:", StringComparison.Ordinal)) continue;
-                    int slash = value.Value.IndexOf('/', 6);
-                    if (!target.Objects.ContainsKey(slash < 0 ? value.Value.Substring(6) : value.Value.Substring(6, slash - 6)))
+                    if (HindsightPropertyValues.IsSceneReference(value.Value, out string named, out _) && !target.Objects.ContainsKey(named))
                         dangling.Add(new KeyValuePair<string, string>(component.Key, value.Key));
                 }
             if (dangling.Count == 0) return recorded;
