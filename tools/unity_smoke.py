@@ -48,6 +48,8 @@ def release(version):
 
 def install(version):
     folder = os.path.join(hub_editor_dirs()[0], version)
+    if os.path.exists(folder):                       # not ours: uninstall() would delete it
+        raise SystemExit(f"FAIL {folder} already exists without an editor; look at it first")
     download = release(version)
     setup = os.path.join(WORK, f"UnitySetup64-{version}.exe")
     os.makedirs(WORK, exist_ok=True)

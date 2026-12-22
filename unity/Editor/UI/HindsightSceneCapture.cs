@@ -1261,7 +1261,7 @@ namespace Hindsight.Editor
             for (int i = 0; i < after.ComponentIds.Length; i++)
             {
                 SessionId id = after.ComponentIds[i];
-                if (id == 0) continue;
+                if (id.IsNone) continue;
                 if (!earlier.Contains(id))
                 {
                     change.ComponentsAdded.Add(after.ComponentKeys[i]);

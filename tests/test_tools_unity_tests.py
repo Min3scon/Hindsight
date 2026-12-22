@@ -9,6 +9,7 @@ import tempfile
 import traceback
 from contextlib import redirect_stdout
 
+from tools import unity_smoke as us
 from tools import unity_tests as ut
 
 XML = """<?xml version="1.0" encoding="utf-8"?>
@@ -278,6 +279,73 @@ def test_other_versions_get_their_own_copy_of_the_test_project():
     finally:
         shutil.rmtree(d, ignore_errors=True)
     print("PASS test_other_versions_get_their_own_copy_of_the_test_project")
+
+
+def test_packages_an_editor_dropped_are_left_out_of_its_project():
+    d = _tmp()
+    try:
+        exe = os.path.join(d, "6000.7.1f1", "Editor", "Unity.exe")
+        assert ut.dropped_packages(exe) == set()        # an editor folder without the list
+        _write(os.path.join(d, "6000.7.1f1", "Editor", "Data", "Resources", "PackageManager", "Editor", "manifest.json"),
+               json.dumps({"packages": {"com.unity.polybrush": {"deprecated": "no longer supported on this editor version"},
+                                        "com.unity.splines": {"version": "2.9.2"}}}))
+        assert ut.dropped_packages(exe) == {"com.unity.polybrush"}
+        src = os.path.join(d, "unity", ".TestProject")
+        _write(os.path.join(src, "Packages", "manifest.json"), json.dumps(
+            {"dependencies": {"com.unity.polybrush": "1.2.1", "com.unity.splines": "2.9.2"}}))
+        _write(os.path.join(src, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.0.56f1\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            copy = ut.project_for(src, "6000.7.1f1", os.path.join(d, "copies"), ut.dropped_packages(exe))
+        with open(os.path.join(copy, "Packages", "manifest.json"), encoding="utf-8") as fh:
+            assert json.load(fh)["dependencies"] == {"com.unity.splines": "2.9.2"}
+        assert "com.unity.polybrush" in out.getvalue()  # never left out silently
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS test_packages_an_editor_dropped_are_left_out_of_its_project")
+
+
+def test_smoke_reports_compile_errors_and_only_our_warnings():
+    ours = os.path.join(ut.UNITY_DIR, "Editor", "A.cs")
+    log = "\n".join([f"{ours}(1,2): warning CS0618: 'X' is obsolete", f"{ours}(1,2): warning CS0618: 'X' is obsolete",
+                     "Library\\PackageCache\\com.unity.splines@1\\B.cs(3,4): warning CS0618: 'Y' is obsolete",
+                     "Library\\PackageCache\\com.unity.splines@1\\B.cs(5,6): error CS0619: 'Z' is obsolete"])
+    found = us.problems(log)
+    assert len(found) == 2 and any("'X'" in f for f in found) and any("'Z'" in f for f in found), found
+    print("PASS test_smoke_reports_compile_errors_and_only_our_warnings")
+
+
+def test_smoke_takes_the_exact_release():
+    body = json.dumps({"results": [{"version": "6000.4.10f1", "downloads": [{"url": "wrong"}]},
+                                   {"version": "6000.4.1f1", "downloads": [{"url": "right"}]}]})
+    real = us.urllib.request.urlopen
+    us.urllib.request.urlopen = lambda url, timeout: io.StringIO(body)
+    try:
+        assert us.release("6000.4.1f1") == {"url": "right"}
+        try:
+            us.release("6000.4.2f1")
+            raise AssertionError("a version Unity does not list must stop the run")
+        except SystemExit:
+            pass
+    finally:
+        us.urllib.request.urlopen = real
+    print("PASS test_smoke_takes_the_exact_release")
+
+
+def test_smoke_never_installs_over_a_folder_it_did_not_make():
+    d, real = _tmp(), us.hub_editor_dirs
+    us.hub_editor_dirs = lambda: [d]
+    try:
+        _write(os.path.join(d, "2022.3.9f1", "keep.txt"), "someone else's")
+        try:
+            us.install("2022.3.9f1")
+            raise AssertionError("must refuse: it would be removed again after the run")
+        except SystemExit as e:
+            assert "already" in str(e), e
+    finally:
+        us.hub_editor_dirs = real
+        shutil.rmtree(d, ignore_errors=True)
+    print("PASS test_smoke_never_installs_over_a_folder_it_did_not_make")
 
 
 def test_report_for_ci():

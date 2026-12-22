@@ -212,10 +212,20 @@ def version_of_exe(exe):
             return os.path.basename(p)
 
 
-def project_for(source, version, copies_root=COPIES):
+def dropped_packages(exe):
+    """The packages this editor's own list marks as no longer supported on its version."""
+    path = os.path.join(os.path.dirname(exe), "Data", "Resources", "PackageManager", "Editor", "manifest.json")
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding="utf-8") as fh:
+        return {name for name, info in json.load(fh).get("packages", {}).items() if "deprecated" in info}
+
+
+def project_for(source, version, copies_root=COPIES, dropped=()):
     """The project folder to run `version` on: the test project itself when it is that version, otherwise
     a copy under copies_root/<version> (Assets, Packages and ProjectSettings; the lock file is dropped and
-    local file: packages point at absolute paths) that keeps its own Library between runs."""
+    local file: packages point at absolute paths) that keeps its own Library between runs. The copy leaves
+    out the `dropped` packages: one that no longer compiles stops every test in the project."""
     if project_version(source) == version:
         return source
     dst = os.path.join(copies_root, version)
@@ -227,6 +237,9 @@ def project_for(source, version, copies_root=COPIES):
     manifest_path = os.path.join(dst, "Packages", "manifest.json")
     with open(manifest_path, encoding="utf-8") as fh:
         manifest = json.load(fh)
+    for name in sorted(set(dropped) & set(manifest.get("dependencies", {}))):
+        del manifest["dependencies"][name]
+        print(f"note [{version}] {name} is left out: this editor no longer supports it")
     for name, ref in manifest.get("dependencies", {}).items():
         if isinstance(ref, str) and ref.startswith("file:") and not os.path.isabs(ref[5:]):
             path = os.path.normpath(os.path.join(source, "Packages", ref[5:]))
@@ -415,7 +428,7 @@ def main(argv=None):
         return 1
     failed, t0 = [], time.time()
     for version, exe in targets:
-        project = project_for(TEST_PROJECT, version)
+        project = project_for(TEST_PROJECT, version, dropped=dropped_packages(exe) if exe else ())
         for part in TIERS[a.what]:
             if part == "corpus":
                 run_corpus(version)
