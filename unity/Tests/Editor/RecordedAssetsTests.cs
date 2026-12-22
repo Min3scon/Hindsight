@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -295,6 +296,148 @@ namespace Hindsight.Editor.Tests
             byte[] Meta(string importer) => Encoding.UTF8.GetBytes("fileFormatVersion: 2\nguid: " + NewGuid() + "\n" + importer + ":\n  userData: \n");
             Assert.IsFalse(HindsightRecordedAssets.Guards(Folder + "/a.png", Meta("TextureImporter")) || HindsightRecordedAssets.Guards(Folder + "/a.WAV", Meta("AudioImporter")));
             Assert.IsTrue(HindsightRecordedAssets.Guards(Folder + "/a.png", Meta("ModelImporter")) && HindsightRecordedAssets.Guards(Folder + "/a.png.x", Meta("TextureImporter")));
+        }
+
+        // ---- Every file, .meta and deletion passes one rule
+
+        [Test]
+        public void EverydayWorkOnThisComputerNeverAsks([Values("a.png", "a.wav", "a.mat", "a.prefab", "a.txt")] string name)
+        {
+            LogAssert.ignoreFailingMessages = true; // Unity can't read these as a picture or a prefab
+            string path = Folder + "/" + name, renamed = Folder + "/renamed " + name, moved = Folder + "/Sub/" + name, guid = Asset(path, "one"), one = Put("one");
+            Record(guid, path);
+            string meta = File.ReadAllText(path + ".meta");
+            File.WriteAllText(path + ".meta", meta.Replace("userData: ", "userData: mine"));
+            Asset(path, "two");
+            Record(guid, path);
+            AssetDatabase.CreateFolder(Folder, "Sub");
+            Assert.IsEmpty(AssetDatabase.MoveAsset(path, renamed));
+            Assert.IsEmpty(AssetDatabase.MoveAsset(renamed, moved));
+            HindsightRecordedAssets.Forget(); // a new session
+            asked.Clear();
+            Restore(To(guid, moved, one, Put(meta)));
+            Assert.AreEqual("one", File.ReadAllText(moved));
+            Record(guid, moved);
+            Assert.IsTrue(AssetDatabase.DeleteAsset(moved));
+            AssetChange step = HindsightAssetHistory.Collect().Find(c => c.guid == guid && c.after == "absent");
+            Assert.IsNotNull(step, "the deletion is recorded");
+            for (int i = 0; i < 2; i++)
+            {
+                Restore(To(guid, moved, step.before, step.metaBefore));
+                Assert.IsTrue(File.Exists(moved), "back");
+                HindsightRecordedAssets.Forget();
+                Restore(step);
+                Assert.IsFalse(File.Exists(moved), "gone again");
+            }
+            Assert.IsEmpty(asked);
+        }
+
+        [Test]
+        public void ADeletionNotRecordedHereIsAskedAbout([Values("a.png", "a.mat", "a.prefab", "a.txt")] string name, [Values(0, 2)] int reply)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/" + name;
+            Record(Asset(path, "another asset that was here"), path);
+            Assert.IsTrue(AssetDatabase.DeleteAsset(path)); // recorded, but of another asset
+            HindsightAssetHistory.Collect();
+            AssetDatabase.Refresh();
+            File.WriteAllText(path + ".meta", "fileFormatVersion: 2\nguid: " + NewGuid() + "\n");
+            string guid = Asset(path, "mine"), told = "";
+            void Hear(string text, string stack, LogType type) { if (text.StartsWith("Hindsight")) told += text; }
+            answer = reply;
+            asked.Clear();
+            Application.logMessageReceived += Hear;
+            try { Restore(To(guid, path, "absent", "absent")); }
+            finally { Application.logMessageReceived -= Hear; }
+            Assert.AreEqual((1, reply == 0), (asked.Count, File.Exists(path)));
+            Assert.AreEqual("delete " + path, asked[0]);
+            if (reply == 0) StringAssert.Contains(path + " (this computer didn't record that it was deleted)", told);
+        }
+
+        [Test]
+        public void ADeletionNotRecordedHereIsLeftByUndoAndAPreview()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/a.png", guid = Asset(path, "mine");
+            HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { [guid] = To(guid, path, "absent", "absent") }, false);
+            Assert.IsTrue(File.Exists(path), "Undo");
+            HindsightAssetHistory.Walk(new[] { new AssetChange { guid = guid, path = path, before = "absent", metaBefore = "absent", after = "absent", metaAfter = "absent" } }, false, 1);
+            try { HindsightAssetHistory.ShowWalked(false); Assert.IsTrue(File.Exists(path), "preview"); }
+            finally { HindsightAssetHistory.ShowLive(); }
+            Assert.IsEmpty(asked);
+        }
+
+        [Test]
+        public void APicturesImportSettingsNotRecordedHereAreAskedAboutAndItsPixelsAreNot()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/a.png", guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta");
+            Restore(To(guid, path, Put("then")));
+            Assert.AreEqual((0, "then"), (asked.Count, File.ReadAllText(path)));
+            Restore(To(guid, path, Put("later"), Put(meta.Replace("userData: ", "userData: theirs"))));
+            Assert.AreEqual((1, "then", meta), (asked.Count, File.ReadAllText(path), File.ReadAllText(path + ".meta")));
+        }
+
+        [TestCase("a.txt", "a.json")] [TestCase("a.txt", "a.bat")] [TestCase("a.txt", "a.mat")]
+        public void AVersionOfAnotherKindIsAskedAbout(string was, string name)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string old = Folder + "/" + was, path = Folder + "/" + name, guid = Asset(old, "then"), then = Put("then");
+            Record(guid, old);
+            Assert.IsEmpty(AssetDatabase.MoveAsset(old, path));
+            Asset(path, "now");
+            asked.Clear();
+            Restore(To(guid, path, then));
+            Assert.AreEqual((1, "now"), (asked.Count, File.ReadAllText(path)));
+        }
+
+        [Test]
+        public void ClosingAPreviewPutsBackWhatWasRenamedToAnotherKindMeanwhile()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string old = Folder + "/a.txt", path = Folder + "/a.json", guid = Asset(old, "then"), then = Put("then"), meta;
+            Record(guid, old);
+            meta = Put(File.ReadAllText(old + ".meta"));
+            Asset(old, "mine");
+            HindsightAssetHistory.Walk(new[] { new AssetChange { guid = guid, path = old, before = then, metaBefore = meta, after = Put("mine"), metaAfter = meta } }, false, 1);
+            try
+            {
+                HindsightAssetHistory.ShowWalked(false);
+                Assert.AreEqual("then", File.ReadAllText(old));
+                Assert.IsEmpty(AssetDatabase.MoveAsset(old, path));
+            }
+            finally { HindsightAssetHistory.ShowLive(); }
+            Assert.AreEqual("mine", File.ReadAllText(path));
+        }
+
+        // 1,500 do Unity no harm, so this can fail without ending it.
+        [Test]
+        public void AMetaWithVeryManyThingsInsideEachOtherIsLeftAlsoAfterAYes([Values("[", "{a: ", "[ ']', ", "- ", "? ")] string opens, [Values("a.png", "a.txt")] string name)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/" + name, guid = Asset(path, "now"), meta = File.ReadAllText(path + ".meta"), deep = meta.TrimEnd() + "\n  hs:\n    " + string.Concat(Enumerable.Repeat(opens, 1500)) + "\n";
+            HindsightRecordedAssets.Add(path, Encoding.UTF8.GetBytes("then"), Encoding.UTF8.GetBytes(deep));
+            answer = 2;
+            Restore(To(guid, path, Put("then"), Put(deep)));
+            Assert.AreEqual(("now", meta), (File.ReadAllText(path), File.ReadAllText(path + ".meta")));
+            string sprites = meta.TrimEnd() + "\n" + string.Concat(Enumerable.Repeat("  - pivot: {x: 0, y: 0}\n    name: 'a[0'\n    outline: []\n", 900));
+            Assert.IsTrue(HindsightRecordedAssets.IsMetaOf(Encoding.UTF8.GetBytes(sprites), guid), "many sprites");
+        }
+
+        [Test]
+        public void WithoutAUserFolderNoListIsReadOrWritten()
+        {
+            HindsightRecordedAssets.Folder = "";
+            string path = Folder + "/a.txt", guid = Asset(path, "now");
+            try
+            {
+                File.WriteAllText("recorded-assets.txt", HindsightRecordedAssets.Line(path, Encoding.UTF8.GetBytes("then"), File.ReadAllBytes(path + ".meta")) + "\n");
+                long size = new FileInfo("recorded-assets.txt").Length;
+                Restore(To(guid, path, Put("then")));
+                HindsightRecordedAssets.Flush();
+                Assert.AreEqual((1, "now", size), (asked.Count, File.ReadAllText(path), new FileInfo("recorded-assets.txt").Length));
+            }
+            finally { File.Delete("recorded-assets.txt"); }
         }
 
         [Test]

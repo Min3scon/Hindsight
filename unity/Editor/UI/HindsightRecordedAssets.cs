@@ -15,12 +15,12 @@ using UnityEngine;
 
 namespace Hindsight.Editor
 {
-    /// <summary>Which versions of guarded assets this computer recorded itself. A history can come from anywhere, so a
-    /// guarded asset is written back without a question only when its exact version was read from this path here before.
+    /// <summary>What this computer recorded itself: which version of an asset, or its deletion, at which place. A history can
+    /// come from anywhere, so a jump or preview does only what <see cref="Has"/> says was recorded here, or its user said yes to.
     /// The list is outside every project, so none can bring its own.</summary>
     internal static class HindsightRecordedAssets
     {
-        // The only kinds written back without a question. Unity's own TextureImporter and AudioImporter turn them into pixels
+        // The only kinds whose content is written back without a question (never their .meta, nor a deletion). Unity's own TextureImporter and AudioImporter turn them into pixels
         // and samples: no object of a script's class can be in the file or its .meta, nothing is compiled, no other program is
         // started, and a build ships only the result. Every other kind is asked about, also one nobody has heard of. A scene,
         // prefab or .asset can hold any script's object, a text can be a template or a build's settings, a model can bring files.
@@ -40,7 +40,9 @@ namespace Hindsight.Editor
         // What a line of a picture's or sound's .meta can start with. Any other importer is asked about.
         private static readonly Regex DataMeta = new Regex(@"^(-( |\z)|(fileFormatVersion|guid|timeCreated|licenseType|folderAsset|labels|AssetOrigin|(Default|Texture|Audio)Importer):)", RegexOptions.CultureInvariant);
         private static readonly Regex PlainMeta = new Regex(@"^(-( |\z)|\w+:)", RegexOptions.CultureInvariant);
-        internal static readonly string UserFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Hindsight");
+        internal static readonly string UserFolder = Under(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create));
+        // Empty when the system names no folder for the user: a file of ours would then lie in the project, and could come with one.
+        internal static string Under(string user) => Path.IsPathRooted(user) ? Path.Combine(user, "Hindsight") : "";
         // Tests put their own here (null: the user's again); it stays over a domain reload and ends with the editor.
         internal static string Folder
         {
@@ -52,7 +54,9 @@ namespace Hindsight.Editor
                 else SessionState.EraseString("Hindsight.RecordedAssets.Folder");
             }
         }
-        private static string ListPath => Path.Combine(Folder, "recorded-assets.txt");
+        /// <summary>Null: there is no folder for it, so it is neither read nor written.</summary>
+        internal static string InFolder(string name) => Folder is { Length: > 0 } folder ? Path.Combine(folder, name) : null;
+        private static string ListPath => InFolder("recorded-assets.txt");
         // One line per version: SHA-256 of where it is, a space, SHA-256 of its file and .meta. Locked: Add's tasks write it.
         private static readonly HashSet<string> lines = new HashSet<string>(StringComparer.Ordinal);
         private static readonly List<Task> adding = new List<Task>();
@@ -60,7 +64,7 @@ namespace Hindsight.Editor
         /// <summary>Asked about each time: any kind that is on none of the lists above and that no importer here claims.</summary>
         internal static bool Guards(string path) => !(Is(Media, path) || Is(Everyday, path) || IsScriptRead(path)) || path.EndsWith(Wrapped, StringComparison.OrdinalIgnoreCase) || ThroughLink(path);
 
-        /// <summary>Asked about at all: everything but a picture or a sound that Unity itself reads. Not one an importer of
+        /// <summary>Its content is asked about too: everything but a picture or a sound that Unity itself reads. Not one an importer of
         /// the project or a package claims, for its ending or in its .meta. A backslash can spell the name.</summary>
         internal static bool Guards(string path, byte[] meta) => !Is(Media, path) || IsScriptRead(path) || IsScriptMeta(meta) || ThroughLink(path);
 
@@ -99,9 +103,30 @@ namespace Hindsight.Editor
 
         private static readonly char[] Breaks = { '\n', '\r', '\u0085', '\u2028', '\u2029' };
 
+        // Unity itself ends on a .meta with very many things inside each other (2,000 do no harm). No less than the real depth: a
+        // bracket counts as closed only with nothing but plain text in it, since one in quotes closes nothing, and a line's
+        // depth is at most the spaces, dashes, question marks and colons it starts with.
+        // shortcut: a .meta with over 1,000 objects of JSON in a text is left and named too. Read the quotes if one turns up.
+        private static bool IsDeep(string text)
+        {
+            int open = 0, lead = 0;
+            bool plain = false;
+            foreach (char c in text)
+            {
+                if (Array.IndexOf(Breaks, c) >= 0) lead = 0;
+                else if (lead >= 0) lead = c == ' ' || c == '\t' || c == '\uFEFF' || c == '-' || c == '?' || c == ':' ? lead + 1 : -1;
+                if (c == '[' || c == '{') { open++; plain = true; }
+                else if (c == ']' || c == '}') { if (plain) open--; plain = false; }
+                else if (c == '\'' || c == '"' || c == '#') plain = false;
+                if (open > 1000 || lead > 250) return true;
+            }
+            return false;
+        }
+
         // The lines that aren't empty and don't start with a space. Null: over 1,000, which no .meta of Unity's has, and which would take long to look at.
         private static List<string> TopLines(string text)
         {
+            if (IsDeep(text)) return null;
             var top = new List<string>();
             for (int start = text.StartsWith("\uFEFF", StringComparison.Ordinal) ? 1 : 0, end; start < text.Length; start = end + 1)
             {
@@ -114,19 +139,23 @@ namespace Hindsight.Editor
             return top;
         }
 
-        /// <summary>This version was at this path on this computer, or its user said yes to it. Null: no file.</summary>
+        /// <summary>This version was at this path on this computer, or was deleted there: no file, and <see cref="Gone"/> for its .meta.</summary>
         internal static void Add(string path, byte[] file, byte[] meta)
         {
-            if (Guards(path, meta)) Later(Hash(Place(path)) + " ", place => new List<string> { place + Version(file, meta) });
+            bool free = IsFree(path, file, meta);
+            Later(Hash(Place(path)) + " ", place => new List<string> { place + Version(free, file, meta) });
         }
+
+        /// <summary>What stands in the place of the .meta for a deletion: of this asset, not of another that is at its path later.</summary>
+        internal static byte[] Gone(string guid) => Encoding.UTF8.GetBytes("deleted " + guid);
 
         /// <summary>The versions a yes is for. The jump writes them next, so they don't wait for a free worker as <see cref="Add"/> does.</summary>
         internal static void AddNow(List<string> versions) => Write(ListPath, versions);
 
-        internal static string Line(string path, byte[] file, byte[] meta) => Hash(Place(path)) + " " + Version(file, meta);
+        internal static string Line(string path, byte[] file, byte[] meta) => Hash(Place(path)) + " " + Version(IsFree(path, file, meta), file, meta);
 
         /// <summary>A yes is for the asset's own place, never for where a link leads, also one made while the question was open.</summary>
-        internal static string LineOfYes(string path, byte[] file, byte[] meta) => Hash(path) + " " + Version(file, meta);
+        internal static string LineOfYes(string path, byte[] file, byte[] meta) => Hash(path) + " " + Version(IsFree(path, file, meta), file, meta);
 
         // A yes for the whole history, while that is read. Only the main thread knows where an asset is now, so the task
         // can't add the versions itself: the first update after it does, or Flush.
@@ -134,7 +163,7 @@ namespace Hindsight.Editor
         private static Action whenRead;
         private static bool waitedForReading;
 
-        /// <summary>Adds each version these changes name in <paramref name="store"/> that is guarded only for the importer its .meta chooses.</summary>
+        /// <summary>Adds each version these changes name in <paramref name="store"/> of a kind that one answer is for. No deletion.</summary>
         internal static void AddScriptImported(Task<List<AssetChange>> changes, Func<IEnumerable<AssetChange>, List<(string Path, string File, string Meta)>> versions, AssetBlobStore store)
         {
             FinishReading(); // the yes before this one
@@ -206,8 +235,9 @@ namespace Hindsight.Editor
                             byte[] bytes = store.Get(version.Meta, HindsightAssetHistory.MostMeta);
                             metas[version.Meta] = meta = (Hash(bytes), IsScriptMeta(bytes));
                         }
-                        if (meta.Hash == null || Guards(version.Path) || !(meta.Script || Guards(version.Path, null))) continue;
-                        if (!files.TryGetValue(version.File, out string file))
+                        if (meta.Hash == null || Guards(version.Path)) continue;
+                        string file = Any;
+                        if ((meta.Script || Guards(version.Path, null)) && !files.TryGetValue(version.File, out file))
                         {
                             files[version.File] = null;
                             files[version.File] = file = Hash(store.Get(version.File));
@@ -265,9 +295,10 @@ namespace Hindsight.Editor
             return IsListed(line);
         }
 
-        /// <summary>An asset renamed or moved here keeps its recorded versions.</summary>
+        /// <summary>An asset renamed or moved here keeps its recorded versions. Not as another kind: a harmless text can be a program there.</summary>
         internal static void Moved(string from, string to)
         {
+            if (!string.Equals(Path.GetExtension(from), Path.GetExtension(to), StringComparison.OrdinalIgnoreCase)) return;
             Flush();
             Read();
             string old = Hash(Place(from)) + " ", now = Hash(Place(to)) + " ";
@@ -286,7 +317,9 @@ namespace Hindsight.Editor
 
         private static bool IsListed(string line) { lock (lines) return lines.Contains(line); }
 
-        private static string Version(byte[] file, byte[] meta) => Hash(Hash(file) + "\n" + Hash(meta));
+        private const string Any = "any"; // where only the .meta counts
+        private static bool IsFree(string path, byte[] file, byte[] meta) => file != null && !Guards(path, meta);
+        private static string Version(bool free, byte[] file, byte[] meta) => Hash((free ? Any : Hash(file)) + "\n" + Hash(meta));
 
         internal static string Hash(string text) => Hash(Encoding.UTF8.GetBytes(text));
 
@@ -344,6 +377,7 @@ namespace Hindsight.Editor
 
         private static void Read()
         {
+            if (ListPath == null) return;
             try
             {
                 string[] listed = File.ReadAllLines(ListPath);
@@ -359,7 +393,7 @@ namespace Hindsight.Editor
                 lock (lines)
                 {
                     added.RemoveAll(line => !lines.Add(line));
-                    if (added.Count == 0) return;
+                    if (added.Count == 0 || list == null) return;
                     Directory.CreateDirectory(Path.GetDirectoryName(list));
                     File.AppendAllLines(list, added);
                 }

@@ -8,18 +8,19 @@ namespace Hindsight.Editor
     internal sealed class HindsightWriteBackWindow : EditorWindow
     {
         private string[] names = Array.Empty<string>();
-        private string about = "";
+        private string about = "", yes = "";
         private int answer = 1; // closed without an answer: canceled
         private float width;
         private Vector2 scroll;
 
         /// <summary>0 leaves the files (Enter), 1 cancels (Esc), 2 writes them back.</summary>
-        internal static int Ask(string[] names, string about)
+        internal static int Ask(string[] names, string about, string title, string yes)
         {
             var window = CreateInstance<HindsightWriteBackWindow>();
-            window.titleContent = new GUIContent("Write back these files?");
+            window.titleContent = new GUIContent(title);
             window.names = names;
             window.about = about;
+            window.yes = yes;
             window.minSize = new Vector2(620, 460);
             Rect unity = EditorGUIUtility.GetMainWindowPosition();
             window.position = new Rect(unity.center - window.minSize / 2, window.minSize);
@@ -34,7 +35,7 @@ namespace Hindsight.Editor
                 if (Event.current.keyCode == KeyCode.Escape) Answer(1);
                 if (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter) Answer(0);
             }
-            GUILayout.Label("This computer didn't record these " + names.Length + " versions:", EditorStyles.wordWrappedLabel);
+            GUILayout.Label("This computer didn't record these " + names.Length + " changes:", EditorStyles.wordWrappedLabel);
             var plain = new GUIStyle(EditorStyles.label) { richText = false };
             if (width == 0) foreach (string name in names) width = Mathf.Max(width, plain.CalcSize(new GUIContent(name)).x);
             float row = EditorGUIUtility.singleLineHeight;
@@ -46,7 +47,7 @@ namespace Hindsight.Editor
             using (new GUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
-                if (GUILayout.Button("Write them back")) Answer(2);
+                if (GUILayout.Button(yes)) Answer(2);
                 if (GUILayout.Button("Cancel")) Answer(1);
                 if (GUILayout.Button("Leave them")) Answer(0);
             }
