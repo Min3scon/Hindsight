@@ -55,9 +55,9 @@ def run(d):
             with d.override():
                 bpy.ops.screen.area_split(direction="VERTICAL", factor=1 - 540 / area.width)
             others = [a for a in win.screen.areas if a.type == "VIEW_3D"]
-            min(others, key=lambda a: abs(a.width - 540)).tag_redraw()
+            keep = min(others, key=lambda a: abs(a.width - 540))
             for a in others:
-                if abs(a.width - 540) > 5:
+                if a != keep:
                     a.type = "TEXT_EDITOR"
             yield 0.6
         for panels in (False, True):
