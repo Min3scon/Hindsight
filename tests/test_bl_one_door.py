@@ -157,8 +157,9 @@ def test_every_action_beside_before_and_after_every_such_step():
         finally:
             u.close()
         off, m = [f[0] for f in guard.failed()], h.cursor
-        if m != {"undo": AT - pos if jump else 8, "redo": pos if jump else 9}.get(act, m):
-            err += " undo went nowhere"
+        # at 4 the undone stroke is from before a jump in Sculpt Mode: the mesh is put back, the position stays
+        if act in ("undo", "redo") and m != {(0, "undo"): AT, (AT, "undo"): 0, (9, "undo"): 8}.get((pos, act), pos):
+            err += " undo went to the wrong place"
         # a change recorded past the step, or before one nobody has seen the damage of yet, replaces the steps after the
         # position, as in every history
         replaces = act in ("stroke", "join") and (pos > AT or kind == "damaged")
