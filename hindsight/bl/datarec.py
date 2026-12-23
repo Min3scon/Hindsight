@@ -1981,8 +1981,9 @@ def follow(h, was: int, members) -> None:
         del gone[m]
     if was == at:
         return
-    # the other object's steps are in its state too (D204), so it isn't of `was`: it stays as it is (#499)
-    gone = {m: st for m, st in gone.items() if not mesh_shared(m)}
+    if any(e.meta.get("kind") != DATA or (e.meta.get("extra") or {}).get("mesh") for e in h.entries[min(was, at):max(was, at)]):
+        # the other object's steps are in its mesh too (D204), so it isn't of `was`: it stays as it is (#499)
+        gone = {m: st for m, st in gone.items() if not mesh_shared(m)}
     behind = {m for m in gone if m in h.loose or not rt._plays_alone(h, min(was, at), max(was, at))}
     along, loose = {m: st for m, st in gone.items() if m not in behind}, set(h.loose)
     stay = dict.fromkeys(behind, h._id(was))
