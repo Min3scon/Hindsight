@@ -24,10 +24,20 @@ for case in ("4.2_kept", "%d.%d_kept" % bpy.app.version[:2]):
                 if df: say(case, "at", g, ob.name, type(ob).__name__, "own", own, [(k, str(a)[:90], str(b)[:90]) for k, (a, b) in list(df.items())[:4]], len(df))
             before = set(steps()); select()
             if set(steps()) != before: say(case, "at", g, "NEW STEP", len(before), "->", len(steps())); break
-H.fresh(); lamp = bpy.data.objects.new("L", bpy.data.lights.new("L", "POINT")); C.scene.collection.objects.link(lamp)
-C.view_layer.objects.active = lamp; datarec.set_file_tracked(True); runtime.set_global(C, True); datarec.prime()
-def on_frame(sc, *_): lamp.data.energy = sc.frame_current * 10.0
-bpy.app.handlers.frame_change_post.append(on_frame); n = len(steps()); C.scene.frame_set(9); datarec.finish_operation("Change Frame")
-bpy.app.handlers.frame_change_post.remove(on_frame); a = len(steps()) - n; datarec.finish_operation("Select")
-say("frame without a jump: steps NEW", a, "and after the next operation", len(steps()) - n)
+def on_frame(sc, *_): bpy.data.lights["Lamp"].energy = sc.frame_current * 10.0
+def labels(): return [e.label if hasattr(e, "label") else str(e)[:40] for h in runtime.reg().histories.values() for e in h.entries]
+for jump in (None, 3, 2):
+    for how in ("frame", "write", "frame+update"):
+        H.fresh(); ob = H.make_mesh(60, name="Head"); lo = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT"))
+        C.scene.collection.objects.link(lo); C.view_layer.objects.active = ob; datarec.set_file_tracked(True); runtime.set_global(C, True); datarec.prime()
+        for _ in range(3): ob.location.x += 1.5; datarec.finish_operation("Move")
+        if jump: runtime.goto(C, jump, True)
+        had = steps()
+        if how == "write": lo.data.energy = 90.0
+        else:
+            bpy.app.handlers.frame_change_post.append(on_frame); C.scene.frame_set(9); bpy.app.handlers.frame_change_post.remove(on_frame)
+        if "update" in how: C.view_layer.update()
+        dirty = [getattr(idmap.find(u), "name", u) for u in datarec._DIRTY]
+        datarec.finish_operation("Change Frame"); a = steps(); select()
+        say("frame NEW jump", jump, how, "dirty", dirty, "seqs", had, a, steps(), labels())
 print("OUTCOMES ninth", len(out), "lines;", " || ".join(x[:160] for x in out if "NEW" in x or "steps" in x))
