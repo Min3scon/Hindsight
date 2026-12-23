@@ -72,7 +72,7 @@ namespace Hindsight.Editor
                         {
                             HistoryRecord record = entry.Record;
                             if (record.IsAssetDeleted || have.Contains(record.Id)) continue;
-                            string meta = JsonUtility.ToJson(Meta.Of(record));
+                            string meta = Meta.Of(record).ToJson();
                             if (!RoundTrips(meta, record)) { left++; continue; } // damaged: it would never read back
                             have.Add(record.Id);
                             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(meta), record.CopyPayload());
@@ -208,7 +208,8 @@ namespace Hindsight.Editor
 
         /// <summary>A scene saved under a new ID goes on with its history (#522): every branch, its checkpoints and where the
         /// scene is. The first save moves it (<paramref name="move"/>), Save As copies it. One crash-safe rewrite: a crash
-        /// leaves all of it under one ID or the other. A scene that was saved over keeps its own lines, as branches. A copy's
+        /// leaves all of it under one ID or the other. A scene that was saved over keeps its own lines, as branches,
+        /// but for one that a line saved over it begins with: saved over each other again and again, they don't grow. A copy's
         /// steps and objects get IDs of their own from <paramref name="fresh"/>: both scenes can be open, or be saved over each other.</summary>
         internal void Continue(string from, string to, bool move, FreshIds fresh)
         {
@@ -220,7 +221,13 @@ namespace Hindsight.Editor
             CopyBranches(old, h, to, names, move ? null : fresh);
             h.Active = h.Branches[old.Active.Id];
             names.Clear();
-            foreach (Branch b in had.Branches.Values) if (b.Steps.Count > 0) names[b.Id] = Guid.NewGuid().ToString("N");
+            var lines = new List<KeyValuePair<Branch, List<string>>>();
+            foreach (Branch b in h.Branches.Values) lines.Add(new KeyValuePair<Branch, List<string>>(b, b.Metas.ConvertAll(Meta.OriginOf)));
+            foreach (Branch b in had.Branches.Values)
+            {
+                List<string> origins = b.Metas.ConvertAll(Meta.OriginOf);
+                if (b.Steps.Count > 0 && !lines.Exists(line => BeginsWith(line.Key, line.Value, b, origins))) names[b.Id] = Guid.NewGuid().ToString("N");
+            }
             CopyBranches(had, h, to, names, null);
             scenes[to] = h;
             if (move) scenes.Remove(from);
@@ -228,6 +235,25 @@ namespace Hindsight.Editor
             catch { scenes[from] = old; scenes[to] = had; throw; }
             checkpointsSeen = -1;
         }
+
+        /// <summary>Whether <paramref name="line"/> begins with all of <paramref name="b"/>: copies of the same steps at the same
+        /// places, none emptied that <paramref name="b"/> still has, and a jump gets as far in it. In doubt it doesn't.</summary>
+        // shortcut: a line that differs only behind a common beginning is kept whole, the beginning twice; sharing it needs that line's object IDs in the rest.
+        private static bool BeginsWith(Branch line, List<string> lineOrigins, Branch b, List<string> origins)
+        {
+            if (b.Steps.Count > line.Steps.Count) return false;
+            for (int i = 0; i < b.Steps.Count; i++)
+                if (origins[i] != lineOrigins[i] || (line.Steps[i].Length == 0 && b.Steps[i].Length > 0)) return false;
+            foreach (Checkpoint c in b.Checkpoints)
+            {
+                if (!Undamaged(c)) continue;
+                Checkpoint from = line.Checkpoints.FindLast(o => o.Step <= c.Step && Undamaged(o));
+                if (from == null || line.Steps.FindIndex(from.Step, c.Step - from.Step, step => step.Length == 0) >= 0) return false;
+            }
+            return true;
+        }
+
+        private static bool Undamaged(Checkpoint c) => !c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc;
 
         private void CopyBranches(SceneHistory source, SceneHistory into, string scene, Dictionary<string, string> names, FreshIds fresh)
         {
@@ -277,8 +303,8 @@ namespace Hindsight.Editor
             h.Replaced = null;
             if (old == null) return;
             var held = new HashSet<string>(StringComparer.Ordinal);
-            foreach (Branch b in h.Branches.Values) foreach (string meta in b.Metas) held.Add(HindsightJson.FromJson<Meta>(meta).id);
-            if (old.Metas.TrueForAll(meta => held.Contains(HindsightJson.FromJson<Meta>(meta).id))) return;
+            foreach (Branch b in h.Branches.Values) foreach (string meta in b.Metas) held.Add(Meta.OriginOf(meta));
+            if (old.Metas.TrueForAll(meta => held.Contains(Meta.OriginOf(meta)))) return;
             var branch = new Branch { Id = Guid.NewGuid().ToString("N") };
             branch.Steps.AddRange(old.Steps);
             foreach (string meta in old.Metas) branch.Metas.Add(Relabel(meta, branch.Id));
@@ -291,9 +317,13 @@ namespace Hindsight.Editor
         {
             Meta m = HindsightJson.FromJson<Meta>(meta);
             m.scene = scene;
-            if (fresh != null) m.id = fresh.Of(m.id);
+            if (fresh != null)
+            {
+                if (string.IsNullOrEmpty(m.origin)) m.origin = m.id;
+                m.id = fresh.Of(m.id);
+            }
             if (names.TryGetValue(string.IsNullOrEmpty(m.branch) ? MainBranch : m.branch, out string renamed)) m.branch = renamed;
-            return JsonUtility.ToJson(m);
+            return m.ToJson();
         }
 
         /// <summary>A step's meta JSON with its branch changed.</summary>
@@ -301,7 +331,7 @@ namespace Hindsight.Editor
         {
             Meta m = HindsightJson.FromJson<Meta>(meta);
             m.branch = branch;
-            return JsonUtility.ToJson(m);
+            return m.ToJson();
         }
 
         /// <summary>The journal's checkpoints that a later undamaged one at the same step hides, on every branch that holds them.</summary>
@@ -318,7 +348,7 @@ namespace Hindsight.Editor
                         Checkpoint c = b.Checkpoints[i];
                         if (whole.Contains(c.Step)) { if (!c.InFile) shadowed.Add(c); continue; }
                         needed.Add(c);
-                        if (!c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc) whole.Add(c.Step);
+                        if (Undamaged(c)) whole.Add(c.Step);
                     }
                 }
             shadowed.ExceptWith(needed); // a branch that shares it still needs it
@@ -440,7 +470,7 @@ namespace Hindsight.Editor
             for (int i = main.Checkpoints.Count - 1; i >= 0; i--)
             {
                 Checkpoint c = main.Checkpoints[i];
-                if (!c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc && at.Add(c.Step)) keep.Add(c);
+                if (Undamaged(c) && at.Add(c.Step)) keep.Add(c);
             }
             keep.Sort((a, b) => a.Step.CompareTo(b.Step));
             var contents = new HindsightFileContents { SceneId = sceneId };
@@ -514,7 +544,9 @@ namespace Hindsight.Editor
                         foreach (string guid in r.AssetGuids) holds |= gone.Contains(guid);
                         if (!holds) continue;
                         var marker = new HistoryRecord(r.Id, r.UtcTicks, r.SceneId, r.BranchId, "asset-deleted", 1, new byte[0], r.HasAssetManifest ? r.AssetGuids : null);
-                        markers[b.Steps[i]] = made = new KeyValuePair<byte[], string>(new byte[0], JsonUtility.ToJson(Meta.Of(marker)));
+                        Meta kept = Meta.Of(marker);
+                        kept.origin = HindsightJson.FromJson<Meta>(meta).origin;
+                        markers[b.Steps[i]] = made = new KeyValuePair<byte[], string>(new byte[0], kept.ToJson());
                         b.Steps[i] = made.Key;
                         b.Metas[i] = made.Value;
                         changed = true;
