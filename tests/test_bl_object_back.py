@@ -241,6 +241,7 @@ def test_weights_changed_in_the_operation_that_deletes():
     C.view_layer.update()
     T.delete(["A"]).run()
     L.tick_like("delete")
+    bpy.data.orphans_purge()        # else the mesh itself is still there and comes back with its own weights
     n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
     runtime.global_goto(C, n - 1)
     a = bpy.data.objects["A"]
