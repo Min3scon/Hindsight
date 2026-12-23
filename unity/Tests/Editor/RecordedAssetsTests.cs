@@ -846,7 +846,7 @@ namespace Hindsight.Editor.Tests
         {
             answer = 2;
             string path = Folder + "/A.hlsl", guid = Asset(path, "now"), gradle = Folder + "/B.gradle", gradleGuid = Asset(gradle, "now");
-            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two"), later = ScriptImported(guid, path, "later"), other = To(gradleGuid, gradle, Put("then"));
+            AssetChange one = ScriptImported(guid, path, "one"), two = ScriptImported(guid, path, "two"), later = ScriptImported(guid, path, "later"), other = To(gradleGuid, gradle, Put("then"), Put(File.ReadAllText(gradle + ".meta")));
             Restore(() => new[] { one, two, other }, one);
             Assert.AreEqual(("one", 1), (File.ReadAllText(path), asked.Count), "asked once");
             answer = 0;
