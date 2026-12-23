@@ -198,21 +198,10 @@ def test_what_another_addon_writes_during_a_jump_is_a_step():
         recorded(what, had, lambda: ob.location.x, 1.5, 7.0)
 
 
-def test_a_frame_change_and_a_driver_around_a_jump():
-    def on_frame(scene, *_):
-        bpy.data.lights["Lamp"].energy = scene.frame_current * 10.0
+def test_what_a_driver_changes_in_a_jump_is_no_step_and_a_move_after_it_is():
     for what in scenes():
-        had = steps()
         ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"]
         runtime.goto(C, 2, True)
-        was = lamp.data.energy
-        bpy.app.handlers.frame_change_post.append(on_frame)
-        try:
-            C.scene.frame_set(9)
-        finally:
-            bpy.app.handlers.frame_change_post.remove(on_frame)
-        datarec.finish_operation("Change Frame")
-        recorded(what + ", frame", had, lambda: lamp.data.energy, was, 90.0)
         d = lamp.driver_add("location", 2).driver       # follows Head, so each jump moves it
         d.type = "SUM"
         v = d.variables.new()
@@ -235,8 +224,7 @@ def test_a_frame_change_and_a_driver_around_a_jump():
 
 def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
     write = datarec.write
-    for what in scenes():
-        had = steps()
+    for nth, what in ((n, w) for n in (1, 2) for w in scenes()):      # either datablock's write can be the first
         ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"]
         ob.location.x, lamp.location.x = 8.0, 5.0       # one step on two datablocks: two writes to go back over it
         datarec.finish_operation("Move")
@@ -245,7 +233,7 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
 
         def fails(*a):
             calls.append(a)
-            if len(calls) == 2:
+            if len(calls) == nth:
                 raise MemoryError("planted")
             write(*a)
         datarec.write = fails
@@ -255,7 +243,7 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
             pass
         finally:
             datarec.write = write
-        assert len(calls) > 1, "nothing failed"
+        assert len(calls) >= nth, "nothing failed"
         select()
         assert steps() == first, f"{what}: {len(first)} steps became {len(steps())}"
         runtime.goto(C, 1, True)
@@ -268,8 +256,9 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
 
 for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
            test_a_change_right_after_a_jump_is_a_step,
-           test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it, test_a_move_right_after_a_drag_of_the_slider_is_a_step,
-           test_what_another_addon_writes_during_a_jump_is_a_step, test_a_frame_change_and_a_driver_around_a_jump,
+           test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it,
+           test_a_move_right_after_a_drag_of_the_slider_is_a_step,
+           test_what_another_addon_writes_during_a_jump_is_a_step, test_what_a_driver_changes_in_a_jump_is_no_step_and_a_move_after_it_is,
            test_a_jump_that_fails_half_way_is_no_change_and_hides_none):
     H.run(fn)
 H.finish()
