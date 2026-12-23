@@ -892,6 +892,64 @@ def every_seed(**kw):
     assert not red, f"{len(red)} of 8 seeds: " + "\n".join(red)
 
 
+def delete(name):
+    for o in C.view_layer.objects:
+        o.select_set(o.name == name)
+    C.view_layer.objects.active = bpy.data.objects[name]
+    bpy.ops.object.delete()
+    bpy.ops.ed.undo_push(message="Delete")
+    datarec.finish_operation("Delete")
+
+
+def test_an_object_a_jump_brings_back_is_at_its_own_step():
+    """Deleted at step 1, step 2 back by Blender's undo, then a new step: the slider back over the Delete brought the
+    object back as it was deleted. In a window that difference was recorded as a change and dropped the last step."""
+    bad = []
+    for second in ("scale", "mesh"):
+        for undos in (2, 3):
+            d = Desk(everywhere=True)
+            try:
+                d.change("location")
+                d.change(second)
+                runtime.global_goto(C, 1, True)
+                delete("Ball")
+                d.native("undo", undos)
+                d.native("redo")
+                d.change("location")
+                ids = {u: [e.seq for e in h.entries] for u, h in runtime._REG.histories.items()}
+                size = len(runtime._groups(runtime._visible_uids()))
+                runtime.begin_drag()
+                for p in (*range(size, -1, -1), *range(size + 1)):
+                    runtime.global_goto(C, p, False)
+                    C.view_layer.update()
+                    datarec.flush_pending()
+                    h = d.hist("Ball")
+                    if h is not None and d.look("Ball") != d.truth.get(("Ball", h._id(h.cursor))):
+                        bad.append(f"{second}, {undos} undos: position {p} looks wrong")
+                    now = {u: [e.seq for e in h.entries] for u, h in runtime._REG.histories.items()}
+                    if now != ids:
+                        bad.append(f"{second}, {undos} undos: position {p} changed the steps {ids} to {now}")
+                        ids = now
+            finally:
+                d.close()
+    assert not bad, "\n".join(bad)
+
+
+def test_an_object_that_is_not_recorded_comes_back_as_it_was_deleted():
+    d = Desk(everywhere=True)
+    try:
+        d.change("location")
+        d.hist("Ball").enabled = False
+        bpy.data.objects["Ball"].scale[0] = 3
+        C.view_layer.update()
+        datarec.finish_operation("Resize")
+        delete("Ball")
+        runtime.global_goto(C, len(runtime._groups(runtime._visible_uids())) - 1, True)
+        assert bpy.data.objects["Ball"].scale[0] == 3, "what was changed while its recording was off is gone"
+    finally:
+        d.close()
+
+
 def test_any_mix_on_one_object():
     every_seed()
 

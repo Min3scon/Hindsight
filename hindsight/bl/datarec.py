@@ -1428,6 +1428,8 @@ def split_keys(keys) -> tuple:
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    want = st.values.get(("scene", "objects"), MISSING) if "objects" in data_keys.get("scene", ()) else MISSING
+    away = [u for u in want if idmap.find(u) is None] if want is not MISSING else ()
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1446,6 +1448,30 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+    _at_their_steps(away)
+
+
+def _at_their_steps(uids) -> None:
+    """#467: objects a jump has just brought back. The step that has them back has the values of when it was made, and
+    their own history can stand at another step by now (deleted at step 1, step 2 back by Blender's undo): they get
+    that step's values. Left as they came, the difference would be recorded as the user's and drop the undone steps."""
+    rt = _rt()
+    for uid in uids:
+        idb, st, h = idmap.find(uid), rt._STATES.get(uid), rt.reg().history_for(uid)
+        if idb is None or st is None or not st.values or uid in _STRAYED or is_linked(idb):
+            continue
+        # not where the values on screen may be the user's own: not recorded, or left by Blender's undo
+        if h is None or not h.enabled or h.held() or h.away() or rt.is_excluded(idb):
+            continue
+        _write_off(idb, st)
+
+
+def _write_off(idb, st: MeshState) -> None:
+    """Write the recorded values that aren't on screen."""
+    keys = {}
+    for a, path in _off(st, capture(idb)):
+        keys.setdefault(a, set()).add(path)
+    write(idb, st, keys)
 
 
 def find_deleted(uid):
@@ -1957,10 +1983,7 @@ def put_back(h) -> None:
     for uid in list(h.off):
         idb = idmap.find(uid)
         if idb is not None:
-            keys = {}
-            for a, path in _off(_state(uid), capture(idb)):
-                keys.setdefault(a, set()).add(path)
-            write(idb, _state(uid), keys)
+            _write_off(idb, _state(uid))
         h.off.pop(uid)
 
 
