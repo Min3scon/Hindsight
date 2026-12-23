@@ -1165,12 +1165,8 @@ namespace Hindsight.Editor
                 foreach (SessionId id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
                 foreach (SessionId handle in rootScenes)
                     if (loaded.ContainsKey(handle))
-<<<<<<< HEAD
                         CollectDestroyed("root:" + handle, gone, visited, false);
-=======
-                        CollectDestroyed("root:" + handle.ToString(CultureInfo.InvariantCulture), gone, visited, false);
                 var goneIn = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
->>>>>>> v2/first-save-unity
                 foreach (ObjectSnapshot snapshot in gone)
                 {
                     RemoveKnown(snapshot);
