@@ -115,8 +115,8 @@ def test_linked_duplicates_get_one_step_and_one_note():
 
 
 def test_a_linked_duplicates_later_stroke_and_the_topology_step_before_it():
-    """#572: the duplicate's stroke is a later step of the one history both share, and the timer has made the duplicate
-    the mesh's owner. The jump back past the topology step was refused for "the owner's own mesh steps", which were the
+    """#572: the duplicate's stroke is a later step of the one history both share, and in the file opened again the
+    duplicate is the mesh's owner. The jump back past the topology step was refused for "the owner's own mesh steps", which were the
     steps being jumped. Every position has its own mesh, the last one the duplicate's stroke, global history off and on."""
     for use_global in (False, True):
         path, states = saved("own", topo=True)
@@ -126,7 +126,11 @@ def test_a_linked_duplicates_later_stroke_and_the_topology_step_before_it():
         stroke(dup, 20, states)
         assert runtime.history_of(dup) is h
         datarec.flush_pending()              # as the timer does
-        n = len(h.entries)
+        bpy.ops.wm.save_mainfile()
+        ob, h = reopen(path)
+        dup, n = bpy.data.objects["Dup"], len(h.entries)
+        runtime.ensure_state(dup, refresh=True)     # after opening the ids decide who the owner is: here the duplicate
+        datarec._MESH_OWNER[ob.data.as_pointer()] = runtime.obj_uid(dup)
         C.view_layer.objects.active = ob
         C.scene.hindsight.use_global = use_global
         try:
