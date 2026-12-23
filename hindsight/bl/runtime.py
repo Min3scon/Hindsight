@@ -1133,6 +1133,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     _enforce(h)
     with contextlib.suppress(Exception):
         datarec.drop_undone_jumps()
+    datarec.leave_undone([step])
     tag_redraw_all()
     return step
 
