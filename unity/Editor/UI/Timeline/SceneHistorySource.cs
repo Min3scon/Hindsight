@@ -177,6 +177,7 @@ namespace Hindsight.Editor.Timeline
             Payload payload = Parse(record);
             // A restore (#270) is named for what it did: "Restore A to step N".
             if (payload?.name != null && payload.name.StartsWith(HindsightRestore.RestorePrefix, StringComparison.Ordinal)) return payload.name;
+            if (payload?.name == HindsightSceneCapture.ChangedOutside) return payload.name; // not the user's own edit (#423)
             string verb;
             switch (record.Kind)
             {

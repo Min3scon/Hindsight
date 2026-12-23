@@ -92,7 +92,11 @@ namespace Hindsight.Editor
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
 
             // The assets first: a scene reference to a sub-asset a step between added (a Timeline track) resolves only then.
-            if (!HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step), true, writer.AllAssets)) return; // canceled
+            if (!HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step), true, writer.AllAssets,
+                sceneId, () => writer.AssetsBetween(sceneId, branch, step, fromBranch, from))) return; // canceled
+            // Behind the step of what was changed on disk unnoticed, if there was any (#423): Undo goes back to that.
+            jump.fromBranch = fromBranch = writer.BranchOf(sceneId);
+            jump.from = from = writer.Position(sceneId);
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             string name = "Hindsight: go to step " + step;
@@ -307,7 +311,10 @@ namespace Hindsight.Editor
                 GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id, scene);
             });
-            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step), false);
+            string nowBranch = writer.BranchOf(jump.scene);
+            int now = writer.Position(jump.scene);
+            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, nowBranch, now, branch, step), false, null,
+                jump.scene, () => writer.AssetsBetween(jump.scene, branch, step, nowBranch, now));
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;
