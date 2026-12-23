@@ -1858,21 +1858,6 @@ def rebaseline() -> None:
     _DIRTY.clear()
 
 
-def read_back(uids) -> None:
-    """#538: after a jump, what Blender has is what the next change is compared with: a value another version
-    recorded can read back differently, and that is no change of the user's."""
-    with idmap.frame():
-        for uid in uids:
-            idb, st = idmap.find(uid), _state(uid)
-            if idb is None or not st.values:        # not read yet: commit takes a baseline at first sight
-                continue
-            for k, (_old, now) in _diff(st.values, capture(idb)).items():
-                if now is MISSING:
-                    del st.values[k]
-                else:
-                    st.values[k] = now
-
-
 def prime() -> None:
     """Read baselines for every tracked datablock (after a file is loaded)."""
     with idmap.frame():

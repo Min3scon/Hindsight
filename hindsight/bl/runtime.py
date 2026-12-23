@@ -1794,7 +1794,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         tell(why)
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
-    datarec.read_back([m for m, keys in changes.items() if datarec.split_keys(keys)[1]])
     va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
         entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
