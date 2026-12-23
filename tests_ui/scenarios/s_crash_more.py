@@ -1,0 +1,205 @@
+"""After a crash the newest work is on screen, and Ctrl+Z, the slider and the next change lose none of it (#496): the
+cases s_crash leaves out.
+
+case=many      two objects, global history, strokes on both and a move after the save, killed in Object Mode
+case=edit      saved in Edit Mode, moved twice more there, killed in Edit Mode
+case=readonly  one object in Sculpt Mode; after the crash the file is read-only and saving it fails
+case=paused    recording is paused with unsaved steps, one more stroke, then a normal quit: as saved, no word of a crash
+
+args: case=...  phase=make|check  dir=<folder for the file and the expected states>
+"""
+import json
+import os
+import stat
+
+import bpy
+
+import common as C
+import s_crash
+
+
+def _state(d):
+    """Every mesh and where its object is."""
+    with d.override():
+        ob = bpy.context.object
+        if ob is not None and ob.mode == "EDIT":
+            ob.update_from_editmode()
+        return [[o.name, s_crash._mesh_hash(o), [round(x, 4) for x in o.location]]
+                for o in sorted(bpy.data.objects, key=lambda o: o.name) if o.type == "MESH"]
+
+
+def _over(d):
+    _w, _a, reg, _ui, _s = d.view3d()
+    d.ev("MOUSEMOVE", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
+
+
+def _keys(d, text):
+    _over(d)
+    yield 0.1
+    C.type_text(d, text)
+    d.key("RET")
+    yield 1.2
+
+
+def _activate(d, name, mode):
+    with d.override():
+        if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.object.select_all(action="DESELECT")
+        ob = bpy.data.objects[name]
+        bpy.context.view_layer.objects.active = ob
+        ob.select_set(True)
+        bpy.ops.object.mode_set(mode=mode)
+
+
+def make(d, folder, case):
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, case + ".blend")
+    yield 1.0
+    C.dismiss_splash(d)
+    yield 0.3
+    C.fresh_sphere(d, segments=48, rings=24)
+    if case == "many":
+        with d.override():
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.2, location=(0, 0, 0.6))
+            bpy.context.active_object.name = "Second"
+    _activate(d, "Blob", "OBJECT")
+    C.frame_view(d)
+    s_crash._set_recovery("INTERRUPTED")
+    seen = {}
+
+    def note():
+        seen[C.info(d)["pos"]] = _state(d)
+
+    def stroke(name, k):
+        _activate(d, name, "SCULPT")
+        yield 0.5
+        yield from C.real_stroke(d, k)
+        note()
+
+    if case == "many":
+        with d.override():
+            bpy.context.scene.hindsight.use_global = True
+        yield from stroke("Blob", 0)
+        yield from stroke("Second", 1)
+    elif case == "edit":
+        yield from stroke("Blob", 0)
+        C.set_mode(d, "EDIT")
+        with d.override():
+            bpy.ops.mesh.select_all(action="SELECT")
+        yield 0.8
+        yield from _keys(d, "gz1")
+        note()
+    else:
+        yield from stroke("Blob", 0)
+        yield from stroke("Blob", 1)
+    with d.override():
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    yield 0.6
+    saved = C.info(d)["pos"]
+    note()
+    if case == "many":
+        yield from stroke("Blob", 2)
+        yield from stroke("Second", 3)
+        C.set_mode(d, "OBJECT")
+        yield 0.8
+        yield from _keys(d, "gx1")
+        note()
+    elif case == "edit":
+        for keys in ("gz2", "gx1"):
+            yield from _keys(d, keys)
+            note()
+    else:
+        yield from stroke("Blob", 2)
+        yield from stroke("Blob", 3)
+    i = C.info(d)
+    if case == "paused":
+        with d.override():
+            C.mod("runtime").turn_off(bpy.context, bpy.context.object)
+        yield from C.real_stroke(d, 4)
+        d.check("paused: the stroke is no step", len(C.mod("runtime").history_of(bpy.data.objects["Blob"]).entries) == i["len"], i)
+    d.check(f"{case}: unsaved steps, each with another state",
+            i["pos"] == i["len"] >= saved + 2 and len({json.dumps(s) for s in seen.values()}) == len(seen), (i, saved, sorted(seen)))
+    with open(os.path.join(folder, "expected.json"), "w", encoding="utf-8") as fh:
+        json.dump({"seen": seen, "saved": saved, "n": i["len"], "file": path}, fh)
+    if case == "readonly":
+        os.chmod(path, stat.S_IREAD)
+    yield 0.3
+    if case != "paused":
+        d.crash_now()
+
+
+def check(d, folder, case):
+    exp = json.load(open(os.path.join(folder, "expected.json"), encoding="utf-8"))
+    seen, saved, n = {int(k): v for k, v in exp["seen"].items()}, exp["saved"], exp["n"]
+    yield 1.0
+    C.dismiss_splash(d)
+    yield 0.3
+    s_crash._set_recovery("INTERRUPTED")
+    with d.override():
+        bpy.ops.wm.open_mainfile(filepath=exp["file"])
+    yield 2.0
+    said = [t for _sev, t in C.mod("runtime").load_notes]
+    i, now = C.info(d), _state(d)
+    if case == "paused":
+        d.check("paused, then a normal quit: as saved, the unsaved steps ahead, no word of a crash",
+                i is not None and (i["pos"], i["len"]) == (saved, n) and now == seen[saved]
+                and not any("unexpectedly" in t for t in said), (i, saved, n, said))
+        return
+    d.check(f"{case}: the newest work is on screen, and a message says so",
+            i is not None and (i["pos"], i["len"]) == (n, n) and now == seen[n]
+            and any(f"{n - saved} unsaved steps were brought back" in t for t in said), (i, n, now == seen[n], said))
+    d.shot(f"{case}_opened")
+
+    def agrees(what, want=None):
+        i, now = C.info(d), _state(d)
+        return d.check(f"{case}, {what}: slider and scene agree, no step is gone",
+                       i["len"] == n and seen.get(i["pos"]) == now and want in (None, i["pos"]),
+                       (i["pos"], i["len"], n, want, [p for p, s in seen.items() if s == now]))
+
+    _over(d)
+    d.key("Z", ctrl=True)
+    yield 1.0
+    agrees("Ctrl+Z right after opening")
+    for _ in range(n):
+        if C.info(d)["pos"] <= saved:
+            break
+        _over(d)
+        d.key("Z", ctrl=True)
+        yield 1.0
+    agrees("Ctrl+Z back to the last save", saved)
+    yield from C.drag_slider_to(d, n)
+    yield 0.5
+    agrees("slider to the newest step", n)
+    yield from C.drag_slider_to(d, saved)
+    yield 0.5
+    agrees("slider to the last save", saved)
+    yield from C.drag_slider_to(d, n)
+    yield 0.5
+    agrees("slider to the newest step again", n)
+    if case == "readonly":
+        try:
+            with d.override():
+                bpy.ops.wm.save_mainfile()
+            failed = False
+        except RuntimeError:
+            failed = True
+        yield 0.6
+        d.check("the file is read-only: saving fails", failed)
+        agrees("a save that failed", n)
+        yield from C.real_stroke(d, 1)
+    else:
+        yield from _keys(d, "gz3")
+    i, now = C.info(d), _state(d)
+    d.check(f"{case}: a change made then is one more step, nothing is cut",
+            (i["pos"], i["len"]) == (n + 1, n + 1) and now != seen[n], (i, n, now != seen[n]))
+    yield from C.drag_slider_to(d, saved)
+    yield 0.5
+    i, now = C.info(d), _state(d)
+    d.check(f"{case}: from there back to the last save", (i["pos"], i["len"]) == (saved, n + 1) and now == seen[saved], i)
+
+
+def run(d):
+    case = d.args.get("case", "many")
+    folder = os.path.abspath(d.args.get("dir") or os.path.join(d.out, "files"))
+    yield from (check if d.args.get("phase") == "check" else make)(d, folder, case)

@@ -489,6 +489,25 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run quit --blender "${{ matrix.version }}" \
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/quit
+      - name: After a crash, several objects, Edit Mode, a read-only file; a quit while paused (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for c in many edit readonly paused; do
+            for p in make check; do
+              if [ $p = make ]; then how=--fresh; else how=--no-install; fi
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" \
+                $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg phase=$p --arg dir=.tmp/crash_more_$c || bad=1
+            done
+          done
+          exit $bad
       - name: Crash recovery after a big Voxel Remesh written by the journal helper (R079)
         if: success() || failure()
         env:
