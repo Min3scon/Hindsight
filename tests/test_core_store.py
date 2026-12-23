@@ -247,6 +247,13 @@ def test_topology_step_written_without_full_copies():
         stepmod.VERIFY = verify
 
 
+def test_a_step_counts_the_meshes_it_holds_once():
+    mesh, other = make_snapshot(), make_snapshot()
+    bare = Step(seq=1, label="", mode="OBJECT", target="o").nbytes()
+    st = Step(seq=1, label="", mode="OBJECT", target="o", extra={"_snapshots": {"a": mesh, "b": mesh, "c": other}})
+    assert st.nbytes() - bare == mesh.nbytes() + other.nbytes()
+
+
 def test_step_roundtrip_all_codecs():
     names = codec.available()
     assert "zlib" in names and "none" in names

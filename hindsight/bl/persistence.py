@@ -241,7 +241,9 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         j = _open_journal("" if _J["unsaved"] else _current_blend())
     header = dict(header, s=_J["sid"])
     q = _JW["q"]
-    if (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
+    if getattr(payload_fn, "on_main", False):
+        drain_journal_writer()                 # the records stay in order
+    elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
         return
     payload = payload_fn() if payload_fn is not None else b""
