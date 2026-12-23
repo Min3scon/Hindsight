@@ -943,9 +943,13 @@ def _shared_owner(obj, uid):
 
 def strokes_elsewhere(obj) -> str | None:
     """The object whose slider has the strokes on obj's shared mesh, if that isn't obj's own slider (#513)."""
+    # shortcut: asked on every redraw, it looks at all objects when the mesh is shared; keep the answer if thousands of
+    # linked copies ever make the tab slow
     uid = obj_uid(obj)
     shared = _shared_owner(obj, uid) if uid else None
-    return shared[0].name if shared and _REG.history_for(uid) is not _REG.history_for(shared[1]) else None
+    if shared is None or not _has_mesh_step(shared[1]) or _REG.history_for(uid) is _REG.history_for(shared[1]):
+        return None
+    return shared[0].name
 
 
 def _leave_shared(obj, uid) -> None:

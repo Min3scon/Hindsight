@@ -122,7 +122,7 @@ Fixed:
 - Library overrides keep their history when the file is opened again.
 - A mesh changed while Hindsight wasn't running keeps its history when Blender's backup copy of the file (.blend1) still holds the mesh as Hindsight saved it: the change becomes one step.
 - Objects whose names were swapped come back with the right names when the global history goes back over the swap.
-- Sculpting on a linked duplicate (Alt+D) and going back no longer loses steps or moves both objects to one place, and each stroke is one step called Draw. If the duplicate was moved before it was sculpted, its strokes are in the first object's history and the Hindsight menu says so.
+- Sculpting on a linked duplicate (Alt+D) and going back no longer loses steps or moves both objects to one place, and each stroke is one step called Draw. If the duplicate was moved before it was sculpted, its strokes are in the first object's history; the Undo History tab, the header's popover and the History Menu say so.
 - Linked duplicates (Alt+D) share one history, as the tab says: going back on one no longer wipes strokes made on the other.
 - Record everything: when only some items of a value are keyed (only X of Location), the others are recorded. Muted keys and drivers no longer stop a value from being recorded, and adding a keyframe makes no step.
 - An object the global history deleted and brings back keeps its physics and particle settings: cloth, soft body, fluid, collision, particles, force field and rigid body. Dynamic Paint surfaces and baked caches still don't come back.
