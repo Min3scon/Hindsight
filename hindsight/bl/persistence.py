@@ -69,6 +69,7 @@ _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; th
 _KEPT = "They are kept on this computer and come back when {} is put back under this file's name"
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this file. They were "
                    "not brought back. " + _KEPT.format("the earlier saved file"))
+OTHER_SAVE_45_TEXT = OTHER_SAVE_TEXT + " and opened in Blender 4.5"      # which read that save in the file
 ELSEWHERE_TEXT = ("This file is also open in another Blender, with {n} unsaved step{s}. Save there first, or close "
                   "that Blender and open the file again here to get {them} back")
 OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
@@ -778,9 +779,16 @@ def _pick_record(path, reg, older_here, older_there) -> None:
     so a .blend can have two crash journals: its own, and the one beside it. The session goes on with the one that holds
     steps of the save it read. The other one stays only while the other Blender can still bring its steps back."""
     own, beside = journal_path(path, False), journal_path(path, True)
+    rid = getattr(reg, "save_id", None)
+    if not older_there:     # saved since: Blender 4.5 won't look for what its further windows left there either
+        for p in glob.glob(glob.escape(beside[:-4]) + "-*.hsj"):
+            recs = [] if journal.held(p) else journal.headers(p)
+            if _made_since_save(recs, rid):
+                if not persist.journal_belongs(reg, recs):
+                    _warn_once(OTHER_SAVE_45_TEXT)
+                _set_aside(path, p)
     if not older_here and not os.path.isfile(beside):
         return
-    rid = getattr(reg, "save_id", None)
     alive = [r for r in (own, beside) if journal.held(r)]       # another Blender's (#496): not read, moved or emptied
 
     def look(record) -> tuple:
@@ -800,7 +808,7 @@ def _pick_record(path, reg, older_here, older_there) -> None:
     if other in alive:
         return
     if left and (of_other < 0 or left != used[:len(left)]):       # else the record in use holds them too
-        _note("WARNING", OTHER_SAVE_TEXT if of_other < 0 else TWO_LEFT_TEXT)
+        _warn_once(TWO_LEFT_TEXT if of_other >= 0 else OTHER_SAVE_TEXT if use_beside else OTHER_SAVE_45_TEXT)
         _set_aside(path, other)
     elif use_beside:
         Journal(own, discard=True).close()          # emptied, not removed: another Blender may have it open
@@ -865,6 +873,11 @@ def on_load_pre(*args) -> None:
 def _note(sev, text):
     runtime.load_notes.append((sev, text))
     (runtime.log.warn if sev != "INFO" else runtime.log.info)(text)
+
+
+def _warn_once(text) -> None:
+    if ("WARNING", text) not in runtime.load_notes:
+        _note("WARNING", text)
 
 
 def _load_registry(path: str, text):
@@ -1174,8 +1187,7 @@ def on_load_post(*args) -> None:
                     kept = True
                     _report_replay(reg)
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
-                    if ("WARNING", OTHER_SAVE_TEXT) not in runtime.load_notes:
-                        _note("WARNING", OTHER_SAVE_TEXT)
+                    _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j.close()                   # ours (_J["hold"]) until it has its name
                     _set_aside(path, j.path)
                     _close_journal()
@@ -1252,7 +1264,8 @@ def on_load_post(*args) -> None:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
     runtime.tag_redraw_all()
-    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR" or t == OTHER_SAVE_TEXT] + lost
+    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) + [
+        t for sev, t in runtime.load_notes if sev == "ERROR" or t.startswith(OTHER_SAVE_TEXT)] + lost
     if problems:
         more = f" ({len(problems) - 1} more in the Undo History tab)" if len(problems) > 1 else ""
         with contextlib.suppress(Exception):

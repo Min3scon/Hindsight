@@ -13,6 +13,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import cleanup, guard, idmap, persistence, prefs, rigmark, runtime
 from hindsight.bl.adapters.idprops import _sys_group
+from hindsight.core import journal
 from hindsight.core.types import SETTINGS
 
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "old_records", "land_bpy42.blend")
@@ -445,13 +446,13 @@ def _record(path, beside) -> str:
 
 # The file's own record and the one beside it: none (-), of the save that is read (t), of another save with steps (o) or
 # without (e). Then what each opening does. B: the steps come back. T: told, once, that steps belong to another save.
-# L: told that Blender 5 has steps. o, b: that record (own, beside) is another save's and stays as it was. K: another
+# F: the same for Blender 4.5's record: they come back there. L: told that Blender 5 has steps. o, b: that record (own, beside) is another save's and stays as it was. K: another
 # save's record was set aside with everything in it
 STATES = {        # 4.5 reads the older save, 5 the newer one, both read the same
-    "--": ("", "", ""),        "-t": ("B", "B", "B"),       "-o": ("TK", "b", "TK"),
-    "t-": ("B", "B", "B"),     "tt": ("B", "B", "B"),       "to": ("BTK", "Bb", "BTK"),
-    "o-": ("Lo", "TK", "TK"),    "ot": ("BLo", "BTK", "BTK"), "oo": ("TLoK", "TbK", "TKK"),
-    "e-": ("o", "", ""),       "et": ("Bo", "B", "B"),      "eo": ("ToK", "b", "TK"),
+    "--": ("", "", ""),        "-t": ("B", "B", "B"),       "-o": ("FK", "b", "FK"),
+    "t-": ("B", "B", "B"),     "tt": ("B", "B", "B"),       "to": ("BFK", "Bb", "BFK"),
+    "o-": ("Lo", "TK", "TK"),    "ot": ("BLo", "BTK", "BTK"), "oo": ("FLoK", "TbK", "TFKK"),
+    "e-": ("o", "", ""),       "et": ("Bo", "B", "B"),      "eo": ("FoK", "b", "FK"),
 }
 
 
@@ -503,7 +504,8 @@ def test_a_record_that_cannot_be_renamed_stays_and_one_kept_before_too():
             assert _kept(path) == [b"before 1", b"before 2", recs["one"], b"before 4"], (kinds, which)
 
 
-def test_every_opening_finds_its_record_and_leaves_none_behind():
+def _records_of_two_saves() -> tuple:
+    """What a crash leaves of the save Blender 4.5 reads and of the one Blender 5 reads: with a step ("o") or without."""
     path, _made = _interrupted_in_blender_5()
     shutil.copy(path + ".newer", path + ".same")
     own, beside = _record(path, False), _record(path, True)
@@ -522,20 +524,34 @@ def test_every_opening_finds_its_record_and_leaves_none_behind():
             persistence._J["journal"].flush()
             with open(persistence._J["path"], "rb") as fh:
                 recs[which, kind] = fh.read()
+    return path, recs, saved
+
+
+def _put(path, state, which, recs) -> dict:
+    """The records of a state (see STATES) for what is opened as which. Returns what is in them."""
+    this, other = ("older", "newer") if which == "older" else ("newer", "older")
+    _drop_records(path)
+    put = {}
+    for beside, kind in zip((False, True), state, strict=True):
+        if kind != "-":
+            p = _record(path, beside)
+            put[p] = recs[(this, "o") if kind == "t" else (other, kind)]
+            with open(p, "wb") as fh:
+                fh.write(put[p])
+    return put
+
+
+def test_every_opening_finds_its_record_and_leaves_none_behind():
+    path, recs, saved = _records_of_two_saves()
+    own, beside = _record(path, False), _record(path, True)
     wrong = []
     for state, row in STATES.items():
         for which, want in zip(("older", "newer", "same"), row, strict=True):
-            this, other = ("older", "newer") if which == "older" else ("newer", "older")
-            _drop_records(path)
-            put = {}
-            for p, kind in zip((own, beside), state, strict=True):
-                if kind != "-":
-                    put[p] = recs[(this, "o") if kind == "t" else (other, kind)]
-                    with open(p, "wb") as fh:
-                        fh.write(put[p])
+            put = _put(path, state, which, recs)
             _open_as(path, which)
             told = [t for _sev, t in runtime.load_notes]
-            got = "B" * (len(steps()) > saved[this]) + "T" * told.count(persistence.OTHER_SAVE_TEXT)
+            got = "B" * (len(steps()) > saved["older" if which == "older" else "newer"])
+            got += "T" * told.count(persistence.OTHER_SAVE_TEXT) + "F" * told.count(persistence.OTHER_SAVE_45_TEXT)
             got += "L" * told.count(persistence.LEFT_IN_5_TEXT)
             for p, kind, name in zip((own, beside), state, "ob", strict=True):
                 if kind in "oe" and os.path.exists(p):
@@ -549,6 +565,83 @@ def test_every_opening_finds_its_record_and_leaves_none_behind():
             if got != want:
                 wrong.append((state, which, got, want))
     assert not wrong, wrong
+
+
+def test_a_record_another_blender_still_writes_is_left_as_it_is():
+    """Its last line may be half written: reading it as a crash record would cut that off, and moving or emptying it
+    takes the steps of the Blender that is still open."""
+    path, recs, _saved = _records_of_two_saves()
+    wrong = []
+    for state in STATES:
+        for which in ("older", "newer", "same"):
+            for p in _put(path, state, which, recs):
+                with open(p, "ab") as fh:
+                    fh.write(b"HSJ")
+                with open(p, "rb") as fh:
+                    was = fh.read()
+                hold = journal.hold(p)
+                try:
+                    _open_as(path, which)
+                    if not os.path.isfile(p) or os.path.getsize(p) != len(was):
+                        wrong.append((state, which, "beside" if p == _record(path, True) else "own", "changed"))
+                    if was in _kept(path):
+                        wrong.append((state, which, "moved"))
+                finally:
+                    os.close(hold[0])
+                _put(path, state, which, recs)
+    assert not wrong, wrong
+
+
+def test_what_further_windows_of_blender_45_left_is_kept_once_the_file_is_saved():
+    """Two windows of Blender 4.5 had the file open and both crashed; then it was saved in Blender 5. Neither record is
+    read there, so both are kept, the person is told, and they come back with the earlier file in Blender 4.5. One that
+    a living Blender writes stays where it is."""
+    path, recs, saved = _records_of_two_saves()
+    beside = _record(path, True)
+    for first in (True, False):          # the first window may have been closed before the others crashed
+        _put(path, "-o" if first else "--", "same", recs)
+        left = [f"{beside[:-4]}-{n}.hsj" for n in (1, 2, 3)]
+        for p, kind in zip(left, "oeo", strict=True):
+            with open(p, "wb") as fh:
+                fh.write(recs["older", kind])
+        hold = journal.hold(left[2])
+        try:
+            _open_as(path, "same")
+            assert len(steps()) == saved["newer"], (first, steps())
+            assert _told().count(persistence.OTHER_SAVE_45_TEXT) == 1, (first, _told())
+            assert _kept(path) == [recs["older", "o"]] * (1 + first), (first, len(_kept(path)))
+            assert not os.path.exists(left[0]) and os.path.getsize(left[2]) == len(recs["older", "o"]), first
+        finally:
+            os.close(hold[0])
+        os.remove(left[2])
+        _open_as(path, "older")
+        assert len(steps()) == saved["older"] + 1, (first, steps())
+
+
+def test_kept_steps_come_back_as_the_message_says():
+    """Every message about kept steps says when they come back: the earlier saved file under this file's name, opened in
+    the Blender it names. In between the file is saved, so nothing but the kept record holds them."""
+    path, recs, saved = _records_of_two_saves()
+    shutil.copy(path + ".older", path + ".earlier")          # read the same by both
+    for state, text, back in (("o-", persistence.OTHER_SAVE_TEXT, "earlier"),
+                              ("-o", persistence.OTHER_SAVE_45_TEXT, "older")):
+        _put(path, state, "same", recs)
+        _open_as(path, "same")
+        assert [t for _s, t in runtime.load_notes if "not brought back" in t] == [text], (state, _told())
+        _step(6.0)
+        bpy.ops.wm.save_mainfile()
+        _open_as(path, back)
+        assert len(steps()) == saved["older"] + 1, (state, len(steps()), saved)
+        assert "not brought back" not in _told(), (state, _told())
+    path, made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    bpy.ops.wm.save_mainfile()
+    assert persistence.KEPT_FROM_5_TEXT in _told(), _told()
+    shutil.copy(path, path + ".same")
+    _open_as(path, "same")
+    assert steps() != made and "not brought back" not in _told(), ("told again", _told())
+    _open_as(path, "newer")
+    assert steps() == made, (len(steps()), len(made))
 
 
 def _off_and_on(meanwhile=lambda: None):
@@ -626,9 +719,9 @@ def test_only_steps_somebody_made_are_told_as_not_brought_back():
                     want = [persistence.LEFT_IN_5_TEXT, persistence.KEPT_FROM_5_TEXT] * made
                     shutil.copy(f"{path}.{then}", path)
                 else:
-                    want = [persistence.OTHER_SAVE_TEXT] * made
-                got = [t for t in told if t in (persistence.OTHER_SAVE_TEXT, persistence.LEFT_IN_5_TEXT,
-                                                persistence.KEPT_FROM_5_TEXT)]
+                    want = [persistence.OTHER_SAVE_45_TEXT if first == "older" else persistence.OTHER_SAVE_TEXT] * made
+                got = [t for t in told if t in (persistence.OTHER_SAVE_TEXT, persistence.OTHER_SAVE_45_TEXT,
+                                                persistence.LEFT_IN_5_TEXT, persistence.KEPT_FROM_5_TEXT)]
                 if got != want:
                     wrong.append((first, then, "quit" if quits else "crash", made, [t[:40] for t in got]))
     assert not wrong, wrong
@@ -708,7 +801,12 @@ def test_two_records_of_one_save_lose_no_step_without_a_word():
                 got = (steps() == made[used], len(told), _kept(path) == ([recs[kept]] if kept else []))
                 if got != (True, int(kept is not None and opening == "first"), True):
                     wrong.append((kinds, which, opening, got, [t[:50] for t in told]))
-                assert not told or told == [getattr(persistence, "TWO_LEFT_TEXT", None)], told
+                assert not told or told == [persistence.TWO_LEFT_TEXT], told
+            if kept:                # "come back when this save is put back": saved over, then a copy of it put there
+                bpy.ops.wm.save_mainfile()
+                _open_as(path, which)
+                if steps() != made[kept]:
+                    wrong.append((kinds, which, "put back", len(steps()), len(made[kept])))
     assert not wrong, wrong
 
 
@@ -748,6 +846,8 @@ for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
           test_a_record_that_holds_one_thing_done_is_used_and_stays,
           test_two_records_of_one_save_lose_no_step_without_a_word,
           test_a_record_that_cannot_be_renamed_stays_and_one_kept_before_too,
+          test_a_record_another_blender_still_writes_is_left_as_it_is, test_kept_steps_come_back_as_the_message_says,
+          test_what_further_windows_of_blender_45_left_is_kept_once_the_file_is_saved,
           test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
           test_removing_the_data_removes_both_records, test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,

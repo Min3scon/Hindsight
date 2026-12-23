@@ -267,4 +267,6 @@ Throwaway scripts, not merged, run in November 2026 on the owner's Windows 10 PC
 - A record with steps of another save is renamed to `<id>-kept<n>.hsj`. It is read again only when the save it fits is on
   disk under the file's name. If it can't be renamed it stays where it is and another name is used. The status bar says
   both: that it is kept, and that its steps are back.
+- Blender 4.5's records beside the file's own (#451), one for each of its windows, are kept the same way once the file
+  has been saved since. Their save is the one Blender 4.5 read, so the message says to open the earlier file there.
 - A save empties only a record of its own session. Save As marks the record of the file before it as left.
