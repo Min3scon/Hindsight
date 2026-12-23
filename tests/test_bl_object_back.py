@@ -215,6 +215,61 @@ def test_the_step_keeps_what_the_state_changes_later():
         assert held.tolist() == [0, .5, 2] and st.light[k].tolist() == ([1, .5, 2] if change == "delta" else [0, .5, 1])
 
 
+def test_linked_copies_keep_their_steps():
+    """Two objects share a mesh, one is deleted and comes back, then the mesh changes: the steps before stay as they
+    were. The object that stayed records the mesh now, and what it recorded is held by the delete step."""
+    def paint(w):
+        bpy.data.objects["A"].vertex_groups["Arm"].add([0, 1, 2], w, "REPLACE")
+
+    def shape(dz):
+        for p in bpy.data.objects["A"].data.shape_keys.key_blocks["Raised"].data:
+            p.co.z += dz
+
+    for what, change in (("shape key", lambda: shape(0.3)), ("weights", lambda: paint(0.9))):
+        L.fresh_scene()
+        a = bpy.data.objects["A"]
+        groups(a)
+        keys(a)
+        L.track_all()
+        L.tick_like("dress")
+        runtime.set_global(C, True)
+        states = {}
+
+        def step(label, fn):
+            fn()
+            for ob in C.scene.objects:
+                ob.data.update() if ob.type == "MESH" else None
+                ob.update_tag(refresh={"DATA"}) if ob.type == "MESH" else None
+            C.view_layer.update()
+            L.tick_like(label)
+            states[globaltl.global_length(runtime.reg(), runtime._visible_uids())] = everything()
+
+        def only(name):
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.data.objects[name].select_set(True)
+            C.view_layer.objects.active = bpy.data.objects[name]
+
+        def copy():
+            only("A")
+            bpy.ops.object.duplicate(linked=True)
+
+        def delete():
+            only("A")
+            bpy.ops.object.delete()
+        step("copy", copy)
+        step("paint", lambda: paint(0.3))
+        n = max(states)
+        step("delete", delete)
+        for g in [g for g in states if g > n]:
+            del states[g]
+        runtime.global_goto(C, n)
+        step(what, change)
+        for g in sorted(g for g in states if g <= n)[::-1]:
+            runtime.global_goto(C, g)
+            got = everything()
+            assert got == states[g], f"{what}, position {g}: {str(O.diff(states[g], got)[:2])[:300]}"
+
+
 def test_a_crash_right_after_the_delete():
     """A big step's journal record is made by the helper thread, a delete's too. A crash while the delete still waits
     there loses the delete, one after it nothing; either way the object, which only the journal has, comes back whole.

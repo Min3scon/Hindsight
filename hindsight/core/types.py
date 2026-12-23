@@ -180,6 +180,17 @@ class Step:
     extra: dict = field(default_factory=dict)     # JSON-serialisable metadata
     records: list = field(default_factory=list)  # list[DataChange] (any kind; DATA steps have only these)
 
+    def freeze(self) -> None:
+        """What a step holds never changes once it is recorded (#497): its arrays are read-only, so a write in place
+        raises. Whoever wants to change one copies it (MeshState._ensure)."""
+        snaps = (self.extra or {}).get("_snapshots") or {}
+        for s in (self.before, self.after, *snaps.values()):
+            if isinstance(s, Snapshot):
+                for a in s.arrays.values():
+                    a.flags.writeable = False
+        for d in self.deltas:
+            d.idx.flags.writeable = d.vals.flags.writeable = False
+
     def nbytes(self) -> int:
         n = 256 + sum(d.nbytes() for d in self.deltas) + sum(r.nbytes() for r in self.records)
         if self.before is not None:
@@ -245,6 +256,8 @@ class Entry:
     def __init__(self, step: Optional[Step] = None, blob: Optional[bytes] = None,
                  meta: Optional[dict] = None, crc: Optional[int] = None):
         self.step = step
+        if step is not None:
+            step.freeze()
         self.sound = None       # do its whole meshes add up? None: not looked at yet
         if blob is None:
             self._bc = _NO_BLOB

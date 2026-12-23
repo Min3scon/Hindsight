@@ -34,7 +34,7 @@ class MeshState:
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
         self.counts = dict(counts)
-        self._arrays = arrays         # key -> flat native array (owned, not copied)
+        self._arrays = dict(arrays)   # key -> flat native array, not copied: read-only where a step holds it (_ensure)
         self._topo = None             # R069: {topology key: topopack.pack_array(...)} while packed
         self.removed = set()          # keys whose attribute must be deleted from the mesh
         self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING

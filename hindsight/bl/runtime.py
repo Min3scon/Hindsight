@@ -1628,11 +1628,11 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
         return None
     now, old, theirs = st.light, was.arrays, ost.light
     if not st.removed and ost.counts == st.counts == was.counts and not any(
-            k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
+            k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
-            theirs[k][i] = now[k][i]
+            ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
         return ost
     h = _REG.history_for(owner)
     mine = ost.arrays
