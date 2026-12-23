@@ -66,7 +66,8 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
                    "your history")
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
-                   "file. They were not brought back")
+                   "file. They were not brought back. They are kept on this computer and come back when the earlier "
+                   "saved file is put back under this file's name")
 ELSEWHERE_TEXT = ("This file is also open in another Blender, with {n} unsaved step{s}. Save there first, or close "
                   "that Blender and open the file again here to get {them} back")
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
@@ -148,11 +149,13 @@ def _names(blend_path: str, reg=None) -> list:
 
 def _set_aside(blend_path: str) -> Journal:
     """The open record holds steps of another save of the file: it is kept under a name no Blender writes to, and its
-    steps come back once that save is opened under the file's name again. Returns the new record of this Blender."""
+    steps come back once that save is opened under the file's name again. Can't it be renamed (a scanner holds it), it
+    stays where it is: _open_journal passes it over. Returns the new record of this Blender."""
     p = _J["journal"].path
     _J["journal"].close()
     kept = (f"{journal_path(blend_path)[:-4]}-kept{n}.hsj" for n in itertools.count(1))
-    os.rename(p, next(k for k in kept if not os.path.exists(k)))
+    with contextlib.suppress(OSError):
+        os.rename(p, next(k for k in kept if not os.path.exists(k)))
     _close_journal()
     return _open_journal(blend_path)
 
@@ -162,6 +165,12 @@ def _unsaved_elsewhere(blend_path: str, reg) -> int:
     own = _J["journal"].path
     return sum(persist.unsaved_steps(reg, journal.headers(p, payloads=True)) for p in _names(blend_path)
                if p != own and os.path.isfile(p) and journal.held(p))
+
+
+def _others_steps(p: str) -> bool:
+    """Whether the record holds steps on top of its save that another session wrote: they may be nowhere else."""
+    recs = journal.headers(p)
+    return bool(_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
 
 
 def _was_left(recs) -> bool:
@@ -259,7 +268,8 @@ def _open_journal(blend_path: str, keep: bool = False, discard: bool = False, re
     """(Re)open the journal for blend_path, keeping the current one if it is the same file. keep: the
     records are read right after (crash recovery), so opening reads them already (R065). discard: the
     journal starts again right after (no recovery), so what is in it is let go unread (R067). A record another
-    living Blender writes is passed over, untouched (#496). reg: see _names. copy_of: begin with that record."""
+    living Blender writes is passed over, untouched (#496); so is one with steps of another session, unless it is
+    opened to recover them. reg: see _names. copy_of: begin with that record."""
     path = journal_path(blend_path)
     j = _J["journal"]
     if j is not None and not j.closed and _J["path"] == path:
@@ -268,6 +278,8 @@ def _open_journal(blend_path: str, keep: bool = False, discard: bool = False, re
         return j
     _close_journal(remove_untitled=True)
     for p in _names(blend_path, reg):
+        if blend_path and not keep and not discard and _others_steps(p):
+            continue
         # an unsaved session's record is named after this process: nobody else looks for it
         held = journal.hold(p) if blend_path else (None, False)
         if held is None:
@@ -683,6 +695,8 @@ def on_save_post(*args) -> None:
     # saves only between Blender putting the file in place and this handler
     _J["unsaved"] = False
     try:
+        if _J["path"] != journal_path(path):
+            _left()                  # Save As: the file before it was not left by a crash
         j = _open_journal(path)
         drain_journal_writer()
         j.truncate(0)            # everything before this point is in the saved file

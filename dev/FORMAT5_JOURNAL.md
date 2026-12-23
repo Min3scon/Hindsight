@@ -258,3 +258,12 @@ Throwaway scripts, not merged, run in November 2026 on the owner's Windows 10 PC
   written by `save_as_mainfile`, not by Blender's autosave, which the bpy module can't run.
 - **Handlers**: `bpy.app.handlers` in 4.2.23 and 5.3.0 has no handler for Blender's autosave. `exit_pre` exists in 5.3.0
   and not in 4.2.23.
+
+## One record for each Blender (#496, #333)
+- Every Blender that has a .blend open writes its own record: `<id>.hsj`, `<id>-1.hsj` and so on (`_names`). While it
+  lives it holds a lock on `<name>.lock` (`core.journal.hold`); the system lets go of it when the process ends.
+- At open the newest record that fits the save and that no living Blender holds is recovered. Unsaved steps of a living
+  one are only counted and named in the status bar.
+- A record with steps of another save is renamed to `<id>-kept<n>.hsj`. It is read again only when the save it fits is on
+  disk under the file's name. If it can't be renamed it stays where it is and another name is used.
+- A save empties only a record of its own session. Save As marks the record of the file before it as left.

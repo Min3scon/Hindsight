@@ -146,7 +146,7 @@ def frozen(role):
         ob = R.interrupt(path)
         assert len(R.seqs(ob)) == 3, R.seqs(ob)
         assert [t for t in R.notes() if persistence.OTHER_SAVE_TEXT in t], R.notes()
-        kept = glob.glob(glob.escape(persistence.journal_path(path)[:-4]) + "-kept*.hsj")
+        kept = aside(path)
         assert len(kept) == 1, kept
         with open(kept[0], "rb") as fh:
             assert fh.read() == was, "the record is not as the first one left it"
@@ -160,6 +160,80 @@ def frozen(role):
     finally:
         runtime.log.info = info
         first.kill()
+
+
+def aside(path):
+    return glob.glob(glob.escape(persistence.journal_path(path)[:-4]) + "-kept*.hsj")
+
+
+def test_a_record_that_cannot_be_renamed_is_left_as_it_is():
+    """Steps of another save, and another program (a virus scanner) holds the record: not one byte of it goes."""
+    R.setup()
+    ob, after, path = R.start("no_rename", 2)
+    R.save(ob, path)
+    shutil.copyfile(path, path + ".before")
+    R.save(ob, path)
+    R.stroke(ob, 20, after)
+    persistence._close_journal()                  # killed
+    was = record(path)
+    H.fresh()
+    shutil.copyfile(path, path + ".after")
+    shutil.copyfile(path + ".before", path)
+    real = os.rename
+
+    def rename(a, b):
+        raise PermissionError(13, "used by another program", a)
+    os.rename = rename
+    try:
+        ob = R.interrupt(path)
+    finally:
+        os.rename = real
+    assert len(R.seqs(ob)) == 2 and persistence.OTHER_SAVE_TEXT in R.notes(), (R.seqs(ob), R.notes())
+    assert record(path) == was, "the record was not left as it was"
+    H.enter(ob, "SCULPT")
+    R.stroke(ob, 70, {})
+    assert record(path) == was, "a new step went into it"
+    H.fresh()
+    shutil.copyfile(path + ".after", path)
+    ob = R.interrupt(path)
+    assert len(R.seqs(ob)) == 3, ("the steps with their save back in its place", R.seqs(ob))
+
+
+def test_save_as_away_and_back_keeps_the_first_ones_record():
+    """The second Blender saves under another name, the first one ends, the second one saves over the first name."""
+    R.setup()
+    path = os.path.join(TMP, "back.blend")
+    first = start("first", path)
+    try:
+        wait_for(path + ".ready", first)
+        was = record(path)
+        ob = R.interrupt(path)
+        R.save(ob, path + "2.blend")
+        kill(first)
+        R.save(ob, path)
+        assert record(path) == was, "saving over the file touched the first one's record"
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 2 and persistence.OTHER_SAVE_TEXT in R.notes(), (R.seqs(ob), R.notes())
+        assert len(aside(path)) == 1
+        with open(aside(path)[0], "rb") as fh:
+            assert fh.read() == was
+    finally:
+        first.kill()
+
+
+def test_save_as_away_and_back_alone_says_nothing():
+    """One Blender: its own steps are in the file it saved. The file it left by Save As was not left by a crash."""
+    R.setup()
+    ob, after, path = R.start("alone", 2)
+    R.save(ob, path)
+    R.stroke(ob, 20, after)
+    R.save(ob, path + "2.blend")
+    shutil.copyfile(path, path + "3.blend")
+    recs = persistence.journal.headers(persistence.journal_path(path))
+    assert persistence._was_left(recs), ("the file left by Save As looks like a crash", recs[-1])
+    R.save(ob, path)
+    ob = R.interrupt(path)
+    assert len(R.seqs(ob)) == 3 and not R.notes() and not aside(path), (R.seqs(ob), R.notes(), aside(path))
 
 
 def test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told():
@@ -214,6 +288,9 @@ if __name__ == "__main__":
                   test_second_blender_leaves_the_first_ones_record_alone_with_global_history,
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told,
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told_with_global_history,
+                  test_a_record_that_cannot_be_renamed_is_left_as_it_is,
+                  test_save_as_away_and_back_keeps_the_first_ones_record,
+                  test_save_as_away_and_back_alone_says_nothing,
                   test_record_nobody_can_vouch_for_says_nothing_of_a_crash):
             H.run(f)
     finally:
