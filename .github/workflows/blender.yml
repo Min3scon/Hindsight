@@ -530,6 +530,25 @@ jobs:
             done
           done
           exit $bad
+      - name: Unsaved steps of another save are kept, and come back with it; a crash with Global Undo off (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for c in aside noundo; do
+            for p in make check; do
+              if [ $p = make ]; then how=--fresh; else how=--no-install; fi
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                python tests_ui/hs_ui.py run set_aside --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$p" \
+                $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg phase=$p --arg dir=.tmp/set_aside_$c || bad=1
+            done
+          done
+          exit $bad
       - name: The same file in two Blenders, the first one hangs and is ended (#496, #333)
         if: success() || failure()
         env:

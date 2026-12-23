@@ -125,7 +125,8 @@ def journal_path(blend_path: str) -> str:
 def _names(blend_path: str, reg=None) -> list:
     """The names the crash records of a .blend can have: every Blender that has it open writes its own (#333). With
     reg the one to recover comes first: after a crash, then left without saving, the newest of them; then one a
-    crash left with steps of another save. A record that was set aside is among them only while its save is the one on disk."""
+    crash left with steps of another save. With reg a record that was set aside is among them while its save is the one on
+    disk."""
     path = journal_path(blend_path)
     names = [path] + [f"{path[:-4]}-{n}.hsj" for n in range(1, MAX_OPEN)]
     if reg is None:
@@ -153,9 +154,19 @@ def _set_aside(blend_path: str) -> Journal:
     stays where it is: _open_journal passes it over. Returns the new record of this Blender."""
     p = _J["journal"].path
     _J["journal"].close()
-    kept = (f"{journal_path(blend_path)[:-4]}-kept{n}.hsj" for n in itertools.count(1))
     with contextlib.suppress(OSError):
-        os.rename(p, next(k for k in kept if not os.path.exists(k)))
+        for n in itertools.count(1):
+            kept = f"{journal_path(blend_path)[:-4]}-kept{n}.hsj"
+            try:
+                open(kept, "x").close()     # fails if it is there: two Blenders never take the same name
+            except FileExistsError:
+                continue
+            try:
+                os.replace(p, kept)
+            except OSError:
+                if not os.path.getsize(kept):
+                    os.remove(kept)
+            break
     _close_journal()
     return _open_journal(blend_path)
 
@@ -163,7 +174,7 @@ def _set_aside(blend_path: str) -> Journal:
 def _unsaved_elsewhere(blend_path: str, reg) -> int:
     """How many steps on top of this save other living Blenders have that are not saved."""
     own = _J["journal"].path
-    return sum(persist.unsaved_steps(reg, journal.headers(p, payloads=True)) for p in _names(blend_path)
+    return sum(persist.unsaved_steps(reg, journal.headers(p, payloads=True)) for p in _names(blend_path, reg)
                if p != own and os.path.isfile(p) and journal.held(p))
 
 
@@ -1026,7 +1037,9 @@ def on_load_post(*args) -> None:
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
-                    crashed = False if _was_left(recs) else True if _J["sure"] else None
+                    # nobody can vouch for a record that was set aside, its lock is new: told as if left without saving
+                    aside = not _J["sure"] and "-kept" in os.path.basename(j.path)
+                    crashed = False if aside or _was_left(recs) else True if _J["sure"] else None
                     back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
@@ -1109,7 +1122,7 @@ def on_load_post(*args) -> None:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
     runtime.tag_redraw_all()
-    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"] + lost
+    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR" or t == OTHER_SAVE_TEXT] + lost
     if problems:
         more = f" ({len(problems) - 1} more in the Undo History tab)" if len(problems) > 1 else ""
         with contextlib.suppress(Exception):

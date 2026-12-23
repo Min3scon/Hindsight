@@ -265,5 +265,6 @@ Throwaway scripts, not merged, run in November 2026 on the owner's Windows 10 PC
 - At open the newest record that fits the save and that no living Blender holds is recovered. Unsaved steps of a living
   one are only counted and named in the status bar.
 - A record with steps of another save is renamed to `<id>-kept<n>.hsj`. It is read again only when the save it fits is on
-  disk under the file's name. If it can't be renamed it stays where it is and another name is used.
+  disk under the file's name. If it can't be renamed it stays where it is and another name is used. The status bar says
+  both: that it is kept, and that its steps are back.
 - A save empties only a record of its own session. Save As marks the record of the file before it as left.

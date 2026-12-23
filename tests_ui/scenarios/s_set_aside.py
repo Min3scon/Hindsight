@@ -1,0 +1,131 @@
+"""What the status bar says about unsaved steps after a crash, read where Blender gets it (#496).
+
+case=aside    saved, saved again, three strokes, killed. Then the first save is put back under the file's name: the bar
+              says that the steps are kept. Then the second one is: they are back, ahead on the slider, and the bar says
+              so before the next stroke replaces them
+case=noundo   saved, three strokes with Blender's Global Undo off, killed; opened with it off: the strokes are played,
+              the file counts as changed and the next stroke goes after them
+
+args: case=...  phase=make|check  dir=<folder for the files>
+"""
+import json
+import os
+import shutil
+import time
+
+import bpy
+
+import common as C
+import s_crash
+import s_crash_more as M
+
+
+def _at():
+    """Where the slider stands, and how many steps there are."""
+    h = C.mod("runtime").history_of(bpy.data.objects["Blob"])
+    return [h.cursor, len(h.entries)]
+
+
+def _stroke(d, k):
+    M._activate(d, "Blob", "SCULPT")
+    yield 0.5
+    yield from C.real_stroke(d, k)
+    yield 0.7
+
+
+def _save(d, path):
+    with d.override():
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    yield 0.6
+
+
+def _open(d, path):
+    with d.override():
+        bpy.ops.wm.open_mainfile(filepath=path)
+    yield 6.0
+
+
+def _seconds(bar, words):
+    """How long each text with these words stood in the bar (until the next one, or until now)."""
+    ends = [t for t, _text in bar[1:]] + [time.monotonic()]
+    return [round(end - t, 1) for (t, text), end in zip(bar, ends) if text and words in text]
+
+
+def make(d, path, case):
+    C.fresh_sphere(d, segments=48, rings=24)
+    with d.override():
+        bpy.context.scene.hindsight.use_global = False
+    C.frame_view(d)
+    for k in range(3):
+        yield from _stroke(d, k)
+    yield from _save(d, path)
+    first = _at()
+    if case == "aside":
+        shutil.copyfile(path, path + ".first")
+        yield from _stroke(d, 0)
+        yield from _save(d, path)
+        shutil.copyfile(path, path + ".second")
+    else:
+        bpy.context.preferences.edit.use_global_undo = False
+    saved = _at()
+    for k in range(3):
+        yield from _stroke(d, k)
+    d.check("three strokes after the save are three steps", _at() == [saved[0] + 3] * 2 and saved[0] >= 2, (first, saved, _at()))
+    with open(path + ".json", "w") as fh:
+        json.dump([first, saved], fh)
+    yield 0.5
+    d.crash_now()
+
+
+def check(d, path, case):
+    with open(path + ".json") as fh:
+        first, saved = json.load(fh)
+    bar, real = [], bpy.types.WorkSpace.status_text_set
+
+    def told(self, text):
+        bar.append((time.monotonic(), text))
+        real(self, text)
+    bpy.types.WorkSpace.status_text_set = told
+    if case == "aside":
+        shutil.copyfile(path + ".first", path)
+        yield from _open(d, path)
+        d.shot("kept")
+        words = "They are kept on this computer and come back"
+        d.check("the first save has its own steps", _at() == first, (first, _at()))
+        yield 12.0
+        d.check("the bar says that the steps are kept, for 15 seconds",
+                len(_seconds(bar, words)) == 1 and _seconds(bar, words)[0] >= 14, (_seconds(bar, words), bar))
+        bar.clear()
+        shutil.copyfile(path + ".second", path)
+        yield from _open(d, path)
+        d.shot("back")
+        words = "3 unsaved steps were brought back, ahead on the slider. Save the file to keep them."
+        d.check("the steps are back, ahead of where the file was saved", _at() == [saved[0], saved[0] + 3], (saved, _at()))
+        yield 12.0
+        d.check("the bar says that they are ahead, for 15 seconds",
+                len(_seconds(bar, words)) == 1 and _seconds(bar, words)[0] >= 14, (_seconds(bar, words), bar))
+        yield from _stroke(d, 1)
+        d.check("the next stroke is recorded, in their place, as was said", _at() == [saved[0] + 1] * 2, (saved, _at()))
+        d.shot("stroke")
+    else:
+        bpy.context.preferences.edit.use_global_undo = False
+        yield from _open(d, path)
+        d.shot("recovered")
+        words = "3 unsaved steps were brought back. Save the file to keep them."
+        d.check("the bar says that the steps were brought back", len(_seconds(bar, words)) == 1, bar)
+        d.check("the newest step is on screen", _at() == [saved[0] + 3] * 2, (saved, _at()))
+        d.check("the file counts as changed", bpy.data.is_dirty)
+        yield from _stroke(d, 1)
+        d.check("the next stroke goes after them", _at() == [saved[0] + 4] * 2, (saved, _at()))
+        bpy.context.preferences.edit.use_global_undo = True
+    bpy.types.WorkSpace.status_text_set = real
+
+
+def run(d):
+    folder = os.path.abspath(d.args["dir"])
+    os.makedirs(folder, exist_ok=True)
+    yield 1.0
+    C.dismiss_splash(d)
+    yield 0.3
+    s_crash._set_recovery("INTERRUPTED")
+    yield from (make if d.args["phase"] == "make" else check)(d, os.path.join(folder, "a.blend"), d.args["case"])

@@ -3,6 +3,7 @@ one, and comes back once that Blender is killed. Each Blender keeps a record of 
 
 Real processes: this one is the person's second Blender, the children are the others."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import glob
 import shutil
 import signal
@@ -11,7 +12,7 @@ import time
 
 import bpy
 import tests.harness as H
-from hindsight.bl import persistence, runtime
+from hindsight.bl import persistence, runtime, selfcheck
 from tests import test_bl_recovery as R
 
 TMP = R.TMP
@@ -166,6 +167,122 @@ def aside(path):
     return glob.glob(glob.escape(persistence.journal_path(path)[:-4]) + "-kept*.hsj")
 
 
+@contextlib.contextmanager
+def status_bar():
+    """What the status bar is told, and for how many seconds, by a Blender with a window."""
+    class Over:
+        def __init__(self, under, **over):
+            self.__dict__.update(over, under=under)
+
+        def __getattr__(self, name):
+            return getattr(self.under, name)
+    said = []
+    real = persistence.bpy, selfcheck.flash_status, runtime.flash_status
+    persistence.bpy = Over(bpy, app=Over(bpy.app, background=False))
+    selfcheck.flash_status = runtime.flash_status = lambda text, seconds=12.0: said.append((text, seconds))
+    try:
+        yield said
+    finally:
+        persistence.bpy, selfcheck.flash_status, runtime.flash_status = real
+
+
+def two_saves(tag):
+    """Saved twice, a step after the second save, killed; then the first save is put back under the file's name. The
+    second one is path + ".after"."""
+    R.setup()
+    ob, after, path = R.start(tag, 2)
+    R.save(ob, path)
+    shutil.copyfile(path, path + ".before")
+    R.save(ob, path)
+    R.stroke(ob, 20, after)
+    persistence._close_journal()                  # killed
+    H.fresh()
+    shutil.copyfile(path, path + ".after")
+    shutil.copyfile(path + ".before", path)
+    return path
+
+
+def test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back():
+    """Both messages where a person looks, as long as the others. Without the second one the next stroke replaces the
+    steps that came back, and nobody knew of them."""
+    path = two_saves("bar")
+    with status_bar() as said:
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 2 and len(aside(path)) == 1, (R.seqs(ob), aside(path))
+        assert said == [("Hindsight: " + persistence.OTHER_SAVE_TEXT, 15.0)], said
+        H.fresh()
+        shutil.copyfile(path + ".after", path)
+        said.clear()
+        ob = R.interrupt(path)
+        back = runtime.LEFT_TEXT.format("1 unsaved step was", "it")
+        h = runtime.history_of(ob)
+        assert (len(h.entries), h.cursor) == (3, 2), (len(h.entries), h.cursor)
+        assert said == [(back, 15.0)] and R.notes() == [back], (said, R.notes())
+        # the Blender they came back in is killed: from here on it is known who wrote the record
+        persistence._close_journal()
+        H.fresh()
+        said.clear()
+        shown, runtime.show_recovered = runtime.show_recovered, said.append
+        try:
+            ob = R.interrupt(path)
+        finally:
+            runtime.show_recovered = shown
+        assert len(R.seqs(ob)) == 3 and len(said) == 1 and len(said[0]) == 1, (R.seqs(ob), said)
+
+
+def test_a_second_blender_is_told_of_steps_in_a_record_that_came_back():
+    """The kept steps are back in one Blender, which goes on with them: a second one hears of it as of any other."""
+    path = two_saves("told")
+    R.interrupt(path)
+    H.fresh()
+    shutil.copyfile(path + ".after", path)
+    ob = R.interrupt(path)
+    H.enter(ob, "SCULPT")
+    runtime.goto(bpy.context, 3)
+    R.stroke(ob, 70, {})
+    persistence.current_journal().flush()
+    first, sid = dict(persistence._J), persistence._J["sid"]
+    assert first["journal"].path == aside(path)[0], first["journal"].path
+    with open(aside(path)[0], "rb") as fh:
+        was = fh.read()
+    said, info = [], runtime.log.info
+    runtime.log.info = lambda text, *a: (said.append(text), info(text, *a))
+    # its lock is held on, so for whoever opens the file now it is another living Blender
+    persistence._J.update(journal=None, path=None, hold=None, sure=False, sid="second")
+    try:
+        ob = R.interrupt(path)
+        with open(aside(path)[0], "rb") as fh:
+            assert len(R.seqs(ob)) == 2 and fh.read() == was, R.seqs(ob)
+        assert [t for t in said if "another Blender" in t] == [
+            persistence.ELSEWHERE_TEXT.format(n=2, s="s", them="them")], said
+    finally:
+        runtime.log.info = info
+        persistence._close_journal()
+        first["journal"].close()
+        os.close(first["hold"])
+        persistence._J["sid"] = sid
+
+
+def test_two_blenders_never_keep_a_record_under_the_same_name():
+    """Another Blender takes the name in the moment after this one found it free: both records are there afterwards."""
+    path = two_saves("same_name")
+    was = record(path)
+    other = persistence.journal_path(path)[:-4] + "-kept1.hsj"
+    with open(other, "wb") as fh:
+        fh.write(b"steps of the other one")
+    real = os.path.exists
+    os.path.exists = lambda p: p != other and real(p)
+    try:
+        R.interrupt(path)
+    finally:
+        os.path.exists = real
+    kept = []
+    for p in sorted(aside(path)):
+        with open(p, "rb") as fh:
+            kept.append(fh.read())
+    assert kept == [b"steps of the other one", was], [len(k) for k in kept]
+
+
 def test_a_record_that_cannot_be_renamed_is_left_as_it_is():
     """Steps of another save, and another program (a virus scanner) holds the record: not one byte of it goes."""
     R.setup()
@@ -179,15 +296,16 @@ def test_a_record_that_cannot_be_renamed_is_left_as_it_is():
     H.fresh()
     shutil.copyfile(path, path + ".after")
     shutil.copyfile(path + ".before", path)
-    real = os.rename
+    real = os.rename, os.replace
 
     def rename(a, b):
         raise PermissionError(13, "used by another program", a)
-    os.rename = rename
+    os.rename = os.replace = rename
     try:
         ob = R.interrupt(path)
     finally:
-        os.rename = real
+        os.rename, os.replace = real
+    assert not aside(path), "an empty record was left behind"
     assert len(R.seqs(ob)) == 2 and persistence.OTHER_SAVE_TEXT in R.notes(), (R.seqs(ob), R.notes())
     assert record(path) == was, "the record was not left as it was"
     H.enter(ob, "SCULPT")
@@ -288,6 +406,9 @@ if __name__ == "__main__":
                   test_second_blender_leaves_the_first_ones_record_alone_with_global_history,
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told,
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told_with_global_history,
+                  test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back,
+                  test_a_second_blender_is_told_of_steps_in_a_record_that_came_back,
+                  test_two_blenders_never_keep_a_record_under_the_same_name,
                   test_a_record_that_cannot_be_renamed_is_left_as_it_is,
                   test_save_as_away_and_back_keeps_the_first_ones_record,
                   test_save_as_away_and_back_alone_says_nothing,
