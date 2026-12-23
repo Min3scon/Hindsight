@@ -1578,6 +1578,8 @@ def handlers_installed() -> dict:
 
 @persistent
 def on_load_post(*_a) -> None:
+    global _DRAGGED
+    _DRAGGED = None                 # a drag ends with its file
     _GEN[0] += 1
     added = ensure_handlers()
     if added:
@@ -2472,6 +2474,8 @@ def step(context, delta: int) -> bool:
     new = info["pos"] + delta
     if new < 0 or new > info["len"]:
         return False
+    global _DRAGGED
+    _DRAGGED = None             # a step is no move of a drag: one left without its end would drop an open edit
     goto(context, new, final=True)
     return True
 

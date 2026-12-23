@@ -26,7 +26,9 @@ def _remake_multires(ob, name: str, rec) -> None:
     want = max((rec["values"].get(k, 0) for k in ("levels", "sculpt_levels", "render_levels")), default=0) if rec else 0
     with bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob]):
         while m.total_levels < want:
-            if "FINISHED" not in bpy.ops.object.multires_subdivide(modifier=m.name, mode="CATMULL_CLARK"):
+            had = m.total_levels
+            if "FINISHED" not in bpy.ops.object.multires_subdivide(modifier=m.name, mode="CATMULL_CLARK") \
+                    or m.total_levels == had:       # finished, but a mesh without faces gets no level
                 break
 
 
