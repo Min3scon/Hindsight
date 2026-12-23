@@ -7,7 +7,7 @@ import contextlib
 import bpy
 
 import tests.harness as H
-from hindsight.bl import datarec, filtering, runtime
+from hindsight.bl import datarec, filtering, idmap, runtime
 from tests.test_bl_position_true import C, Desk, delete
 
 
@@ -123,6 +123,25 @@ def test_two_objects_brought_back_at_once():
         end = size()
         for p in (*range(end, -1, -1), *range(end + 1)):
             go(p)
+
+
+def test_the_others_on_the_timeline_are_put_back_after_a_marked_one():
+    """Two objects on one timeline: Ball is left as it came back, Cube still gets its recorded values"""
+    with desk("Ball", "Cube") as d:
+        for name in d.names:
+            d.change("location", name)
+        ball, cube = (bpy.data.objects[n] for n in d.names)
+        was = cube.location.x
+        for ob in (ball, cube):
+            ob.location.x += 5
+        C.view_layer.update()
+        h, b, c = runtime.history_of(ball), idmap.uid_of(ball), idmap.uid_of(cube)
+        h.off = {b: datarec._state(b).values, c: datarec.capture(cube)}
+        moved = ball.location.x
+        datarec.put_back(h)
+        assert ball.location.x == moved, f"Ball {ball.location.x}"
+        assert cube.location.x == was, f"Cube {cube.location.x}, recorded {was}"
+        assert list(h.off) == [b]
 
 
 if __name__ == "__main__":
