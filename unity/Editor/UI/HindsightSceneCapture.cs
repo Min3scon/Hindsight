@@ -1099,7 +1099,7 @@ namespace Hindsight.Editor
                 }
                 if (back.Count == 0) continue;
                 foreach (string text in SessionState.GetString(GoneKey + pair.Key, string.Empty).Split(','))
-                    if (int.TryParse(text, out int instance) && back.Contains(SessionState.GetString(RestoredKey + instance, string.Empty))) createdRoots.Add(instance);
+                    if (SessionId.TryParse(text, out SessionId instance) && back.Contains(SessionState.GetString(RestoredKey + instance, string.Empty))) createdRoots.Add(instance);
             }
             pending = true;
             pendingGroup = Undo.GetCurrentGroup();
