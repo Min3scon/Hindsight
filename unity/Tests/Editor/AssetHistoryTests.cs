@@ -50,6 +50,16 @@ namespace Hindsight.Editor.Tests
             yield return Quiet();
         }
 
+        // Unity 6000.0 to 6000.2 can name a null path in a save (its UUM-122775).
+        [Test]
+        public void ASaveThatNamesNoPathIsNoError()
+        {
+            Assert.IsTrue(HindsightSceneCapture.IsRecording);
+            const System.Reflection.BindingFlags Its = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            string[] paths = { null, "", Folder + "/HS_Saved.mat" };
+            Assert.AreSame(paths, typeof(HindsightAssetHistory).GetNestedType("Saves", Its).GetMethod("OnWillSaveAssets", Its).Invoke(null, new object[] { paths }));
+        }
+
         // ---- Each kind of asset: recorded, then walked back and forward byte for byte
 
         [UnityTest]
