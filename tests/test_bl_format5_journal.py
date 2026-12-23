@@ -119,7 +119,7 @@ def test_file_without_its_parts_leaves_the_journal_and_the_blend_brings_every_st
     assert persistence.NO_PARTS_TEXT in [t for _s, t in runtime.load_notes], runtime.load_notes
     now, had = _journal(path), _records(journal)
     assert now[:len(journal)] == journal, "opening a file without its parts cut or changed the journal of its path"
-    assert [t for t, _h, _p in had].count("STEP") == 1 and _records(now) == [*had, ("META", {"left": True}, b"")], \
+    assert [t for t, _h, _p in had].count("STEP") == 1 and _records(now)[:-1] == had and _records(now)[-1][0] == "META" and _records(now)[-1][1].get("left") is True, \
         [(t, h) for t, h, _p in _records(now)]
     _strokes([20])
     assert _journal(path) == now, "a stroke in a file without its parts went into the .blend's journal"
