@@ -91,9 +91,5 @@ def run(d):
     C.set_mode(d, "OBJECT")
     yield 0.8
     i = C.info(d)
-    if bpy.app.version < (5, 0):            # expected failure: when this turns red, #508 is cured, so take the branch out
-        d.check("back a step, then only looking around in Sculpt Mode: the undone step is replaced (#508)",
-                (i["pos"], i["len"]) == (2, 2) and _hash(d) == h1, (i, _hash(d), h1, C.steps_detail(d, ob)))
-    else:
-        d.check("back a step, then only looking around in Sculpt Mode: the undone step is still there",
-                (i["pos"], i["len"]) == (1, 2) and _hash(d) == h1, (i, _hash(d), h1, C.steps_detail(d, ob)))
+    d.check("back a step, then only looking around in Sculpt Mode: the undone step is still there (#508)",
+            (i["pos"], i["len"]) == (1, 2) and _hash(d) == h1, (i, _hash(d), h1, C.steps_detail(d, ob)))

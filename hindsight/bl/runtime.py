@@ -2119,6 +2119,7 @@ def _goto(context, pos: int, final: bool, compared: bool) -> None:
     if datarec.flush_pending():
         return
     datarec.TOUCHED[0] = set()
+    datarec._RECENT.clear()                  # what comes after a jump is no running change going on (_continue)
     _goto_there(context, pos, final, compared)
 
 

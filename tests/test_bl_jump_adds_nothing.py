@@ -178,6 +178,22 @@ def test_what_told_nobody_before_a_jump_is_still_a_step():
         assert (n(), ob.hide_get()) == (1, True), f"steps, hidden: {n()}, {ob.hide_get()}"
 
 
+def test_a_change_after_a_jump_does_not_continue_the_step_before_it():
+    """Hidden, a drag there and back, shown again at once, a drag: merged as one running change, both would be gone"""
+    for glob in (True, False):
+        with two() as (ob, n):
+            C.scene.hindsight.use_global = glob
+            end = lambda: int(runtime.scrub_info(C)["len"])
+            for k, hidden in enumerate((True, False, True), 1):
+                ob.hide_set(hidden)
+                runtime.begin_drag()
+                for final in (False, True):
+                    runtime.goto(C, 0, final)
+                runtime.goto(C, end())
+                datarec.flush_pending()
+                assert (n(), ob.hide_get()) == (k, hidden), f"global {glob}, {k} times: {n()} steps, hidden {ob.hide_get()}"
+
+
 def test_a_change_right_after_a_jump_is_a_step():
     """An add-on answers the jump by moving Second: no step. Then a script on a timer moves it on: a step"""
     with two() as (ob, n):
@@ -243,6 +259,7 @@ def test_an_object_that_comes_back_has_the_shape_of_the_position():
 if __name__ == "__main__":
     H.run(test_an_object_that_comes_back_has_the_shape_of_the_position)
     H.run(test_what_told_nobody_before_a_jump_is_still_a_step)
+    H.run(test_a_change_after_a_jump_does_not_continue_the_step_before_it)
     H.run(test_a_change_right_after_a_jump_is_a_step)
     H.run(test_a_jump_that_gives_up_marks_nothing)
     H.run(test_the_slider_alone_never_changes_the_steps)

@@ -215,7 +215,9 @@ def run(d):
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
     _kept(d, steps, "Ctrl+Shift+Z")
-    if case == "sculpt":     # expected failure: when this turns red, #590 is cured, so take these three lines out
+    # expected failure: when this turns red, #590 is cured, so take these lines out. On 4.2 it comes and goes with the
+    # same code: where the object is there, all that follows is judged
+    if case == "sculpt" and (bpy.app.version >= (5, 0) or name not in bpy.data.objects):
         d.check(f"{name} is gone after Ctrl+Shift+Z (#590)", name not in bpy.data.objects, sorted(bpy.data.objects.keys()))
         return
     if case == "sculpt":

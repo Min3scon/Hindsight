@@ -1694,7 +1694,7 @@ def can_push() -> bool:
 
 
 def push_undo(message: str = "Hindsight jump") -> bool:
-    """Put the state after a jump on Blender's undo stack (Object Mode only)."""
+    """Put the state after a jump on Blender's undo stack, whatever the mode (see _push_jump)."""
     if bpy.app.background:
         return PUSH_IN_BACKGROUND[0]
     try:
@@ -1709,8 +1709,8 @@ def push_undo(message: str = "Hindsight jump") -> bool:
 
 
 def mark_changed() -> None:
-    """Blender takes the file as changed and asks before it closes. A jump in Object Mode does that with its entry on
-    Blender's undo, one in another mode has none. With no undo steps allowed a push marks the file and adds nothing."""
+    """Blender takes the file as changed and asks before it closes. A jump does that with its entry on
+    Blender's undo, unless it got none. With no undo steps allowed a push marks the file and adds nothing."""
     if bpy.data.is_dirty:
         return
     prefs = bpy.context.preferences
