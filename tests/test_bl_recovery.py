@@ -606,6 +606,25 @@ def test_a_change_by_a_script_with_global_history_and_two_objects():
             H.assert_same(H.snapshot(ob), shapes[was[i - 1]], f"{ob.name} at {i}")
 
 
+def test_the_file_counts_as_changed_once_the_steps_are_played():
+    setup()
+    live, after, path = crashed("changed")
+    ob = interrupt(path)
+    H.enter(ob, "SCULPT")
+    opened, edit, timers = bpy.data.is_dirty, bpy.context.preferences.edit, []      # the bpy module of 4.2: True already
+    steps, prefs = edit.undo_steps, bpy.context.preferences.is_dirty
+    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+        runtime.show_recovered(set(live[3:]))
+    assert bpy.data.is_dirty == opened, "marked before anything was shown"
+    assert timers[0]() is None
+    assert runtime.history_of(ob).cursor == 7
+    assert notes()[-1] == "Blender closed unexpectedly. 4 unsaved steps were brought back. Save the file to keep them.", notes()
+    assert bpy.data.is_dirty, "Blender would close without asking"
+    assert (edit.undo_steps, bpy.context.preferences.is_dirty) == (steps, prefs)
+    bpy.ops.wm.save_mainfile()
+    assert not notes(), notes()
+
+
 def test_a_join_by_a_script_goes_after_the_recovered_steps():
     setup()
     live, after, path = crashed("script_join")

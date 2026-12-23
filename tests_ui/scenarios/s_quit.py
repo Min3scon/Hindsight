@@ -13,6 +13,7 @@ import bpy
 
 import common as C
 import s_crash
+from s_crash_more import _ahead
 
 
 def check(d, folder):
@@ -35,7 +36,7 @@ def check(d, folder):
         d.check(f"after {how}: as saved, the unsaved steps ahead, no word of a crash",
                 i is not None and i["len"] == 7 and i["pos"] == exp["saved_at"]
                 and s_crash._state(d) == exp["states"][exp["saved_at"]]
-                and not any("unexpectedly" in t for t in said), (i, said))
+                and not any("unexpectedly" in t for t in said) and _ahead(said, 7 - exp["saved_at"]), (i, said))
 
 
 def run(d):

@@ -30,6 +30,10 @@ def _state(d):
                 for o in sorted(bpy.data.objects, key=lambda o: o.name) if o.type == "MESH"]
 
 
+def _ahead(said, n):
+    return any(f"{n} unsaved steps were brought back, ahead on the slider. Save the file to keep them." in t for t in said)
+
+
 def _last(d):
     """For a red check: the last two steps of every history, and where it stands."""
     return [(h.members[0][:6], h.cursor, len(h.entries), [(s.label, s.mode, [(r.adapter, list(r.changes)[:3]) for r in s.records or ()])
@@ -111,6 +115,8 @@ def make(d, folder, case):
         yield from stroke("Blob", 2)
         yield from stroke("Second", 3)
         C.set_mode(d, "OBJECT")
+        with d.override():
+            bpy.data.objects["Blob"].select_set(True)       # one move of both is one step on the slider
         yield 0.8
         yield from _keys(d, "gx1")
         note()
@@ -158,7 +164,7 @@ def check(d, folder, case):
     if case == "paused":
         d.check("paused, then a normal quit: as saved, the unsaved steps ahead, no word of a crash",
                 i is not None and (i["pos"], i["len"]) == (saved, n) and now == seen[saved]
-                and not any("unexpectedly" in t for t in said), (i, saved, n, said, now == seen[saved], _last(d)))
+                and not any("unexpectedly" in t for t in said) and _ahead(said, n - saved), (i, saved, n, said, now == seen[saved], _last(d)))
         s = C.mod("runtime").history_of(bpy.data.objects["Blob"]).step(n - 1)
         d.check("the stroke made while paused is the newest step", s is not None and s.label == "Changes While Off", s and s.label)
         for p in (n, n - 1, saved, n):
@@ -171,6 +177,19 @@ def check(d, folder, case):
             i is not None and (i["pos"], i["len"]) == (n, n) and now == seen[n]
             and any(f"{n - saved} unsaved steps were brought back" in t for t in said), (i, n, now, seen[n], said, _last(d)))
     d.shot(f"{case}_opened")
+    d.check(f"{case}: the message says that they have to be saved", any("Save the file to keep them." in t for t in said), said)
+    if case != "edit":          # in Sculpt Mode the jump has no entry on Blender's undo; leaving Edit Mode makes one
+        with d.override():
+            d.check(f"{case}: nothing new on Blender's undo", not bpy.ops.ed.undo.poll())
+    if d.check(f"{case}: the file counts as changed", bpy.data.is_dirty):
+        _over(d)
+        with d.override():      # the window's X; without unsaved changes it closes Blender here, and nothing below runs
+            bpy.ops.wm.quit_blender("INVOKE_DEFAULT")
+        yield 1.5
+        d.shot(f"{case}_asks")
+        d.key("ESC")
+        yield 0.5
+        d.check(f"{case}: Blender asks before it closes", True)
 
     def agrees(what, want=None):
         i, now = C.info(d), _state(d)
@@ -219,6 +238,13 @@ def check(d, folder, case):
     yield 0.5
     i, now = C.info(d), _state(d)
     d.check(f"{case}: from there back to the last save", (i["pos"], i["len"]) == (saved, n + 1) and now == seen[saved], i)
+    with d.override():
+        bpy.ops.wm.open_mainfile(filepath=exp["file"])
+    yield 2.0
+    i, now, said = C.info(d), _state(d), [t for _sev, t in C.mod("runtime").load_notes]
+    d.check(f"{case}: left without saving and opened again: as saved, not marked as changed, and told what is ahead",
+            (i["pos"], i["len"]) == (saved, n + 1) and now == seen[saved] and not bpy.data.is_dirty and _ahead(said, n + 1 - saved),
+            (i, saved, n, now == seen[saved], bpy.data.is_dirty, said))
 
 
 def run(d):
