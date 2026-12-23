@@ -34,6 +34,16 @@ def differs(a, b):
     return [(u, k) for u in set(a) | set(b) for k in datarec._diff(a.get(u, {}), b.get(u, {}))]
 
 
+def slider():
+    """(position, positions) of the slider: with Global history one operation is one position, however many steps it made."""
+    if runtime.use_global(C):
+        vis = runtime._visible_uids()
+        groups = runtime._groups(vis)
+        return runtime._gpos(vis, groups), len(groups)
+    h = runtime.history_of(C.view_layer.objects.active)
+    return h.cursor, len(h.entries)
+
+
 def select():
     """An operation that changes nothing: whatever it records is a change nobody made."""
     C.view_layer.update()
@@ -150,21 +160,25 @@ def test_a_change_two_steps_back_goes_behind_the_position():
         H.fresh()
         bpy.ops.wm.open_mainfile(filepath=path)
         C.view_layer.update()
-        before, n = steps(), len(steps())
+        tracked = [o for o in C.view_layer.objects if idmap.uid_of(o) in datarec.tracked_uids()]
+        C.view_layer.objects.active = tracked[0]
+        first, n = steps(), slider()[1]
         runtime.goto(C, n - 2, True)
         C.view_layer.update()
-        ob = [o for o in C.view_layer.objects if idmap.uid_of(o) in datarec.tracked_uids()][-1]
+        ob = tracked[-1] if runtime.use_global(C) and tracked[-1].name in C.view_layer.objects else tracked[0]
         C.view_layer.objects.active = ob
         select()
+        at, there = slider(), steps()
+        mine = runtime.reg().history_for(idmap.uid_of(ob))
+        kept = sorted(e.seq for h in runtime.reg().histories.values()
+                      for e in h.entries[:h.cursor if runtime.use_global(C) or h is mine else None])
         ob.location.z += 2
         C.view_layer.update()
         datarec.finish_operation("Move")
-        got = steps()
-        h = runtime.reg().history_for(idmap.uid_of(ob))
-        if got[:-1] != before[:n - 2] or h.cursor != len(h.entries) or h.entries[-1].meta["label"] != "Move":
-            wrong.append(f"{path[-24:]}: {ob.name} moved at {n - 2} of {n}: now {len(got)} steps, "
-                         f"{len(set(before) & set(got))} of the old ones, at {h.cursor} of {len(h.entries)}: "
-                         f"{[e.meta['label'] for e in h.entries][-3:]}")
+        got, now = steps(), slider()
+        if there != first or at != (n - 2, n) or got[:-1] != kept or now != (n - 1, n - 1):
+            wrong.append(f"{path[-24:]}: opened with {n}, back at {at} with {len(there)} of {len(first)} steps; {ob.name} "
+                         f"moved: at {now}, {len(got)} steps where {len(kept) + 1} are right")
     assert not wrong, "\n".join(wrong)
 
 
@@ -296,7 +310,8 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
 
 
 for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
-           test_a_change_right_after_a_jump_is_a_step,
+           test_a_change_right_after_a_jump_is_a_step, test_a_change_two_steps_back_goes_behind_the_position,
+           test_the_recorded_value_stays_when_blender_reads_it_back_differently,
            test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it,
            test_a_move_right_after_a_drag_of_the_slider_is_a_step,
            test_what_another_addon_writes_during_a_jump_is_a_step, test_what_a_driver_changes_in_a_jump_is_no_step_and_a_move_after_it_is,
