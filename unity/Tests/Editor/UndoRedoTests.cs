@@ -1436,6 +1436,36 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // A script's object an undo left in the scene (#522): the next step is on a new line, and what it leaves the scene like has the object.
+        [UnityTest]
+        public IEnumerator WhatAnUndoLeftInTheSceneIsInTheStepAfterIt()
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Host");
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id);
+            yield return MakeObject("HS_A");
+            Undo.IncrementCurrentGroup();
+            new GameObject("HS_Script");
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(first + " of " + (first + 2), Jumps.Position(id) + " of " + Jumps.Length(id), "after the undo");
+            Undo.IncrementCurrentGroup();
+            Transform host = GameObject.Find("HS_Host").transform;
+            Undo.RecordObject(host, "Move");
+            host.localPosition += Vector3.right;
+            yield return Quiet();
+            Assert.AreEqual(first + 1 + " of " + (first + 1), Jumps.Position(id) + " of " + Jumps.Length(id), "after the move");
+            Jumps.JumpTo(id, first);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Script"), "before the move's step");
+            Jumps.JumpTo(id, first + 1);
+            yield return Quiet();
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "at the move's step");
+            Assert.AreEqual(1f, GameObject.Find("HS_Host").transform.localPosition.x, "the move");
+        }
+
         // A change still pending when the undo comes: undone itself, or left in the scene by an undo of something else.
         [UnityTest]
         public IEnumerator AChangePendingWhenTheUndoComesIsNeitherLostNorWrittenAsTheUndosOwn([Values("undone", "kept", "same group")] string change)
