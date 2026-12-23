@@ -2500,6 +2500,19 @@ def keep_recovered(seqs: set) -> None:
                     ensure_state(o)
 
 
+def _begin_in_object_mode(context, groups) -> None:
+    """A jump to the newest step ends at that step's object (Follow object and mode). When that is another object, in
+    Object Mode, Ctrl+Z is Blender's own there: begun in Object Mode, the jump has its entry on Blender's undo."""
+    ob, p = _ctx_active(context), _scene_props(context)
+    if not groups or ob is None or ob.mode in ("OBJECT", "EDIT") or not (p.preserve_modes if p is not None else _REG.preserve_modes):
+        return
+    _seq, hid, i = groups[-1][0]
+    e = _REG.histories[hid].entries[i]
+    if e.meta.get("mode", "SCULPT") == "OBJECT" and e.target != obj_uid(ob):
+        with suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+
 def show_recovered(seqs: set) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
@@ -2512,7 +2525,9 @@ def show_recovered(seqs: set) -> None:
     def play():
         context = bpy.context
         if use_global(context) and not any(h.held() for h in ahead()):
-            goto(context, len(_groups(_visible_uids())))
+            groups = _groups(_visible_uids())
+            _begin_in_object_mode(context, groups)
+            goto(context, len(groups))
         for h in ahead():
             if h.held():
                 continue

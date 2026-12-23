@@ -499,7 +499,7 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           bad=0
-          for c in many edit readonly paused; do
+          for c in many other edit readonly paused; do
             for p in make check; do
               if [ $p = make ]; then how=--fresh; else how=--no-install; fi
               xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \

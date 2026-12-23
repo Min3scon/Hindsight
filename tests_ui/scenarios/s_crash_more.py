@@ -2,6 +2,7 @@
 cases s_crash leaves out.
 
 case=many      two objects, global history, strokes on both and a move after the save, killed in Object Mode
+case=other     as many, but the last move is of the object that isn't being sculpted: the newest step is in Object Mode
 case=edit      saved in Edit Mode, moved twice more there, killed in Edit Mode
 case=readonly  one object in Sculpt Mode; after the crash the file is read-only and saving it fails
 case=paused    recording is paused with unsaved steps, one more stroke, then a normal quit: as saved, no word of a crash,
@@ -54,6 +55,11 @@ def _keys(d, text):
     yield 1.2
 
 
+def _sculpt(d):
+    C.set_mode(d, "SCULPT")
+    yield 0.8
+
+
 def _activate(d, name, mode):
     with d.override():
         if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
@@ -72,7 +78,7 @@ def make(d, folder, case):
     C.dismiss_splash(d)
     yield 0.3
     C.fresh_sphere(d, segments=48, rings=24)
-    if case == "many":
+    if case in ("many", "other"):
         with d.override():
             bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.2, location=(0, 0, 0.6))
             bpy.context.active_object.name = "Second"
@@ -90,7 +96,7 @@ def make(d, folder, case):
         yield from C.real_stroke(d, k)
         note()
 
-    if case == "many":
+    if case in ("many", "other"):
         with d.override():
             bpy.context.scene.hindsight.use_global = True
         yield from stroke("Blob", 0)
@@ -111,12 +117,13 @@ def make(d, folder, case):
     yield 0.6
     saved = C.info(d)["pos"]
     note()
-    if case == "many":
+    if case in ("many", "other"):
         yield from stroke("Blob", 2)
         yield from stroke("Second", 3)
         C.set_mode(d, "OBJECT")
         with d.override():
             bpy.data.objects["Blob"].select_set(True)       # one move of both is one step on the slider
+            bpy.data.objects["Second"].select_set(case == "many")
         yield 0.8
         yield from _keys(d, "gx1")
         note()
@@ -178,9 +185,12 @@ def check(d, folder, case):
             and any(f"{n - saved} unsaved steps were brought back" in t for t in said), (i, n, now, seen[n], said, _last(d)))
     d.shot(f"{case}_opened")
     d.check(f"{case}: the message says that they have to be saved", any("Save the file to keep them." in t for t in said), said)
+    with d.override():
+        mode, undo = bpy.context.object.mode, bpy.ops.ed.undo.poll()
     if case != "edit":          # in Sculpt Mode the jump has no entry on Blender's undo; leaving Edit Mode makes one
-        with d.override():
-            d.check(f"{case}: nothing new on Blender's undo", not bpy.ops.ed.undo.poll())
+        d.check(f"{case}: an entry on Blender's undo in Object Mode only", undo == (mode == "OBJECT"), (mode, undo))
+    if case == "other":
+        d.check("other: opened where the newest step was made, in Object Mode", mode == "OBJECT", mode)
     if d.check(f"{case}: the file counts as changed", bpy.data.is_dirty):
         _over(d)
         with d.override():      # the window's X; without unsaved changes it closes Blender here, and nothing below runs
@@ -229,8 +239,11 @@ def check(d, folder, case):
         agrees("a save that failed", n)
     if case == "edit":
         yield from _keys(d, "gz3")
-    else:                       # the file was saved in Sculpt Mode
-        yield from C.real_stroke(d, 1)
+    else:                       # after a step in Object Mode the person goes into Sculpt Mode first
+        if bpy.context.view_layer.objects.active.mode != "SCULPT":
+            yield from _keys(d, "gz1") if case == "other" else _sculpt(d)
+        if case != "other":
+            yield from C.real_stroke(d, 1)
     i, now = C.info(d), _state(d)
     d.check(f"{case}: a change made then is one more step, nothing is cut",
             (i["pos"], i["len"]) == (n + 1, n + 1) and now != seen[n], (i, n, now != seen[n]))
