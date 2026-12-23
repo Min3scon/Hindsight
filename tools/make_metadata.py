@@ -88,6 +88,10 @@ DESCRIBE = {
         "system temp folder when that isn't available)",
         "while you record, so steps after the last save can be recovered after a crash",
         "emptied on every save; removed with the extension"),
+    "journal/<id>.hsj.lock": (
+        "file (a short code for this computer)", "next to the crash journal",
+        "while you record, so a second Blender with the same file open leaves the journal alone",
+        "stays; removed with the extension"),
     "_hindsight_rig": (
         "custom property (text: camera, key, fill or rim)", "in the .blend, on the camera and the three sun "
         "lamps Hindsight adds for Movie Mode",
@@ -134,6 +138,7 @@ def found_names() -> dict:
         j = persistence.journal_path("x.blend")
         assert os.path.basename(os.path.dirname(j)) in ("journal", "hindsight_journal"), j
         out[f"journal/<id>{os.path.splitext(j)[1]}"] = "persistence.journal_path"
+        out[f"journal/<id>{os.path.splitext(j)[1]}.lock"] = "core.journal.hold"
         out[f"keyframes on {movie.DATA_PATH}"] = "movie.DATA_PATH"
         from hindsight.bl import camrig, rigmark
         out[rigmark.RIG_PROP] = "hindsight/bl/rigmark.py RIG_PROP"

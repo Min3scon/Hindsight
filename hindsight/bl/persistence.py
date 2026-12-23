@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import binascii
+import errno
 import hashlib
 import os
 import queue
@@ -25,7 +26,7 @@ import uuid
 
 import bpy
 
-from ..core import persist
+from ..core import journal, persist
 from ..core.journal import Journal
 from ..core.registry import Registry
 from ..core.types import SETTINGS
@@ -64,6 +65,7 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
+ALSO_OPEN_TEXT = "This file is also open in another Blender. What isn't saved there is not shown here"
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -81,8 +83,11 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 
 # The live journal of the session file. "unsaved" (#128): until the next save the session journals as an unsaved
 # file (a file without its parts was opened, or a save's step parts did not all come back), and the journal of the
-# file's path is left as it was
-_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False}
+# file's path is left as it was. "path" is the name of the file's first record, journal.path the one this Blender
+# writes (_names); "hold", "sure": core.journal.hold; "also": another Blender has the file open
+_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False,
+      "hold": None, "sure": False, "also": False}
+MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
@@ -111,6 +116,27 @@ def journal_path(blend_path: str) -> str:
     """Journal file of a .blend path ("" = the unsaved session of this process)."""
     h = hashlib.sha1(_session_key(blend_path).encode("utf-8")).hexdigest()[:16]
     return os.path.join(journal_dir(), h + ".hsj")
+
+
+def _names(blend_path: str, reg=None) -> list:
+    """The names the crash records of a .blend can have: every Blender that has it open writes its own (#333). With
+    reg the one to recover comes first: after a crash, then left without saving, the newest of them."""
+    path = journal_path(blend_path)
+    names = [path] + [f"{path[:-4]}-{n}.hsj" for n in range(1, MAX_OPEN)]
+    there = [p for p in names if os.path.isfile(p)]
+    if reg is None or there in ([], [path]):
+        return names
+
+    def rank(p):
+        recs = journal.headers(p)
+        if not (persist.journal_belongs(reg, recs) and _since_save(recs, getattr(reg, "save_id", None))):
+            return 0, 0.0
+        return 1 if _was_left(recs) else 2, os.path.getmtime(p)
+    return sorted(there, key=rank, reverse=True) + [p for p in names if p not in there]
+
+
+def _was_left(recs) -> bool:
+    return recs[-1][0] == "META" and bool(recs[-1][1].get("left"))
 
 
 def current_journal():
@@ -190,12 +216,21 @@ def _close_journal(remove_untitled: bool = False) -> None:
         if remove_untitled and path == journal_path(""):
             with contextlib.suppress(OSError):
                 os.remove(path)
+    _let_go()
 
 
-def _open_journal(blend_path: str, keep: bool = False, discard: bool = False) -> Journal:
+def _let_go() -> None:
+    fd, _J["hold"] = _J["hold"], None
+    if fd is not None:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def _open_journal(blend_path: str, keep: bool = False, discard: bool = False, reg=None, copy_of=None) -> Journal:
     """(Re)open the journal for blend_path, keeping the current one if it is the same file. keep: the
     records are read right after (crash recovery), so opening reads them already (R065). discard: the
-    journal starts again right after (no recovery), so what is in it is let go unread (R067)."""
+    journal starts again right after (no recovery), so what is in it is let go unread (R067). A record another
+    living Blender writes is passed over, untouched (#496). reg: see _names. copy_of: begin with that record."""
     path = journal_path(blend_path)
     j = _J["journal"]
     if j is not None and not j.closed and _J["path"] == path:
@@ -203,10 +238,25 @@ def _open_journal(blend_path: str, keep: bool = False, discard: bool = False) ->
             drain_journal_writer()
         return j
     _close_journal(remove_untitled=True)
-    j = Journal(path, keep=keep, discard=discard)
-    _J["journal"] = j
-    _J["path"] = path
-    return j
+    _J["also"] = False
+    for p in _names(blend_path, reg):
+        # an unsaved session's record is named after this process: nobody else looks for it
+        held = journal.hold(p) if blend_path else (None, False)
+        if held is None:
+            _J["also"] = True
+            continue
+        _J["hold"], _J["sure"] = held
+        try:
+            if copy_of:
+                shutil.copyfile(copy_of, p)
+            j = Journal(p, keep=keep, discard=discard)
+        except Exception:
+            _let_go()
+            raise
+        _J["journal"] = j
+        _J["path"] = path
+        return j
+    raise OSError(errno.EMFILE, "this file is open in too many Blenders")
 
 
 def _carry_journal(blend_path: str) -> None:
@@ -217,8 +267,11 @@ def _carry_journal(blend_path: str) -> None:
         return
     drain_journal_writer()
     j.flush(fsync=True)
-    shutil.copyfile(old, new)
-    _open_journal(blend_path)
+    _close_journal()
+    _open_journal(blend_path, copy_of=j.path)
+    if old == journal_path(""):
+        with contextlib.suppress(OSError):
+            os.remove(j.path)
 
 
 def _current_blend() -> str:
@@ -856,14 +909,14 @@ def _report_replay(reg) -> None:
 
 def _since_save(recs, save_id=None) -> list:
     """The records after the last SAVE (all of them without one), or after the last marker that the parts of save
-    `save_id` hold every step before it (#124: put on the Text when Hindsight was turned off); resync and parts
-    markers left out."""
+    `save_id` hold every step before it (#124: put on the Text when Hindsight was turned off); resync, parts and
+    left markers left out."""
     start = 0
     for i, r in enumerate(recs):
         if r[0] == "SAVE" or (save_id and r[0] == "META" and r[1].get("parts") == save_id):
             start = i + 1
     return [r for r in recs[start:]
-            if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))]
+            if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts") or r[1].get("left")))]
 
 
 @bpy.app.handlers.persistent
@@ -897,14 +950,16 @@ def on_load_post(*args) -> None:
     if not _J["unsaved"] and (reg is not None or (not held_elsewhere and os.path.isfile(journal_path(path)))):
         try:
             # without recovery the journal is emptied below in any case (not kept): R067 lets it go now
-            j = _open_journal(path, keep=recover, discard=not recover)
+            j = _open_journal(path, keep=recover, discard=not recover, reg=reg if recover else None)
+            if _J["also"]:
+                _note("INFO", ALSO_OPEN_TEXT)
         except Exception as e:
             guard.fail("loading", e, "could not open the journal")
     else:
         _close_journal(remove_untitled=True)
 
     back = set()          # steps brought back from the journal (#496)
-    crashed = False       # else the person left the file without saving
+    crashed = None        # False: the person left the file without saving; None: nobody can say (journal.hold)
     kept = False          # the journal goes on (recovered from it); otherwise it starts again here
     if reg is not None:
         if recover and j is not None:
@@ -914,7 +969,7 @@ def on_load_post(*args) -> None:
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
-                    crashed = not (recs[-1][0] == "META" and recs[-1][1].get("left"))
+                    crashed = False if _was_left(recs) else True if _J["sure"] else None
                     back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
@@ -981,7 +1036,7 @@ def on_load_post(*args) -> None:
             runtime.keep_recovered(back)
         elif back and crashed:
             runtime.show_recovered(back)
-        elif back:
+        elif back and crashed is False:
             runtime.say_left(back)
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if runtime.packer is not None:
