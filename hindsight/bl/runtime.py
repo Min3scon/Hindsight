@@ -1008,6 +1008,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     h = _REG.history_for(uid)
     if h is not None and (not h.enabled or h.held()):
         return None
+    if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
+        return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
         # Only a sculpt or paint stroke starts a history. Leaving Edit Mode on an object without
         # one (for example a file saved in Edit Mode) just takes a new baseline. An object recorded
@@ -1673,6 +1675,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
+    h.waits = False         # a script that jumps has chosen where to go on (#496)
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
@@ -2465,6 +2468,114 @@ def _wall_off(h, uid) -> int:
     return n
 
 
+SAVE_TO_KEEP = "Save the file to keep "        # how each of these notes ends: the save takes them away
+RECOVERED_START = "Blender closed unexpectedly. "
+RECOVERED_TEXT = RECOVERED_START + "{} brought back. " + SAVE_TO_KEEP + "{}."
+RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
+                        + SAVE_TO_KEEP + "{}.")
+LEFT_START = "This file was closed without saving. "
+LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
+FOUND_TEXT = "{} found and brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
+
+
+def _brought_back(seqs: set, of: str = "") -> tuple:
+    """The words for these steps, counted as the slider counts them: one operation on several objects is one."""
+    n = len({globaltl._group_key(e) for h in _REG.all() for e in h.entries if e.seq in seqs})
+    return (f"1 unsaved step{of} was", "it") if n == 1 else (f"{n} unsaved steps{of} were", "them")
+
+
+def _tell(sev: str, text: str) -> None:
+    load_notes.append((sev, text))
+    flash_status(text, 15.0)
+    tag_redraw_all()
+
+
+def say_left(seqs: set, unsure: bool = False) -> None:
+    """#496: not saving was the person's choice, so the file stays as it was saved; they are told that the steps are
+    ahead, because the next change there replaces them. unsure: nobody can say how the session that made them ended."""
+    _tell("INFO", FOUND_TEXT.format(*_brought_back(seqs, " of this file")) if unsure else LEFT_TEXT.format(*_brought_back(seqs)))
+
+
+def keep_recovered(seqs: set) -> None:
+    """#496: a script in the background gets the file as it was saved; what it changes goes after the steps that were
+    brought back (after_recovered)."""
+    log.info(f"{len(seqs)} unsaved step(s) brought back; the scene is as it was last saved")
+    for h in _REG.all():
+        if any(e.seq in seqs for e in h.entries[h.cursor:]):
+            h.waits = True
+            for m in h.members:         # what a script changes is found by comparing with this
+                if (o := find_object(m)) is not None:
+                    ensure_state(o)
+
+
+def _begin_in_object_mode(context, groups) -> None:
+    """A jump to the newest step ends at that step's object (Follow object and mode). When that is another object, in
+    Object Mode, Ctrl+Z is Blender's own there: begun in Object Mode, the jump has its entry on Blender's undo."""
+    ob, p = _ctx_active(context), _scene_props(context)
+    if not groups or ob is None or ob.mode in ("OBJECT", "EDIT") or not (p.preserve_modes if p is not None else _REG.preserve_modes):
+        return
+    _seq, hid, i = groups[-1][0]
+    e = _REG.histories[hid].entries[i]
+    if e.meta.get("mode", "SCULPT") == "OBJECT" and e.target != obj_uid(ob):
+        with suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def show_recovered(seqs: set) -> None:
+    """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
+    and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
+    leads back to the last save."""
+    reg, words = _REG, _brought_back(seqs)
+
+    def ahead():
+        return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
+
+    def play():
+        context = bpy.context
+        if use_global(context) and not any(h.held() for h in ahead()):
+            groups = _groups(_visible_uids())
+            _begin_in_object_mode(context, groups)
+            goto(context, len(groups))
+        for h in ahead():
+            if h.held():
+                continue
+            if h is history_of(_ctx_active(context)) and not use_global(context):
+                goto(context, len(h.entries))
+            else:
+                _goto_history(h, len(h.entries), True)
+
+    def later():
+        wm = bpy.context.window_manager
+        win = wm.windows[0] if wm and wm.windows else None
+        if reg is not _REG:
+            return None
+        if win is None:
+            return 0.1
+        with bpy.context.temp_override(window=win, screen=win.screen):
+            try:
+                play()
+            except Exception as e:
+                log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
+            stuck = ahead()
+            for h in stuck:
+                if not h.held():            # a held history isn't recorded into, so nothing cuts it
+                    _wall_off(h, h.members[0])
+                    _journal("META", {"hist": h.uid, "file_at": h.cursor})
+            datarec.mark_changed()
+        _tell("WARNING" if stuck else "INFO", (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*words))
+        bpy.app.timers.register(started, first_interval=0.0)
+        return None
+
+    def started():
+        # Blender started with the file (a double click) runs the first timers, then calls the file saved, then draws:
+        # what later() marked is gone by the next timers, so it is marked once more there
+        wins = bpy.context.window_manager.windows
+        if reg is _REG and wins:
+            with bpy.context.temp_override(window=wins[0]):
+                datarec.mark_changed()
+    bpy.app.timers.register(later, first_interval=0.0)
+
+
 def _override_key(idb):
     """[library file, name of the linked datablock] of a library override, else None."""
     ol = getattr(idb, "override_library", None)
@@ -2726,7 +2837,9 @@ def _back_together(saved, changed, left, same) -> dict:
             old.add(u)
             if not differs:
                 try:
-                    was, now = _saved_values(rec), datarec.capture(ob)
+                    was = _saved_values(rec)
+                    datarec._state(u).values = dict(was)     # a kept datablock is compared with its record there (D156)
+                    now = datarec.capture(ob)
                     differs = _values_changed(was, now)
                     if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now):
                         same.add(u)
@@ -3086,6 +3199,20 @@ def turn_off(context, obj) -> None:
     tag_redraw_all()
 
 
+def after_recovered(h, label: str | None = None, force: bool = False) -> int:
+    """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
+    change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
+    n, everyone = 0, use_global(bpy.context)
+    for x in [x for x in _REG.all() if x.waits] if everyone else [h]:
+        x.waits = False
+        try:
+            if everyone or force or any(_changed_while_paused(o, m) for m in x.members if (o := find_object(m))):
+                n += commit_paused(x, label or "Change", True)
+        finally:
+            x.waits = x.future_count() > 0
+    return n
+
+
 def commit_paused(h, label="Changes While Off", always=False) -> int:
     """What was changed on h's objects while its recording was paused becomes one step per object (D46: values and
     mesh together). #308: in the middle of the history nothing goes: the step leads from the last state to the
@@ -3132,6 +3259,8 @@ def bridge_paused(hists) -> int:
     the objects."""
     n = 0
     for h in hists:
+        if h.waits and h.enabled and any(_changed_while_paused(o, m) for m in h.members if (o := find_object(m))):
+            n += after_recovered(h)
         if h.enabled or not h.entries:
             continue
         h.enabled = True
