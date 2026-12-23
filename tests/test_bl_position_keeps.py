@@ -361,6 +361,99 @@ def test_an_error_while_following_the_undo_marks_every_state():
         assert h.loose == {uid}, h.loose
 
 
+def test_a_jump_keeps_the_open_edit_of_every_object_of_the_history():
+    """Two objects joined, the join taken back, both open in Edit Mode, then the slider: clicked, and dragged"""
+    for drag in (False, True):
+        d, o = Desk(("Ball", "Second")), bpy.data.objects
+        try:
+            d.change("mesh", "Ball")
+            d.change("mesh", "Second")
+            for ob in (o["Second"], o["Ball"]):
+                ob.select_set(True)
+            C.view_layer.objects.active = o["Ball"]
+            assert joinsep.join_with_history(C)
+            bpy.ops.ed.undo_push(message="Join")
+            datarec.finish_operation("Join")
+            h = d.hist("Ball")
+            runtime.goto(C, len(h.entries) - 1)
+            obs = [o["Ball"], o["Second"]]
+            assert runtime.history_of(obs[1]) is h
+            for ob in obs:
+                ob.select_set(True)
+            C.view_layer.objects.active = obs[0]
+            want = [ob.data.vertices[0].co.z + 7 for ob in obs]
+            bpy.ops.object.mode_set(mode="EDIT")
+            for ob in obs:
+                assert ob.mode == "EDIT"
+                bm = bmesh.from_edit_mesh(ob.data)
+                bm.verts.ensure_lookup_table()
+                bm.verts[0].co.z += 7
+                bmesh.update_edit_mesh(ob.data)
+            if drag:
+                runtime.begin_drag()
+                runtime.goto(C, 1, False)
+            runtime.goto(C, 0, True)
+            runtime.goto(C, len(h.entries), True)
+            if C.object.mode == "EDIT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            got = [o[n].data.vertices[0].co.z for n in ("Ball", "Second")]
+            assert np.allclose(got, want, atol=1e-4), f"an open edit is lost, dragged: {drag}: {got}, made: {want}"
+        finally:
+            d.close()
+
+
+def linked_copy(ob):
+    two = ob.copy()
+    C.collection.objects.link(two)
+    done("Duplicate Linked")
+    return two
+
+
+def done(what):
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message=what)
+    datarec.finish_operation(what)
+
+
+def test_a_state_that_takes_another_objects_steps_forgets_its_old_checksum():
+    with desk() as (d, ob):
+        two, me = linked_copy(ob), ob.data
+        me.vertices[0].co.z += 2
+        me.update()
+        done("Move")
+        another_mesh(ob)
+        done("Mesh")
+        me.vertices[5].co.z += 4
+        me.update()
+        C.view_layer.objects.active = two
+        done("Move the copy")
+        C.view_layer.objects.active = ob
+        z = me.vertices[0].co.z
+        runtime.goto(C, 0)
+        assert abs(me.vertices[0].co.z - (z - 2)) < 1e-5, "the first object's step isn't taken back in the shared mesh"
+        st = runtime._STATES[runtime.obj_uid(two)]
+        again = st.copy()
+        again.sums = {}
+        assert st.checksums() == again.checksums(), "the checksum is still that of the mesh before"
+
+
+def test_a_deleted_objects_state_stays_when_its_mesh_is_still_used():
+    """The other object's steps are in that mesh too: played on alone, the state would be of no position"""
+    with desk() as (d, ob):
+        linked_copy(ob)
+        ob.data.vertices[0].co.z += 2
+        ob.data.update()
+        done("Move")
+        h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+        was, st = h.cursor, runtime._STATES[uid]
+        old = st.checksums()
+        bpy.data.objects.remove(ob)
+        h.cursor = 0
+        datarec.follow(h, was, h.members)
+        assert st.checksums() == old, "played on without the other object's steps"
+        assert datarec._STRAYED.get(uid) != h._id(0)
+
+
 def test_a_look_without_a_change_records_nothing_of_what_undo_left():
     for what in ("location", "mesh"):
         with desk() as (d, ob):
