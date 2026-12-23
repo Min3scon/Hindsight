@@ -47,7 +47,7 @@ namespace Hindsight.Editor
         public static implicit operator SessionId(int id) => new SessionId(id);
 
         public static SessionId Of(Object target) => target.GetInstanceID();
-        public static SessionId Of(Scene scene) => scene.handle;
+        public static SessionId Of(Scene scene) => (int)scene.handle; // a SceneHandle in 6000.3, an int before
         public static SessionId OfReference(SerializedProperty property) => property.objectReferenceInstanceIDValue;
         public static Object Find(SessionId id) => EditorUtility.InstanceIDToObject(id.raw);
         public static int DirtyCount(SessionId id) => EditorUtility.GetDirtyCount(id.raw);
