@@ -254,7 +254,9 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         j = _open_journal("" if _J["unsaved"] else _current_blend())
     header = dict(header, s=_J["sid"])
     q = _JW["q"]
-    if (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
+    if getattr(payload_fn, "on_main", False):
+        drain_journal_writer()                 # the records stay in order
+    elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
         return
     payload = payload_fn() if payload_fn is not None else b""
@@ -388,27 +390,7 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    from . import datarec
-    n = 0
-    thr = SETTINGS.truncation_threshold
-    for h in list(reg.histories.values()):
-        if h.enabled or not h.entries:
-            continue
-        for m in list(h.members):
-            ob = runtime.find_object(m)
-            if ob is None or ob.type != "MESH" or ob.mode == "EDIT":
-                continue
-            h.enabled = True
-            SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back) while saving
-            try:
-                if datarec.is_tracked(ob):
-                    n += len(datarec.catch_up(ob, "Changes While Off") or ())
-                elif m in runtime._STATES and runtime.commit(ob, label="Changes While Off", full=True):
-                    n += 1
-            finally:
-                h.enabled = False
-                SETTINGS.truncation_threshold = thr
-    return n
+    return runtime.bridge_paused(list(reg.histories.values()))
 
 
 @bpy.app.handlers.persistent
@@ -908,6 +890,8 @@ def _take_folder_histories(reg, folder) -> None:
                 reg.by_object[m] = h.uid
                 if m in folder.saved:
                     reg.saved[m] = folder.saved[m]
+                if m in folder.unnoted:
+                    reg.unnoted[m] = folder.unnoted[m]
     reg.everything |= folder.everything - have
     # shortcut: step numbers aren't made unique, so the global timeline may take a folder step and a .blend
     # step as one operation; renumber the packed steps if that matters
@@ -1062,6 +1046,7 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "journal error on load")
 
+    lost = []
     if reg is not None:
         with contextlib.suppress(Exception):
             p = getattr(bpy.context.scene, "hindsight", None)
@@ -1084,10 +1069,12 @@ def on_load_post(*args) -> None:
             datarec.prime()
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
+        seen = len(runtime.load_notes)
         try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if runtime.packer is not None:
             # steps from older files and steps saved in the quick form get re-packed when idle
             runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
@@ -1099,7 +1086,7 @@ def on_load_post(*args) -> None:
         guard.fail("loading", e, "could not switch on Everything in this file")
 
     runtime.tag_redraw_all()
-    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"]
+    problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) +         [t for sev, t in runtime.load_notes if sev == "ERROR"] + lost
     if problems:
         more = f" ({len(problems) - 1} more in the Undo History tab)" if len(problems) > 1 else ""
         with contextlib.suppress(Exception):

@@ -411,7 +411,7 @@ def registry_from_format5(index, index_copy, take):
     from .history import History
     from .native import ENGINE
     from .registry import Registry
-    from .step import is_unknown as _is_unknown
+    from .step import is_unknown as _is_unknown, is_wall
     doc = index_doc(index, index_copy)
     if doc is None:
         raise ValueError("damaged Hindsight history index (both copies)")
@@ -466,8 +466,9 @@ def registry_from_format5(index, index_copy, take):
         h = History(hd["uid"], list(hd.get("members", [])))
         _put_history(reg, h, hd, slots, report)
         h.unknown = sum(1 for e in h.entries if _is_unknown(e._bc[0]))   # #66: kept as bytes, never decoded
-        if h.unknown:
-            report["unknown"].append({"uid": h.uid, "members": list(h.members), "n": h.unknown, "held": h.held()})
+        newer = sum(1 for e in h.entries if _is_unknown(e._bc[0]) and not is_wall(e._bc[0])) if h.unknown else 0
+        if newer:
+            report["unknown"].append({"uid": h.uid, "members": list(h.members), "n": newer, "held": h.held()})
     if reg.next_seq <= max_seq[0]:
         reg.next_seq = max_seq[0] + 1
     reg.load_report = report
@@ -575,7 +576,9 @@ def _settings_from_doc(reg, doc, found) -> dict:
     reg.preserve_modes = bool(doc.get("preserve_modes", True))
     reg.by_object = dict(doc.get("by_object", {}))
     saved = doc.get("saved")
-    reg.saved = dict(saved) if isinstance(saved, dict) else {}
+    # notes that can't be read: one that can't be read for every object, so none counts as unchanged
+    reg.saved = dict(saved) if isinstance(saved, dict) else {} if saved is None else dict.fromkeys(reg.by_object)
+    reg.unnoted = {u: "saved" not in doc for u in reg.by_object if u not in reg.saved}
     sid = doc.get("save_id")
     reg.save_id = str(sid) if sid else None
     if hasattr(reg, "disabled"):
@@ -719,10 +722,10 @@ def _journal_entry(payload, strings: dict, decode) -> Entry:
     """R064: a journaled step as an Entry holding its bytes, with the meta read from the step's header (no
     decompression, as for a step loaded from a history file; the journal's checksum covers the bytes). A
     step whose header can't be read that way (an older step format) is decoded as before."""
-    from .step import read_header
+    from .step import is_wall, read_header, with_encoding
     blob = payload if type(payload) is bytes else bytes(payload)
     try:
-        meta = read_header(blob).get("meta")
+        meta = read_header(with_encoding(blob, 3) if is_wall(blob) else blob).get("meta")   # a wall has 3's header
     except Exception:
         meta = None
     if type(meta) is not dict or "seq" not in meta or "target" not in meta:
@@ -835,6 +838,7 @@ def replay(reg, records: list) -> int:
             h.cursor = 0
         _clamp_hist(h)
 
+    from .step import is_wall
     max_seq = None
     applied = 0
     for rtype, header, payload in records[start:]:
@@ -877,6 +881,7 @@ def replay(reg, records: list) -> int:
             if 0 <= at < len(h.entries):
                 h.entries = h.entries[:at]
             h.entries.append(entry)
+            h.unknown += entry.step is None and is_wall(entry._bc[0])      # #309: reach() stops there again
             live[uid] = len(h.entries)
             _clamp_hist(h)
         elif rtype == "CURSOR":

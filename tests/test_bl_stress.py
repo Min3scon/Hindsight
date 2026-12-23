@@ -1,6 +1,6 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """Stress test: 10,000 fake strokes on a ~100k-vertex mesh in Sculpt Mode, bit-exact long jumps,
-and eviction of the oldest step at step 10,001."""
+and step 10,001 drops nothing."""
 import time
 
 import bpy

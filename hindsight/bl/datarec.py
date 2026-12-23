@@ -59,6 +59,7 @@ _BODIES: dict = {}           # object uid -> its latest body, packed (see _body)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
+_WAITS: set = set()          # #309: those a lack of memory kept from being recorded (_commit)
 _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry update in Object Mode
 _MESH_USERS: dict = {}       # mesh pointer -> [the tracked object that records it (its owner)]
 _MESH_OWNER: dict = {}       # mesh pointer -> owner uid (kept while it uses the mesh, D39)
@@ -398,12 +399,13 @@ def is_switch(meta) -> bool:
 
 
 def next_switch(h, uid: str, i: int):
-    """#157: the entry at or after i that switches uid's mesh state, when uid's next mesh step is one (so its mesh
-    steps before i are of the mesh it used before a change of mesh), else None"""
-    for e in h.entries[i:]:
+    """#157: the place at or after i of the step that switches uid's mesh state, when uid's next mesh step is one (so
+    its mesh steps before i are of the mesh it used before a change of mesh), else None. One that can't be read counts"""
+    for i in range(i, len(h.entries)):
+        e = h.entries[i]
         x = e.meta
         if e.target == uid and (x.get("kind") != DATA or (x.get("extra") or {}).get("mesh")):
-            return e if is_switch(x) else None
+            return i if is_switch(x) else None
     return None
 
 
@@ -464,8 +466,9 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
                 _SWITCHES[uid] = mine.to_snapshot()
                 _DIRTY.setdefault(uid, _now())
             old = rt._STATES.get(keep) if keep not in in_use and _MESH_OF.get(keep) == ptr else None
-            if ahead is not None:       # #157: back before its switch, the mesh is as that switch left it
-                s = ahead.load().extra[SNAPSHOTS_KEY]["after"]
+            step = h.step(ahead) if ahead is not None else None
+            if step is not None:        # #157: back before its switch, the mesh is as that switch left it
+                s = step.extra[SNAPSHOTS_KEY]["after"]
                 old = MeshState(s.counts, s.arrays)
             if old is not None and old.counts:
                 # D189: the owner is gone (deleted): its successor starts from the mesh as the owner
@@ -648,15 +651,51 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(body):
-    """A snapshot of the mesh behind a body, while the mesh datablock still exists."""
+def _mesh_snapshot(uid, body, through):
+    """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
     if me is None:
         return None
     from . import meshio
-    return meshio.read_snapshot(me)
+    snap = meshio.read_snapshot(me)
+    st = _rt()._STATES.get(uid) if uid not in _MESH_DIRTY and _MESH_OF.get(uid) == me.as_pointer() else None
+    return snap, _mesh_rest(me, snap, through, st)
+
+
+def _extras(ob, me, snap, st) -> dict:
+    """The weights and shape key positions of me: the arrays of st, what is recorded of it, when that has them all
+    (reading a million vertices' weights takes seconds), else read. Not copied: read-only from now on, so a later
+    change of the state takes its own copy (MeshState._ensure)."""
+    from . import meshio
+    keys = me.shape_keys.key_blocks if me.shape_keys else ()
+    want = [meshio.vg_key(g.name) for g in ob.vertex_groups] + [meshio.sk_key(i, k.name) for i, k in enumerate(keys)]
+    if st is not None and st.counts == snap.counts and all(k in st.light for k in want):
+        for k in want:
+            st.light[k].flags.writeable = False
+        return {k: st.light[k] for k in want}
+    return meshio.read_extras(ob, me)
+
+
+def _mesh_rest(me, snap, through, st=None) -> list:
+    """#163: what a mesh nothing saves has besides geometry: its materials (references), custom properties and shape
+    key list (values), D220: how it and its shape keys play their actions (the actions as references, like the
+    materials), D222: the Key's id (drivers that read the Key find it by this), #497: its vertex group and UV map
+    lists and active colours. The keys' positions and, D211, the weights go into snap (from st if it has them),
+    unless snap is None (it has them)."""
+    keys = me.shape_keys
+    ob = through(me)
+    if snap is not None:
+        snap.arrays.update(_extras(ob, me, snap, st))
+    lists = adapters.group_lists(ob)
+    cols = me.color_attributes
+    return [[adapters.ref_of_material(m) for m in me.materials], adapters.id_props(me),
+            adapters.shape_key_list(keys) if keys else None, adapters.anim_values(me),
+            adapters.anim_values(keys) if keys else None, idmap.ref_of(keys),
+            {**lists,
+             "colours": [cols[i].name if 0 <= i < len(cols) else None
+                         for i in (cols.active_color_index, cols.render_color_index)]}]
 
 
 def _operation_running() -> bool:
@@ -999,11 +1038,13 @@ def _mesh_step(ob, uid: str, label: str):
 
 
 @guard.guarded("datarec")
-def flush_pending() -> None:
+def flush_pending() -> bool | None:
     """#107: an operator that ended since the timer last ran, or a change still waiting to settle, is
     recorded before a jump moves any history. Kept for later, it would count as made at the new
-    position and throw away every step after it."""
+    position and throw away every step after it. #309: True when one still waits for memory: no jump then."""
+    _WAITS.clear()
     tick(flush=True)
+    return bool(_WAITS)
 
 
 @guard.guarded("datarec")
@@ -1102,7 +1143,17 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if sw is None and (changes or mesh_step is not None) and h is not None:
             # D196: back before its switch, only a step of its own cuts the switch ahead, so it is made again
             ahead = next_switch(h, uid, h.cursor)
-            sw = ahead.load().extra[SNAPSHOTS_KEY]["before"] if ahead is not None else None
+            step = h.step(ahead) if ahead is not None else None
+            if step is not None:
+                sw = step.extra[SNAPSHOTS_KEY]["before"]
+            elif ahead is not None and not h.held():
+                # no memory to read it: recording now would cut it and not make it again, so the change waits
+                _DIRTY[uid] = _now()
+                if mesh_step is not None:
+                    _MESH_DIRTY.add(uid)
+                _WAITS.add(uid)
+                rt.tell(rt.WAITS_TEXT)
+                continue
         switch = None
         if sw is not None and h is not None and h.enabled and not h.held():
             # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is
@@ -1129,16 +1180,25 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps = {}
-            for ou in sorted(old_set ^ new_set):
-                body = _body(ou)
-                if ou in new_set:
-                    by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
-                else:
-                    by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
-                snap = _mesh_snapshot(body)
-                if snap is not None:
-                    snaps[ou] = snap
+            snaps, read = {}, {}
+            with _through_object() as through:
+                for ou in sorted(old_set ^ new_set):
+                    body = _body(ou)
+                    if body is None:    # #459: not in the file that was opened: as the step that added it has it
+                        body, snap = st.values.get(("scene", f"body:{ou}")), st.snaps.get(ou)
+                        if snap is not None:
+                            snaps[ou] = snap
+                    else:
+                        mu = body.get("data") if isinstance(body, dict) else None
+                        if mu not in read:                  # once for all objects of one mesh
+                            read[mu] = _mesh_snapshot(ou, body, through)
+                        if read[mu] is not None:
+                            snaps[ou], rest = read[mu]
+                            body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                    if ou in new_set:
+                        by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
+                    else:
+                        by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
@@ -1170,20 +1230,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     snap = left.to_snapshot()
                 extra.setdefault("_snapshots", {})[was] = snap
                 if not me.users:
-                    # #163: and what it has besides geometry: its materials (references), custom properties and
-                    # shape key list (values; the keys' positions and, D211, the vertex group weights in the
-                    # snapshot, the object's state has them when it keeps it). D220: how it and its shape keys
-                    # play their actions (the actions as references, like the materials)
-                    keys = me.shape_keys
-                    if not keeps:
-                        if keys:
-                            snap.arrays.update(meshio.read_shapes(me))
-                        with _through_object(me) as ob:
-                            snap.arrays.update(meshio.read_weights(ob, me))
-                    extra["mesh_left"] = [was, me.name, [adapters.ref_of_material(m) for m in me.materials],
-                                          adapters.id_props(me), adapters.shape_key_list(keys) if keys else None,
-                                          adapters.anim_values(me), adapters.anim_values(keys) if keys else None,
-                                          idmap.ref_of(keys)]     # D222: drivers that read the Key find it by this
+                    with _through_object() as through:
+                        extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -1301,11 +1349,8 @@ def _continue(h, uid, records, began=None):
         return None
     if h.entries[-1].seq != rec[0]:
         return None
-    try:
-        prev = h.entries[-1].load()
-    except Exception:
-        return None
-    if prev.kind != DATA or prev.label != "Change" or prev.extra or prev.target != uid:
+    prev = h.step(len(h.entries) - 1)
+    if prev is None or prev.kind != DATA or prev.label != "Change" or prev.extra or prev.target != uid:
         return None
     by = {}
     for r in prev.records:
@@ -1389,8 +1434,10 @@ def find_deleted(uid):
         h = rt.reg().history_for(su) if su else None
         if h is None:
             continue
-        for e in reversed(h.entries[:h.cursor]):
-            step = e.load()
+        for i in range(h.cursor - 1, -1, -1):
+            step = h.step(i)
+            if step is None:
+                break
             for r in step.records:
                 if r.adapter != "scene":
                     continue
@@ -1743,8 +1790,8 @@ def _on_undo(direction: str):
                 d = -1 if inverse else 1
                 if _switch_of(h, idx, idx + d):
                     idx += d            # D231: the switch its operation recorded with it is crossed with it
-                if 0 <= idx < len(h.entries) and _step_matches(h.entries[idx].load(), uid, diff, mesh_step,
-                                                               st, inverse):
+                near = h.step(idx)
+                if near is not None and _step_matches(near, uid, diff, mesh_step, st, inverse):
                     h.cursor = idx if inverse else idx + 1
                     if _switch_of(h, h.cursor - inverse, idx):
                         h.cursor += d
@@ -1774,8 +1821,10 @@ def _left_crossed(direction: str) -> dict:
         i = h.cursor - 1 if direction == "undo" else h.cursor
         if not 0 <= i < len(h.entries) or (h.entries[i].meta.get("extra") or {}).get("mesh") != LEFT:
             continue
-        e = h.entries[i]
-        was = next((r.changes["data"][0] for r in e.load().records if r.adapter == "rna" and "data" in r.changes), None)
+        e, step = h.entries[i], h.step(i)
+        if step is None:
+            continue
+        was = next((r.changes["data"][0] for r in step.records if r.adapter == "rna" and "data" in r.changes), None)
         me = idmap.find(was) if isinstance(was, str) else None
         if isinstance(me, bpy.types.Mesh) and not me.is_editmode:
             out[e.target] = me
@@ -1834,10 +1883,10 @@ def prime() -> None:
                 baseline(idb, uid, refresh=True, _mesh_read=uid in read)
             h = _rt().reg().history_for(uid)
             e = left_at(h) if h is not None and mesh_owned_elsewhere(idb) else None
-            if e is not None:
+            step = h.step(h.entries.index(e)) if e is not None else None
+            if step is not None:
                 # #160: its steps up to its cursor are of the mesh it used before a change of mesh (#156): its mesh
                 # state is of that one, as in the session that saved it (it was read from the mesh it uses now)
-                step = e.load()
                 was = next((r.changes["data"][0] for r in step.records
                             if r.adapter == "rna" and "data" in r.changes), None)
                 snap = ((step.extra or {}).get("_snapshots") or {}).get(was)
@@ -1880,14 +1929,22 @@ def _left_since_mesh_step(h, uid: str) -> bool:
 
 
 @contextlib.contextmanager
-def _through_object(me):
-    """A temporary object using me: Blender reads vertex group names and makes shape keys and vertex groups through
-    an object only (it keeps them on the mesh)"""
-    ob = bpy.data.objects.new(me.name, me)
+def _through_object():
+    """Gives through(me): an object that uses mesh me, for its vertex groups, which Blender's API gives and makes
+    through an object only (it keeps them on the mesh). One object for all: removing one looks through the file."""
+    made = []
+
+    def through(me):
+        if made:
+            made[0].data = me
+        else:
+            made.append(bpy.data.objects.new(me.name, me))
+        return made[0]
     try:
-        yield ob
+        yield through
     finally:
-        bpy.data.objects.remove(ob)
+        for ob in made:
+            bpy.data.objects.remove(ob)
 
 
 def remake_mesh(h, mu: str, back: bool):
@@ -1896,42 +1953,59 @@ def remake_mesh(h, mu: str, back: bool):
     cursor); going forward, the last one before it. #163: with its materials, custom properties and shape keys (a step
     from before #163 has none of them), D211: and vertex group weights, D220: and the actions it and its shape keys
     play (references, looked up now: one deleted since plays nothing). Returns it, or None."""
-    for e in (h.entries[h.cursor:] if back else reversed(h.entries[:h.cursor])):
+    for i in (range(h.cursor, len(h.entries)) if back else range(h.cursor - 1, -1, -1)):
+        e = h.entries[i]
         left = (e.meta.get("extra") or {}).get("mesh_left")
         if left and left[0] == mu:
-            snap = ((e.load().extra or {}).get("_snapshots") or {}).get(mu)
+            step = h.step(i)
+            snap = ((step.extra or {}).get("_snapshots") or {}).get(mu) if step is not None else None
             if snap is None:
                 return None
-            from . import meshio
-            me = bpy.data.meshes.new(left[1])
-            meshio.write_snapshot(me, snap)
-            mats, props, keys, anim, keys_anim, keys_uid = (list(left[2:]) + [None] * 6)[:6]
-            for ref in mats or ():
-                me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
-            if props:
-                adapters.write_id_props(me, props)
-            # D210: the shape keys and vertex group weights only: the state it kept also has texture baselines
-            extras = {k: a for k, a in snap.arrays.items() if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))}
-            groups = [meshio.split_key(k)[0][len(meshio.VG_PREFIX):] for k in extras if k.startswith(meshio.VG_PREFIX)]
-            if keys or groups:
-                with _through_object(me) as ob:
-                    if keys:
-                        adapters._write_shapekeys(ob, keys)
-                    for name in groups:                     # D211
-                        ob.vertex_groups.new(name=name)
-                    meshio.write_extras(ob, me, extras)
-            # D222: the uids before the actions, so drivers that read the mesh or its Key find them
-            me[idmap.UID_PROP] = mu
-            idmap.note(me, mu)
-            if keys_uid and me.shape_keys is not None:
-                me.shape_keys[idmap.UID_PROP] = keys_uid
-                idmap.note(me.shape_keys, keys_uid)
-            if anim:
-                adapters.write_anim(me, anim)
-            if keys_anim and me.shape_keys is not None:
-                adapters.write_anim(me.shape_keys, keys_anim)
-            return me
+            return make_mesh(left[1], mu, snap, left[2:])
     return None
+
+
+def make_mesh(name: str, mu, snap, rest):
+    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it)."""
+    from . import meshio
+    me = bpy.data.meshes.new(name)
+    meshio.write_snapshot(me, snap)
+    mats, props, keys, anim, keys_anim, keys_uid, lists = (list(rest or ()) + [None] * 7)[:7]
+    for ref in mats or ():
+        me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
+    if props:
+        adapters.write_id_props(me, props)
+    # D210: the shape keys and vertex group weights only: the state it kept also has texture baselines
+    extras = {k: a for k, a in snap.arrays.items() if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))}
+    groups = [meshio.split_key(k)[0][len(meshio.VG_PREFIX):] for k in extras if k.startswith(meshio.VG_PREFIX)]
+    if keys or groups or lists:
+        with _through_object() as through:
+            ob = through(me)
+            adapters.write_mesh_lists(ob, lists or {})
+            if keys:
+                adapters._write_shapekeys(ob, keys)
+            for g in groups:                        # D211
+                if ob.vertex_groups.get(g) is None:
+                    ob.vertex_groups.new(name=g)
+            meshio.write_extras(ob, me, extras)
+            adapters.after_mesh_write(ob)
+    cols = me.color_attributes
+    for field, layer in zip(("active_color_index", "render_color_index"), (lists or {}).get("colours") or ()):
+        i = cols.find(layer) if layer else -1       # by name: the layers can come back in another order
+        if i >= 0:
+            setattr(cols, field, i)
+    # D222: the uids before the actions, so drivers that read the mesh or its Key find them
+    if mu:
+        me[idmap.UID_PROP] = mu
+        idmap.note(me, mu)
+    if keys_uid and me.shape_keys is not None:
+        me.shape_keys[idmap.UID_PROP] = keys_uid
+        idmap.note(me.shape_keys, keys_uid)
+    if anim:
+        adapters.write_anim(me, anim)
+    if keys_anim and me.shape_keys is not None:
+        adapters.write_anim(me.shape_keys, keys_anim)
+    return me
 
 
 def forget() -> None:

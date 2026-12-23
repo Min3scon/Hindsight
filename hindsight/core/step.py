@@ -35,6 +35,7 @@ import struct
 import numpy as np
 
 from . import native as _native
+from .crc import crc32
 from .delta import NORMAL, QUICK
 from .types import key_width, ADD, DATA, DELTA, JOIN, MISSING, TOPO, XOR, ChannelDelta, DataChange, Snapshot, Step
 
@@ -42,10 +43,13 @@ _N = _native.ENGINE
 
 STEP_MAGIC_V1 = b"HSS1"
 STEP_MAGIC = b"HSS3"
+WALL = 254      # reserved encoding of the step that can't be crossed (#309, dev/FORMAT5_ENCODINGS.md): no build decodes it
 SNAP_MAGIC = b"HSN1"
 _U32 = struct.Struct("<I")
 _FIXED = struct.Struct("<BBBBQdI")
 SNAPSHOTS_KEY = "_snapshots"
+UNJOIN = "unjoin"        # in a JOIN step's extra: played the other way round
+UNJOIN_ENCODING = 32     # such a step's encoding number, so an older build keeps it and never plays it
 _KINDS = {DELTA: 0, TOPO: 1, JOIN: 2, DATA: 3}
 RECORDS_FLAG = 16
 _MISSING_JSON = {"$": "missing"}
@@ -177,9 +181,31 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
         step.kind, int(step.seq), float(step.time or 0.0), step.label or "", step.mode or "", step.target or "",
         _dumps(extra) if extra else b"", parts, before, after, snap_parts,
         records_to_bytes(step.records) if step.records else None, effort == QUICK, codec, strong)
+    if extra.get(UNJOIN):
+        blob = with_encoding(blob, UNJOIN_ENCODING)
     if VERIFY and not same_step(step, step_from_bytes(blob)):
         raise AssertionError(f"step {step.seq}: written blob does not read back the same")
     return blob
+
+
+def _plain(b):
+    """What the engine reads: an unjoin step (UNJOIN_ENCODING) is encoding 3 under another number."""
+    if not is_unjoin(b):
+        return b
+    if crc32(bytes(b[8:])) != struct.unpack("<I", bytes(b[4:8]))[0]:
+        raise CorruptStep("step blob: checksum mismatch")
+    return with_encoding(b, 3)
+
+
+def is_unjoin(b) -> bool:
+    head = bytes(b[:11])
+    return len(head) == 11 and head[:4] == STEP_MAGIC and head[10] == UNJOIN_ENCODING
+
+
+def _only_unjoin(b, kind, extra) -> None:
+    """UNJOIN_ENCODING on any other step is damage: nothing writes it."""
+    if is_unjoin(b) and not (kind == JOIN and extra.get(UNJOIN)):
+        raise CorruptStep("step blob: the unjoin encoding on a step that isn't one")
 
 
 # --------------------------------------------------------------------------- reading
@@ -195,12 +221,13 @@ def _extra(raw: bytes) -> dict:
 
 def read_header(b) -> dict:
     """Step metadata without decompressing the body."""
-    r = _N.step_info(b)
+    r = _N.step_info(_plain(b))
     if r[0] == 1:
         return json.loads(bytes(r[1]).decode("utf-8"))
     _v, kind, seq, t, label, mode, target, extra, nd, before, after, snaps, raw, quick, records = r
     meta = {"seq": seq, "label": label, "mode": mode, "target": target, "time": t, "kind": kind,
             "extra": _extra(extra)}
+    _only_unjoin(b, kind, meta["extra"])
     return {"v": 3, "meta": meta, "deltas": nd, "before": before, "after": after,
             "snaps": None if snaps is None else [[u, n] for u, n in snaps], "raw": raw, "quick": quick,
             "records": records}
@@ -208,8 +235,9 @@ def read_header(b) -> dict:
 
 def step_from_bytes(b) -> Step:
     (ver, seq, t, kind, label, mode, target, extra_b, _quick, deltas, before, after, snaps,
-     rec_b) = _N.step_decode(b)
+     rec_b) = _N.step_decode(_plain(b))
     extra = _extra(extra_b)
+    _only_unjoin(b, kind, extra)
     out = []
     for key, add, e0, e1, k, w, isz, ib, vb in deltas:
         bdt = _BITS[isz]
@@ -236,11 +264,46 @@ def version_of(b) -> int:
     return 3 if magic == STEP_MAGIC else (1 if magic == STEP_MAGIC_V1 else 0)
 
 
+def with_encoding(b, n: int) -> bytes:
+    """Format 3 step bytes with another encoding number (dev/FORMAT5_ENCODINGS.md), the prefix CRC made right again."""
+    out = bytearray(b)
+    out[10] = n
+    out[4:8] = (crc32(bytes(out[8:])) & 0xFFFFFFFF).to_bytes(4, "little")
+    return bytes(out)
+
+
+def unpacked_size(b) -> tuple[int, int] | None:
+    """(bytes the step's body unpacks to, the most the step can take once read), from its header; None for formats 1
+    and 2, which don't say. The engine refuses a longer body. Values stand in it in full, but the index of each (4
+    bytes) can take next to nothing, so values of one byte grow to five."""
+    r = _N.step_info(_plain(b))
+    return None if r[0] == 1 else (r[12], r[12] * (5 if r[8] else 1))
+
+
+def old_size(b, most: int) -> int | None:
+    """unpacked_size for formats 1 and 2: the bytes the header says the body holds, or None when that is more than `most`.
+    The body is unpacked once to see that it is true: one that holds more raises."""
+    b = bytes(b[:])
+    end = 8 + _U32.unpack_from(b, 4)[0]
+    head = json.loads(b[8:end])
+    size = (sum(d["n"] for d in head["deltas"]) + (head.get("before") or 0) + (head.get("after") or 0)
+            + sum(n for _uid, n in head.get("snaps") or ()))
+    if size > most:
+        return None
+    _N.codec_decompress(b[end:], size)
+    return size
+
+
+def is_wall(b) -> bool:
+    p = bytes(b[:11]) if b is not None else b""
+    return len(p) == 11 and p[:4] == STEP_MAGIC and p[10] == WALL
+
+
 def is_unknown(b) -> bool:
     """Do step bytes `b` say they use an encoding this build has no decoder for (a later build's)? Read from the
     step prefix alone (dev/FORMAT5_ENCODINGS.md); bytes that aren't a step are damage, not unknown."""
     try:
-        return _N.step_encoding(b[:11]) not in _N.ENCODINGS     # the prefix alone: a Slice isn't copied (#125)
+        return _N.step_encoding(b[:11]) not in (*_N.ENCODINGS, UNJOIN_ENCODING)  # the prefix alone (#125)
     except CorruptStep:
         return False
 
@@ -292,4 +355,6 @@ def recompress(b) -> bytes | None:
     """A smaller blob for the same step: steps from older formats and steps written quickly are
     re-packed in full, and every step gets the strong codec setting. The new blob is read back
     inside the engine and must give exactly the same data. None if there's nothing to gain."""
+    if is_unjoin(b):
+        return None                # small as it is; the engine doesn't know the number
     return _N.recompress(b)
