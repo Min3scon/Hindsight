@@ -2,6 +2,7 @@
 """Where Blender's undo left something that no step has: which steps are written, kept and cut from there."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
+import copy
 
 import bpy
 import bmesh
@@ -9,6 +10,7 @@ import numpy as np
 
 import tests.harness as H
 from hindsight.bl import datarec, joinsep, meshio, runtime
+from hindsight.core import history
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from tests.test_bl_position_true import FAILED, Desk, another_mesh
@@ -268,6 +270,95 @@ def test_a_state_says_no_position_once_a_step_is_half_crossed():
         for x in h.step(0).deltas:
             st.apply_delta(x, False)
         assert st.at is None and not h.fits(uid, h.cursor, st)
+
+
+def test_a_state_is_only_taken_for_a_position_it_is_known_to_fit():
+    with desk() as (d, ob):
+        d.change("mesh")
+        h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+        st = runtime._STATES[uid]
+        other, moved = st.copy(), st.copy()
+        moved.arrays[meshio.POSITION_KEY] = moved.arrays[meshio.POSITION_KEY] + 1
+        h.check(uid, st)
+        h.goto(h.cursor, {uid: st, "other": other})
+        assert h.seen(uid) and not h.seen("other"), "remembered as the position's data without knowing it"
+        h.loose |= {uid, "other"}
+        h.settle(uid, moved)
+        h.settle("other", moved)
+        assert h.loose == {uid}, "the mark of a state known not to be the position's went, or one of an unknown one stayed"
+        st.set_snapshot(st.to_snapshot())
+        assert st.at is None, "another mesh is still taken for the position's data"
+        h.half.add("other")
+        try:
+            h.check("other", moved)
+        except history.WrongBase:
+            pass
+        else:
+            raise AssertionError("half crossed, nothing known of it, and let through")
+        h.off[uid] = {}
+        h.reset()
+        assert not (h.away() or h.half or h.seen(uid)), "a cleared history still knows something of the old steps"
+
+
+def test_a_damaged_state_is_made_again_past_other_objects_steps():
+    """Past a step of another object of the same history, and past a side of a step that can't be read"""
+    with desk() as (d, ob):
+        d.change("mesh")
+        subdivided(d, ob)
+        d.change("mesh")
+        h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+        st, read = runtime._STATES[uid], h.step
+        topo = next(i for i, e in enumerate(h.entries) if e.meta.get("kind") == history.TOPO)
+        for i, kind in ((topo + 1, history.JOIN), (topo + 2, history.TOPO)):
+            e = copy.copy(h.entries[topo])
+            e.meta = {**e.meta, "target": "other", "kind": kind}
+            h.entries.insert(i, e)
+        h.cursor = len(h.entries)
+
+        def step(i):
+            assert h.entries[i].target == uid, "another object's mesh was taken as a start"
+            asked.append(i)
+            return read(i) if len(asked) > 1 else None      # the nearest side can't be read
+        good, asked = st.copy(), []
+
+        def damage():
+            st.arrays[meshio.POSITION_KEY] = st.arrays[meshio.POSITION_KEY] + 1
+            st.at = None
+        h.step = step
+        try:
+            damage()
+            h.check(uid, st)
+            assert np.array_equal(st.arrays[meshio.POSITION_KEY], good.arrays[meshio.POSITION_KEY]), "not made again"
+            h.sums[uid] = {h._id(h.cursor): [{meshio.POSITION_KEY: b"nothing has this"}]}
+            damage()
+            try:
+                h.check(uid, st)
+            except history.WrongBase:
+                pass
+            else:
+                raise AssertionError("data that isn't the position's was taken for it")
+        finally:
+            del h.step
+
+
+def test_an_error_while_following_the_undo_marks_every_state():
+    """Not looked at: the next jump writes the mesh whole, not only the difference"""
+    with desk() as (d, ob):
+        d.change("mesh")
+        h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+        h.members.insert(0, "never read")
+        follow = datarec.on_undo
+
+        def broken(*_):
+            C.view_layer.objects.active = None         # or the commit of the active object marks its state too
+            raise RuntimeError("test")
+        datarec.on_undo = broken
+        try:
+            runtime._after_native_undo()
+        finally:
+            datarec.on_undo = follow
+            h.members.remove("never read")
+        assert h.loose == {uid}, h.loose
 
 
 def test_a_look_without_a_change_records_nothing_of_what_undo_left():
