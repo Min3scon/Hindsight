@@ -108,6 +108,7 @@ Fixed:
 - Crash recovery no longer brings back steps from another save of the file (a .blend1 renamed back, a copy, a backup) or from the same file open in a second Blender.
 - Crash recovery keeps one operation on several objects whole, and handles a crash in the middle of a join.
 - After a crash the file opens at your newest step and says how many unsaved steps were brought back. Before, it opened as last saved without a word, and the next stroke replaced all of them. A script that changes an object in the background no longer cuts them either.
+- On Blender 4.2, opening a saved file no longer adds a step nobody made when a jump had brought back a brush or a line style.
 - Saving while recording is paused on an object that changed adds one step for those changes, so going back later starts from the right mesh.
 - A saved history with a damaged step keeps the steps after it that can still be reached, instead of losing all of it.
 - Go back on the timeline, save, then open the file in another Blender version, or move something without Hindsight: the later steps stay. The change becomes a step after them. With Global history on, the slider then stands at the last position, the file as you saved it, and objects added or deleted in the later steps come and go with it.

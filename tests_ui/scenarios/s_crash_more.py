@@ -150,7 +150,7 @@ def check(d, folder, case):
     with d.override():
         bpy.ops.wm.open_mainfile(filepath=exp["file"])
     yield 2.0
-    if case != "paused":        # the first picture on a fresh machine can take longer than that: wait for the message
+    if case != "paused":        # the pause counts from before the opening, which can take 5 s on a fresh machine
         while not C.mod("runtime").load_notes and time.time() - t0 < 20:
             yield 0.2
     said = [t for _sev, t in C.mod("runtime").load_notes]
