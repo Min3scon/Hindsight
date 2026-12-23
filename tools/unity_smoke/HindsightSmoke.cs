@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using Hindsight.Editor;
 using UnityEditor;
@@ -36,6 +37,13 @@ public static class HindsightSmoke
         for (int i = saved + 1; i <= Steps; i++)
             text += "; step " + i + ": " + string.Join(" / ", writer.StateAt(SceneId, i - 1, out _).Clone().Differences(writer.StateAt(SceneId, i, out _), 20));
         return text;
+    }
+
+    private static bool Changed(int saved)
+    {
+        var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+        return Enumerable.Range(saved + 1, Steps - saved).Any(i => writer.StateAt(SceneId, i - 1, out _).Clone()
+            .Differences(writer.StateAt(SceneId, i, out _), 1000).Any(line => !line.EndsWith(" != ") && !line.Contains(": (absent) != ")));
     }
 
     private static IEnumerator RecordSteps()
@@ -82,7 +90,9 @@ public static class HindsightSmoke
         int saved = int.Parse(File.ReadAllText(CountFile));
         yield return Until(() => Steps > 0, "the saved history");
         yield return Wait(2);
-        Check(Steps == saved, "the scene had " + saved + " steps and has " + Steps + " after reopening: " + Kinds() + Added(saved));
+        // Another project notes the opening as a step of its own; that step may change nothing both versions know.
+        bool passedOn = Application.dataPath.Contains("-from-");
+        Check(Steps == saved || passedOn && Steps > saved && !Changed(saved), "the scene had " + saved + " steps and has " + Steps + " after reopening: " + Kinds() + Added(saved));
         foreach (object wait in Walk()) yield return wait;
 
         // The history still knows the object: it alone goes back to its first step, and a new change is a step of it.
