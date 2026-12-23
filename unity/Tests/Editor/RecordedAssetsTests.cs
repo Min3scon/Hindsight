@@ -1029,6 +1029,66 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(File.Exists(path), "this computer's own");
         }
 
+        // A preview over a step whose asset isn't here, recorded here or not, is a look: nobody deleted the asset. When it comes
+        // later, from version control for example, a jump to a step without it asks first.
+        [TestCase("E.png", false)] [TestCase("E.prefab", false)] [TestCase("E.png", true)] [TestCase("E.prefab", true)]
+        public void APreviewIsNoDeletion(string name, bool recorded)
+        {
+            LogAssert.ignoreFailingMessages = true; // neither is a real picture or prefab
+            string path = Folder + "/" + name, id = NewGuid(), meta = MetaText(id);
+            Assert.AreEqual(recorded, Preview(path, id, meta, recorded, out _, out _, out _), "shown in the preview");
+            Assert.IsFalse(File.Exists(path), "gone again when the preview closes");
+            Arrives(path, id, "%YAML 1.1\nmine", meta);
+            answer = 0;
+            Restore(To(id, path, "absent", "absent"));
+            Assert.AreEqual(1, asked.Count, "asked");
+            Assert.IsTrue(File.Exists(path), "left as answered");
+        }
+
+        // After a crash or reload in the middle of a preview: what the preview made goes, what came since stays.
+        [TestCase(true)] [TestCase(false)]
+        public void AfterACrashOnlyWhatThePreviewMadeIsDeleted(bool made)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/" + NewGuid() + ".txt", id = NewGuid(), meta = MetaText(id);
+            Assert.AreEqual(made, Preview(path, id, meta, made, out string list, out string shown, out string shownMeta));
+            string other = NewGuid(); // one this session knows nothing of, as after a reload
+            if (made) Arrives(path, id, shown, shownMeta);
+            else { list = list.Replace(id, other); Arrives(path, id = other, "mine", MetaText(other)); }
+            File.WriteAllText(HindsightAssetHistory.LivePath, list);
+            HindsightAssetHistory.RecoverLive();
+            Assert.AreEqual(!made, File.Exists(path));
+        }
+
+        private static string MetaText(string id) => "fileFormatVersion: 2\nguid: " + id + "\n";
+
+        // Walks back over a step that deleted the asset, and closes the preview. True: the asset was there in between.
+        private static bool Preview(string path, string id, string meta, bool recorded, out string list, out string shown, out string shownMeta)
+        {
+            const string Text = "%YAML 1.1\ntheirs";
+            Directory.CreateDirectory(Folder);
+            if (recorded) HindsightRecordedAssets.Add(path, Encoding.UTF8.GetBytes(Text), Encoding.UTF8.GetBytes(meta));
+            HindsightAssetHistory.Walk(new[] { new AssetChange { guid = id, path = path, before = Put(Text), after = "absent", metaBefore = Put(meta), metaAfter = "absent" } }, false, 1);
+            try
+            {
+                HindsightAssetHistory.ShowWalked(false);
+                list = File.ReadAllText(HindsightAssetHistory.LivePath);
+                bool there = File.Exists(path);
+                shown = there ? File.ReadAllText(path) : null;
+                shownMeta = there ? File.ReadAllText(path + ".meta") : null;
+                return there;
+            }
+            finally { HindsightAssetHistory.ShowLive(); }
+        }
+
+        private static void Arrives(string path, string id, string text, string meta)
+        {
+            File.WriteAllText(path + ".meta", meta);
+            File.WriteAllText(path, text);
+            AssetDatabase.Refresh();
+            Assert.AreEqual(id, AssetDatabase.AssetPathToGUID(path));
+        }
+
         // An asset that could not be put back when its preview closed is put back later, never over a later edit.
         [TestCase("shown", "live")] [TestCase("edited", "edited")]
         public void AnAssetLeftBehindIsPutBackUnlessEdited(string onDisk, string expected)
