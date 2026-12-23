@@ -1,11 +1,12 @@
 """Throwaway: ten tries by a careless user, in files of older versions: ten.py FIXTURES"""
-import os, sys, tempfile, traceback
+import os, shutil, sys, tempfile, traceback
 sys.path.insert(0, os.getcwd())
 import bpy
 import hindsight, tests.harness as H
 from hindsight.bl import datarec, runtime
 print("USES", hindsight.__file__, bpy.app.version_string)
-C, V, T = bpy.context, sys.argv[-1], tempfile.mkdtemp()
+C, T = bpy.context, tempfile.mkdtemp(); V = T + "/files"; shutil.copytree(sys.argv[-1], V)     # its own copy
+KEEP = T + "/keep"; shutil.copytree(V, KEEP)
 FILES = [V + "/versions/4.2_kept.blend", V + "/versions/4.2_moves.blend", V + "/beta2/rich/scene.blend"]
 steps = lambda: {e.seq for h in runtime.reg().histories.values() for e in h.entries}
 def n():
@@ -23,6 +24,13 @@ def move(o, x=7.25): o.location.x += x; rest("Move")
 def fast_drag():
     for g in [*range(n(), -1, -1), *range(n()), 0, n(), 1, 3, 2]: go(g, False)
     go(1); rest(); return 0
+def everything_off_no_change():
+    datarec.set_file_tracked(False); go(1); datarec.set_file_tracked(True); rest(); return 0
+def pause(on):
+    (runtime.turn_off if on else runtime.turn_on)(C, ob())
+def pause_no_change(): go(1); pause(True); rest(); pause(False); rest(); return 0
+def pause_and_move(): go(1); pause(True); ob().location.x += 3; rest(); pause(False); rest(); return None
+def rename_to_the_same(): go(1); ob().name = ob().name; rest("Rename"); return 0
 def save_in_the_middle():
     go(1); rest(); p = saved("mid"); a = steps(); b = opened(p); rest(); assert a <= b, f"{len(a)} steps saved, {len(b)} opened"; go(n()); rest(); return None
 def undo_after_a_jump():
@@ -45,11 +53,11 @@ def other_file_between():
 def value_set_back():
     go(1); x = ob().location.x; ob().location.x = x + 2; ob().location.x = x; rest(); move(ob()); ob().location.x = x; rest("Move back"); return 2
 CUR, out = [""], []
-for t in (fast_drag, save_in_the_middle, undo_after_a_jump, paused_move, rename_in_the_middle, same_place_twice, edit_mode, global_off_and_on, other_file_between, value_set_back):
+for t in (fast_drag, save_in_the_middle, undo_after_a_jump, paused_move, rename_in_the_middle, everything_off_no_change, pause_no_change, pause_and_move, rename_to_the_same, same_place_twice, edit_mode, global_off_and_on, other_file_between, value_set_back):
     for p in FILES:
         CUR[0] = p; r = "ok"
         try:
-            H.fresh(); had = opened(p); right = t(); now = steps(); lost, new = had - now, now - had
+            H.fresh(); shutil.rmtree(V); shutil.copytree(KEEP, V); had = opened(p); right = t(); now = steps(); lost, new = had - now, now - had
             if lost: r = f"LOST {len(lost)} of {len(had)}, {len(new)} new"
             elif right is not None and len(new) != right: r = f"NEW {len(new)}, not {right}"
             else:
