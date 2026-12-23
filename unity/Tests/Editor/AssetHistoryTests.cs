@@ -832,6 +832,59 @@ namespace Hindsight.Editor.Tests
             StringAssert.Contains("2400", File.ReadAllText(path), "the edit in Unity");
         }
 
+        // After a script reload only the steps tell which version was recorded last (the review on #552).
+        [UnityTest]
+        public IEnumerator APreviewAfterAScriptReloadLosesNeitherTheDiskNorTheEdit([Values("last", "earlier")] string position)
+        {
+            const string Key = "Hindsight.Tests.Recorded552", path = Folder + "/Reload.mat";
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { renderQueue = 2100 }, path);
+            yield return Quiet();
+            Edit(Load<Material>(path), m => m.renderQueue = 2200);
+            yield return Quiet();
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            if (position == "earlier")
+            {
+                Edit(Load<Material>(path), m => m.renderQueue = 2250);
+                yield return Quiet();
+                HindsightRestore.Instance.JumpTo(sceneId, HindsightRestore.Instance.Position(sceneId) - 1);
+                yield return Quiet();
+            }
+            SessionState.SetString(Key, HindsightRecordedAssets.Folder);
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            // Fields, locals and what the fixture set don't survive the reload; the scene and the files do.
+            HindsightRecordedAssets.Folder = SessionState.GetString(Key, "");
+            HindsightAssetHistory.Ask = files => 0;
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start after the reload");
+            yield return Quiet();
+            HindsightRestore jumps = HindsightRestore.Instance;
+            scene = SceneManager.GetActiveScene();
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int at = jumps.Position(sceneId);
+            var material = Load<Material>(path);
+            string mine = File.ReadAllText(path).Replace("2200", "2300");
+            StringAssert.Contains("2300", mine);
+            File.WriteAllText(path, mine); // Unity has not noticed
+            material.renderQueue = 2400; // as a script edits it: no Undo, so no step yet
+            EditorUtility.SetDirty(material);
+            LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Reload\.mat \(it was changed in Unity and also outside it"));
+            Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, at - 1), "the preview should open");
+            yield return Settled();
+            Assert.AreEqual(mine, File.ReadAllText(path), "a preview saves nothing over it");
+            HindsightTimelineReplay.EndPreview();
+            yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+            Assert.AreEqual(mine, File.ReadAllText(path));
+            Assert.AreEqual(2400, material.renderQueue);
+            jumps.JumpTo(sceneId, at - 1);
+            StringAssert.Contains("2100", File.ReadAllText(path), "the jump goes on");
+            IReadOnlyList<string> branches = jumps.Branches(sceneId);
+            string own = branches[branches.Count - 1]; // changed at an earlier step: a branch of its own
+            jumps.JumpTo(sceneId, at + 1, own);
+            Assert.AreEqual(mine, File.ReadAllText(path), "the version on disk");
+            jumps.JumpTo(sceneId, at + 2, own);
+            StringAssert.Contains("2400", File.ReadAllText(path), "the edit in Unity");
+        }
+
         [UnityTest]
         [Platform(Include = "Win")]
         public IEnumerator AJumpLeavesAFileOpenElsewhereAndNamesIt()

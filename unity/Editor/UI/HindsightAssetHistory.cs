@@ -258,6 +258,8 @@ namespace Hindsight.Editor
         // Walking: guid -> the version each step walked back over started from, by step; guid -> the path a step named.
         private static readonly Dictionary<string, SortedList<int, (string File, string Meta)>> befores = new Dictionary<string, SortedList<int, (string, string)>>(StringComparer.Ordinal);
         private static readonly Dictionary<string, string> paths = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Walking: guid -> its recorded version where the preview began, as the first step walked over has it.
+        private static readonly Dictionary<string, (string File, string Meta)> began = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
         // Walking: guid -> the version recorded last before the preview; null where only a step tells it (after a script reload).
         private static readonly Dictionary<string, (string File, string Meta)> recordedLast = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
         // guids of the assets this preview made again. Only these may a closing preview delete: nobody deleted them here,
@@ -450,19 +452,20 @@ namespace Hindsight.Editor
 
         // Writes Unity's unsaved edit of an asset to its file. If the file was changed outside Unity since, that version becomes
         // a step of its own first, because the save writes over it. False: it could not, so nothing was saved.
+        // With last, a version nothing is known of counts as changed outside: after a script reload it can be new work.
         private static bool SaveEdit(string guid, string path, string sceneId, Func<string, (string File, string Meta)> last = null)
         {
             if (!savedHere.Contains(path) && AssetDatabase.IsMainAssetAtPathLoaded(path) && File.Exists(path)
                 && Array.Exists(AssetDatabase.LoadAllAssetsAtPath(path), asset => asset != null && EditorUtility.IsDirty(asset)))
             {
                 if (!known.TryGetValue(guid, out (string File, string Meta) was) && last != null) was = last(guid);
-                if (!string.IsNullOrEmpty(was.File) && was.File != Absent)
+                if (last != null || (!string.IsNullOrEmpty(was.File) && was.File != Absent))
                 {
                     lastRead.Remove(path);
                     if (!TryRead(path, out (string File, string Meta) disk)) return false;
                     if (disk.File != was.File) // the save leaves the .meta alone
                     {
-                        var change = new AssetChange { guid = guid, path = path, before = was.File, after = disk.File, metaBefore = was.Meta ?? "", metaAfter = disk.Meta };
+                        var change = new AssetChange { guid = guid, path = path, before = was.File ?? "", after = disk.File, metaBefore = was.Meta ?? "", metaAfter = disk.Meta };
                         if (sceneId == null || !Kept(path, disk) || !HindsightSceneCapture.RecordAssets(sceneId, new List<AssetChange> { change })) return false;
                         known[guid] = disk;
                     }
@@ -652,6 +655,7 @@ namespace Hindsight.Editor
                 AssetChange asset = assets[forward ? i : assets.Length - 1 - i];
                 if (string.IsNullOrEmpty(asset?.guid)) continue; // a damaged or crafted step names no asset
                 if (!string.IsNullOrEmpty(asset.path)) paths[asset.guid] = asset.path;
+                if (!began.ContainsKey(asset.guid)) began[asset.guid] = forward ? (asset.before, asset.metaBefore) : (asset.after, asset.metaAfter);
                 (string File, string Meta) version = (asset.before ?? "", asset.metaBefore);
                 if (!forward)
                 {
@@ -712,6 +716,7 @@ namespace Hindsight.Editor
             warned.Clear();
             instancesOf.Clear();
             befores.Clear();
+            began.Clear();
             paths.Clear();
             if (leftover.Count > 0) SaveLive(); // tried again after the next preview, or when the project opens
             else if (File.Exists(LivePath)) File.Delete(LivePath);
@@ -747,7 +752,7 @@ namespace Hindsight.Editor
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
                     {
-                        if (!SaveEdit(guid, path, null))
+                        if (!SaveEdit(guid, path, null, toLive ? null : (Func<string, (string, string)>)(id => began.TryGetValue(id, out var first) ? first : default)))
                         {
                             if (warned.Add("both:" + guid)) leaves.Add(ShownPath(path) + " (" + Both + ")");
                             continue;
