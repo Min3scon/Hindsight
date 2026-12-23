@@ -57,6 +57,7 @@ def uv_maps(a):
         uv = a.data.uv_layers.new(name=name)
         uv.data[0].uv = (0.125, 0.75)
     a.data.uv_layers["One"].active_render = True
+    a.data.uv_layers["Two"].active = True      # not the first, which is active by itself
 
 
 def colours(a):
@@ -139,7 +140,7 @@ def whole(ob):
     out = {"object": O.object_state(ob, derived=False), "played": played(ob)}
     if ob.type == "MESH":
         out.update(
-            locks=[(g.name, g.lock_weight) for g in ob.vertex_groups],
+            locks=[(g.name, g.lock_weight) for g in ob.vertex_groups], active_group=ob.vertex_groups.active_index,
             uv=[(u.name, u.active, u.active_render) for u in me.uv_layers],
             colour=[me.color_attributes[i].name if i >= 0 else None for i in
                     (me.color_attributes.active_color_index, me.color_attributes.render_color_index)],
@@ -225,6 +226,126 @@ def test_what_a_deleted_mesh_leaves_in_the_step_is_read_only():
             for s in ((h.step(i).extra or {}).get("_snapshots") or {}).values()]
     assert kept and kept[-1].arrays, "the delete keeps the mesh"
     assert not [k for s in kept for k, a in s.arrays.items() if a.flags.writeable]
+
+
+def test_every_array_a_step_holds_is_read_only():
+    """#497: states share these arrays: a write in place would change what the step brings back."""
+    L.fresh_scene()
+    L.track_all()
+    me = bpy.data.objects["A"].data
+    me.vertices[0].co.z += 1
+    me.update()
+    L.tick_like("move a vertex")
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=1)
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    L.tick_like("subdivide")
+    T.delete(["A"]).run()
+    L.tick_like("delete")
+    held = {"changes": [], "whole": [], "deleted": []}
+    for h in runtime._REG.histories.values():
+        for step in (e.step for e in h.entries if e.step is not None):
+            held["changes"] += [a for d in step.deltas for a in (d.idx, d.vals)]
+            held["whole"] += [a for x in (step.before, step.after) if x is not None for a in x.arrays.values()]
+            held["deleted"] += [a for x in ((step.extra or {}).get("_snapshots") or {}).values() for a in x.arrays.values()]
+    assert all(held.values()), {k: len(v) for k, v in held.items()}
+    assert not {k: n for k, v in held.items() if (n := sum(bool(a.flags.writeable) for a in v))}
+
+
+def test_a_state_made_from_a_step_leaves_the_step_alone():
+    """#497: a state starts with the arrays of a snapshot; what is new in the state must not get into the snapshot."""
+    from hindsight.core.delta import diff
+    from hindsight.core.history import MeshState
+    k = "vg:Arm|POINT|FLOAT"
+    held = {k: np.array([0, .5], np.float32)}
+    held[k].flags.writeable = False
+    MeshState({"POINT": 2}, held).apply_delta(diff(k, held[k], np.array([1, .5], np.float32)), True)
+    assert held[k].tolist() == [0, .5]
+
+
+def test_objects_deleted_together_keep_their_own_mesh():
+    """Two meshes, one of them used twice: each comes back with its own shape and weights, and the step holds the
+    shared mesh once (a hundred copies of a heavy mesh would be a hundred meshes in the file)."""
+    L.fresh_scene()
+    a, b = (bpy.data.objects[n] for n in "AB")
+    copy = a.copy()
+    copy.name = "A copy"
+    C.scene.collection.objects.link(copy)
+    for ob, name, w in ((a, "Arm", 0.25), (b, "Leg", 0.75)):
+        ob.vertex_groups.new(name=name).add([0, 1], w, "REPLACE")
+    b.data.vertices[0].co.z += 5
+    L.track_all()
+    L.tick_like("dress")
+    runtime.set_global(C, True)
+
+    def look():
+        return {ob.name: ([tuple(round(x, 4) for x in v.co) for v in ob.data.vertices],
+                          [(g.name, round(g.weight(0), 4)) for g in ob.vertex_groups]) for ob in (
+                              bpy.data.objects.get(n) for n in ("A", "A copy", "B")) if ob}
+    was = look()
+    assert len(was) == 3 and was["A"] != was["B"]
+    T.delete(list(was)).run()
+    L.tick_like("delete")
+    assert not look()
+    kept = [x for h in runtime._REG.histories.values() for i in range(len(h.entries))
+            if (x := (h.step(i).extra or {}).get("_snapshots"))][-1]
+    assert (len(kept), len({id(s) for s in kept.values()})) == (3, 2), "one mesh is held once"
+    bpy.data.orphans_purge()        # else the meshes themselves are still there
+    n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    runtime.global_goto(C, n - 1)
+    assert look() == was
+
+
+def test_a_mesh_kept_without_its_lists_gets_its_groups():
+    """A step from before the lists were kept has the weights only: their groups are made from them."""
+    L.fresh_scene()
+    a = bpy.data.objects["A"]
+    a.vertex_groups.new(name="Arm").add([0, 1], 0.25, "REPLACE")
+    L.track_all()
+    L.tick_like("dress")
+    runtime.set_global(C, True)
+    T.delete(["A"]).run()
+    L.tick_like("delete")
+    bodies = [b for h in runtime._REG.histories.values() for i in range(len(h.entries)) for r in h.step(i).records or ()
+              for change in r.changes.values() for b in change if isinstance(b, dict) and isinstance(b.get("mesh"), list)]
+    lists = [x for b in bodies for x in b["mesh"] if isinstance(x, dict) and "vgroups" in x]
+    assert lists, "the step keeps the lists"
+    for x in lists:
+        x.clear()
+    bpy.data.orphans_purge()
+    n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    runtime.global_goto(C, n - 1)
+    a = bpy.data.objects["A"]
+    assert [(g.name, round(g.weight(0), 4)) for g in a.vertex_groups] == [("Arm", 0.25)]
+
+
+def test_a_deleted_mesh_is_read_when_the_state_is_not_of_it():
+    """A script can give the object another mesh, or add vertices, and delete it in one operation: the recorded state is
+    of the mesh before, so its weights don't belong to what the step keeps."""
+    from hindsight.bl import datarec, idmap
+    for change in ("another mesh", "more vertices"):
+        L.fresh_scene()
+        a = bpy.data.objects["A"]
+        a.vertex_groups.new(name="g").add([0, 1], 0.25, "REPLACE")
+        L.track_all()
+        L.tick_like("weights")
+        uid = idmap.uid_of(a)
+        other = a.copy()
+        other.data = a.data.copy()
+        other.vertex_groups["g"].add([0, 1], 0.75, "REPLACE")
+        assert uid not in datarec._MESH_DIRTY and uid in runtime._STATES
+        if change == "another mesh":
+            a.data = other.data
+        else:
+            a.data.vertices.add(1)
+        with datarec._through_object() as through:
+            snap, _rest = datarec._mesh_snapshot(uid, datarec._body(uid), through)
+        weights = next(v for k, v in snap.arrays.items() if k.startswith("vg:g"))
+        assert len(weights) == len(a.data.vertices), change
+        assert round(float(weights[0]), 4) == (0.75 if change == "another mesh" else 0.25), change
 
 
 def test_weights_changed_in_the_operation_that_deletes():
@@ -362,7 +483,10 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
     check(lambda: T.duplicate("A"), -1, LATER)
 
 
-for fn in (test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
+for fn in (test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_step_leaves_the_step_alone,
+           test_objects_deleted_together_keep_their_own_mesh, test_a_mesh_kept_without_its_lists_gets_its_groups,
+           test_a_deleted_mesh_is_read_when_the_state_is_not_of_it,
+           test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
            test_what_a_deleted_mesh_leaves_in_the_step_is_read_only, test_weights_changed_in_the_operation_that_deletes,
            test_a_crash_right_after_the_delete,
            test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
