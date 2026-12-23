@@ -285,6 +285,10 @@ def test_a_slider_moves_its_own_object_only():
         s.jump(pos, f"global to {pos}")
     assert state() == final
     assert not s.problems, s.problems
+    runtime.set_global(C, False)
+    assert hint("Head.001") == "Head"
+    bpy.data.objects["Head.001"].data = bpy.data.objects["Head"].data.copy()
+    assert hint("Head.001") is None        # a mesh of its own
 
 
 def test_three_objects_on_one_mesh_have_one_recorder():
