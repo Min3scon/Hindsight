@@ -1158,6 +1158,123 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // Pressed one after the other, each in an update of its own but before the recorder has settled: what the undo before
+        // left to look at is not compared with a scene that has the next undo in it (#522).
+        [UnityTest]
+        public IEnumerator QuickUndosAndRedosInSeparateUpdatesMakeNoStepAndLoseNone([Values("object", "child", "parent", "move")] string kind, [Values(0, 0.1)] double gap)
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Host");
+            for (int i = 0; i < 4 && kind == "parent"; i++) yield return MakeObject("HS_Fast" + i);
+            Transform host = GameObject.Find("HS_Host").transform;
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id);
+            var looks = new List<string> { Look() };
+            for (int i = 0; i < 4; i++)
+            {
+                Undo.IncrementCurrentGroup();
+                if (kind == "parent") Undo.SetTransformParent(GameObject.Find("HS_Fast" + i).transform, host, "Parent " + i);
+                else if (kind == "move")
+                {
+                    Undo.RecordObject(host, "Move " + i);
+                    host.localPosition = new Vector3(i + 1, 0, 0);
+                }
+                else
+                {
+                    var made = new GameObject("HS_Fast" + i);
+                    if (kind == "child") made.transform.parent = host;
+                    Undo.RegisterCreatedObjectUndo(made, "Create " + i);
+                }
+                yield return Quiet();
+                looks.Add(Look());
+            }
+            int total = Jumps.Length(id);
+            Assert.AreEqual(first + 4, total, "a step each");
+            string steps = string.Join(",", Ids(id));
+            var wrong = new List<string>();
+            for (int press = 1; press <= 8; press++)
+            {
+                if (press <= 4) Undo.PerformUndo(); else Undo.PerformRedo();
+                double end = EditorApplication.timeSinceStartup + gap;
+                do yield return null; while (EditorApplication.timeSinceStartup < end);
+                Compare("press " + press, press <= 4 ? 4 - press : press - 4);
+            }
+            yield return Quiet();
+            Compare("at rest", 4);
+            for (int step = 0; step <= 4; step++)
+            {
+                Jumps.JumpTo(id, first + step);
+                yield return Quiet();
+                Compare("click " + step, step);
+            }
+            Assert.IsEmpty(wrong, string.Join("; ", wrong));
+
+            void Compare(string when, int step)
+            {
+                if (Jumps.Position(id) != first + step || Jumps.Length(id) != total) wrong.Add(when + ": " + Jumps.Position(id) + " of " + Jumps.Length(id) + " for " + (first + step) + " of " + total);
+                if (string.Join(",", Ids(id)) != steps) wrong.Add(when + ": other steps, " + string.Join(" ", Kinds(id)));
+                if (Look() != looks[step]) wrong.Add(when + ": the scene is " + Look() + " for " + looks[step]);
+            }
+
+            string Look()
+            {
+                var there = new List<string>();
+                foreach (GameObject root in scene.GetRootGameObjects())
+                    foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+                        if (t.name.StartsWith("HS_", StringComparison.Ordinal)) there.Add(t.name + "<" + (t.parent != null ? t.parent.name : "") + " " + t.localPosition.x);
+                there.Sort(StringComparer.Ordinal);
+                return string.Join(" ", there);
+            }
+        }
+
+        // A change still pending when the undo comes: undone itself, or left in the scene by an undo of something else.
+        [UnityTest]
+        public IEnumerator AChangePendingWhenTheUndoComesIsNeitherLostNorWrittenAsTheUndosOwn([Values("undone", "kept", "same group")] string change)
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Host");
+            Transform host = GameObject.Find("HS_Host").transform;
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id);
+            var other = ScriptableObject.CreateInstance<Other>();
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(host, "Move");
+            host.localPosition = Vector3.right;
+            if (change == "same group")
+            {
+                yield return Quiet();
+                Assert.AreEqual(first + 1, Jumps.Length(id));
+                Undo.RecordObject(host, "Move");
+                host.localPosition = Vector3.right * 2;
+            }
+            if (change == "kept")
+            {
+                yield return null;
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(other, "Selection Change");
+                other.value++;
+            }
+            yield return null;
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(change == "kept" ? 1f : 0f, host.localPosition.x);
+            Assert.AreEqual(first + (change == "undone" ? 0 : 1), Jumps.Length(id), "steps: " + string.Join(" ", Kinds(id)));
+            Assert.AreEqual(first + (change == "kept" ? 1 : 0), Jumps.Position(id), "the scene's position");
+            // Changed again: a step of its own, and every step gives the scene it stood for.
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(host, "Move again");
+            host.localPosition = Vector3.right * 5;
+            yield return Quiet();
+            int last = Jumps.Length(id);
+            Jumps.JumpTo(id, last - 1);
+            yield return Quiet();
+            Assert.AreEqual(change == "kept" ? 1f : 0f, GameObject.Find("HS_Host").transform.localPosition.x, "before the last change");
+            Jumps.JumpTo(id, last);
+            yield return Quiet();
+            Assert.AreEqual(5f, GameObject.Find("HS_Host").transform.localPosition.x, "the last change");
+            UnityEngine.Object.DestroyImmediate(other);
+        }
+
         // An undo Hindsight has no step for that did change the scene still counts when it comes together with one that has.
         [UnityTest]
         public IEnumerator AnUnknownUndoInTheSameUpdateIsStillRecorded()

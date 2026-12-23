@@ -59,10 +59,9 @@ namespace Hindsight.Editor
         private static readonly HashSet<int> dirtyTargets = new HashSet<int>();
         private static readonly HashSet<int> deepObjects = new HashSet<int>();
         private static readonly HashSet<int> createdRoots = new HashSet<int>();
-        private static readonly HashSet<int> rootScenes = new HashSet<int>();
         // Values at the end of the previous operation for targets the next one had already changed when it began.
         private static readonly Dictionary<int, Dictionary<string, string>> overrides = new Dictionary<int, Dictionary<string, string>>();
-        // Objects whose known subtree may hold destroyed objects, and scenes whose known roots may.
+        // Objects whose known subtree may hold destroyed objects.
         private static readonly HashSet<int> destroyedRoots = new HashSet<int>();
         private static readonly HashSet<int> restructuredRoots = new HashSet<int>();
         // Known objects by parent ("root:<scene handle>" for roots), so a delete looks at its subtree only.
@@ -75,7 +74,6 @@ namespace Hindsight.Editor
         private static readonly Dictionary<int, int> adoptedCounts = new Dictionary<int, int>();
         private static readonly Dictionary<int, int> hierarchyCounts = new Dictionary<int, int>();
         private static readonly List<int> recent = new List<int>();
-        private static readonly HashSet<int> walkedRoots = new HashSet<int>();
         private static readonly List<GameObject> rootBuffer = new List<GameObject>();
         // Objects whose changes a filter left out of a step (#271): their known state stays the last recorded one.
         private static readonly HashSet<int> leftOut = new HashSet<int>();
@@ -1036,26 +1034,42 @@ namespace Hindsight.Editor
             if (!knownRootCounts.TryGetValue(scene.handle, out int count)) { SeedScene(scene); return; }
             scene.GetRootGameObjects(rootBuffer);
             // Objects added, removed or moved below a root without Undo: its transform count moved.
-            foreach (GameObject root in rootBuffer)
+            List<GameObject> walked = rootBuffer.FindAll(root => !hierarchyCounts.TryGetValue(root.GetInstanceID(), out int known) || known != root.transform.hierarchyCount);
+            if (count == scene.rootCount && walked.Count == 0) return;
+            if (StartsNewOperation()) CommitPending();
+            // Look now, not when the step commits: the next operation's objects aren't this one's, and what Unity's next
+            // undo takes away is no delete of the user's (#522).
+            var gone = new List<ObjectSnapshot>();
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            var added = new List<int>();
+            var moved = new List<int>();
+            string sceneId = SceneIdOf(scene);
+            foreach (GameObject root in walked)
             {
-                int id = root.GetInstanceID(), transforms = root.transform.hierarchyCount;
-                if (hierarchyCounts.TryGetValue(id, out int known) && known == transforms) continue;
-                hierarchyCounts[id] = transforms;
-                Touch();
-                walkedRoots.Add(id);
+                hierarchyCounts[root.GetInstanceID()] = root.transform.hierarchyCount;
+                CollectDestroyedFrom(root.GetInstanceID(), gone, visited, true);
+                // U036: the walk hands each object its id and its parent's, so none is looked up again through Unity.
+                WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
+                {
+                    if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) added.Add(gameObject.GetInstanceID());
+                    else if (known.ParentId != parentId) moved.Add(gameObject.GetInstanceID());
+                });
             }
-            if (count == scene.rootCount) return;
+            if (count != scene.rootCount)
+            {
+                knownRootCounts[scene.handle] = scene.rootCount;
+                CollectDestroyed("root:" + scene.handle.ToString(CultureInfo.InvariantCulture), gone, visited, false);
+                foreach (GameObject root in rootBuffer)
+                {
+                    int id = root.GetInstanceID();
+                    if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId)) added.Add(id);
+                }
+            }
+            if (gone.Count + added.Count + moved.Count == 0) return; // the change report told it all
             Touch();
-            knownRootCounts[scene.handle] = scene.rootCount;
-            rootScenes.Add(scene.handle);
-            // Look now, so an object made by the next operation isn't put in this one.
-            foreach (GameObject root in rootBuffer)
-            {
-                int id = root.GetInstanceID();
-                if (createdRoots.Contains(id)) continue;
-                if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId))
-                    createdRoots.Add(id);
-            }
+            foreach (ObjectSnapshot snapshot in gone) destroyedRoots.Add(snapshot.InstanceId);
+            createdRoots.UnionWith(added);
+            dirtyObjects.UnionWith(moved);
         }
 
         /// <summary>Reads the selected objects' values ahead of an edit, so a change that comes without Unity's
@@ -1142,23 +1156,11 @@ namespace Hindsight.Editor
             valuesLeft = StepValueBudget;
             try
             {
-                var loaded = new Dictionary<int, Scene>();
-                for (int i = 0; i < SceneManager.sceneCount; i++)
-                {
-                    Scene scene = SceneManager.GetSceneAt(i);
-                    if (IsCaptureScene(scene)) loaded[scene.handle] = scene;
-                }
-
-                // Deleted: only under what was reported destroyed or restructured, and the roots of scenes
-                // whose root count moved.
+                // Deleted: only under what was reported destroyed or restructured, or found gone when a count moved.
                 var gone = new List<ObjectSnapshot>();
                 var visited = new HashSet<string>(StringComparer.Ordinal);
                 foreach (int id in destroyedRoots) CollectDestroyedFrom(id, gone, visited, false);
                 foreach (int id in restructuredRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (int id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (int handle in rootScenes)
-                    if (loaded.ContainsKey(handle))
-                        CollectDestroyed("root:" + handle.ToString(CultureInfo.InvariantCulture), gone, visited, false);
                 var goneIn = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
                 foreach (ObjectSnapshot snapshot in gone)
                 {
@@ -1189,21 +1191,6 @@ namespace Hindsight.Editor
                     var root = EditorUtility.InstanceIDToObject(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
                     Walk(root.transform, gameObject => AddCreated(gameObject, steps, created));
-                }
-
-                // Below a walked root: objects not known yet were added, known ones under a new parent moved.
-                foreach (int id in walkedRoots)
-                {
-                    var root = EditorUtility.InstanceIDToObject(id) as GameObject;
-                    if (root == null || !IsCaptureScene(root.scene)) continue;
-                    string sceneId = SceneIdOf(root.scene);
-                    // U036: the walk hands each object its id and its parent's, so none is looked up again through Unity.
-                    WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
-                    {
-                        if (created.Contains(gameObject.GetInstanceID())) return;
-                        if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
-                        else if (known.ParentId != parentId) dirtyObjects.Add(gameObject.GetInstanceID());
-                    });
                 }
 
                 foreach (int id in dirtyObjects)
@@ -1237,11 +1224,9 @@ namespace Hindsight.Editor
                 dirtyTargets.Clear();
                 deepObjects.Clear();
                 createdRoots.Clear();
-                rootScenes.Clear();
                 overrides.Clear();
                 destroyedRoots.Clear();
                 restructuredRoots.Clear();
-                walkedRoots.Clear();
                 settingsDirty = false;
             }
 
@@ -1993,7 +1978,6 @@ namespace Hindsight.Editor
             dirtyTargets.Clear();
             deepObjects.Clear();
             createdRoots.Clear();
-            rootScenes.Clear();
             overrides.Clear();
             destroyedRoots.Clear();
             restructuredRoots.Clear();
@@ -2001,7 +1985,6 @@ namespace Hindsight.Editor
             dirtyCounts.Clear();
             hierarchyCounts.Clear();
             recent.Clear();
-            walkedRoots.Clear();
             leftOut.Clear();
             settingsDirty = false;
             NotifyStatusChanged();
