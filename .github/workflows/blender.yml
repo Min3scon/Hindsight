@@ -13,6 +13,7 @@ jobs:
       VERSIONS: ${{ github.event.inputs.versions }}
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: |
@@ -24,19 +25,32 @@ jobs:
           for v in $VERSIONS; do ( python tools/ci/install_blender.py "$v" --dest ~/bl/$v --cache ~/dl > logs/inst-$v.log 2>&1
             exe=$(find ~/bl/$v -maxdepth 3 -name blender -type f | head -1); echo "$exe" > logs/exe-$v
             python tools/ci/install_deps.py --blender-exe "$exe" >> logs/inst-$v.log 2>&1 || tail -5 logs/inst-$v.log ) & done; wait
-      - name: Files
+      - name: Trees
         run: |
-          for v in $VERSIONS; do timeout 300 "$(cat logs/exe-$v)" -b --factory-startup --python tests/fixtures/versions/make_version_files.py -- files > logs/make-$v.log 2>&1 & done; wait
-          grep -h "^made\|Error\|line " logs/make-*.log | head -60
-      - name: Jumps
+          git config user.name ci; git config user.email ci@example.invalid
+          for t in base:ef7d75f3 cure1:5740092e back:HEAD; do git worktree add -q --detach ../${t%%:*} ${t##*:}
+            cp -r tests/test_bl_version_jump.py ../${t%%:*}/tests/; cp -r tests/fixtures/versions ../${t%%:*}/tests/fixtures/; done
+          (cd ../back; git merge -q --no-edit origin/v2/object-back-whole; git log --oneline -1)
+          for f in tests/fixtures/versions/*.blend; do zstd -dcq $f | strings | grep -aiE "/home/|/Users/|jack|@[a-z]+\\." | sort -u | head -5; done | sort | uniq -c > logs/strings.txt; cat logs/strings.txt | head -20
+      - name: Test
         run: |
-          for v in $VERSIONS; do timeout 600 "$(cat logs/exe-$v)" -b --factory-startup --python tests/fixtures/versions/probe.py -- files > logs/jump-$v.log 2>&1 & done; wait
-          grep -h "^CASE\|DIFF\|Error\|line " logs/jump-*.log | cut -c1-330 | head -400
-          grep -h "^OUTCOMES" logs/jump-*.log
+          for t in Hindsight:here base:base cure1:cure1 back:back; do for v in $VERSIONS; do
+            ( cd ../${t%%:*}; timeout 400 "$(cat ../Hindsight/logs/exe-$v)" -b --factory-startup --python tests/test_bl_version_jump.py > ../Hindsight/logs/test-${t##*:}-$v.log 2>&1 ) & done; wait; done
+          python3 tests/fixtures/versions/sum.py
+      - name: Hand
+        run: |
+          for t in Hindsight:here back:back; do for v in $VERSIONS; do
+            ( cd ../${t%%:*}; B="$(cat ../Hindsight/logs/exe-$v)"; L=../Hindsight/logs; F=/tmp/f-${t##*:}-$v
+              timeout 200 "$B" -b --factory-startup --python tests/fixtures/versions/probe_make.py -- $F > $L/make-${t##*:}-$v.log 2>&1
+              rm -f $F/*local* $F/*kept* $F/*plain* $F/*moves*
+              timeout 200 "$B" -b --factory-startup --python tests/fixtures/versions/probe.py -- $F > $L/hand-${t##*:}-$v.log 2>&1 ) & done; wait; done
+          grep -H "^OUTCOMES" logs/hand-*.log
+      - name: Price
+        run: |
+          for v in 4.2 5.3; do timeout 400 "$(cat logs/exe-$v)" -b --factory-startup --python tests/fixtures/versions/price.py > logs/price-$v.log 2>&1; grep -H "^OUTCOMES\|Error" logs/price-$v.log; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: files
           path: |
-            files
             logs
