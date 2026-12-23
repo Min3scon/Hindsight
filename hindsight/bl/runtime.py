@@ -1712,6 +1712,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
+            if not states[m].values and m in datarec.tracked_uids() and not datarec.is_linked(ob):
+                states[m] = datarec.baseline(ob, m)     # #538: not there at opening: read before the jump writes a part
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
@@ -3100,7 +3102,7 @@ def _changed_while_paused(obj, uid) -> bool:
             if me is not None:
                 with suspended():
                     bpy.data.meshes.remove(me)
-    return st is not None and datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj)))
+    return st is not None and datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj), idmap.uid_of(obj)))
 
 
 def turn_on(context, obj) -> None:
