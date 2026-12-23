@@ -2703,11 +2703,11 @@ def _values_changed(old, now) -> bool:
     return len(changes) > len(list(datarec._moves_only(changes)))
 
 
-def _back_together(saved, changed, left, same) -> dict:
+def _back_together(saved, changed, left, same, named) -> dict:
     """#459: one position for all (global history) and it is back: a change made without Hindsight takes every history to
     its end, so the position is what is on screen. {history with steps ahead: bytes of left kept for it}, empty when
     nothing changed or none is back. Each on its own: one that can't be read to its end isn't in it and stops no other.
-    same: gets the objects whose values are as they were saved."""
+    same: gets the objects whose values are as they were saved. named: gets _names of each step read here."""
     vis = _visible_uids() if use_global() else set()
     back = [h for h in _REG.histories.values() if h.cursor < len(h.entries) and not vis.isdisjoint(h.members)]
     if not back:
@@ -2735,7 +2735,7 @@ def _back_together(saved, changed, left, same) -> dict:
         u, had = h.members[0], left[0]
         ob = idmap.find(u) or find_object(u)
         try:
-            ready = _ready(h, u, ob, saved, old, left)
+            ready = _ready(h, u, ob, saved, old, left, named)
         except Exception as e:
             ready = False
             log.error_once(("outside_ready", str(e)), f"could not read the steps ahead of the position: {e}", e)
@@ -2751,7 +2751,7 @@ def _back_together(saved, changed, left, same) -> dict:
     return out
 
 
-def _ready(h, u, ob, saved, old, left) -> bool:
+def _ready(h, u, ob, saved, old, left, named) -> bool:
     """Can h go to its end by _to_the_end (ob is None: by _take_back_missing)? Takes the size of its steps off left."""
     c, n = h.cursor, len(h.entries)
     es = h.entries[c:]
@@ -2760,7 +2760,7 @@ def _ready(h, u, ob, saved, old, left) -> bool:
     if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
                            or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):
         return False
-    return _take(left, es) and all(h.step(i) is not None for i in range(c, n))
+    return _take(left, es) and all(_note_names(h, i, named) for i in range(c, n))
 
 
 def _after_all(h, left) -> bool:
@@ -2776,7 +2776,24 @@ def _after_all(h, left) -> bool:
     return h.cursor == len(h.entries)
 
 
-def _mesh_users(scene, added, left) -> dict | None:
+def _note_names(h, i, named) -> bool:
+    """named[h's entry i] = [(mesh, an object that uses it, did the step add that object?)]. False: it can't be read.
+    Kept for one opening: _ready reads the steps ahead anyway, and _mesh_users then doesn't unpack them again."""
+    step = h.step(i)
+    if step is None:
+        return False
+    e, out = h.entries[i], []
+    for r in step.records or ():
+        for path, (a, b) in r.changes.items():
+            if path.startswith("body:"):
+                out += [(x.get("data") if isinstance(x, dict) else None, path[5:], a is datarec.MISSING) for x in (a, b)]
+            elif path == "data" and r.adapter == "rna":
+                out += [(x, e.target, False) for x in (a, b) if isinstance(x, str)]
+    named[e] = out
+    return True
+
+
+def _mesh_users(scene, added, left, named) -> dict | None:
     """#497: {mesh: ids of the objects that use it}: those in the file, in any scene and also hidden, and those the steps
     have since the first of added came (deleted again, or on another mesh by now). None: some of it can't be read."""
     out: dict = {}
@@ -2785,42 +2802,32 @@ def _mesh_users(scene, added, left) -> dict | None:
             out.setdefault(idmap.uid_of(ob.data), set()).add(idmap.uid_of(ob))
     added, first = set(added), len(scene.entries)
 
-    def look(h, i) -> bool:
-        step = h.step(i)
-        for r in (step.records or ()) if step is not None else ():
-            for path, (a, b) in r.changes.items():
-                if path.startswith("body:"):
-                    if a is datarec.MISSING:
-                        added.discard(path[5:])
-                    for body in (a, b):
-                        if isinstance(body, dict):
-                            out.setdefault(body.get("data"), set()).add(path[5:])
-                elif (r.adapter, path) == ("rna", "data"):
-                    for mesh in (a, b):
-                        if isinstance(mesh, str):
-                            out.setdefault(mesh, set()).add(h.entries[i].target)
-        return step is not None
-
-    def readable(entries) -> bool:
-        return _take(list(left), entries)       # a copy: only a limit, the steps ahead are paid for already
+    def look(h, at) -> bool:
+        new = [i for i in at if h.entries[i] not in named]
+        # a copy of left: only a limit, the steps ahead are paid for already
+        if new and not (_take(list(left), [h.entries[i] for i in new]) and all(_note_names(h, i, named) for i in new)):
+            return False
+        for i in at:
+            for mesh, u, came in named[h.entries[i]]:
+                out.setdefault(mesh, set()).add(u)
+                if came:
+                    added.discard(u)
+        return True
     while added and first:
         first -= 1
-        if not readable(scene.entries[first:first + 1]) or not look(scene, first):
+        if not look(scene, [first]):
             return None
     if added:
         return None
     since = scene.entries[first].seq
     for h in _REG.histories.values():
-        if h is scene:
-            continue
-        at = [i for i, e in enumerate(h.entries) if e.seq > since
-              and (e.kind == DATA or (e.meta.get("extra") or {}).get("mesh") == "switched")]
-        if not readable([h.entries[i] for i in at]) or not all(look(h, i) for i in at):
+        if h is not scene and not look(h, [i for i, e in enumerate(h.entries) if e.seq > since and (
+                e.kind == DATA or (e.meta.get("extra") or {}).get("mesh") == "switched")]):
             return None
     return out
 
 
-def _take_back_missing(back, scene, st, left) -> None:
+def _take_back_missing(back, scene, st, left, named) -> None:
     """#459: objects the steps ahead added (st: their scene, at its end) aren't in the file. One step takes back their own
     steps, so that the scene's step takes them away as the step that added them has them."""
     gone = {}
@@ -2832,7 +2839,7 @@ def _take_back_missing(back, scene, st, left) -> None:
             continue
         gone[h] = u, es
     meshes = any(e.kind != DATA for _u, es in gone.values() for e in es)
-    users = _mesh_users(scene, [u for u, _es in gone.values()], left) if meshes else None
+    users = _mesh_users(scene, [u for u, _es in gone.values()], left, named) if meshes else None
     for h, (u, es) in gone.items():
         try:
             mesh = (st.values["scene", f"body:{u}"] or {}).get("data")
@@ -2878,7 +2885,7 @@ def _mesh_history(ob, u):
     return h if h is not None and h.entries else None
 
 
-def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
+def _check_outside(ob, u, rec, left, changed, copy, back, same, named) -> bool:
     """check_outside_changes for one object. left: [bytes of steps that may still be unpacked]; changed: is its mesh
     another one than its note says? copy: see _bridge_from_backup; back, same: _back_together. Was it changed?"""
     h = _REG.history_for(u)
@@ -2942,7 +2949,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                     datarec._state(u).values = now
                 return outside or bool(changes)     # not changed: it stays where it is, and nothing is lost
             if back and isinstance(ob, bpy.types.Scene):
-                _take_back_missing(back, h, datarec._state(u), left)
+                _take_back_missing(back, h, datarec._state(u), left, named)
         if old and h is not None and h.enabled and h.held() and _values_changed(old, datarec.capture(ob)):
             _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             datarec._state(u).values = datarec.capture(ob)
@@ -2973,8 +2980,9 @@ def check_outside_changes(saved: dict) -> None:
             copies.append(_copy_meshes([u for u, c in changed.items() if c]))
         return copies[0]
     same: set = set()
+    named: dict = {}
     try:
-        back = _back_together(saved, changed, left, same)
+        back = _back_together(saved, changed, left, same, named)
     except Exception as e:
         back = {}
         same.clear()
@@ -2984,7 +2992,7 @@ def check_outside_changes(saved: dict) -> None:
     for h in paused:                            # as bridge_paused: what was changed is recorded, the pause stays
         h.enabled = True
     try:
-        _check_each(saved, left, changed, copy, back, same, outside)
+        _check_each(saved, left, changed, copy, back, same, named, outside)
     finally:
         OP_GROUP[0] = was
         for h in paused:
@@ -3005,7 +3013,7 @@ def check_outside_changes(saved: dict) -> None:
         _journal("META", {"saved": {u: prints[u] for u in sorted(outside) if u in prints}})
 
 
-def _check_each(saved, left, changed, copy, back, same, outside) -> None:
+def _check_each(saved, left, changed, copy, back, same, named, outside) -> None:
     # the scenes first: an object they bring back exists before its own step is played
     for u, rec in sorted(saved.items(), key=lambda x: not isinstance(idmap.find(x[0]), bpy.types.Scene)):
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
@@ -3014,7 +3022,7 @@ def _check_each(saved, left, changed, copy, back, same, outside) -> None:
         h = _REG.history_for(u)
         n = len(h.entries) if h is not None else 0
         try:
-            if _check_outside(ob, u, rec, left, changed.get(u, False), copy, back, same):
+            if _check_outside(ob, u, rec, left, changed.get(u, False), copy, back, same, named):
                 outside.add(u)
         except Exception as e:             # this object only: the others are still compared
             log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
