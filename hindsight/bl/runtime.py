@@ -2949,7 +2949,7 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     """#459: values were changed while the position was back. Takes the position and st.values, those that were saved, to
     the end of the history, in memory only, so the step for the change cuts none. False when that can't be done."""
     c, n = h.cursor, len(h.entries)
-    if len(h.members) > 1 or h.reach()[1] < n or not _plays_alone(h, u, c, n):
+    if len(h.members) > 1 or h.reach()[1] < n or not _plays_mesh(h, u, c, n):
         return False
     if any(e.target == u and e.kind != DATA for e in h.entries[c:]):      # back from there to the mesh as it is now
         end = _bridge_from_backup(ob, u, h, mesh_fingerprint(ob), st.values, left,
@@ -2961,9 +2961,9 @@ def _to_the_end(ob, u, h, st, left) -> bool:
         return True
     if not _take(left, h.entries[c:]):
         return False
-    h.goto(n, {u: st})
+    h.goto(n, {u: st}, final=False)     # its mesh isn't read yet: nothing to note as the shape at the end
     if h.cursor < n:                        # a step that can't be read (History.step)
-        h.goto(c, {u: st})
+        h.goto(c, {u: st}, final=False)
         return False
     return True
 
@@ -3025,7 +3025,7 @@ def _ready(h, u, ob, saved, old, left) -> bool:
     """Can h go to its end by _to_the_end (ob is None: by _take_back_missing)? Takes the size of its steps off left."""
     c, n = h.cursor, len(h.entries)
     es = h.entries[c:]
-    if len(h.members) > 1 or h.held() or not _plays_alone(h, u, c, n):
+    if len(h.members) > 1 or h.held() or not _plays_mesh(h, u, c, n):
         return False
     if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
                            or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):

@@ -472,6 +472,24 @@ def test_moved_in_sculpt_mode_while_back_keeps_the_steps_ahead():
     back_and_changed_outside(change)
 
 
+def test_moved_without_hindsight_while_back_notes_no_shape_it_has_not_read():
+    """#500 with #459: the history goes to its end before the mesh is read. What isn't read yet must not be noted as the
+    shape there: nothing noted fits every mesh, so a mesh no step has would be taken for that position."""
+    setup()
+    for o in (T.translate("A", (1, 0, 0)), T.resize("A", 1.5), T.translate("A", (1, 0, 0))):
+        op(o)
+    runtime._goto_history(runtime.history_of(bpy.data.objects["A"]), 1, True)
+    save_and_change_outside(os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "unread.blend"), move_outside)
+    a = bpy.data.objects["A"]
+    h = runtime.history_of(a)
+    assert len(h.entries) == h.cursor == 4, (len(h.entries), h.cursor)
+    a.data.vertices[0].co.x += 3
+    other = runtime.MeshState({}, {})
+    other.set_snapshot(runtime.meshio.read_snapshot(a.data, ob=a))
+    fits = [p for p in range(5) if h.fits(h.members[0], p, other)]
+    assert not fits, f"a mesh no step has is taken for position {fits}"
+
+
 def test_mesh_changed_while_back_keeps_the_steps_ahead():
     back_and_changed_outside(move_a_vertex)
 
@@ -1089,6 +1107,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_mesh_and_values_changed_while_back,
            test_global_nothing_changed_while_back,
            test_global_only_another_version_while_back,
+           test_moved_without_hindsight_while_back_notes_no_shape_it_has_not_read,
            test_global_objects_added_and_deleted_ahead_with_their_own_steps,
            test_global_the_object_deleted_ahead_is_the_one_changed,
            test_global_between_the_steps_of_the_copy,
