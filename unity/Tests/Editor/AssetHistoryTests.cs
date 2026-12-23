@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using Hindsight.Data;
@@ -650,6 +651,148 @@ namespace Hindsight.Editor.Tests
         }
 
         private void OnCaptured(HistoryRecord record) => captured.Add(record);
+
+        // ---- Changed on disk and not imported by Unity yet (#423, #540): a jump records it before it writes over it
+
+        private static void ForgetKnown() => ((System.Collections.IDictionary)typeof(HindsightAssetHistory).GetField("known", // as after a script reload
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Clear();
+
+        private static void Import(string path, string text)
+        {
+            File.WriteAllText(path, text);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        }
+
+        [UnityTest]
+        public IEnumerator AChangeUnityHasNotSeenComesBackAfterAJump([Values("write", "meta", "reload", "during", "delete", "undo")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), main = jumps.Branch(sceneId);
+            Import(path, "one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            if (how == "delete") AssetDatabase.DeleteAsset(path);
+            else Import(path, "the second");
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            bool past = how == "delete" || how == "undo"; // changed at the older step: its own step starts a branch there
+            if (past) jumps.JumpTo(sceneId, made);
+            string file = how == "meta" ? path + ".meta" : path, mine = how == "meta" ? File.ReadAllText(file).Replace("userData:", "userData: mine") : "new work";
+            File.WriteAllText(file, mine); // Unity has not noticed
+            if (how == "reload") ForgetKnown();
+            Action<HistoryRecord> again = _ => File.WriteAllText(path, mine = "newer work");
+            if (how == "during")
+            {
+                LogAssert.ignoreFailingMessages = true;
+                HindsightSceneCapture.RecordCaptured += again;
+            }
+            try
+            {
+                if (how == "undo") Undo.PerformUndo();
+                else jumps.JumpTo(sceneId, past ? then : made);
+            }
+            finally { HindsightSceneCapture.RecordCaptured -= again; }
+            if (how == "during")
+            {
+                Assert.AreEqual("newer work", File.ReadAllText(path), "changed while the jump ran: left as it is");
+                yield return Quiet();
+                int own = jumps.Position(sceneId);
+                jumps.JumpTo(sceneId, made - 1);
+                jumps.JumpTo(sceneId, own);
+                Assert.AreEqual("newer work", File.ReadAllText(path), "and a step of its own");
+                yield break;
+            }
+            Assert.AreEqual(how == "delete" ? "gone" : how == "undo" ? "the second" : "one", File.Exists(path) ? File.ReadAllText(path) : "gone", "the jump goes on");
+            Assert.AreEqual(past ? then : then + 1, jumps.Length(sceneId), "one step more, and none where the jump went");
+            IReadOnlyList<string> branches = jumps.Branches(sceneId);
+            jumps.JumpTo(sceneId, past ? made + 1 : then + 1, past ? branches[branches.Count - 1] : main);
+            Assert.AreEqual(mine, File.ReadAllText(file), "brought back");
+        }
+
+        [UnityTest]
+        public IEnumerator TwoHundredChangesUnityHasNotSeenAreOneStep()
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            string[] all = Enumerable.Range(0, 200).Select(i => Folder + "/F" + i + ".txt").ToArray();
+            void WriteAll(string text)
+            {
+                foreach (string path in all) File.WriteAllText(path, text + path);
+                AssetDatabase.Refresh();
+            }
+            WriteAll("one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            WriteAll("the second");
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            var times = new List<long>();
+            for (int i = 0; i < 10; i++)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                jumps.JumpTo(sceneId, i % 2 == 0 ? made : then);
+                times.Add(watch.ElapsedMilliseconds);
+            }
+            times.Sort();
+            TestContext.WriteLine("PRICE of a jump over 200 files, ms: " + string.Join(" ", times));
+            foreach (string path in all) File.WriteAllText(path, "new work" + path);
+            jumps.JumpTo(sceneId, made);
+            Assert.IsTrue(all.All(path => File.ReadAllText(path) == "one" + path), "the jump goes on");
+            Assert.AreEqual(then + 1, jumps.Length(sceneId), "one step for all");
+            jumps.JumpTo(sceneId, then + 1);
+            Assert.IsTrue(all.All(path => File.ReadAllText(path) == "new work" + path), "brought back");
+        }
+
+        [UnityTest]
+        public IEnumerator AnEditDuringAPreviewIsKeptAndBecomesAStep([Values("closed", "reloaded", "untouched")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Import(path, "one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Import(path, "the second");
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, made), "the preview should open");
+            yield return Settled();
+            Assert.AreEqual("one", File.ReadAllText(path));
+            string list = File.ReadAllText(HindsightAssetHistory.LivePath);
+            if (how == "closed") Import(path, "new work");
+            HindsightTimelineReplay.EndPreview();
+            yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+            if (how != "closed") // as the disk is after a script reload or a crash in the middle of the preview
+            {
+                File.WriteAllText(path, how == "untouched" ? "one" : "new work");
+                ForgetKnown();
+                File.WriteAllText(HindsightAssetHistory.LivePath, list);
+                HindsightAssetHistory.RecoverLive();
+            }
+            Assert.AreEqual(how == "untouched" ? "the second" : "new work", File.ReadAllText(path));
+            yield return Quiet();
+            if (how == "untouched") yield break;
+            Assert.AreEqual(then + 1, jumps.Length(sceneId), "a step of its own");
+            jumps.JumpTo(sceneId, made);
+            Assert.AreEqual("one", File.ReadAllText(path));
+            jumps.JumpTo(sceneId, then + 1);
+            Assert.AreEqual("new work", File.ReadAllText(path), "brought back");
+        }
+
+        [UnityTest]
+        [Platform(Include = "Win")]
+        public IEnumerator AJumpLeavesAFileOpenElsewhereAndNamesIt()
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Import(path, "one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Import(path, "the second");
+            yield return Quiet();
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(@"left these assets as they are: .*A\.txt \(it could not be read\)"));
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) jumps.JumpTo(sceneId, made);
+            Assert.AreEqual("the second", File.ReadAllText(path));
+        }
 
         private static IEnumerator Settled() => WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");
 
