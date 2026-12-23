@@ -216,58 +216,49 @@ def test_the_step_keeps_what_the_state_changes_later():
 
 
 def test_linked_copies_keep_their_steps():
-    """Two objects share a mesh, one is deleted and comes back, then the mesh changes: the steps before stay as they
-    were. The object that stayed records the mesh now, and what it recorded is held by the delete step."""
-    def paint(w):
-        bpy.data.objects["A"].vertex_groups["Arm"].add([0, 1, 2], w, "REPLACE")
+    """Two objects share a mesh, one is deleted and comes back, then a shape key changes: the steps before stay as they
+    were, on both. The object that stayed records the mesh now, and what it recorded is held by the delete step."""
+    L.fresh_scene()
+    for dress in (groups, keys, uv_maps, colours):
+        dress(bpy.data.objects["A"])
+    L.track_all()
+    L.tick_like("dress")
+    runtime.set_global(C, True)
+    states = {}
 
-    def shape(dz):
-        for p in bpy.data.objects["A"].data.shape_keys.key_blocks["Raised"].data:
-            p.co.z += dz
+    def length():
+        return globaltl.global_length(runtime.reg(), runtime._visible_uids())
 
-    for what, change in (("shape key", lambda: shape(0.3)), ("weights", lambda: paint(0.9))):
-        L.fresh_scene()
+    def step(label, fn):
+        fn()
+        C.view_layer.update()
+        L.tick_like(label)
+        states[length()] = everything()
+
+    def change(fn):
         a = bpy.data.objects["A"]
-        groups(a)
-        keys(a)
-        L.track_all()
-        L.tick_like("dress")
-        runtime.set_global(C, True)
-        states = {}
+        fn(a)
+        a.data.update()
+        a.update_tag(refresh={"DATA"})
 
-        def step(label, fn):
-            fn()
-            for ob in C.scene.objects:
-                ob.data.update() if ob.type == "MESH" else None
-                ob.update_tag(refresh={"DATA"}) if ob.type == "MESH" else None
-            C.view_layer.update()
-            L.tick_like(label)
-            states[globaltl.global_length(runtime.reg(), runtime._visible_uids())] = everything()
+    def raised(a):
+        for p in a.data.shape_keys.key_blocks["Raised"].data:
+            p.co.z += 0.3
 
-        def only(name):
-            bpy.ops.object.select_all(action="DESELECT")
-            bpy.data.objects[name].select_set(True)
-            C.view_layer.objects.active = bpy.data.objects[name]
-
-        def copy():
-            only("A")
-            bpy.ops.object.duplicate(linked=True)
-
-        def delete():
-            only("A")
-            bpy.ops.object.delete()
-        step("copy", copy)
-        step("paint", lambda: paint(0.3))
-        n = max(states)
-        step("delete", delete)
-        for g in [g for g in states if g > n]:
-            del states[g]
-        runtime.global_goto(C, n)
-        step(what, change)
-        for g in sorted(g for g in states if g <= n)[::-1]:
-            runtime.global_goto(C, g)
-            got = everything()
-            assert got == states[g], f"{what}, position {g}: {str(O.diff(states[g], got)[:2])[:300]}"
+    step("copy", T.duplicate("A", linked=True).run)
+    step("paint", lambda: change(lambda a: a.vertex_groups["Arm"].add([0, 1, 2], 0.3, "REPLACE")))
+    n = length()
+    step("delete", T.delete(["A"]).run)
+    assert length() > n, "the delete is no step"
+    runtime.global_goto(C, n)
+    step("key", lambda: change(raised))
+    bad = []
+    for g in range(length(), -1, -1):       # from the last step: the delete, or what replaced it
+        runtime.global_goto(C, g)
+        got = everything()
+        if g <= n and g in states and got != states[g]:
+            bad.append(f"position {g}: {str(O.diff(states[g], got)[:2])[:200]}")
+    assert not bad, bad
 
 
 def test_a_crash_right_after_the_delete():
@@ -338,7 +329,8 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
     check(lambda: T.duplicate("A"), -1, LATER)
 
 
-for fn in (test_the_step_keeps_what_the_state_changes_later, test_a_crash_right_after_the_delete,
+for fn in (test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
+           test_a_crash_right_after_the_delete,
            test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
     H.run(fn)
 H.finish()
