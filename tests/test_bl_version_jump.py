@@ -141,6 +141,25 @@ def test_a_change_right_after_a_jump_is_a_step():
         recorded(what + ", light", had, lambda: lamp.energy, was, 77.0)
 
 
+def test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it():
+    """The copy isn't in the scene when the file is opened: a move of it right after it came back is a step."""
+    open_file(os.path.join(os.path.dirname(OLDEST), "4.2_kept.blend"))
+    runtime.goto(C, 1, True)
+    with tempfile.TemporaryDirectory() as d:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "again.blend"))
+        open_file(os.path.join(d, "again.blend"))
+        assert "Head.001" not in bpy.data.objects
+        runtime.goto(C, 3, True)
+        had, ob = steps(), bpy.data.objects["Head.001"]
+        was = ob.location.y
+        ob.location.y = 9.0
+        datarec.finish_operation("Move")
+        select()
+        assert len(set(steps()) - set(had)) == 1, f"{len(set(steps()) - set(had))} new steps, not 1"
+        runtime.goto(C, 3, True)
+        assert abs(bpy.data.objects["Head.001"].location.y - was) < 1e-5, "the move can't be taken back"
+
+
 def test_a_move_right_after_a_drag_of_the_slider_is_a_step():
     for what in scenes():
         had = steps()
@@ -248,7 +267,8 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
 
 
 for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
-           test_a_change_right_after_a_jump_is_a_step, test_a_move_right_after_a_drag_of_the_slider_is_a_step,
+           test_a_change_right_after_a_jump_is_a_step,
+           test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it, test_a_move_right_after_a_drag_of_the_slider_is_a_step,
            test_what_another_addon_writes_during_a_jump_is_a_step, test_a_frame_change_and_a_driver_around_a_jump,
            test_a_jump_that_fails_half_way_is_no_change_and_hides_none):
     H.run(fn)
