@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import ctypes
 import os
 
 import bpy
@@ -218,11 +219,16 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
         with open(src_path, "wb") as fh:
             fh.write(raw)
         with bpy.data.temp_data() as td:
+            # Blender up to 5.2.5 hands td out without counting the reference: let go after the block, it is taken
+            # from whatever object has that memory by then. Counted here on every version (where Blender counts
+            # it too, an empty wrapper of about 100 bytes stays per datablock read: nothing can be damaged).
+            ctypes.pythonapi.Py_IncRef(ctypes.py_object(td))
             with td.libraries.load(src_path, link=False) as (src, dst):
                 setattr(dst, rec[0], list(getattr(src, rec[0])))
             x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
             if x is None:
                 return False
+            x.use_fake_user = bool(rec[4])      # 4.2 takes it off at the load (a brush gets one) and writes it
             td.libraries.write(out, {x}, fake_user=False)
         with open(out, "rb") as fh:
             w = fh.read()
