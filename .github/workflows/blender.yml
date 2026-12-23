@@ -106,6 +106,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: |
           python tests_ui/hs_ui.py build-ref 8df56b97 "$PWD/base.zip"
+          timeout 400 python tests_ui/who.py "${{ steps.blender.outputs.exe }}" "${{ matrix.version }}" || true
           python tests_ui/cells.py "${{ matrix.version }}" ${{ matrix.cells }}
       - uses: actions/upload-artifact@v4
         if: always()

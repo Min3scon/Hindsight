@@ -58,6 +58,34 @@ def _cut(a, say):
         _mod("bl.runtime")._write_state = lambda *_a, **_k: None
     if a.get("nopush"):
         _mod("bl.datarec").push_undo = lambda *_a, **_k: False
+    if a.get("always"):            # 8df56b97 with one rule changed: a jump is pushed whatever mode its objects are in
+        r1 = _mod("bl.runtime")
+        gh = r1._goto_history
+
+        def always(h, pos, final, acc=None, *x):
+            out = gh(h, pos, final, acc, *x)
+            if acc is not None:
+                acc["object_mode"] = True
+            return out
+        r1._goto_history = always
+    if a.get("oldrule"):           # #500 with that one rule put back: no push once an object of the jump isn't in Object Mode
+        r2 = _mod("bl.runtime")
+        gh2, pj, seen = r2._goto_history, r2._push_jump, []
+
+        def note(h, *x, **k):
+            out = gh2(h, *x, **k)
+            ob = r2.find_object(h.members[0]) if h.members else None
+            if ob is not None and ob.mode != "OBJECT":
+                seen.append(ob.name)
+            return out
+
+        def push_jump(*x, **k):
+            if seen:
+                say(f"  old rule: not pushed, {seen}")
+                seen.clear()
+                return
+            return pj(*x, **k)
+        r2._goto_history, r2._push_jump = note, push_jump
     if a.get("pass"):
         def fb(op, context, native, edge_text):
             say("pass through")
