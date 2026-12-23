@@ -409,12 +409,14 @@ namespace Hindsight.Editor
             Adopt(scene, ids, find);
         }
 
+        internal const string ChangedOutside = "Changed Outside This Scene";
+
         /// <summary>A step of these assets alone, at the position now, written at once (#423). False: it could not be written.</summary>
-        internal static bool RecordAssets(string sceneId, List<AssetChange> assets)
+        internal static bool RecordAssets(string sceneId, List<AssetChange> assets, string name = ChangedOutside)
         {
             ISceneStepWriter writer = StepWriter ?? defaultWriter;
             if (writer == null || LastError != null) return false;
-            var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = "Changed Outside This Scene" };
+            var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = name };
             step.Assets.AddRange(assets);
             try { writer.Write(step); }
             catch (Exception exception) { ReportCaptureError(exception); return false; }

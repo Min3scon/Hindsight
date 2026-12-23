@@ -944,7 +944,7 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator AJumpNamesWhatItLeavesOut([Values("taken", "unrecorded")] string how)
+        public IEnumerator AJumpNamesWhatItLeavesOut([Values("taken", "again", "unrecorded")] string how)
         {
             HindsightRestore jumps = HindsightRestore.Instance;
             string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
@@ -958,10 +958,22 @@ namespace Hindsight.Editor.Tests
             Import(path, "one");
             yield return Quiet();
             int made = jumps.Position(sceneId);
+            string id = AssetDatabase.AssetPathToGUID(path);
             Assert.IsTrue(AssetDatabase.DeleteAsset(path));
             yield return Quiet();
+            if (how == "taken") File.WriteAllText(path + ".meta", "fileFormatVersion: 2\nguid: " + Guid.NewGuid().ToString("N") + "\n"); // as a file copied in with its .meta
             Import(path, "another asset");
             yield return Quiet();
+            Assert.AreEqual(how == "again", AssetDatabase.AssetPathToGUID(path) == id, "Unity gives a new file the id of the asset deleted at its path");
+            if (how == "again") // one asset to Unity, so nothing is left as it is: each text is a version of it
+            {
+                int now = jumps.Position(sceneId);
+                jumps.JumpTo(sceneId, made);
+                Assert.AreEqual("one", File.ReadAllText(path));
+                jumps.JumpTo(sceneId, now);
+                Assert.AreEqual("another asset", File.ReadAllText(path));
+                yield break;
+            }
             LogAssert.Expect(LogType.Warning, new Regex(@"left these assets as they are: .*A\.txt \(another asset is at its path now\)"));
             jumps.JumpTo(sceneId, made);
             Assert.AreEqual("another asset", File.ReadAllText(path));
@@ -1015,19 +1027,22 @@ namespace Hindsight.Editor.Tests
 
             jumps.JumpTo(sceneId, first);
             StringAssert.Contains("m_CustomRenderQueue: 2100", File.ReadAllText(path));
-            string names = StepNames(sceneId);
-            StringAssert.Contains("\"Changed Outside This Scene\"", names);
-            StringAssert.DoesNotContain("Outside Unity", names);
+            List<string> names = StepNames(sceneId);
+            Assert.AreEqual("Changed Outside This Scene, asset-changed", string.Join(", ", names.GetRange(names.Count - 2, 2)), "the other scene's version, then the edit made here");
+            Assert.AreEqual(1, names.FindAll(name => name.Contains("Outside")).Count);
+            jumps.JumpTo(sceneId, names.Count - 1);
+            StringAssert.Contains("m_CustomRenderQueue: 2250", File.ReadAllText(path));
+            jumps.JumpTo(sceneId, names.Count);
+            StringAssert.Contains("m_CustomRenderQueue: 2400", File.ReadAllText(path));
         }
 
-        private static string StepNames(string sceneId)
+        // As the timeline shows them.
+        private static List<string> StepNames(string sceneId)
         {
-            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
-            object writer = HindsightSceneCapture.DefaultWriter;
-            foreach (System.Reflection.FieldInfo field in writer.GetType().GetFields(Any))
-                if (field.GetValue(writer) is System.Collections.IDictionary scenes && scenes.Contains(sceneId)
-                    && scenes[sceneId]?.GetType().GetProperty("Metas", Any)?.GetValue(scenes[sceneId]) is List<string> metas) return string.Join("\n", metas);
-            throw new InvalidOperationException("the steps' names were not found");
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            var names = new List<string>();
+            for (int i = 0; i < writer.StepCount(sceneId); i++) names.Add(Timeline.SceneHistorySource.Label(writer.RecordAt(sceneId, i)));
+            return names;
         }
 
         private static IEnumerator Settled() => WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");

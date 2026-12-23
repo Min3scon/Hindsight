@@ -456,11 +456,14 @@ namespace Hindsight.Editor
         // Writes Unity's unsaved edit of an asset to its file. If the file was changed outside Unity since, that version becomes
         // a step of its own first, because the save writes over it. False: it could not, so nothing was saved.
         // With last, a version nothing is known of counts as changed outside: after a script reload it can be new work.
-        private static bool SaveEdit(string guid, string path, string sceneId, Func<string, (string File, string Meta)> last = null)
+        // Edited: there was an unsaved edit.
+        private static bool SaveEdit(string guid, string path, string sceneId, out bool edited, Func<string, (string File, string Meta)> last = null)
         {
+            edited = false;
             if (!savedHere.Contains(path) && AssetDatabase.IsMainAssetAtPathLoaded(path) && File.Exists(path)
                 && Array.Exists(AssetDatabase.LoadAllAssetsAtPath(path), asset => asset != null && EditorUtility.IsDirty(asset)))
             {
+                edited = true;
                 if (!known.TryGetValue(guid, out (string File, string Meta) was) && last != null) was = last(guid);
                 if (last != null || (!string.IsNullOrEmpty(was.File) && was.File != Absent))
                 {
@@ -503,7 +506,7 @@ namespace Hindsight.Editor
                     }
                     string guid = AssetDatabase.AssetPathToGUID(path);
                     if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
-                    if (!SaveEdit(guid, path, sceneId))
+                    if (!SaveEdit(guid, path, sceneId, out _))
                     {
                         Tell("Hindsight left " + path + " as it is: " + Unsaved + NotRecorded + ".");
                         continue;
@@ -755,7 +758,7 @@ namespace Hindsight.Editor
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
                     {
-                        if (!SaveEdit(guid, path, null, toLive ? null : (Func<string, (string, string)>)(id => began.TryGetValue(id, out var first) ? first : default)))
+                        if (!SaveEdit(guid, path, null, out _, toLive ? null : (Func<string, (string, string)>)(id => began.TryGetValue(id, out var first) ? first : default)))
                         {
                             if (warned.Add("both:" + guid)) leaves.Add(ShownPath(path) + " (" + Unsaved + NotInHistory + (toLive ? "" : "; go to this step instead of previewing it, which keeps both") + ")");
                             continue;
@@ -838,12 +841,15 @@ namespace Hindsight.Editor
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
             var refused = new List<string>();
             var unnoticed = new List<AssetChange>();
+            var edits = new List<AssetChange>(); // unsaved in Unity: the user's own, so not "outside"
             Dictionary<string, AssetChange> atNow = null;
             (string File, string Meta) Last(string guid) => (atNow ??= last()).TryGetValue(guid, out AssetChange step) ? (step.after ?? "", step.metaAfter ?? "") : ("", "");
             void TakeIn()
             {
-                if (unnoticed.Count == 0 || HindsightSceneCapture.RecordAssets(sceneId, unnoticed)) return;
-                foreach (AssetChange change in unnoticed)
+                var lost = new List<AssetChange>();
+                if (unnoticed.Count > 0 && !HindsightSceneCapture.RecordAssets(sceneId, unnoticed)) lost.AddRange(unnoticed);
+                if (edits.Count > 0 && !HindsightSceneCapture.RecordAssets(sceneId, edits, "Edit Assets")) lost.AddRange(edits);
+                foreach (AssetChange change in lost)
                 {
                     known.Remove(change.guid); // still in no step
                     writes.RemoveAll(w => w.Guid == change.guid);
@@ -867,9 +873,10 @@ namespace Hindsight.Editor
                         continue;
                     }
                     (string File, string Meta) now = (Absent, Absent);
+                    bool edited = false;
                     if (exists)
                     {
-                        if (!SaveEdit(version.guid, path, sceneId, last == null ? null : (Func<string, (string, string)>)Last))
+                        if (!SaveEdit(version.guid, path, sceneId, out edited, last == null ? null : (Func<string, (string, string)>)Last))
                         {
                             refused.Add(ShownPath(path) + " (" + Unsaved + NotRecorded + ")");
                             continue;
@@ -906,7 +913,7 @@ namespace Hindsight.Editor
                             if (!known.TryGetValue(version.guid, out (string File, string Meta) was)) was = Last(version.guid);
                             if (was.Meta == "" && was.File == now.File) was.Meta = now.Meta; // an old step without its .meta
                             if (was != now)
-                                unnoticed.Add(new AssetChange { guid = version.guid, path = path, before = was.File, after = now.File, metaBefore = was.Meta, metaAfter = now.Meta });
+                                (edited ? edits : unnoticed).Add(new AssetChange { guid = version.guid, path = path, before = was.File, after = now.File, metaBefore = was.Meta, metaAfter = now.Meta });
                         }
                         writes.Add((version.guid, path, then.File, then.Meta, now));
                     }
