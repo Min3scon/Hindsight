@@ -8,11 +8,12 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import contextlib
 import shutil
 import tempfile
+from types import SimpleNamespace
 from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime, persistence, joinsep
+from hindsight.bl import datarec, runtime, persistence, joinsep
 from hindsight.bl import prefs
 from hindsight.core.types import SETTINGS, JOIN
 
@@ -618,11 +619,46 @@ def test_the_file_counts_as_changed_once_the_steps_are_played():
     assert bpy.data.is_dirty == opened, "marked before anything was shown"
     assert timers[0]() is None
     assert runtime.history_of(ob).cursor == 7
-    assert notes()[-1] == "Blender closed unexpectedly. 4 unsaved steps were brought back. Save the file to keep them.", notes()
     assert bpy.data.is_dirty, "Blender would close without asking"
     assert (edit.undo_steps, bpy.context.preferences.is_dirty) == (steps, prefs)
+
+
+def test_the_message_after_a_crash_says_to_save_until_that_is_done():
+    setup()
+    live, after, path = crashed("says")
+    interrupt(path)
+    timers = []
+    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+        runtime.show_recovered(set(live[3:]))
+    assert timers[0]() is None
+    assert notes()[-1] == "Blender closed unexpectedly. 4 unsaved steps were brought back. Save the file to keep them.", notes()
     bpy.ops.wm.save_mainfile()
     assert not notes(), notes()
+
+
+def test_marking_the_file_leaves_blenders_undo_and_the_preferences_alone():
+    setup()
+    prefs_, scene = C.preferences, C.scene
+    was = prefs_.edit.undo_steps, prefs_.is_dirty
+    no_push = SimpleNamespace(data=SimpleNamespace(is_dirty=False), context=C,
+                              ops=SimpleNamespace(ed=SimpleNamespace(undo_push=mock.Mock(side_effect=RuntimeError("no")))))
+    try:
+        prefs_.edit.undo_steps, prefs_.is_dirty = 32, False
+        for i in range(11):
+            scene.frame_current = 100 + i
+            bpy.ops.ed.undo_push(message=str(i))
+        with mock.patch.object(datarec, "bpy", SimpleNamespace(data=no_push.data, context=C, ops=bpy.ops)):
+            datarec.mark_changed()
+        assert (prefs_.edit.undo_steps, prefs_.is_dirty) == (32, False)
+        with mock.patch.object(datarec, "bpy", no_push):
+            datarec.mark_changed()                      # the push fails: still put back
+        assert no_push.ops.ed.undo_push.called
+        assert (prefs_.edit.undo_steps, prefs_.is_dirty) == (32, False), "Blender would save the person's settings"
+        for i in range(9, -1, -1):
+            bpy.ops.ed.undo()
+            assert C.scene.frame_current == 100 + i, (C.scene.frame_current, i)
+    finally:
+        prefs_.edit.undo_steps, prefs_.is_dirty = was
 
 
 def test_a_join_by_a_script_goes_after_the_recovered_steps():
