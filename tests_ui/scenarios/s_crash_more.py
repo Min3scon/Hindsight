@@ -28,6 +28,13 @@ def _state(d):
                 for o in sorted(bpy.data.objects, key=lambda o: o.name) if o.type == "MESH"]
 
 
+def _last(d):
+    """For a red check: the last two steps of every history, and where it stands."""
+    return [(h.members[0][:6], h.cursor, len(h.entries), [(s.label, s.mode, [(r.adapter, list(r.changes)[:3]) for r in s.records or ()])
+             for i in range(max(0, len(h.entries) - 2), len(h.entries)) if (s := h.step(i)) is not None])
+            for h in C.mod("runtime").reg().all()]
+
+
 def _over(d):
     _w, _a, reg, _ui, _s = d.view3d()
     d.ev("MOUSEMOVE", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
@@ -144,11 +151,11 @@ def check(d, folder, case):
     if case == "paused":
         d.check("paused, then a normal quit: as saved, the unsaved steps ahead, no word of a crash",
                 i is not None and (i["pos"], i["len"]) == (saved, n) and now == seen[saved]
-                and not any("unexpectedly" in t for t in said), (i, saved, n, said))
+                and not any("unexpectedly" in t for t in said), (i, saved, n, said, now == seen[saved], _last(d)))
         return
     d.check(f"{case}: the newest work is on screen, and a message says so",
             i is not None and (i["pos"], i["len"]) == (n, n) and now == seen[n]
-            and any(f"{n - saved} unsaved steps were brought back" in t for t in said), (i, n, now == seen[n], said))
+            and any(f"{n - saved} unsaved steps were brought back" in t for t in said), (i, n, now, seen[n], said, _last(d)))
     d.shot(f"{case}_opened")
 
     def agrees(what, want=None):
@@ -187,9 +194,10 @@ def check(d, folder, case):
         yield 0.6
         d.check("the file is read-only: saving fails", failed)
         agrees("a save that failed", n)
-        yield from C.real_stroke(d, 1)
-    else:
+    if case == "edit":
         yield from _keys(d, "gz3")
+    else:                       # the file was saved in Sculpt Mode
+        yield from C.real_stroke(d, 1)
     i, now = C.info(d), _state(d)
     d.check(f"{case}: a change made then is one more step, nothing is cut",
             (i["pos"], i["len"]) == (n + 1, n + 1) and now != seen[n], (i, n, now != seen[n]))
