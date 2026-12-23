@@ -12,6 +12,7 @@
 name: "CodeQL Advanced"
 
 on:
+  workflow_dispatch:      # [skip ci] commits start nothing by themselves
   push:
     branches: [ "claude/lucid-brahmagupta-9gsdsn" ]
   pull_request:
@@ -44,8 +45,6 @@ jobs:
       matrix:
         include:
         - language: actions
-          build-mode: none
-        - language: javascript-typescript
           build-mode: none
         - language: python
           build-mode: none

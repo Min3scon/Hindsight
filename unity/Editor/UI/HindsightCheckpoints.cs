@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -615,7 +616,7 @@ namespace Hindsight.Editor
         private static List<string> ParseObjectIds(byte[] payload)
         {
             StepView view;
-            try { view = JsonUtility.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<StepView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException e) { throw new InvalidDataException("a step's payload is not JSON", e); }
             var ids = new List<string>();
             if (view != null && view.objects != null)
@@ -689,7 +690,7 @@ namespace Hindsight.Editor
         {
             if (payload.Length == 0) return;
             ValuesView view;
-            try { view = JsonUtility.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
+            try { view = HindsightJson.FromJson<ValuesView>(Encoding.UTF8.GetString(payload)); }
             catch (ArgumentException) { return; } // a damaged step adds nothing
             if (view == null || view.objects == null) return;
             foreach (ValuesEntryView entry in view.objects)
@@ -1066,10 +1067,35 @@ namespace Hindsight.Editor
 
         [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
 
+        /// <summary>Every asset change in the project's histories, also in the files of scenes not opened yet. Those are read
+        /// off the main thread: fifty of them take half a second and more.</summary>
+        internal Task<List<AssetChange>> AllAssets()
+        {
+            var payloads = new List<byte[]>(Payloads());
+            string project = Path.GetDirectoryName(Application.dataPath);
+            return Task.Run(() =>
+            {
+                var files = new List<string>();
+                try { files = HindsightData.Files(project); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } // a folder went or can't be read: asked about
+                foreach (string file in files)
+                {
+                    if (!file.EndsWith("." + HindsightFile.Extension, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { payloads.AddRange(HindsightFile.Read(file).Steps); }
+                    catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { } // said when its scene opens; its versions are asked about
+                }
+                var found = new List<AssetChange>();
+                foreach (byte[] payload in payloads)
+                    foreach (AssetChange asset in AssetsOf(payload))
+                        if (!string.IsNullOrEmpty(asset?.guid)) found.Add(asset);
+                return found;
+            });
+        }
+
         private static AssetChange[] AssetsOf(byte[] payload)
         {
             if (payload.Length == 0) return new AssetChange[0];
-            try { return JsonUtility.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
+            try { return HindsightJson.FromJson<AssetsView>(Encoding.UTF8.GetString(payload))?.assets ?? new AssetChange[0]; }
             catch (ArgumentException) { return new AssetChange[0]; } // a damaged step names no asset
         }
 
@@ -1516,6 +1542,11 @@ namespace Hindsight.Editor
                 }
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
+            void SetParent(Transform child, Transform to)
+            {
+                if (live) Undo.SetTransformParent(child, to, UndoName);
+                else child.SetParent(to, false);
+            }
             var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
             // object ID -> the keys of its components made again: only theirs are written whole (#187)
             var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -1529,8 +1560,14 @@ namespace Hindsight.Editor
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
                 {
-                    if (live) Undo.SetTransformParent(gameObject.transform, parentTransform, UndoName);
-                    else gameObject.transform.SetParent(parentTransform, false);
+                    // Unity refuses a parent that is still below the object: every link that changes is cut first (#366).
+                    if (parentTransform != null && parentTransform.IsChildOf(gameObject.transform))
+                        foreach (KeyValuePair<string, RecordedObject> other in changed)
+                        {
+                            GameObject child = Find(other.Key), its = Find(other.Value.State.parentId);
+                            if (child.transform.parent != null && child.transform.parent != (its != null ? its.transform : null)) SetParent(child.transform, null);
+                        }
+                    SetParent(gameObject.transform, parentTransform);
                 }
                 moved.Add(pair.Value.State.parentId ?? string.Empty);
                 if (old != null) moved.Add(old.State.parentId ?? string.Empty);

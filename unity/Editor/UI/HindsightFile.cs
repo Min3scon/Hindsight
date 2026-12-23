@@ -181,7 +181,21 @@ namespace Hindsight.Editor
             else File.Move(temporary, path);
         }
 
-        public static HindsightFileContents Read(string path) => Read(File.ReadAllBytes(path));
+        public static HindsightFileContents Read(string path)
+        {
+            byte[] bytes;
+            using (FileStream file = Open(path))
+            {
+                if (file.Length > int.MaxValue) throw new IOException("the history file is over 2 GB");
+                bytes = new byte[file.Length];
+                for (int at = 0, got; at < bytes.Length; at += got)
+                    if ((got = file.Read(bytes, at, bytes.Length - at)) == 0) throw new EndOfStreamException();
+            }
+            return Read(bytes);
+        }
+
+        // A save replaces the file while a task reads it: without Delete here, Windows refuses the save.
+        internal static FileStream Open(string path) => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
         /// <summary>The file's history; <see cref="InvalidDataException"/> for anything damaged, cut short or crafted,
         /// before any memory is sized by what the file claims. A checkpoint failing its CRC-32 is kept, marked damaged;

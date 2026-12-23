@@ -42,6 +42,7 @@ namespace Hindsight.Editor.Tests
         public void TearDown()
         {
             EngineStepWriter.CheckpointEvery = savedEvery;
+            HindsightSceneCapture.RecordCaptured -= NoteCatchUp; // left on, the next test counts each step twice
             catchUps.Clear();
             if (HindsightSceneCapture.StepWriter is EngineStepWriter own) { HindsightSceneCapture.StepWriter = null; own.Dispose(); }
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -326,6 +327,35 @@ namespace Hindsight.Editor.Tests
 
         private readonly List<KeyValuePair<string, int>> catchUps = new List<KeyValuePair<string, int>>();
 
+        // c under b under a, then a under c: b stays under a, and each way one object goes below its own child (#366).
+        [UnityTest]
+        public IEnumerator AJumpAcrossSwappedParentsRestoresBothWays()
+        {
+            yield return RecordThreeCubes();
+            Transform a = GameObject.Find("HS269_0").transform, b = GameObject.Find("HS269_1").transform, c = GameObject.Find("HS269_2").transform;
+            string Parents() => string.Join(" ", Array.ConvertAll(new[] { a, b, c }, t => (t.parent != null ? t.parent.name : "-") + t.localPosition));
+            IEnumerator Under(Transform child, Transform parent)
+            {
+                int before = writer.StepCount(sceneId);
+                Undo.IncrementCurrentGroup();
+                Undo.SetTransformParent(child, parent, "Parent");
+                yield return WaitUntil(() => writer.StepCount(sceneId) > before, "the step of a new parent");
+                yield return Quiet(writer, sceneId);
+            }
+            yield return Under(b, a);
+            yield return Under(c, b);
+            int first = writer.Position(sceneId);
+            string wasFirst = Parents();
+            yield return Under(c, null);
+            yield return Under(a, c);
+            int last = writer.Position(sceneId);
+            string wasLast = Parents();
+            Jumps.JumpTo(sceneId, first);
+            string back = Parents();
+            Jumps.JumpTo(sceneId, last);
+            Assert.AreEqual(wasFirst + " | " + wasLast, back + " | " + Parents());
+        }
+
         /// <summary>Notes each catch-up step written: its name and the step count after it.</summary>
         private void NoteCatchUp(Hindsight.Data.HistoryRecord record)
         {
@@ -370,6 +400,47 @@ namespace Hindsight.Editor.Tests
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
             yield return null;
             Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
+        }
+
+        // A rule set makes Unity compile the scripts, which waits until the test asks for it.
+        [UnityTest]
+        public IEnumerator RecordTurnedOnWhileUnityCompilesStartsWhenItIsDone()
+        {
+            const string rules = "Assets/Default.ruleset"; // Unity logs an error for another name here
+            Assume.That(File.Exists(rules), Is.False, "the project's own rule set");
+            yield return RecordThreeCubes();
+            yield return SetRecord(false);
+            recorded.Add(rules);
+            File.WriteAllText(rules, "<RuleSet Name=\"x\" ToolsVersion=\"10.0\" />");
+            AssetDatabase.ImportAsset(rules);
+            Assert.IsTrue(EditorApplication.isCompiling, "a compile is waiting");
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSettings.Save();
+            Assert.IsNull(HindsightSceneCapture.LastError, "it waits, it didn't fail");
+            Assert.IsFalse(HindsightSceneCapture.IsRecording);
+            AssetDatabase.DeleteAsset(rules);
+            yield return new RecompileScripts(false);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+        }
+
+        // The reason for the wait: no domain reload comes after a compile that fails, so nothing else would start recording.
+        [UnityTest]
+        public IEnumerator RecordTurnedOnWhileACompileFailsStartsWhenItIsDone()
+        {
+            const string broken = "Assets/HS_Broken.cs";
+            yield return RecordThreeCubes();
+            yield return SetRecord(false);
+            recorded.Add(broken);
+            File.WriteAllText(broken, "class HS_Broken {");
+            AssetDatabase.ImportAsset(broken);
+            Assert.IsTrue(EditorApplication.isCompiling, "a compile is waiting");
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSettings.Save();
+            LogAssert.ignoreFailingMessages = true; // the compiler's error
+            yield return new RecompileScripts(true, false);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            AssetDatabase.DeleteAsset(broken);
+            yield return new RecompileScripts();
         }
 
         [UnityTest]
@@ -691,6 +762,9 @@ namespace Hindsight.Editor.Tests
 
         private IEnumerator Record(int ops, int seed)
         {
+            bool closed = false; // the recorder takes a change for a part of the last Undo until two delayCalls later; the test before may have ended there
+            EditorApplication.delayCall += () => EditorApplication.delayCall += () => closed = true;
+            yield return WaitUntil(() => closed, "the last Undo to be over");
             EngineStepWriter.CheckpointEvery = 4;
             scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
