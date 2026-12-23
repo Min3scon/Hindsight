@@ -668,6 +668,221 @@ namespace Hindsight.Editor.Tests
         // ---- Helpers.
 
         /// <summary>As closing Unity and opening the scene again: the journal is read from disk, the objects are new instances.</summary>
+        /// <summary>Every branch after a restart as the objects of the scene at each step, a state said once.</summary>
+        private static List<string> Walk(string sceneId)
+        {
+            var lines = new List<string>();
+            AfterAKill(w =>
+            {
+                foreach (string branch in w.BranchesOf(sceneId))
+                {
+                    var states = new List<string>();
+                    for (int i = 0; i <= w.StepCount(sceneId, branch); i++)
+                    {
+                        var names = new List<string>();
+                        foreach (RecordedObject o in w.StateAt(sceneId, branch, i, out _).Objects.Values) names.Add(o.State.name.Replace("HS_", string.Empty));
+                        names.Sort(StringComparer.Ordinal);
+                        string state = string.Join("+", names);
+                        if (states.Count == 0 || states[states.Count - 1] != state) states.Add(state);
+                    }
+                    lines.Add(string.Join(" ", states).Trim());
+                }
+            });
+            lines.Sort(StringComparer.Ordinal);
+            return lines;
+        }
+
+        private static int Total(string sceneId)
+        {
+            int total = 0;
+            foreach (List<Guid> line in LinesAfterARestart(sceneId)) total += line.Count;
+            return total;
+        }
+
+        private string OpenAndSaveOver(string open, string over)
+        {
+            scene = EditorSceneManager.OpenScene(Folder + "/" + open + ".unity");
+            return SaveAs(over);
+        }
+
+        [UnityTest]
+        public IEnumerator TwoScenesSavedOverEachOtherInTurnDontGrow()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_T" + i);
+            int steps = Total(SaveAs("TurnA"));
+            SaveAs("TurnB");
+            for (int save = 0; save < 10; save++)
+            {
+                string over = OpenAndSaveOver(save % 2 == 0 ? "TurnA" : "TurnB", save % 2 == 0 ? "TurnB" : "TurnA");
+                yield return Quiet();
+                Assert.AreEqual(steps, Total(over), "steps after save " + (save + 1));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TheSameBackupAfterEachEditHoldsEachStepOnce()
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_E");
+            SaveAs("Evening");
+            for (int day = 0; day < 10; day++)
+            {
+                scene = EditorSceneManager.OpenScene(Folder + "/Evening.unity");
+                yield return MakeObject("HS_E" + day);
+                int steps = Total(SaveAs("Evening"));
+                Assert.AreEqual(steps, Total(SaveAs("EveningBackup")), "the backup of day " + day);
+                yield return Quiet();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TwoScenesWorkedOnDifferentlyKeepBothLinesHoweverOftenTheyAreSavedOverEachOther([Values(false, true)] bool commonBeginning)
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 2; i++) yield return MakeObject("HS_C" + i);
+            SaveAs("BothA");
+            if (commonBeginning) SaveAs("BothB");
+            else
+            {
+                yield return NewUntitled();
+                yield return MakeObject("HS_D");
+            }
+            yield return MakeObject("HS_Y");
+            SaveAs("BothB");
+            scene = EditorSceneManager.OpenScene(Folder + "/BothA.unity");
+            yield return MakeObject("HS_X");
+            SaveAs("BothA");
+            var both = new List<string> { "C0 C0+C1 C0+C1+X", commonBeginning ? "C0 C0+C1 C0+C1+Y" : "D D+Y" };
+            string id = null;
+            for (int save = 0; save < 6; save++)
+            {
+                id = OpenAndSaveOver(save % 2 == 0 ? "BothA" : "BothB", save % 2 == 0 ? "BothB" : "BothA");
+                yield return Quiet();
+                CollectionAssert.AreEqual(both, Walk(id), "after save " + (save + 1));
+            }
+            // A jump into the other line, to a step behind its beginning, and to its end.
+            foreach (string branch in Jumps.Branches(id))
+            {
+                int end = 0;
+                AfterAKill(w => end = w.StepCount(id, branch));
+                foreach (int step in new[] { end - 1, end })
+                {
+                    Jumps.JumpTo(id, step, branch);
+                    yield return Quiet();
+                    var want = new List<string>();
+                    AfterAKill(w => { foreach (RecordedObject o in w.StateAt(id, branch, step, out _).Objects.Values) want.Add(o.State.name); });
+                    var got = new List<string>();
+                    foreach (GameObject root in scene.GetRootGameObjects()) got.Add(root.name);
+                    CollectionAssert.AreEquivalent(want, got, "the scene at step " + step + " of " + branch);
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UndoOverAJumpMadeBeforeSaveAsGoesBackInTheCopy()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Z" + i);
+            string id = SaveAs("JumpThenSaveAs");
+            Jumps.JumpTo(id, Jumps.Length(id) - 1);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Z2"));
+            string copy = SaveAs("JumpThenSaveAsCopy");
+            int steps = Jumps.Length(copy);
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.IsNotNull(GameObject.Find("HS_Z2"), "the undo takes the jump back");
+            Assert.AreEqual(steps, Jumps.Length(copy), "the undo is no step");
+            Assert.AreEqual(steps, Jumps.Position(copy), "the copy is where it was before the jump");
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex OriginField = new System.Text.RegularExpressions.Regex(",\"origin\":\"[0-9a-f]*\"");
+
+        /// <summary>A journal with <paramref name="count"/> steps in scene a, for <paramref name="look"/>; deleted after.</summary>
+        private void WithJournal(int count, Action<string> look)
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
+            Func<GameObject, string> idOf = go => "session-object:" + Hash128.Compute(go.name);
+            SceneState without = SceneState.Read(scene, idOf);
+            new GameObject("HS_Journal");
+            SceneState with = SceneState.Read(scene, idOf);
+            try
+            {
+                using (var w = new EngineStepWriter(path))
+                {
+                    w.Baseline("a", without);
+                    for (int i = 0; i < count; i++)
+                    {
+                        SceneStep step = i % 2 == 0 ? without.StepTo(with, "a", "Step " + i) : with.StepTo(without, "a", "Step " + i);
+                        step.UtcTicks = DateTime.UtcNow.Ticks;
+                        w.Write(step);
+                    }
+                }
+                look(path);
+            }
+            finally { foreach (string left in System.IO.Directory.GetFiles(System.IO.Path.GetTempPath(), System.IO.Path.GetFileName(path) + "*")) System.IO.File.Delete(left); }
+        }
+
+        private static List<int> Lines(EngineStepWriter w, string sceneId) => w.BranchesOf(sceneId).ConvertAll(b => w.StepCount(sceneId, b));
+
+        [Test]
+        public void AStepEmptiedOnOneSideOnlyIsNeverTheReasonToDropTheOther([Values("a", "b")] string emptied) => WithJournal(4, path =>
+        {
+            string purged = path + ".purged", mixed = path + ".mixed";
+            using (var w = new EngineStepWriter(path)) w.Continue("a", "b", false, new FreshIds("a", "b"));
+            System.IO.File.Copy(path, purged);
+            using (var w = new EngineStepWriter(purged)) w.PurgeAssets(new[] { Guid.NewGuid().ToString("N") });
+            int empty = 0;
+            using (var from = new EngineJournal(path)) using (var after = new EngineJournal(purged)) using (var to = new EngineJournal(mixed))
+                foreach (string id in new[] { "a", "b" })
+                    foreach (EngineRecord r in (id == emptied ? after : from).Read())
+                        if (Encoding.UTF8.GetString(r.Header).Contains("\"scene\":\"" + id + "\""))
+                        {
+                            to.Append(r.Type, r.Header, r.Payload);
+                            if (r.Type == EngineJournal.StepRecord && r.Payload.Length == 0) empty++;
+                        }
+            Assert.AreEqual(4, empty, "the purge emptied one side");
+            using (var w = new EngineStepWriter(mixed))
+            {
+                w.Continue("a", "b", false, new FreshIds("a", "b"));
+                CollectionAssert.AreEqual(emptied == "a" ? new[] { 4, 4 } : new[] { 4 }, Lines(w, "b"));
+            }
+        });
+
+        [Test]
+        public void CopiesFromBeforeStepsHadOriginsStayAndThenDontGrow() => WithJournal(4, path =>
+        {
+            string old = path + ".old";
+            using (var w = new EngineStepWriter(path)) w.Continue("a", "b", false, new FreshIds("a", "b"));
+            using (var from = new EngineJournal(path)) using (var to = new EngineJournal(old))
+                foreach (EngineRecord r in from.Read()) to.Append(r.Type, Encoding.UTF8.GetBytes(OriginField.Replace(Encoding.UTF8.GetString(r.Header), string.Empty)), r.Payload);
+            using (var w = new EngineStepWriter(old))
+                for (int save = 0; save < 4; save++)
+                {
+                    w.Continue("a", "b", false, new FreshIds("a", "b"));
+                    CollectionAssert.AreEqual(new[] { 4, 4 }, Lines(w, "b"), "save " + (save + 1));
+                }
+        });
+
+        [Test]
+        public void ALongHistorySavedOverAndOverStaysAsLongAndAsBig() => WithJournal(2003, path =>
+        {
+            long first = 0;
+            using (var w = new EngineStepWriter(path))
+                for (int save = 0; save < 10; save++)
+                {
+                    string from = save % 2 == 0 ? "a" : "b", to = save % 2 == 0 ? "b" : "a";
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    w.Continue(from, to, false, new FreshIds(from, to));
+                    long size = new System.IO.FileInfo(path).Length;
+                    TestContext.WriteLine("save " + (save + 1) + ": " + watch.ElapsedMilliseconds + " ms, journal " + size + " bytes, lines " + string.Join(" ", Lines(w, to)));
+                    if (save == 0) first = size;
+                    CollectionAssert.AreEqual(new[] { 2003 }, Lines(w, to));
+                    Assert.Less(size, first * 1.1, "the journal's size after save " + (save + 1));
+                }
+        });
+
         private void Reopen(string name) => HindsightSceneCapture.WhileStopped(() =>
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
