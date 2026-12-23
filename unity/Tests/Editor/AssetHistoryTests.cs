@@ -209,20 +209,19 @@ namespace Hindsight.Editor.Tests
         [TestCase("sound")] [TestCase("empty")] [TestCase("zeros")] [TestCase("blocked")]
         public void AJumpNeverLosesTheVersionItWritesOver(string how)
         {
-            string path = Folder + "/kept.txt", hash, folder, block = null;
             AssetBlobStore store = HindsightAssetHistory.Store;
-            byte[] old = Encoding.UTF8.GetBytes("old " + Guid.NewGuid()), now;
-            do
-            {
-                now = Encoding.UTF8.GetBytes("now " + Guid.NewGuid());
-                hash = AssetBlobStore.Hash(now);
-                folder = Path.Combine(store.Root, hash.Substring(0, 2));
-            } while (Directory.Exists(folder));
+            byte[] old = Encoding.UTF8.GetBytes("old " + Guid.NewGuid()), now = Encoding.UTF8.GetBytes("now " + Guid.NewGuid());
+            string path = Folder + "/kept.txt", hash = AssetBlobStore.Hash(now), folder = Path.Combine(store.Root, hash.Substring(0, 2)), aside = folder + ".aside";
+            store.Flush();
             Func<string, int> ask = HindsightAssetHistory.Ask;
             HindsightAssetHistory.Ask = files => 2;
             try
             {
-                if (how == "blocked") File.WriteAllBytes(block = folder, new byte[0]);
+                if (how == "blocked")
+                {
+                    if (Directory.Exists(folder)) Directory.Move(folder, aside); // a project in use can have all 256
+                    File.WriteAllBytes(folder, new byte[0]);
+                }
                 else if (how != "sound")
                 {
                     Directory.CreateDirectory(folder);
@@ -239,7 +238,8 @@ namespace Hindsight.Editor.Tests
             finally
             {
                 HindsightAssetHistory.Ask = ask;
-                if (block != null) File.Delete(block);
+                if (File.Exists(folder)) File.Delete(folder);
+                if (Directory.Exists(aside)) Directory.Move(aside, folder);
             }
         }
 
