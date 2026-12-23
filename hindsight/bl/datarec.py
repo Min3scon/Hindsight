@@ -287,8 +287,8 @@ def enabled_kinds():
     return None if kinds is None else {k.lower() for k in kinds}
 
 
-def capture(idb) -> dict:
-    """(adapter, path) -> value for every adapter that handles this datablock and is switched on."""
+def capture(idb, only=None) -> dict:
+    """(adapter, path) -> value for every adapter (only: these) that handles this datablock and is switched on."""
     fc = idmap.frame_cache()
     if fc is None:
         adapters.ENABLED_KINDS[0] = enabled_kinds()
@@ -304,7 +304,7 @@ def capture(idb) -> dict:
             ads = fc[key] = adapters.for_datablock(idb)
     out = {}
     for a in ads:
-        if not adapter_ok(a.id):
+        if not adapter_ok(a.id) or only is not None and a.id not in only:
             continue
         try:
             vals = a.capture(idb)
@@ -1390,7 +1390,25 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
+    _read_back(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+
+
+def _read_back(idb, st: MeshState, data_keys: dict) -> None:
+    """#538: what Blender has of the values just written is what the next change is compared with: a value another
+    version recorded can read back differently, and that is no change of the user's. Only what was written, and at
+    once: whatever else changes, or changes it later (a handler, a driver), is still a change."""
+    adapters.value_changed(idb)             # its kept records are of before the write
+    if getattr(idb, "data", None) is not None:
+        adapters.value_changed(idb.data)
+    has = capture(idb, data_keys)
+    keys = [(aid, p) for aid, paths in data_keys.items() for p in paths]
+    for k, (_old, now) in _diff({k: st.values[k] for k in keys if k in st.values},
+                                {k: has[k] for k in keys if k in has}).items():
+        if now is MISSING:
+            del st.values[k]
+        else:
+            st.values[k] = now
 
 
 def find_deleted(uid):
@@ -1838,21 +1856,6 @@ def rebaseline() -> None:
             st = _state(uid)
             st.values.update(capture(idb))
     _DIRTY.clear()
-
-
-def read_back(uids) -> None:
-    """#538: after a jump, what Blender has is what the next change is compared with: a value another version
-    recorded can read back differently, and that is no change of the user's."""
-    with idmap.frame():
-        for uid in uids:
-            idb, st = idmap.find(uid), _state(uid)
-            if idb is None or not st.values:        # not read yet: commit takes a baseline at first sight
-                continue
-            for k, (_old, now) in _diff(st.values, capture(idb)).items():
-                if now is MISSING:
-                    del st.values[k]
-                else:
-                    st.values[k] = now
 
 
 def prime() -> None:
