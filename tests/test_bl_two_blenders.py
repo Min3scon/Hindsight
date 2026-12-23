@@ -3,7 +3,9 @@ one, and comes back once that Blender is killed. Each Blender keeps a record of 
 
 Real processes: this one is the person's second Blender, the children are the others."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import glob
 import shutil
+import signal
 import subprocess
 import time
 
@@ -112,6 +114,62 @@ def two_blenders(role):
                 process.kill()
 
 
+def frozen(role):
+    """The first Blender hangs or shows its crash dialog: it lives, and does nothing any more. The person goes on in a
+    second one, saves there, and ends the first one after that."""
+    R.setup()
+    path = os.path.join(TMP, "frozen_" + role + ".blend")
+    first = start(role, path)
+    said, info = [], runtime.log.info
+    runtime.log.info = lambda text, *a: (said.append(text), info(text, *a))
+    elsewhere = lambda: [t for t in said if "another Blender" in t]
+    try:
+        wait_for(path + ".ready", first)
+        if hasattr(signal, "SIGSTOP"):
+            first.send_signal(signal.SIGSTOP)
+        was = record(path)
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 2, R.seqs(ob)
+        assert elsewhere() == [persistence.ELSEWHERE_TEXT.format(n=3, s="s", them="them")], said
+        assert not R.notes(), ("a lasting note", R.notes())
+        shutil.copyfile(path, path + ".before")
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 70, {})
+        R.save(ob, path)
+        assert record(path) == was, "the second one's save touched the first one's record"
+        # opened again while the first one still hangs: its steps fit the save before, closing it brings nothing back
+        said.clear()
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 3 and not elsewhere() and not R.notes(), (R.seqs(ob), said, R.notes())
+        assert record(path) == was
+        kill(first)
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 3, R.seqs(ob)
+        assert [t for t in R.notes() if persistence.OTHER_SAVE_TEXT in t], R.notes()
+        kept = glob.glob(glob.escape(persistence.journal_path(path)[:-4]) + "-kept*.hsj")
+        assert len(kept) == 1, kept
+        with open(kept[0], "rb") as fh:
+            assert fh.read() == was, "the record is not as the first one left it"
+        # said once; and with the save it belongs to back in its place, its steps are back too
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 3 and not R.notes(), (R.seqs(ob), R.notes())
+        H.fresh()
+        shutil.copyfile(path + ".before", path)
+        ob = R.interrupt(path)
+        assert len(R.seqs(ob)) == 5, ("the kept steps", R.seqs(ob))
+    finally:
+        runtime.log.info = info
+        first.kill()
+
+
+def test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told():
+    frozen("first")
+
+
+def test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told_with_global_history():
+    frozen("first_global")
+
+
 def test_second_blender_leaves_the_first_ones_record_alone():
     two_blenders("first")
 
@@ -154,6 +212,8 @@ if __name__ == "__main__":
     try:
         for f in (test_second_blender_leaves_the_first_ones_record_alone,
                   test_second_blender_leaves_the_first_ones_record_alone_with_global_history,
+                  test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told,
+                  test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told_with_global_history,
                   test_record_nobody_can_vouch_for_says_nothing_of_a_crash):
             H.run(f)
     finally:

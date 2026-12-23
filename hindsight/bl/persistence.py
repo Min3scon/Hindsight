@@ -16,7 +16,9 @@ from __future__ import annotations
 import contextlib
 import binascii
 import errno
+import glob
 import hashlib
+import itertools
 import os
 import queue
 import shutil
@@ -65,6 +67,8 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
+ELSEWHERE_TEXT = ("This file is also open in another Blender, with {n} unsaved step{s}. Save there first, or close "
+                  "that Blender and open the file again here to get {them} back")
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -119,19 +123,45 @@ def journal_path(blend_path: str) -> str:
 
 def _names(blend_path: str, reg=None) -> list:
     """The names the crash records of a .blend can have: every Blender that has it open writes its own (#333). With
-    reg the one to recover comes first: after a crash, then left without saving, the newest of them."""
+    reg the one to recover comes first: after a crash, then left without saving, the newest of them; then one a
+    crash left with steps of another save. A record that was set aside is among them only while its save is the one on disk."""
     path = journal_path(blend_path)
     names = [path] + [f"{path[:-4]}-{n}.hsj" for n in range(1, MAX_OPEN)]
+    if reg is None:
+        return names
     there = [p for p in names if os.path.isfile(p)]
-    if reg is None or there in ([], [path]):
+    aside = glob.glob(glob.escape(path[:-4]) + "-kept*.hsj")
+    if there in ([], [path]) and not aside:
         return names
 
     def rank(p):
         recs = journal.headers(p)
-        if not (persist.journal_belongs(reg, recs) and _since_save(recs, getattr(reg, "save_id", None))):
+        if not _since_save(recs, getattr(reg, "save_id", None)):
             return 0, 0.0
-        return 1 if _was_left(recs) else 2, os.path.getmtime(p)
-    return sorted(there, key=rank, reverse=True) + [p for p in names if p not in there]
+        if not persist.journal_belongs(reg, recs):
+            return 0 if _was_left(recs) else 1, 0.0
+        return 2 if _was_left(recs) else 3, os.path.getmtime(p)
+    ranks = {p: rank(p) for p in there + aside}
+    return sorted((p for p in ranks if p in there or ranks[p][0] > 1), key=ranks.get, reverse=True) + [
+        p for p in names if p not in there]
+
+
+def _set_aside(blend_path: str) -> Journal:
+    """The open record holds steps of another save of the file: it is kept under a name no Blender writes to, and its
+    steps come back once that save is opened under the file's name again. Returns the new record of this Blender."""
+    p = _J["journal"].path
+    _J["journal"].close()
+    kept = (f"{journal_path(blend_path)[:-4]}-kept{n}.hsj" for n in itertools.count(1))
+    os.rename(p, next(k for k in kept if not os.path.exists(k)))
+    _close_journal()
+    return _open_journal(blend_path)
+
+
+def _unsaved_elsewhere(blend_path: str, reg) -> int:
+    """How many steps on top of this save other living Blenders have that are not saved."""
+    own = _J["journal"].path
+    return sum(persist.unsaved_steps(reg, journal.headers(p, payloads=True)) for p in _names(blend_path)
+               if p != own and os.path.isfile(p) and journal.held(p))
 
 
 def _was_left(recs) -> bool:
@@ -904,6 +934,15 @@ def _report_replay(reg) -> None:
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
 
+def _tell_elsewhere(n: int, after: bool) -> None:
+    """Once, now, and no note in the tab: it is no longer true once the other Blender closes the file. after: another
+    message is in the status bar for 15 seconds. Opening another file ends the wait."""
+    text = ELSEWHERE_TEXT.format(n=n, s="" if n == 1 else "s", them="it" if n == 1 else "them")
+    runtime.log.info(text)
+    from .selfcheck import flash_status
+    bpy.app.timers.register(lambda: flash_status(text, 15.0), first_interval=16.0 if after else 0.0)
+
+
 def _since_save(recs, save_id=None) -> list:
     """The records after the last SAVE (all of them without one), or after the last marker that the parts of save
     `save_id` hold every step before it (#124: put on the Text when Hindsight was turned off); resync, parts and
@@ -956,11 +995,13 @@ def on_load_post(*args) -> None:
     back = set()          # steps brought back from the journal (#496)
     crashed = None        # False: the person left the file without saving; None: nobody can say (journal.hold)
     kept = False          # the journal goes on (recovered from it); otherwise it starts again here
+    elsewhere = 0         # unsaved steps in another Blender that has the file open
     if reg is not None:
         if recover and j is not None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                elsewhere = _unsaved_elsewhere(path, reg)
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
@@ -974,6 +1015,7 @@ def on_load_post(*args) -> None:
                     _report_replay(reg)
                 elif _since_save(recs, getattr(reg, "save_id", None)):
                     _note("WARNING", OTHER_SAVE_TEXT)
+                    j = _set_aside(path)
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
@@ -1051,6 +1093,8 @@ def on_load_post(*args) -> None:
         with contextlib.suppress(Exception):
             from .selfcheck import flash_status
             flash_status("Hindsight: " + problems[0] + more, 15.0)
+    if elsewhere:
+        _tell_elsewhere(elsewhere, bool(problems or back))
 
 
 # ----------------------------------------------------------------------------- register

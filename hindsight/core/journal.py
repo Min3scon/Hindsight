@@ -144,11 +144,23 @@ def hold(path: str):
     return fd, sure
 
 
-def headers(path: str) -> list:
-    """The records of a journal without their payloads. Only reads: it may be another Blender's."""
+def held(path: str) -> bool:
+    """Whether another living process writes the journal at path. Changes nothing, unlike hold."""
+    try:
+        fd = os.open(path + ".lock", os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        return _lock(fd) is False
+    finally:
+        os.close(fd)
+
+
+def headers(path: str, payloads: bool = False) -> list:
+    """The records of a journal, without their payloads unless asked. Only reads: it may be another Blender's."""
     out = []
     with contextlib.suppress(OSError), open(path, "rb", buffering=_READ_BUF) as fh:
-        for _rec in _records(_scan(fh, os.path.getsize(path), False), out):
+        for _rec in _records(_scan(fh, os.path.getsize(path), payloads), out):
             pass
     return out
 
