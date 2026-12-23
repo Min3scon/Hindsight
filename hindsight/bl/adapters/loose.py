@@ -208,7 +208,7 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
     snapshot is read with its own DNA): loaded into a separate main and written again from there."""
     from .. import multires
     raw = _unb64(rec[2])
-    if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], (-1, {}))) == c[2]:
+    if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))) == c[2]:
         return True
     raw = _with_dna(rec, {}, recorded)
     if raw is None or not hasattr(bpy.data, "temp_data"):
@@ -308,7 +308,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             if old is not None:
                 now = _take(rec[0], old, None, bool(c is not None and c[3]))
                 raw = _unb64(rec[2])
-                if now[2] == _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], (-1, {}))):
+                if now[2] == _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))):
                     now[1] = rec
                     _SNAPS[uid] = now
                     continue

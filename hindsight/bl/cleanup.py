@@ -151,7 +151,7 @@ def describe(r: dict) -> list:
 
 def remove(delete_folder: bool = False) -> dict:
     """Take Hindsight's data out of this file. Returns what was removed."""
-    from .persistence import TEXT_NAME, journal_path
+    from .persistence import _J, TEXT_NAME, _close_journal, _open_journal, journal, journal_path
     from . import datarec
     r = report()
     from . import camrig, rigmark
@@ -184,12 +184,14 @@ def remove(delete_folder: bool = False) -> dict:
     datarec.forget()
     idmap.forget(session=True)
     try:
-        from .persistence import _close_journal
+        path = bpy.data.filepath or ""
+        records = _open_journal(path, discard=True).path, journal_path(path, not _J["beside"])
         _close_journal()
-        for beside in (False, True):
-            jp = journal_path(bpy.data.filepath or "", beside)
-            if os.path.isfile(jp):
-                os.remove(jp)
+        for p in records:
+            if not journal.held(p):         # this Blender's own two, never one another Blender writes (#496)
+                for f in (p, p + ".lock"):
+                    if os.path.isfile(f):
+                        os.remove(f)
     except Exception as e:
         log.error_once(("cleanup_journal", str(e)), f"could not remove the crash journal: {e}", e)
     runtime.tag_redraw_all()

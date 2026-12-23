@@ -720,6 +720,24 @@ def test_global_nothing_changed_while_back():
     global_back_and_opened_again(head_and_copy, 2, lambda: None, new=False)
 
 
+def test_global_only_an_inner_number_changed_while_back():
+    """#496: every opening gives a datablock another session number, and Blender 4.2 notes in a line style a jump made
+    again which temporary file it came from. Nobody changed anything: no step, and the slider stays where it was."""
+    global_back_and_opened_again(kept_ones, 2, lambda: None, new=False)
+
+
+def kept_ones():
+    for kept in (bpy.data.palettes.new("Kept"), bpy.data.linestyles.new("Kept"), bpy.data.brushes.new("Kept", mode="SCULPT")):
+        kept.use_fake_user = True
+    head_and_copy()
+
+
+def test_global_a_kept_one_really_changed_while_back():
+    """The other side of the test above: what a person can change in a kept datablock is a step."""
+    for coll, prop, v in (("brushes", "strength", 0.125), ("linestyles", "thickness", 7.0), ("palettes", "name", "Mine")):
+        global_back_and_opened_again(kept_ones, 2, lambda: setattr(getattr(bpy.data, coll)["Kept"], prop, v))
+
+
 def test_global_only_another_version_while_back():
     """Nobody changed anything, but this Blender reads a value the file wasn't saved with."""
     real, first = runtime.saved_prints, [True]
@@ -1272,6 +1290,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
            test_global_nothing_may_be_unpacked_while_opening,
            test_global_opening_with_room_for_just_the_steps_ahead, test_global_a_step_of_a_newer_version_ahead,
+           test_global_only_an_inner_number_changed_while_back, test_global_a_kept_one_really_changed_while_back,
            test_global_a_crash_after_opening_loses_nothing):
     H.run(fn)
 H.finish()
