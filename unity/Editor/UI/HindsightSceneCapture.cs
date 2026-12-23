@@ -92,6 +92,7 @@ namespace Hindsight.Editor
         private static string undoName;
         private static bool undoMatched;
         private static bool undoMixed;   // several reported together, some of a recorded group and some not (#522)
+        private static int redoneRest = -1; // the redone group, when a part of it had no step yet
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -978,9 +979,14 @@ namespace Hindsight.Editor
             Timed(() =>
             {
                 // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
-                CommitPending();
+                // What the undone group had changed and no step has yet (a held drag, dragged on after a rest) goes with
+                // the undo: compared now it would be a step back that nobody made (#522). So does what such an undo of the
+                // same update still has to be judged by.
+                bool rest = pending && !jump && (undoOpen ? undoMixed : !redo && pendingGroup >= group);
+                if (!rest) CommitPending();
                 operationSerial++;
                 undoSerial = operationSerial;
+                if (rest) pendingSerial = undoSerial;
                 bool together = undoOpen, before = undoMatched;
                 // Unity reports what its undo changed in the next frame, sometimes after starting another group.
                 undoOpen = true;
@@ -995,6 +1001,10 @@ namespace Hindsight.Editor
                 // Unity reports the undos and redos of one update together, after the last one: one without a step (a
                 // selection change) must not turn the others' changes into a step (#522).
                 undoMixed = together && (undoMixed || matched != before);
+                // Unity's redo brings that rest back: it gets its step then, and goes with the group from there on.
+                redoneRest = redo && matched && HindsightUndoSteps.instance.rest == group ? group : -1;
+                if (rest && matched && !together) HindsightUndoSteps.instance.rest = group;
+                undoMixed |= rest || redoneRest >= 0;
                 undoMatched = matched || together && before;
             });
         }
@@ -1241,8 +1251,15 @@ namespace Hindsight.Editor
                 // shortcut: reads the whole scene, only the touched objects if that shows in a big one
                 if (undoMixed && (StepWriter ?? defaultWriter) is ISceneCheckpointWriter history)
                     foreach (Scene scene in LoadedScenes())
-                        if (steps.ContainsKey(SceneIdOf(scene)))
-                            history.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory), undoName, LeftOutIds(scene));
+                    {
+                        string sceneId = SceneIdOf(scene);
+                        if (!steps.ContainsKey(sceneId)) continue;
+                        var engine = history as EngineStepWriter;
+                        int position = engine?.Position(sceneId) ?? 0;
+                        history.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory), undoName, LeftOutIds(scene));
+                        if (redoneRest >= 0 && engine != null && engine.Position(sceneId) != position)
+                            HindsightUndoSteps.instance.Recorded(redoneRest, sceneId, engine.Position(sceneId));
+                    }
                 steps.Clear();
             }
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
