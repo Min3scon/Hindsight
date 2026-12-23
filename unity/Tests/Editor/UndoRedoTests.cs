@@ -520,18 +520,25 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator AJumpInTheCopyLeavesTheOpenOriginalAlone()
+        public IEnumerator AJumpInTheCopyLeavesTheOpenOriginalAlone([Values(false, true)] bool twoQuickSaves)
         {
             yield return NewUntitled();
             for (int i = 0; i < 4; i++) yield return MakeObject("HS_Both" + i);
             SaveAs("Original");
+            if (!twoQuickSaves) yield return Quiet();
             SaveAs("Copy");
+            yield return Quiet();
             Scene original = EditorSceneManager.OpenScene(Folder + "/Original.unity", OpenSceneMode.Additive);
             yield return Quiet();
             Jumps.JumpTo(HindsightSceneCapture.GetSceneIdForHistory(scene), 2);
             yield return Quiet();
             Assert.AreEqual(4, original.rootCount, "the original is not the scene the jump was in");
-            Assert.Less(scene.rootCount, 4, "the copy went back");
+            int left = scene.rootCount;
+            Assert.Less(left, 4, "the copy went back");
+            Jumps.JumpTo(HindsightSceneCapture.GetSceneIdForHistory(original), 3);
+            yield return Quiet();
+            Assert.AreEqual(left, scene.rootCount, "the copy is not the scene the second jump was in");
+            Assert.AreEqual(left + 1, original.rootCount, "the original went back, one step less far");
         }
 
         [UnityTest]
@@ -710,29 +717,34 @@ namespace Hindsight.Editor.Tests
             for (int i = 0; i < 4; i++) Assert.AreEqual(1, Named("HS_Redone" + i), "HS_Redone" + i + " is there once");
         }
 
+        // The recorder's memory is empty after a script reload, Unity's redo is not.
         [UnityTest]
-        public IEnumerator AnObjectBroughtBackByUndoIsStillTheOneInTheStepsAfterASaveAndReopening()
+        public IEnumerator ObjectsMadeAgainByRedoAfterAScriptReloadAreStillTheOnesInTheSteps([Values(false, true)] bool saved)
         {
             yield return NewUntitled();
-            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Back" + i);
-            string id = SaveAs("Back");
+            for (int i = 0; i < 4; i++) yield return MakeObject("HS_Reload" + i);
+            if (saved) { SaveAs("Reload"); yield return Quiet(); }
+            SessionState.SetInt("HS_UndoRedoTests.Steps", Count(HindsightSceneCapture.GetSceneIdForHistory(scene)));
+            for (int i = 0; i < 2; i++) { Undo.PerformUndo(); yield return Quiet(); }
+
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload(); // fields and locals from before are gone
+            scene = SceneManager.GetActiveScene();
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start again");
+            for (int i = 0; i < 2; i++) { Undo.PerformRedo(); yield return Quiet(); }
+            Assert.AreEqual(4, scene.rootCount, "Unity's redo made both again");
+            SaveAs("Reload");
             yield return Quiet();
-            int steps = Count(id);
-            Undo.IncrementCurrentGroup();
-            Undo.DestroyObjectImmediate(GameObject.Find("HS_Back2"));
+            Reopen("Reload");
             yield return Quiet();
-            Undo.PerformUndo();
+            int steps = SessionState.GetInt("HS_UndoRedoTests.Steps", 0);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Jumps.JumpTo(id, steps - 2);
             yield return Quiet();
-            SaveAs("Back");
-            yield return Quiet();
-            Reopen("Back");
-            yield return Quiet();
-            Jumps.JumpTo(id, steps - 1);
-            yield return Quiet();
-            Assert.AreEqual(0, Named("HS_Back2"), "the step that made it is taken back");
+            Assert.AreEqual(0, Named("HS_Reload2") + Named("HS_Reload3"), "the steps that made them are taken back");
             Jumps.JumpTo(id, steps);
             yield return Quiet();
-            Assert.AreEqual(1, Named("HS_Back2"), "it is there once");
+            for (int i = 0; i < 4; i++) Assert.AreEqual(1, Named("HS_Reload" + i), "HS_Reload" + i + " is there once");
         }
 
         private void OnCaptured(HistoryRecord record) => captured.Add(record);
