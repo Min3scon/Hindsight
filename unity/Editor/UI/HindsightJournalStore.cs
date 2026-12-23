@@ -236,22 +236,38 @@ namespace Hindsight.Editor
             checkpointsSeen = -1;
         }
 
-        /// <summary>Whether <paramref name="line"/> begins with all of <paramref name="b"/>: copies of the same steps at the same
-        /// places, none emptied that <paramref name="b"/> still has, and a jump gets as far in it. In doubt it doesn't.</summary>
+        /// <summary>Whether <paramref name="line"/> begins with all of <paramref name="b"/>: copies of the same steps in the same
+        /// order, none emptied that <paramref name="b"/> still has, and a jump gets as far in it. Opening and closing a scene
+        /// changes nothing in it, so those steps may differ, but not the first: it says both start from the same scene. In doubt it doesn't.</summary>
         // shortcut: a line that differs only behind a common beginning is kept whole, the beginning twice; sharing it needs that line's object IDs in the rest.
         private static bool BeginsWith(Branch line, List<string> lineOrigins, Branch b, List<string> origins)
         {
-            if (b.Steps.Count > line.Steps.Count) return false;
+            if (line.Steps.Count == 0 || origins[0] != lineOrigins[0] || AdoptedAfterClosing(b)) return false;
+            var places = new int[b.Steps.Count + 1]; // how many steps of the line hold the first i of b
+            int at = 0;
             for (int i = 0; i < b.Steps.Count; i++)
-                if (origins[i] != lineOrigins[i] || (line.Steps[i].Length == 0 && b.Steps[i].Length > 0)) return false;
+            {
+                if (!Meta.IsVisit(origins[i]))
+                {
+                    while (at < line.Steps.Count && Meta.IsVisit(lineOrigins[at])) at++;
+                    if (at == line.Steps.Count || origins[i] != lineOrigins[at] || (line.Steps[at].Length == 0 && b.Steps[i].Length > 0)) return false;
+                    at++;
+                }
+                places[i + 1] = at;
+            }
             foreach (Checkpoint c in b.Checkpoints)
             {
                 if (!Undamaged(c)) continue;
-                Checkpoint from = line.Checkpoints.FindLast(o => o.Step <= c.Step && Undamaged(o));
-                if (from == null || line.Steps.FindIndex(from.Step, c.Step - from.Step, step => step.Length == 0) >= 0) return false;
+                int place = places[c.Step];
+                Checkpoint from = line.Checkpoints.FindLast(o => o.Step <= place && Undamaged(o));
+                if (from == null || line.Steps.FindIndex(from.Step, place - from.Step, step => step.Length == 0) >= 0) return false;
             }
             return true;
         }
+
+        /// <summary>A checkpoint right behind a closing can hold what changed while the scene was closed, which no step says.</summary>
+        private static bool AdoptedAfterClosing(Branch b) =>
+            b.Checkpoints.Exists(c => c.Step > 0 && Meta.OriginOf(b.Metas[c.Step - 1]).StartsWith(HindsightSceneEvents.Closed, StringComparison.Ordinal));
 
         private static bool Undamaged(Checkpoint c) => !c.Damaged && HindsightEngine.Crc32(c.Blob) == (uint)c.Crc;
 
@@ -304,7 +320,8 @@ namespace Hindsight.Editor
             if (old == null) return;
             var held = new HashSet<string>(StringComparer.Ordinal);
             foreach (Branch b in h.Branches.Values) foreach (string meta in b.Metas) held.Add(Meta.OriginOf(meta));
-            if (old.Metas.TrueForAll(meta => held.Contains(Meta.OriginOf(meta)))) return;
+            bool visits = old.Metas.Count > 0 && held.Contains(Meta.OriginOf(old.Metas[0])) && !AdoptedAfterClosing(old);
+            if (old.Metas.ConvertAll(Meta.OriginOf).TrueForAll(origin => held.Contains(origin) || (visits && Meta.IsVisit(origin)))) return;
             var branch = new Branch { Id = Guid.NewGuid().ToString("N") };
             branch.Steps.AddRange(old.Steps);
             foreach (string meta in old.Metas) branch.Metas.Add(Relabel(meta, branch.Id));

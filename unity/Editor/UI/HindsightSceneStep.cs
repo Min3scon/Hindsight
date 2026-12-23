@@ -321,11 +321,16 @@ namespace Hindsight.Editor
             /// <summary>No empty origin is written: a step from before there were any reads back byte for byte, which writing the file checks.</summary>
             public string ToJson() => JsonUtility.ToJson(this).Replace(",\"origin\":\"\"", string.Empty);
 
+            /// <summary>What a step and its copies have in common; for an opening or closing of the scene it starts with the kind.</summary>
             public static string OriginOf(string json)
             {
                 Meta m = HindsightJson.FromJson<Meta>(json);
-                return string.IsNullOrEmpty(m.origin) ? m.id : m.origin;
+                string origin = string.IsNullOrEmpty(m.origin) ? m.id : m.origin;
+                return IsVisit(m.kind) ? m.kind + " " + origin : origin;
             }
+
+            public static bool IsVisit(string origin) => origin != null &&
+                (origin.StartsWith(HindsightSceneEvents.Opened, StringComparison.Ordinal) || origin.StartsWith(HindsightSceneEvents.Closed, StringComparison.Ordinal));
 
             public static Meta Of(HistoryRecord r) => new Meta
             {
