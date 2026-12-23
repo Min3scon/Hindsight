@@ -19,6 +19,7 @@ namespace Hindsight.Editor
         {
             public int group;
             public string sceneId;
+            public string branch;   // the line the step is on: a change after an undo starts another one
             public int step;        // the scene's position just after the step
             public bool undone;
             public int undoneBy;
@@ -27,6 +28,8 @@ namespace Hindsight.Editor
         [SerializeField] private List<Entry> entries = new List<Entry>();
         // The undone group whose last changes had no step yet (#522): the first that Unity's redo meets, so there is only one.
         [SerializeField] internal int rest = -1;
+        // Objects a script made without Undo whose step an undo went past (#522): Unity leaves them in the scene.
+        [SerializeField] internal List<string> stays = new List<string>();
 
         /// <summary>The open scene got a new ID (#522): undoing a step from before still moves its cursor.</summary>
         internal void Renamed(string from, string to)
@@ -35,43 +38,62 @@ namespace Hindsight.Editor
                 if (entries[i].sceneId == from) { Entry entry = entries[i]; entry.sceneId = to; entries[i] = entry; }
         }
 
-        /// <summary>A step just written for <paramref name="group"/>, leaving its scene at <paramref name="step"/>. A new
-        /// Undo group clears Unity's redo.</summary>
-        internal void Recorded(int group, string sceneId, int step)
+        /// <summary>A step just written for <paramref name="group"/>, leaving its scene at <paramref name="step"/>. What was
+        /// undone stays known: a script's change without Undo leaves Unity's redo as it was (#522).</summary>
+        internal void Recorded(int group, string sceneId, string branch, int step)
         {
-            entries.RemoveAll(entry => entry.undone);
-            rest = -1;
-            entries.Add(new Entry { group = group, sceneId = sceneId, step = step });
+            Parted(sceneId);
+            entries.Add(new Entry { group = group, sceneId = sceneId, branch = branch, step = step });
             if (entries.Count > Limit) entries.RemoveRange(0, entries.Count - Limit);
         }
 
-        /// <summary>Unity undid or redid <paramref name="group"/>: calls <paramref name="move"/> with the scene and the
+        /// <summary>A step was written after an undo: the group that comes back with a rest gets its step after that one.</summary>
+        internal void Parted(string sceneId)
+        {
+            if (rest >= 0) entries.RemoveAll(entry => entry.undone && entry.undoneBy == rest && entry.sceneId == sceneId);
+        }
+
+        /// <summary>Unity undid or redid <paramref name="group"/>: calls <paramref name="move"/> with the scene, the line and the
         /// position of each step that goes with it (its position after it: undo goes one before) and returns how many did.</summary>
-        internal int Move(int group, bool redo, Action<string, int> move)
+        internal int Move(int group, bool redo, Action<string, string, int> move)
         {
             int moved = 0;
             if (!redo)
             {
                 // Undo is last in, first out, and a collapsed group reports its first group number, so every step
                 // still applied from that group on belongs to it.
-                for (int i = entries.FindLastIndex(entry => !entry.undone); i >= 0 && entries[i].group >= group; i--, moved++)
+                for (int i = entries.Count - 1; i >= 0; i--)
                 {
                     Entry entry = entries[i];
+                    if (entry.undone) continue;
+                    if (entry.group < group) break;
+                    moved++;
                     entry.undone = true;
                     entry.undoneBy = group;
                     entries[i] = entry;
-                    move(entry.sceneId, entry.step);
+                    move(entry.sceneId, entry.branch, entry.step);
                 }
                 return moved;
             }
-            for (int i = entries.FindIndex(entry => entry.undone); i >= 0 && i < entries.Count && entries[i].undoneBy == group; i++, moved++)
+            // Last again, also after a script's step written since the undo: the next undo takes it first.
+            List<Entry> back = entries.FindAll(entry => entry.undone && entry.undoneBy == group);
+            entries.RemoveAll(entry => entry.undone && entry.undoneBy == group);
+            foreach (Entry undone in back)
             {
-                Entry entry = entries[i];
+                Entry entry = undone;
                 entry.undone = false;
-                entries[i] = entry;
-                move(entry.sceneId, entry.step);
+                entries.Add(entry);
+                move(entry.sceneId, entry.branch, entry.step);
             }
-            return moved;
+            return back.Count;
+        }
+
+        /// <summary>The scenes and positions <see cref="Move"/> would go by, without moving anything.</summary>
+        internal void Look(int group, bool redo, Action<string, string, int> look)
+        {
+            var before = new List<Entry>(entries);
+            Move(group, redo, look);
+            entries = before;
         }
 
         /// <summary>The scene's history was cleared: its steps can no longer be undone into.</summary>

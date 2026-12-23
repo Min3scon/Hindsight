@@ -950,6 +950,15 @@ namespace Hindsight.Editor
 
         public string BranchOf(string sceneId) => History(sceneId).Active.Id;
 
+        /// <summary>The active branch when it holds the step before position <paramref name="step"/> of
+        /// <paramref name="branch"/> too, else that branch (#522).</summary>
+        public string LineOf(string sceneId, string branch, int step)
+        {
+            SceneHistory h = History(sceneId);
+            if (branch == null || !h.Branches.TryGetValue(branch, out Branch b) || step > b.Steps.Count) return h.Active.Id;
+            return step < 1 || step <= h.Steps.Count && ReferenceEquals(h.Steps[step - 1], b.Steps[step - 1]) ? h.Active.Id : branch;
+        }
+
         /// <summary>Every branch of the scene, oldest first. A branch is never deleted.</summary>
         public List<string> BranchesOf(string sceneId)
             => new List<string>(History(sceneId).Branches.Keys);
