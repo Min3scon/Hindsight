@@ -1711,23 +1711,55 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
     yield cross(pos)
 
 
+def _lost_with_join(h, place: int, states: dict) -> bool:
+    """Does the step at place ask for points that a join gave its mesh and that the mesh no longer has, because the list
+    of another object on the same mesh went back past it (#499)? Any other step that doesn't fit is a fault."""
+    uid, step = h.entries[place].target, h.step(place)
+    st, ob = states.get(uid), find_object(uid)
+    if st is None or step is None or ob is None or ob.type != "MESH":
+        return False
+    need: dict = {}
+    for d in step.deltas or ():
+        domain = split_key(d.key)[1]
+        if d.idx.size and int(d.idx.max()) >= max(need.get(domain, 0), st.counts.get(domain, 0)):
+            need[domain] = int(d.idx.max()) + 1
+    if not need:
+        return False
+    lists = [(h, uid, place)]
+    for o in bpy.data.objects:
+        if o != ob and o.data == ob.data:
+            other = _REG.history_for(obj_uid(o))
+            if other is not None and other is not h:
+                lists.append((other, obj_uid(o), len(other.entries)))
+    for g, target, end in lists:
+        at = [i for i, e in enumerate(g.entries[:end]) if e.target == target and e.meta.get("kind") in (JOIN, TOPO)]
+        first = next((i for i in at if g.entries[i].meta["kind"] == JOIN), end)
+        at = [i for i in at if i >= first]                  # the join, and what changed the topology after it
+        for i in at[-1:] if g is h else at[::-1]:           # h's own last one is what the mesh has at place
+            s = g.step(i)
+            if s is not None and s.after is not None and all(s.after.counts.get(k, 0) >= n for k, n in need.items()):
+                return True
+    return False
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
     except Exception as e:
+        place = getattr(e, "place", None)
+        lost = place is not None and _lost_with_join(h, place, at["states"])    # asked before the states are put right
         if at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
                     _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
                                                    "object_mode": True}, {})
             _put_right(h, at)
-        if getattr(e, "place", None) is None:
+        if not lost:
             raise
-        # the step is of another shape than the mesh has: another list recorded that change (a join on a shared mesh, #499)
-        log.error_once(("jump_step", h.uid, e.place), f"step {e.place + 1} doesn't fit the mesh: {e}", e)
-        tell(WALL_TEXT.format(way="back", n=e.place + 1) if pos < h.cursor else WALL_TEXT.format(way="forward", n=e.place))
+        log.error_once(("jump_step", h.uid, place), f"step {place + 1} doesn't fit the mesh: {e}", e)
+        tell(WALL_TEXT.format(way="back", n=place + 1) if pos < h.cursor else WALL_TEXT.format(way="forward", n=place))
         return {}
 
 

@@ -368,6 +368,25 @@ def test_a_copy_sculpted_first_gets_its_own_list_when_it_moves():
     assert hint("Head.001") == "Head", hint("Head.001")
 
 
+def another_error(h, place, before):
+    """The same step asks for points no join ever gave the mesh: that is a fault, and goes on as an error. 1 if so."""
+    e, at = h.entries[place], h.cursor
+    e.pack()
+    whole, bad = e.blob, e.load()
+    d = next(d for d in bad.deltas if d.idx.size)
+    d.idx = d.idx + np.uint32(10_000_000)
+    e.step = bad
+    e.pack()
+    try:
+        runtime.goto(bpy.context, 0)
+    except ValueError:
+        assert h.cursor == at and state() == before, "the error left the position and the mesh apart"
+        return 1
+    finally:
+        e.step, e.blob = None, whole
+    return 0
+
+
 def test_a_jump_stops_where_a_join_changed_the_shared_mesh():
     """A linked copy joined with another object with history, then strokes on both: the sliders say where they stop
     (#499) instead of failing, and nothing changes or is lost."""
@@ -389,7 +408,7 @@ def test_a_jump_stops_where_a_join_changed_the_shared_mesh():
     states = {n: runtime._STATES[runtime.obj_uid(bpy.data.objects[n])].counts for n in ("Head", "Head.001")}
     ROWS.append(f"after the join: {len(bpy.data.objects['Head'].data.vertices)} vertices, states {states}")
     strokes(s, "Head", "Head.001")
-    kept, stopped = set(made()), 0
+    kept, stopped, other = set(made()), 0, 0
     for n in ("Head", "Head.001"):
         activate(bpy.data.objects[n])
         h, before = runtime.history_of(bpy.data.objects[n]), state()
@@ -402,10 +421,12 @@ def test_a_jump_stops_where_a_join_changed_the_shared_mesh():
             stopped += 1
             assert h.cursor == at and state() == before, f"{n}: the jump stopped and changed something"
             assert runtime._TOLD[0].startswith("You can't go back past step "), runtime._TOLD[0]
+            other += another_error(h, int(runtime._TOLD[0].split("step ")[1].split(".")[0]) - 1, before)
         runtime.goto(bpy.context, at)
         settle()
         assert h.cursor == at and set(made()) == kept, f"{n}: a step is lost"
     assert stopped, "no jump stopped: #499 is cured for joins, ask for the shapes here"
+    assert other == stopped, "a step that asks for points no join ever gave was answered as if a join had taken them"
 
 
 if __name__ == "__main__":
