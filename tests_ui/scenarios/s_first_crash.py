@@ -72,7 +72,7 @@ def all_back(d, exp, how, crashed=True):
     states, total, i, said = exp["states"], exp["total"], C.info(d), notes()
     n = len(states) - 1
     pos, text = ((n, f"{total} unsaved steps were brought back") if crashed
-                 else (0, f"{total} unsaved steps were found and brought back, ahead on the slider"))
+                 else (0, f"{total} unsaved steps of this file were found and brought back, ahead on the slider"))
     d.check(f"{how}: every step is back, and a message says so",
             i is not None and i["len"] == n and i["pos"] == pos and S._state(d) == states[pos]
             and any(text in t for t in said), (i, S._state(d), states, said))
