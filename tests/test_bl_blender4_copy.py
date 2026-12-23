@@ -455,6 +455,54 @@ STATES = {        # 4.5 reads the older save, 5 the newer one, both read the sam
 }
 
 
+def test_a_record_that_cannot_be_renamed_stays_and_one_kept_before_too():
+    """Another program holds the crash record that is to be set aside: the opening goes on, no record loses a byte and
+    the person is told again next time. Once it can be renamed it takes a free name; what was kept before stays."""
+    path = opened()
+    _step(4.0)
+    bpy.ops.wm.save_mainfile()
+    recs = {}
+    for which in ("older", "newer", "same"):
+        shutil.copy(path, f"{path}.{which}")
+    for kind, xs in (("one", (9.0,)), ("two", (7.0, 8.0))):
+        _drop_records(path)
+        _open_as(path, "newer")
+        for x in xs:
+            _step(x)
+        persistence.drain_journal_writer()
+        persistence._J["journal"].flush()
+        with open(persistence._J["path"], "rb") as fh:
+            recs[kind] = fh.read()
+    made = steps()
+
+    def held(*_a):
+        raise PermissionError(13, "held by another program")
+    real, stem = os.rename, _record(path, False)[:-4]
+    for kinds in (("one", "two"), ("two", "one")):
+        for which in ("older", "newer", "same"):
+            _drop_records(path)
+            for beside, kind in zip((False, True), kinds, strict=True):
+                with open(_record(path, beside), "wb") as fh:
+                    fh.write(recs[kind])
+            for n in (1, 2, 4):
+                with open(f"{stem}-kept{n}.hsj", "wb") as fh:
+                    fh.write(b"before %d" % n)
+            for rename in (held, held, real):
+                os.rename = rename
+                try:
+                    _open_as(path, which)
+                finally:
+                    os.rename = real
+                assert steps() == made and _told().count(persistence.TWO_LEFT_TEXT) == 1, (kinds, which, _told())
+                shorter = _record(path, kinds[1] == "one")
+                there = os.path.isfile(shorter)
+                assert there == (rename is held), (kinds, which, there)
+                if there:
+                    with open(shorter, "rb") as fh:
+                        assert fh.read() == recs["one"], (kinds, which, "changed")
+            assert _kept(path) == [b"before 1", b"before 2", recs["one"], b"before 4"], (kinds, which)
+
+
 def test_every_opening_finds_its_record_and_leaves_none_behind():
     path, _made = _interrupted_in_blender_5()
     shutil.copy(path + ".newer", path + ".same")
@@ -699,6 +747,7 @@ for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
           test_a_step_brought_back_before_an_outside_change_is_still_told,
           test_a_record_that_holds_one_thing_done_is_used_and_stays,
           test_two_records_of_one_save_lose_no_step_without_a_word,
+          test_a_record_that_cannot_be_renamed_stays_and_one_kept_before_too,
           test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
           test_removing_the_data_removes_both_records, test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
