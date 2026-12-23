@@ -202,10 +202,15 @@ class suspended:
         _SUSPEND[0] -= 1
 
 
+# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
+# is written on the main thread there.
+MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+
+
 def step_payload(entry):
     """The journal payload of a step: a function giving its bytes, with `.size` (the step's size as it is held)
     for the journal to decide where to encode it (R079: a big step's record is encoded and written on a helper
-    thread). The step is taken now: the packer may pack the entry meanwhile."""
+    thread), and `.on_main` where that thread isn't safe. The step is taken now: the packer may pack the entry meanwhile."""
     st, blob = entry.step, entry.blob
 
     def fn():
@@ -214,6 +219,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
 
@@ -777,9 +783,9 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
     """D43: Blender only takes weights from 0 to 1: the state keeps what Blender now holds, so the
     clamping is never recorded as a change."""
     clamped = False
-    for k, arr in st.light.items():
+    for k in list(st.light):
         if k.startswith(meshio.VG_PREFIX):
-            clamped |= meshio.clamp_weights(arr)
+            clamped |= meshio.clamp_weights(st._ensure(k))
     uid = obj_uid(obj)
     if clamped:
         WEIGHTS_CLAMPED.add(uid)
@@ -1616,11 +1622,11 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
         return None
     now, old, theirs = st.light, was.arrays, ost.light
     if not st.removed and ost.counts == st.counts == was.counts and not any(
-            k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
+            k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
-            theirs[k][i] = now[k][i]
+            ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
         return ost
     h = _REG.history_for(owner)
     mine = ost.arrays
@@ -2754,7 +2760,7 @@ def _ready(h, u, ob, saved, old, left) -> bool:
     if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
                            or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):
         return False
-    return _take(left, es) and all(h.step(i) is not None for i in range(c, n))
+    return _take(left, es) and all(_note_names(h, i) for i in range(c, n))
 
 
 def _after_all(h, left) -> bool:
@@ -2770,23 +2776,86 @@ def _after_all(h, left) -> bool:
     return h.cursor == len(h.entries)
 
 
-def _take_back_missing(back, st) -> None:
+_NAMED: dict = {}       # filled by _note_names, emptied when the opening is done
+
+
+def _note_names(h, i) -> bool:
+    """_NAMED[h's entry i] = [(mesh, an object that uses it, did the step add that object?)]. False: it can't be read.
+    _ready reads the steps ahead anyway, and _mesh_users then doesn't unpack them again."""
+    step = h.step(i)
+    if step is None:
+        return False
+    e, out = h.entries[i], []
+    for r in step.records or ():
+        for path, (a, b) in r.changes.items():
+            if path.startswith("body:"):
+                out += [(x.get("data") if isinstance(x, dict) else None, path[5:], a is datarec.MISSING) for x in (a, b)]
+            elif path == "data":
+                out += [(x, e.target, False) for x in (a, b) if isinstance(x, str)]
+    _NAMED[e] = out
+    return True
+
+
+def _mesh_users(scene, added, left) -> dict | None:
+    """#497: {mesh: ids of the objects that use it}: those in the file, in any scene and also hidden, and those the steps
+    have since the first of added came (deleted again, or on another mesh by now). None: some of it can't be read."""
+    out: dict = {}
+    for ob in bpy.data.objects:
+        if ob.type == "MESH":
+            out.setdefault(idmap.uid_of(ob.data), set()).add(idmap.uid_of(ob))
+    added, first = set(added), len(scene.entries)
+
+    def look(h, at) -> bool:
+        new = [i for i in at if h.entries[i] not in _NAMED]
+        # a copy of left: only a limit, the steps ahead are paid for already
+        if new and not (_take(list(left), [h.entries[i] for i in new]) and all(_note_names(h, i) for i in new)):
+            return False
+        for i in at:
+            for mesh, u, came in _NAMED[h.entries[i]]:
+                out.setdefault(mesh, set()).add(u)
+                if came:
+                    added.discard(u)
+        return True
+    while added and first:
+        first -= 1
+        if not look(scene, [first]):
+            return None
+    if added:
+        return None
+    since = scene.entries[first].seq
+    for h in _REG.histories.values():
+        # a step that changes a mesh can have the change to another mesh too: its extra says so
+        if not look(h, [i for i, e in enumerate(h.entries) if e.seq > since and (
+                e.kind == DATA or (e.meta.get("extra") or {}).get("mesh"))]):
+            return None
+    return out
+
+
+def _take_back_missing(back, scene, st, left) -> None:
     """#459: objects the steps ahead added (st: their scene, at its end) aren't in the file. One step takes back their own
     steps, so that the scene's step takes them away as the step that added them has them."""
+    gone = {}
     for h in list(back):
         u, es = h.members[0], h.entries[h.cursor:]
         if not es or idmap.find(u) is not None or u not in st.values.get(("scene", "objects"), ()):
             continue
         if ("scene", f"body:{u}") not in st.values:       # deleted without Hindsight: nothing has it, its steps stay
             continue
+        gone[h] = u, es
+    meshes = any(e.kind != DATA for _u, es in gone.values() for e in es)
+    users = _mesh_users(scene, [u for u, _es in gone.values()], left) if meshes else None
+    for h, (u, es) in gone.items():
         try:
-            _take_back(h, u, es, st)
+            mesh = (st.values["scene", f"body:{u}"] or {}).get("data")
+            _take_back(h, u, es, st, alone=users is not None and users.get(mesh, set()) <= {u})
         except Exception as e:
             del back[h]                     # it stays before its steps, which is how the scene's step has it
             log.error_once(("outside_missing", str(e)), f"could not take back the steps of an object: {e}", e)
 
 
-def _take_back(h, u, es, st) -> None:
+def _take_back(h, u, es, st, alone) -> None:
+    """alone: no other object has its mesh. Else (#497) the weights and shape keys that the step which added it has can be
+    older than what its own steps start from, so they stay out."""
     was, now = {}, {}
     for i in range(h.cursor, len(h.entries)):
         for r in h.step(i).records or ():
@@ -2799,10 +2868,13 @@ def _take_back(h, u, es, st) -> None:
     step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=u, time=time.time(), kind=DATA,
                 records=[DataChange(a, u, ch) for a, ch in sorted(by.items())])
     if any(e.kind != DATA for e in es):
-        end = MeshState({}, {})
-        end.set_snapshot(st.snaps[u])
+        end, snap = MeshState({}, {}), st.snaps[u]
+        if not alone:
+            snap = Snapshot(dict(snap.counts), {k: a for k, a in snap.arrays.items()
+                                                if not k.startswith((meshio.VG_PREFIX, meshio.SK_PREFIX))})
+        end.set_snapshot(snap)
         _play_alone(h, u, end, h.cursor, len(h.entries))
-        step.kind, step.before, step.after = TOPO, end.to_snapshot(), st.snaps[u]
+        step.kind, step.before, step.after = TOPO, end.to_snapshot(), snap
     _append_outside(h, _number(step))
 
 
@@ -2881,7 +2953,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                     datarec._state(u).values = now
                 return outside or bool(changes)     # not changed: it stays where it is, and nothing is lost
             if back and isinstance(ob, bpy.types.Scene):
-                _take_back_missing(back, datarec._state(u))
+                _take_back_missing(back, h, datarec._state(u), left)
         if old and h is not None and h.enabled and h.held() and _values_changed(old, datarec.capture(ob)):
             _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             datarec._state(u).values = datarec.capture(ob)
@@ -2925,6 +2997,7 @@ def check_outside_changes(saved: dict) -> None:
     try:
         _check_each(saved, left, changed, copy, back, same, outside)
     finally:
+        _NAMED.clear()
         OP_GROUP[0] = was
         for h in paused:
             h.enabled = False
