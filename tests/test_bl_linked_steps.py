@@ -6,15 +6,16 @@ goes to the start, the middle and the end, and takes the last jump back with Ble
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import functools
+import re
 import traceback
 import types
 from unittest import mock
-import bmesh
 import bpy
+import bmesh        # after bpy: the bpy module brings it
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, joinsep, runtime, ui_menu
+from hindsight.bl import datarec, header, joinsep, runtime, ui_menu, ui_panel
 
 C = bpy.context
 KINDS = ("strokes", "edit", "values", "modifier")
@@ -209,11 +210,23 @@ def labels(name):
     return [str(e.meta.get("label")) for e in h.entries]
 
 
-def menu_says(name):
-    activate(bpy.data.objects[name])
-    layout = mock.MagicMock()
-    ui_menu.HINDSIGHT_MT_history.draw(types.SimpleNamespace(layout=layout), C)
-    return [c.kwargs["text"] for c in layout.label.call_args_list]
+def hint(name):
+    """The object that the menu, the sidebar tab and the header's popover name as the one with the strokes on this
+    object's mesh, in Object and in Sculpt Mode. All six say the same; None: no such line."""
+    ob, said = bpy.data.objects[name], []
+    activate(ob)
+    for mode in ("SCULPT", "OBJECT"):
+        H.enter(ob, mode)
+        for place in (ui_menu.HINDSIGHT_MT_history, ui_panel.VIEW3D_PT_hindsight, header.VIEW3D_PT_hindsight_popover):
+            layout = mock.MagicMock()
+            for part in ("row", "column", "box", "split"):
+                getattr(layout, part).return_value = layout
+            place.draw(types.SimpleNamespace(layout=layout), C)
+            text = " ".join(c.kwargs.get("text", "") for c in layout.label.call_args_list)
+            found = re.search(r"Strokes on this shared mesh are in the history of (\S+)\.( |$)", text)
+            said.append((mode, place.__name__, found and found[1]))
+    assert len({s[2] for s in said}) == 1, said
+    return said[0][2]
 
 
 def alt_d(s, place):
@@ -248,12 +261,12 @@ def test_a_slider_moves_its_own_object_only():
     alt_d(s, (0, 3, 1))
     for y in (4, 5, 6):
         move(s, "Head.001", (0, y, 1))
+    assert hint("Head.001") is None and hint("Head") is None       # no strokes yet
     shapes = strokes(s, "Head.001", "Head.001")
     final = state()
     assert labels("Head") == ["Change", "Draw", "Draw"], labels("Head")
     assert labels("Head.001") == ["Change"] * 3, labels("Head.001")
-    assert menu_says("Head.001") == ["Strokes on this shared mesh are in the history of Head."], menu_says("Head.001")
-    assert menu_says("Head") == [], menu_says("Head")
+    assert hint("Head.001") == "Head" and hint("Head") is None
     activate(bpy.data.objects["Head"])
     for pos, at, shape in ((2, 1, 1), (1, 1, 0), (0, 0, 0), (3, 1, 2)):
         s.jump(pos, f"Head to {pos}")
@@ -266,7 +279,7 @@ def test_a_slider_moves_its_own_object_only():
         now = state()
         assert now["Head.001"][0] == (0, y, 1) and now["Head"] == final["Head"], (pos, now["Head.001"][0], now["Head"][0])
     runtime.set_global(C, True)
-    assert menu_says("Head.001") == []
+    assert hint("Head.001") is None
     n = s.length()
     for pos in (n - 2, 0, n):
         s.jump(pos, f"global to {pos}")

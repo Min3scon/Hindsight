@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import bpy
 
 from hindsight.core import types as T
-from hindsight.bl import filtering, prefs, ui_panel
+from hindsight.bl import filtering, header, prefs, ui_menu, ui_panel
 
 _tests = []
 
@@ -371,6 +371,8 @@ def test_panels_registered():
 
 
 class FakeRuntime:
+    elsewhere = None
+
     def __init__(self, hist=None, raise_all=False, warnings=(), recording=True, uid="u1", info=None):
         self.hist, self.raise_all, self.warn = hist, raise_all, list(warnings)
         self.recording, self.uid = recording, uid
@@ -402,6 +404,10 @@ class FakeRuntime:
     def obj_uid(self, obj):
         self._chk()
         return self.uid
+
+    def strokes_elsewhere(self, obj):
+        self._chk()
+        return self.elsewhere
 
     def memory_stats(self):
         self._chk()
@@ -564,6 +570,37 @@ def test_record_everything_switches_and_other_objects():
         bpy.data.objects.remove(empty)
         me = mesh.data
         bpy.data.objects.remove(mesh)
+        bpy.data.meshes.remove(me)
+
+
+@test
+def test_strokes_in_another_objects_history_long_name():
+    """#513: the line that names the object with the strokes on a shared mesh is wrapped, never cut off, in the
+    sidebar tab, the popover and the menu, with and without steps of the object's own."""
+    scene = bpy.context.scene
+    ob = bpy.data.objects.new("Copy test", bpy.data.meshes.new("Copy test"))
+    ctx = SimpleNamespace(scene=scene, active_object=ob, view_layer=bpy.context.view_layer,
+                          preferences=bpy.context.preferences, window_manager=bpy.context.window_manager,
+                          region=None, area=None)
+    name = "Head_" + "x" * 58
+    text = f"Strokes on this shared mesh are in the history of {name}."
+    places = (ui_panel.VIEW3D_PT_hindsight, header.VIEW3D_PT_hindsight_popover, ui_menu.HINDSIGHT_MT_history)
+    orig = ui_panel._rt
+    try:
+        for hist in (None, SimpleNamespace(entries=[1] * 3, cursor=2)):
+            rt = FakeRuntime(hist)
+            ui_panel._rt = lambda: rt
+            for place in places:
+                rt.elsewhere = name
+                lines = draw_panel(place, ctx).texts()
+                assert text.replace(" ", "") in "".join(lines).replace(" ", ""), (place, lines)
+                assert max(map(len, lines)) <= 60, (place, lines)
+                rt.elsewhere = None
+                assert "shared mesh" not in _joined(draw_panel(place, ctx)), place
+    finally:
+        ui_panel._rt = orig
+        me = ob.data
+        bpy.data.objects.remove(ob)
         bpy.data.meshes.remove(me)
 
 
