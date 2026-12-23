@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [ef7d75f3, v2/version-jump, price]
+        side: [v2/version-jump]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -36,7 +36,7 @@ jobs:
             for r in 1 2 3; do for v in 4.2 5.3; do for s in base side; do run ../$s $v price-$v-$s-$r x; done; done; done
           else
             run ../base 4.2 make make $F/4.2
-            run ../side 4.2 in-4.2 check $F/4.2 & run ../side 5.0 in-5.0 check $F/4.2 & wait
+            for v in 4.2 5.0 5.3; do run ../base $v base-in-$v check $F/4.2 & run ../side $v here-in-$v check $F/4.2 & wait; done
           fi
           rm -f logs/exe-* logs/inst-*
           grep -H "^BAD around" logs/*.log | cut -c1-200
