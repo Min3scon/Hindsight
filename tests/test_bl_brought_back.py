@@ -27,8 +27,9 @@ def left_out(name):
     C.scene.collection.children.link(c)
     c.objects.link(bpy.data.objects[name])
     datarec.finish_operation("Collection")
-    was, filtering.listed_collections = filtering.listed_collections, lambda scene: [c]
+    was, filtering.listed_collections = filtering.listed_collections, lambda scene: [bpy.data.collections["Out"]]     # Blender's undo makes it anew
     C.scene.hindsight.filter_mode = 'BLACKLIST'
+    bpy.ops.ed.undo_push(message="Filter")
     try:
         assert runtime.is_excluded(bpy.data.objects[name])
         yield
@@ -82,6 +83,21 @@ def test_deleted_while_left_out():
         d.change("location")
         with left_out("Ball"):
             resize()
+            delete("Ball")
+        go(size() - 1, True)
+        assert scale() == 3, f"scale {scale()}"
+
+
+def test_changed_while_left_out_undone_and_redone_then_deleted():
+    """Blender's redo brings back a size no step has, and the object is deleted with it"""
+    with desk() as d:
+        d.check = lambda *a: None       # it is at no position here: changed while left out
+        d.change("location")
+        with left_out("Ball"):
+            resize()
+            d.native("undo")
+            d.native("redo")
+            assert scale() == 3
             delete("Ball")
         go(size() - 1, True)
         assert scale() == 3, f"scale {scale()}"

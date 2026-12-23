@@ -1213,6 +1213,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                    if isinstance(body, dict):          # #500: the step its own history stands at (_at_their_steps)
+                        own = rt.reg().history_for(ou)
+                        body = dict(body, at=own._id(own.cursor) if own is not None else 0)
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                     else:
@@ -1448,25 +1451,27 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
-    _at_their_steps(away)
+    _at_their_steps(away, st)
 
 
-def _at_their_steps(uids) -> None:
-    """#467: objects a jump has just brought back. The step that has them back has the values of when it was made, and
-    their own history can stand at another step by now (deleted at step 1, step 2 back by Blender's undo): they get
-    that step's values. Left as they came, the difference would be recorded as the user's and drop the undone steps."""
+def _at_their_steps(uids, scene: MeshState) -> None:
+    """#467, #500: objects a jump has just brought back, with the values they left with. Their own history stands where it
+    stood then: they stay as they came, and what no step has is recorded after the last one. It was moved since (deleted
+    at step 1, step 2 back by Blender's undo): they get the values of the step it is at now."""
     rt = _rt()
     for uid in uids:
         idb, st, h = idmap.find(uid), rt._STATES.get(uid), rt.reg().history_for(uid)
         if idb is None or st is None or not st.values or uid in _STRAYED or is_linked(idb):
             continue
-        # not where the values on screen may be the user's own: not recorded, or left by Blender's undo
-        if h is None or not h.enabled or h.held() or h.away() or rt.is_excluded(idb):
+        body = scene.values.get(("scene", f"body:{uid}"))
+        at = body.get("at") if isinstance(body, dict) else None     # None: a step of an older build
+        if h is None or at is None or not h.enabled or h.held():
             continue
-        if uid in _EXCLUDED:
-            h.off[uid] = st.values      # changed while left out, then deleted: that stays, and is recorded after the last step
-            continue
-        _write_off(idb, st)
+        if at != h._id(h.cursor):
+            _write_off(idb, st)
+            h.off.pop(uid, None)
+        elif _off(st, capture(idb)):
+            h.off[uid] = st.values
 
 
 def _write_off(idb, st: MeshState) -> None:
