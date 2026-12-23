@@ -26,6 +26,14 @@ def run(d):
     def say(text):
         os.write(said, (text + "\n").encode())     # at once: a crash loses what print still holds
 
+    undone = [0]
+
+    @bpy.app.handlers.persistent
+    def count(*_a):
+        undone[0] += 1                             # Blender's own undo ran: a round without it proves nothing
+        say(f"undo_post {undone[0]}")
+
+    bpy.app.handlers.undo_post.append(count)
     if d.args.get("reader"):
         bpy.app.handlers.undo_post.append(_reader)
     walk = d.args.get("walk")
@@ -38,6 +46,8 @@ def run(d):
     for t in range(rounds):
         C.fresh_sphere(d, segments=48, rings=24)
         yield 0.6
+        if hasattr(bpy.context.scene, "hindsight"):
+            bpy.context.scene.hindsight.use_global = t % 3 != 2     # off: Ctrl+Z stops at the start of the history
         C.frame_view(d)
         yield 0.5
         with d.override():
@@ -60,14 +70,16 @@ def run(d):
         for k in (1, 2):
             yield from d.drag(reg, C.stroke_pts(reg, k, n=9), step_wait=0.012)
             yield 0.02
-        for n in range(10):
+        before = undone[0]
+        for n in range(int(d.args.get("presses", "10"))):
             d.key("Z", ctrl=True, x=x, y=y)
-            yield 0.03
+            yield 0.03 if t % 2 else 0.15
             if walk:
                 say(f"round {t} undo {n}")
                 gc.collect()
         yield 1.0
-        d.check(f"round {t}: the object was added and Ctrl+Z took it away", added == 2 and len(bpy.data.objects) < 2 or
-                [o.name for o in bpy.data.objects] != ["Blob", "Sphere"], (added, [o.name for o in bpy.data.objects]))
-        say(f"round {t} done {added} {[o.name for o in bpy.data.objects]}")
+        d.check(f"round {t}: the object was added", added == 4, added)
+        if t % 3 != 2:
+            d.check(f"round {t}: Ctrl+Z reached Blender's own undo", undone[0] > before, undone[0] - before)
+        say(f"round {t} done {added} undo_post {undone[0] - before} {[o.name for o in bpy.data.objects]}")
     d.check("all rounds went through", True)
