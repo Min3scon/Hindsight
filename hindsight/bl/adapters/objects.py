@@ -286,12 +286,9 @@ def _recreate_object(scene, uid, body, snap):
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
-        from .. import meshio
-        data = bpy.data.meshes.new(body.get("data_name") or body.get("name") or "Mesh")
-        meshio.write_snapshot(data, snap)
-        if body.get("data"):
-            data[idmap.UID_PROP] = body["data"]
-            idmap.note(data, body["data"])
+        from .. import datarec
+        data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
+                                 body.get("mesh"))
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again

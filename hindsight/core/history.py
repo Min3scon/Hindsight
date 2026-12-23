@@ -34,7 +34,7 @@ class MeshState:
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
         self.counts = dict(counts)
-        self._arrays = arrays         # key -> flat native array (owned, not copied)
+        self._arrays = dict(arrays)   # key -> flat native array, not copied: read-only where a step holds it (_ensure)
         self._topo = None             # R069: {topology key: topopack.pack_array(...)} while packed
         self.removed = set()          # keys whose attribute must be deleted from the mesh
         self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
@@ -141,8 +141,8 @@ class MeshState:
             domain = split_key(key)[1]
             arr = np.zeros(int(self.counts[domain]) * key_width(key), dtype=key_dtype(key))
             arrays[key] = arr
-        elif not arr.flags.c_contiguous:
-            arr = np.ascontiguousarray(arr)
+        elif not (arr.flags.c_contiguous and arr.flags.writeable):     # read-only: a step holds it too (#497)
+            arr = np.array(arr, order="C")
             arrays[key] = arr
         return arr
 
