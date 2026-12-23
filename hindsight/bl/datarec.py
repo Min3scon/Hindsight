@@ -1463,6 +1463,9 @@ def _at_their_steps(uids) -> None:
         # not where the values on screen may be the user's own: not recorded, or left by Blender's undo
         if h is None or not h.enabled or h.held() or h.away() or rt.is_excluded(idb):
             continue
+        if uid in _EXCLUDED:
+            h.off[uid] = st.values      # changed while left out, then deleted: that stays, and is recorded after the last step
+            continue
         _write_off(idb, st)
 
 
@@ -1981,6 +1984,8 @@ def mark(uid: str, mesh: bool) -> None:
 def put_back(h) -> None:
     """Before a jump: the recorded values of the cursor, where Blender's undo left others."""
     for uid in list(h.off):
+        if h.off[uid] is _state(uid).values:
+            continue                    # _at_their_steps left them: not Blender's undo
         idb = idmap.find(uid)
         if idb is not None:
             _write_off(idb, _state(uid))
