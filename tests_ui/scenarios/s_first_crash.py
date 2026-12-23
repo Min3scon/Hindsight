@@ -36,19 +36,24 @@ def make(d, folder, autosave=False):
     yield 0.6
     states, auto = [S._state(d)], []
     pattern = os.path.join(os.path.dirname(bpy.app.tempdir.rstrip("/\\")), f"*{os.getpid()}_autosave.blend")
-    while len(states) < 4 or (autosave and not auto and time.time() - began < 180):
+    while len(states) < 4 or (autosave and time.time() - began < 100):
         yield from C.real_stroke(d, (len(states) - 1) % 3)
         states.append(S._state(d))
-        if autosave and len(states) > 3:
-            yield 8.0                       # in Sculpt Mode Blender may wait for the next stroke with it
-            auto = glob.glob(pattern)
+        if autosave:
+            yield 8.0
     n, i = len(states) - 1, C.info(d)
+    # one more than the strokes: the sphere is added in the same moment as the save, and its step is made after it
+    total = sum(len(h.entries) for h in C.mod("runtime").reg().all())
     d.check("saved without a step, then at least three strokes, a step for each",
-            bare and i is not None and i["len"] == n >= 3 and len(set(states)) > 3, (bare, i, states))
+            bare and i is not None and i["len"] == n and len(set(states)) > 3, (bare, i, states))
     if autosave:
+        C.set_mode(d, "OBJECT")             # one that is due in Sculpt Mode is written on leaving it
+        while not auto and time.time() - began < 180:
+            yield 2.0
+            auto = glob.glob(pattern)
         d.check("Blender wrote its autosave", len(auto) == 1, (pattern, auto))
     with open(os.path.join(folder, "expected.json"), "w", encoding="utf-8") as fh:
-        json.dump({"states": states, "file": path, "auto": auto}, fh)
+        json.dump({"states": states, "file": path, "auto": auto, "total": total}, fh)
     yield 0.3
     d.crash_now()
 
@@ -57,17 +62,20 @@ def notes():
     return [t for _sev, t in C.mod("runtime").load_notes]
 
 
-def all_back(d, states, how):
-    """Every step is there, and the slider shows the mesh after each."""
+def all_back(d, exp, how, crashed=True):
+    """Every step is there, and the slider shows the mesh after each. After a crash they are played, else ahead."""
     with d.override():
         bpy.context.view_layer.objects.active = bpy.data.objects.get("Blob") or bpy.context.active_object
     C.frame_view(d)
     C.set_mode(d, "SCULPT")
     yield 0.6
-    n, i, said = len(states) - 1, C.info(d), notes()
+    states, total, i, said = exp["states"], exp["total"], C.info(d), notes()
+    n = len(states) - 1
+    pos, text = ((n, f"{total} unsaved steps were brought back") if crashed
+                 else (0, f"{total} unsaved steps were found and brought back, ahead on the slider"))
     d.check(f"{how}: every step is back, and a message says so",
-            i is not None and i["len"] == n and i["pos"] == n and S._state(d) == states[n]
-            and any(f"{n} unsaved steps were brought back" in t for t in said), (i, S._state(d), states, said))
+            i is not None and i["len"] == n and i["pos"] == pos and S._state(d) == states[pos]
+            and any(text in t for t in said), (i, S._state(d), states, said))
     for pos in (0, 2, n):
         yield from C.drag_slider_to(d, pos)
         yield 0.5
@@ -82,7 +90,7 @@ def check(d, exp):
             bpy.ops.wm.open_mainfile(filepath=exp["file"])
         yield 1.5
     d.check("the file is open", os.path.samefile(bpy.data.filepath, exp["file"]), bpy.data.filepath)
-    yield from all_back(d, exp["states"], "given at the start" if given else "File > Open")
+    yield from all_back(d, exp, "given at the start" if given else "File > Open")
 
 
 def recover(d, exp):
@@ -113,7 +121,7 @@ def recover(d, exp):
     with d.override():
         bpy.ops.wm.open_mainfile(filepath=path)
     yield 1.5
-    yield from all_back(d, exp["states"], "the save before the autosave")
+    yield from all_back(d, exp, "the save before the autosave", crashed=False)
 
 
 def run(d):
