@@ -1184,12 +1184,17 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
-                    mu = body.get("data") if isinstance(body, dict) else None
-                    if mu not in read:                  # once for all objects of one mesh
-                        read[mu] = _mesh_snapshot(ou, body, through)
-                    if read[mu] is not None:
-                        snaps[ou], rest = read[mu]
-                        body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                    if body is None:    # #459: not in the file that was opened: as the step that added it has it
+                        body, snap = st.values.get(("scene", f"body:{ou}")), st.snaps.get(ou)
+                        if snap is not None:
+                            snaps[ou] = snap
+                    else:
+                        mu = body.get("data") if isinstance(body, dict) else None
+                        if mu not in read:                  # once for all objects of one mesh
+                            read[mu] = _mesh_snapshot(ou, body, through)
+                        if read[mu] is not None:
+                            snaps[ou], rest = read[mu]
+                            body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                     else:
