@@ -31,6 +31,11 @@ SCENES = {
     "a07": "g s scl g sc1 j1 del u1 u2 y1 g sc2 J0,3 sc1 g",
     "a08": "par g B g A s j2 del u1 u2 y1 g J0,3 B g",
     "a09": "par g B g s j2 all del u1 u2 J1,3 y1 g J0,4",
+    "f1": "g s fon s fdel j1,0,2 u1 g J0,3 B g",
+    "f2": "g fon k s del foff j1 g u2 y1 J0,3 A g fon r foff J0,2 g",
+    "c1": "g dup g s dup r g A s J1,4 del u1 s k save dup g J0,3",
+    "c2": "g dup g k save dup g J0,3",
+    "c3": "g dup g s k dup g J0,3",
     "b06": "g sc2 add g sc1 J0,2,0,2",
     "b07": "g sc2 add g sc1 g",
     "b09": "g s all del u1 J0,2",
@@ -234,6 +239,19 @@ class Play:
         elif t in ("ren", "nameA"):
             ctx.view_layer.objects.active.name = "Z" if t == "ren" else "A"
             bpy.ops.ed.undo_push(message="Rename")
+        elif t == "fon":
+            if "Left out" not in bpy.data.collections:
+                bpy.ops.object.move_to_collection('EXEC_DEFAULT', True, collection_index=0, is_new=True, new_collection_name="Left out")
+                ctx.view_layer.active_layer_collection = ctx.view_layer.layer_collection.children["Left out"]
+                self.notes.append(f"filter_add {bpy.ops.hindsight.filter_add('INVOKE_DEFAULT', True)}")
+            ctx.scene.hindsight.filter_mode = "BLACKLIST"
+            bpy.ops.ed.undo_push(message="Filter")
+            self.notes.append(f"left out: {[c.name for c in bpy.data.collections if c.name == 'Left out']} {ctx.scene.hindsight.filter_mode}")
+        elif t in ("foff", "fdel"):
+            ctx.scene.hindsight.filter_mode = "NONE"
+            bpy.ops.ed.undo_push(message="Filter")
+            if t == "fdel":
+                bpy.ops.object.delete('EXEC_DEFAULT', True)
         elif t == "scl":
             bpy.ops.scene.new('EXEC_DEFAULT', True, type="LINK_COPY")
         elif t == "sc2" and len(bpy.data.scenes) == 1:
@@ -253,7 +271,7 @@ class Play:
             yield from self.pick(t)
             with d.override():
                 bpy.ops.view3d.view_selected()
-        elif t in ("add", "ld", "all", "par", "ren", "nameA", "sc1", "sc2", "scl"):
+        elif t in ("add", "ld", "all", "par", "ren", "nameA", "sc1", "sc2", "scl", "fon", "foff", "fdel"):
             yield from self.mode("OBJECT")
             was = self.state()
             with d.override():

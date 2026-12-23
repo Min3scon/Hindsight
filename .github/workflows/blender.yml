@@ -101,8 +101,18 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
           HS_UI_XSHOT: "1"
         run: |
+          set +e
           python tests_ui/hs_ui.py build-ref 8df56b97 .tmp/build/base.zip
-          git diff --stat d0bf2c3e HEAD -- hindsight | tail -1
+          git diff --stat 3bc2f66c HEAD -- hindsight | tail -1
+          if [ "${{ github.event.inputs.filter }}" = undo ]; then
+            for n in 1 2; do for b in base hindsight; do
+              rm -rf .tmp/ui/undo_crash
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run undo_crash --blender ${{ matrix.version }} \
+                --zip .tmp/build/$b.zip --profile $b --fresh --geometry 0,0,1600,900 --timeout 600 --arg rounds=6 > uc.log 2>&1; rc=$?
+              tail -25 uc.log | cut -c1-400; echo "UNDO ${{ matrix.version }} $b try$n rc=$rc"; all="$all $b/$n=rc$rc"
+            done; done
+            echo "UNDOALL ${{ matrix.version }}$all"; exit 0
+          fi
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/person_all.py ${{ matrix.part }} ${{ github.event.inputs.filter && 1 || 4 }} ${{ matrix.version }} "${{ github.event.inputs.filter || 'all' }}" \
             tip=.tmp/build/hindsight.zip base=.tmp/build/base.zip
