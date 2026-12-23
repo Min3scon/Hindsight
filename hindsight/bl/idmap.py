@@ -29,12 +29,14 @@ _owner: dict = {}        # uid -> as_pointer() of the datablock that owns it thi
 # but an id property set after Blender pushed its undo step (Hindsight hands out ids after the
 # operator) isn't in that step: restore_after_undo() puts the ids back.
 _session: dict = {}
+_fresh: dict = {}        # the part of _session given() hasn't handed out yet
 
 
 def note(idb, u) -> None:
     """Remember which id this datablock carries in this session."""
     with contextlib.suppress(Exception):
-        _session[idb.session_uid] = u
+        if _session.get(idb.session_uid) != u:
+            _session[idb.session_uid] = _fresh[idb.session_uid] = u
     idx = _IDX[0]
     if idx is not None:
         # an object that got its id inside a frame (a fresh id: no other datablock has it)
@@ -43,9 +45,11 @@ def note(idb, u) -> None:
                 idx[1][u] = idb
 
 
-def session_ids() -> dict:
-    """session_uid -> id of every datablock that has one, in the order they got it. Only to read."""
-    return _session
+def given(everything: bool) -> dict:
+    """session_uid -> id, for a crash record that goes by names (#592): all of this session, or those since the last call."""
+    out = dict(_session if everything else _fresh)
+    _fresh.clear()
+    return out
 
 
 # ----------------------------------------------------------------------------- frames
@@ -342,3 +346,4 @@ def forget(session: bool = False) -> None:
     _owner.clear()
     if session:
         _session.clear()
+        _fresh.clear()

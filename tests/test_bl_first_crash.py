@@ -19,9 +19,21 @@ from tests.test_bl_two_blenders import kill, say, wait_for
 TMP = R.TMP
 PLAIN = """import sys, bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.mesh.primitive_grid_add(x_subdivisions=38, y_subdivisions=38)
-bpy.context.object.name = %r
+for name in "Other", %r:
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=38, y_subdivisions=38)
+    bpy.context.object.name = name
+if "linked" in sys.argv[-1]:
+    lib = sys.argv[-1] + ".lib.blend"
+    bpy.data.libraries.write(lib, {bpy.context.object})
+    with bpy.data.libraries.load(lib, link=True) as (_there, here):
+        here.objects = [name]
+    bpy.context.collection.objects.link(here.objects[0])
 bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
+""" % R.NAME
+AGAIN = """import sys, bpy
+bpy.ops.wm.open_mainfile(filepath=sys.argv[-1])
+bpy.data.objects[%r].location.x = 5
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1] + ".again", copy=True)
 """ % R.NAME
 
 
@@ -43,6 +55,16 @@ def child(role, path, n):
         datarec.set_tracked(ob, True)
     elif role == "renamed":
         ob.name = "Another name"
+    elif role == "swapped":
+        other = bpy.data.objects["Other"]
+        ob.name = "for now"
+        other.name = R.NAME
+        ob.name = "Other"
+    elif role == "replaced":
+        bpy.data.objects.remove(ob)
+        ob = H.make_mesh(1500, name=R.NAME)
+    elif role == "more":
+        ob = bpy.data.objects["Other"]
     H.enter(ob, "SCULPT")
     after = {"file": H.snapshot(ob)}
     for s in range(int(n)):
@@ -51,6 +73,10 @@ def child(role, path, n):
         with open(path + ".shapes", "wb") as fh:
             pickle.dump(after, fh)
         persistence.current_journal().flush()
+    if role == "autosave":          # as Blender writes it: this file's path in it, and no add-on is asked
+        for handlers in (bpy.app.handlers.save_pre, bpy.app.handlers.save_post):
+            handlers.clear()
+        bpy.ops.wm.save_as_mainfile(filepath=path[:-6] + "_1_autosave.blend", copy=True)
     say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
 
@@ -79,11 +105,29 @@ def new(tag, without_hindsight=False):
     R.setup()
     path = os.path.join(TMP, f"{tag}.blend")
     if without_hindsight:
-        script = os.path.join(TMP, "plain.py")
-        with open(script, "w") as fh:
-            fh.write(PLAIN)
-        assert python(script, path).wait(90) == 0 and os.path.exists(path)
+        plain(PLAIN, path)
+        assert os.path.exists(path)
     return path
+
+
+def plain(code, path):
+    """A Blender without Hindsight."""
+    script = os.path.join(TMP, "plain.py")
+    with open(script, "w") as fh:
+        fh.write(code)
+    assert python(script, path).wait(90) == 0
+
+
+def steps_in_records(path):
+    return [len(persistence._made_since_save(persistence._read_record(p)))
+            for p in glob.glob(glob.escape(persistence.journal_path(path, False)[:-4]) + "*.hsj")]
+
+
+def set_aside(path):
+    ob = R.interrupt(path)
+    assert count(ob) == 0, "steps of another file"
+    assert len(kept(path)) == 1, "the record isn't set aside"
+    assert persistence.OTHER_SAVE_TEXT in R.notes(), R.notes()
 
 
 def count(ob):
@@ -139,12 +183,56 @@ def test_another_file_at_the_same_path_gets_none():
     crash(path, 3)
     shutil.copy2(path, path + ".mine")
     shutil.copy2(other, path)
-    ob = R.interrupt(path)
-    assert count(ob) == 0, "steps of another file"
-    assert len(kept(path)) == 1, "the record isn't set aside"
-    assert persistence.OTHER_SAVE_TEXT in R.notes(), R.notes()
+    set_aside(path)
     shutil.copy2(path + ".mine", path)          # the file they belong to is back
     back(path, 3)
+
+
+def test_the_file_saved_again_without_hindsight_gets_none():
+    for same_time in (False, True):
+        path = new(f"again{same_time}", without_hindsight=True)
+        crash(path, 3)
+        shutil.copy2(path, path + ".mine")
+        plain(AGAIN, path)
+        with open(path + ".again", "rb") as fh:
+            data = fh.read()
+        t = os.stat(path)
+        assert len(data) <= t.st_size, "can't be made the same size"
+        with open(path, "wb") as fh:
+            fh.write(data.ljust(t.st_size, b"\0"))
+        if same_time:
+            os.utime(path, ns=(t.st_mtime_ns, t.st_mtime_ns))
+        set_aside(path)
+        shutil.copy2(path + ".mine", path)
+        back(path, 3)
+
+
+def test_a_disk_that_keeps_the_time_in_steps_of_two_seconds():
+    path = new("fat")
+    crash(path, 3)
+    t = os.stat(path).st_mtime_ns // 2_000_000_000 * 2_000_000_000
+    os.utime(path, ns=(t, t))
+    back(path, 3)
+
+
+def test_steps_stay_with_the_object_of_the_file():
+    for role in ("swapped", "linked"):
+        path = new(role, without_hindsight=True)
+        crash(path, 3, role)
+        back(path, 3)
+        assert count(bpy.data.objects["Other"]) == 0
+    path = new("replaced", without_hindsight=True)
+    crash(path, 3, "replaced")          # by a new object of the same name, which isn't in the file
+    assert count(R.interrupt(path)) == 0, "steps of another object"
+    assert sum(len(h.entries) for h in runtime.reg().all()) == 3, "steps dropped"
+
+
+def test_a_second_crash_after_steps_on_another_object():
+    path = new("more", without_hindsight=True)
+    crash(path, 3)
+    crash(path, 2, "more")
+    assert count(R.interrupt(path)) == 3
+    assert count(bpy.data.objects["Other"]) == 2
 
 
 def test_a_copy_in_another_folder_gets_none_and_the_file_keeps_them():
@@ -158,11 +246,21 @@ def test_a_copy_in_another_folder_gets_none_and_the_file_keeps_them():
 
 def test_blenders_autosave_gets_none_and_the_file_keeps_them():
     path = new("autosaved")
-    crash(path, 3)
-    auto = shutil.copy2(path, os.path.join(TMP, "autosaved_1_autosave.blend"))
-    bpy.ops.wm.recover_auto_save(filepath=auto)
+    crash(path, 0)                              # saved once more, so that the file knows its name
+    crash(path, 3, "autosave")
+    shutil.copy2(path, path + ".mine")
+    bpy.ops.wm.recover_auto_save(filepath=path[:-6] + "_1_autosave.blend")
     assert os.path.normcase(bpy.data.filepath) == os.path.normcase(path), bpy.data.filepath
     assert count(bpy.data.objects[R.NAME]) == 0, "played onto the autosave's mesh"
+    assert persistence.NO_PARTS_TEXT in R.notes(), R.notes()
+    back(path, 3)
+    bpy.ops.wm.recover_auto_save(filepath=path[:-6] + "_1_autosave.blend")
+    ob = bpy.data.objects[R.NAME]
+    H.enter(ob, "SCULPT")
+    R.stroke(ob, 9, {})
+    R.save(ob, path)                            # the person goes on from the autosave
+    assert 3 in steps_in_records(path), "the steps after the last save are gone"
+    shutil.copy2(path + ".mine", path)
     back(path, 3)
 
 

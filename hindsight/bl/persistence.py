@@ -108,9 +108,9 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file's path is left as it was. "beside" (#451): until the next save the session journals beside the journal of the
 # file's path, see _pick_record (this .blend's path, else None). "path" is the name of the file's first record,
 # journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold. "bare": see _bare_file, None for a
-# file with a history; "told": how many ids the journal has names for (_tell_ids)
+# file with a history; "told": the journal has the names of all ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
-      "hold": None, "sure": False, "bare": None, "told": 0}
+      "hold": None, "sure": False, "bare": None, "told": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -378,14 +378,23 @@ def _bare_file(path: str):
                       if idb.library is None}}
 
 
+def _sample(path: str) -> str:
+    """64 pieces of the file, spread over it: another save of the same size and time is told apart, without reading a
+    big file whole."""
+    h = hashlib.blake2b(digest_size=16)
+    with contextlib.suppress(OSError), open(path, "rb") as fh:
+        size = os.fstat(fh.fileno()).st_size
+        for at in range(0, size, max(65536, size // 64)):
+            fh.seek(at)
+            h.update(fh.read(65536))
+    return h.hexdigest()
+
+
 def _tell_ids(j: Journal) -> None:
     """Write down which datablocks of the bare file got an id since the last record."""
-    ids = idmap.session_ids()
-    if len(ids) == _J["told"]:
-        return
     names = _J["bare"]["names"]
-    new = {u: names[s] for s, u in list(ids.items())[_J["told"]:] if s in names}
-    _J["told"] = len(ids)
+    new = {u: names[s] for s, u in idmap.given(not _J["told"]).items() if s in names}
+    _J["told"] = True
     if new:
         drain_journal_writer()
         j.append("META", {"ids": new, "s": _J["sid"]})
@@ -445,7 +454,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     drain_journal_writer()
     header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
     if _J["bare"]:
-        header["file"], _J["told"] = _J["bare"]["file"], 0
+        header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
     j.flush(fsync=True)
 
@@ -1206,7 +1215,7 @@ def _offer_idle_work() -> None:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     _new_session()
-    _J["unsaved"], _J["beside"], _J["bare"] = False, None, None
+    _J["unsaved"], _J["beside"], _J["bare"], _J["told"] = False, None, None, False
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     _drop_second_copies()
@@ -1217,6 +1226,8 @@ def on_load_post(*args) -> None:
             _J["bare"] = _bare_file(path)
         else:
             _J["unsaved"] = True        # Blender's autosave of the file: later than the save its crash record goes with
+            if any(os.path.isfile(p) for p in _names(path)):
+                _note("WARNING", NO_PARTS_TEXT)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
     older_there = older_copy or _may_be_older_copy(text, (4,), tuple(bpy.data.version))      # when Blender 4.5 opens it
@@ -1228,6 +1239,7 @@ def on_load_post(*args) -> None:
         bare = Registry()
         bare.file = _J["bare"]["file"]
         if any(os.path.isfile(p) for p in _names(path, bare)):
+            bare.file = [*bare.file, _sample(path)]
             reg = bare              # #592: nothing saved to put the steps on, and a crash record to look at
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
