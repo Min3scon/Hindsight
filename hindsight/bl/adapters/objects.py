@@ -256,6 +256,9 @@ def _remake_data(body):
 
 
 def _remove_object(ob) -> None:
+    from .. import datarec, runtime
+    if runtime.IN_HANDLER[0] and datarec.TOUCHED[0] is not None:
+        datarec.TOUCHED[0] |= datarec.tracked_uids()    # nothing names what changes with it while a frame is evaluated
     with contextlib.suppress(Exception):
         if ob.mode != "OBJECT":             # also one in Edit Mode beside the active object
             with bpy.context.temp_override(object=ob, active_object=ob):

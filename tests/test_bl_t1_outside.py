@@ -632,10 +632,9 @@ def is_as(want, g, lost=()):
          for h in runtime.reg().histories.values()])
 
 
-def global_back_and_opened_again(make, p, change, new=True, lost=(), wrong=None, **k):
+def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
     """#459: global history on, the steps of make(), back to position p, saved, change() without Hindsight, opened. The
-    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was.
-    wrong: a list, for an expected failure: the positions that aren't as they were go into it, with what is_as says."""
+    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was."""
     setup()
     runtime.set_global(C, True)
     make()
@@ -661,12 +660,7 @@ def global_back_and_opened_again(make, p, change, new=True, lost=(), wrong=None,
         assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}; {positions()}"
         for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
             runtime.global_goto(C, g)
-            try:
-                is_as(saved if g == end[0] else states[g], g, lost)
-            except AssertionError as e:
-                if wrong is None:
-                    raise
-                wrong.append((again, g, str(e)))
+            is_as(saved if g == end[0] else states[g], g, lost)
         if not again:
             path = path.replace("global", "again")
             bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -960,13 +954,8 @@ def test_global_an_object_with_steps_ahead_is_deleted():
 
 
 def test_global_the_copy_with_steps_ahead_is_deleted():
-    """At position 3 the copy is in the file and has steps on both sides. Expected failure, #503: going forward again the copy
-    has another shape at 2 and 3 (at 2 to 6 before #500). Everything else is checked, and one wrong position more or less fails: then change #503, too."""
-    wrong = []
-    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",), wrong=wrong)
-    assert [w[:2] for w in wrong] == [(again, g) for again in (False, True) for g in (2, 3)], wrong
-    for _, _, said in wrong:            # the copy's shape and nothing else
-        assert re.match(r"global position \d: \['/A\.001/mesh/co: [^']*'\]; ", said), said
+    """At position 3 the copy is in the file and has steps on both sides (#503: it had another shape going forward again)."""
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",))
 
 
 def test_global_two_scenes():
