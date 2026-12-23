@@ -815,7 +815,7 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(5f, GameObject.Find("HS_BackY").transform.position.x);
             SaveAs("BackB");
             yield return Quiet();
-            string[] inFile = File.ReadAllText(Folder + "/BackB.unity").Split(new[] { "m_Name: HS_BackY" }, StringSplitOptions.None);
+            string[] inFile = System.IO.File.ReadAllText(Folder + "/BackB.unity").Split(new[] { "m_Name: HS_BackY" }, StringSplitOptions.None);
             Assert.AreEqual(1, inFile.Length - 1, "and once in the scene file");
             Assert.AreEqual(SessionState.GetString("HS_UndoRedoTests.Steps", ""), string.Join(",", Ids(SessionState.GetString("HS_UndoRedoTests.Original", ""))), "the original's steps are untouched");
         }
