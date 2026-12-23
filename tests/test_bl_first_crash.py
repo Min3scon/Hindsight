@@ -13,6 +13,7 @@ import time
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, persistence, runtime
+from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
 from tests.test_bl_two_blenders import kill, say, wait_for
@@ -37,6 +38,14 @@ bpy.data.objects[%r].location.x = 5
 bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1] + ".again", copy=True)
 """ % R.NAME
 
+TWIN = PLAIN + """
+import shutil
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1], compress=False)      # compressed, the size would tell them apart
+shutil.copy2(sys.argv[-1], sys.argv[-1] + ".twin")
+bpy.context.object.data.vertices[700].co.z += 1
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1], compress=False)
+"""
+
 
 # ------------------------------------------------------------------ the person's Blender
 def child(role, path, n):
@@ -50,6 +59,7 @@ def child(role, path, n):
         runtime.set_global(bpy.context, True)       # a record of the file while it has no name
         runtime.set_global(bpy.context, False)
         R.save(ob, path)
+    first = {}
     if role == "global":
         runtime.set_global(bpy.context, True)
     elif role == "one":
@@ -66,8 +76,19 @@ def child(role, path, n):
         ob = H.make_mesh(1500, name=R.NAME)
     elif role == "more":
         ob = bpy.data.objects["Other"]
+    elif role == "both":
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 1, {})
+        H.enter(ob, "OBJECT")
+        ob = bpy.data.objects["Other"]
+    elif role == "saved":
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 1, first)
+        R.save(ob, path)
+    elif role == "copy":
+        bpy.ops.wm.save_as_mainfile(filepath=path + ".copy.blend", copy=True)
     H.enter(ob, "SCULPT")
-    after = {"file": H.snapshot(ob)}
+    after = {"file": H.snapshot(ob), **first}
     for s in range(int(n)):
         R.stroke(ob, 20 + s, after)
     if int(n):
@@ -262,6 +283,49 @@ def test_a_save_without_steps_starts_the_record_again():
     ob = R.interrupt(path)
     assert count(ob) == 1, count(ob)
     R.check(ob, after, file_state)
+
+
+def test_two_objects_worked_on_in_one_session():
+    path = new("two", without_hindsight=True)
+    crash(path, 2, "both")
+    assert count(R.interrupt(path)) == 1
+    assert count(bpy.data.objects["Other"]) == 2
+
+
+def test_a_save_with_steps_and_strokes_after_it():
+    path = new("saved", without_hindsight=True)
+    crash(path, 3, "saved")
+    back(path, 4)
+
+
+def test_a_copy_saved_before_the_strokes():
+    path = new("copy", without_hindsight=True)
+    crash(path, 3, "copy")
+    assert count(R.interrupt(path + ".copy.blend")) == 0
+    back(path, 3)
+
+
+def test_two_saves_that_differ_in_one_vertex():
+    path = new("twin")
+    plain(TWIN, path)
+    crash(path, 3)
+    t = os.stat(path)
+    assert os.path.getsize(path + ".twin") == t.st_size, "not the same size"
+    shutil.copy2(path, path + ".mine")
+    shutil.copy(path + ".twin", path)
+    os.utime(path, ns=(t.st_mtime_ns, t.st_mtime_ns))
+    set_aside(path)
+    shutil.copy2(path + ".mine", path)
+    back(path, 3)
+
+
+def test_size_time_and_content_each_tell_a_file_apart():
+    reg, s = persistence.Registry(), 1_000_000_000
+    reg.file = [1000, 5 * s, "ab"]
+    for file, same in (([1000, 5 * s, "ab"], True), ([1000, 3 * s, "ab"], True), ([1000, 7 * s, "ab"], True),
+                       ([1001, 5 * s, "ab"], False), ([1000, 5 * s, "ac"], False), ([1000, 5 * s], False),
+                       ([1000, 3 * s - 1, "ab"], False), ([1000, 7 * s + 1, "ab"], False), (None, False)):
+        assert persist.journal_belongs(reg, [("SAVE", {"file": file}, b"")]) is same, file
 
 
 if __name__ == "__main__":
