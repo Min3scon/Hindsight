@@ -713,17 +713,20 @@ namespace Hindsight.Editor.Tests
             var lines = new List<List<string>>();
             string copy = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
             var origins = new Dictionary<string, string>();
+            void Read(string meta)
+            {
+                System.Text.RegularExpressions.Match id = IdField.Match(meta), origin = OriginField.Match(meta);
+                if (id.Success) origins[id.Groups[1].Value] = origin.Success ? origin.Groups[1].Value : id.Groups[1].Value;
+            }
+            string file = HindsightFile.PathOfScene(sceneId); // the saved steps are there, not in the journal
+            if (file != null && System.IO.File.Exists(file)) HindsightFile.Read(file).Metas.ForEach(Read);
             using (var from = new System.IO.FileStream(HindsightSceneCapture.EngineJournalPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete))
             using (var to = System.IO.File.Create(copy)) from.CopyTo(to);
             try
             {
                 using (var journal = new EngineJournal(copy))
                     foreach (EngineRecord r in journal.Read())
-                    {
-                        string header = Encoding.UTF8.GetString(r.Header);
-                        System.Text.RegularExpressions.Match id = IdField.Match(header), origin = OriginField.Match(header);
-                        if (r.Type == EngineJournal.StepRecord && id.Success) origins[id.Groups[1].Value] = origin.Success ? origin.Groups[1].Value : id.Groups[1].Value;
-                    }
+                        if (r.Type == EngineJournal.StepRecord) Read(Encoding.UTF8.GetString(r.Header));
             }
             finally { System.IO.File.Delete(copy); }
             AfterAKill(w =>
@@ -836,6 +839,30 @@ namespace Hindsight.Editor.Tests
                 w.Write(HindsightSceneEvents.Step(HindsightSceneEvents.Opened, "b", "b", "b.unity"));
                 w.Continue("a", "b", false, new FreshIds("a", "b"));
                 CollectionAssert.AreEqual(new[] { 4, 1 }, Lines(w, "b"), "no step says what it held, but its checkpoint does");
+            }
+        });
+
+        [Test]
+        public void AStateWithoutAnyStepStaysWhenItsSceneIsSavedOver() => WithJournal(4, path =>
+        {
+            byte[] held;
+            using (var w = new EngineStepWriter(path))
+            {
+                w.Baseline("b", w.StateAt("a", 3, out _)); // as after clearing the history of the open scene
+                CollectionAssert.AreEqual(new[] { 0 }, Lines(w, "b"));
+                held = w.StateAt("b", 0, out _).ToBytes();
+                for (int save = 0; save < 6; save++)
+                {
+                    string from = save % 2 == 0 ? "a" : "b", to = save % 2 == 0 ? "b" : "a";
+                    w.Continue(from, to, false, new FreshIds(from, to));
+                    CollectionAssert.AreEqual(new[] { 4, 0 }, Lines(w, to), "the state is held, once, save " + save);
+                }
+            }
+            using (var w = new EngineStepWriter(path))
+            {
+                string branch = w.BranchesOf("b").Find(b => w.StepCount("b", b) == 0);
+                Assert.IsNotNull(branch, "and it is there after a restart");
+                Assert.AreEqual(FreshIds.Without(held), FreshIds.Without(w.StateAt("b", branch, 0, out _).ToBytes()));
             }
         });
 
