@@ -74,6 +74,14 @@ namespace Hindsight.Editor
             return moved;
         }
 
+        /// <summary>The scenes and positions <see cref="Move"/> would go by, without moving anything.</summary>
+        internal void Look(int group, bool redo, Action<string, int> look)
+        {
+            var before = new List<Entry>(entries);
+            Move(group, redo, look);
+            entries = before;
+        }
+
         /// <summary>The scene's history was cleared: its steps can no longer be undone into.</summary>
         internal void Forget(string sceneId) => entries.RemoveAll(entry => entry.sceneId == sceneId);
 

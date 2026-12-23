@@ -1161,7 +1161,7 @@ namespace Hindsight.Editor.Tests
         // Pressed one after the other, each in an update of its own but before the recorder has settled: what the undo before
         // left to look at is not compared with a scene that has the next undo in it (#522).
         [UnityTest]
-        public IEnumerator QuickUndosAndRedosInSeparateUpdatesMakeNoStepAndLoseNone([Values("object", "child", "parent", "move")] string kind, [Values(0, 0.1)] double gap)
+        public IEnumerator QuickUndosAndRedosInSeparateUpdatesMakeNoStepAndLoseNone([Values("object", "child", "parent", "move")] string kind, [Values(0, 0.03, 0.1, 0.2, 0.28)] double gap)
         {
             yield return NewUntitled();
             yield return MakeObject("HS_Host");
@@ -1222,6 +1222,144 @@ namespace Hindsight.Editor.Tests
                 foreach (GameObject root in scene.GetRootGameObjects())
                     foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
                         if (t.name.StartsWith("HS_", StringComparison.Ordinal)) there.Add(t.name + "<" + (t.parent != null ? t.parent.name : "") + " " + t.localPosition.x);
+                there.Sort(StringComparer.Ordinal);
+                return string.Join(" ", there);
+            }
+        }
+
+        // Reported together with the undos before it, the change was taken for a part of them and had no step (#522).
+        [UnityTest]
+        public IEnumerator AChangeInTheSameUpdateAsTheUndosIsAStepRightAfterThem([Values(1, 3)] int undos)
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 4; i++) yield return MakeObject("HS_Same" + i);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int total = Jumps.Length(id);
+            for (int i = 0; i < undos; i++) Undo.PerformUndo();
+            Transform one = GameObject.Find("HS_Same0").transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(one, "Move");
+            one.localPosition += Vector3.right;
+            yield return Quiet();
+            int after = total - undos + 1;
+            Assert.AreEqual(after + " of " + after, Jumps.Position(id) + " of " + Jumps.Length(id), "the change's step");
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(after - 1 + " of " + after, Jumps.Position(id) + " of " + Jumps.Length(id), "after its undo");
+        }
+
+        // The rule (#522): an undo or redo, at any speed, moves the position and nothing else. Random histories, random bursts.
+        [UnityTest]
+        public IEnumerator RandomUndosAndRedosNeverAddOrRemoveAStep([Values(1, 2, 5, 17, 40, 41, 42, 43, 44, 45, 46, 47)] int seed)
+        {
+            var random = new System.Random(seed);
+            yield return NewUntitled();
+            yield return MakeObject("HS_Host");
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_R" + i);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id), made = 3, count = random.Next(6, 11);
+            var looks = new List<string> { Look() };
+            var script = new List<bool> { false }; // no Undo of its own: goes with the group before it, but stays in the scene
+            var did = new List<string>();
+            var wrong = new List<string>();
+            for (int i = 0; i < count; i++) yield return Change(random.Next(seed < 40 || i == 0 ? 9 : 11));
+            string steps = string.Join(",", Ids(id));
+            int at = count;
+            double[] gaps = { 0, 0.03, 0.1, 0.2, 0.28, -1 };
+            for (int burst = 0; burst < 4; burst++)
+            {
+                bool redo = at == 0 || at < looks.Count - 1 && random.Next(2) == 0;
+                int presses = random.Next(1, 9);
+                double gap = gaps[random.Next(gaps.Length)]; // -1: several in one update
+                did.Add((redo ? "redo " : "undo ") + presses + " gap " + gap);
+                for (int press = 0; press < presses && (redo ? at < looks.Count - 1 : at > 0); press++)
+                {
+                    if (redo) { Undo.PerformRedo(); at++; while (at < looks.Count - 1 && script[at + 1]) at++; }
+                    else { Undo.PerformUndo(); while (script[at]) at--; at--; }
+                    if (gap < 0) continue;
+                    double end = EditorApplication.timeSinceStartup + gap;
+                    do yield return null; while (EditorApplication.timeSinceStartup < end);
+                }
+                if (random.Next(4) == 0)
+                {
+                    // A real change right after the last press: one step, and what was ahead is another branch.
+                    looks.RemoveRange(at + 1, looks.Count - at - 1);
+                    script.RemoveRange(at + 1, script.Count - at - 1);
+                    yield return Change(seed < 40 ? 3 : new[] { 3, 4, 5, 7 }[random.Next(4)]);
+                    at++;
+                    steps = string.Join(",", Ids(id));
+                }
+                yield return Quiet();
+                Compare("burst " + burst, at);
+            }
+            for (int step = 0; step < looks.Count; step++)
+            {
+                Jumps.JumpTo(id, first + step);
+                yield return Quiet();
+                Compare("click " + step, step);
+            }
+            Assert.IsEmpty(wrong, "seed " + seed + ": " + string.Join(", ", did) + " | " + string.Join("; ", wrong));
+
+            IEnumerator Change(int kind)
+            {
+                Transform host = GameObject.Find("HS_Host").transform;
+                var all = new List<Transform>();
+                foreach (Transform t in Resources.FindObjectsOfTypeAll<Transform>())
+                    if (t.gameObject.scene == scene && t.name.StartsWith("HS_R", StringComparison.Ordinal)) all.Add(t);
+                all.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                if (all.Count == 0 || kind == 6 && all.Count < 2) kind = 0;
+                Transform one = all.Count > 0 ? all[random.Next(all.Count)] : host;
+                Undo.IncrementCurrentGroup();
+                switch (kind)
+                {
+                    case 0: case 1:
+                        var fresh = new GameObject("HS_R" + made++);
+                        if (kind == 1) fresh.transform.parent = host;
+                        Undo.RegisterCreatedObjectUndo(fresh, "Create");
+                        break;
+                    case 2: Undo.SetTransformParent(one, one.parent == null ? host : null, "Parent"); break;
+                    case 4: Undo.RecordObject(one.gameObject, "Rename"); one.name = "HS_R" + made++; break;
+                    case 5:
+                        if (one.TryGetComponent(out BoxCollider box)) Undo.DestroyObjectImmediate(box);
+                        else Undo.AddComponent<BoxCollider>(one.gameObject);
+                        break;
+                    case 6: Undo.DestroyObjectImmediate(one.gameObject); break;
+                    case 7: // two in one group
+                        Undo.RecordObject(one, "Two"); one.localPosition += Vector3.up;
+                        Undo.RecordObject(host, "Two"); host.localPosition += Vector3.up;
+                        break;
+                    case 8: // a held drag
+                        for (int i = 0; i < 4; i++) { Undo.RecordObject(one, "Drag"); one.localPosition += Vector3.right; yield return null; }
+                        break;
+                    case 9: case 10: new GameObject("HS_S" + made++); break; // a script's, without Undo
+                    default: Undo.RecordObject(one, "Move"); one.localPosition += Vector3.right; break;
+                }
+                did.Add("change " + kind);
+                yield return Quiet();
+                looks.Add(Look());
+                script.Add(kind > 8);
+                if (Jumps.Length(id) != first + looks.Count - 1) wrong.Add("change " + kind + ": " + Jumps.Length(id) + " steps for " + (first + looks.Count - 1));
+            }
+
+            void Compare(string when, int step)
+            {
+                int total = first + looks.Count - 1;
+                if (Jumps.Position(id) != first + step || Jumps.Length(id) != total) wrong.Add(when + ": " + Jumps.Position(id) + " of " + Jumps.Length(id) + " for " + (first + step) + " of " + total);
+                if (string.Join(",", Ids(id)) != steps) wrong.Add(when + ": other steps");
+                bool click = when.StartsWith("click", StringComparison.Ordinal);
+                string now = click ? Look() : Undoable(Look()), then = click ? looks[step] : Undoable(looks[step]);
+                if (now != then) wrong.Add(when + ": the scene is " + now + " for " + then);
+            }
+
+            string Undoable(string look) => System.Text.RegularExpressions.Regex.Replace(look, "HS_S[^H]*", "");
+
+            string Look()
+            {
+                var there = new List<string>();
+                foreach (GameObject root in scene.GetRootGameObjects())
+                    foreach (Transform t in root.GetComponentsInChildren<Transform>(true))
+                        if (t.name.StartsWith("HS_", StringComparison.Ordinal))
+                            there.Add(t.name + "<" + (t.parent != null ? t.parent.name : "") + " " + t.localPosition.x + " " + t.localPosition.y + (t.GetComponent<BoxCollider>() != null ? " box" : ""));
                 there.Sort(StringComparer.Ordinal);
                 return string.Join(" ", there);
             }

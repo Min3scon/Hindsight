@@ -91,7 +91,9 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
-        private static bool undoMixed;   // several reported together, some of a recorded group and some not (#522)
+        private static bool undoMixed;   // the scene also holds what no step has yet: compared with the recorded state (#522)
+        private static bool undoOther;   // one of this update's undos had no step: what the report shows is its
+        private static bool undoTaken;   // taken in at the event: what the report still shows is a change made since
         private static int redoneRest = -1; // the redone group, when a part of it had no step yet
         private static int operationSerial;
         private static double lastEventAt;
@@ -980,14 +982,23 @@ namespace Hindsight.Editor
             {
                 // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
                 // What the undone group had changed and no step has yet (a held drag, dragged on after a rest) goes with
-                // the undo: compared now it would be a step back that nobody made (#522). So does what such an undo of the
-                // same update still has to be judged by.
-                bool rest = pending && !jump && (undoOpen ? undoMixed : !redo && pendingGroup >= group);
+                // the undo: compared now it would be a step back that nobody made (#522).
+                bool rest = pending && !jump && !redo && pendingGroup >= group;
+                var touched = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                if (!jump) HindsightUndoSteps.instance.Look(group, redo, (sceneId, step) =>
+                {
+                    if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
+                    string branch = writer.BranchOf(sceneId);
+                    if (!touched.TryGetValue(sceneId, out HashSet<string> ids)) touched[sceneId] = ids = new HashSet<string>(StringComparer.Ordinal);
+                    ids.UnionWith(writer.ObjectsBetween(sceneId, branch, writer.Position(sceneId), branch, redo ? step : step - 1));
+                });
+                // The scene has this undo in it already: what it touched can't tell any more what was changed before it.
+                bool overlaps = pending && !rest && DropMarks(touched);
                 if (!rest) CommitPending();
                 operationSerial++;
                 undoSerial = operationSerial;
                 if (rest) pendingSerial = undoSerial;
-                bool together = undoOpen, before = undoMatched;
+                bool together = undoOpen;
                 // Unity reports what its undo changed in the next frame, sometimes after starting another group.
                 undoOpen = true;
                 EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
@@ -998,15 +1009,74 @@ namespace Hindsight.Editor
                     writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
                     HistoryChanged?.Invoke();
                 }) > 0;
-                // Unity reports the undos and redos of one update together, after the last one: one without a step (a
-                // selection change) must not turn the others' changes into a step (#522).
-                undoMixed = together && (undoMixed || matched != before);
                 // Unity's redo brings that rest back: it gets its step then, and goes with the group from there on.
                 redoneRest = redo && matched && HindsightUndoSteps.instance.rest == group ? group : -1;
                 if (rest && matched && !together) HindsightUndoSteps.instance.rest = group;
-                undoMixed |= rest || redoneRest >= 0;
-                undoMatched = matched || together && before;
+                // Unity reports the undos and redos of one update together, after the last one, and with them what was
+                // changed after them. Each is taken in on its own, so what is left by then is no part of it (#522).
+                undoOther &= together;
+                undoMixed = rest || redoneRest >= 0 || overlaps || undoOther;
+                undoTaken = false;
+                undoMatched = matched;
+                if (matched && !jump) TakeIn(touched);
+                undoMixed = false;
+                undoOther |= !matched;
+                undoMatched = jump && !undoOther;
+                undoTaken = !jump && !undoOther;
             });
+        }
+
+        /// <summary>Drops the marks on the objects an undo or redo touched; true when there were any.</summary>
+        private static bool DropMarks(Dictionary<string, HashSet<string>> touched)
+        {
+            bool any = false;
+            foreach (HashSet<string> ids in touched.Values)
+                foreach (string id in ids)
+                {
+                    if (id == SceneSettingsId) { any |= settingsDirty; settingsDirty = false; continue; }
+                    if (!knownObjects.TryGetValue(id, out ObjectSnapshot known)) continue;
+                    any |= dirtyObjects.Remove(known.InstanceId) | createdRoots.Remove(known.InstanceId) | destroyedRoots.Remove(known.InstanceId);
+                }
+            return any;
+        }
+
+        /// <summary>An undo or redo moves the position and nothing else (#522). Unity has already changed the scene when it
+        /// tells of it, so what the steps touched is taken in as the known state now: whatever Unity reports or a count shows
+        /// later, however late, is compared with that and is no step unless somebody changed something since.</summary>
+        private static void TakeIn(Dictionary<string, HashSet<string>> touched)
+        {
+            if (undoMixed) LoadedScenes().ForEach(CheckHierarchy); // what a script made is known before the state is compared
+            var parents = new HashSet<string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, HashSet<string>> pair in touched)
+            {
+                var back = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string id in pair.Value)
+                {
+                    if (id == SceneSettingsId) { settingsDirty = true; continue; }
+                    if (!knownObjects.TryGetValue(id, out ObjectSnapshot known)) { back.Add(id); continue; }
+                    parents.Add(ParentKey(known));
+                    if (known.Target == null) { destroyedRoots.Add(known.InstanceId); continue; }
+                    dirtyObjects.Add(known.InstanceId);
+                    deepObjects.Add(known.InstanceId);
+                }
+                if (back.Count == 0) continue;
+                foreach (string text in SessionState.GetString(GoneKey + pair.Key, string.Empty).Split(','))
+                    if (int.TryParse(text, out int instance) && back.Contains(SessionState.GetString(RestoredKey + instance, string.Empty))) createdRoots.Add(instance);
+            }
+            pending = true;
+            pendingGroup = Undo.GetCurrentGroup();
+            pendingName = undoName;
+            pendingSerial = undoSerial;
+            CommitPending();
+            // The siblings moved up or down with them, as after a jump (Adopt).
+            foreach (HashSet<string> ids in touched.Values)
+                foreach (string id in ids)
+                    if (knownObjects.TryGetValue(id, out ObjectSnapshot now)) parents.Add(ParentKey(now));
+            foreach (string parent in parents)
+                if (childrenOf.TryGetValue(parent, out HashSet<string> children))
+                    foreach (string child in children)
+                        if (knownObjects.TryGetValue(child, out ObjectSnapshot sibling) && sibling.Target != null)
+                            sibling.SiblingIndex = sibling.Target.transform.GetSiblingIndex();
         }
 
         /// <summary>Everything reported up to the first change report after Unity's undo or redo (or two editor
@@ -1242,7 +1312,7 @@ namespace Hindsight.Editor
 
             ISceneStepWriter writer = StepWriter ?? defaultWriter;
             long now = DateTime.UtcNow.Ticks;
-            bool replay = pendingSerial == undoSerial;
+            bool replay = pendingSerial == undoSerial && !undoTaken;
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
             if (replay && undoMatched)
@@ -1253,7 +1323,7 @@ namespace Hindsight.Editor
                     foreach (Scene scene in LoadedScenes())
                     {
                         string sceneId = SceneIdOf(scene);
-                        if (!steps.ContainsKey(sceneId)) continue;
+                        if (redoneRest < 0 && !steps.ContainsKey(sceneId)) continue;
                         var engine = history as EngineStepWriter;
                         int position = engine?.Position(sceneId) ?? 0;
                         history.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory), undoName, LeftOutIds(scene));
