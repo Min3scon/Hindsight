@@ -179,7 +179,7 @@ class Play:
         a = bpy.context.view_layer.objects.active
         if a is None or a.name != name:
             self.notes.append(f"missed {name} {self.where()}")
-            d.shot("missed")
+            self.d.shot("missed")
             with self.d.override():
                 bpy.ops.object.select_all(action="DESELECT")
                 ob.select_set(True)
@@ -241,6 +241,10 @@ class Play:
 
     def act(self, t):
         d, was = self.d, self.state()
+        ob = bpy.context.view_layer.objects.active
+        if t in ("g", "r", "s", "e", "x", "m", "dup", "del", "ld", "k", "w") and (ob is None or not ob.select_get()):
+            self.notes.append(f"nothing selected before {t} {self.where()}")     # a person clicks an object first
+            yield from self.act("A" if "A" in bpy.data.objects else "B")
         if t in ("A", "B"):
             yield from self.pick(t)
             with d.override():
