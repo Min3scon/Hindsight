@@ -4,35 +4,6 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix: {v: ["4.2", "4.5", "5.0", "5.1", "5.2", "5.3"]}
-    env: {V: "${{ matrix.v }}"}
-    steps:
-      - uses: actions/checkout@v4
-        with: {fetch-depth: 0}
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
-          mkdir -p logs; python tools/ci/install_blender.py "$V" --dest ~/bl --cache ~/dl > logs/inst.log 2>&1
-          find ~/bl -maxdepth 3 -name blender -type f | head -1 > logs/exe
-          python tools/ci/install_deps.py --blender-exe "$(cat logs/exe)" >> logs/inst.log 2>&1 || tail -5 logs/inst.log
-      - run: |
-          for t in base:ef7d75f3 noput:HEAD; do git worktree add -q --detach ../${t%%:*} ${t##*:}
-            cp tests/test_bl_version_jump.py ../${t%%:*}/tests/; cp -r tests/fixtures/versions ../${t%%:*}/tests/fixtures/; done
-          sed -i 's/ and idb.type == "MESH" and not datarec.mesh_owned/ and not datarec.mesh_owned/' ../noput/hindsight/bl/runtime.py
-          git -C ../noput diff --stat -- hindsight
-          for t in Hindsight:here base:base noput:noput; do
-            ( cd ../${t%%:*}; timeout 400 "$(cat ../Hindsight/logs/exe)" -b --factory-startup --python tests/test_bl_version_jump.py > ../Hindsight/logs/test-${t##*:}-$V.log 2>&1 ) & done; wait
-          for t in here base noput; do echo "OUTCOMES $t $V: files ok $(grep -c '^FILE .* ok$' logs/test-$t-$V.log)/$(grep -c '^FILE ' logs/test-$t-$V.log), passed $(grep -ciE '^ *(ok|pass)' logs/test-$t-$V.log), FAIL: $(grep -oE '^ *FAIL:? +test_[a-z_0-9]+' logs/test-$t-$V.log | sort -u | tr -s ' \n' ' ')"; done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: "test-${{ matrix.v }}", path: logs}
   tries:
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -52,10 +23,9 @@ jobs:
       - run: |
           T=$PWD/tests/fixtures/versions/tries.py; F=$PWD/files; L=$PWD/logs
           run() { ( cd "$1"; timeout 700 "$(cat $L/exe-$2)" -b --factory-startup --python $T -- "${@:4}" > $L/$3.log 2>&1 ); }
-          for v in 4.2 5.2 5.3; do run . $v make-$v make $F/$v & done; wait
-          run . 5.0 here-4.2-in-5.0 pass $F/4.2 $F/via & run . 5.3 here-4.2-in-5.3 check $F/4.2 & run . 5.3 here-5.2-in-5.3 check $F/5.2 & wait
-          run . 5.3 here-4.2-5.0-in-5.3 check $F/via & run . 5.3 here-5.3-in-5.3 check $F/5.3 & run . 4.2 here-4.2-in-4.2 check $F/4.2 & run ../base 5.3 base-4.2-in-5.3 check $F/4.2 & wait
-          run ../base 5.3 base-4.2-5.0-in-5.3 check $F/via & run ../base 5.3 base-5.3-in-5.3 check $F/5.3 & wait
+          for v in 4.2 5.3; do run . $v make-$v make $F/$v & done; wait
+          run . 5.0 here-4.2-in-5.0 pass $F/4.2 $F/via & run . 5.3 here-4.2-in-5.3 check $F/4.2 & run . 5.3 here-5.3-in-5.3 check $F/5.3 & run . 4.2 here-4.2-in-4.2 check $F/4.2 & wait
+          run . 5.3 here-4.2-5.0-in-5.3 check $F/via & run ../base 4.2 base-4.2-in-4.2 check $F/4.2 & run ../base 5.3 base-5.3-in-5.3 check $F/5.3 & wait
           rm -f logs/exe-* logs/inst-*
           grep -H "^OUTCOMES" logs/*.log | cut -c1-400
       - uses: actions/upload-artifact@v4

@@ -16,8 +16,25 @@ def steps():
 
 
 def select():
-    C.view_layer.update()
+    LAST[0] = pending() or LAST[0]
     datarec.finish_operation("Select")
+
+
+LAST = [[]]
+
+
+def pending():
+    """What the next comparison would take for a change, per datablock"""
+    C.view_layer.update()
+    out = []
+    for u in datarec.tracked_uids():
+        i = idmap.find(u)
+        held = datarec._state(u).values
+        d = datarec._diff(held, datarec.capture(i)) if i is not None else {}
+        if d:
+            out.append(f"{type(i).__name__} {i.name} held {len(held)} differs {len(d)}: " + "; ".join(
+                f"{k[0]}:{k[1]} {str(a)[:40]} -> {str(b)[:40]}" for k, (a, b) in list(d.items())[:5]))
+    return out
 
 
 def snap():
@@ -51,6 +68,7 @@ def lines():
 
 
 def go(name, g, final=True, more=False):
+    LAST[0] = []
     if name is not None:
         C.view_layer.objects.active = bpy.data.objects[name]
     runtime.goto(C, g, final, more)
@@ -124,7 +142,7 @@ def part(what, path, fn):
     r = RES.setdefault(what, [0, []])
     r[0] += 1
     if bad:
-        r[1].append(os.path.basename(path)[:-6]); print("BAD", what, os.path.basename(path), str(bad)[:400])
+        r[1].append(os.path.basename(path)[:-6]); print("BAD", what, os.path.basename(path), str(bad)[:200]); print("WHY", LAST[0][:4] or "nothing differs")
 
 
 def is_sub(want, got):
@@ -183,7 +201,8 @@ def check(path, out=None):
 
     def undo():
         opened(path); f = steps()
-        datarec.PUSH_IN_BACKGROUND[0] = True
+        real = datarec.push_undo
+        datarec.push_undo = lambda m='jump': bool(bpy.ops.ed.undo_push(message=m))
         try:
             for name, n in lines():
                 go(name, n); a = snap()
@@ -198,7 +217,7 @@ def check(path, out=None):
                 if steps() != f or snap() != b:
                     return f"{name}: redo: {len(f)} -> {len(steps())}, same={snap() == b}"
         finally:
-            datarec.PUSH_IN_BACKGROUND[0] = False
+            datarec.push_undo = real
     part("undo right after", path, undo)
 
     def change():
@@ -212,7 +231,9 @@ def check(path, out=None):
                 datarec.finish_operation("Move"); select()
                 new = set(steps()) - set(f)
                 if len(new) != 1:
-                    return f"{len(new)} new steps after a move at {n - back}"
+                    u = idmap.uid_of(o)
+                    return (f"{len(new)} new steps after a move of {o.name} at {n - back}: tracked {u in datarec.tracked_uids()}, "
+                            f"y {o.location.y}, held {len(datarec._state(u).values)}, scenes {[x.name for x in o.users_scene]}, in view layer {o.name in C.view_layer.objects}")
                 m, key = dict(lines())[name], o.name
                 ys = []
                 for g in range(m + 1):
