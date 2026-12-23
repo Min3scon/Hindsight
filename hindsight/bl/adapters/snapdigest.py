@@ -10,7 +10,7 @@ import numpy as np
 _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
-_ID_RUNTIME = (b"recalc", b"recalc_after_undo_push", b"session_uid")
+_ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid")
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
