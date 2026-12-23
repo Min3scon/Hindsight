@@ -668,6 +668,70 @@ namespace Hindsight.Editor.Tests
 
         // ---- Helpers.
 
+        /// <summary>As closing Unity and opening the scene again: the journal is read from disk, the objects are new instances.</summary>
+        private void Reopen(string name) => HindsightSceneCapture.WhileStopped(() =>
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            scene = EditorSceneManager.OpenScene(Folder + "/" + name + ".unity", OpenSceneMode.Single);
+            return 0;
+        });
+
+        private static int Named(string name)
+        {
+            int count = 0;
+            foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects()) if (root.name == name) count++;
+            return count;
+        }
+
+        // Redo makes an object again and the save after it gives it a new ID in the scene file (#522).
+        [UnityTest]
+        public IEnumerator ObjectsMadeAgainByRedoAreStillTheOnesInTheStepsAfterASaveAndReopening([Values(false, true)] bool saveAs)
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 4; i++) yield return MakeObject("HS_Redone" + i);
+            string id = SaveAs("Redone");
+            yield return Quiet();
+            if (saveAs) { id = SaveAs("RedoneCopy"); yield return Quiet(); }
+            int steps = Count(id);
+            for (int i = 0; i < 2; i++) { Undo.PerformUndo(); yield return Quiet(); }
+            for (int i = 0; i < 2; i++) { Undo.PerformRedo(); yield return Quiet(); }
+            SaveAs(saveAs ? "RedoneCopy" : "Redone");
+            yield return Quiet();
+            Reopen(saveAs ? "RedoneCopy" : "Redone");
+            yield return Quiet();
+            Jumps.JumpTo(id, steps - 2);
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_Redone2") + Named("HS_Redone3"), "the steps that made them are taken back");
+            Jumps.JumpTo(id, steps);
+            yield return Quiet();
+            for (int i = 0; i < 4; i++) Assert.AreEqual(1, Named("HS_Redone" + i), "HS_Redone" + i + " is there once");
+        }
+
+        [UnityTest]
+        public IEnumerator AnObjectBroughtBackByUndoIsStillTheOneInTheStepsAfterASaveAndReopening()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Back" + i);
+            string id = SaveAs("Back");
+            yield return Quiet();
+            int steps = Count(id);
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(GameObject.Find("HS_Back2"));
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            SaveAs("Back");
+            yield return Quiet();
+            Reopen("Back");
+            yield return Quiet();
+            Jumps.JumpTo(id, steps - 1);
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_Back2"), "the step that made it is taken back");
+            Jumps.JumpTo(id, steps);
+            yield return Quiet();
+            Assert.AreEqual(1, Named("HS_Back2"), "it is there once");
+        }
+
         private void OnCaptured(HistoryRecord record) => captured.Add(record);
 
         private List<HistoryRecord> Steps() => captured.FindAll(r => Array.IndexOf(StepKinds, r.Kind) >= 0);
