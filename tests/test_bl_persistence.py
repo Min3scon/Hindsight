@@ -186,22 +186,20 @@ def test_journal_location_and_hook():
 
 def test_save_right_after_a_change():
     """A save before the timer has recorded the last change (Ctrl+S right after a stroke): its step is in the file,
-    whether Blender's update for it has come or not."""
+    whether Blender's update for it has come or not. Edit Mode is in the window scenario quick_save: an operator called
+    from a script isn't in Blender's list of operators, which is how an edit is noticed."""
     def stroke(ob, mode, seed):
         H.fake_stroke(ob, seed, n=80)
 
     def move(ob, mode, seed):
         ob.location.x += seed
-
-    def edit(ob, mode, seed):
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.transform.translate(value=(0, 0, seed))
-    for name, mode, change in (("stroke", "SCULPT", stroke), ("move", "OBJECT", move), ("edit", "EDIT", edit)):
+    for name, mode, change in (("stroke", "SCULPT", stroke), ("move", "OBJECT", move)):
         for updated in (True, False):
             case = f"{name}, Blender's update {'came' if updated else 'waits'}"
             setup()
             path = os.path.join(TMP, f"quick_{name}_{updated}.blend")
             ob = H.make_mesh(1500, name=NAME)
+            datarec.set_tracked(ob, True)
             H.enter(ob, "SCULPT")
             strokes(ob, (1, 2), [])
             H.enter(ob, mode)
@@ -214,8 +212,6 @@ def test_save_right_after_a_change():
             if updated:
                 bpy.context.view_layer.update()
             bpy.ops.wm.save_mainfile()
-            if mode == "EDIT":
-                bpy.ops.object.mode_set(mode="OBJECT")
             shape, place = H.snapshot(ob), tuple(ob.location)
             bpy.ops.wm.open_mainfile(filepath=path)
             ob = bpy.data.objects[NAME]
