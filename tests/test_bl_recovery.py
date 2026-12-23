@@ -15,7 +15,7 @@ from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, runtime, persistence, joinsep
+from hindsight.bl import cleanup, datarec, runtime, persistence, joinsep
 from hindsight.bl import prefs
 from hindsight.core import journal, persist, step
 from hindsight.core.types import SETTINGS, JOIN
@@ -852,6 +852,53 @@ def test_a_join_by_a_script_goes_after_the_recovered_steps():
     C.view_layer.objects.active = ob
     assert joinsep.join_with_history(C) is True
     assert seqs(ob)[:7] == live, (seqs(ob), live)
+
+
+def test_steps_that_cannot_be_shown_are_said_so_and_stay():
+    """No memory while the steps after a crash are played: the message says so, and the next stroke doesn't cut them."""
+    setup()
+    live, after, path = crashed("stuck")
+    ob = interrupt(path)
+    H.enter(ob, "SCULPT")
+    runtime.history_of(ob).waits = False        # as in a window: there the steps are played, nothing waits
+    timers, full = [], mock.Mock(side_effect=MemoryError)
+    with (mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)),
+          mock.patch.object(runtime, "goto", full), mock.patch.object(runtime, "_goto_history", full)):
+        runtime.show_recovered(set(live[3:]))
+        assert timers[0]() is None and full.called
+    told = [t for _sev, t in runtime.load_notes]
+    assert any("can't be shown here" in t for t in told), told
+    H.fake_stroke(ob, 91, n=80)
+    assert H.commit(ob) is not None
+    now = seqs(ob)
+    assert now[:7] == live and len(now) > 7, (live, now)
+    assert seqs(interrupt(path)) == now, "after a second crash"
+
+
+def test_a_value_changed_by_a_script_goes_after_the_recovered_steps():
+    setup()
+    live, after, path = crashed("value")
+    ob = interrupt(path)
+    H.enter(ob, "OBJECT")
+    ob.location.x += 1.0
+    datarec._commit("Move", [runtime.obj_uid(ob)], False)
+    now = seqs(ob)
+    assert now[:7] == live and len(now) > 7, (live, now)
+
+
+def test_removing_the_data_leaves_a_living_blenders_record():
+    setup()
+    ob, after, path = start("remove_held", 2)
+    save(ob, path)
+    theirs = persistence.journal_path(path, not persistence._J["beside"])
+    with journal.Journal(theirs) as j:
+        j.append("META", {"hist": "x"})
+    fd, _sure = journal.hold(theirs)            # as a living Blender does
+    try:
+        cleanup.remove()
+        assert os.path.exists(theirs), "the record of a living Blender was deleted"
+    finally:
+        os.close(fd)
 
 
 if __name__ == "__main__":
