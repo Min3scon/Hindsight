@@ -250,6 +250,5 @@ def drop_recreated_orphans() -> None:
             _RECREATED.discard(u)
             continue
         if c.users == 0 and not c.objects and not c.children and c.library is None:
-            _RECREATED.discard(u)
-            idmap.unnote(c)
+            _RECREATED.discard(u)            # (its id stays noted, see idmap.unnote)
             bpy.data.collections.remove(c)

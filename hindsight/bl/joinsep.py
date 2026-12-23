@@ -109,6 +109,8 @@ def join_with_history(context) -> bool:
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
+        if h is not None and h.away() and not runtime.keep_later(h):
+            return False
         if h is not None and h.future_count():
             at = h.cursor
             h.truncate_future()     # the join is a new action: redo steps go, like any new step

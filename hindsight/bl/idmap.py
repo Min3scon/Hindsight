@@ -116,6 +116,8 @@ def _objects_index():
 
 
 def unnote(idb) -> None:
+    """For an id taken off a datablock that stays. Never for one a jump removes: Blender's undo of the jump brings back
+    this very datablock (same session_uid), perhaps without its id, and without the note its steps are lost (#500)."""
     with contextlib.suppress(Exception):
         _session.pop(idb.session_uid, None)
 
@@ -168,6 +170,17 @@ def uid_of(idb, create: bool = False) -> str | None:
         return u
     note(idb, u)
     return u
+
+
+def uid_seen(idb) -> str | None:
+    """uid_of() for Blender's update handler. After Blender's undo or redo that one runs before restore_after_undo(),
+    when a copy can still carry its original's id: an id known for this session is never replaced by what is read."""
+    with contextlib.suppress(Exception):
+        u = idb.get(UID_PROP)
+        if u is not None:
+            _session.setdefault(idb.session_uid, u)
+        return u
+    return None
 
 
 def claim(idb) -> str | None:

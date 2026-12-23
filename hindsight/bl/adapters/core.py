@@ -250,6 +250,11 @@ class Adapter:
     def capture(self, idb) -> dict:
         raise NotImplementedError
 
+    def read(self, idb, paths) -> dict:
+        """What Blender has now of these paths (one it has nothing for is left out)."""
+        has = self.capture(idb)
+        return {p: has[p] for p in paths if p in has}
+
     def write(self, idb, values: dict, recorded=None) -> None:
         """values: path -> value, or MISSING to remove (adapters that support removal).
         recorded(path) gives the recorded value of any other path (for side effects)."""
@@ -289,11 +294,15 @@ class RNAAdapter(Adapter):
     def rows(self, idb):
         return ALLOWLIST.get(idb.bl_rna.identifier, ())
 
-    def capture(self, idb) -> dict:
+    def read(self, idb, paths) -> dict:
+        return self.capture(idb, paths)
+
+    def capture(self, idb, only=None) -> dict:
         out = {}
         anim = animated_slots(idb)
         on = ENABLED_KINDS[0]
-        for path, _kind, cat in self.rows(idb):
+        rows = self.rows(idb)
+        for path, _kind, cat in rows if only is None else [r for r in rows if r[0] in only]:
             if on is not None and cat not in on:
                 continue
             try:
