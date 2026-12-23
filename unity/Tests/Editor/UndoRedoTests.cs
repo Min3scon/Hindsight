@@ -565,12 +565,12 @@ namespace Hindsight.Editor.Tests
             yield return NewUntitled();
             for (int i = 0; i < 3; i++) yield return MakeObject("HS_Locked" + i);
             string target = SaveAs("Locked");
-            List<Guid> own = Ids(target);
             string file = Folder + "/Locked.hindsight";
             System.IO.File.SetAttributes(file, System.IO.FileAttributes.ReadOnly);
             try
             {
                 yield return NewUntitled();
+                List<Guid> own = Ids(target); // with the step that closed it
                 yield return MakeObject("HS_Over0");
                 yield return MakeObject("HS_Over1");
                 List<Guid> over = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
