@@ -43,6 +43,11 @@ def note(idb, u) -> None:
                 idx[1][u] = idb
 
 
+def session_ids() -> dict:
+    """session_uid -> id of every datablock that has one, in the order they got it. Only to read."""
+    return _session
+
+
 # ----------------------------------------------------------------------------- frames
 # A frame is a stretch of Hindsight's own work (one commit, a file's baselines) in which no object
 # is added, removed or renamed. Inside one, find() reads bpy.data.objects once instead of searching
