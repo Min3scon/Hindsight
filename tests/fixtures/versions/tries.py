@@ -165,7 +165,7 @@ def part(what, path, fn):
     r = RES.setdefault(what, [0, []])
     r[0] += 1
     if bad:
-        r[1].append(os.path.basename(path)[:-6]); print("BAD", what, os.path.basename(path), str(bad)[:200]); print("STEP", PLACED[-2:]); print("WHY", LAST[0][:4] or "nothing differs")
+        r[1].append(os.path.basename(path)[:-6]); print("BAD", what, os.path.basename(path), str(bad)[:420]); print("STEP", PLACED[-2:]); print("WHY", LAST[0][:4] or "nothing differs")
 
 
 def is_sub(want, got):
@@ -192,7 +192,8 @@ def check(path, out=None):
             for g in [*range(n, -1, -1), *range(1, n + 1), n - 1, n - 1, 0, n]:
                 go(name, g); now = snap()
                 if seen.setdefault(g, now) != now:
-                    return f"{name}: position {g} is another"
+                    was = seen[g]
+                    return f"{name}: position {g} is another: " + "; ".join(f"{k} {was.get(k)} -> {now.get(k)}" for k in {*was, *now} if was.get(k) != now.get(k))
                 select()
                 if steps() != first:
                     return f"{name}: at {g} of {n}, {len(first)} steps became {len(steps())}"

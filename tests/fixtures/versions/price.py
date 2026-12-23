@@ -4,7 +4,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import datarec, runtime
 C = bpy.context
-real, out = datarec._read_back, []
+out = []
 for n, every in ((3, False), (500, False), (500, True)):
     H.fresh()
     first = H.make_mesh(60, name="Head")
@@ -18,10 +18,9 @@ for n, every in ((3, False), (500, False), (500, True)):
             o.location.x += 0.5
         C.view_layer.update()
         datarec.finish_operation("Move")
-    t = {(k, w): [] for k in ("jump", "drag") for w in ("without", "with")}
+    t = {(k, w): [] for k in ("jump", "drag") for w in ("side",)}
     for r in range(3 if every else 7):
-        for w, f in (("without", lambda *a: None), ("with", real)) if r % 2 else (("with", real), ("without", lambda *a: None)):
-            datarec._read_back = f
+        for w, f in (("side", None),):
             runtime.goto(C, 50, True)
             a = time.perf_counter(); runtime.goto(C, 0, True); runtime.goto(C, 50, True)
             b = time.perf_counter()
