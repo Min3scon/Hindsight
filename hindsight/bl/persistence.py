@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import binascii
 import hashlib
+import itertools
 import os
 import queue
 import shutil
@@ -55,6 +56,7 @@ HELD_TEXT = ". Until then '{obj}' isn't recorded, as recording would cut {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
+SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
 KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the history of the save before "
                        "this one: objects changed since that save may open without their history. Free some "
@@ -64,6 +66,16 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
+OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
+                   "If any are, open it in Blender 5 with this Hindsight, save it there, then open it here again")
+NEWER_SEEN_TEXT = OLDER_COPY_TEXT.replace("If any are, open", "Don't save it here yet: open")
+LEFT_IN_5_TEXT = ("Steps made in Blender 5 after its last save were found too, from an interrupted session. They come back "
+                  "when you open this file in Blender 5. Saving it here first loses them")
+LOST_IN_5_TEXT = ("The steps made in Blender 5 after its last save are lost: this file was saved here before Blender 5 "
+                  "brought them back")
+TWO_LEFT_TEXT = ("Steps from two interrupted sessions were found for this save of the file. Those of the shorter one "
+                 "were not brought back. They are kept on this computer")
+_UNLISTED = [False]      # the last history read left step parts its index doesn't list: from a newer save (Blender 5's)
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -81,8 +93,9 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 
 # The live journal of the session file. "unsaved" (#128): until the next save the session journals as an unsaved
 # file (a file without its parts was opened, or a save's step parts did not all come back), and the journal of the
-# file's path is left as it was
-_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False}
+# file's path is left as it was. "beside" (#451): until the next save the session journals beside the journal of the
+# file's path, see _pick_record (this .blend's path, else None)
+_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None}
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
@@ -103,13 +116,16 @@ def journal_dir() -> str:
     return d
 
 
-def _session_key(blend_path: str) -> str:
-    return os.path.abspath(blend_path) if blend_path else f"untitled-{os.getpid()}"
+def _session_key(blend_path: str, beside=None) -> str:
+    if not blend_path:
+        return f"untitled-{os.getpid()}"
+    return os.path.abspath(blend_path) + ("|older copy" if (_J["beside"] if beside is None else beside) else "")
 
 
-def journal_path(blend_path: str) -> str:
-    """Journal file of a .blend path ("" = the unsaved session of this process)."""
-    h = hashlib.sha1(_session_key(blend_path).encode("utf-8")).hexdigest()[:16]
+def journal_path(blend_path: str, beside=None) -> str:
+    """Journal file of a .blend path ("" = the unsaved session of this process). beside: the one beside the file's own
+    (True) or the file's own (False), else the one this session uses."""
+    h = hashlib.sha1(_session_key(blend_path, beside).encode("utf-8")).hexdigest()[:16]
     return os.path.join(journal_dir(), h + ".hsj")
 
 
@@ -457,6 +473,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         _MOVED_IN["folder"] = (bool(text.get(SIDECAR_PROP)) and not _PROTECT["sidecar"]
                                and _same_path(_handler_path(args), _current_blend()))
         text[SIDECAR_PROP] = _PROTECT["sidecar"]
+        text[SAVED_IN_PROP] = bpy.app.version[0]
         old = None
     except Exception as e:
         guard.fail("saving", e, "could not store undo history in the .blend")
@@ -482,6 +499,23 @@ def on_save_pre(*args, turning_off=False) -> None:
 
 
 _STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP)      # what a save replaces on the Text
+OWN_PROPS = (*_STORED, SIDECAR_PROP, SAVED_IN_PROP, UNREADABLE_PROP, UNREADABLE_PARTS_PROP)        # all Hindsight keeps on it
+
+
+def _drop_second_copies(imported=None) -> None:
+    from . import cleanup
+    try:
+        cleanup.drop_second_copies(imported)
+    except Exception as e:
+        log.error_once(("second_copies", str(e)), f"could not remove Blender 5's second copy of the history: {e}", e)
+
+
+def _may_be_older_copy(text, blender, saved_by) -> bool:
+    """Blender 4.5 opens a file Blender 5 saved, and the history in it wasn't written there by a build that calls
+    drop_second_copies: what 4.5 found can be the copy from before Blender 5."""
+    wrote = text.get(SAVED_IN_PROP) if text is not None else None
+    return (blender < (5, 0, 0) <= saved_by and text is not None and _holds_history(text)
+            and not (isinstance(wrote, (int, float)) and wrote >= 5))
 
 
 def _holds_history(text) -> bool:
@@ -579,6 +613,7 @@ def on_save_post(*args) -> None:
         _take_parts_back()
         return   # "Save Copy": the session file itself did not change
     _folder_message(path)
+    _end_beside(path)
     if kept:
         # The .blend still holds the save before this one, and the journal goes with that save: keep it
         # (on a Save As, at the new path)
@@ -631,6 +666,79 @@ def on_save_post_fail(*args) -> None:
     # Blender couldn't write the file: the .blend on disk is as it was and its crash journal stays with it
     _FALLBACK["kept"] = False
     _take_parts_back()
+
+
+def _read_record(path) -> list:
+    if not os.path.isfile(path):
+        return []
+    j = Journal(path, keep=True)
+    try:
+        return j.read()
+    finally:
+        j.close()
+
+
+def _set_aside(blend_path: str, record: str) -> None:
+    """The crash record holds steps this opening doesn't bring back: it is kept under a name no Blender writes to (as in
+    #496). Can't it be renamed (a scanner holds it), it stays where it is."""
+    kept = (f"{journal_path(blend_path, False)[:-4]}-kept{n}.hsj" for n in itertools.count(1))
+    with contextlib.suppress(OSError):
+        os.rename(record, next(k for k in kept if not os.path.exists(k)))
+
+
+def _pick_record(path, reg, older_here, older_there) -> None:
+    """#451: Blender 4.5 can read an older save in a .blend than Blender 5 does (older_there; older_here: it just did),
+    so a .blend can have two crash journals: its own, and the one beside it. The session goes on with the one that holds
+    steps of the save it read. The other one stays only while the other Blender can still bring its steps back."""
+    own, beside = journal_path(path, False), journal_path(path, True)
+    if not older_here and not os.path.isfile(beside):
+        return
+    rid = getattr(reg, "save_id", None)
+
+    def look(record) -> tuple:
+        recs = _read_record(record)
+        made = _made_since_save(recs, rid)
+        of_this_save = any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs)
+        return len(made) if of_this_save else -1, made        # -1: another save's
+    (here, left), (here_beside, left_beside) = look(own), look(beside)
+    use_beside = here_beside > max(here, 0) or (older_here and here < 0)
+    _J["beside"] = path if use_beside else None
+    used = left_beside if use_beside else left
+    other, of_other, left = (own, here, left) if use_beside else (beside, here_beside, left_beside)
+    if older_there and use_beside == older_here and of_other < 0:
+        if older_here and left:
+            _note("WARNING", LEFT_IN_5_TEXT)
+        return
+    if left and (of_other < 0 or left != used[:len(left)]):       # else the record in use holds them too
+        _note("WARNING", OTHER_SAVE_TEXT if of_other < 0 else TWO_LEFT_TEXT)
+        _set_aside(path, other)
+    elif use_beside:
+        Journal(own, discard=True).close()          # emptied, not removed: another Blender may have it open
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(beside)
+
+
+def _end_beside(path) -> None:
+    """A save while the session journals beside the file's journal: from here on the file's own is used again. Saved
+    over that file, the steps in its journal have nothing left to come back onto, and the user is told."""
+    if not _J["beside"]:
+        return
+    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != LEFT_IN_5_TEXT]
+    own = journal_path(path)
+    first, _J["beside"] = _J["beside"], None
+    if not _same_path(first, path):
+        return              # a Save As: the first file and its journal are as they were
+    lost = False
+    try:
+        lost = bool(_made_since_save(_read_record(journal_path(path))))
+        _carry_journal(path)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(own)
+    except Exception as e:
+        guard.fail("saving", e, "journal error on save")
+    if lost:
+        _note("WARNING", LOST_IN_5_TEXT)
 
 
 def _drop_save_notes() -> None:
@@ -740,6 +848,7 @@ def _load_registry(path: str, text):
                 text[UNREADABLE_PARTS_PROP] = text.pop(PARTS_PROP)      # kept, out of the way of the next save
             _note("ERROR", UNREADABLE_EMBED_TEXT)
             return None
+        _UNLISTED[0] = any(hasattr(g, "keys") and g.keys() for g in group.values())
         del text[PARTS_PROP]    # its step parts are gone already; parts the index part doesn't list go with it
         return reg
 
@@ -865,6 +974,19 @@ def _since_save(recs, save_id=None) -> list:
             if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))]
 
 
+def _made_since_save(recs, save_id=None) -> list:
+    """The steps somebody made, to pick a record or to warn that work is lost: _since_save without what opening the file recorded by itself, a change made
+    without Hindsight (runtime.check_outside_changes ends with META "saved"). The next opening finds that again."""
+    out, opened = [], 0
+    for r in recs:
+        out.append(r)
+        if r[0] == "SAVE" or (r[0] == "META" and r[1].get("resync")):
+            opened = len(out)
+        elif r[0] == "META" and "saved" in r[1]:
+            del out[opened:]
+    return _since_save(out, save_id)
+
+
 @guard.guarded("loading")
 def _offer_idle_work() -> None:
     """Steps from older files and steps saved in the quick form get re-packed when idle."""
@@ -876,13 +998,19 @@ def _offer_idle_work() -> None:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     _new_session()
-    _J["unsaved"] = False
+    _J["unsaved"], _J["beside"] = False, None
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
+    _drop_second_copies()
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
+    older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
+    older_there = older_copy or _may_be_older_copy(text, (4,), tuple(bpy.data.version))      # when Blender 4.5 opens it
+    _UNLISTED[0] = False
     reg = _load_registry(path, text)
+    if older_copy:
+        _note("WARNING", NEWER_SEEN_TEXT if _UNLISTED[0] else OLDER_COPY_TEXT)
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways
@@ -897,6 +1025,12 @@ def on_load_post(*args) -> None:
     # missing) leaves the journal of that save alone, for when the .blend itself is opened; replay skips this
     # session's records
     held_elsewhere = reg is None and text is not None and bool(text.get(SAVE_ID_PROP))
+    if path and (older_copy or not (held_elsewhere or _J["unsaved"])):
+        try:
+            _pick_record(path, reg, older_copy, older_there)
+        except Exception as e:
+            _J["beside"] = path if older_copy else None         # not read, so not emptied either
+            guard.fail("loading", e, "could not read the journal")
     j = None
     # D29: a file without history gets no journal until something is recorded (opened on the first
     # step); one with history, or with a journal left by an interrupted session, gets it now
@@ -923,7 +1057,8 @@ def on_load_post(*args) -> None:
                     j.flush(fsync=False)
                     kept = True
                     _report_replay(reg)
-                elif _since_save(recs, getattr(reg, "save_id", None)):
+                elif (_made_since_save(recs, getattr(reg, "save_id", None))
+                      and ("WARNING", OTHER_SAVE_TEXT) not in runtime.load_notes):
                     _note("WARNING", OTHER_SAVE_TEXT)
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
@@ -998,10 +1133,17 @@ def on_load_post(*args) -> None:
             flash_status("Hindsight: " + problems[0] + more, 15.0)
 
 
+@bpy.app.handlers.persistent
+@guard.guarded("loading")
+def on_import_post(context, *_a) -> None:
+    _drop_second_copies([item.id for item in context.import_items if item.id is not None])
+
+
 # ----------------------------------------------------------------------------- register
 _HANDLERS = (
     ("save_pre", on_save_pre), ("save_post", on_save_post), ("save_post_fail", on_save_post_fail),
     ("load_pre", on_load_pre), ("load_post", on_load_post), ("save_post_fail", _default_ids_back),
+    *([("blend_import_post", on_import_post)] if bpy.app.version >= (5, 0, 0) else []),
 )
 
 
