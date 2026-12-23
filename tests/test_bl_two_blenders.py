@@ -214,7 +214,7 @@ def test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back():
         shutil.copyfile(path + ".after", path)
         said.clear()
         ob = R.interrupt(path)
-        back = runtime.LEFT_TEXT.format("1 unsaved step was", "it")
+        back = runtime.FOUND_TEXT.format("1 unsaved step of this file was", "it")
         h = runtime.history_of(ob)
         assert (len(h.entries), h.cursor) == (3, 2), (len(h.entries), h.cursor)
         assert said == [(back, 15.0)] and R.notes() == [back], (said, R.notes())
@@ -372,7 +372,7 @@ def test_second_blender_leaves_the_first_ones_record_alone_with_global_history()
 
 def test_record_nobody_can_vouch_for_says_nothing_of_a_crash():
     """No lock on this file system, or a record another computer wrote (synced folder): the steps come back as they
-    always did, and nothing is said about a crash that may not have happened."""
+    always did and are announced, without a word about a crash that may not have happened."""
     for how in ("no locks", "other computer"):
         R.setup()
         ob, after, path = R.start(how.replace(" ", "_"), 2)
@@ -388,12 +388,13 @@ def test_record_nobody_can_vouch_for_says_nothing_of_a_crash():
             with open(lock, "w") as fh:
                 fh.write("another computer")
         try:
-            ob = R.interrupt(path)
+            with status_bar():
+                ob = R.interrupt(path)
         finally:
             persistence.journal._lock = real
         assert len(R.seqs(ob)) == 3, (how, R.seqs(ob))
         assert persistence._J["sure"] is False, how
-        assert not R.notes(), (how, R.notes())
+        assert R.notes() == [runtime.FOUND_TEXT.format("1 unsaved step of this file was", "it")], (how, R.notes())
 
 
 if __name__ == "__main__":

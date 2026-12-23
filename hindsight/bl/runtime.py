@@ -2462,18 +2462,20 @@ def _wall_off(h, uid) -> int:
     return n
 
 
+SAVE_TO_KEEP = "Save the file to keep "        # how each of these notes ends: the save takes them away
 RECOVERED_START = "Blender closed unexpectedly. "
-RECOVERED_TEXT = RECOVERED_START + "{} brought back. Save the file to keep {}."
+RECOVERED_TEXT = RECOVERED_START + "{} brought back. " + SAVE_TO_KEEP + "{}."
 RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
-                        "Save the file to keep {}.")
+                        + SAVE_TO_KEEP + "{}.")
 LEFT_START = "This file was closed without saving. "
-LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. Save the file to keep {}."
+LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
+FOUND_TEXT = "{} found and brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
 
 
-def _brought_back(seqs: set) -> tuple:
+def _brought_back(seqs: set, of: str = "") -> tuple:
     """The words for these steps, counted as the slider counts them: one operation on several objects is one."""
     n = len({globaltl._group_key(e) for h in _REG.all() for e in h.entries if e.seq in seqs})
-    return ("1 unsaved step was", "it") if n == 1 else (f"{n} unsaved steps were", "them")
+    return (f"1 unsaved step{of} was", "it") if n == 1 else (f"{n} unsaved steps{of} were", "them")
 
 
 def _tell(sev: str, text: str) -> None:
@@ -2482,10 +2484,10 @@ def _tell(sev: str, text: str) -> None:
     tag_redraw_all()
 
 
-def say_left(seqs: set) -> None:
+def say_left(seqs: set, unsure: bool = False) -> None:
     """#496: not saving was the person's choice, so the file stays as it was saved; they are told that the steps are
-    ahead, because the next change there replaces them."""
-    _tell("INFO", LEFT_TEXT.format(*_brought_back(seqs)))
+    ahead, because the next change there replaces them. unsure: nobody can say how the session that made them ended."""
+    _tell("INFO", FOUND_TEXT.format(*_brought_back(seqs, " of this file")) if unsure else LEFT_TEXT.format(*_brought_back(seqs)))
 
 
 def keep_recovered(seqs: set) -> None:
