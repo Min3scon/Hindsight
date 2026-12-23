@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using Hindsight.Data;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -328,6 +329,8 @@ namespace Hindsight.Editor
         /// <summary>True while a jump writes into the scene: what Unity reports then is not recorded.</summary>
         public static bool Suspended;
         private const string RestoredKey = "Hindsight.ObjectRestored.";
+        // Per scene ID, the instances deleted from it (comma-separated): undo or redo can bring each back, also after a Save As (#522).
+        private const string GoneKey = "Hindsight.ObjectsGone.";
         // Objects a jump made, by instance: saving turns their own IDs into aliases of the recorded ones.
         private static readonly Dictionary<SessionId, string> restoredObjects = new Dictionary<SessionId, string>();
 
@@ -758,6 +761,17 @@ namespace Hindsight.Editor
                     }
                     writer.Alias(to, own, recorded);
                 }
+            // Undo or redo can bring these back into this scene: then they are the copy's too.
+            string gone = SessionState.GetString(GoneKey + from, string.Empty);
+            SessionState.EraseString(GoneKey + from);
+            SessionState.SetString(GoneKey + to, gone);
+            if (!untitled)
+                foreach (string text in new HashSet<string>(gone.Split(',')))
+                {
+                    if (!SessionId.TryParse(text, out SessionId instanceId) || SessionId.Find(instanceId) != null) continue;
+                    objectIds.Remove(instanceId);
+                    SessionState.SetString(RestoredKey + instanceId, fresh.Text(SessionState.GetString(RestoredKey + instanceId, string.Empty)));
+                }
             HindsightUndoSteps.instance.Renamed(from, to);
             HindsightRestore.Renamed(from, to, untitled ? null : fresh);
         }
@@ -1151,10 +1165,18 @@ namespace Hindsight.Editor
                 foreach (SessionId id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
                 foreach (SessionId handle in rootScenes)
                     if (loaded.ContainsKey(handle))
+<<<<<<< HEAD
                         CollectDestroyed("root:" + handle, gone, visited, false);
+=======
+                        CollectDestroyed("root:" + handle.ToString(CultureInfo.InvariantCulture), gone, visited, false);
+                var goneIn = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
+>>>>>>> v2/first-save-unity
                 foreach (ObjectSnapshot snapshot in gone)
                 {
                     RemoveKnown(snapshot);
+                    if (!goneIn.TryGetValue(snapshot.SceneId, out StringBuilder ids))
+                        goneIn[snapshot.SceneId] = ids = new StringBuilder(SessionState.GetString(GoneKey + snapshot.SceneId, string.Empty));
+                    ids.Append(snapshot.InstanceId).Append(',');
                     // Unity's undo or redo brings it back as the same instance, also after a script reload emptied objectIds (#522).
                     SessionState.SetString(RestoredKey + snapshot.InstanceId, snapshot.ObjectId);
                     var deleted = new ObjectChange
@@ -1170,6 +1192,7 @@ namespace Hindsight.Editor
                     ForgetValues(snapshot);
                     Add(steps, snapshot.SceneId, deleted);
                 }
+                foreach (KeyValuePair<string, StringBuilder> pair in goneIn) SessionState.SetString(GoneKey + pair.Key, pair.Value.ToString());
 
                 var created = new HashSet<SessionId>();
                 foreach (SessionId id in createdRoots)
