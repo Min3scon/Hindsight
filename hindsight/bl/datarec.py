@@ -1204,7 +1204,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
-        if h is None:
+        if h is None or mesh_step is None and rt.leave_for_values(h, uid):
             h = rt.reg().create(uid)
             rt._journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                                  "morph_target": None})

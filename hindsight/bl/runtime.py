@@ -926,6 +926,10 @@ def _shared_owner(obj, uid):
     if _has_mesh_step(uid):
         return None                       # obj records this mesh itself
     best, owner = None, datarec._MESH_OWNER.get(me.as_pointer())     # with Record everything that one records the mesh
+    if owner != uid and owner not in _REG.disabled and _has_mesh_step(owner):
+        o = find_object(owner)
+        if o is not None and o.data == me and o.library is None:
+            return o, owner               # the best there is: thousands of copies aren't looked through
     for o in bpy.data.objects:
         if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
             continue
@@ -960,10 +964,30 @@ def _leave_shared(obj, uid) -> None:
         return
     if obj.data.users > 1 or any(e.target == uid for e in h.entries):
         return
+    _leave(h, uid)
+    ensure_state(obj, refresh=obj.mode != "EDIT")
+
+
+def _leave(h, uid) -> None:
     _REG.remove_object(uid)
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
                       "morph_target": h.morph_target})
-    ensure_state(obj, refresh=obj.mode != "EDIT")
+
+
+def leave_for_values(h, uid) -> bool:
+    """uid is in h only through strokes on a shared mesh and gets its first step of its own values: it leaves h, so no
+    slider moves another object (#513). The strokes stay in h, on the slider of the object h is of."""
+    if h.members[0] == uid or find_object(h.members[0]) is None:
+        return False                      # with that object gone, uid's slider is the only one the strokes have
+    for i, e in enumerate(h.entries):
+        if e.target == uid:
+            return False
+        if e.meta.get("kind") == JOIN:
+            step = h.step(i)
+            if step is None or any(m["uid"] == uid for m in step.extra["members"]):
+                return False              # joined with its history: h is its own too
+    _leave(h, uid)
+    return True
 
 
 def _share_mesh(uid, owner) -> None:
@@ -1692,14 +1716,19 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
-    except Exception:
+    except Exception as e:
         if at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
                     _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
                                                    "object_mode": True}, {})
             _put_right(h, at)
-        raise
+        if getattr(e, "place", None) is None:
+            raise
+        # the step is of another shape than the mesh has: another list recorded that change (a join on a shared mesh, #499)
+        log.error_once(("jump_step", h.uid, e.place), f"step {e.place + 1} doesn't fit the mesh: {e}", e)
+        tell(WALL_TEXT.format(way="back", n=e.place + 1) if pos < h.cursor else WALL_TEXT.format(way="forward", n=e.place))
+        return {}
 
 
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:

@@ -344,9 +344,75 @@ def test_copy_sculpted_before_head_has_a_history():
     assert counts == [1, 2], seen
 
 
+def test_a_copy_sculpted_first_gets_its_own_list_when_it_moves():
+    """Head moved, Alt+D, a stroke on the copy, then the copy moved: no slider moves the other object, and the stroke
+    stays on Head's."""
+    s = Session("own")
+    move(s, "Head", (0, 0, 1))
+    alt_d(s, (0, 3, 1))
+    strokes(s, "Head.001")
+    move(s, "Head.001", (0, 4, 1))
+    obs = {n: bpy.data.objects[n] for n in ("Head", "Head.001")}
+    seen = {n: labels(n) for n in obs}
+    ROWS.append(f"sculpted, then moved: {seen}")
+    kept, end = set(made()), state()
+    for n, other in (("Head", "Head.001"), ("Head.001", "Head")):
+        activate(obs[n])
+        there = tuple(obs[other].location)
+        for pos in (0, s.length()):
+            runtime.goto(bpy.context, pos)
+            settle()
+            assert tuple(obs[other].location) == there, f"the slider of {n} moved {other}"
+    assert set(made()) == kept and state() == end, "a step or a shape is lost"
+    assert [seen[n].count("Draw") for n in obs] == [1, 0], seen
+    assert hint("Head.001") == "Head", hint("Head.001")
+
+
+def test_a_jump_stops_where_a_join_changed_the_shared_mesh():
+    """A linked copy joined with another object with history, then strokes on both: the sliders say where they stop
+    (#499) instead of failing, and nothing changes or is lost."""
+    s = Session("own")
+    move(s, "Head", (0, 0, 1))
+    alt_d(s, (0, 3, 1))
+    move(s, "Head.001", (0, 3, 2))
+    activate(bpy.data.objects["Head"])
+    bpy.ops.object.duplicate(linked=False)
+    e = bpy.context.active_object.name
+    settle()
+    s.mark()
+    strokes(s, e, "Head.001")
+    activate(bpy.data.objects["Head.001"])
+    bpy.data.objects[e].select_set(True)
+    joinsep.join_with_history(bpy.context)
+    settle()
+    s.mark()
+    states = {n: runtime._STATES[runtime.obj_uid(bpy.data.objects[n])].counts for n in ("Head", "Head.001")}
+    ROWS.append(f"after the join: {len(bpy.data.objects['Head'].data.vertices)} vertices, states {states}")
+    strokes(s, "Head", "Head.001")
+    kept, stopped = set(made()), 0
+    for n in ("Head", "Head.001"):
+        activate(bpy.data.objects[n])
+        h, before = runtime.history_of(bpy.data.objects[n]), state()
+        at = h.cursor
+        runtime._TOLD[:] = "", 0.0, False
+        runtime.goto(bpy.context, 0)
+        settle()
+        ROWS.append(f"{n} from {at} to {h.cursor}: {runtime._TOLD[0]!r}")
+        if h.cursor:
+            stopped += 1
+            assert h.cursor == at and state() == before, f"{n}: the jump stopped and changed something"
+            assert runtime._TOLD[0].startswith("You can't go back past step "), runtime._TOLD[0]
+        runtime.goto(bpy.context, at)
+        settle()
+        assert h.cursor == at and set(made()) == kept, f"{n}: a step is lost"
+    assert stopped, "no jump stopped: #499 is cured for joins, ask for the shapes here"
+
+
 if __name__ == "__main__":
     for t in (test_a_slider_moves_its_own_object_only, test_three_objects_on_one_mesh_have_one_recorder,
-              test_first_stroke_when_only_the_copy_was_read, test_copy_sculpted_before_head_has_a_history):
+              test_first_stroke_when_only_the_copy_was_read, test_copy_sculpted_before_head_has_a_history,
+              test_a_copy_sculpted_first_gets_its_own_list_when_it_moves,
+              test_a_jump_stops_where_a_join_changed_the_shared_mesh):
         H.run(t)
     for mode_ in MODES:
         for kind_ in KINDS:
