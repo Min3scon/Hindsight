@@ -207,48 +207,53 @@ def test_journal_location_and_hook():
     assert runtime.journal_hook is not None
 
 
-def test_save_right_after_a_change():
-    """A save before the timer has recorded the last change (Ctrl+S right after a stroke): its step is in the file,
-    whether Blender's update for it has come or not. Edit Mode is in the window scenario quick_save: an operator called
-    from a script isn't in Blender's list of operators, which is how an edit is noticed."""
-    def stroke(ob, mode, seed):
-        H.fake_stroke(ob, seed, n=80)
-
-    def move(ob, mode, seed):
-        ob.location.x += seed
-    for name, mode, change in (("stroke", "SCULPT", stroke), ("move", "OBJECT", move)):
-        for updated in (True, False):
-            case = f"{name}, Blender's update {'came' if updated else 'waits'}"
-            setup()
-            path = os.path.join(TMP, f"quick_{name}_{updated}.blend")
-            ob = H.make_mesh(1500, name=NAME)
-            datarec.set_tracked(ob, True)
-            H.enter(ob, "SCULPT")
-            strokes(ob, (1, 2), [])
-            H.enter(ob, mode)
-            datarec.flush_pending()
+def save_right_after(name, mode, change):
+    """A save before the timer has recorded the last change (Ctrl+S right after it): its step is in the file, whether
+    Blender's update for it has come or not. Weights and Edit Mode are in the window scenario quick_save: an operator
+    called from a script isn't in Blender's list of operators, which is how an edit is noticed."""
+    for updated in (True, False):
+        case = f"{name}, Blender's update {'came' if updated else 'waits'}"
+        setup()
+        path = os.path.join(TMP, f"quick_{name}_{updated}.blend")
+        ob = H.make_mesh(1500, name=NAME)
+        datarec.set_tracked(ob, True)
+        H.enter(ob, "SCULPT")
+        strokes(ob, (1, 2), [])
+        H.enter(ob, mode)
+        datarec.flush_pending()
+        bpy.context.view_layer.update()
+        before = len(runtime.history_of(ob).entries)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        assert len(runtime.history_of(ob).entries) == before, f"{case}: a save alone is no step"
+        change(ob)
+        if updated:
             bpy.context.view_layer.update()
-            before = len(runtime.history_of(ob).entries)
-            bpy.ops.wm.save_as_mainfile(filepath=path)
-            assert len(runtime.history_of(ob).entries) == before, f"{case}: a save alone is no step"
-            change(ob, mode, 3)
-            if updated:
-                bpy.context.view_layer.update()
-            bpy.ops.wm.save_mainfile()
-            shape, place = H.snapshot(ob), tuple(ob.location)
-            bpy.ops.wm.open_mainfile(filepath=path)
-            ob = bpy.data.objects[NAME]
-            h = runtime.history_of(ob)
-            assert (len(h.entries), h.cursor) == (before + 1, before + 1), \
-                f"{case}: {len(h.entries)} steps, at {h.cursor}, not {before + 1}"
-            H.enter(ob, "OBJECT")
-            H.assert_same(H.snapshot(ob), shape, case)
-            assert tuple(ob.location) == place, case
+        bpy.ops.wm.save_mainfile()
+        shape, place = H.snapshot(ob), tuple(ob.location)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        ob = bpy.data.objects[NAME]
+        h = runtime.history_of(ob)
+        assert (len(h.entries), h.cursor) == (before + 1, before + 1), \
+            f"{case}: {len(h.entries)} steps, at {h.cursor}, not {before + 1}"
+        H.enter(ob, "OBJECT")
+        H.assert_same(H.snapshot(ob), shape, case)
+        assert tuple(ob.location) == place, case
+
+
+def test_save_right_after_a_stroke():
+    save_right_after("stroke", "SCULPT", lambda ob: H.fake_stroke(ob, 3, n=80))
+
+
+def test_save_right_after_a_move():
+    def move(ob):
+        ob.location.x += 3
+    save_right_after("move", "OBJECT", move)
 
 
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
-          test_opening_wakes_no_thread, test_journal_location_and_hook, test_save_right_after_a_change]:
+          test_opening_wakes_no_thread, test_journal_location_and_hook,
+          test_save_right_after_a_stroke, test_save_right_after_a_move]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()

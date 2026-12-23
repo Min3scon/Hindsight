@@ -1631,7 +1631,8 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     h = _REG.history_for(owner)
     mine = ost.arrays
     if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
+            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
+            and any(e.meta.get("kind") != DATA for e in h.entries)):
         return False
     ost.set_snapshot(st.to_snapshot())
     return ost
