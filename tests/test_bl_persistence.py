@@ -4,7 +4,7 @@ import tempfile
 
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime, persistence
+from hindsight.bl import datarec, runtime, persistence
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -184,9 +184,52 @@ def test_journal_location_and_hook():
     assert runtime.journal_hook is not None
 
 
+def test_save_right_after_a_change():
+    """A save before the timer has recorded the last change (Ctrl+S right after a stroke): its step is in the file,
+    whether Blender's update for it has come or not."""
+    def stroke(ob, mode, seed):
+        H.fake_stroke(ob, seed, n=80)
+
+    def move(ob, mode, seed):
+        ob.location.x += seed
+
+    def edit(ob, mode, seed):
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(0, 0, seed))
+    for name, mode, change in (("stroke", "SCULPT", stroke), ("move", "OBJECT", move), ("edit", "EDIT", edit)):
+        for updated in (True, False):
+            case = f"{name}, Blender's update {'came' if updated else 'waits'}"
+            setup()
+            path = os.path.join(TMP, f"quick_{name}_{updated}.blend")
+            ob = H.make_mesh(1500, name=NAME)
+            H.enter(ob, "SCULPT")
+            strokes(ob, (1, 2), [])
+            H.enter(ob, mode)
+            datarec.flush_pending()
+            bpy.context.view_layer.update()
+            before = len(runtime.history_of(ob).entries)
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            assert len(runtime.history_of(ob).entries) == before, f"{case}: a save alone is no step"
+            change(ob, mode, 3)
+            if updated:
+                bpy.context.view_layer.update()
+            bpy.ops.wm.save_mainfile()
+            if mode == "EDIT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+            shape, place = H.snapshot(ob), tuple(ob.location)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            ob = bpy.data.objects[NAME]
+            h = runtime.history_of(ob)
+            assert (len(h.entries), h.cursor) == (before + 1, before + 1), \
+                f"{case}: {len(h.entries)} steps, at {h.cursor}, not {before + 1}"
+            H.enter(ob, "OBJECT")
+            H.assert_same(H.snapshot(ob), shape, case)
+            assert tuple(ob.location) == place, case
+
+
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
-          test_journal_location_and_hook]:
+          test_journal_location_and_hook, test_save_right_after_a_change]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()
