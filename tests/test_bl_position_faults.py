@@ -149,6 +149,29 @@ def test_a_scene_after_an_undone_step_back():
         C.scene.hindsight.use_global = False
 
 
+def test_spare_data_after_an_undone_step_back():
+    """A palette nothing uses, changed by a script (no undo step): the step back replaces it, Ctrl+Z brings back the one
+    from before it had its id."""
+    start()
+    C.scene.hindsight.use_global = True
+    try:
+        bpy.data.palettes.new("Spare").colors.new()
+        done("New Palette")
+        bpy.data.palettes["Spare"].colors[0].color = (0.5, 0.0, 0.0)
+        datarec.finish_operation("Script")
+        runtime._tick_once()
+        step("back")
+        bpy.ops.ed.undo()
+        runtime._tick_once()
+        bpy.data.palettes["Spare"].colors[0].color = (0.75, 0.0, 0.0)
+        done("Edit")
+        step("back")
+        assert "Spare" in bpy.data.palettes and bpy.data.palettes["Spare"].colors[0].color[0] == 0.0, \
+            [(p.name, p.colors[0].color[0]) for p in bpy.data.palettes]
+    finally:
+        C.scene.hindsight.use_global = False
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):
