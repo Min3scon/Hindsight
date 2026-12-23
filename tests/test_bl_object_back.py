@@ -215,6 +215,38 @@ def test_the_step_keeps_what_the_state_changes_later():
         assert held.tolist() == [0, .5, 2] and st.light[k].tolist() == ([1, .5, 2] if change == "delta" else [0, .5, 1])
 
 
+def test_what_a_deleted_mesh_leaves_in_the_step_is_read_only():
+    """#497: the mesh kept in a scene's step can hold the arrays of a state, so nothing may write into them."""
+    L.fresh_scene()
+    L.track_all()
+    T.delete(["A"]).run()
+    L.tick_like("delete")
+    kept = [s for h in runtime._REG.histories.values() for i in range(len(h.entries))
+            for s in ((h.step(i).extra or {}).get("_snapshots") or {}).values()]
+    assert kept and kept[-1].arrays, "the delete keeps the mesh"
+    assert not [k for s in kept for k, a in s.arrays.items() if a.flags.writeable]
+
+
+def test_weights_changed_in_the_operation_that_deletes():
+    """#497: the state is older than the mesh then: the step has the weights the mesh had when it was deleted."""
+    L.fresh_scene()
+    L.track_all()
+    runtime.set_global(C, True)
+    a = bpy.data.objects["A"]
+    a.vertex_groups.new(name="g").add([0, 1], 0.25, "REPLACE")
+    a.data.update()
+    L.tick_like("weights")
+    a.vertex_groups["g"].add([0, 1], 0.75, "REPLACE")
+    a.data.update()
+    C.view_layer.update()
+    T.delete(["A"]).run()
+    L.tick_like("delete")
+    n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    runtime.global_goto(C, n - 1)
+    a = bpy.data.objects["A"]
+    assert [round(a.vertex_groups["g"].weight(i), 4) for i in (0, 1)] == [0.75, 0.75]
+
+
 def test_linked_copies_keep_their_steps():
     """Two objects share a mesh, one is deleted and comes back, then a shape key changes: the steps before stay as they
     were, on both. The object that stayed records the mesh now, and what it recorded is held by the delete step."""
@@ -330,6 +362,7 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
 
 
 for fn in (test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
+           test_what_a_deleted_mesh_leaves_in_the_step_is_read_only, test_weights_changed_in_the_operation_that_deletes,
            test_a_crash_right_after_the_delete,
            test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
     H.run(fn)
