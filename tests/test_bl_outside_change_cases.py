@@ -114,6 +114,35 @@ def test_linked_duplicates_get_one_step_and_one_note():
     linked(False, False)
 
 
+def test_a_linked_duplicates_later_stroke_and_the_topology_step_before_it():
+    """#572: the duplicate's stroke is a later step of the one history both share, and the timer has made the duplicate
+    the mesh's owner. The jump back past the topology step was refused for "the owner's own mesh steps", which were the
+    steps being jumped. Every position has its own mesh, the last one the duplicate's stroke, global history off and on."""
+    for use_global in (False, True):
+        path, states = saved("own", topo=True)
+        ob, h = reopen(path)
+        dup = bpy.data.objects.new("Dup", ob.data)
+        C.collection.objects.link(dup)
+        stroke(dup, 20, states)
+        assert runtime.history_of(dup) is h
+        datarec.flush_pending()              # as the timer does
+        n = len(h.entries)
+        C.view_layer.objects.active = ob
+        C.scene.hindsight.use_global = use_global
+        try:
+            lo, hi = h.reach()
+            for op, end in ((bpy.ops.hindsight.step_back, lo), (bpy.ops.hindsight.step_forward, hi)):
+                for _ in range(20):
+                    if h.cursor == end:
+                        break
+                    op()
+                    H.assert_same(H.snapshot(bpy.data.objects[NAME]), states[h.cursor], f"{use_global}, at {h.cursor}")
+                assert h.cursor == end, (use_global, h.cursor, end)
+        finally:
+            C.scene.hindsight.use_global = False
+        assert len(h.entries) == n, "a jump recorded a step"
+
+
 def test_linked_duplicates_with_a_backup_copy():
     linked(True, False)
 
