@@ -141,6 +141,20 @@ def test_a_change_right_after_a_jump_is_a_step():
         recorded(what + ", light", had, lambda: lamp.energy, was, 77.0)
 
 
+def test_the_recorded_value_stays_when_blender_reads_it_back_differently():
+    kept = 0
+    for what in scenes():
+        for g in (1, 2, len(steps())):
+            runtime.goto(C, g, True)
+            for uid, keys in datarec._READS_AS.items():
+                held = datarec._state(uid).values
+                for k, pairs in keys.items():
+                    if k in held and pairs:
+                        assert datarec._packed(held[k]) in pairs, f"{what}, at {g}: {k} is no longer what was recorded"
+                        kept += 1
+    assert kept, "no value of these files reads back differently: this test checks nothing"
+
+
 def test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it():
     """The copy isn't in the scene when the file is opened: a move of it right after it came back is a step."""
     open_file(os.path.join(os.path.dirname(OLDEST), "4.2_kept.blend"))
