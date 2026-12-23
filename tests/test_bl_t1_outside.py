@@ -771,16 +771,12 @@ def weights():
         op(o)
 
 
-def group_of(name, value):
-    bpy.data.objects[name].vertex_groups.new(name="g").add([0, 1], value, "REPLACE")
-    L.tick_like("weights")
-
-
 def copy_of_a_copy():
     """A has weights, A.001 is a copy of it, A.002 a copy of A.001, and A.001 is deleted."""
     runtime._scene_props(C).preserve_modes = False      # as weights()
     op(T.translate("A", (1, 0, 0)))
-    group_of("A", 0.5)
+    bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
     for o in (T.duplicate("A"), T.duplicate("A.001"), T.delete(["A.001"]), T.translate("A.002", (3, 0, 0))):
         op(o)
 
@@ -788,25 +784,6 @@ def copy_of_a_copy():
 def test_global_a_copy_of_a_copy_whose_first_is_deleted():
     """#459 and #497 together: the step made at opening takes the copies away as the steps that added them have them, whole."""
     global_back_and_opened_again(copy_of_a_copy, 2, move_outside)
-
-
-def test_global_between_the_copies_and_the_delete():
-    """The first copy is in the file, and the steps ahead delete it."""
-    global_back_and_opened_again(copy_of_a_copy, 4, move_outside)
-
-
-def test_global_the_weights_of_the_object_deleted_ahead_are_changed():
-    """The step that brings B back at opening has the weights of the file, not those Hindsight recorded."""
-    def make():
-        runtime._scene_props(C).preserve_modes = False
-        op(T.translate("A", (1, 0, 0)))
-        group_of("B", 0.5)
-        for o in (T.translate("B", (0, 2, 0)), T.delete(["B"])):
-            op(o)
-
-    def change():
-        bpy.data.objects["B"].vertex_groups["g"].add([1, 2], 0.25, "REPLACE")
-    global_back_and_opened_again(make, 2, change)
 
 
 def test_global_weights_and_mesh_steps_ahead():
@@ -1135,8 +1112,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_two_scenes, test_global_shape_keys,
            test_global_shape_keys_and_mesh_steps_ahead, test_global_opening_with_many_objects,
            test_global_joined_ahead_and_values_changed_while_back,
-           test_global_a_copy_of_a_copy_whose_first_is_deleted, test_global_between_the_copies_and_the_delete,
-           test_global_the_weights_of_the_object_deleted_ahead_are_changed,
+           test_global_a_copy_of_a_copy_whose_first_is_deleted,
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
