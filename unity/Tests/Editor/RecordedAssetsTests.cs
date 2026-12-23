@@ -1055,6 +1055,8 @@ namespace Hindsight.Editor.Tests
             string other = NewGuid(); // one this session knows nothing of, as after a reload
             if (made) Arrives(path, id, shown, shownMeta);
             else { list = list.Replace(id, other); Arrives(path, id = other, "mine", MetaText(other)); }
+            // Emptied as by a reload: what this session showed last would make the file look changed since.
+            ((System.Collections.IDictionary)typeof(HindsightAssetHistory).GetField("known", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Clear();
             File.WriteAllText(HindsightAssetHistory.LivePath, list);
             HindsightAssetHistory.RecoverLive();
             Assert.AreEqual(!made, File.Exists(path));
