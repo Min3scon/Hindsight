@@ -1104,6 +1104,108 @@ namespace Hindsight.Editor.Tests
             for (int i = 0; i < 4; i++) Assert.AreEqual(1, Named("HS_Reload" + i), "HS_Reload" + i + " is there once");
         }
 
+        private sealed class Other : ScriptableObject { public int value; }
+
+        // Between the steps Unity's undo has entries of its own (a selection change), and it reports the undos and redos
+        // of one update together, after the last one (#522).
+        [UnityTest]
+        public IEnumerator UndosAndRedosInOneUpdateMakeNoStepAndLoseNone([Values("", "new", "over")] string save, [Values(1, 2, 3, 5)] int times)
+        {
+            if (save == "over")
+            {
+                yield return NewUntitled();
+                yield return MakeObject("HS_QuickOther");
+                SaveAs("QuickB");
+                yield return Quiet();
+            }
+            yield return NewUntitled();
+            var other = ScriptableObject.CreateInstance<Other>();
+            for (int i = 0; i < 3; i++)
+            {
+                yield return MakeObject("HS_Quick" + i);
+                if (i == 0) SaveAs("QuickA");
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(other, "Selection Change");
+                other.value++;
+                yield return Quiet();
+            }
+            string id = save == "" ? HindsightSceneCapture.GetSceneIdForHistory(scene) : SaveAs(save == "new" ? "QuickC" : "QuickB");
+            yield return Quiet();
+            string steps = string.Join(",", Ids(id));
+            int total = Jumps.Length(id);
+            var wrong = new List<string>();
+            for (int i = 0; i < times; i++) Undo.PerformUndo();
+            yield return Quiet();
+            Look("after undo", total - times / 2);
+            for (int i = 0; i < times; i++) Undo.PerformRedo();
+            yield return Quiet();
+            Look("after redo", total);
+            for (int step = total - 2; step <= total; step++)
+            {
+                Jumps.JumpTo(id, step);
+                yield return Quiet();
+                Look("click " + step, step);
+            }
+            UnityEngine.Object.DestroyImmediate(other);
+            Assert.IsEmpty(wrong, string.Join("; ", wrong));
+
+            void Look(string when, int position)
+            {
+                if (Jumps.Position(id) != position || Jumps.Length(id) != total) wrong.Add(when + ": " + Jumps.Position(id) + " of " + Jumps.Length(id) + " for " + position + " of " + total);
+                if (string.Join(",", Ids(id)) != steps) wrong.Add(when + ": other steps, " + string.Join(" ", Kinds(id)));
+                for (int i = 0; i < 3; i++)
+                    if (Named("HS_Quick" + i) != (total - 2 + i <= position ? 1 : 0)) wrong.Add(when + ": object " + i + " there " + Named("HS_Quick" + i) + " times");
+            }
+        }
+
+        // An undo Hindsight has no step for that did change the scene still counts when it comes together with one that has.
+        [UnityTest]
+        public IEnumerator AnUnknownUndoInTheSameUpdateIsStillRecorded()
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Quick0");
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            HindsightUndoSteps.instance.Forget(id);
+            yield return MakeObject("HS_Quick1");
+            int total = Jumps.Length(id);
+            Undo.PerformUndo();
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_Quick0") + Named("HS_Quick1"));
+            int position = Jumps.Position(id);
+            Assert.AreEqual(total, position, "one step back and one for the undo without a step");
+            Jumps.JumpTo(id, position - 1);
+            yield return Quiet();
+            Assert.AreEqual(1, Named("HS_Quick0"), "before that undo");
+            Assert.AreEqual(0, Named("HS_Quick1"), "before that undo");
+            Jumps.JumpTo(id, position);
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_Quick0") + Named("HS_Quick1"), "after it");
+        }
+
+        [Test]
+        public void SavingOverASceneWhoseOnlyStateIsUnreadableKeepsIt() => WithJournal(0, path =>
+        {
+            string broken = path + ".broken";
+            byte[] junk = { 1, 2, 3, 4, 5, 6, 7, 8 };
+            int states = 0;
+            using (var from = new EngineJournal(path)) using (var to = new EngineJournal(broken))
+                foreach (string id in new[] { "a", "b" })
+                    foreach (EngineRecord r in from.Read())
+                    {
+                        string header = Encoding.UTF8.GetString(r.Header).Replace("\"scene\":\"a\"", "\"scene\":\"" + id + "\"");
+                        bool state = id == "b" && header.Contains("\"crc\":");
+                        if (state) { header = System.Text.RegularExpressions.Regex.Replace(header, "\"crc\":-?[0-9]+", "\"crc\":" + HindsightEngine.Crc32(junk)); states++; }
+                        to.Append(r.Type, Encoding.UTF8.GetBytes(header), state ? junk : r.Payload);
+                    }
+            Assert.AreEqual(1, states);
+            using (var w = new EngineStepWriter(broken))
+            {
+                Assert.DoesNotThrow(() => w.Continue("a", "b", false, new FreshIds("a", "b")));
+                Assert.AreEqual(2, Lines(w, "b").Count, "the unreadable line stays beside the new one");
+            }
+        });
+
         // Not in the scene at Save As, back by undo (of its delete) or redo (of its creation): it is the copy's then, like the others (#522).
         [UnityTest]
         public IEnumerator AnObjectThatComesBackAfterSaveAsIsInTheCopyOnce([Values(false, true)] bool byRedo, [Values("", "before", "after")] string scriptReload)

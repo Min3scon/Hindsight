@@ -93,6 +93,7 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
+        private static bool undoMixed;   // several reported together, some of a recorded group and some not (#522)
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -982,16 +983,21 @@ namespace Hindsight.Editor
                 CommitPending();
                 operationSerial++;
                 undoSerial = operationSerial;
+                bool together = undoOpen, before = undoMatched;
                 // Unity reports what its undo changed in the next frame, sometimes after starting another group.
                 undoOpen = true;
                 EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
                 undoName = (redo ? "Redo " : "Undo ") + name;
-                undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
+                bool matched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
                     writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
                     HistoryChanged?.Invoke();
                 }) > 0;
+                // Unity reports the undos and redos of one update together, after the last one: one without a step (a
+                // selection change) must not turn the others' changes into a step (#522).
+                undoMixed = together && (undoMixed || matched != before);
+                undoMatched = matched || together && before;
             });
         }
 
@@ -1244,7 +1250,16 @@ namespace Hindsight.Editor
             bool replay = pendingSerial == undoSerial;
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
-            if (replay && undoMatched) steps.Clear();
+            if (replay && undoMatched)
+            {
+                // Some had no step: what the recorded state at the position doesn't explain is theirs, and a step.
+                // shortcut: reads the whole scene, only the touched objects if that shows in a big one
+                if (undoMixed && (StepWriter ?? defaultWriter) is ISceneCheckpointWriter history)
+                    foreach (Scene scene in LoadedScenes())
+                        if (steps.ContainsKey(SceneIdOf(scene)))
+                            history.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory), undoName, LeftOutIds(scene));
+                steps.Clear();
+            }
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             foreach (SceneStep step in steps.Values)
             {
@@ -1265,6 +1280,14 @@ namespace Hindsight.Editor
                         checkpoints.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory));
                 }
             resync.Clear();
+        }
+
+        private static List<Scene> LoadedScenes()
+        {
+            var scenes = new List<Scene>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                if (IsCaptureScene(SceneManager.GetSceneAt(i))) scenes.Add(SceneManager.GetSceneAt(i));
+            return scenes;
         }
 
         private static void AddCreated(GameObject gameObject, Dictionary<string, SceneStep> steps, HashSet<int> created)
