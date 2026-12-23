@@ -550,6 +550,25 @@ def crashed(tag, name=NAME):
     return seqs(ob), after, path
 
 
+def test_entering_a_mode_after_a_recovery_is_no_change():
+    for everyone in (False, True):
+        setup()
+        ob, after, path = start(f"enter_{everyone}", 2)
+        runtime.set_global(C, everyone)
+        save(ob, path)
+        for s in range(3):
+            stroke(ob, 50 + s, after)
+        live = seqs(ob)
+        ob = interrupt(path)
+        for mode in ("SCULPT", "OBJECT", "WEIGHT_PAINT", "OBJECT", "EDIT", "OBJECT", "SCULPT"):
+            H.enter(ob, mode)
+            h = runtime.history_of(ob)
+            assert (seqs(ob), h.cursor) == (live, 2), (everyone, mode, seqs(ob), h.cursor)
+        stroke(ob, 60, after)                    # a real one goes after them
+        assert seqs(ob)[:5] == live and h.cursor == len(h.entries) > 5, (everyone, seqs(ob), h.cursor)
+        shapes_from(ob, after, live)
+
+
 def test_a_change_by_a_script_goes_after_the_recovered_steps():
     for how in ("stroke", "only saved", "saved unchanged first"):
         setup()

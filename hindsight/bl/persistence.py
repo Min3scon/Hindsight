@@ -65,7 +65,6 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this "
                    "file. They were not brought back")
-ALSO_OPEN_TEXT = "This file is also open in another Blender. What isn't saved there is not shown here"
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
                  "that history")
@@ -84,9 +83,9 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # The live journal of the session file. "unsaved" (#128): until the next save the session journals as an unsaved
 # file (a file without its parts was opened, or a save's step parts did not all come back), and the journal of the
 # file's path is left as it was. "path" is the name of the file's first record, journal.path the one this Blender
-# writes (_names); "hold", "sure": core.journal.hold; "also": another Blender has the file open
+# writes (_names); "hold", "sure": core.journal.hold
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False,
-      "hold": None, "sure": False, "also": False}
+      "hold": None, "sure": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -238,12 +237,10 @@ def _open_journal(blend_path: str, keep: bool = False, discard: bool = False, re
             drain_journal_writer()
         return j
     _close_journal(remove_untitled=True)
-    _J["also"] = False
     for p in _names(blend_path, reg):
         # an unsaved session's record is named after this process: nobody else looks for it
         held = journal.hold(p) if blend_path else (None, False)
         if held is None:
-            _J["also"] = True
             continue
         _J["hold"], _J["sure"] = held
         try:
@@ -951,8 +948,6 @@ def on_load_post(*args) -> None:
         try:
             # without recovery the journal is emptied below in any case (not kept): R067 lets it go now
             j = _open_journal(path, keep=recover, discard=not recover, reg=reg if recover else None)
-            if _J["also"]:
-                _note("INFO", ALSO_OPEN_TEXT)
         except Exception as e:
             guard.fail("loading", e, "could not open the journal")
     else:

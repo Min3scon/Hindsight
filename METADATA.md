@@ -42,3 +42,4 @@ into a .blend or next to it that isn't listed here.
 | `<file>_hindsight/history.hsr.unreadable-<date>` | file (a history file that couldn't be read, set aside) | in the folder above | only when the folder's history file couldn't be read: it is kept in case it can be recovered | as the folder |
 | `<file>_hindsight/index.json` | file (format, version, file name, time saved) | in the folder above | never by this version (see the folder) | as the folder |
 | `journal/<id>.hsj` | file (crash journal) | outside: the extension's user data folder (or hindsight_journal in the system temp folder when that isn't available) | while you record, so steps after the last save can be recovered after a crash | emptied on every save; removed with the extension |
+| `journal/<id>.hsj.lock` | file (a short code for this computer) | next to the crash journal | while you record, so a second Blender with the same file open leaves the journal alone | stays; removed with the extension |

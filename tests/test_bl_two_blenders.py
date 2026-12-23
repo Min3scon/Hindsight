@@ -83,7 +83,7 @@ def two_blenders(role):
         # the first one lives: nothing of its unsaved work here, nothing about a crash, its record as it was
         ob = R.interrupt(path)
         assert len(R.seqs(ob)) == 2, ("steps of a living Blender", R.seqs(ob))
-        assert R.notes() == [persistence.ALSO_OPEN_TEXT], R.notes()
+        assert not R.notes(), R.notes()
         assert record(path) == was
         H.fresh()
         # another one works in the file and is killed: its step comes back, still nothing of the first one's
@@ -102,7 +102,6 @@ def two_blenders(role):
         kill(first)
         ob = R.interrupt(path)
         assert len(R.seqs(ob)) == 6, ("the first one's steps", R.seqs(ob))
-        assert persistence.ALSO_OPEN_TEXT not in R.notes(), R.notes()
         # saved: every record is let go, the next opening has nothing to say
         R.save(ob, path)
         ob = R.interrupt(path)

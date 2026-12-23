@@ -1005,8 +1005,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     h = _REG.history_for(uid)
     if h is not None and (not h.enabled or h.held()):
         return None
-    if h is not None and h.waits:
-        return h.step(len(h.entries) - 1) if after_recovered(h, label) else None
+    if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
+        return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
         # Only a sculpt or paint stroke starts a history. Leaving Edit Mode on an object without
         # one (for example a file saved in Edit Mode) just takes a new baseline. An object recorded
