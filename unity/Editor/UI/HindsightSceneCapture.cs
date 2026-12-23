@@ -7,6 +7,7 @@ using System.Reflection;
 using Hindsight.Data;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.SceneTemplate;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Debug = UnityEngine.Debug;
@@ -228,7 +229,8 @@ namespace Hindsight.Editor
             EditorApplication.quitting += Shutdown;
             // Hooked with Record off too: a first save or Save As then keeps the steps from before as well (#522).
             EditorSceneManager.sceneSaving += (scene, path) => idsBeforeSave[SessionId.Of(scene)] = GetSceneId(scene);
-            EditorSceneManager.sceneSaved += OnSavedWhileOff;
+            // Before Unity's own hook, which opens a scene made from a template again under its new ID.
+            EditorSceneManager.sceneSaved += scene => { if (initialized) OnSceneSaved(scene); else OnSavedWhileOff(scene); };
         }
 
         private static readonly Dictionary<SessionId, string> idsBeforeSave = new Dictionary<SessionId, string>();
@@ -291,10 +293,10 @@ namespace Hindsight.Editor
                 Selection.selectionChanged += OnSelectionChanged;
                 EditorApplication.update += PollDirty;
                 EditorSceneManager.newSceneCreated += OnNewScene;
+                SceneTemplateService.newSceneTemplateInstantiated += OnNewFromTemplate;
                 EditorSceneManager.sceneOpened += OnSceneOpened;
                 EditorSceneManager.sceneClosing += OnSceneClosing;
                 EditorSceneManager.sceneClosed += OnSceneClosed;
-                EditorSceneManager.sceneSaved += OnSceneSaved;
                 EditorApplication.update += CompactWhenIdle;
                 EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
                 captureError = null;
@@ -691,6 +693,12 @@ namespace Hindsight.Editor
         {
             Rebaseline(scene, false);
             WriteSceneStep(HindsightSceneEvents.Step(HindsightSceneEvents.Created, GetSceneId(scene), scene, mode == NewSceneMode.Single ? "single" : "additive"));
+        }
+
+        // Unity opens a template's copy as a temporary asset and only then makes it untitled, which changes its ID (#522).
+        private static void OnNewFromTemplate(SceneTemplateAsset template, Scene scene, SceneAsset asset, bool additive)
+        {
+            if (string.IsNullOrEmpty(scene.path)) OnNewScene(scene, NewSceneSetup.EmptyScene, additive ? NewSceneMode.Additive : NewSceneMode.Single);
         }
 
         private static void OnSceneOpened(Scene scene, OpenSceneMode mode)
@@ -1917,10 +1925,10 @@ namespace Hindsight.Editor
             Selection.selectionChanged -= OnSelectionChanged;
             EditorApplication.update -= PollDirty;
             EditorSceneManager.newSceneCreated -= OnNewScene;
+            SceneTemplateService.newSceneTemplateInstantiated -= OnNewFromTemplate;
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneClosing -= OnSceneClosing;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
-            EditorSceneManager.sceneSaved -= OnSceneSaved;
             EditorApplication.update -= CompactWhenIdle;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.update -= CommitWhenSettled;

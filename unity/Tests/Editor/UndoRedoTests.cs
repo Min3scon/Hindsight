@@ -6,6 +6,7 @@ using Hindsight.Data;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.SceneTemplate;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -376,6 +377,26 @@ namespace Hindsight.Editor.Tests
             yield return MakeObject("HS_AfterSave");
             yield return Quiet();
             Assert.AreEqual(before.Count + 1, Count(saved), "the next change is one step, no catch-up");
+        }
+
+        [UnityTest]
+        public IEnumerator TheFirstSaveOfASceneFromATemplateKeepsEveryStep()
+        {
+            yield return NewUntitled();
+            SaveAs("Source");
+            SceneTemplateAsset template = SceneTemplateService.CreateTemplateFromScene(AssetDatabase.LoadAssetAtPath<SceneAsset>(Folder + "/Source.unity"), Folder + "/T.scenetemplate");
+            scene = SceneTemplateService.Instantiate(template, false).scene;
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Template" + i);
+            yield return Quiet();
+            List<Guid> before = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
+            Assert.AreEqual(4, before.Count, "the scene made and three objects");
+
+            SaveAs("FromTemplate");
+            yield return Quiet();
+            scene = SceneManager.GetActiveScene(); // Unity opens it again by itself: that is a scene closed and a scene opened
+            List<Guid> after = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
+            Assert.GreaterOrEqual(after.Count, before.Count);
+            CollectionAssert.AreEqual(before, after.GetRange(0, before.Count));
         }
 
         [UnityTest]
