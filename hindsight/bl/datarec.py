@@ -287,8 +287,8 @@ def enabled_kinds():
     return None if kinds is None else {k.lower() for k in kinds}
 
 
-def capture(idb, only=None) -> dict:
-    """(adapter, path) -> value for every adapter (only: these) that handles this datablock and is switched on."""
+def capture(idb) -> dict:
+    """(adapter, path) -> value for every adapter that handles this datablock and is switched on."""
     fc = idmap.frame_cache()
     if fc is None:
         adapters.ENABLED_KINDS[0] = enabled_kinds()
@@ -304,7 +304,7 @@ def capture(idb, only=None) -> dict:
             ads = fc[key] = adapters.for_datablock(idb)
     out = {}
     for a in ads:
-        if not adapter_ok(a.id) or only is not None and a.id not in only:
+        if not adapter_ok(a.id):
             continue
         try:
             vals = a.capture(idb)
@@ -1401,7 +1401,13 @@ def _read_back(idb, st: MeshState, data_keys: dict) -> None:
     adapters.value_changed(idb)             # its kept records are of before the write
     if getattr(idb, "data", None) is not None:
         adapters.value_changed(idb.data)
-    has = capture(idb, data_keys)
+    has = {}
+    for aid in data_keys:                   # not capture(): that looks up the preferences and every adapter each time
+        if aid in adapters.ADAPTERS and adapter_ok(aid):
+            try:
+                has.update({(aid, p): v for p, v in adapters.ADAPTERS[aid].capture(idb).items()})
+            except Exception as e:
+                _adapter_failed(aid, e, "capture")
     keys = [(aid, p) for aid, paths in data_keys.items() for p in paths]
     for k, (_old, now) in _diff({k: st.values[k] for k in keys if k in st.values},
                                 {k: has[k] for k in keys if k in has}).items():
