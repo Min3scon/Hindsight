@@ -246,8 +246,12 @@ namespace Hindsight.Editor
             if (b.Steps.Count == 0)
             {
                 Checkpoint state = b.Checkpoints.FindLast(Undamaged);
-                return state == null || line.Checkpoints.Exists(c => c.Raw == state.Raw && c == line.Checkpoints.FindLast(o => o.Step == c.Step && Undamaged(o))
-                    && FreshIds.Without(Codec.Decompress(c.Blob, c.Raw)) == FreshIds.Without(Codec.Decompress(state.Blob, state.Raw)));
+                try
+                {
+                    return state == null || line.Checkpoints.Exists(c => c.Raw == state.Raw && c == line.Checkpoints.FindLast(o => o.Step == c.Step && Undamaged(o))
+                        && FreshIds.Without(Codec.Decompress(c.Blob, c.Raw)) == FreshIds.Without(Codec.Decompress(state.Blob, state.Raw)));
+                }
+                catch (InvalidDataException) { return false; } // unreadable: kept as it is, and recording goes on
             }
             if (line.Steps.Count == 0 || origins[0] != lineOrigins[0] || AdoptedAfterClosing(b)) return false;
             var places = new int[b.Steps.Count + 1]; // how many steps of the line hold the first i of b
