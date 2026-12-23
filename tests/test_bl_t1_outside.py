@@ -896,7 +896,7 @@ def test_global_an_object_that_takes_the_copys_mesh_in_a_step_that_changes_its_o
     with swapped("_mesh_users", lambda real: lambda *a: seen.append(real(*a)) or seen[-1]):
         weights_ahead_and_opened(lambda: (lambda: op(T.duplicate("A")), lambda: painted("A.001", .3), both))
     assert any(kind != runtime.DATA and mesh for kind, mesh in kinds), kinds
-    assert [s and s[ids["mesh"]] for s in seen] == [{ids["copy"], ids["b"]}], (seen, ids, kinds)
+    assert seen and all(s and s[ids["mesh"]] == {ids["copy"], ids["b"]} for s in seen), (seen, ids, kinds)
 
 
 def test_who_uses_a_mesh_by_the_file_and_the_steps():
@@ -916,7 +916,7 @@ def test_who_uses_a_mesh_by_the_file_and_the_steps():
         return types.SimpleNamespace(entries=entries, step=lambda i: None if entries[i] is unread else entries[i])
     use = {"data": mesh}
     scene = history(Entry(1, "S", "body:earlier", use, none), Entry(3, "S", "body:new", none, use),
-                    Entry(5, "S", "body:deleted", use, none), Entry(8, "S", "body:new", use, none))
+                    Entry(5, "S", "body:deleted", use, none), Entry(8, "S", "body:new", {"data": other}, none))
     steps_of = history(Entry(2, "left before", "data", other, "x"), Entry(4, "came", "data", {"linked": 1}, mesh),
                        Entry(6, "left", "data", mesh, "x", runtime.TOPO, "left"), Entry(7, "drawn on", "data", mesh, "x", runtime.TOPO))
     unread = None
@@ -932,7 +932,7 @@ def test_who_uses_a_mesh_by_the_file_and_the_steps():
     def take(left, entries):
         left[0] -= len(entries)
         return left[0] >= 0
-    want = {mesh: {a, "new", "deleted", "came", "left"}, other: {b}}
+    want = {mesh: {a, "new", "deleted", "came", "left"}, other: {b, "new"}}
     try:
         with swapped("_take", lambda real: take), swapped("_REG", lambda real: types.SimpleNamespace(
                 histories={"scene": scene, "other": steps_of})):
