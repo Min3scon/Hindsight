@@ -758,6 +758,68 @@ namespace Hindsight.Editor.Tests
             for (int i = 0; i < 4; i++) Assert.AreEqual(1, Named("HS_Reload" + i), "HS_Reload" + i + " is there once");
         }
 
+        // Not in the scene at Save As, back by undo (of its delete) or redo (of its creation): it is the copy's then, like the others (#522).
+        [UnityTest]
+        public IEnumerator AnObjectThatComesBackAfterSaveAsIsInTheCopyOnce([Values(false, true)] bool byRedo, [Values("", "before", "after")] string scriptReload)
+        {
+            // A script reload empties fields, locals and arguments.
+            SessionState.SetBool("HS_UndoRedoTests.ByRedo", byRedo);
+            SessionState.SetString("HS_UndoRedoTests.Reload", scriptReload);
+            yield return NewUntitled();
+            yield return MakeObject("HS_BackX");
+            yield return MakeObject("HS_BackY");
+            SessionState.SetString("HS_UndoRedoTests.Original", SaveAs("BackA"));
+            yield return Quiet();
+            if (byRedo) Undo.PerformUndo();
+            else
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.DestroyObjectImmediate(GameObject.Find("HS_BackY"));
+            }
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_BackY"), "it is gone before Save As");
+            SessionState.SetString("HS_UndoRedoTests.Steps", string.Join(",", Ids(SessionState.GetString("HS_UndoRedoTests.Original", ""))));
+            if (SessionState.GetString("HS_UndoRedoTests.Reload", "") == "before")
+            {
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+                scene = SceneManager.GetActiveScene();
+                yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start again");
+            }
+            SaveAs("BackB");
+            yield return Quiet();
+            if (SessionState.GetString("HS_UndoRedoTests.Reload", "") == "after")
+            {
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+                scene = SceneManager.GetActiveScene();
+                yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start again");
+            }
+            if (SessionState.GetBool("HS_UndoRedoTests.ByRedo", false)) Undo.PerformRedo(); else Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(1, Named("HS_BackY"), "Unity brought it back");
+            Transform back = GameObject.Find("HS_BackY").transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(back, "Move it");
+            back.position = new Vector3(5, 0, 0);
+            yield return Quiet();
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int steps = Count(id);
+            Jumps.JumpTo(id, 1);
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_BackY"), "not made yet at the first step");
+            Jumps.JumpTo(id, steps);
+            yield return Quiet();
+            Assert.AreEqual(1, Named("HS_BackX"));
+            Assert.AreEqual(1, Named("HS_BackY"), "there once at the last step");
+            Assert.AreEqual(5f, GameObject.Find("HS_BackY").transform.position.x);
+            SaveAs("BackB");
+            yield return Quiet();
+            string[] inFile = File.ReadAllText(Folder + "/BackB.unity").Split(new[] { "m_Name: HS_BackY" }, StringSplitOptions.None);
+            Assert.AreEqual(1, inFile.Length - 1, "and once in the scene file");
+            Assert.AreEqual(SessionState.GetString("HS_UndoRedoTests.Steps", ""), string.Join(",", Ids(SessionState.GetString("HS_UndoRedoTests.Original", ""))), "the original's steps are untouched");
+        }
+
         private void OnCaptured(HistoryRecord record) => captured.Add(record);
 
         private List<HistoryRecord> Steps() => captured.FindAll(r => Array.IndexOf(StepKinds, r.Kind) >= 0);
