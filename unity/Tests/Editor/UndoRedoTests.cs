@@ -658,11 +658,25 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(shared.Count + 1, Count(second));
             CollectionAssert.AreEqual(shared, Ids(first), "the old scene keeps its own");
 
-            // Saved over the first scene: its own lines stay, as a branch.
+            // Saved over the first scene: every step of it is in the line saved over it, so that line alone holds them all.
+            List<string> had = Walk(first), copied = Origins(first)[0];
+            Assert.AreEqual(1, had.Count);
             string over = SaveAs("One");
             Assert.AreEqual(first, over);
             Assert.AreEqual(shared.Count + 1, Count(over));
-            AfterAKill(w => Assert.AreEqual(2, w.BranchesOf(over).Count, "the steps of the scene saved over are still there"));
+            List<List<string>> held = Origins(over);
+            Assert.AreEqual(1, held.Count, "one line");
+            CollectionAssert.AreEqual(copied, held[0].GetRange(0, copied.Count), "the steps of the scene saved over are still there");
+            StringAssert.StartsWith(had[0] + " ", Walk(over)[0] + " ", "and so is the scene at each of them");
+
+            // Worked on after the copy was made, the first scene has a step the second doesn't: then its line stays, as a branch.
+            yield return MakeObject("HS_OnlyInOne");
+            scene = EditorSceneManager.OpenScene(Folder + "/Two.unity");
+            over = SaveAs("One");
+            yield return Quiet();
+            List<string> both = Walk(over);
+            Assert.AreEqual(2, both.Count, "the step only the scene saved over has is still there");
+            Assert.IsTrue(both.Exists(line => line.EndsWith("OnlyInOne+OnlyInTwo+Shared", StringComparison.Ordinal)), string.Join(" | ", both));
         }
 
         // ---- Helpers.
@@ -692,10 +706,59 @@ namespace Hindsight.Editor.Tests
             return lines;
         }
 
+        /// <summary>The steps of every line after a restart, each as the step it is a copy of, without the openings and closings
+        /// of the scene: every opening adds one, whatever is saved over what.</summary>
+        private static List<List<string>> Origins(string sceneId)
+        {
+            var lines = new List<List<string>>();
+            string copy = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
+            var origins = new Dictionary<string, string>();
+            using (var from = new System.IO.FileStream(HindsightSceneCapture.EngineJournalPath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete))
+            using (var to = System.IO.File.Create(copy)) from.CopyTo(to);
+            try
+            {
+                using (var journal = new EngineJournal(copy))
+                    foreach (EngineRecord r in journal.Read())
+                    {
+                        string header = Encoding.UTF8.GetString(r.Header);
+                        System.Text.RegularExpressions.Match id = IdField.Match(header), origin = OriginField.Match(header);
+                        if (r.Type == EngineJournal.StepRecord && id.Success) origins[id.Groups[1].Value] = origin.Success ? origin.Groups[1].Value : id.Groups[1].Value;
+                    }
+            }
+            finally { System.IO.File.Delete(copy); }
+            AfterAKill(w =>
+            {
+                foreach (string branch in w.BranchesOf(sceneId))
+                {
+                    w.MoveCursor(sceneId, branch, w.StepCount(sceneId, branch));
+                    var line = new List<string>();
+                    for (int i = 0; i < w.StepCount(sceneId); i++)
+                    {
+                        HistoryRecord step = w.RecordAt(sceneId, i);
+                        string id = step.Id.ToString("N");
+                        if (step.Kind != HindsightSceneEvents.Opened && step.Kind != HindsightSceneEvents.Closed) line.Add(origins.TryGetValue(id, out string own) ? own : id);
+                    }
+                    lines.Add(line);
+                }
+            });
+            return lines;
+        }
+
         private static int Total(string sceneId)
         {
             int total = 0;
-            foreach (List<Guid> line in LinesAfterARestart(sceneId)) total += line.Count;
+            foreach (List<string> line in Origins(sceneId)) total += line.Count;
+            return total;
+        }
+
+        /// <summary>A row of the table in the pull request: steps and lines of the scene, seconds for the save, size of the journal.</summary>
+        private int Row(string what, Func<string> save)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            string id = save();
+            watch.Stop();
+            int total = Total(id);
+            TestContext.WriteLine(what + ": steps " + total + ", lines " + Origins(id).Count + ", " + watch.ElapsedMilliseconds + " ms, journal " + new System.IO.FileInfo(HindsightSceneCapture.EngineJournalPath).Length + " bytes");
             return total;
         }
 
@@ -712,12 +775,13 @@ namespace Hindsight.Editor.Tests
             for (int i = 0; i < 3; i++) yield return MakeObject("HS_T" + i);
             int steps = Total(SaveAs("TurnA"));
             SaveAs("TurnB");
+            var after = new List<int>();
             for (int save = 0; save < 10; save++)
             {
-                string over = OpenAndSaveOver(save % 2 == 0 ? "TurnA" : "TurnB", save % 2 == 0 ? "TurnB" : "TurnA");
+                after.Add(Row("two in turn, save " + (save + 1), () => OpenAndSaveOver(save % 2 == 0 ? "TurnA" : "TurnB", save % 2 == 0 ? "TurnB" : "TurnA")));
                 yield return Quiet();
-                Assert.AreEqual(steps, Total(over), "steps after save " + (save + 1));
             }
+            Assert.IsTrue(after.TrueForAll(total => total == steps), steps + " steps, and after each save " + string.Join(" ", after));
         }
 
         [UnityTest]
@@ -726,15 +790,54 @@ namespace Hindsight.Editor.Tests
             yield return NewUntitled();
             yield return MakeObject("HS_E");
             SaveAs("Evening");
+            List<int> own = new List<int>(), backup = new List<int>();
             for (int day = 0; day < 10; day++)
             {
                 scene = EditorSceneManager.OpenScene(Folder + "/Evening.unity");
                 yield return MakeObject("HS_E" + day);
-                int steps = Total(SaveAs("Evening"));
-                Assert.AreEqual(steps, Total(SaveAs("EveningBackup")), "the backup of day " + day);
+                own.Add(Total(SaveAs("Evening")));
+                backup.Add(Row("same backup, day " + day, () => SaveAs("EveningBackup")));
                 yield return Quiet();
             }
+            CollectionAssert.AreEqual(own, backup, "the scene's steps each day " + string.Join(" ", own) + ", its backup's " + string.Join(" ", backup));
         }
+
+        [UnityTest]
+        public IEnumerator BothScenesWorkedOnBetweenAllSavesLoseNothing()
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_W");
+            SaveAs("WorkA");
+            SaveAs("WorkB");
+            string id = null;
+            for (int save = 0; save < 10; save++)
+            {
+                string open = save % 2 == 0 ? "WorkA" : "WorkB", over = save % 2 == 0 ? "WorkB" : "WorkA";
+                foreach (string name in new[] { over, open })
+                {
+                    scene = EditorSceneManager.OpenScene(Folder + "/" + name + ".unity");
+                    yield return MakeObject("HS_" + name + save);
+                    SaveAs(name);
+                }
+                Row("both edited, save " + (save + 1), () => id = SaveAs(over));
+                yield return Quiet();
+                string all = string.Join(" ", Walk(id));
+                for (int i = 0; i <= save; i++)
+                    foreach (string name in new[] { "WorkA", "WorkB" }) StringAssert.Contains(name + i, all, "after save " + (save + 1));
+            }
+        }
+
+        [Test]
+        public void ASceneThatWasOnlyOpenedStaysWhenItIsSavedOver() => WithJournal(4, path =>
+        {
+            using (var w = new EngineStepWriter(path))
+            {
+                w.Baseline("b", w.StateAt("a", 1, out _));
+                w.Write(HindsightSceneEvents.Step(HindsightSceneEvents.Opened, "b", "b", "b.unity"));
+                w.Continue("a", "b", false, new FreshIds("a", "b"));
+                CollectionAssert.AreEqual(new[] { 4, 1 }, Lines(w, "b"), "no step says what it held, but its checkpoint does");
+            }
+        });
 
         [UnityTest]
         public IEnumerator TwoScenesWorkedOnDifferentlyKeepBothLinesHoweverOftenTheyAreSavedOverEachOther([Values(false, true)] bool commonBeginning)
@@ -797,7 +900,8 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(steps, Jumps.Position(copy), "the copy is where it was before the jump");
         }
 
-        private static readonly System.Text.RegularExpressions.Regex OriginField = new System.Text.RegularExpressions.Regex(",\"origin\":\"[0-9a-f]*\"");
+        private static readonly System.Text.RegularExpressions.Regex OriginField = new System.Text.RegularExpressions.Regex(",\"origin\":\"([0-9a-f]*)\"");
+        private static readonly System.Text.RegularExpressions.Regex IdField = new System.Text.RegularExpressions.Regex("\"id\":\"([0-9a-f]*)\"");
 
         /// <summary>A journal with <paramref name="count"/> steps in scene a, for <paramref name="look"/>; deleted after.</summary>
         private void WithJournal(int count, Action<string> look)
