@@ -1425,9 +1425,10 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
-def write(idb, st: MeshState, data_keys: dict) -> None:
-    """Write the recorded values of the given paths back to the datablock."""
+def write(idb, st: MeshState, data_keys: dict, again=frozenset()) -> None:
+    """Write the recorded values of the given paths back to the datablock. again: see written_again."""
     rt = _rt()
+    me = idmap.uid_of(idb)
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1445,7 +1446,12 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
-    _read_back(idb, st, data_keys)
+    keys = {(aid, p) for aid, paths in data_keys.items() for p in paths} | _LATER.pop(me, set())
+    if later := keys & again:
+        _LATER[me] = later
+        keys -= later
+    if keys:
+        _read_back(idb, me, st, keys)
     if "objects" in data_keys.get("scene", ()):     # #538: an object that wasn't there when the file was opened has
         here = tracked_uids()                       # no values yet: without them the next change of it isn't one
         for uid in st.values.get(("scene", "objects")) or ():
@@ -1454,27 +1460,39 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                 back = idmap.find(uid)
                 if back is not None and not is_linked(back):
                     baseline(back, uid)
-    _DIRTY.pop(idmap.uid_of(idb), None)
+    _DIRTY.pop(me, None)
 
 
 _READS_AS: dict = {}         # uid -> {(adapter, path): {recorded value, packed: what Blender made of it}}
+_LATER: dict = {}            # uid -> {(adapter, path)} written, not read back yet: the jump writes them again
 
 
 def _packed(v):
     return None if v is MISSING else marshal.dumps(v, 2)
 
 
-def _read_back(idb, st: MeshState, data_keys: dict) -> None:
+def written_again(h, uid: str, goal: int) -> set:
+    """The (adapter, path) that the next step a jump of h to goal crosses writes again on uid: they are read
+    back after that write, once a jump instead of once a step."""
+    if h.cursor == goal:
+        return frozenset()
+    step = h.step(h.cursor if goal > h.cursor else h.cursor - 1)
+    return {(r.adapter, k) for r in step.records or () if r.target == uid for k in r.changes} if step is not None else frozenset()
+
+
+def _read_back(idb, uid, st: MeshState, keys: set) -> None:
     """#538: a value another version recorded can read back differently once written, and that is no change of the
     user's. What Blender made of it is kept next to the recorded value, never instead of it (the rest of the jump and
     the steps go by what was recorded); _diff takes the two for the same. Only what was written, and at once:
     whatever else changes, or changes it later (a handler, a driver), is still a change."""
-    uid = idmap.uid_of(idb)
-    if any(aid != "rna" for aid in data_keys):      # (that one keeps no records)
+    data_keys = {}
+    for aid, p in keys:
+        data_keys.setdefault(aid, set()).add(p)
+    if len(data_keys) > ("rna" in data_keys):       # (that one keeps no records)
         adapters.value_changed(idb)                 # its kept records are of before the write
         if getattr(idb, "data", None) is not None:
             adapters.value_changed(idb.data)
-    has, keys = {}, []
+    has, keys = {}, []          # (those that can be read)
     for aid, paths in data_keys.items():
         if aid in adapters.ADAPTERS and adapter_ok(aid):
             try:
@@ -1659,6 +1677,10 @@ def resolve_missing_refs() -> bool:
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed. True if it wrote anything."""
     wrote = resolve_taken_names() > 0
+    while _LATER:                   # the write they waited for didn't come: the jump stopped before it
+        uid, keys = _LATER.popitem()
+        if (idb := idmap.find(uid)) is not None:
+            _read_back(idb, uid, _state(uid), keys)
     _sync_hidden_keys()
     waiting = bool(adapters.loose._LOOSE_GONE)
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
@@ -1672,7 +1694,7 @@ def resolve_missing_refs() -> bool:
     for sc in bpy.data.scenes if waiting else ():       # #538: read back with those still there
         uid = idmap.uid_of(sc)
         if paths := {p for a, p in _READS_AS.get(uid, ()) if a == "scene"}:
-            _read_back(sc, _state(uid), {"scene": paths})
+            _read_back(sc, uid, _state(uid), {("scene", p) for p in paths})
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
         return wrote
@@ -2290,6 +2312,7 @@ def make_mesh(name: str, mu, snap, rest):
 def forget() -> None:
     _DIRTY.clear()
     _READS_AS.clear()
+    _LATER.clear()
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()

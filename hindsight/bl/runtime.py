@@ -1936,19 +1936,21 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
+    goal = acc["goals"].get(id(h), pos) if "goals" in acc else pos
     for b, part in _crossings(h, pos, states, movers, at, final):
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
             st = states.get(target) or _STATES.get(target)
             mesh_keys, data_keys = datarec.split_keys(keys)
+            again = datarec.written_again(h, target, goal) if data_keys else ()
             if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
                 ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
             if ob is None or st is None:
                 continue
             if not isinstance(ob, bpy.types.Object):
                 if data_keys:
-                    datarec.write(ob, st, data_keys)
+                    datarec.write(ob, st, data_keys, again)
                 continue
             # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
             # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
@@ -1965,10 +1967,10 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, again)
             if not mesh_keys:
                 if relink_last:
-                    datarec.write(ob, st, data_keys)
+                    datarec.write(ob, st, data_keys, again)
                 _after_mesh_write(ob)
                 continue
             # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
@@ -1999,7 +2001,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, again)
     for m in states:
         datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])

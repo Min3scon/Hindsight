@@ -152,34 +152,44 @@ def test_a_change_right_after_a_jump_is_a_step():
 
 
 def test_a_change_two_steps_back_goes_behind_the_position():
-    """By hand (#538): two steps back in an older file, another object selected and moved. The step landed behind those
-    that were ahead and the slider stayed; it belongs behind the position, as in any other file."""
+    """Two steps back in an older file, an object moved: one step, behind the position on that object's own steps, and no
+    step of another object goes. (Where it stands among the steps of others is no matter of versions: a new file too.)"""
     wrong = []
     beta2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "beta2", "rich", "scene.blend")
-    for path in [*FILES, beta2]:
+    for path, which in ((p, w) for p in [*FILES, beta2] for w in (0, -1)):
         H.fresh()
         bpy.ops.wm.open_mainfile(filepath=path)
         C.view_layer.update()
         tracked = [o for o in C.view_layer.objects if idmap.uid_of(o) in datarec.tracked_uids()]
-        C.view_layer.objects.active = tracked[0]
+        C.view_layer.objects.active = tracked[which if runtime.use_global(C) else 0]
         first, n = steps(), slider()[1]
         runtime.goto(C, n - 2, True)
         C.view_layer.update()
-        ob = tracked[-1] if runtime.use_global(C) and tracked[-1].name in C.view_layer.objects else tracked[0]
+        ob = tracked[which]
+        if ob.name not in C.view_layer.objects:
+            continue
         C.view_layer.objects.active = ob
         select()
-        at, there = slider(), steps()
-        mine = runtime.reg().history_for(idmap.uid_of(ob))
+        there, mine = steps(), runtime.reg().history_for(idmap.uid_of(ob))
         kept = sorted(e.seq for h in runtime.reg().histories.values()
-                      for e in h.entries[:h.cursor if runtime.use_global(C) or h is mine else None])
+                      for e in h.entries[:h.cursor if h is mine else None])
         ob.location.z += 2
         C.view_layer.update()
         datarec.finish_operation("Move")
-        got, now = steps(), slider()
-        if there != first or at != (n - 2, n) or got[:-1] != kept or now != (n - 1, n - 1):
-            wrong.append(f"{path[-24:]}: opened with {n}, back at {at} with {len(there)} of {len(first)} steps; {ob.name} "
-                         f"moved: at {now}, {len(got)} steps where {len(kept) + 1} are right")
+        got, mine = steps(), runtime.reg().history_for(idmap.uid_of(ob))      # (its first step can be this one)
+        if there != first or got[:-1] != kept or mine.cursor != len(mine.entries) or mine.entries[-1].seq != got[-1]:
+            wrong.append(f"{path[-24:]}: {len(there)} of {len(first)} steps two back; {ob.name} moved: {len(got)} steps "
+                         f"where {len(kept) + 1} are right, its own at {mine.cursor} of {len(mine.entries)}")
     assert not wrong, "\n".join(wrong)
+
+
+def on_record(uid, k):
+    """What the steps themselves say k is at the position (None: no step has it)."""
+    h = runtime.reg().history_for(uid)
+    for i, side in [*((i, 1) for i in range(h.cursor - 1, -1, -1)), *((i, 0) for i in range(h.cursor, len(h.entries)))]:
+        for r in h.step(i).records or ():
+            if r.target == uid and r.adapter == k[0] and k[1] in r.changes:
+                return r.changes[k[1]][side]
 
 
 def test_the_recorded_value_stays_when_blender_reads_it_back_differently():
@@ -190,9 +200,10 @@ def test_the_recorded_value_stays_when_blender_reads_it_back_differently():
             for uid, keys in datarec._READS_AS.items():
                 held = datarec._state(uid).values
                 for k, pairs in keys.items():
-                    if k in held and pairs:
-                        assert datarec._packed(held[k]) in pairs, f"{what}, at {g}: {k} is no longer what was recorded"
-                        kept += 1
+                    was = on_record(uid, k)
+                    if was is not None and k in held:
+                        assert datarec._same_value(held[k], was), f"{what}, at {g}: {k} is no longer what was recorded"
+                        kept += datarec._packed(was) in pairs
     assert kept, "no value of these files reads back differently: this test checks nothing"
 
 

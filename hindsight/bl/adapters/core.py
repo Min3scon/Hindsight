@@ -301,8 +301,9 @@ class RNAAdapter(Adapter):
         out = {}
         anim = animated_slots(idb)
         on = ENABLED_KINDS[0]
-        for path, _kind, cat in self.rows(idb):
-            if (only is not None and path not in only) or (on is not None and cat not in on):
+        rows = self.rows(idb)
+        for path, _kind, cat in rows if only is None else [r for r in rows if r[0] in only]:
+            if on is not None and cat not in on:
                 continue
             try:
                 s = _SIMPLE_PATH.get(path)
