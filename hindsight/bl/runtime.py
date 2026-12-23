@@ -1938,12 +1938,15 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
     goal = acc["goals"].get(id(h), pos) if "goals" in acc else pos
     for b, part in _crossings(h, pos, states, movers, at, final):
+        following = None        # what the next step writes: asked once for all of its datablocks
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
             st = states.get(target) or _STATES.get(target)
             mesh_keys, data_keys = datarec.split_keys(keys)
-            again = datarec.written_again(h, target, goal) if data_keys else ()
+            if data_keys and following is None:
+                following = datarec.written_again(h, goal)
+            again = following.get(target, ()) if data_keys else ()
             if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
                 ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
             if ob is None or st is None:

@@ -193,18 +193,33 @@ def on_record(uid, k):
 
 
 def test_the_recorded_value_stays_when_blender_reads_it_back_differently():
-    kept = 0
+    """The places are recorded as 2.1, 3.1, ...: Blender has none of these among its numbers, so in every version, also
+    in the one that saved the file, there is a value that reads back differently."""
     for what in scenes():
-        for g in (1, 2, len(steps())):
-            runtime.goto(C, g, True)
-            for uid, keys in datarec._READS_AS.items():
-                held = datarec._state(uid).values
-                for k, pairs in keys.items():
-                    was = on_record(uid, k)
-                    if was is not None and k in held:
-                        assert datarec._same_value(held[k], was), f"{what}, at {g}: {k} is no longer what was recorded"
-                        kept += datarec._packed(was) in pairs
-    assert kept, "no value of these files reads back differently: this test checks nothing"
+        kept = 0
+        entry = type(next(e for h in runtime.reg().histories.values() for e in h.entries))
+        load = entry.load
+
+        def odd(e):
+            step = load(e)
+            for r in step.records or ():
+                if "location" in r.changes:
+                    r.changes["location"] = tuple((round(v[0]) + 0.1, *v[1:]) for v in r.changes["location"])
+            return step
+        entry.load = odd
+        try:
+            for g in (1, 2, len(steps())):
+                runtime.goto(C, g, True)
+                for uid, keys in datarec._READS_AS.items():
+                    held = datarec._state(uid).values
+                    for k, pairs in keys.items():
+                        was = on_record(uid, k)
+                        if was is not None and k in held:
+                            assert datarec._same_value(held[k], was), f"{what}, at {g}: {k} is no longer what was recorded"
+                            kept += datarec._packed(was) in pairs
+        finally:
+            entry.load = load
+        assert kept, f"{what}: no value reads back differently: this test checks nothing"
 
 
 def test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it():
