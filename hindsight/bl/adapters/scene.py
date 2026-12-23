@@ -90,7 +90,8 @@ class SceneAdapter(Adapter):
             _snapshots_back(values, recorded, colls=True)
             return
         want = set(values["objects"])
-        have = {idmap.uid_of(o): o for o in idb.objects if not rigmark.is_rig(o)}   # never removes those
+        # only what capture can list: a linked object, or one with no id yet, isn't this history's to remove
+        have = {u: o for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (u := idmap.uid_of(o))}
         for uid in sorted(set(have) - want):
             _queue_left_action(have[uid], recorded)
             _remove_object(have[uid])
