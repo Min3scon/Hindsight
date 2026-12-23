@@ -1154,8 +1154,8 @@ namespace Hindsight.Editor
                 }
 
                 if (settingsDirty) AddSettings(steps);
-                List<AssetChange> assets = HindsightAssetHistory.Collect();
                 Scene active = SceneManager.GetActiveScene();
+                List<AssetChange> assets = HindsightAssetHistory.Collect(IsCaptureScene(active) ? SceneIdOf(active) : null);
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
                 dirtyObjects.ExceptWith(leftOut); // not watched: a tool rewriting a left-out object would keep the poll busy
                 Remember(dirtyObjects);

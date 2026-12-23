@@ -443,12 +443,43 @@ namespace Hindsight.Editor
             if (HindsightSceneCapture.AssetChanged()) changed.Add(path);
         }
 
-        /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits.</summary>
-        internal static List<AssetChange> Collect()
+        // Saved by Unity itself since the last step: what lies there is the user's own save, not a change from outside.
+        private static readonly HashSet<string> savedHere = new HashSet<string>(StringComparer.Ordinal);
+
+        private const string Both = "it was changed in Unity and also outside it, and one of the two would be lost";
+
+        // Writes Unity's unsaved edit of an asset to its file. If the file was changed outside Unity since, that version becomes
+        // a step of its own first, because the save writes over it. False: it could not, so nothing was saved.
+        private static bool SaveEdit(string guid, string path, string sceneId, Func<string, (string File, string Meta)> last = null)
+        {
+            if (!savedHere.Contains(path) && AssetDatabase.IsMainAssetAtPathLoaded(path) && File.Exists(path)
+                && Array.Exists(AssetDatabase.LoadAllAssetsAtPath(path), asset => asset != null && EditorUtility.IsDirty(asset)))
+            {
+                if (!known.TryGetValue(guid, out (string File, string Meta) was) && last != null) was = last(guid);
+                if (!string.IsNullOrEmpty(was.File) && was.File != Absent)
+                {
+                    lastRead.Remove(path);
+                    if (!TryRead(path, out (string File, string Meta) disk)) return false;
+                    if (disk.File != was.File) // the save leaves the .meta alone
+                    {
+                        var change = new AssetChange { guid = guid, path = path, before = was.File, after = disk.File, metaBefore = was.Meta ?? "", metaAfter = disk.Meta };
+                        if (sceneId == null || !Kept(path, disk) || !HindsightSceneCapture.RecordAssets(sceneId, new List<AssetChange> { change })) return false;
+                        known[guid] = disk;
+                    }
+                }
+            }
+            AssetDatabase.SaveAssetIfDirty(new GUID(guid));
+            return true;
+        }
+
+        /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits. What a file
+        /// held that was changed outside Unity too becomes a step of <paramref name="sceneId"/> before it.</summary>
+        internal static List<AssetChange> Collect(string sceneId = null)
         {
             var result = new List<AssetChange>();
-            if (changed.Count == 0) return result;
+            if (changed.Count == 0) { savedHere.Clear(); return result; }
             busy = true;
+            storing.Reset();
             try
             {
                 foreach (string path in changed)
@@ -466,7 +497,11 @@ namespace Hindsight.Editor
                     }
                     string guid = AssetDatabase.AssetPathToGUID(path);
                     if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
-                    AssetDatabase.SaveAssetIfDirty(new GUID(guid));
+                    if (!SaveEdit(guid, path, sceneId))
+                    {
+                        Tell("Hindsight left " + path + " as it is: " + Both + ".");
+                        continue;
+                    }
                     lastRead.Remove(path); // Unity says it changed, whatever its size and date say
                     if (!TryRead(path, out (string File, string Meta) after)) continue;
                     known.TryGetValue(guid, out (string File, string Meta) before);
@@ -482,6 +517,7 @@ namespace Hindsight.Editor
             {
                 busy = false;
                 changed.Clear();
+                savedHere.Clear();
                 deleting.Clear();
             }
             return result;
@@ -578,7 +614,9 @@ namespace Hindsight.Editor
                 foreach (string saved in paths)
                 {
                     string path = saved.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? saved.Substring(0, saved.Length - 5) : saved;
-                    if (Recordable(path)) Baseline(path);
+                    if (!Recordable(path)) continue;
+                    Baseline(path);
+                    savedHere.Add(path);
                 }
                 return paths;
             }
@@ -709,7 +747,11 @@ namespace Hindsight.Editor
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
                     {
-                        AssetDatabase.SaveAssetIfDirty(new GUID(guid));
+                        if (!SaveEdit(guid, path, null))
+                        {
+                            if (warned.Add("both:" + guid)) leaves.Add(ShownPath(path) + " (" + Both + ")");
+                            continue;
+                        }
                         if (!TryRead(path, out now)) continue;
                     }
                     if (!recordedLast.ContainsKey(guid)) recordedLast[guid] = known.TryGetValue(guid, out (string, string) last) ? last : default;
@@ -789,6 +831,7 @@ namespace Hindsight.Editor
             var refused = new List<string>();
             var unnoticed = new List<AssetChange>();
             Dictionary<string, AssetChange> atNow = null;
+            (string File, string Meta) Last(string guid) => (atNow ??= last()).TryGetValue(guid, out AssetChange step) ? (step.after ?? "", step.metaAfter ?? "") : ("", "");
             void TakeIn()
             {
                 if (unnoticed.Count == 0 || HindsightSceneCapture.RecordAssets(sceneId, unnoticed)) return;
@@ -814,7 +857,11 @@ namespace Hindsight.Editor
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
                     {
-                        AssetDatabase.SaveAssetIfDirty(new GUID(version.guid));
+                        if (!SaveEdit(version.guid, path, sceneId, last == null ? null : (Func<string, (string, string)>)Last))
+                        {
+                            refused.Add(ShownPath(path) + " (" + Both + ")");
+                            continue;
+                        }
                         if (!TryRead(path, out now))
                         {
                             refused.Add(ShownPath(path) + " (it could not be read)");
@@ -840,8 +887,7 @@ namespace Hindsight.Editor
                         }
                         if (exists && sceneId != null)
                         {
-                            if (!known.TryGetValue(version.guid, out (string File, string Meta) was))
-                                was = (atNow ??= last()).TryGetValue(version.guid, out AssetChange step) ? (step.after ?? "", step.metaAfter ?? "") : ("", "");
+                            if (!known.TryGetValue(version.guid, out (string File, string Meta) was)) was = Last(version.guid);
                             if (was.Meta == "" && was.File == now.File) was.Meta = now.Meta; // an old step without its .meta
                             if (was != now)
                                 unnoticed.Add(new AssetChange { guid = version.guid, path = path, before = was.File, after = now.File, metaBefore = was.Meta, metaAfter = now.Meta });
@@ -1207,7 +1253,7 @@ namespace Hindsight.Editor
                         string path = AssetDatabase.GUIDToAssetPath(asset.guid);
                         if (string.IsNullOrEmpty(path)) path = asset.path;
                         (string File, string Meta) now = (Absent, Absent);
-                        if (!Recordable(path) || (File.Exists(path) && !TryRead(path, out now)) ) continue;
+                        if (!Recordable(path) || (File.Exists(path) && !TryRead(path, out now))) continue;
                         if (now != (asset.before, asset.metaBefore))
                         {
                             // Edited since: it stays, and becomes a step.

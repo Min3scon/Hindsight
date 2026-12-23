@@ -778,6 +778,60 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual("new work", File.ReadAllText(path), "brought back");
         }
 
+        // Our own save of an edit still in Unity's memory wrote over the version on disk before anything read that.
+        [UnityTest]
+        public IEnumerator AnEditInUnityAndAChangeOnDiskAreBothKept([Values("commit", "jump", "preview", "saved")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/Both.mat", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { renderQueue = 2100 }, path);
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            var material = Load<Material>(path);
+            Edit(material, m => m.renderQueue = 2200);
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            Assert.Greater(then, made);
+            string mine = File.ReadAllText(path).Replace("2200", "2300");
+            StringAssert.Contains("2300", mine);
+            if (how == "saved")
+            {
+                Edit(material, m => m.renderQueue = 2300);
+                AssetDatabase.SaveAssets(); // the user's Ctrl+S, then on with the same edit
+            }
+            else File.WriteAllText(path, mine); // Unity has not noticed
+            if (how == "commit" || how == "saved") Edit(material, m => m.renderQueue = 2400);
+            else
+            {
+                material.renderQueue = 2400; // as a script edits it: no Undo, so no step yet
+                EditorUtility.SetDirty(material);
+            }
+            if (how == "preview")
+            {
+                LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Both\.mat \(it was changed in Unity and also outside it"));
+                Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, made), "the preview should open");
+                yield return Settled();
+                Assert.AreEqual(mine, File.ReadAllText(path), "a preview saves nothing over it");
+                Assert.AreEqual(2400, material.renderQueue);
+                HindsightTimelineReplay.EndPreview();
+                yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+                Assert.AreEqual(mine, File.ReadAllText(path));
+                Assert.AreEqual(2400, material.renderQueue);
+            }
+            if (how == "commit" || how == "saved") yield return Quiet();
+            else jumps.JumpTo(sceneId, made);
+            if (how == "saved")
+            {
+                Assert.AreEqual(then + 1, jumps.Length(sceneId), "their own save is no change from outside");
+                yield break;
+            }
+            Assert.AreEqual(then + 2, jumps.Length(sceneId), "the version on disk, then the edit in Unity");
+            jumps.JumpTo(sceneId, then + 1);
+            Assert.AreEqual(mine, File.ReadAllText(path), "the version on disk");
+            jumps.JumpTo(sceneId, then + 2);
+            StringAssert.Contains("2400", File.ReadAllText(path), "the edit in Unity");
+        }
+
         [UnityTest]
         [Platform(Include = "Win")]
         public IEnumerator AJumpLeavesAFileOpenElsewhereAndNamesIt()
