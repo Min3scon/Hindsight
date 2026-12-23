@@ -1282,6 +1282,9 @@ namespace Hindsight.Editor
             pending = false;
             var steps = new Dictionary<string, SceneStep>(StringComparer.Ordinal);
             valuesLeft = StepValueBudget;
+            // An undo without a step and a change made since come in one report: one step, the change's, tied to its group.
+            bool since = undoOther && !undoMatched && Undo.GetCurrentGroup() > undoGroup && !string.IsNullOrEmpty(Undo.GetCurrentGroupName());
+            bool replay = pendingSerial == undoSerial && !undoTaken && !since;
             try
             {
                 // Deleted: only under what was reported destroyed or restructured, or found gone when a count moved.
@@ -1338,6 +1341,19 @@ namespace Hindsight.Editor
                 }
 
                 if (settingsDirty) AddSettings(steps);
+                // What an undo left in the scene has its step on the line left behind: the new line's first step has it too (#522).
+                if (!replay && (StepWriter ?? defaultWriter) is EngineStepWriter line)
+                    foreach (Scene scene in LoadedScenes())
+                    {
+                        if (!steps.TryGetValue(SceneIdOf(scene), out SceneStep first)) continue;
+                        foreach (string id in StaysIn(scene, line))
+                        {
+                            ObjectSnapshot left = knownObjects[id];
+                            first.Objects.RemoveAll(change => change.ObjectId == id);
+                            RemoveKnown(left);
+                            AddCreated(left.Target, steps, created);
+                        }
+                    }
                 Scene active = SceneManager.GetActiveScene();
                 List<AssetChange> assets = HindsightAssetHistory.Collect(IsCaptureScene(active) ? SceneIdOf(active) : null);
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
@@ -1360,9 +1376,6 @@ namespace Hindsight.Editor
 
             ISceneStepWriter writer = StepWriter ?? defaultWriter;
             long now = DateTime.UtcNow.Ticks;
-            // An undo without a step and a change made since come in one report: one step, the change's, tied to its group.
-            bool since = undoOther && !undoMatched && Undo.GetCurrentGroup() > undoGroup && !string.IsNullOrEmpty(Undo.GetCurrentGroupName());
-            bool replay = pendingSerial == undoSerial && !undoTaken && !since;
             if (since) pendingGroup = Undo.GetCurrentGroup();
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
