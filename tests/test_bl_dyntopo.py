@@ -16,6 +16,7 @@ import tests.harness as H
 from hindsight.bl import meshio, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
+from hindsight.core.types import Snapshot
 
 C = bpy.context
 
@@ -295,17 +296,40 @@ def test_a_visit_is_one_step_with_or_without_earlier_steps():
     print("PASS test_a_visit_is_one_step_with_or_without_earlier_steps")
 
 
-def test_a_first_visit_that_changes_nothing_leaves_nothing():
+def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
-    step and no history, and nothing is held for the visit any more."""
-    for undo in (False, True):
+    step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
+    order: steps go by vertex number, so there it stays a step. A stroke without Dyntopo after it, then the slider
+    back and forward: the mesh of every step."""
+    def labels(ob):
+        h = runtime.history_of(ob)
+        return [e.load().label for e in h.entries] if h is not None else []
+
+    def mesh(ob):
+        s = runtime.read_mesh_snapshot(ob)
+        return Snapshot(dict(s.counts), {k: np.array(v) for k, v in s.arrays.items() if not k.startswith(".sculpt_mask")})
+
+    def same(a, b):
+        return a.counts == b.counts and a.arrays.keys() == b.arrays.keys() and all(
+            np.array_equal(v, b.arrays[k]) for k, v in a.arrays.items())
+
+    out = []
+    for steps, back, undo in ((0, 0, False), (0, 0, True), (2, 0, False), (2, 0, True), (2, 1, False)):
         H.fresh()
         prefs.FORCE["record_dyntopo"] = False
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
         ob = C.active_object
         H.enter(ob, "SCULPT")
         runtime._tick_once()
-        keep = ob.data.copy()
+        meshes = [mesh(ob)]
+        for k in range(steps):
+            H.fake_stroke(ob, k + 1)
+            assert runtime.commit(ob) is not None
+            meshes.append(mesh(ob))
+        at = steps - back
+        if back:
+            runtime.goto(C, at)
+        had = labels(ob)
         dyntopo(ob)
         assert runtime.commit(ob) is None
         if undo:
@@ -313,18 +337,75 @@ def test_a_first_visit_that_changes_nothing_leaves_nothing():
             assert runtime.commit(ob) is None
             with runtime.suspended():
                 bpy.ops.object.mode_set(mode="OBJECT")
-                ob.data.vertices.foreach_set("co", [c for v in keep.vertices for c in v.co])
-                ob.data.update()
+                meshio.write_snapshot(ob.data, meshes[at], ob)
             runtime.on_undo()
         else:
             H.enter(ob, "OBJECT")
         runtime._tick_once()
         runtime._tick_once()
-        h = runtime.history_of(ob)
-        assert h is None or not h.entries, (undo, [e.load().label for e in h.entries])
-        assert not runtime._PAUSED, undo
+        now, row = mesh(ob), f"{steps} steps, {back} back, {'Ctrl+Z' if undo else 'looked'}: "
+        renumbered = not same(now, meshes[at])
+        assert not (undo and renumbered), row
+        want = had[:at] + ["Dyntopo"] if renumbered else had
+        bad = [] if labels(ob) == want and not runtime._PAUSED else [f"{labels(ob)} for {want}"]
+        meshes = meshes[:at + 1] + [now] * renumbered
+        H.enter(ob, "SCULPT")
+        dyntopo(ob, False)             # Blender 5 turns it on again with the mode
+        runtime._tick_once()
+        H.fake_stroke(ob, 5)
+        if runtime.commit(ob) is None:
+            bad.append("the stroke after it is no step")
+        meshes.append(mesh(ob))
+        last = len(meshes) - 1
+        for pos in (*range(last, -1, -1), *range(last + 1)):
+            runtime.goto(C, pos)
+            if not same(mesh(ob), meshes[pos]):
+                bad.append(f"wrong mesh at {pos}")
+        out.append(row + ("; ".join(bad) or ("ok, renumbered" if renumbered else "ok")))
     prefs.FORCE["record_dyntopo"] = True
-    print("PASS test_a_first_visit_that_changes_nothing_leaves_nothing")
+    print("OUTCOMES nothing changed; " + " | ".join(out))
+    assert all(": ok" in o for o in out), out
+    print("PASS test_a_visit_that_changes_nothing_leaves_nothing")
+
+
+def test_changed_with_dyntopo_while_recording_is_off():
+    """#514: recording paused by the user, the mesh changed with Dyntopo and Dyntopo left on. Resuming, a save or a
+    jump makes it a step after all the others; the jump wrote over it."""
+    import tempfile
+    out = []
+    for back in (0, 1):
+        for end in ("leave", "stay", "save", "save and reopen", "resume"):
+            ob = setup()
+            prefs.FORCE["record_dyntopo"] = False
+            for k in range(3):
+                H.fake_stroke(ob, k + 1)
+                assert runtime.commit(ob) is not None
+            runtime.goto(C, 3 - back)
+            runtime.history_of(ob).enabled = False
+            dyntopo(ob)
+            in_object_mode(ob, move)
+            assert runtime.commit(ob) is None, "paused"
+            if end == "leave":
+                H.enter(ob, "OBJECT")
+                runtime._tick_once()
+            elif end == "resume":
+                runtime.turn_on(C, ob)
+            want = read(ob)
+            if end.startswith("save"):
+                path = os.path.join(tempfile.mkdtemp(), "paused.blend")
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                if end != "save":
+                    bpy.ops.wm.open_mainfile(filepath=path)
+                    ob = bpy.data.objects["Dyn"]
+            runtime.goto(C, 0)
+            labels = [e.load().label for e in runtime.history_of(ob).entries]
+            runtime.goto(C, len(labels))
+            ok = labels == ["Sculpt"] * 3 + ["Changes While Off"] and read(ob) == want
+            out.append(f"{back} back, {end}: " + ("ok" if ok else f"LOST {labels}"))
+    prefs.FORCE["record_dyntopo"] = True
+    print(f"OUTCOMES {sum(o.endswith(': ok') for o in out)} of {len(out)} ok; " + " | ".join(out))
+    assert all(o.endswith(": ok") for o in out), out
+    print("PASS test_changed_with_dyntopo_while_recording_is_off")
 
 
 if __name__ == "__main__":
@@ -332,7 +413,8 @@ if __name__ == "__main__":
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
               test_a_visit_is_one_step_with_or_without_earlier_steps,
-              test_a_first_visit_that_changes_nothing_leaves_nothing):
+              test_a_visit_that_changes_nothing_leaves_nothing,
+              test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None
     H.finish()

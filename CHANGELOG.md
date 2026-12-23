@@ -169,6 +169,9 @@ Also fixed:
 - Using Blender's own undo after a Hindsight jump in Sculpt Mode replayed old stroke data on top of the mesh and could drop later steps. Hindsight now reverses that and tells you to use Ctrl+Z or the slider.
 - Filling a mask and then clearing it was taken for an undo and the clear was never recorded.
 - A file saved in Edit Mode got an empty step as soon as you left Edit Mode.
+- Sculpting with Dyntopo as the first thing done to an object got no step (Record Dyntopo off, or a mesh over the face limit). The visit is now its first step, and the start of the slider is the mesh from before it.
+- With recording paused, what you changed with Dyntopo was lost if Dyntopo was still on when you resumed, saved or moved the slider. It is now one step after the others.
+- Switching Dyntopo on and off without a stroke is no step any more, and no longer removes undone steps (Blender 5; Blender 4.2 renumbers the vertices, so there it stays a step).
 - With Multires or Dyntopo on, the tab and the slider still invited a stroke. They now say recording is paused and why.
 - Removed a note about moving objects that appeared on almost every object: moving an object doesn't change its sculpt history.
 - A part of the add-on that fails now switches off on its own and says so, instead of printing the same error on every redraw. A module that fails to start no longer takes the whole add-on down with it.

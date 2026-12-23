@@ -19,7 +19,7 @@ from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step
 from ..core.store import Packer
 from ..core.types import (
     DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
-    key_dtype,
+    key_dtype, MASK_KEY,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
@@ -1000,7 +1000,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if not _keep_paused_baseline(obj, uid, st):
             ensure_state(obj, refresh=True)
         return None
-    if uid in _PAUSED:                       # D153: the paused visit ends here: everything it changed, one step
+    visit = uid in _PAUSED
+    if visit:                                # D153: the paused visit ends here: everything it changed, one step
         _PAUSED.discard(uid)
         full = True
         label, mode = DYNTOPO_VISIT_LABEL, _shared("SCULPT")
@@ -1044,6 +1045,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
     if step is None:
+        return None
+    if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
+        _apply_to_state(st, step)            # Dyntopo only switched on and off adds an empty mask layer: no step
         return None
     was = bool(_DYN_LAST.get(uid))
     if dyn or was:                           # D145: going back and forward puts Dyntopo on or off with it
@@ -3116,7 +3120,8 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
-            n += commit(o, label=label, full=True, _edit=o.mode == "EDIT") is not None
+            # _pause_end: with Dyntopo still on too, or the jump writes over what was changed (#514)
+            n += commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True) is not None
         if datarec.is_tracked(o):
             n += len(datarec.catch_up(o, label) or ())
     return n
