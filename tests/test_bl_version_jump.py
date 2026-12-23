@@ -135,6 +135,22 @@ def recorded(what, had, get, old, new):
     assert set(steps()) - set(had) == came, f"{what}: another step came"
 
 
+def test_the_slider_moved_while_record_everything_is_off_makes_no_step():
+    lost = []
+    for path in FILES:
+        name = os.path.basename(path)[:-6]
+        open_file(path)
+        first = steps()
+        datarec.set_file_tracked(False)
+        runtime.goto(C, 1, True)
+        C.view_layer.update()
+        datarec.set_file_tracked(True)
+        select()
+        if steps() != first:
+            lost.append(f"{name}: {len(first)} steps became {len(steps())}")
+    assert not lost, lost
+
+
 def test_a_change_right_after_a_jump_is_a_step():
     for what in scenes():
         had = steps()
@@ -390,6 +406,7 @@ for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_
            test_a_move_right_after_a_drag_of_the_slider_is_a_step,
            test_what_another_addon_writes_during_a_jump_is_a_step, test_what_a_driver_changes_in_a_jump_is_no_step_and_a_move_after_it_is,
            test_a_jump_that_fails_half_way_is_no_change_and_hides_none,
-           test_a_jump_that_stops_at_a_step_it_cannot_read_is_no_change):
+           test_a_jump_that_stops_at_a_step_it_cannot_read_is_no_change,
+           test_the_slider_moved_while_record_everything_is_off_makes_no_step):
     H.run(fn)
 H.finish()

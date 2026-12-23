@@ -1493,13 +1493,23 @@ def _read_back(idb, uid, st: MeshState, keys: set) -> None:
         if getattr(idb, "data", None) is not None:
             adapters.value_changed(idb.data)
     has, keys = {}, []          # (those that can be read)
-    for aid, paths in data_keys.items():
-        if aid in adapters.ADAPTERS and adapter_ok(aid):
-            try:
-                has.update({(aid, p): v for p, v in adapters.ADAPTERS[aid].read(idb, paths).items()})
-                keys += [(aid, p) for p in paths]
-            except Exception as e:
-                _adapter_failed(aid, e, "capture")
+    on, owners = _rt().reg().everything, idmap.frame_cache() or {}
+    lent = uid not in on        # a material is read with a recorded object only: it would look removed
+    if lent:
+        on.add(uid)
+        owners.pop("mat_owner", None)
+    try:
+        for aid, paths in data_keys.items():
+            if aid in adapters.ADAPTERS and adapter_ok(aid):
+                try:
+                    has.update({(aid, p): v for p, v in adapters.ADAPTERS[aid].read(idb, paths).items()})
+                    keys += [(aid, p) for p in paths]
+                except Exception as e:
+                    _adapter_failed(aid, e, "capture")
+    finally:
+        if lent:
+            on.discard(uid)
+            owners.pop("mat_owner", None)
     wrote = {k: st.values[k] for k in keys if k in st.values}
     differs = {} if _same_values(wrote, has) else _diff(wrote, has)
     known = _READS_AS.get(uid)
