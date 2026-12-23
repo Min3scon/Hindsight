@@ -810,6 +810,33 @@ def test_a_change_before_the_steps_are_shown_goes_after_them():
         shapes_from(ob, after, live)
 
 
+def test_showing_the_steps_makes_none():
+    """In a window Blender calls the object changed when the file is opened and when its mode changes, though nothing is:
+    with global history a step nobody made then stood after the recovered ones (window scenarios crash_more, two_blenders)."""
+    for everyone in (False, True):
+        for before in (True, False):        # Blender says it before the playback, or during it
+            setup()
+            C.scene.hindsight.use_global = everyone
+            live, after, path = crashed(f"shown_{everyone}_{before}")
+            with mock.patch.object(persistence, "_left", lambda: None):
+                ob = interrupt(path)
+            h, timers, begin = runtime.history_of(ob), [], runtime._begin_in_object_mode
+            uid = runtime.obj_uid(ob)
+            h.waits = False             # as in a window: only the background sets it on opening
+
+            def dirty(*args):
+                datarec._DIRTY[uid] = 0.0
+                return begin(*args) if args else None
+            with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)), \
+                    mock.patch.object(runtime, "_begin_in_object_mode", begin if before else dirty):
+                runtime.show_recovered(set(live[3:]))
+                if before:
+                    dirty()
+                assert timers[0]() is None
+            assert (seqs(ob), h.cursor, h.waits) == (live, 7, False), (everyone, before, live, seqs(ob), h.cursor)
+            H.assert_same(H.snapshot(ob), after[live[-1]], f"{everyone} {before}: the newest step is on screen")
+
+
 def test_the_file_is_marked_once_more_after_blenders_own_start():
     """Started with the file, Blender calls it saved after the first timers (window scenario crash_more, blend=)."""
     setup()

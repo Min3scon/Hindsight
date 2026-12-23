@@ -2539,7 +2539,12 @@ def show_recovered(seqs: set) -> None:
 
     def play():
         context = bpy.context
-        bridge_paused([h for h in reg.all() if h.waits and h.enabled])      # a change made meanwhile, before the steps are counted
+        try:
+            bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
+            commit_waiting()
+        finally:
+            for h in reg.all():
+                h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
         if use_global(context) and not any(h.held() for h in ahead()):
             groups = _groups(_visible_uids())
             _begin_in_object_mode(context, groups)
@@ -2565,8 +2570,6 @@ def show_recovered(seqs: set) -> None:
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
             stuck = ahead()
-            for h in reg.all():
-                h.waits = False
             for h in stuck:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it
                     _wall_off(h, h.members[0])
@@ -3212,12 +3215,13 @@ def turn_off(context, obj) -> None:
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
-    n, everyone = 0, use_global(bpy.context)
-    for x in [x for x in _REG.all() if x.waits] if everyone else [h]:
+    n, hists = 0, [x for x in _REG.all() if x.waits] if use_global(bpy.context) else [h]
+    if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
+        return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
+    for x in hists:
         x.waits = False
         try:
-            if everyone or force or any(_changed_while_paused(o, m) for m in x.members if (o := find_object(m))):
-                n += commit_paused(x, label or "Change", True)
+            n += commit_paused(x, label or "Change", True)
         finally:
             x.waits = x.future_count() > 0
     return n
@@ -3298,12 +3302,12 @@ def from_ui() -> bool:
 
 
 def _changed_while_paused(obj, uid) -> bool:
-    st = _STATES.get(uid)
-    if obj.type == "MESH" and multires.changed(obj):
+    st, mesh = _STATES.get(uid), isinstance(obj, bpy.types.Object) and obj.type == "MESH"
+    if mesh and multires.changed(obj):
         return True
-    if obj.type == "MESH" and multires.active(obj):
+    if mesh and multires.active(obj):
         pass
-    elif obj.type == "MESH" and st is not None and st.counts:
+    elif mesh and st is not None and st.counts:
         if dyntopo_active(obj):
             _flush_dyntopo(obj)
         me = None
@@ -3318,7 +3322,7 @@ def _changed_while_paused(obj, uid) -> bool:
             if me is not None:
                 with suspended():
                     bpy.data.meshes.remove(me)
-    return st is not None and datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj)))
+    return bool(st is not None and st.values and datarec.is_tracked(obj) and datarec._diff(st.values, datarec.capture(obj)))
 
 
 def turn_on(context, obj) -> None:
