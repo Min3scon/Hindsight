@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [price-4.2, price-5.3, v2/version-jump, v2/position-pr, v2/land-blender]
+        side: [v2/version-jump, v2/position-pr]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -41,9 +41,9 @@ jobs:
           v2/version-jump) P=$PWD/tests/fixtures/versions/p.py
             p() { ( cd ../$1; timeout 200 "$(cat $L/exe-$2)" -b --factory-startup --python $P -- $3 > $L/p-$3-$2-$1.log 2>&1 ) || true; }
             p side 4.2 make; p side 5.3 look; p base 5.3 look; p side 4.2 look; p side 5.3 fail; p base 5.3 fail; p side 4.2 fail
-            grep -h "_same=False\|state_replaced=[1-9]" logs/p-fail*.log | cut -c1-260 | head -12 || true
-            win 4.2 make; win 4.2 look; win 5.3 look; tail -n 3 logs/win*.log | cut -c1-300;;
-          *) win 4.2 make; win 4.2 look; win 5.3 look; grep -h "^USES" logs/win*.log | sort | uniq -c; tail -n 3 logs/win*.log | cut -c1-300;; esac
+            grep -h "=False\|state_replaced=[1-9]" logs/p-fail*.log | cut -c1-260 | head -12 || true
+            for k in '' s g; do win 4.2 make$k; win 4.2 look$k; win 5.3 look$k; done; tail -n 3 logs/win*.log | cut -c1-300;;
+          *) for k in '' s g; do win 4.2 make$k; win 4.2 look$k; win 5.3 look$k; done; grep -h "^USES" logs/win*.log | sort | uniq -c; tail -n 3 logs/win*.log | cut -c1-300;; esac
           rm -f logs/exe-* logs/inst-*
           grep -H "^BAD around" logs/*.log | cut -c1-200
           grep -H "^OUTCOMES" logs/*.log | cut -c1-3000

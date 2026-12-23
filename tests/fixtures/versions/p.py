@@ -1,12 +1,19 @@
 """p.py ROOT MODE: fail (item 5), make/look (item 6), keys (what reads back differently, 4.2)"""
-import os, sys, json, importlib.util
+import os, sys, json, glob
 ROOT, MODE = os.getcwd(), sys.argv[-1]; sys.path.insert(0, ROOT)
 import bpy
 import hindsight, tests.harness as H
 from hindsight.bl import datarec, runtime
 print("USES", hindsight.__file__, bpy.app.version_string)
 C = bpy.context; V = os.path.abspath("../side/tests"); F6 = "/tmp/f6"; os.makedirs(F6, exist_ok=True)
-sp = importlib.util.spec_from_file_location("vj", V + "/test_bl_version_jump.py"); vj = importlib.util.module_from_spec(sp); sp.loader.exec_module(vj)
+class vj:           # (the test file runs its tests when it is imported: its few helpers, copied)
+    FILES = [p for p in sorted(glob.glob(V + "/fixtures/versions/*.blend")) if tuple(map(int, os.path.basename(p).split("_")[0].split("."))) <= bpy.app.version[:2]]
+    def steps(): return sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+    def slider():
+        if runtime.use_global(C):
+            vis = runtime._visible_uids(); groups = runtime._groups(vis); return runtime._gpos(vis, groups), len(groups)
+        h = runtime.history_of(C.view_layer.objects.active); return h.cursor, len(h.entries)
+    def select(): C.view_layer.update(); datarec.finish_operation("Select")
 tag = f"{MODE} {bpy.app.version_string[:3]} {os.path.basename(ROOT)}"
 def recs():
     return {e.seq: [(r.target, r.adapter, sorted((repr(k), repr(v)) for k, v in r.changes.items())) for r in e.load().records or ()] for h in runtime.reg().histories.values() for e in h.entries}
@@ -31,8 +38,10 @@ if MODE == "fail":
             pos = vj.slider()[0]
             ch = [(k, st0[u].get(k), v) for u in st0 for k, v in datarec._state(u).values.items() if pos == n and not datarec._same_value(st0[u].get(k), v)]
             vj.select(); same = recs() == had; k1 = vj.steps() == first
-            runtime.goto(C, 1, True); runtime.goto(C, vj.slider()[1], True); vj.select()
-            out.append(f"{os.path.basename(path)[:9]}/{nth} hit={len(calls) >= nth} at={pos}/{n} records_same={same and recs() == had} steps_same={k1}/{vj.steps() == first} state_replaced={len(ch)}{[repr(c)[:150] for c in ch[:1]]}")
+            before = ob.location.x; ob.location.x += 7.25; datarec.finish_operation("Move"); now = recs()
+            came = [c for q in now if q not in had for r in now[q] for c in r[2]]; k2 = len(now) == len(had) + 1 and all(now.get(q) == had[q] for q in had)
+            keys = sorted({k for k, _v in came}); runtime.goto(C, 1, True); runtime.goto(C, vj.slider()[1], True); vj.select(); had, first = now, vj.steps()
+            out.append(f"{os.path.basename(path)[:9]}/{nth} hit={len(calls) >= nth} at={pos}/{n} records_same={same and recs() == had} steps_same={k1} change_is_one_step={k2} its_values={keys[:5]} state_replaced={len(ch)}{[repr(c)[:150] for c in ch[:1]]}")
     print("\n".join(out)); bad = [o for o in out if "False" in o.replace("hit=False", "")]
     print("OUTCOMES", tag, "cases", len(out), "records or steps changed", len(bad), "state replaced in", sum("state_replaced=0" not in o for o in out))
 elif MODE == "make":
@@ -49,11 +58,3 @@ elif MODE == "look":
     for g in (2, 1, 2):
         runtime.goto(C, g, True); d = [abs(a - b) for a, b in zip(co(ob), want[g - 1])]; r.append((g, sum(x > 0 for x in d), max(d)))
     print("OUTCOMES", tag, "steps", len(vj.steps()), "(position, coordinates that differ, by up to):", r)
-elif MODE == "keys":
-    seen = {}
-    for what in vj.scenes():
-        for g in (1, 2, len(vj.steps())):
-            runtime.goto(C, g, True)
-            for u, ks in datarec._READS_AS.items():
-                for k, p in ks.items(): seen.setdefault(k, (what, [(repr(vj.on_record(u, k))[:90], repr(v)[:90]) for v in p.values()][:1]))
-    print("OUTCOMES", tag, len(seen), {str(k): v for k, v in list(seen.items())[:4]})

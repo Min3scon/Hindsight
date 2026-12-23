@@ -2,7 +2,7 @@ import json, os, sys, traceback; sys.path.insert(0, os.getcwd())
 import bpy, hindsight
 import tests.harness as H
 from hindsight.bl import datarec, runtime
-WHAT, D = sys.argv[sys.argv.index("--") + 1:][:2]; os.makedirs(D, exist_ok=True); C = bpy.context
+WHAT, D = sys.argv[sys.argv.index("--") + 1:][:2]; os.makedirs(D, exist_ok=True); C = bpy.context; KIND = WHAT[4:]; FILE = D + f"/s{KIND}"       # makes: saved in Sculpt Mode; makeg: Global history off
 co = lambda ob: [c for v in ob.data.vertices for c in v.co]
 steps = lambda: {(u[:6], e.seq): (e.meta.get("label"), e.meta.get("mode"), sorted({(r.adapter, str(k)) for r in e.load().records or () for k in r.changes})[:5]) for u, h in runtime.reg().histories.items() for e in h.entries}
 mesh = lambda: next(o for o in bpy.data.objects if o.type == "MESH")
@@ -20,22 +20,23 @@ def mode(m):
 def make():
     H.fresh(); yield 1
     with C.temp_override(window=C.window_manager.windows[0]): bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16)
-    ob = C.view_layer.objects.active; datarec.set_file_tracked(True); runtime.set_global(C, True); datarec.prime(); yield 1
+    ob = C.view_layer.objects.active; datarec.set_file_tracked(True); runtime.set_global(C, KIND != "g"); datarec.prime(); yield 1
     mode("SCULPT"); yield 1
     w = {"0": co(ob)}
     for k in (1, 2): stroke(k); yield 2; w[str(k)] = co(ob)
-    mode("OBJECT"); yield 1; w["end"] = co(ob)
-    json.dump(w, open(D + "/want.json", "w")); bpy.ops.wm.save_as_mainfile(filepath=D + "/s.blend"); yield 1
+    if KIND != "s": mode("OBJECT")
+    yield 1; w["end"] = co(ob)
+    json.dump(w, open(FILE + ".json", "w")); bpy.ops.wm.save_as_mainfile(filepath=FILE + ".blend"); yield 1
     print("OUTCOMES make", WHAT, "moved", off(w["0"], w["1"]), off(w["1"], w["2"]), "sculpt/object", off(w["2"], w["end"]), "steps", list(steps().values()))
 def look():
     H.fresh(); yield 1
-    bpy.ops.wm.open_mainfile(filepath=D + "/s.blend"); yield 2
+    bpy.ops.wm.open_mainfile(filepath=FILE + ".blend"); yield 2
     ob = mesh(); C.view_layer.objects.active = ob; yield 1
-    w = json.load(open(D + "/want.json")); first = steps(); brushes = set(b.name for b in bpy.data.brushes); vis = runtime._visible_uids(); n = len(runtime._groups(vis)); r = []
+    w = json.load(open(FILE + ".json")); first = steps(); brushes = set(b.name for b in bpy.data.brushes); vis = runtime._visible_uids(); n = len(runtime._groups(vis)) if runtime.use_global(C) else len(runtime.history_of(ob).entries); r = []; print('MODE at opening', ob.mode)
     for g in (0, *range(1, n + 1), 0, n):
         runtime.goto(C, g, True); yield 2; ob = mesh(); near = min((off(co(ob), x), k) for k, x in w.items()); r.append((g, near[1], *near[0], ob.mode, len(steps())))
     now = steps(); print("OUTCOMES look", WHAT, bpy.app.version_string, "steps", len(first), "->", len(now), "lost", [first[k] for k in first if k not in now], "extra", [now[k] for k in now if k not in first][:3], "new brushes", sorted(set(b.name for b in bpy.data.brushes) - brushes)[:4], "| position, nearest shape, coordinates off, by, mode, steps:", r)
-print("USES", hindsight.__file__); g = make() if WHAT == "make" else look()
+print("USES", hindsight.__file__); g = make() if WHAT[:4] == "make" else look()
 def tick():
     try: return next(g)
     except StopIteration: pass
