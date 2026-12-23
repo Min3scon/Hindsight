@@ -119,6 +119,7 @@ def fast_keys(d):
         bpy.context.view_layer.objects.active = ob
         ob.select_set(True)
         bpy.ops.view3d.view_selected()
+        bpy.ops.hindsight.record_everything(on=True)        # nothing is sculpted here, which would start it
     win, area, reg, ui, space = d.view3d()
     mid = dict(x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
     d.ev("MOUSEMOVE", **mid)

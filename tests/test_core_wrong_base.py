@@ -6,9 +6,11 @@ Run: python tests/test_core_wrong_base.py (or tests/run_tests.py).
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from unittest import mock
+
 import numpy as np
 
-from hindsight.core import delta as D
+from hindsight.core import delta as D, native
 from hindsight.core.history import TOPO_MARK, History, MeshState, WrongBase
 from hindsight.core.types import Step, key_dtype, key_width
 
@@ -63,6 +65,18 @@ def case(key, start, goal, packed):
           f"not finite {int((~np.isfinite(big)).sum())}")
 
 
+def no_memory(after):
+    """The engine runs out of memory once it has crossed this many steps. (A damaged step doesn't raise since #344: a
+    jump stops beside it, see damaged().)"""
+    real = native.ENGINE.apply_steps
+
+    def run(blobs, light, forward):
+        if after:
+            real(blobs[:after], light, forward)
+        raise MemoryError("planted")
+    return mock.patch.object(native.ENGINE, "apply_steps", run)
+
+
 def raising():
     """A mesh to be written whole stays that until a jump gets through."""
     global failed
@@ -77,13 +91,12 @@ def raising():
     for e in h.entries:
         e.pack()
     h.loose.add("u")
-    good, h.entries[1].blob = h.entries[1].blob, b"damaged"
     try:
-        h.goto(3, states)
+        with no_memory(0):
+            h.goto(3, states)
         kept = False
-    except Exception:
+    except MemoryError:
         kept = "u" in h.loose and h.cursor == 1
-    h.entries[1].blob = good
     changed = h.goto(3, states)
     ok = (kept and TOPO_MARK in changed["u"] and not h.loose
           and np.array_equal(D.view_bits(states["u"].light[key]), D.view_bits(at[3])))
@@ -106,20 +119,45 @@ def half_way():
         h.goto(1, states)
         for e in h.entries:
             e.pack()
-        good, h.entries[2].blob = h.entries[2].blob, b"damaged"
         try:
-            h.goto(3, states)
+            with no_memory(1):
+                h.goto(3, states)
             raised = False
-        except Exception:
-            raised = h.cursor == 1
-        h.entries[2].blob = good
-        st.light[key][:] = at[2]             # as far as the engine can have come
+        except MemoryError:
+            raised = h.cursor == 1 and np.array_equal(D.view_bits(st.light[key]), D.view_bits(at[2]))    # one step too far
         h.loose.add("u")
         changed = h.goto(goal, states)
         ok = (raised and TOPO_MARK in changed["u"]
               and np.array_equal(D.view_bits(states["u"].light[key]), D.view_bits(at[goal])))
         failed += not ok
         print("ok  " if ok else "FAIL", f"a jump to {goal} after one that raised half way gives the recorded shape")
+
+
+def damaged():
+    """A jump over a damaged step ends beside it, in the shape recorded there, and the way back is right too. A mesh to
+    be written whole is still reported as that."""
+    global failed
+    key = KEYS[0]
+    at = shapes(key)
+    for bad, loose in ((2, False), (1, True)):
+        st = MeshState({"POINT": N}, {key: at[0].copy()})
+        h, states = History("u"), {"u": st}
+        for i in range(3):
+            h.push(Step(seq=i + 1, label="Stroke", mode="SCULPT", target="u", deltas=[D.diff(key, at[i], at[i + 1])]))
+        h.cursor = 0
+        h.goto(1, states)
+        for e in h.entries:
+            e.pack()
+        h.entries[bad].blob = b"damaged"
+        if loose:
+            h.loose.add("u")
+        changed = h.goto(3, states)
+        ok = [h.cursor == bad, np.array_equal(D.view_bits(st.light[key]), D.view_bits(at[bad])),
+              (TOPO_MARK in changed.get("u", ())) == loose]
+        h.goto(0, states)
+        ok += [h.cursor == 0, np.array_equal(D.view_bits(st.light[key]), D.view_bits(at[0]))]
+        failed += not all(ok)
+        print("ok  " if all(ok) else "FAIL", f"a jump to 3 over damaged step {bad + 1} ends at {bad}, and back at 0", ok)
 
 
 def two_meshes():
@@ -146,6 +184,7 @@ def two_meshes():
 
 raising()
 half_way()
+damaged()
 two_meshes()
 for key in KEYS:
     for start, goal in ((1, 3), (1, 0), (3, 2)):
