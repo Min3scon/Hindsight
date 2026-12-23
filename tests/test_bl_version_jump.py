@@ -49,8 +49,10 @@ def open_file(path):
 
 def there_and_back(name):
     """Back to the first position, forward, back again: no step comes or goes, each position is the same each time."""
-    first, end, lost = steps(), look(), []
+    first, lost = steps(), []
     n = len(first)
+    runtime.goto(C, n, True)        # (a file can be saved before its last step)
+    end = look()
     seen = {n: end}
     for g in [*range(n - 1, -1, -1), *range(1, n + 1), *range(n - 1, -1, -1), n]:
         runtime.goto(C, g, True)
@@ -107,41 +109,45 @@ def scenes():
     yield "4.2 file"
 
 
-def recorded(what, at, get, old, new):
-    """The change is the one step after position at: gone one step back, there again one step forward."""
+def recorded(what, had, get, old, new):
+    """The change is one new step, the last (had: the steps before it): gone one step back, there again after it."""
     select()
     assert abs(get() - new) < 1e-5, f"{what}: {get()}, not {new}"
-    assert len(steps()) == at + 1, f"{what}: {len(steps())} steps, not {at + 1}"
-    for g, v in ((at, old), (at + 1, new)):
+    n, came = len(steps()), set(steps()) - set(had)
+    assert len(came) == 1, f"{what}: {len(came)} new steps, not 1"
+    for g, v in ((n - 1, old), (n, new)):
         runtime.goto(C, g, True)
-        assert abs(get() - v) < 1e-5, f"{what}: {get()} at {g}, not {v}"
+        assert abs(get() - v) < 1e-5, f"{what}: {get()} at {g} of {n}, not {v}"
     select()
-    assert len(steps()) == at + 1, f"{what}: another step came"
+    assert set(steps()) - set(had) == came, f"{what}: another step came"
 
 
 def test_a_change_right_after_a_jump_is_a_step():
     for what in scenes():
+        had = steps()
         ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"].data
         runtime.goto(C, 2, True)
         ob.location.x = 9.0         # the very value the jump wrote
         datarec.finish_operation("Move")
-        recorded(what + ", move", 2, lambda: ob.location.x, 3.0, 9.0)
+        recorded(what + ", move", had, lambda: ob.location.x, 3.0, 9.0)
+        had = steps()
         runtime.goto(C, 1, True)
         was = lamp.energy
         lamp.energy = 77.0
         datarec.finish_operation("Change")
-        recorded(what + ", light", 1, lambda: lamp.energy, was, 77.0)
+        recorded(what + ", light", had, lambda: lamp.energy, was, 77.0)
 
 
 def test_a_move_right_after_a_drag_of_the_slider_is_a_step():
     for what in scenes():
+        had = steps()
         ob = bpy.data.objects["Head"]
         for i, g in enumerate((3, 2, 1, 2, 1)):
             runtime.goto(C, g, False, i > 0)
         runtime.goto(C, 1, True, True)
         ob.location.x = 9.0
         datarec.finish_operation("Move")
-        recorded(what, 1, lambda: ob.location.x, 1.5, 9.0)
+        recorded(what, had, lambda: ob.location.x, 1.5, 9.0)
 
 
 def test_what_another_addon_writes_during_a_jump_is_a_step():
@@ -157,6 +163,7 @@ def test_what_another_addon_writes_during_a_jump_is_a_step():
         after(ob)
         C.view_layer.update()
     for what in scenes():
+        had = steps()
         ob = bpy.data.objects["Head"]
         bpy.app.handlers.depsgraph_update_post.append(handler)
         runtime._after_mesh_write = drawn
@@ -166,13 +173,14 @@ def test_what_another_addon_writes_during_a_jump_is_a_step():
             runtime._after_mesh_write = after
             bpy.app.handlers.depsgraph_update_post.remove(handler)
         assert ob.location.x == 7.0, "the handler didn't run in the jump"
-        recorded(what, 1, lambda: ob.location.x, 1.5, 7.0)
+        recorded(what, had, lambda: ob.location.x, 1.5, 7.0)
 
 
 def test_a_frame_change_and_a_driver_around_a_jump():
     def on_frame(scene, *_):
         bpy.data.lights["Lamp"].energy = scene.frame_current * 10.0
     for what in scenes():
+        had = steps()
         ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"]
         runtime.goto(C, 2, True)
         was = lamp.data.energy
@@ -182,7 +190,7 @@ def test_a_frame_change_and_a_driver_around_a_jump():
         finally:
             bpy.app.handlers.frame_change_post.remove(on_frame)
         datarec.finish_operation("Change Frame")
-        recorded(what + ", frame", 2, lambda: lamp.data.energy, was, 90.0)
+        recorded(what + ", frame", had, lambda: lamp.data.energy, was, 90.0)
         d = lamp.driver_add("location", 2).driver       # follows Head, so each jump moves it
         d.type = "SUM"
         v = d.variables.new()
@@ -192,23 +200,26 @@ def test_a_frame_change_and_a_driver_around_a_jump():
         ob.location.x = 6.0
         C.view_layer.update()
         datarec.finish_operation("Move")
-        n = len(steps())
+        had = steps()
+        n = len(had)
         runtime.goto(C, n - 1, True)
         select()
         assert len(steps()) == n, f"{what}: the driver made {len(steps()) - n} steps"
         assert abs(lamp.location.z - 3.0) < 1e-5, lamp.location.z
         ob.location.y = 4.0
         datarec.finish_operation("Move")
-        recorded(what + ", driver", n - 1, lambda: ob.location.y, 0.0, 4.0)
+        recorded(what + ", driver", had, lambda: ob.location.y, 0.0, 4.0)
 
 
 def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
     write = datarec.write
     for what in scenes():
+        had = steps()
         ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"]
         ob.location.x, lamp.location.x = 8.0, 5.0       # one step on two datablocks: two writes to go back over it
         datarec.finish_operation("Move")
-        first, calls = steps(), []
+        had = first = steps()
+        calls = []
 
         def fails(*a):
             calls.append(a)
@@ -230,7 +241,7 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
         assert steps() == first, f"{what}: {len(first)} steps became {len(steps())} at the next jump"
         ob.location.x = 9.0
         datarec.finish_operation("Move")
-        recorded(what, 1, lambda: ob.location.x, 1.5, 9.0)
+        recorded(what, had, lambda: ob.location.x, 1.5, 9.0)
 
 
 for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
