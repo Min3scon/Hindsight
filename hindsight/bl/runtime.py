@@ -127,6 +127,11 @@ ONE = [False]               # try (#499): one record per mesh, the objects point
 _BODIES: dict = {}          # mesh uid -> MeshBody
 
 
+def _mesh_object(uid):
+    x = find_object(uid)
+    return x if isinstance(x, bpy.types.Object) and x.type == "MESH" else None
+
+
 class _States(dict):
     def __setitem__(self, uid, st):
         if ONE[0]:
@@ -134,14 +139,14 @@ class _States(dict):
             if any(o is st for u, o in self.items() if u != uid):      # another object's state: only its mesh part
                 st, body = MeshState({}, {}, mine.values if mine is not None else None), st.body
                 st.body = body
-            ob = find_object(uid)
-            if ob is not None and ob.type == "MESH" and st.counts:
+            ob = _mesh_object(uid)
+            if ob is not None and st.counts:
                 m = idmap.claim(ob.data) or idmap.uid_of(ob.data, create=True)
                 st.body.mesh = m
                 _BODIES[m] = st.body
                 for u, o in self.items():
-                    x = find_object(u) if u != uid else None
-                    if u != uid and (x.data == ob.data if x is not None and x.type == "MESH" else o.body.mesh == m):
+                    x = _mesh_object(u) if u != uid else None
+                    if u != uid and (x.data == ob.data if x is not None else o.body.mesh == m):
                         o.body = st.body
         super().__setitem__(uid, st)
 
@@ -149,15 +154,15 @@ class _States(dict):
 def _carrier(st):
     """An object here that uses the mesh st points to"""
     for u, o in _STATES.items():
-        x = find_object(u) if o.body is st.body else None
-        if x is not None and x.type == "MESH":
+        x = _mesh_object(u) if o.body is st.body else None
+        if x is not None:
             return x
     return None
 
 
 def _repoint(ob, st):
     """ob uses another mesh now: its state points to that mesh's record"""
-    b = _BODIES.get(idmap.uid_of(ob.data)) if ONE[0] and ob.type == "MESH" else None
+    b = _BODIES.get(idmap.uid_of(ob.data)) if ONE[0] and getattr(ob, "type", None) == "MESH" else None
     if b is not None:
         st.body = b
 
