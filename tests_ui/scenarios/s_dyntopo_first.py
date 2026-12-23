@@ -15,12 +15,25 @@ def _labels(ob):
     return [e.load().label for e in h.entries] if h is not None else []
 
 
+def _push(d, text):
+    """A click ends with an undo step, the same operator called by a script doesn't: without it Ctrl+Z goes back past
+    this object, and Blender 4.2 crashed there (with the add-on from before #579 too)."""
+    with d.override():
+        bpy.ops.ed.undo_push(message=text)
+
+
+def _mode(d, mode):
+    C.set_mode(d, mode)
+    _push(d, mode)
+
+
 def _toggle(d):
     with d.override():
         bpy.ops.sculpt.dynamic_topology_toggle()
         ts = bpy.context.scene.tool_settings.sculpt
         ts.detail_type_method = "RELATIVE"
         ts.detail_size = 4.0
+    _push(d, "Dyntopo on")
 
 
 def run(d):
@@ -35,10 +48,11 @@ def run(d):
 
     # 1. the clicks of the issue
     ob = C.fresh_sphere(d, segments=32, rings=16) or bpy.context.view_layer.objects.active
+    _push(d, "Add")
     C.frame_view(d)
     yield 0.6
     before = C.dyntopo_state(d)
-    C.set_mode(d, "SCULPT")
+    _mode(d, "SCULPT")
     yield 0.6
     _toggle(d)
     yield 0.8
@@ -46,7 +60,7 @@ def run(d):
         yield from C.real_stroke(d, k)
         yield 0.4
     d.check("no step while the visit goes on", _labels(ob) == [], _labels(ob))
-    C.set_mode(d, "OBJECT")
+    _mode(d, "OBJECT")
     yield 1.0
     after = C.dyntopo_state(d)
     d.check("the strokes changed the mesh", after[1] > before[1], (before, after))
@@ -73,13 +87,14 @@ def run(d):
         bpy.data.objects.remove(ob)
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=4, radius=1.2)
         ob = bpy.context.active_object
+    _push(d, "Add")
     yield 0.6
     before = C.dyntopo_state(d)
-    C.set_mode(d, "SCULPT")
+    _mode(d, "SCULPT")
     yield 0.6
     _toggle(d)
     yield 0.8
-    C.set_mode(d, "OBJECT")
+    _mode(d, "OBJECT")
     yield 1.0
     got = C.dyntopo_state(d)
     # Blender 4.2 gives the vertices back in another order: that is another mesh for the steps after it
@@ -91,13 +106,12 @@ def run(d):
     with d.override():
         bpy.data.objects.remove(ob)
     ob = C.fresh_sphere(d, segments=32, rings=16) or bpy.context.view_layer.objects.active
+    _push(d, "Add")
     yield 0.6
     before = C.dyntopo_state(d)
-    C.set_mode(d, "SCULPT")
+    _mode(d, "SCULPT")
     yield 0.6
     _toggle(d)
-    with d.override():
-        bpy.ops.ed.undo_push(message="Dyntopo on")
     yield 0.8
     for k in range(2):
         yield from C.real_stroke(d, k)
@@ -111,7 +125,7 @@ def run(d):
     got = C.dyntopo_state(d)
     d.check("Ctrl+Z takes Dyntopo and the strokes back", got == before, (n, before, got))
     if ob.mode != "OBJECT":
-        C.set_mode(d, "OBJECT")
+        _mode(d, "OBJECT")
     yield 1.0
     d.check("a visit taken back with Ctrl+Z is no step and nothing is held for it",
             _labels(ob) == [] and not C.mod("runtime")._PAUSED, (_labels(ob), C.mod("runtime")._PAUSED))
