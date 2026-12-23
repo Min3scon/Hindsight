@@ -14,7 +14,7 @@ import tempfile
 import bpy
 import numpy as np
 import tests.harness as H
-from hindsight.bl import meshio, multires, runtime
+from hindsight.bl import datarec, meshio, multires, runtime
 from hindsight.bl import prefs
 from hindsight.core.types import SETTINGS
 
@@ -153,6 +153,22 @@ def test_one_step_per_visit_and_exact():
     assert all(e.kind == "TOPO" and e.meta["extra"].get("multires") for e in h.entries)
     check_positions(ob, states, [2, 1, 0, 1, 3, 0, 3, 2])
     print("PASS test_one_step_per_visit_and_exact")
+
+
+def test_a_visit_after_blenders_undo_left_something_is_kept():
+    ob = setup()
+    datarec.set_file_tracked(True)
+    visit(ob, 1)
+    h = runtime.history_of(ob)
+    ob.location.x += 5
+    C.view_layer.update()
+    runtime.on_undo()
+    assert h.away() and len(h.entries) == 1
+    top = visit(ob, 2)[0]
+    assert len(h.entries) == 2 and (h.entries[1].meta.get("extra") or {}).get("multires"), "the visit made no Multires step"
+    runtime.goto(C, 0)
+    runtime.goto(C, 2)
+    assert top_hash(ob) == top, "the sculpting of the visit is lost"
 
 
 def test_a_visit_that_changes_nothing_is_no_step():
@@ -527,7 +543,7 @@ def test_digest_reads_the_mesh_not_its_addresses():
 if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_digest_reads_the_mesh_not_its_addresses,
               test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
-              test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
+              test_a_visit_that_changes_nothing_is_no_step, test_a_visit_after_blenders_undo_left_something_is_kept, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
               test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
