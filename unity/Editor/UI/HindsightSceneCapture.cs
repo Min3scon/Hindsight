@@ -667,8 +667,8 @@ namespace Hindsight.Editor
                 bool continues = keepIfSameId && knownSceneIds.TryGetValue(SessionId.Of(scene), out known);
                 if (continues && string.Equals(known, sceneId, StringComparison.Ordinal))
                 {
+                    WriteAliases(scene, known); // before Saved, which writes them into the scene's .hindsight file
                     ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SceneFileFingerprint(scene.path));
-                    WriteAliases(scene, known);
                     return;
                 }
                 if (continues) ContinueHistory(scene, known, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
@@ -1155,6 +1155,8 @@ namespace Hindsight.Editor
                 foreach (ObjectSnapshot snapshot in gone)
                 {
                     RemoveKnown(snapshot);
+                    // Unity's undo or redo brings it back as the same instance, also after a script reload emptied objectIds (#522).
+                    SessionState.SetString(RestoredKey + snapshot.InstanceId, snapshot.ObjectId);
                     var deleted = new ObjectChange
                     {
                         ObjectId = snapshot.ObjectId, Type = ObjectChangeType.Deleted, Before = ToState(snapshot),

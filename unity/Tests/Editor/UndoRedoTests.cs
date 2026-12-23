@@ -358,18 +358,7 @@ namespace Hindsight.Editor.Tests
             CollectionAssert.AreEqual(kinds, Kinds(saved));
             Assert.AreEqual(0, Count(untitled), "the history moved: it is not stored twice");
             AfterAKill(w => Assert.AreEqual(before.Count, w.StepCount(saved), "after a kill right after the save"));
-            // On another PC there is only the scene's own file, no journal.
-            string empty = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
-            try
-            {
-                using (var elsewhere = new EngineStepWriter(empty, null, null))
-                {
-                    Assert.AreEqual(before.Count, elsewhere.StepCount(saved), "the scene's own file holds it all");
-                    GameObject one = GameObject.Find("HS_First0");
-                    Assert.AreEqual(HindsightSceneCapture.GetObjectIdForHistory(one), elsewhere.AliasOf(GlobalObjectId.GetGlobalObjectIdSlow(one).ToString()), "and the names its objects were recorded under");
-                }
-            }
-            finally { System.IO.File.Delete(empty); }
+            AssertTheFileAloneKnows(saved, before.Count, "HS_First0");
 
             Undo.PerformUndo();
             yield return Quiet();
@@ -686,6 +675,27 @@ namespace Hindsight.Editor.Tests
             return 0;
         });
 
+        /// <summary>On another PC there is only the scene with its .hindsight file, no journal: it must hold every step and
+        /// which object each recorded ID belongs to.</summary>
+        private static void AssertTheFileAloneKnows(string sceneId, int steps, params string[] names)
+        {
+            string empty = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "hs-" + Guid.NewGuid().ToString("N") + ".journal");
+            try
+            {
+                using (var elsewhere = new EngineStepWriter(empty, null, null))
+                {
+                    Assert.AreEqual(steps, elsewhere.StepCount(sceneId), "the scene's own file holds every step");
+                    foreach (string name in names)
+                    {
+                        GameObject gameObject = GameObject.Find(name);
+                        string own = GlobalObjectId.GetGlobalObjectIdSlow(gameObject).ToString();
+                        Assert.AreEqual(HindsightSceneCapture.GetObjectIdForHistory(gameObject), elsewhere.AliasOf(own) ?? own, name + " is the one in the steps, by the file alone");
+                    }
+                }
+            }
+            finally { System.IO.File.Delete(empty); }
+        }
+
         private static int Named(string name)
         {
             int count = 0;
@@ -707,6 +717,7 @@ namespace Hindsight.Editor.Tests
             for (int i = 0; i < 2; i++) { Undo.PerformRedo(); yield return Quiet(); }
             SaveAs(saveAs ? "RedoneCopy" : "Redone");
             yield return Quiet();
+            AssertTheFileAloneKnows(id, steps, "HS_Redone0", "HS_Redone1", "HS_Redone2", "HS_Redone3");
             Reopen(saveAs ? "RedoneCopy" : "Redone");
             yield return Quiet();
             Jumps.JumpTo(id, steps - 2);
