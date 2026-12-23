@@ -22,6 +22,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import types
 
 import bpy
 
@@ -789,6 +790,21 @@ def weights():
         op(o)
 
 
+def copy_of_a_copy():
+    """A has weights, A.001 is a copy of it, A.002 a copy of A.001, and A.001 is deleted."""
+    runtime._scene_props(C).preserve_modes = False      # as weights()
+    op(T.translate("A", (1, 0, 0)))
+    bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    for o in (T.duplicate("A"), T.duplicate("A.001"), T.delete(["A.001"]), T.translate("A.002", (3, 0, 0))):
+        op(o)
+
+
+def test_global_a_copy_of_a_copy_whose_first_is_deleted():
+    """#459 and #497 together: the step made at opening takes the copies away as the steps that added them have them, whole."""
+    global_back_and_opened_again(copy_of_a_copy, 2, move_outside)
+
+
 def test_global_weights_and_mesh_steps_ahead():
     global_back_and_opened_again(weights, 2, move_outside)
 
@@ -799,6 +815,154 @@ def test_global_weights_nothing_changed():
 
 def test_global_shape_keys_nothing_changed():
     global_back_and_opened_again(shape_keys(), 2, lambda: None, new=False)
+
+
+def painted(name, weight, group="g"):
+    ob = bpy.data.objects[name]
+    H.enter(ob, "WEIGHT_PAINT")
+    ob.vertex_groups[group].add([0, 1, 2], weight, "REPLACE")
+    ob.data.update()
+    H.commit(ob)
+    H.enter(ob, "OBJECT")
+    L.tick_like("weights")
+
+
+def without_names():
+    """What each mesh object of the scene is, sorted: place, shape, weights, how many use its mesh. A copy that comes back
+    can have the name of its twin, and that is no fault of these tests."""
+    obs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    return sorted(repr(([round(x, 3) for x in o.location], [[round(x, 3) for x in v.co] for v in o.data.vertices],
+                        [sorted((o.vertex_groups[g.group].name, round(g.weight, 3)) for g in v.groups) for v in o.data.vertices],
+                        sum(x.data == o.data for x in obs))) for o in obs)
+
+
+def weights_ahead_and_opened(make, keys=False):
+    """Two groups on A, saved there with the steps of make() ahead, B moved without Hindsight, opened.
+    -> {global position: what the scene was there when it was made}"""
+    setup()
+    runtime.set_global(C, True)
+    runtime._scene_props(C).preserve_modes = False
+    for g in "gh":
+        bpy.data.objects["A"].vertex_groups.new(name=g).add([0, 1], 0.5, "REPLACE")
+    for name in ("Basis", "Up") if keys else ():
+        bpy.data.objects["A"].shape_key_add(name=name)
+    L.tick_like("weights")
+    first = where()[1]
+    states = {first: without_names()}
+    for step in make():
+        step()
+        states = {g: s for g, s in states.items() if g < where()[0]}
+        states[where()[0]] = without_names()
+    runtime.global_goto(C, first)
+    save_and_change_outside(os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "weights.blend"),
+                            lambda: setattr(bpy.data.objects["B"].location, "x", 9))
+    return states
+
+
+def test_global_weights_ahead_on_a_mesh_two_objects_use():
+    """#497: A and its linked copy have one mesh, A is deleted ahead with weights painted after going back. What the copy's
+    own step has of the weights is older than its steps, so the opening leaves them out: the first positions stay right."""
+    back = lambda: runtime.global_goto(C, where()[1] - 1)       # noqa: E731
+    states = weights_ahead_and_opened(lambda: (
+        lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
+        lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))))
+    assert {1, 2} <= states.keys(), sorted(states)
+    for g in range(where()[1], 0, -1):
+        runtime.global_goto(C, g)
+        assert g > 2 or without_names() == states[g], f"global position {g}: {without_names()}, not {states[g]}"
+
+
+def test_global_weights_ahead_on_a_copy_with_its_own_mesh():
+    """#497: nothing else uses the copy's mesh, so its weights are taken back with it: every position is right, both ways."""
+    states = weights_ahead_and_opened(lambda: (
+        lambda: op(T.duplicate("A")), lambda: painted("A.001", .3), lambda: op(T.translate("A.001", (0, 2, 0))),
+        lambda: painted("A.001", .9), lambda: op(T.duplicate("B"))))
+    assert len(states) == 6, sorted(states)
+    assert not runtime._NAMED, "what an opening noted isn't kept after it"
+    for g in (*sorted(states, reverse=True), *sorted(states)):
+        runtime.global_goto(C, g)
+        assert without_names() == states[g], f"global position {g}: {without_names()}, not {states[g]}"
+
+
+def test_global_what_a_step_on_a_shared_mesh_leaves_out():
+    """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came."""
+    back, made = lambda: runtime.global_goto(C, where()[1] - 1), []         # noqa: E731
+    with swapped("_append_outside", lambda real: lambda h, step, *a: made.append(step) or real(h, step, *a)):
+        weights_ahead_and_opened(lambda: (
+            lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
+            lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)
+    after = [s.after.arrays for s in made if s.kind == runtime.TOPO]
+    assert after and all(after), [s.kind for s in made]
+    kept = [k for arrays in after for k in arrays if k.startswith((runtime.meshio.VG_PREFIX, runtime.meshio.SK_PREFIX))]
+    assert not kept, kept
+
+
+def test_global_an_object_that_takes_the_copys_mesh_in_a_step_that_changes_its_own():
+    """#497: B's mesh is changed and B gets the copy's mesh, in one operation: that is one step, and not one of data only.
+    The copy's mesh isn't the copy's alone then."""
+    seen, ids, kinds = [], {}, []
+
+    def both():
+        a, b = bpy.data.objects["A.001"], bpy.data.objects["B"]
+        b.data.vertices[0].co.z += 1
+        b.data.update()
+        b.data = a.data
+        L.tick_like("both")
+        ids.update(copy=idmap.uid_of(a), b=idmap.uid_of(b), mesh=idmap.uid_of(a.data))
+        h = runtime.reg().history_for(ids["b"])
+        kinds.extend((e.kind, (e.meta.get("extra") or {}).get("mesh")) for e in h.entries)
+    with swapped("_mesh_users", lambda real: lambda *a: seen.append(real(*a)) or seen[-1]):
+        weights_ahead_and_opened(lambda: (lambda: op(T.duplicate("A")), lambda: painted("A.001", .3), both))
+    assert any(kind != runtime.DATA and mesh for kind, mesh in kinds), kinds
+    assert seen and all(s and s[ids["mesh"]] == {ids["copy"], ids["b"]} for s in seen), (seen, ids, kinds)
+
+
+def test_who_uses_a_mesh_by_the_file_and_the_steps():
+    """#497: _mesh_users, step by step. One object too few and old weights come back on a mesh others use, one too many
+    and the copy's weights don't come back; a step that can't be read, or for which there is no room, gives no answer."""
+    setup()
+    a, b = (idmap.uid_of(bpy.data.objects[n]) for n in "AB")
+    mesh, other = (idmap.uid_of(bpy.data.objects[n].data) for n in "AB")
+    none = datarec.MISSING
+
+    class Entry:
+        def __init__(self, seq, target, path, was, now, kind=runtime.DATA, extra=None):
+            self.seq, self.target, self.kind, self.meta = seq, target, kind, {"extra": extra and {"mesh": extra}}
+            self.records = [runtime.DataChange("scene" if ":" in path else "rna", target, {path: (was, now)})]
+
+    def history(*entries):
+        return types.SimpleNamespace(entries=entries, step=lambda i: None if entries[i] is unread else entries[i])
+    use = {"data": mesh}
+    scene = history(Entry(1, "S", "body:earlier", use, none), Entry(3, "S", "body:new", none, use),
+                    Entry(5, "S", "body:deleted", use, none), Entry(8, "S", "body:new", {"data": other}, none))
+    steps_of = history(Entry(2, "left before", "data", other, "x"), Entry(4, "came", "data", {"linked": 1}, mesh),
+                       Entry(6, "left", "data", mesh, "x", runtime.TOPO, "left"), Entry(7, "drawn on", "data", mesh, "x", runtime.TOPO))
+    unread = None
+
+    def users(room=99, added=("new",), noted=False):
+        if not noted:
+            runtime._NAMED.clear()
+        left = [room]
+        out = runtime._mesh_users(scene, added, left)
+        assert left == [room], "the steps ahead need that room"
+        return out
+
+    def take(left, entries):
+        left[0] -= len(entries)
+        return left[0] >= 0
+    want = {mesh: {a, "new", "deleted", "came", "left"}, other: {b, "new"}}
+    try:
+        with swapped("_take", lambda real: take), swapped("_REG", lambda real: types.SimpleNamespace(
+                histories={"scene": scene, "other": steps_of})):
+            got = users()
+            assert {m: got[m] for m in want} == want, got
+            assert users(room=0, noted=True) == got, "what is noted already needs no room"
+            assert users(room=0) is None
+            assert users(added=("new", "never came")) is None
+            for unread in (scene.entries[2], steps_of.entries[1]):
+                assert users() is None, unread.seq
+    finally:
+        runtime._NAMED.clear()
 
 
 def deleted(name):
@@ -1115,7 +1279,12 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_two_scenes, test_global_shape_keys,
            test_global_shape_keys_and_mesh_steps_ahead, test_global_opening_with_many_objects,
            test_global_joined_ahead_and_values_changed_while_back,
+           test_global_a_copy_of_a_copy_whose_first_is_deleted,
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
+           test_global_weights_ahead_on_a_mesh_two_objects_use, test_global_weights_ahead_on_a_copy_with_its_own_mesh,
+           test_global_what_a_step_on_a_shared_mesh_leaves_out,
+           test_global_an_object_that_takes_the_copys_mesh_in_a_step_that_changes_its_own,
+           test_who_uses_a_mesh_by_the_file_and_the_steps,
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
            test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
