@@ -26,6 +26,13 @@ namespace Hindsight.Editor
 
         [SerializeField] private List<Entry> entries = new List<Entry>();
 
+        /// <summary>The open scene got a new ID (#522): undoing a step from before still moves its cursor.</summary>
+        internal void Renamed(string from, string to)
+        {
+            for (int i = 0; i < entries.Count; i++)
+                if (entries[i].sceneId == from) { Entry entry = entries[i]; entry.sceneId = to; entries[i] = entry; }
+        }
+
         /// <summary>A step just written for <paramref name="group"/>, leaving its scene at <paramref name="step"/>. A new
         /// Undo group clears Unity's redo.</summary>
         internal void Recorded(int group, string sceneId, int step)

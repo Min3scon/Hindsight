@@ -873,6 +873,7 @@ namespace Hindsight.Editor
         private const string CursorKind = "cursor";
         private const string AliasKind = "alias";
         private const string SavedKind = "saved";
+        private const string WholeKind = "whole";
         private const string MainBranch = JournalStepWriter.BranchId;
         private readonly Dictionary<string, SceneHistory> scenes = new Dictionary<string, SceneHistory>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -910,6 +911,8 @@ namespace Hindsight.Editor
             public HashSet<Guid> FileIds;        // the steps the scene's .hindsight file held when it was read (#198)
             public int FileSteps;                // the main branch's first steps are the file's, not the journal's
             public bool FileDamaged;             // the file could not be read: never overwritten
+            public bool Whole;                   // the journal holds every branch in full: the file is still the one of the scene saved over
+            public Branch Replaced;              // that file's line, while the journal is being read
             public SceneState Current;           // the state after the last step, when checkpoints are kept
             public SceneState Cached;            // the last jump's state, at CachedAt
             public int CachedAt = -1;
@@ -970,7 +973,7 @@ namespace Hindsight.Editor
         /// the journal in a new editor session, that ID names <paramref name="historyId"/> (#179).</summary>
         public void Alias(string sceneId, string objectId, string historyId)
         {
-            if (string.IsNullOrEmpty(objectId) || objectId == historyId || AliasOf(objectId) == historyId) return;
+            if (string.IsNullOrEmpty(objectId) || (AliasOf(objectId) ?? objectId) == historyId) return;
             aliases[objectId] = historyId;
             WriteMeta(new CheckpointHeader { kind = AliasKind, scene = sceneId, from = objectId, id = historyId }, new byte[0]);
         }
@@ -1160,6 +1163,13 @@ namespace Hindsight.Editor
 
         public int StepCount(string sceneId) => History(sceneId).Steps.Count;
 
+        /// <summary>True when any branch of the scene has a step.</summary>
+        internal bool HasSteps(string sceneId)
+        {
+            foreach (Branch b in History(sceneId).Branches.Values) if (b.Steps.Count > 0) return true;
+            return false;
+        }
+
         public int[] CheckpointSteps(string sceneId)
         {
             Settle();
@@ -1237,7 +1247,13 @@ namespace Hindsight.Editor
             if (h.Position == h.Steps.Count && CurrentOf(sceneId, h) != null && h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count)
                 WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
             // Saving the file rewrites the scene's journal records, the saved position among them (when it isn't the file's end).
-            if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
+            bool written = false;
+            try { written = SaveFile(sceneId, h); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Hindsight could not write the history file " + fileOf(sceneId) + " (" + e.Message + "). Every step is kept in " + JournalPath + " and goes into the file at the next save that can write it.");
+            }
+            if (!written && moved) WriteSaved(sceneId, h);
         }
 
         public SceneState Reopened(string sceneId, string file)
@@ -1440,7 +1456,17 @@ namespace Hindsight.Editor
                     if (header == null || header.step < 0) continue;
                     if (header.kind == AliasKind) { if (!string.IsNullOrEmpty(header.from) && !string.IsNullOrEmpty(header.id)) aliases[header.from] = header.id; continue; }
                     SceneHistory h = History(header.scene);
-                    if (header.kind == CheckpointKind)
+                    if (header.kind == WholeKind)
+                    {
+                        if (h.FileSteps > 0) h.Replaced = h.Branches[MainBranch];
+                        h.Branches.Clear();
+                        h.Active = BranchNamed(h, MainBranch);
+                        h.FileSteps = 0;
+                        h.FileIds = null;
+                        h.SavedStep = -1;
+                        h.Whole = true;
+                    }
+                    else if (header.kind == CheckpointKind)
                     {
                         Branch b = BranchNamed(h, header.branch);
                         AddCheckpoint(b.Checkpoints, new Checkpoint { Step = Math.Min(header.step, b.Steps.Count), Blob = record.Payload, Crc = header.crc, Raw = header.raw });
@@ -1461,6 +1487,7 @@ namespace Hindsight.Editor
                     }
                 }
             }
+            foreach (SceneHistory h in scenes.Values) KeepReplaced(h);
         }
     }
 

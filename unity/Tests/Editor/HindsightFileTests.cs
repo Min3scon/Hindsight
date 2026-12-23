@@ -339,6 +339,7 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), scenePath));
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             string guid = AssetDatabase.AssetPathToGUID(scenePath);
+            Assert.AreEqual(1, HindsightFile.Read(TestFolder + "/Level.hindsight").Steps.Count, "the first save writes the scene's steps from before it: the scene made (#522)");
             using (var writer = new EngineStepWriter(Journal))
             {
                 writer.Baseline(guid, Grid(3));
@@ -351,9 +352,9 @@ namespace Hindsight.Editor.Tests
             Assert.IsNotNull(asset, "the importer shows the file as an asset");
             Assert.IsEmpty(asset.error);
             Assert.AreEqual(guid, asset.sceneId);
-            Assert.AreEqual(5, asset.steps);
+            Assert.AreEqual(6, asset.steps);
             Assert.AreEqual(new FileInfo(TestFolder + "/Level.hindsight").Length, asset.bytes);
-            Assert.AreEqual(5, asset.preview.Length, "the preview lists the newest steps");
+            Assert.AreEqual(6, asset.preview.Length, "the preview lists the newest steps");
 
             Assert.IsEmpty(AssetDatabase.MoveAsset(scenePath, TestFolder + "/Sub/Level.unity"));
             Assert.IsTrue(File.Exists(TestFolder + "/Sub/Level.hindsight"), "moving the scene moves its history");
@@ -361,7 +362,7 @@ namespace Hindsight.Editor.Tests
             Assert.IsEmpty(AssetDatabase.RenameAsset(TestFolder + "/Sub/Level.unity", "Renamed"));
             Assert.IsTrue(File.Exists(TestFolder + "/Sub/Renamed.hindsight"), "renaming the scene renames its history");
             using (var writer = new EngineStepWriter(Path.Combine(folder, "other.journal")))
-                Assert.AreEqual(5, writer.StepCount(guid), "the moved file is still the scene's history");
+                Assert.AreEqual(6, writer.StepCount(guid), "the moved file is still the scene's history");
 
             Assert.IsTrue(AssetDatabase.CopyAsset(TestFolder + "/Sub/Renamed.unity", TestFolder + "/Twin.unity"));
             string twin = AssetDatabase.AssetPathToGUID(TestFolder + "/Twin.unity");

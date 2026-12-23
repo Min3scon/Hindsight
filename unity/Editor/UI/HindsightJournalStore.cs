@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Hindsight.Data;
 using UnityEditor;
 using UnityEngine;
@@ -205,6 +206,96 @@ namespace Hindsight.Editor
             return drop;
         }
 
+        /// <summary>A scene saved under a new ID goes on with its history (#522): every branch, its checkpoints and where the
+        /// scene is. The first save moves it (<paramref name="move"/>), Save As copies it. One crash-safe rewrite: a crash
+        /// leaves all of it under one ID or the other. A scene that was saved over keeps its own lines, as branches. A copy's
+        /// steps and objects get IDs of their own from <paramref name="fresh"/>: both scenes can be open, or be saved over each other.</summary>
+        internal void Continue(string from, string to, bool move, FreshIds fresh)
+        {
+            Settle();
+            SceneHistory old = History(from), had = History(to);
+            var h = new SceneHistory { Cursor = old.Cursor, FileDamaged = had.FileDamaged, Whole = true };
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string id in old.Branches.Keys) names[id] = id;
+            CopyBranches(old, h, to, names, move ? null : fresh);
+            h.Active = h.Branches[old.Active.Id];
+            names.Clear();
+            foreach (Branch b in had.Branches.Values) if (b.Steps.Count > 0) names[b.Id] = Guid.NewGuid().ToString("N");
+            CopyBranches(had, h, to, names, null);
+            scenes[to] = h;
+            if (move) scenes.Remove(from);
+            try { Rewrite(move ? new[] { from, to } : new[] { to }); }
+            catch { scenes[from] = old; scenes[to] = had; throw; }
+            checkpointsSeen = -1;
+        }
+
+        private void CopyBranches(SceneHistory source, SceneHistory into, string scene, Dictionary<string, string> names, FreshIds fresh)
+        {
+            var copies = new Dictionary<Checkpoint, Checkpoint>(); // branches share their parent's
+            var payloads = new Dictionary<byte[], byte[]>();
+            foreach (Branch b in source.Branches.Values)
+            {
+                if (!names.TryGetValue(b.Id, out string id)) continue;
+                string parent = null;
+                if (b.From != null) names.TryGetValue(b.From, out parent);
+                var copy = new Branch { Id = id, From = parent, At = b.At };
+                foreach (byte[] step in b.Steps)
+                {
+                    if (!payloads.TryGetValue(step, out byte[] own)) payloads[step] = own = fresh == null ? step : fresh.Bytes(step);
+                    copy.Steps.Add(own);
+                }
+                foreach (string meta in b.Metas) copy.Metas.Add(Relabel(meta, scene, names, fresh));
+                foreach (Checkpoint c in b.Checkpoints)
+                {
+                    if (!copies.TryGetValue(c, out Checkpoint own))
+                        copies[c] = own = Copy(c, fresh);
+                    copy.Checkpoints.Add(own);
+                }
+                into.Branches[id] = copy;
+            }
+        }
+
+        private Checkpoint Copy(Checkpoint c, FreshIds fresh)
+        {
+            var copy = new Checkpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw, Damaged = c.Damaged };
+            if (fresh == null || c.Damaged) return copy;
+            try
+            {
+                if (HindsightEngine.Crc32(c.Blob) != (uint)c.Crc) throw new InvalidDataException("checksum");
+                copy.Blob = Codec.Compress(fresh.Bytes(Codec.Decompress(c.Blob, c.Raw)));
+                copy.Crc = HindsightEngine.Crc32(copy.Blob);
+            }
+            catch (InvalidDataException) { copy.Damaged = true; } // jumps start from the one before, as in the original
+            return copy;
+        }
+
+        /// <summary>The line of a scene's file that was saved over while the file could not be written or read: kept as a
+        /// branch, unless the journal has all its steps.</summary>
+        private static void KeepReplaced(SceneHistory h)
+        {
+            Branch old = h.Replaced;
+            h.Replaced = null;
+            if (old == null) return;
+            var held = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Branch b in h.Branches.Values) foreach (string meta in b.Metas) held.Add(HindsightJson.FromJson<Meta>(meta).id);
+            if (old.Metas.TrueForAll(meta => held.Contains(HindsightJson.FromJson<Meta>(meta).id))) return;
+            var branch = new Branch { Id = Guid.NewGuid().ToString("N") };
+            branch.Steps.AddRange(old.Steps);
+            foreach (string meta in old.Metas) branch.Metas.Add(Relabel(meta, branch.Id));
+            foreach (Checkpoint c in old.Checkpoints) { c.InFile = false; branch.Checkpoints.Add(c); }
+            h.Branches[branch.Id] = branch;
+        }
+
+        /// <summary>A step's meta JSON under another scene, its branch renamed as <paramref name="names"/> says.</summary>
+        private static string Relabel(string meta, string scene, Dictionary<string, string> names, FreshIds fresh)
+        {
+            Meta m = HindsightJson.FromJson<Meta>(meta);
+            m.scene = scene;
+            if (fresh != null) m.id = fresh.Of(m.id);
+            if (names.TryGetValue(string.IsNullOrEmpty(m.branch) ? MainBranch : m.branch, out string renamed)) m.branch = renamed;
+            return JsonUtility.ToJson(m);
+        }
+
         /// <summary>A step's meta JSON with its branch changed.</summary>
         private static string Relabel(string meta, string branch)
         {
@@ -260,7 +351,7 @@ namespace Hindsight.Editor
             finally { journal = new EngineJournal(JournalPath); }
         }
 
-        /// <summary>The scene a step, checkpoint, branch, cursor or saved-position record belongs to; null for any other record or one that can't be read.</summary>
+        /// <summary>The scene a step, checkpoint, branch, cursor, saved-position or whole record belongs to; null for any other record or one that can't be read.</summary>
         private static string SceneOf(EngineRecord record)
         {
             if (record.Type == EngineJournal.StepRecord)
@@ -272,13 +363,14 @@ namespace Hindsight.Editor
             CheckpointHeader header = null;
             try { header = HindsightJson.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
             catch (ArgumentException) { }
-            return header != null && (header.kind == CheckpointKind || header.kind == BranchKind || header.kind == CursorKind || header.kind == SavedKind) ? header.scene ?? string.Empty : null;
+            return header != null && (header.kind == CheckpointKind || header.kind == BranchKind || header.kind == CursorKind || header.kind == SavedKind || header.kind == WholeKind) ? header.scene ?? string.Empty : null;
         }
 
         /// <summary>A scene's history outside its file, as records <see cref="Index"/> reads back the same: each branch
         /// (parents first) from where it left its parent, then where the scene is.</summary>
         private static void Append(EngineJournal output, string scene, SceneHistory h)
         {
+            if (h.Whole) output.Append(MetaRecord, Header(new CheckpointHeader { kind = WholeKind, scene = scene }), new byte[0]);
             foreach (Branch b in h.Branches.Values)
             {
                 int first = b.From != null ? b.At : b.Id == MainBranch ? h.FileSteps : 0;
@@ -316,6 +408,8 @@ namespace Hindsight.Editor
                 return;
             }
             if (contents.SceneId != sceneId) return;
+            foreach (KeyValuePair<string, string> alias in contents.Aliases)
+                if (alias.Key.Contains(sceneId) && !aliases.ContainsKey(alias.Key)) aliases[alias.Key] = alias.Value;
             if (contents.Damage != null)
             {
                 h.FileDamaged = true;
@@ -352,9 +446,12 @@ namespace Hindsight.Editor
             var contents = new HindsightFileContents { SceneId = sceneId };
             contents.Steps.AddRange(main.Steps);
             contents.Metas.AddRange(main.Metas);
+            // The recorded names of this scene's objects travel with it: on another PC there is no journal (#522).
+            foreach (KeyValuePair<string, string> alias in aliases) if (alias.Key.Contains(sceneId)) contents.Aliases[alias.Key] = alias.Value;
             foreach (Checkpoint c in keep) contents.Checkpoints.Add(new HindsightFileCheckpoint { Step = c.Step, Blob = c.Blob, Crc = c.Crc, Raw = c.Raw });
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             HindsightFile.Write(path, contents);
+            h.Whole = false;
             main.Checkpoints.Clear();
             main.Checkpoints.AddRange(keep);
             foreach (Checkpoint c in keep) c.InFile = true;
@@ -449,5 +546,26 @@ namespace Hindsight.Editor
             string assets = Application.dataPath.Replace('\\', '/') + "/";
             return full.StartsWith(assets, StringComparison.OrdinalIgnoreCase) ? "Assets/" + full.Substring(assets.Length) : null;
         }
+    }
+
+    /// <summary>New IDs for the copy of a history that Save As makes (#522): the same one for the same old ID, as long as
+    /// the old one, so a payload keeps its layout. The scene's own objects get the IDs Unity gives them in the new file.</summary>
+    internal sealed class FreshIds
+    {
+        private static readonly Regex ObjectId = new Regex("(GlobalObjectId_V1-2-|session-object:)([0-9a-f]{32})", RegexOptions.CultureInvariant);
+        private static readonly Encoding OneToOne = Encoding.GetEncoding("ISO-8859-1");
+        private readonly Dictionary<string, string> ids = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        public FreshIds(string from, string to) => ids[from] = to;
+
+        public string Of(string id)
+        {
+            if (!ids.TryGetValue(id, out string own)) ids[id] = own = Guid.NewGuid().ToString("N");
+            return own;
+        }
+
+        public string Text(string text) => ObjectId.Replace(text, m => m.Groups[1].Value + Of(m.Groups[2].Value));
+
+        public byte[] Bytes(byte[] bytes) => OneToOne.GetBytes(Text(OneToOne.GetString(bytes)));
     }
 }

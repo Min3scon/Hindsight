@@ -24,6 +24,8 @@ namespace Hindsight.Editor
         public string SceneId;
         /// <summary>Why the steps stop short of what the file lists (a step part is damaged), or null.</summary>
         public string Damage;
+        /// <summary>The scene's objects recorded under another ID than their own: own ID to recorded ID (#522).</summary>
+        public readonly Dictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         public readonly List<string> Metas = new List<string>();
         public readonly List<byte[]> Steps = new List<byte[]>();
         public readonly List<HindsightFileCheckpoint> Checkpoints = new List<HindsightFileCheckpoint>();
@@ -45,7 +47,7 @@ namespace Hindsight.Editor
         private static readonly byte[] Magic = Encoding.ASCII.GetBytes("HSU5");
         private static readonly ICheckpointCodec Pack = new ZlibCheckpointCodec(System.IO.Compression.CompressionLevel.Optimal);
 
-        [Serializable] private sealed class Doc { public int format; public int file; public string writer; public string scene; public int steps; public int codec; public Part[] parts; public Blob[] checkpoints; }
+        [Serializable] private sealed class Doc { public string[] objects; public string[] recorded; public int format; public int file; public string writer; public string scene; public int steps; public int codec; public Part[] parts; public Blob[] checkpoints; }
         [Serializable] private sealed class Part { public long first; public int count; public int len; public int raw; public long crc; public long sig; }
         [Serializable] private sealed class Blob { public int step; public int len; public int raw; public long crc; }
 
@@ -108,6 +110,7 @@ namespace Hindsight.Editor
             }
             var doc = new Doc
             {
+                objects = new List<string>(contents.Aliases.Keys).ToArray(), recorded = new List<string>(contents.Aliases.Values).ToArray(),
                 format = 5, file = Version, writer = "Hindsight for Unity", scene = contents.SceneId, steps = contents.Steps.Count,
                 codec = ZlibCheckpointCodec.Id, parts = parts.ToArray(), checkpoints = checkpoints.ToArray()
             };
@@ -225,6 +228,8 @@ namespace Hindsight.Editor
                 throw new InvalidDataException("its index part is not a Unity history's");
 
             var contents = new HindsightFileContents { SceneId = doc.scene };
+            for (int i = 0; doc.objects != null && doc.recorded != null && i < Math.Min(doc.objects.Length, doc.recorded.Length); i++)
+                if (!string.IsNullOrEmpty(doc.objects[i]) && !string.IsNullOrEmpty(doc.recorded[i])) contents.Aliases[doc.objects[i]] = doc.recorded[i];
             long at = HeaderSize + indexLength, listed = 0;
             for (int p = 0; p < doc.parts.Length; p++)
             {
