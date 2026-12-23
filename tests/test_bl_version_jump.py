@@ -319,6 +319,54 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
         datarec.finish_operation("Move")
         recorded(what, had, lambda: ob.location.x, 1.5, 9.0)
 
+def test_a_jump_that_stops_at_a_step_it_cannot_read_is_no_change():
+    """Short of memory at the change of mesh in the middle: the jump ends beside it, and the place written just before
+    waited for that step's write to be read back. (The recorded place is one Blender makes another of: 0.1 has no equal among its
+    numbers.)"""
+    H.fresh()
+    ob = H.make_mesh(60, name="Head")
+    datarec.set_file_tracked(True)
+    runtime.set_global(C, True)
+    datarec.prime()
+
+    def edit():
+        ob.data.vertices[0].co.x += 1.0
+        ob.data.update()
+        runtime.commit(ob, label="Edit", mode="OBJECT")
+    edit()
+    ob.location.x = 0.75
+    datarec.finish_operation("Move")
+    ob.data, ob.location.x = ob.data.copy(), 0.25
+    datarec.finish_operation("New Mesh")
+    edit()
+    h = runtime.history_of(ob)
+    sets = [i for i in range(len(h.entries)) for r in h.step(i).records or () if "location" in r.changes]
+    new, first = sets[1], steps()
+    assert (h.entries[new].meta.get("extra") or {}).get("mesh"), "the move came with no change of mesh"
+    load, asked = type(h.entries[0]).load, []
+
+    def short(e):
+        if e is h.entries[new] and datarec._LATER:      # asked what it writes, and now to be crossed
+            asked.append(1)
+            raise MemoryError("planted")
+        step = load(e)
+        for r in step.records or ():
+            if "location" in r.changes:
+                was, now = r.changes["location"]
+                r.changes["location"] = ((0.1, *was[1:]), now) if e is h.entries[new] else (was, (0.1, *now[1:]))
+        return step
+    runtime.goto(C, 0, True)
+    type(h.entries[0]).load = short
+    try:
+        runtime.goto(C, len(first), True)
+        assert asked and h.cursor == new, f"stopped at {h.cursor}, not at {new}, beside the change of mesh"
+        held, now = datarec._state(idmap.uid_of(ob)).values["rna", "location"], datarec.capture(ob)["rna", "location"]
+        assert held[0] == 0.1 and not datarec._same_value(held, now), "nothing reads back differently"
+        select()
+        assert steps() == first, f"{len(first)} steps became {len(steps())}"
+    finally:
+        type(h.entries[0]).load = load
+
 
 for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
            test_a_change_right_after_a_jump_is_a_step, test_a_change_two_steps_back_goes_behind_the_position,
@@ -326,6 +374,7 @@ for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_
            test_an_object_that_comes_back_after_opening_keeps_what_is_done_to_it,
            test_a_move_right_after_a_drag_of_the_slider_is_a_step,
            test_what_another_addon_writes_during_a_jump_is_a_step, test_what_a_driver_changes_in_a_jump_is_no_step_and_a_move_after_it_is,
-           test_a_jump_that_fails_half_way_is_no_change_and_hides_none):
+           test_a_jump_that_fails_half_way_is_no_change_and_hides_none,
+           test_a_jump_that_stops_at_a_step_it_cannot_read_is_no_change):
     H.run(fn)
 H.finish()
