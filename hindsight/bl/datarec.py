@@ -1471,14 +1471,13 @@ def _packed(v):
     return None if v is MISSING else marshal.dumps(v, 2)
 
 
-def written_again(h, goal: int) -> dict:
-    """uid -> the (adapter, path) that the next step a jump of h to goal crosses writes again: they are read
+def written_again(h, uid: str, goal: int) -> set:
+    """The (adapter, path) that the next step a jump of h to goal crosses writes again on uid: they are read
     back after that write, once a jump instead of once a step."""
-    out = {}
-    step = None if h.cursor == goal else h.step(h.cursor if goal > h.cursor else h.cursor - 1)
-    for r in (step.records or ()) if step is not None else ():
-        out.setdefault(r.target, set()).update((r.adapter, k) for k in r.changes)
-    return out
+    if h.cursor == goal:
+        return frozenset()
+    step = h.step(h.cursor if goal > h.cursor else h.cursor - 1)
+    return {(r.adapter, k) for r in step.records or () if r.target == uid for k in r.changes} if step is not None else frozenset()
 
 
 def _read_back(idb, uid, st: MeshState, keys: set) -> None:
