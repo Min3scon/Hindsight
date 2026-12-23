@@ -369,6 +369,28 @@ namespace Hindsight.Editor.Tests
             if (reply == 0) StringAssert.Contains(path + " (this computer didn't record that it was deleted)", told);
         }
 
+        // As a yes to a version does. Nothing is lost by it: the step with what was there brings it back.
+        [Test]
+        public void AYesToADeletionCountsForThatAssetAtThatPlace([Values("a.mat", "a.txt")] string name)
+        {
+            LogAssert.ignoreFailingMessages = true;
+            string path = Folder + "/" + name, guid = Asset(path, "mine"), meta = File.ReadAllText(path + ".meta");
+            HindsightAssetHistory.Collect();
+            answer = 2;
+            asked.Clear();
+            Restore(To(guid, path, "absent", "absent"));
+            Assert.AreEqual((1, false), (asked.Count, File.Exists(path)), "asked, deleted");
+            File.WriteAllText(path + ".meta", meta);
+            File.WriteAllText(path, "new work");
+            AssetDatabase.Refresh();
+            AssetChange step = HindsightAssetHistory.Collect().Find(c => c.guid == guid);
+            Assert.IsNotNull(step, "the same asset is back, and recorded");
+            Restore(To(guid, path, "absent", "absent"));
+            Assert.AreEqual((1, false), (asked.Count, File.Exists(path)), "deleted again without a second question");
+            Restore(To(guid, path, step.after, step.metaAfter));
+            Assert.AreEqual((1, "new work"), (asked.Count, File.ReadAllText(path)), "its content comes back");
+        }
+
         [Test]
         public void ADeletionNotRecordedHereIsLeftByUndoAndAPreview()
         {

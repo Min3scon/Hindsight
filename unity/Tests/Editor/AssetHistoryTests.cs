@@ -549,6 +549,48 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // A yes to a deletion counts the next time too, so what was made in between must not be lost by it.
+        [UnityTest]
+        public IEnumerator WhatAJumpDeletesAfterAnEarlierYesComesBack()
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", folder = HindsightRecordedAssets.Folder, sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), line = jumps.Branch(sceneId);
+            Func<string, int> ask = HindsightAssetHistory.Ask;
+            int asked = 0;
+            File.WriteAllText(path, "one");
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Assert.IsTrue(AssetDatabase.DeleteAsset(path));
+            yield return Quiet();
+            int gone = jumps.Position(sceneId);
+            Assert.AreEqual(made + 1, gone, "the deletion is a step");
+            try
+            {
+                HindsightAssetHistory.Ask = files => { asked++; return 2; };
+                jumps.JumpTo(sceneId, made);
+                HindsightRecordedAssets.Folder = OwnRecordedAssets.NewFolder(); // as on another computer
+                jumps.JumpTo(sceneId, gone);
+                Assert.AreEqual((1, false), (asked, File.Exists(path)), "asked, deleted");
+                jumps.JumpTo(sceneId, made);
+                File.WriteAllText(path, "new work");
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                yield return Quiet();
+                int work = jumps.Position(sceneId);
+                string own = jumps.Branch(sceneId);
+                asked = 0;
+                jumps.JumpTo(sceneId, gone, line);
+                Assert.AreEqual((0, false), (asked, File.Exists(path)), "deleted without a second question");
+                jumps.JumpTo(sceneId, work, own);
+                Assert.AreEqual((0, "new work"), (asked, File.ReadAllText(path)), "its step brings it back");
+            }
+            finally
+            {
+                HindsightAssetHistory.Ask = ask;
+                HindsightRecordedAssets.Folder = folder;
+            }
+        }
+
         [Test]
         [Platform(Include = "Win")]
         public void AShortNameIsNotTheFilesOwnName()
