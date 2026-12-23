@@ -35,12 +35,16 @@ def _sandbox_env(tag):
 
 def run_suite(cmd_for, env, files, label):
     failed = []
+    whole = os.path.join(ROOT, ".tmp", "results", "tests", label)       # what is printed is cut; CI keeps this folder
+    os.makedirs(whole, exist_ok=True)
     t0 = time.time()
     for f in files:
         t = time.time()
         r = subprocess.run(cmd_for(f), capture_output=True, text=True, timeout=3600, env=env,
                            encoding="utf-8", errors="replace")
         out = r.stdout + r.stderr
+        with open(os.path.join(whole, os.path.basename(f) + ".txt"), "w", encoding="utf-8") as fh:
+            fh.write(out)
         npass = out.count("PASS ")
         nfail = out.count("FAIL ")
         ok = r.returncode == 0 and nfail == 0 and npass > 0
