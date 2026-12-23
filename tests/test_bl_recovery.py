@@ -642,6 +642,23 @@ def test_the_file_counts_as_changed_once_the_steps_are_played():
     assert (edit.undo_steps, bpy.context.preferences.is_dirty) == (steps, prefs)
 
 
+def test_the_file_is_marked_once_more_after_blenders_own_start():
+    """Started with the file, Blender calls it saved after the first timers (window scenario crash_more, blend=)."""
+    setup()
+    live, after, path = crashed("started")
+    interrupt(path)
+    timers = []
+    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+        runtime.show_recovered(set(live[3:]))
+        assert timers[0]() is None
+    with mock.patch.object(datarec, "mark_changed") as mark:
+        assert timers[1]() is None and mark.call_count == 1
+        with mock.patch.object(runtime, "_REG", object()):
+            assert timers[1]() is None
+        assert mark.call_count == 1, "another file was opened in between: it is not marked"
+    assert len(timers) == 2, "marked again and again"
+
+
 def test_the_message_after_a_crash_says_to_save_until_that_is_done():
     setup()
     live, after, path = crashed("says")

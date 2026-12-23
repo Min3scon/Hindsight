@@ -508,6 +508,28 @@ jobs:
             done
           done
           exit $bad
+      - name: After a crash, Blender started with the file, as a double click does; it asks before it closes (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for c in sculpt object; do
+            for g in 0 1; do
+              f=.tmp/crash_started_$c$g
+              for p in make check; do
+                if [ $p = make ]; then how=--fresh; else how="--no-install --arg blend=$f/$c.blend"; fi
+                xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                  python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$g$p" \
+                  $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg glob=$g --arg phase=$p --arg dir=$f || bad=1
+              done
+            done
+          done
+          exit $bad
       - name: The same file in two Blenders, the first one hangs and is ended (#496, #333)
         if: success() || failure()
         env:

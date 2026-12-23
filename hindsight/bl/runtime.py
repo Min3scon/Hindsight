@@ -2555,7 +2555,16 @@ def show_recovered(seqs: set) -> None:
                     _journal("META", {"hist": h.uid, "file_at": h.cursor})
             datarec.mark_changed()
         _tell("WARNING" if stuck else "INFO", (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*words))
+        bpy.app.timers.register(started, first_interval=0.0)
         return None
+
+    def started():
+        # Blender started with the file (a double click) runs the first timers, then calls the file saved, then draws:
+        # what later() marked is gone by the next timers, so it is marked once more there
+        wins = bpy.context.window_manager.windows
+        if reg is _REG and wins:
+            with bpy.context.temp_override(window=wins[0]):
+                datarec.mark_changed()
     bpy.app.timers.register(later, first_interval=0.0)
 
 

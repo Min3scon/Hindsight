@@ -5,10 +5,13 @@ case=many      two objects, global history, strokes on both and a move after the
 case=other     as many, but the last move is of the object that isn't being sculpted: the newest step is in Object Mode
 case=edit      saved in Edit Mode, moved twice more there, killed in Edit Mode
 case=readonly  one object in Sculpt Mode; after the crash the file is read-only and saving it fails
+case=sculpt    as readonly, but the file can be saved; global history with glob=1
+case=object    one object, two strokes and a move after the save, killed in Object Mode; global history with glob=1
 case=paused    recording is paused with unsaved steps, one more stroke, then a normal quit: as saved, no word of a crash,
                and that stroke is the newest step
 
-args: case=...  phase=make|check  dir=<folder for the file and the expected states>
+args: case=...  phase=make|check  dir=<folder for the file and the expected states>  glob=0|1
+      blend=<the file>  (check) Blender is started with the file, as a double click does, instead of opening it later
 """
 import json
 import os
@@ -81,6 +84,9 @@ def make(d, folder, case):
     C.frame_view(d)
     s_crash._set_recovery("INTERRUPTED")
     seen = {}
+    if d.args.get("glob") == "1":
+        with d.override():
+            bpy.context.scene.hindsight.use_global = True
 
     def note():
         seen[C.info(d)["pos"]] = _state(d)
@@ -129,6 +135,11 @@ def make(d, folder, case):
     else:
         yield from stroke("Blob", 2)
         yield from stroke("Blob", 3)
+        if case == "object":
+            C.set_mode(d, "OBJECT")
+            yield 0.8
+            yield from _keys(d, "gx1")
+            note()
     i = C.info(d)
     if case == "paused":
         with d.override():
@@ -150,14 +161,22 @@ def make(d, folder, case):
 def check(d, folder, case):
     exp = json.load(open(os.path.join(folder, "expected.json"), encoding="utf-8"))
     seen, saved, n = {int(k): v for k, v in exp["seen"].items()}, exp["saved"], exp["n"]
-    yield 1.0
-    C.dismiss_splash(d)
-    yield 0.3
-    s_crash._set_recovery("INTERRUPTED")
-    t0 = time.time()
-    with d.override():
-        bpy.ops.wm.open_mainfile(filepath=exp["file"])
-    yield 2.0
+    started, t0 = d.args.get("blend"), time.time()
+    if started:             # nothing is done to it: only looked at, as long as somebody would need to press Ctrl+Q
+        d.check(f"{case}: Blender was started with the file", os.path.samefile(bpy.data.filepath, exp["file"]), bpy.data.filepath)
+        marks = []
+        for wait in (1.0, 2.0, 3.0):
+            yield wait
+            marks.append(bpy.data.is_dirty)
+        d.check(f"{case}: the file counts as changed 1, 3 and 6 seconds after the start", marks == [True] * 3, marks)
+    else:
+        yield 1.0
+        C.dismiss_splash(d)
+        yield 0.3
+        s_crash._set_recovery("INTERRUPTED")
+        with d.override():
+            bpy.ops.wm.open_mainfile(filepath=exp["file"])
+        yield 2.0
     if case != "paused":        # the pause counts from before the opening, which can take 5 s on a fresh machine
         while not C.mod("runtime").load_notes and time.time() - t0 < 20:
             yield 0.2
@@ -188,8 +207,11 @@ def check(d, folder, case):
         d.check("other: opened where the newest step was made, in Object Mode", mode == "OBJECT", mode)
     if d.check(f"{case}: the file counts as changed", bpy.data.is_dirty):
         _over(d)
-        with d.override():      # the window's X; without unsaved changes it closes Blender here, and nothing below runs
-            bpy.ops.wm.quit_blender("INVOKE_DEFAULT")
+        if started:             # the keys; without unsaved changes both close Blender here, and nothing below runs
+            d.key("Q", ctrl=True)
+        else:
+            with d.override():      # the window's X
+                bpy.ops.wm.quit_blender("INVOKE_DEFAULT")
         yield 1.5
         d.shot(f"{case}_asks")
         d.key("ESC")
