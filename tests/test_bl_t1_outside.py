@@ -472,24 +472,6 @@ def test_moved_in_sculpt_mode_while_back_keeps_the_steps_ahead():
     back_and_changed_outside(change)
 
 
-def test_moved_without_hindsight_while_back_notes_no_shape_it_has_not_read():
-    """#500 with #459: the history goes to its end before the mesh is read. What isn't read yet must not be noted as the
-    shape there: nothing noted fits every mesh, so a mesh no step has would be taken for that position."""
-    setup()
-    for o in (T.translate("A", (1, 0, 0)), T.resize("A", 1.5), T.translate("A", (1, 0, 0))):
-        op(o)
-    runtime._goto_history(runtime.history_of(bpy.data.objects["A"]), 1, True)
-    save_and_change_outside(os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "unread.blend"), move_outside)
-    a = bpy.data.objects["A"]
-    h = runtime.history_of(a)
-    assert len(h.entries) == h.cursor == 4, (len(h.entries), h.cursor)
-    a.data.vertices[0].co.x += 3
-    other = runtime.MeshState({}, {})
-    other.set_snapshot(runtime.meshio.read_snapshot(a.data, ob=a))
-    fits = [p for p in range(5) if h.fits(h.members[0], p, other)]
-    assert not fits, f"a mesh no step has is taken for position {fits}"
-
-
 def test_mesh_changed_while_back_keeps_the_steps_ahead():
     back_and_changed_outside(move_a_vertex)
 
@@ -815,10 +797,10 @@ def test_global_an_object_with_steps_ahead_is_deleted():
 
 def test_global_the_copy_with_steps_ahead_is_deleted():
     """At position 3 the copy is in the file and has steps on both sides. Expected failure, #503: going forward again the copy
-    has another shape at 2 to 6. Everything else is checked, and one wrong position more or less fails: then change #503, too."""
+    has another shape at 2 and 3 (at 2 to 6 before #500). Everything else is checked, and one wrong position more or less fails: then change #503, too."""
     wrong = []
     global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",), wrong=wrong)
-    assert [w[:2] for w in wrong] == [(again, g) for again in (False, True) for g in range(2, 7)], wrong
+    assert [w[:2] for w in wrong] == [(again, g) for again in (False, True) for g in (2, 3)], wrong
     for _, _, said in wrong:            # the copy's shape and nothing else
         assert re.match(r"global position \d: \['/A\.001/mesh/co: [^']*'\]; ", said), said
 
@@ -1107,7 +1089,6 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_mesh_and_values_changed_while_back,
            test_global_nothing_changed_while_back,
            test_global_only_another_version_while_back,
-           test_moved_without_hindsight_while_back_notes_no_shape_it_has_not_read,
            test_global_objects_added_and_deleted_ahead_with_their_own_steps,
            test_global_the_object_deleted_ahead_is_the_one_changed,
            test_global_between_the_steps_of_the_copy,

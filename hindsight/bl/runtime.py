@@ -2961,9 +2961,9 @@ def _to_the_end(ob, u, h, st, left) -> bool:
         return True
     if not _take(left, h.entries[c:]):
         return False
-    h.goto(n, {u: st}, final=False)     # its mesh isn't read yet: nothing to note as the shape at the end
+    h.goto(n, {u: st})
     if h.cursor < n:                        # a step that can't be read (History.step)
-        h.goto(c, {u: st}, final=False)
+        h.goto(c, {u: st})
         return False
     return True
 
