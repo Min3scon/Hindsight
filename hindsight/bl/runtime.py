@@ -1836,6 +1836,13 @@ def stroke_running() -> bool:
     return False
 
 
+def commit_waiting() -> bool | None:
+    """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
+    still waits for memory (datarec.flush_pending)."""
+    _commit_dirty(0.0)
+    return datarec.flush_pending()
+
+
 def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
@@ -1848,8 +1855,7 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
-    _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
-    if datarec.flush_pending():
+    if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
         return
     if use_global(context):
         global_goto(context, pos, final, compared)
