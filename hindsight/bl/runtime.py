@@ -1253,7 +1253,7 @@ def _enter(obj) -> None:
     if h is not None and st is not None and h.enabled and uid not in _REG.disabled:
         # Anything changed while the object was not being tracked becomes one step.
         commit(obj, label="Changes Outside History", mode=obj.mode, full=True)
-    else:
+    elif uid not in _PAUSED:     # active again while its paused visit goes on: the mesh from before it is kept (#579)
         ensure_state(obj, refresh=True)
     if not is_paused(uid):
         refresh_extras(obj)      # D106: weights and shapes as they are now (Weight Paint isn't a step)

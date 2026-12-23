@@ -296,6 +296,42 @@ def test_a_visit_is_one_step_with_or_without_earlier_steps():
     print("PASS test_a_visit_is_one_step_with_or_without_earlier_steps")
 
 
+def test_another_object_active_during_the_visit():
+    """#579, Lock Object Modes off: another object becomes active while this one stays in Sculpt Mode, then this one
+    again. Its mesh was read again then, so the mesh from before the visit was gone and the visit had no step."""
+    out = []
+    for first in (True, False):
+        ob = setup()
+        prefs.FORCE["record_dyntopo"] = False
+        if not first:
+            H.fake_stroke(ob, 1)
+            runtime.commit(ob)
+        had = len(runtime.history_of(ob).entries) if not first else 0
+        before = read(ob)
+        dyntopo(ob)
+        assert runtime.commit(ob) is None
+        in_object_mode(ob, move)
+        other = bpy.data.objects.new("Other", bpy.data.meshes.new("Other"))
+        C.collection.objects.link(other)
+        for active in (other, ob):
+            C.view_layer.objects.active = active
+            runtime._tick_once()
+        assert ob.mode == "SCULPT", ob.mode
+        in_object_mode(ob, move)
+        H.enter(ob, "OBJECT")
+        runtime._tick_once()
+        after, h = state(ob), runtime.history_of(ob)
+        n = len(h.entries) if h is not None else 0
+        bad = [] if n > had else [f"{n} steps, {had} before the visit"]
+        for pos, want in ((had, before), (n, after)):
+            runtime.goto(C, pos)
+            if state(ob) != want:
+                bad.append(f"wrong mesh at {pos}")
+        out.append(f"{'first' if first else 'after a step'}: {bad or 'ok'}")
+    print("OUTCOMES other object active: " + " | ".join(out))
+    assert all(o.endswith(": ok") for o in out), out
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
@@ -412,7 +448,7 @@ if __name__ == "__main__":
     for t in (test_off_by_default_pauses_as_before, test_each_change_is_a_step_and_exact,
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
-              test_a_visit_is_one_step_with_or_without_earlier_steps,
+              test_a_visit_is_one_step_with_or_without_earlier_steps, test_another_object_active_during_the_visit,
               test_a_visit_that_changes_nothing_leaves_nothing,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
