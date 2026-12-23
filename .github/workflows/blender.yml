@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [v2/version-jump, v2/position-pr]
+        side: [ten]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -22,7 +22,7 @@ jobs:
           mkdir -p logs
           git worktree add -q --detach ../base origin/v2/position-pr
           git worktree add -q --detach ../side ef7d75f3
-          case "$SIDE" in price*) SIDE=v2/version-jump;; esac
+          case "$SIDE" in ten|price*) SIDE=v2/version-jump;; esac
           (cd ../side; git checkout -q --detach "$SIDE" 2>/dev/null || git checkout -q --detach "origin/$SIDE"; git log --oneline -1)
           for v in 4.2 5.3; do ( cd ../side; L=$GITHUB_WORKSPACE/logs; python tools/ci/install_blender.py "$v" --dest ~/bl/$v --cache ~/dl > $L/inst-$v.log 2>&1
             find ~/bl/$v -maxdepth 3 -name blender -type f | head -1 > $L/exe-$v
@@ -34,7 +34,9 @@ jobs:
           run() { ( cd "$1"; timeout 500 "$(cat $L/exe-$2)" -b --factory-startup --python $T -- "${@:4}" > $L/$3.log 2>&1 ); }
           W=$PWD/tests/fixtures/versions/win.py
           win() { ( cd ../side; timeout 200 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" "$(cat $L/exe-$1)" --factory-startup --window-geometry 0 0 1600 900 --python $W -- $2 $F > $L/win-$2-$1.log 2>&1 ); }
-          case "$SIDE" in price*) V=${SIDE#price-}; T=$PWD/tests/fixtures/versions/price.py
+          case "$SIDE" in ten) T=$PWD/tests/fixtures/versions/ten.py
+            for v in 4.2 5.3; do for s in side base; do run ../$s $v ten-$v-$s $PWD/../side/tests/fixtures & done; done; wait; grep -h "^USES" logs/ten*;;
+          price*) V=${SIDE#price-}; T=$PWD/tests/fixtures/versions/price.py
             for r in 1 2 3 4 5 6 7 8 9 10; do if [ $((r % 2)) = 1 ]; then O="base side"; else O="side base"; fi
               for s in $O; do run ../$s $V price-$V-$s-$r x; done; done
             grep -h "^USES" logs/price*.log | sort | uniq -c; python tests/fixtures/versions/pricesum.py $V;;
