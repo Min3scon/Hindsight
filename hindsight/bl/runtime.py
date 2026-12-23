@@ -1680,6 +1680,28 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         raise
 
 
+_MESH_LISTS = {"vgroups", "shapekeys", "uvmaps"}
+
+
+def _set_mode(ob, mode: str) -> None:
+    with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
+        bpy.ops.object.mode_set(mode=mode)
+
+
+_NOT_PUT_BACK: dict = {}     # uid -> (state, the mesh it has by the history, steps then), see _keep_real
+
+
+def _keep_real(h, uid, st) -> None:
+    """#577: a jump couldn't put back all of an object's data: what Blender holds is no change of the user's, so the
+    state takes it. The next jump starts from the mesh the history says (steps hold only what they changed)."""
+    ob = find_object(uid)
+    if ob is None or ob.type != "MESH" or not st.counts or datarec.mesh_owned_elsewhere(ob) or (
+            ob.mode != "EDIT" and ob.data.is_editmode):
+        return
+    _NOT_PUT_BACK[uid] = st, st.to_snapshot(), len(h.entries)
+    st.set_snapshot(read_mesh_snapshot(ob))
+
+
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1718,6 +1740,12 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
+    again = set()                            # objects whose data an adapter couldn't put back (_keep_real)
+    for m in [m for m in states if m in _NOT_PUT_BACK]:
+        st, snap, n = _NOT_PUT_BACK.pop(m)
+        if st is states[m] and n == len(h.entries):
+            st.set_snapshot(snap)
+            again.add(m)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
@@ -1762,20 +1790,27 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
+            # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate. #577: its
+            # lists hold weights and positions, which Blender doesn't take in Edit Mode either
+            editor = None
+            if mesh_keys or ob.type == "MESH" and _MESH_LISTS & set(data_keys.get("object", ())):
+                editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
+            if editor is not None:
+                _set_mode(editor, "OBJECT")
+            put_back = True
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys)
+                put_back = datarec.write(ob, st, data_keys)
                 wrote_data = True
             if not mesh_keys:
                 if relink_last:
-                    datarec.write(ob, st, data_keys)
+                    put_back = datarec.write(ob, st, data_keys)
                     wrote_data = True
                 _after_mesh_write(ob)
+                if not put_back:
+                    again.add(target)
+                if editor is not None:
+                    _set_mode(editor, "EDIT")
                 continue
-            # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
-            editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
-            if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="OBJECT")
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
@@ -1789,12 +1824,16 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _after_mesh_write(ob)
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob)
-            if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
-                datarec.write(ob, st, data_keys)
+                put_back = datarec.write(ob, st, data_keys)
                 wrote_data = True
+            if not put_back:
+                again.add(target)
+            if editor is not None:
+                _set_mode(editor, "EDIT")
+    for m in again:
+        if m in states:
+            _keep_real(h, m, states[m])
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)

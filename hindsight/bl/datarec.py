@@ -1401,27 +1401,40 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
-def write(idb, st: MeshState, data_keys: dict) -> None:
-    """Write the recorded values of the given paths back to the datablock."""
+def write(idb, st: MeshState, data_keys: dict) -> bool:
+    """Write the recorded values of the given paths back to the datablock. #577: what an adapter couldn't put back
+    is no change of the user's: the state takes what Blender holds (False: the mesh may differ too). An adapter
+    switched off after an error writes all the same: a jump that left its values out would look like a change."""
     rt = _rt()
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
+    left = []
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
-            if a is None or not adapter_ok(aid):
+            if a is None:
                 continue
+            errors = log.ERRORS[0]
             try:
                 a.write(idb, {p: st.values.get((aid, p), MISSING) for p in paths},
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+            if log.ERRORS[0] != errors:
+                left.append(a)
+        for a in left:
+            with contextlib.suppress(Exception):
+                now = {(a.id, p): v for p, v in a.capture(idb).items()}
+                for k in [k for k in st.values if k[0] == a.id and not k[1].startswith("body:")]:
+                    del st.values[k]
+                st.values.update(now)
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+    return not left
 
 
 def find_deleted(uid):

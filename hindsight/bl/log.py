@@ -51,9 +51,13 @@ def error(text):
     _emit("ERROR", text)
 
 
+ERRORS = [0]     # errors reported, logged or not: datarec.write sees by it that a value couldn't be put back
+
+
 def error_once(key, text, exc=None):
     """Log `text` (plus the traceback of `exc`) once per key. Returns True if it was logged now.
     Bounded: see SAME_KIND_MAX and SEEN_MAX."""
+    ERRORS[0] += 1
     if key in _SEEN or _FULL[0]:
         return False
     kind = _kind(key, exc)
