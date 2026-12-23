@@ -627,19 +627,19 @@ def test_kept_steps_come_back_as_the_message_says():
                               ("-o", persistence.OTHER_SAVE_45_TEXT, "older")):
         _put(path, state, "same", recs)
         _open_as(path, "same")
-        assert [t for _s, t in runtime.load_notes if "not brought back" in t] == [text], (state, _told())
+        assert [t for _s, t in runtime.load_notes if "kept on this computer" in t] == [text], (state, _told())
         _step(6.0)
         bpy.ops.wm.save_mainfile()
         _open_as(path, back)
         assert len(steps()) == saved["older"] + 1, (state, len(steps()), saved)
-        assert "not brought back" not in _told(), (state, _told())
+        assert "kept on this computer" not in _told(), (state, _told())
     path, made = _interrupted_in_blender_5()
     _open_as(path, "older")
     bpy.ops.wm.save_mainfile()
     assert persistence.KEPT_FROM_5_TEXT in _told(), _told()
     shutil.copy(path, path + ".same")
     _open_as(path, "same")
-    assert steps() != made and "not brought back" not in _told(), ("told again", _told())
+    assert steps() != made and "kept on this computer" not in _told(), ("told again", _told())
     _open_as(path, "newer")
     assert steps() == made, (len(steps()), len(made))
 
@@ -797,7 +797,7 @@ def test_two_records_of_one_save_lose_no_step_without_a_word():
                     fh.write(recs[kind])
             for opening in ("first", "again"):          # and again after a crash: nothing is told twice
                 _open_as(path, which)
-                told = [t for _sev, t in runtime.load_notes if "not brought back" in t]
+                told = [t for _sev, t in runtime.load_notes if "kept on this computer" in t]
                 got = (steps() == made[used], len(told), _kept(path) == ([recs[kept]] if kept else []))
                 if got != (True, int(kept is not None and opening == "first"), True):
                     wrong.append((kinds, which, opening, got, [t[:50] for t in told]))

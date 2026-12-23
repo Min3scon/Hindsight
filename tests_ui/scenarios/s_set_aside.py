@@ -13,6 +13,7 @@ import os
 import shutil
 import time
 
+import blf
 import bpy
 
 import common as C
@@ -45,10 +46,16 @@ def _open(d, path):
     yield 6.0
 
 
-def _seconds(bar, words):
-    """How long each text with these words stood in the bar (until the next one, or until now)."""
+def _seconds(bar, *words):
+    """How long each text that says all of this stood in the bar (until the next one, or until now)."""
     ends = [t for t, _text in bar[1:]] + [time.monotonic()]
-    return [round(end - t, 1) for (t, text), end in zip(bar, ends) if text and words in text]
+    return [round(end - t, 1) for (t, text), end in zip(bar, ends) if text and all(w in text for w in words)]
+
+
+def _width(text):
+    """Of a text in the status bar, in px at Blender's normal size (3% more than blf says, read from a screenshot)."""
+    blf.size(0, 11)
+    return blf.dimensions(0, text)[0] * 1.03
 
 
 def make(d, path, case):
@@ -90,20 +97,22 @@ def check(d, path, case):
         shutil.copyfile(path + ".first", path)
         yield from _open(d, path)
         d.shot("kept")
-        words = "They are kept on this computer and come back"
+        words = ("nsaved steps", "another save of this file", "kept on this computer", "To get them, open that save under this name")
         d.check("the first save has its own steps", _at() == first, (first, _at()))
         yield 12.0
         d.check("the bar says that the steps are kept, for 15 seconds",
-                len(_seconds(bar, words)) == 1 and _seconds(bar, words)[0] >= 14, (_seconds(bar, words), bar))
+                len(_seconds(bar, *words)) == 1 and _seconds(bar, *words)[0] >= 14, (_seconds(bar, *words), bar))
+        longest = "Hindsight: " + C.mod("persistence").OTHER_SAVE_45_TEXT + " (1 more in Undo History)"
+        d.check("the longest text about kept steps is whole in a window 1000 px wide", _width(longest) < 920, (_width(longest), longest))
         bar.clear()
         shutil.copyfile(path + ".second", path)
         yield from _open(d, path)
         d.shot("back")
-        words = "3 unsaved steps were brought back, ahead on the slider. Save the file to keep them."
+        words = ("3 unsaved steps", "brought back, ahead on the slider", "Save the file to keep them.")
         d.check("the steps are back, ahead of where the file was saved", _at() == [saved[0], saved[0] + 3], (saved, _at()))
         yield 12.0
         d.check("the bar says that they are ahead, for 15 seconds",
-                len(_seconds(bar, words)) == 1 and _seconds(bar, words)[0] >= 14, (_seconds(bar, words), bar))
+                len(_seconds(bar, *words)) == 1 and _seconds(bar, *words)[0] >= 14, (_seconds(bar, *words), bar))
         yield from _stroke(d, 1)
         d.check("the next stroke is recorded, in their place, as was said", _at() == [saved[0] + 1] * 2, (saved, _at()))
         d.shot("stroke")

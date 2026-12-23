@@ -67,9 +67,10 @@ NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some mem
                    "your history")
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 _KEPT = "They are kept on this computer and come back when {} is put back under this file's name"
-OTHER_SAVE_TEXT = ("Steps from an interrupted session were found, but they belong to another save of this file. They were "
-                   "not brought back. " + _KEPT.format("the earlier saved file"))
-OTHER_SAVE_45_TEXT = OTHER_SAVE_TEXT + " and opened in Blender 4.5"      # which read that save in the file
+# in the status bar, whole in a window 1000 px wide: the end says how the steps come back
+OTHER_SAVE_TEXT = ("Unsaved steps of another save of this file are kept on this computer. To get them, open that save "
+                   "under this name")
+OTHER_SAVE_45_TEXT = OTHER_SAVE_TEXT + " in Blender 4.5"      # which read that save in the file
 ELSEWHERE_TEXT = ("This file is also open in another Blender, with {n} unsaved step{s}. Save there first, or close "
                   "that Blender and open the file again here to get {them} back")
 OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
@@ -1267,7 +1268,7 @@ def on_load_post(*args) -> None:
     problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) + [
         t for sev, t in runtime.load_notes if sev == "ERROR" or t.startswith(OTHER_SAVE_TEXT)] + lost
     if problems:
-        more = f" ({len(problems) - 1} more in the Undo History tab)" if len(problems) > 1 else ""
+        more = f" ({len(problems) - 1} more in Undo History)" if len(problems) > 1 else ""
         with contextlib.suppress(Exception):
             from .selfcheck import flash_status
             flash_status("Hindsight: " + problems[0] + more, 15.0)
