@@ -129,7 +129,7 @@ Fixed:
 - An object the global history deleted and brings back keeps its physics and particle settings: cloth, soft body, fluid, collision, particles, force field and rigid body. Dynamic Paint surfaces and baked caches still don't come back.
 - An object the global history deleted and brings back keeps its Geometry Nodes inputs on Blender 5.2 and 5.3, and on every version its object inputs and other custom properties that point to something.
 - Putting constraints back when one of them can't be made again no longer gives the others the wrong settings.
-- Blender 4.2 to 5.0 could crash when a script or add-on opened a file with a history in it: a helper of Hindsight started working while the file was still opening. It starts after that now. Nothing was lost by the crash (#448).
+- Blender 4.2 to 5.0 could crash when a script or add-on opened a file with a history in it: a helper of Hindsight started working while the file was still opening. It starts after that now.
 
 ## 1.0.0-beta.2
 
