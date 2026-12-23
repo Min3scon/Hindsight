@@ -11,6 +11,29 @@ ARGS = sys.argv[sys.argv.index("--") + 1:]
 RES = {}
 
 
+PLACED = []
+
+
+def short(st):
+    d = [f"{c.channel} {getattr(c, 'count', '')}" if hasattr(c, "channel") else str(c)[:80] for c in st.deltas][:4]
+    r = []
+    for x in st.records[:4]:
+        r += [f"{x.adapter}:{k} {str(v[0])[:90]} -> {str(v[1])[:90]}" for k, v in list(x.changes.items())[:4]]
+    o = idmap.find(st.target)
+    return f"[{st.seq} {st.label!r} {st.mode} {st.kind} on {o.name if o else 'gone ' + st.target[:6]} extra {[k for k in st.extra]} deltas {d} records {len(st.records)}: {r}]"
+
+
+_real = runtime.step_payload
+
+
+def _payload(entry):
+    PLACED.append(short(entry.step))
+    return _real(entry)
+
+
+runtime.step_payload = _payload
+
+
 def steps():
     return sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
 
@@ -77,8 +100,8 @@ def go(name, g, final=True, more=False):
 
 def make(out):
     os.makedirs(out, exist_ok=True)
-    for sc in ("deleted", "otherscene", "hidden", "excluded"):
-        for glob_on in (True, False):
+    for sc in ("deleted", "otherscene"):
+        for glob_on in (True,):
             for pos in ("start", "middle", "end"):
                 H.fresh()
                 ob = H.make_mesh(60, name="Head")
@@ -142,7 +165,7 @@ def part(what, path, fn):
     r = RES.setdefault(what, [0, []])
     r[0] += 1
     if bad:
-        r[1].append(os.path.basename(path)[:-6]); print("BAD", what, os.path.basename(path), str(bad)[:200]); print("WHY", LAST[0][:4] or "nothing differs")
+        r[1].append(os.path.basename(path)[:-6]); print("BAD", what, os.path.basename(path), str(bad)[:200]); print("STEP", PLACED[-2:]); print("WHY", LAST[0][:4] or "nothing differs")
 
 
 def is_sub(want, got):
@@ -152,8 +175,10 @@ def is_sub(want, got):
 
 
 def check(path, out=None):
+    PLACED.clear()
     info = opened(path)
     first = steps()
+    print("LABELS", os.path.basename(path), [(e.seq, e.step.label if hasattr(e, "step") else "?", e.seq in info["steps"]) for h in runtime.reg().histories.values() for e in h.entries][:20])
 
     def kept():
         lost = set(info["steps"]) - set(first)
@@ -265,4 +290,4 @@ else:
     fs = sorted(glob.glob(os.path.abspath(ARGS[1]) + "/*.blend"))
     for p in fs:
         check(p, out)
-    print("OUTCOMES", V, len(fs), "files |", " | ".join(f"{k} {n - len(b)}/{n}" if k != "added at opening" else f"{k} {n}" for k, (n, b) in RES.items()))
+    print("OUTCOMES", V, len(fs), "files |", " | ".join(f"{k} {n - len(b)}/{n}" + (" (" + ", ".join(x.split("from_")[-1].replace("4.2_", "") for x in b) + ")" if b else "") if k != "added at opening" else f"{k} {n}" for k, (n, b) in RES.items()))

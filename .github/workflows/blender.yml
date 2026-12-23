@@ -5,8 +5,12 @@ permissions:
   contents: read
 jobs:
   tries:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [ef7d75f3, v2/version-jump, v2/version-jump-ci-b, v2/version-jump-ci-c, v2/version-jump-ci-e]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -16,18 +20,22 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
           mkdir -p logs
-          for v in 4.2 5.0 5.2 5.3; do ( python tools/ci/install_blender.py "$v" --dest ~/bl/$v --cache ~/dl > logs/inst-$v.log 2>&1
-            find ~/bl/$v -maxdepth 3 -name blender -type f | head -1 > logs/exe-$v
-            python tools/ci/install_deps.py --blender-exe "$(cat logs/exe-$v)" >> logs/inst-$v.log 2>&1 || tail -5 logs/inst-$v.log ) & done; wait
           git worktree add -q --detach ../base ef7d75f3
+          git worktree add -q --detach ../side ef7d75f3
+          (cd ../side; git checkout -q --detach "$SIDE" 2>/dev/null || git checkout -q --detach "origin/$SIDE"; git log --oneline -1)
+          for v in 4.2 5.0 5.3; do ( cd ../side; L=$GITHUB_WORKSPACE/logs; python tools/ci/install_blender.py "$v" --dest ~/bl/$v --cache ~/dl > $L/inst-$v.log 2>&1
+            find ~/bl/$v -maxdepth 3 -name blender -type f | head -1 > $L/exe-$v
+            python tools/ci/install_deps.py --blender-exe "$(cat $L/exe-$v)" >> $L/inst-$v.log 2>&1 || tail -5 $L/inst-$v.log ) & done; wait
+        env: {SIDE: "${{ matrix.side }}"}
       - run: |
           T=$PWD/tests/fixtures/versions/tries.py; F=$PWD/files; L=$PWD/logs
-          run() { ( cd "$1"; timeout 700 "$(cat $L/exe-$2)" -b --factory-startup --python $T -- "${@:4}" > $L/$3.log 2>&1 ); }
-          for v in 4.2 5.3; do run . $v make-$v make $F/$v & done; wait
-          run . 5.0 here-4.2-in-5.0 pass $F/4.2 $F/via & run . 5.3 here-4.2-in-5.3 check $F/4.2 & run . 5.3 here-5.3-in-5.3 check $F/5.3 & run . 4.2 here-4.2-in-4.2 check $F/4.2 & wait
-          run . 5.3 here-4.2-5.0-in-5.3 check $F/via & run ../base 4.2 base-4.2-in-4.2 check $F/4.2 & run ../base 5.3 base-5.3-in-5.3 check $F/5.3 & wait
+          run() { ( cd "$1"; timeout 500 "$(cat $L/exe-$2)" -b --factory-startup --python $T -- "${@:4}" > $L/$3.log 2>&1 ); }
+          run ../base 4.2 make make $F/4.2
+          run ../side 4.2 in-4.2 check $F/4.2 & run ../side 5.0 in-5.0 pass $F/4.2 $F/via & run ../side 5.3 in-5.3 check $F/4.2 & wait
+          run ../side 5.3 via-5.0-in-5.3 check $F/via
           rm -f logs/exe-* logs/inst-*
-          grep -H "^OUTCOMES" logs/*.log | cut -c1-400
+          grep -H "^BAD around" logs/*.log | cut -c1-200
+          grep -H "^OUTCOMES" logs/*.log | cut -c1-900
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: tries, path: logs}
+        with: {name: "tries-${{ strategy.job-index }}", path: logs}
