@@ -558,7 +558,6 @@ def flush_loose_removals() -> bool:
             if kind == "actions":
                 with contextlib.suppress(Exception):
                     _LEFT[uid] = _take(kind, idb, None, False)[1]
-            # its id stays noted: Blender's undo of the jump brings back this very datablock, without its id
             _remove(_LOOSE_COLL.get(kind, kind), idb)
         except Exception as e:
             log.error_once(("loose_rm", uid, str(e)), f"could not take away {getattr(idb, 'name', uid)}: {e}", e)

@@ -1294,8 +1294,7 @@ def scene_here(uid: str, sc, st):
     try:
         if name is None:
             if sc is not None:
-                idmap.unnote(sc)
-                bpy.data.scenes.remove(sc)        # (the window shows another scene; what only it held stays)
+                bpy.data.scenes.remove(sc)        # (its id stays noted, see idmap.unnote; the window shows another scene; what only it held stays)
             return None
         if sc is None:
             sc = bpy.data.scenes.new(name)

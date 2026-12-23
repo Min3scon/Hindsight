@@ -116,6 +116,8 @@ def _objects_index():
 
 
 def unnote(idb) -> None:
+    """For an id taken off a datablock that stays. Never for one a jump removes: Blender's undo of the jump brings back
+    this very datablock (same session_uid), perhaps without its id, and without the note its steps are lost (#500)."""
     with contextlib.suppress(Exception):
         _session.pop(idb.session_uid, None)
 
