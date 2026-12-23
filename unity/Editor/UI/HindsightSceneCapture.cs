@@ -414,7 +414,7 @@ namespace Hindsight.Editor
         {
             ISceneStepWriter writer = StepWriter ?? defaultWriter;
             if (writer == null || LastError != null) return false;
-            var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = "Changed Outside Unity" };
+            var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = "Changed Outside This Scene" };
             step.Assets.AddRange(assets);
             try { writer.Write(step); }
             catch (Exception exception) { ReportCaptureError(exception); return false; }

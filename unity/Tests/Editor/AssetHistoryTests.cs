@@ -808,7 +808,7 @@ namespace Hindsight.Editor.Tests
             }
             if (how == "preview")
             {
-                LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Both\.mat \(it was changed in Unity and also outside it"));
+                LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Both\.mat \(it has unsaved changes, and its file holds a version that is not in this scene's history; go to this step"));
                 Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, made), "the preview should open");
                 yield return Settled();
                 Assert.AreEqual(mine, File.ReadAllText(path), "a preview saves nothing over it");
@@ -867,7 +867,7 @@ namespace Hindsight.Editor.Tests
             File.WriteAllText(path, mine); // Unity has not noticed
             material.renderQueue = 2400; // as a script edits it: no Undo, so no step yet
             EditorUtility.SetDirty(material);
-            LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Reload\.mat \(it was changed in Unity and also outside it"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Reload\.mat \(it has unsaved changes, and its file holds a version that is not in this scene's history; go to this step"));
             Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, at - 1), "the preview should open");
             yield return Settled();
             Assert.AreEqual(mine, File.ReadAllText(path), "a preview saves nothing over it");
@@ -899,6 +899,135 @@ namespace Hindsight.Editor.Tests
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(@"left these assets as they are: .*A\.txt \(it could not be read\)"));
             using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) jumps.JumpTo(sceneId, made);
             Assert.AreEqual("the second", File.ReadAllText(path));
+        }
+
+        // The person's ways to a step that says "no file before it" (#423). "shared": the history came from another computer,
+        // without its list of the deletes that are steps.
+        [UnityTest]
+        public IEnumerator AssetsComeBackAtEveryJumpForward([Values("one", "folder", "new", "shared")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), folder = Folder + "/Ten";
+            var texts = new Dictionary<string, string>();
+            for (int i = 0; i < (how == "folder" ? 10 : 1); i++) texts[folder + "/" + i + ".txt"] = "text " + i;
+            int There() => new List<string>(texts.Keys).FindAll(p => File.Exists(p) && (p.EndsWith(".meta") || File.ReadAllText(p) == texts[p])).Count;
+            void Write() { Directory.CreateDirectory(folder); foreach (KeyValuePair<string, string> file in texts) File.WriteAllText(file.Key, file.Value); AssetDatabase.Refresh(); }
+            int before = jumps.Position(sceneId);
+            Write();
+            yield return Quiet();
+            if (how != "new")
+            {
+                foreach (string path in new List<string>(texts.Keys)) texts[path + ".meta"] = File.ReadAllText(path + ".meta");
+                Assert.IsTrue(AssetDatabase.DeleteAsset(how == "folder" ? folder : folder + "/0.txt"));
+                yield return Quiet();
+                before = jumps.Position(sceneId);
+                Write(); // brought back with the old .meta, as version control does
+                yield return Quiet();
+            }
+            int back = jumps.Position(sceneId);
+            Assert.AreEqual(before + 1, back, "one step brings them");
+            if (how == "shared")
+            {
+                File.Delete(Path.Combine(Path.GetDirectoryName(Application.dataPath), ".hindsight", "walkable-deletes.txt"));
+                Hindsight.Data.AssetHistoryCleanup.Reset();
+            }
+            string seen = "";
+            for (int round = 0; round < 3; round++)
+            {
+                jumps.JumpTo(sceneId, before);
+                seen += There() + " ";
+                jumps.JumpTo(sceneId, back);
+                seen += There() + " ";
+            }
+            string away = how == "new" ? "1 " : "0 ", all = texts.Count + " "; // an asset nothing is known of before its first step is kept
+            Assert.AreEqual(away + all + away + all + away + all, seen, "files there after back, forward, back, forward, back, forward");
+        }
+
+        [UnityTest]
+        public IEnumerator AJumpNamesWhatItLeavesOut([Values("taken", "unrecorded")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            if (how == "unrecorded")
+            {
+                string guid = Guid.NewGuid().ToString("N");
+                LogAssert.Expect(LogType.Warning, new Regex(@"left these assets as they are: .*A\.cs \(Hindsight doesn't record it\)"));
+                HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { [guid] = new AssetChange { guid = guid, path = Folder + "/A.cs", after = "x", metaAfter = "x" } });
+                yield break;
+            }
+            Import(path, "one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Assert.IsTrue(AssetDatabase.DeleteAsset(path));
+            yield return Quiet();
+            Import(path, "another asset");
+            yield return Quiet();
+            LogAssert.Expect(LogType.Warning, new Regex(@"left these assets as they are: .*A\.txt \(another asset is at its path now\)"));
+            jumps.JumpTo(sceneId, made);
+            Assert.AreEqual("another asset", File.ReadAllText(path));
+        }
+
+        // Nothing was changed outside Unity here: another scene's history has the version on disk.
+        [UnityTest]
+        public IEnumerator AVersionAnotherSceneMadeIsNotCalledAChangeOutsideUnity()
+        {
+            const string Unsaved = @" \(it has unsaved changes, and its file holds a version that is not in this scene's history; ";
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string a = Folder + "/SceneA.unity", path = Folder + "/Two.mat";
+            EditorSceneManager.SaveScene(scene, a);
+            yield return Quiet();
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { renderQueue = 2100 }, path);
+            yield return Quiet();
+            int first = jumps.Position(sceneId);
+            Edit(Load<Material>(path), m => m.renderQueue = 2200);
+            yield return Quiet();
+            AssetDatabase.SaveAssets();
+            EditorSceneManager.SaveScene(scene);
+            yield return Quiet();
+            Scene b = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.SaveScene(b, Folder + "/SceneB.unity");
+            yield return Quiet();
+            Edit(Load<Material>(path), m => m.renderQueue = 2250);
+            yield return Quiet();
+            AssetDatabase.SaveAssets();
+            EditorSceneManager.SaveScene(b);
+            yield return Quiet();
+            scene = EditorSceneManager.OpenScene(a);
+            yield return Quiet();
+            sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            ForgetKnown();
+            var material = Load<Material>(path);
+            material.renderQueue = 2400;
+            EditorUtility.SetDirty(material);
+
+            LogAssert.Expect(LogType.Warning, new Regex(@"in this preview: .*Two\.mat" + Unsaved + @"go to this step instead of previewing it, which keeps both\)"));
+            HindsightTimelineReplay.BeginPreview(scene, first);
+            yield return Settled();
+            HindsightTimelineReplay.EndPreview();
+            yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            LogAssert.Expect(LogType.Warning, new Regex(@"left these assets as they are: .*Two\.mat" + Unsaved + @"that version could not be recorded, so nothing was changed\)"));
+            HindsightAssetHistory.Restore(new Dictionary<string, AssetChange> { [guid] = new AssetChange { guid = guid, path = path, after = "x", metaAfter = "x" } },
+                false, null, null, () => new Dictionary<string, AssetChange>()); // no scene to record it in
+            StringAssert.Contains("m_CustomRenderQueue: 2250", File.ReadAllText(path));
+
+            jumps.JumpTo(sceneId, first);
+            StringAssert.Contains("m_CustomRenderQueue: 2100", File.ReadAllText(path));
+            string names = StepNames(sceneId);
+            StringAssert.Contains("\"Changed Outside This Scene\"", names);
+            StringAssert.DoesNotContain("Outside Unity", names);
+        }
+
+        private static string StepNames(string sceneId)
+        {
+            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+            object writer = HindsightSceneCapture.DefaultWriter;
+            foreach (System.Reflection.FieldInfo field in writer.GetType().GetFields(Any))
+                if (field.GetValue(writer) is System.Collections.IDictionary scenes && scenes.Contains(sceneId)
+                    && scenes[sceneId]?.GetType().GetProperty("Metas", Any)?.GetValue(scenes[sceneId]) is List<string> metas) return string.Join("\n", metas);
+            throw new InvalidOperationException("the steps' names were not found");
         }
 
         private static IEnumerator Settled() => WaitUntil(() => HindsightTimelineReplay.IsSettled, "the preview to settle");

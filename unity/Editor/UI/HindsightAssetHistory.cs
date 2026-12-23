@@ -448,7 +448,10 @@ namespace Hindsight.Editor
         // Saved by Unity itself since the last step: what lies there is the user's own save, not a change from outside.
         private static readonly HashSet<string> savedHere = new HashSet<string>(StringComparer.Ordinal);
 
-        private const string Both = "it was changed in Unity and also outside it, and one of the two would be lost";
+        // Changed outside Unity, or by another scene.
+        private const string NotInHistory = "its file holds a version that is not in this scene's history";
+        private const string NotRecorded = NotInHistory + "; that version could not be recorded, so nothing was changed";
+        private const string Unsaved = "it has unsaved changes, and ";
 
         // Writes Unity's unsaved edit of an asset to its file. If the file was changed outside Unity since, that version becomes
         // a step of its own first, because the save writes over it. False: it could not, so nothing was saved.
@@ -502,7 +505,7 @@ namespace Hindsight.Editor
                     if (string.IsNullOrEmpty(guid) || !File.Exists(path)) continue; // deleted since: not a new version
                     if (!SaveEdit(guid, path, sceneId))
                     {
-                        Tell("Hindsight left " + path + " as it is: " + Both + ".");
+                        Tell("Hindsight left " + path + " as it is: " + Unsaved + NotRecorded + ".");
                         continue;
                     }
                     lastRead.Remove(path); // Unity says it changed, whatever its size and date say
@@ -754,7 +757,7 @@ namespace Hindsight.Editor
                     {
                         if (!SaveEdit(guid, path, null, toLive ? null : (Func<string, (string, string)>)(id => began.TryGetValue(id, out var first) ? first : default)))
                         {
-                            if (warned.Add("both:" + guid)) leaves.Add(ShownPath(path) + " (" + Both + ")");
+                            if (warned.Add("both:" + guid)) leaves.Add(ShownPath(path) + " (" + Unsaved + NotInHistory + (toLive ? "" : "; go to this step instead of previewing it, which keeps both") + ")");
                             continue;
                         }
                         if (!TryRead(path, out now)) continue;
@@ -844,7 +847,7 @@ namespace Hindsight.Editor
                 {
                     known.Remove(change.guid); // still in no step
                     writes.RemoveAll(w => w.Guid == change.guid);
-                    refused.Add(ShownPath(change.path) + " (it was changed outside Unity, and that could not be recorded)");
+                    refused.Add(ShownPath(change.path) + " (" + NotRecorded + ")");
                 }
             }
             busy = true;
@@ -858,13 +861,17 @@ namespace Hindsight.Editor
                     bool exists = !string.IsNullOrEmpty(path) && AssetDatabase.AssetPathToGUID(path, AssetPathToGUIDOptions.OnlyExistingAssets) == version.guid;
                     if (!exists) path = version.path;
                     if (!exists && !string.IsNullOrEmpty(path) && !UnderAssets(path)) throw new InvalidDataException("this project can't have a file of that name");
-                    if (!Recordable(path)) continue;
+                    if (!Recordable(path))
+                    {
+                        refused.Add(ShownPath(string.IsNullOrEmpty(path) ? version.guid : path) + " (Hindsight doesn't record it)");
+                        continue;
+                    }
                     (string File, string Meta) now = (Absent, Absent);
                     if (exists)
                     {
                         if (!SaveEdit(version.guid, path, sceneId, last == null ? null : (Func<string, (string, string)>)Last))
                         {
-                            refused.Add(ShownPath(path) + " (" + Both + ")");
+                            refused.Add(ShownPath(path) + " (" + Unsaved + NotRecorded + ")");
                             continue;
                         }
                         if (!TryRead(path, out now))
@@ -873,7 +880,11 @@ namespace Hindsight.Editor
                             continue;
                         }
                     }
-                    else if (version.after != Absent && File.Exists(path)) continue; // another asset is at its path now (#183)
+                    else if (version.after != Absent && File.Exists(path))
+                    {
+                        refused.Add(ShownPath(path) + " (another asset is at its path now)"); // never written over (#183)
+                        continue;
+                    }
                     (string File, string Meta) then = (version.after, version.metaAfter);
                     if (Pair(version.guid, path, ref then, now) is string wrong)
                     {
@@ -996,9 +1007,10 @@ namespace Hindsight.Editor
                         if (!(deletes && made.Contains(w.Guid)) && !HindsightRecordedAssets.Has(w.Path, file, deletes ? HindsightRecordedAssets.Gone(w.Guid) : meta))
                             throw new InvalidDataException(HindsightRecordedAssets.ThroughLink(w.Path) ? Linked : deletes ? NotDeletedHere : "this computer didn't record that version"); // a link can be made while the question is open
                         CheckNotChanged(w.Path, w.Now, meta);
-                        // Not a deletion of the asset's history (its history is kept).
-                        if (!deletes) WriteBoth(w.Path, file, meta, w.Now, (w.File, w.Meta));
-                        else if (!AssetDatabase.DeleteAsset(w.Path)) throw new IOException("Unity could not delete it");
+                        if (!deletes) { WriteBoth(w.Path, file, meta, w.Now, (w.File, w.Meta)); continue; }
+                        // First: Unity reports the delete at once, and the steps of an asset not listed are purged, so no later jump makes it again.
+                        Hindsight.Data.AssetHistoryCleanup.KeepHistoryOf(w.Guid);
+                        if (!AssetDatabase.DeleteAsset(w.Path)) throw new IOException("Unity could not delete it");
                     }
                     catch (Exception exception)
                     {
