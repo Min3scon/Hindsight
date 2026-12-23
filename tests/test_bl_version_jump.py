@@ -1,0 +1,241 @@
+"""#538: going back in a file an older Blender saved. The newer one reads some of the values recorded there back
+differently (settings that are gone, new or converted); that was taken for a change of the user's: a step nobody made,
+and everything ahead of the slider was gone. A real change during or after a jump must still be a step, every time.
+
+The files are really saved by each older version (fixtures/versions/make_version_files.py); each Blender opens the
+ones of its own version and older. Run: blender -b --factory-startup --python tests/test_bl_version_jump.py
+"""
+import glob
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tempfile
+
+import bpy
+
+import tests.harness as H
+from hindsight.bl import datarec, idmap, runtime
+
+C = bpy.context
+FILES = [p for p in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "versions",
+                                                  "*.blend")))
+         if tuple(map(int, os.path.basename(p).split("_")[0].split("."))) <= bpy.app.version[:2]]
+OLDEST = next(p for p in FILES if p.endswith("4.2_moves.blend"))
+
+
+def steps():
+    return sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+
+
+def look():
+    """Every recorded datablock's values as Blender has them."""
+    return {u: datarec.capture(idmap.find(u)) for u in datarec.tracked_uids() if idmap.find(u) is not None}
+
+
+def differs(a, b):
+    return [(u, k) for u in set(a) | set(b) for k in datarec._diff(a.get(u, {}), b.get(u, {}))]
+
+
+def select():
+    """An operation that changes nothing: whatever it records is a change nobody made."""
+    C.view_layer.update()
+    datarec.finish_operation("Select")
+
+
+def open_file(path):
+    H.fresh()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    C.view_layer.objects.active = bpy.data.objects["Head"]
+    C.view_layer.update()
+
+
+def there_and_back(name):
+    """Back to the first position, forward, back again: no step comes or goes, each position is the same each time."""
+    first, end, lost = steps(), look(), []
+    n = len(first)
+    seen = {n: end}
+    for g in [*range(n - 1, -1, -1), *range(1, n + 1), *range(n - 1, -1, -1), n]:
+        runtime.goto(C, g, True)
+        C.view_layer.update()
+        now = look()
+        if differs(seen.setdefault(g, now), now):
+            lost.append(f"{name}: position {g} is another: {differs(seen[g], now)[:3]}")
+        select()
+        if steps() != first:
+            return [*lost, f"{name}: at {g} of {n}, {n} steps became {len(steps())}"]
+    return lost
+
+
+def test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back():
+    lost = []
+    for path in FILES:
+        name = os.path.basename(path)[:-6]
+        open_file(path)
+        bad = there_and_back(name)
+        if not bad and name.endswith("moves"):
+            for g, x in ((0, 0.0), (1, 1.5), (2, 3.0), (3, 4.5)):
+                runtime.goto(C, g, True)
+                if abs(bpy.data.objects["Head"].location.x - x) > 1e-6:
+                    bad.append(f"{name}: Head at {bpy.data.objects['Head'].location.x} at {g}, not {x}")
+        if not bad:         # saved by this version in the middle of it, and opened again
+            runtime.goto(C, 1, True)
+            n = len(steps())
+            with tempfile.TemporaryDirectory() as d:
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "again.blend"))
+                open_file(os.path.join(d, "again.blend"))
+                if len(steps()) < n:
+                    bad.append(f"{name}: saved again and opened: {n} steps became {len(steps())}")
+                bad += there_and_back(name + " again")
+        print("FILE", name, bad or "ok")
+        lost += bad
+    assert not lost, lost
+
+
+def scenes():
+    """The same three moves: made here, and from the oldest file (with values that read back differently)."""
+    H.fresh()
+    ob = H.make_mesh(60, name="Head")
+    light = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT"))
+    C.scene.collection.objects.link(light)
+    C.view_layer.objects.active = ob
+    datarec.set_file_tracked(True)
+    runtime.set_global(C, True)
+    datarec.prime()
+    for _ in range(3):
+        ob.location.x += 1.5
+        datarec.finish_operation("Move")
+    yield "made here"
+    open_file(OLDEST)
+    yield "4.2 file"
+
+
+def recorded(what, at, get, old, new):
+    """The change is the one step after position at: gone one step back, there again one step forward."""
+    select()
+    assert abs(get() - new) < 1e-5, f"{what}: {get()}, not {new}"
+    assert len(steps()) == at + 1, f"{what}: {len(steps())} steps, not {at + 1}"
+    for g, v in ((at, old), (at + 1, new)):
+        runtime.goto(C, g, True)
+        assert abs(get() - v) < 1e-5, f"{what}: {get()} at {g}, not {v}"
+    select()
+    assert len(steps()) == at + 1, f"{what}: another step came"
+
+
+def test_a_change_right_after_a_jump_is_a_step():
+    for what in scenes():
+        ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"].data
+        runtime.goto(C, 2, True)
+        ob.location.x = 9.0         # the very value the jump wrote
+        datarec.finish_operation("Move")
+        recorded(what + ", move", 2, lambda: ob.location.x, 3.0, 9.0)
+        runtime.goto(C, 1, True)
+        was = lamp.energy
+        lamp.energy = 77.0
+        datarec.finish_operation("Change")
+        recorded(what + ", light", 1, lambda: lamp.energy, was, 77.0)
+
+
+def test_a_move_right_after_a_drag_of_the_slider_is_a_step():
+    for what in scenes():
+        ob = bpy.data.objects["Head"]
+        for i, g in enumerate((3, 2, 1, 2, 1)):
+            runtime.goto(C, g, False, i > 0)
+        runtime.goto(C, 1, True, True)
+        ob.location.x = 9.0
+        datarec.finish_operation("Move")
+        recorded(what, 1, lambda: ob.location.x, 1.5, 9.0)
+
+
+def test_what_another_addon_writes_during_a_jump_is_a_step():
+    """Its handler runs in the middle of the jump and changes the value the jump has just written."""
+    after = runtime._after_mesh_write
+
+    def handler(scene, *_):
+        ob = bpy.data.objects["Head"]
+        if abs(ob.location.x - 1.5) < 1e-6:
+            ob.location.x = 7.0
+
+    def drawn(ob):
+        after(ob)
+        C.view_layer.update()
+    for what in scenes():
+        ob = bpy.data.objects["Head"]
+        bpy.app.handlers.depsgraph_update_post.append(handler)
+        runtime._after_mesh_write = drawn
+        try:
+            runtime.goto(C, 1, True)
+        finally:
+            runtime._after_mesh_write = after
+            bpy.app.handlers.depsgraph_update_post.remove(handler)
+        assert ob.location.x == 7.0, "the handler didn't run in the jump"
+        recorded(what, 1, lambda: ob.location.x, 1.5, 7.0)
+
+
+def test_a_frame_change_and_a_driver_around_a_jump():
+    def on_frame(scene, *_):
+        bpy.data.lights["Lamp"].energy = scene.frame_current * 10.0
+    for what in scenes():
+        ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"]
+        runtime.goto(C, 2, True)
+        was = lamp.data.energy
+        bpy.app.handlers.frame_change_post.append(on_frame)
+        try:
+            C.scene.frame_set(9)
+        finally:
+            bpy.app.handlers.frame_change_post.remove(on_frame)
+        datarec.finish_operation("Change Frame")
+        recorded(what + ", frame", 2, lambda: lamp.data.energy, was, 90.0)
+        d = lamp.driver_add("location", 2).driver       # follows Head, so each jump moves it
+        d.type = "SUM"
+        v = d.variables.new()
+        v.targets[0].id, v.targets[0].data_path = ob, "location.x"
+        C.view_layer.update()
+        datarec.finish_operation("Add Driver")
+        ob.location.x = 6.0
+        C.view_layer.update()
+        datarec.finish_operation("Move")
+        n = len(steps())
+        runtime.goto(C, n - 1, True)
+        select()
+        assert len(steps()) == n, f"{what}: the driver made {len(steps()) - n} steps"
+        assert abs(lamp.location.z - 3.0) < 1e-5, lamp.location.z
+        ob.location.y = 4.0
+        datarec.finish_operation("Move")
+        recorded(what + ", driver", n - 1, lambda: ob.location.y, 0.0, 4.0)
+
+
+def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
+    write = datarec.write
+    for what in scenes():
+        ob, lamp = bpy.data.objects["Head"], bpy.data.objects["Lamp"]
+        ob.location.x, lamp.location.x = 8.0, 5.0       # one step on two datablocks: two writes to go back over it
+        datarec.finish_operation("Move")
+        first, calls = steps(), []
+
+        def fails(*a):
+            calls.append(a)
+            if len(calls) == 2:
+                raise MemoryError("planted")
+            write(*a)
+        datarec.write = fails
+        try:
+            runtime.goto(C, 1, True)
+        except MemoryError:
+            pass
+        finally:
+            datarec.write = write
+        assert len(calls) > 1, "nothing failed"
+        select()
+        assert steps() == first, f"{what}: {len(first)} steps became {len(steps())}"
+        runtime.goto(C, 1, True)
+        select()
+        assert steps() == first, f"{what}: {len(first)} steps became {len(steps())} at the next jump"
+        ob.location.x = 9.0
+        datarec.finish_operation("Move")
+        recorded(what, 1, lambda: ob.location.x, 1.5, 9.0)
+
+
+for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
+           test_a_change_right_after_a_jump_is_a_step, test_a_move_right_after_a_drag_of_the_slider_is_a_step,
+           test_what_another_addon_writes_during_a_jump_is_a_step, test_a_frame_change_and_a_driver_around_a_jump,
+           test_a_jump_that_fails_half_way_is_no_change_and_hides_none):
+    H.run(fn)
+H.finish()
