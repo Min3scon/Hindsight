@@ -2501,6 +2501,11 @@ def keep_recovered(seqs: set) -> None:
     """#496: a script in the background gets the file as it was saved; what it changes goes after the steps that were
     brought back (after_recovered)."""
     log.info(f"{len(seqs)} unsaved step(s) brought back; the scene is as it was last saved")
+    _wait_for(seqs)
+
+
+def _wait_for(seqs: set) -> None:
+    """Until these steps are shown, a change goes after them (commit) instead of cutting them."""
     for h in _REG.all():
         if any(e.seq in seqs for e in h.entries[h.cursor:]):
             h.waits = True
@@ -2527,12 +2532,14 @@ def show_recovered(seqs: set) -> None:
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
     reg, words = _REG, _brought_back(seqs)
+    _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
         return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
 
     def play():
         context = bpy.context
+        bridge_paused([h for h in reg.all() if h.waits and h.enabled])      # a change made meanwhile, before the steps are counted
         if use_global(context) and not any(h.held() for h in ahead()):
             groups = _groups(_visible_uids())
             _begin_in_object_mode(context, groups)
@@ -2558,6 +2565,8 @@ def show_recovered(seqs: set) -> None:
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
             stuck = ahead()
+            for h in reg.all():
+                h.waits = False
             for h in stuck:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it
                     _wall_off(h, h.members[0])

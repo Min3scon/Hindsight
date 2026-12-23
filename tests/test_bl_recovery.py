@@ -787,6 +787,29 @@ def test_the_file_counts_as_changed_once_the_steps_are_played():
     assert (edit.undo_steps, bpy.context.preferences.is_dirty) == (steps, prefs)
 
 
+def test_a_change_before_the_steps_are_shown_goes_after_them():
+    """In a window the steps are played by a timer. Another add-on changes the mesh before that, with and without a
+    save (#572): the file and the session keep every step, and the change is the last one."""
+    for saves in (True, False):
+        setup()
+        live, after, path = crashed(f"before_{saves}")
+        with mock.patch.object(persistence, "_left", lambda: None):
+            ob = interrupt(path)
+        h, timers = runtime.history_of(ob), []
+        h.waits = False             # as in a window: only the background sets it on opening
+        with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+            runtime.show_recovered(set(live[3:]))
+            H.fake_stroke(ob, 90, n=80)
+            mine = H.snapshot(ob)
+            if saves:
+                bpy.ops.wm.save_mainfile()
+                assert (seqs(ob)[:7], len(h.entries)) == (live, 8), ("the save cut them", seqs(ob), live)
+            assert timers[0]() is None
+        assert (seqs(ob)[:7], len(h.entries), h.cursor, h.waits) == (live, 8, 8, False), (saves, seqs(ob), h.cursor)
+        H.assert_same(H.snapshot(ob), mine, "the change is on screen")
+        shapes_from(ob, after, live)
+
+
 def test_the_file_is_marked_once_more_after_blenders_own_start():
     """Started with the file, Blender calls it saved after the first timers (window scenario crash_more, blend=)."""
     setup()
