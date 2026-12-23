@@ -2,7 +2,8 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 """#128 (11.9): the crash journal around format 5 (dev/FORMAT5_JOURNAL.md, "What the build ticket does with this").
 
 A file without its parts (Blender's autosave, `quit.blend`) opens with no history and a note, and leaves the journal
-of its path byte for byte as it was, so the .blend opened afterwards brings every step back. A save whose step parts
+of its path as it was but for one record at its end (the file was left, #496), so the .blend opened afterwards brings
+every step back. A save whose step parts
 did not all come back keeps the journal. A journal of another save is not replayed, and replayed steps are saved as
 the journal held them. Saves that meet another add-on's save handlers keep every step (#127's review).
 Crash recovery: Unsaved steps.
@@ -17,9 +18,11 @@ import hindsight
 import tests.harness as H
 from hindsight.bl import persistence, prefs, runtime
 from hindsight.core import persist
+from hindsight.core.journal import Journal
 from hindsight.core.types import SETTINGS
 
 TMP = tempfile.mkdtemp(prefix="hs_f5_journal_")
+SHAPES = []          # the mesh after every stroke since _saved_a began
 
 
 def _strokes(seeds):
@@ -28,6 +31,7 @@ def _strokes(seeds):
     for s in seeds:
         H.fake_stroke(ob, s, n=40)
         assert H.commit(ob) is not None
+        SHAPES.append(H.snapshot(ob))
     after = H.snapshot(ob)
     H.enter(ob, "OBJECT")
     return after
@@ -37,6 +41,7 @@ def _saved_a(name):
     """A format 5 file saved with two strokes (save A), then a stroke more, only in its crash journal. Returns the
     path and the mesh after that stroke."""
     H.fresh()
+    SHAPES.clear()
     SETTINGS.crash_recovery = "INTERRUPTED"
     H.make_mesh(600, name="J")
     _strokes(range(2))
@@ -58,6 +63,18 @@ def _bytes(path):
 def _journal(path):
     persistence.drain_journal_writer()
     return _bytes(persistence.journal_path(path))
+
+
+def _records(data):
+    """The records of a journal's bytes, read from a copy."""
+    copy = os.path.join(tempfile.mkdtemp(dir=TMP), "copy.journal")
+    with open(copy, "wb") as fh:
+        fh.write(data)
+    j = Journal(copy, keep=True)
+    try:
+        return [(t, h, bytes(p)) for t, h, p in j.read()]
+    finally:
+        j.close()
 
 
 def _autosave(path):
@@ -90,18 +107,22 @@ def _back(path, after, n, cursor):
 
 
 def test_file_without_its_parts_leaves_the_journal_and_the_blend_brings_every_step_back():
-    """An autosave opened at the .blend's path: no history, the note, and the journal of that path byte for byte as
-    it was, also after a stroke in it (journaled as an unsaved file's). The .blend opened afterwards brings back
-    every step, the one since its save included."""
+    """An autosave opened at the .blend's path: no history, the note, and in the journal of that path every byte that
+    was there, every step readable, and one record more, that the file was left (#496); nothing else, also after a
+    stroke in it (journaled as an unsaved file's). The .blend opened afterwards brings back every step, the one since
+    its save included."""
     path, after = _saved_a("no_parts")
     blend, journal = _bytes(path), _journal(path)
     _autosave(path)
     _open(path)
     assert runtime.history_of(bpy.data.objects["J"]) is None
     assert persistence.NO_PARTS_TEXT in [t for _s, t in runtime.load_notes], runtime.load_notes
-    assert _journal(path) == journal, "opening a file without its parts changed the journal of its path"
+    now, had = _journal(path), _records(journal)
+    assert now[:len(journal)] == journal, "opening a file without its parts cut or changed the journal of its path"
+    assert [t for t, _h, _p in had].count("STEP") == 1 and _records(now) == [*had, ("META", {"left": True}, b"")], \
+        [(t, h) for t, h, _p in _records(now)]
     _strokes([20])
-    assert _journal(path) == journal, "a stroke in a file without its parts went into the .blend's journal"
+    assert _journal(path) == now, "a stroke in a file without its parts went into the .blend's journal"
     with open(path, "wb") as fh:
         fh.write(blend)
     _open(path)                                      # the .blend itself; the autosave's session ends without saving
@@ -197,11 +218,12 @@ def _first_in_save_post(fn, path):
 
 def test_save_from_another_handler_during_a_save_cuts_no_step():
     """#127 review 2: another add-on's save_post handler, run before Hindsight's, saves a copy while Blender's copy
-    of the step parts is the only one: the session cuts no step, and both files hold every step."""
+    of the step parts is the only one: the session cuts no step, and both files hold every step: the four strokes
+    somebody made, the one the journal brought back included (#496), each with its own shape."""
     path, _after = _saved_a("nested")
     _open(path)                          # the saved steps are read out of their step part
-    _strokes([50])                       # at the saved step: it takes the place of the replayed one
-    assert _count() == 3, f"{_count()} steps before saving"
+    _strokes([50])                       # at the saved step: it goes after the replayed one
+    assert _count() == len(SHAPES) == 4, f"{_count()} steps before saving"
     copy = os.path.join(TMP, "nested_copy.blend")
 
     ran = []
@@ -212,10 +234,16 @@ def test_save_from_another_handler_during_a_save_cuts_no_step():
             bpy.ops.wm.save_as_mainfile(filepath=copy, copy=True)
     _first_in_save_post(nested, path)
     assert ran and os.path.isfile(copy), "the nested save didn't run"
-    assert _count() == 3, f"{_count()} steps in the session"
+    assert _count() == 4, f"{_count()} steps in the session"
     for p in (copy, path):
         _open(p)
-        assert _count() == 3, f"{_count()} steps in {os.path.basename(p)}"
+        assert _count() == 4, f"{_count()} steps in {os.path.basename(p)}"
+        ob = bpy.data.objects["J"]
+        H.enter(ob, "SCULPT")
+        for i, shape in enumerate(SHAPES, 1):
+            runtime.goto(bpy.context, i)
+            H.assert_same(H.snapshot(ob), shape, f"stroke {i} in {os.path.basename(p)}")
+        H.enter(ob, "OBJECT")
 
 
 def test_step_parts_lost_after_the_file_was_written_are_read_back_from_it():

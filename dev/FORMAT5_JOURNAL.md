@@ -231,7 +231,7 @@ Python's `atexit`, and whether either one runs at a close and not at a crash is 
   taking the parts back cuts the history, the session journals as an unsaved file until the next save. Only a step
   part missing by name is seen before the journal would start again; one there with other bytes is cut by the
   take-back after it, with the journal already started again.
-- At open, a file without its parts: no history, the note, the journal of its path untouched, and the session
+- At open, a file without its parts: no history, the note, nothing in the journal of its path touched but `META {"left": true}` added (#496), and the session
   journaling as an unsaved file until it is saved.
 - Tests, each on a format 5 file:
   - A crash before a save and after one: `test_bl_format5::test_sculpt_steps_and_crash_journal_after_format5` and

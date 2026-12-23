@@ -4,7 +4,8 @@ cases s_crash leaves out.
 case=many      two objects, global history, strokes on both and a move after the save, killed in Object Mode
 case=edit      saved in Edit Mode, moved twice more there, killed in Edit Mode
 case=readonly  one object in Sculpt Mode; after the crash the file is read-only and saving it fails
-case=paused    recording is paused with unsaved steps, one more stroke, then a normal quit: as saved, no word of a crash
+case=paused    recording is paused with unsaved steps, one more stroke, then a normal quit: as saved, no word of a crash,
+               and that stroke is the newest step
 
 args: case=...  phase=make|check  dir=<folder for the file and the expected states>
 """
@@ -125,10 +126,11 @@ def make(d, folder, case):
             C.mod("runtime").turn_off(bpy.context, bpy.context.object)
         yield from C.real_stroke(d, 4)
         d.check("paused: the stroke is no step", len(C.mod("runtime").history_of(bpy.data.objects["Blob"]).entries) == i["len"], i)
+        seen[i["len"] + 1] = _state(d)          # the quit makes one step of it: no work is lost
     d.check(f"{case}: unsaved steps, each with another state",
             i["pos"] == i["len"] >= saved + 2 and len({json.dumps(s) for s in seen.values()}) == len(seen), (i, saved, sorted(seen)))
     with open(os.path.join(folder, "expected.json"), "w", encoding="utf-8") as fh:
-        json.dump({"seen": seen, "saved": saved, "n": i["len"], "file": path}, fh)
+        json.dump({"seen": seen, "saved": saved, "n": max(seen), "file": path}, fh)
     if case == "readonly":
         os.chmod(path, stat.S_IREAD)
     yield 0.3
@@ -152,6 +154,13 @@ def check(d, folder, case):
         d.check("paused, then a normal quit: as saved, the unsaved steps ahead, no word of a crash",
                 i is not None and (i["pos"], i["len"]) == (saved, n) and now == seen[saved]
                 and not any("unexpectedly" in t for t in said), (i, saved, n, said, now == seen[saved], _last(d)))
+        s = C.mod("runtime").history_of(bpy.data.objects["Blob"]).step(n - 1)
+        d.check("the stroke made while paused is the newest step", s is not None and s.label == "Changes While Off", s and s.label)
+        for p in (n, n - 1, saved, n):
+            yield from C.drag_slider_to(d, p)
+            yield 0.5
+            i, now = C.info(d), _state(d)
+            d.check(f"paused, slider to {p}: exactly what was there", (i["pos"], i["len"]) == (p, n) and now == seen[p], (i, p, n))
         return
     d.check(f"{case}: the newest work is on screen, and a message says so",
             i is not None and (i["pos"], i["len"]) == (n, n) and now == seen[n]
