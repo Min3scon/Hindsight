@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [v2/version-jump]
+        side: [price-4.2, price-5.3, v2/version-jump, v2/position-pr, v2/land-blender]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -18,29 +18,30 @@ jobs:
         with: {python-version: "3.12"}
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
+          sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
           mkdir -p logs
-          git worktree add -q --detach ../base ef7d75f3
+          git worktree add -q --detach ../base origin/v2/position-pr
           git worktree add -q --detach ../side ef7d75f3
-          [ "$SIDE" = price ] && SIDE=v2/version-jump
+          case "$SIDE" in price*) SIDE=v2/version-jump;; esac
           (cd ../side; git checkout -q --detach "$SIDE" 2>/dev/null || git checkout -q --detach "origin/$SIDE"; git log --oneline -1)
-          for v in 4.2 5.0 5.3; do ( cd ../side; L=$GITHUB_WORKSPACE/logs; python tools/ci/install_blender.py "$v" --dest ~/bl/$v --cache ~/dl > $L/inst-$v.log 2>&1
+          for v in 4.2 5.3; do ( cd ../side; L=$GITHUB_WORKSPACE/logs; python tools/ci/install_blender.py "$v" --dest ~/bl/$v --cache ~/dl > $L/inst-$v.log 2>&1
             find ~/bl/$v -maxdepth 3 -name blender -type f | head -1 > $L/exe-$v
             python tools/ci/install_deps.py --blender-exe "$(cat $L/exe-$v)" >> $L/inst-$v.log 2>&1 || tail -5 $L/inst-$v.log ) & done; wait
         env: {SIDE: "${{ matrix.side }}"}
-      - env: {SIDE: "${{ matrix.side }}"}
+      - env: {SIDE: "${{ matrix.side }}", LIBGL_ALWAYS_SOFTWARE: "1", GALLIUM_DRIVER: llvmpipe, MESA_GL_VERSION_OVERRIDE: "4.5", MESA_GLSL_VERSION_OVERRIDE: "450"}
         run: |
           T=$PWD/tests/fixtures/versions/tries.py; F=$PWD/files; L=$PWD/logs
           run() { ( cd "$1"; timeout 500 "$(cat $L/exe-$2)" -b --factory-startup --python $T -- "${@:4}" > $L/$3.log 2>&1 ); }
-          if [ "$SIDE" = price ]; then T=$PWD/tests/fixtures/versions/price.py
-            for r in 1 2 3; do for v in 4.2 5.3; do for s in base side; do run ../$s $v price-$v-$s-$r x; done; done; done
-          else
-            run ../base 4.2 make make $F/4.2
-            for v in 4.2 5.0 5.3; do run ../base $v base-in-$v check $F/4.2 & run ../side $v here-in-$v check $F/4.2 & wait; done
-          fi
+          W=$PWD/tests/fixtures/versions/win.py
+          win() { ( cd ../side; timeout 200 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" "$(cat $L/exe-$1)" --factory-startup --window-geometry 0 0 1600 900 --python $W -- $2 $F > $L/win-$2-$1.log 2>&1 ); }
+          case "$SIDE" in price*) V=${SIDE#price-}; T=$PWD/tests/fixtures/versions/price.py
+            for r in 1 2 3 4 5 6 7 8 9 10; do if [ $((r % 2)) = 1 ]; then O="base side"; else O="side base"; fi
+              for s in $O; do run ../$s $V price-$V-$s-$r x; done; done
+            grep -h "^USES" logs/price*.log | sort | uniq -c; python tests/fixtures/versions/pricesum.py $V;;
+          *) win 4.2 make; win 4.2 look; win 5.3 look; grep -h "^USES" logs/win*.log | sort | uniq -c; tail -n 3 logs/win*.log | cut -c1-300;; esac
           rm -f logs/exe-* logs/inst-*
           grep -H "^BAD around" logs/*.log | cut -c1-200
-          grep -H "^OUTCOMES" logs/*.log | cut -c1-900
+          grep -H "^OUTCOMES" logs/*.log | cut -c1-3000
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "tries-${{ strategy.job-index }}", path: logs}
