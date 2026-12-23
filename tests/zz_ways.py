@@ -1,3 +1,3 @@
-WAYS = ["base"]
-SEEDS = ["1a", "1b", "2a"]
+WAYS = ["base", "one"]
+SEEDS = ["1a", "2a", "3a"]
 SHOW = True

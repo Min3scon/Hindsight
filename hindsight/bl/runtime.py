@@ -123,7 +123,46 @@ def _mode_recorded(mode) -> bool:
     return mode in RECORD_MODES and (mode != "TEXTURE_PAINT" or texture_on())
 
 _REG = Registry()
-_STATES: dict = {}          # object uid -> MeshState (what the mesh shows at the cursor)
+ONE = [False]               # try (#499): one record per mesh, the objects point to it
+_BODIES: dict = {}          # mesh uid -> MeshBody
+
+
+class _States(dict):
+    def __setitem__(self, uid, st):
+        if ONE[0]:
+            mine = self.get(uid)
+            if any(o is st for u, o in self.items() if u != uid):      # another object's state: only its mesh part
+                st, body = MeshState({}, {}, mine.values if mine is not None else None), st.body
+                st.body = body
+            ob = find_object(uid)
+            if ob is not None and ob.type == "MESH" and st.counts:
+                m = idmap.claim(ob.data) or idmap.uid_of(ob.data, create=True)
+                st.body.mesh = m
+                _BODIES[m] = st.body
+                for u, o in self.items():
+                    x = find_object(u) if u != uid else None
+                    if u != uid and (x.data == ob.data if x is not None and x.type == "MESH" else o.body.mesh == m):
+                        o.body = st.body
+        super().__setitem__(uid, st)
+
+
+def _carrier(st):
+    """An object here that uses the mesh st points to"""
+    for u, o in _STATES.items():
+        x = find_object(u) if o.body is st.body else None
+        if x is not None and x.type == "MESH":
+            return x
+    return None
+
+
+def _repoint(ob, st):
+    """ob uses another mesh now: its state points to that mesh's record"""
+    b = _BODIES.get(idmap.uid_of(ob.data)) if ONE[0] and ob.type == "MESH" else None
+    if b is not None:
+        st.body = b
+
+
+_STATES: dict = _States()   # object uid -> MeshState (what the mesh shows at the cursor)
 _DIRTY: dict = {}           # object uid -> time of last geometry update
 _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was running
 _TRACK = {"name": None, "uid": None, "mode": None}
@@ -1618,7 +1657,7 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     nothing is written. None: target's own state is written (nothing to merge)"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
-    if ost is None:
+    if ost is None or ost.body is st.body:
         return None
     now, old, theirs = st.light, was.arrays, ost.light
     if not st.removed and ost.counts == st.counts == was.counts and not any(
@@ -1707,6 +1746,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             other = _find_any(m)
             if other is not None:
                 states[m] = datarec.baseline(other, m)
+            elif ONE[0] and m in _STATES and _carrier(_STATES[m]) is not None:
+                states[m] = _STATES[m]
             elif _scene_history(h):
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
             continue
@@ -1741,11 +1782,14 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             mesh_keys, data_keys = datarec.split_keys(keys)
             if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
                 ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
+            if ONE[0] and ob is None and st is not None and mesh_keys:
+                ob, data_keys = _carrier(st), {}            # its object is gone, its mesh isn't
             if ob is None or st is None:
                 continue
             if not isinstance(ob, bpy.types.Object):
                 if data_keys:
                     datarec.write(ob, st, data_keys)
+                    _repoint(ob, st)
                     wrote_data = True
                 continue
             # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
@@ -1764,10 +1808,12 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
+                _repoint(ob, st)
                 wrote_data = True
             if not mesh_keys:
                 if relink_last:
                     datarec.write(ob, st, data_keys)
+                    _repoint(ob, st)
                     wrote_data = True
                 _after_mesh_write(ob)
                 continue
@@ -1794,6 +1840,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
+                _repoint(ob, st)
                 wrote_data = True
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:

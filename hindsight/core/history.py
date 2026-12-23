@@ -26,13 +26,27 @@ TOPO_MARK = "__TOPO__"
 DATA_MARK = "@"
 SNAPSHOTS_KEY = "_snapshots"   # same key as step.SNAPSHOTS_KEY (not imported: step imports history types)       # changed-key tuples ("@", adapter, path) for data records
 
+class MeshBody:
+    """Try (#499): what is recorded of ONE mesh. Every object that uses the mesh points to the same one."""
+    __slots__ = ("counts", "_arrays", "removed", "_topo", "mesh")
+
+    def __init__(self):
+        self.mesh = None
+
+
+def _of_body(name):
+    return property(lambda st: getattr(st.body, name), lambda st, v: setattr(st.body, name, v))
+
+
 class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo")
+    __slots__ = ("body", "values", "snaps")
+    counts, _arrays, removed, _topo = (_of_body(n) for n in ("counts", "_arrays", "removed", "_topo"))
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
+        self.body = MeshBody()
         self.counts = dict(counts)
         self._arrays = dict(arrays)   # key -> flat native array, not copied: read-only where a step holds it (_ensure)
         self._topo = None             # R069: {topology key: topopack.pack_array(...)} while packed
