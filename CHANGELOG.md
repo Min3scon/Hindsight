@@ -132,6 +132,7 @@ Fixed:
 - An object the global history deleted and brings back keeps its Geometry Nodes inputs on Blender 5.2 and 5.3, and on every version its object inputs and other custom properties that point to something.
 - A deleted object, or a duplicate, that comes back after the file was saved and opened again has its vertex groups, weights, shape keys, UV map order, active colours and custom properties, not only its shape (#497). A step saved by an older build never held these: such an object comes back with its shape only. Not back yet: a material that only the deleted object used (#509). Deleting or duplicating an object with a big mesh no longer waits for the crash journal on Blender 5.1 and later: that is written in the background, as for other big steps (up to 5.0 Blender itself can crash when a script works meanwhile, so it waits there, #448), and the memory estimate counts these meshes. What a step holds is read-only from the moment it is recorded, so nothing can change an earlier step in place.
 - Putting constraints back when one of them can't be made again no longer gives the others the wrong settings.
+- Blender 4.2 to 5.0 could crash when a script or add-on opened a file with a history in it: a helper of Hindsight started working while the file was still opening. It starts after that now.
 
 ## 1.0.0-beta.2
 
