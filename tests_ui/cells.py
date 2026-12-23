@@ -16,7 +16,9 @@ def one(job):
            "--out-tag", tag, "--arg", f"rounds={ROUNDS}"]
     cmd += ["--no-install"] if z == "none" else ["--zip", z]
     for f in flags:
-        if f != "perturb":
+        if ":" in f:
+            cmd += ["--arg", f.replace(":", "=")]
+        elif f != "perturb":
             cmd += ["--arg", "presses=" + f[1:] if f[1:].isdigit() else f"{f}=1"]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
     d = pathlib.Path(".tmp/ui/undo_crash") / tag
@@ -33,6 +35,13 @@ def one(job):
     return name, s, code.group(1) if code else "?", rounds.count("done"), (rounds.strip().splitlines() or [r.stdout[-300:] + r.stderr[-300:]])[-1], st[:16], r.stdout.count("PASS"), \
         [x for x in r.stdout.splitlines() if "FAIL" in x or "- " in x][:4]
 
+for _n, spec in CELLS:            # a zip named r<commit> is built here; one that doesn't build is skipped
+    z = spec.split(",")[0]
+    if z != "none" and not os.path.isfile(z):
+        r = subprocess.run([sys.executable, "tests_ui/hs_ui.py", "build-ref", z[1:].split(".")[0], os.path.abspath(z)], capture_output=True, text=True)
+        if not os.path.isfile(z):
+            print("SKIP", z, (r.stdout + r.stderr)[-300:], flush=True)
+CELLS = [c for c in CELLS if c[1].split(",")[0] == "none" or os.path.isfile(c[1].split(",")[0])]
 jobs = [(i, n, z, s) for i, (s, (n, z)) in enumerate((s, c) for s in range(SESSIONS) for c in CELLS)]
 res = {}
 with cf.ThreadPoolExecutor(3) as ex:

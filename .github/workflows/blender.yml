@@ -45,7 +45,7 @@ env:
 
 jobs:
   ui:
-    name: Window probe, Blender ${{ matrix.version }}
+    name: Cells ${{ strategy.job-index }}, Blender ${{ matrix.version }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -54,6 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ${{ fromJSON(github.event.inputs.versions) }}
+        cells: ${{ fromJSON(github.event.inputs.filter) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,15 +105,11 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
         run: |
-          python tests_ui/hs_ui.py build --out here.zip
           python tests_ui/hs_ui.py build-ref 8df56b97 "$PWD/base.zip"
-          python tests_ui/hs_ui.py build-ref e444d9f1 "$PWD/p500.zip"
-          python tests_ui/hs_ui.py build-ref a1d3cc35 "$PWD/quick.zip"
-          python tests_ui/ablate.py
-          python tests_ui/cells.py "${{ matrix.version }}" ${{ github.event.inputs.filter }}
+          python tests_ui/cells.py "${{ matrix.version }}" ${{ matrix.cells }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-${{ matrix.version }}
+          name: ui-${{ matrix.version }}-${{ strategy.job-index }}
           path: ci-out
           if-no-files-found: warn
