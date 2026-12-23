@@ -83,6 +83,13 @@ def _steps():
     return {e.seq: e.meta.get("label", "Step") for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
 
 
+def _whose():
+    """Every step: its label and the object or scene it is of."""
+    rt, idmap = C.mod("runtime"), C.mod("idmap")
+    return {e.seq: (e.meta.get("label", "Step"), getattr(idmap.find(e.target), "name", e.target))
+            for h in rt._REG.histories.values() for e in h.entries}
+
+
 def _kept(d, steps, what):
     now = _steps()
     d.check(f"{what} kept every step and its name", all(now.get(s) == n for s, n in steps.items()), [steps, now])
@@ -162,6 +169,7 @@ def run(d):
         yield 0.2
     shapes, strokes, lies = {}, set(), []     # which strokes are before the cursors -> the mesh they make
     if case == "sculpt":
+        first = set(_steps())
         shapes[frozenset()] = _coords(name)
         with d.override():
             bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT")
@@ -178,7 +186,8 @@ def run(d):
             bpy.ops.wm.save_mainfile()
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
         yield 0.5
-    steps = _steps()
+    steps, whose = _steps(), _whose()
+    pair = {o.name for o in bpy.data.objects if kind == "MESH" and o.data == bpy.data.objects[name].data}
     d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else kind == "MESH"), steps)
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
@@ -192,8 +201,10 @@ def run(d):
         yield from _drag(d, 0)
         if case == "sculpt":     # expected failure: when this turns red, #513 is cured, so take this block out
             now = _steps()
-            d.check("the drag took both strokes of the linked copy out of the list, not the move or the copy (#513)",
-                    len(steps) > 4 and {s for s in steps if now.get(s) == steps[s]} in ({1, 2}, {1, 2, 3}), [steps, now])
+            lost = {s for s in steps if now.get(s) != steps[s]}
+            copys = {s for s, (_label, of) in whose.items() if s not in first and of in pair}
+            d.check("the drag took steps made while sculpting the linked copy out of the list, and no others (#513)",
+                    lost and lost <= copys, [sorted(lost), sorted(lost - copys), whose, _whose()])
             return
         if kind == "MESH":
             d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
