@@ -330,19 +330,20 @@ def test_a_deleted_mesh_is_read_when_the_state_is_not_of_it():
         L.fresh_scene()
         a = bpy.data.objects["A"]
         a.vertex_groups.new(name="g").add([0, 1], 0.25, "REPLACE")
+        other = a.copy()
+        other.data = a.data.copy()
+        C.scene.collection.objects.link(other)
+        other.vertex_groups["g"].add([0, 1], 0.75, "REPLACE")
         L.track_all()
         L.tick_like("weights")
         uid = idmap.uid_of(a)
-        other = a.copy()
-        other.data = a.data.copy()
-        other.vertex_groups["g"].add([0, 1], 0.75, "REPLACE")
         assert uid not in datarec._MESH_DIRTY and uid in runtime._STATES
         if change == "another mesh":
             a.data = other.data
         else:
             a.data.vertices.add(1)
         with datarec._through_object() as through:
-            snap, _rest = datarec._mesh_snapshot(uid, datarec._body(uid), through)
+            snap, _rest = datarec._mesh_snapshot(uid, dict(datarec._body(uid), data=idmap.uid_of(a.data)), through)
         weights = next(v for k, v in snap.arrays.items() if k.startswith("vg:g"))
         assert len(weights) == len(a.data.vertices), change
         assert round(float(weights[0]), 4) == (0.75 if change == "another mesh" else 0.25), change
