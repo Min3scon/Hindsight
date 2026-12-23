@@ -10,7 +10,8 @@ the slider then has only one object's own steps, and no drag on it takes an obje
   both     the same with the original and the duplicate in Edit Mode together
   sculpt   two strokes on the duplicate and a save, then the global history is turned on, then the Tabs: the drawing
            took a mesh of another size, and the two strokes were no longer in the list by their names
-           (#513, an expected failure: the drag takes the strokes out of the list; the checks after it wait for that)
+           (#513: no step is lost. #590, an expected failure: Ctrl+Shift+Z leaves the first object out; the checks after it wait
+           for that)
   object   Tab out again before the drag
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N); --arg strokes=1: with real strokes, and after every action each mesh
@@ -81,13 +82,6 @@ def _drag(d, pos):
 
 def _steps():
     return {e.seq: e.meta.get("label", "Step") for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
-
-
-def _whose():
-    """Every step: its label and the object or scene it is of."""
-    rt, idmap = C.mod("runtime"), C.mod("idmap")
-    return {e.seq: (e.meta.get("label", "Step"), getattr(idmap.find(e.target), "name", e.target))
-            for h in rt._REG.histories.values() for e in h.entries}
 
 
 def _kept(d, steps, what):
@@ -169,7 +163,6 @@ def run(d):
         yield 0.2
     shapes, strokes, lies = {}, set(), []     # which strokes are before the cursors -> the mesh they make
     if case == "sculpt":
-        first = set(_steps())
         shapes[frozenset()] = _coords(name)
         with d.override():
             bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT")
@@ -186,8 +179,7 @@ def run(d):
             bpy.ops.wm.save_mainfile()
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
         yield 0.5
-    steps, whose = _steps(), _whose()
-    pair = {o.name for o in bpy.data.objects if kind == "MESH" and o.data == bpy.data.objects[name].data}
+    steps = _steps()
     d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else kind == "MESH"), steps)
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
@@ -199,20 +191,17 @@ def run(d):
         yield 0.3
     else:
         yield from _drag(d, 0)
-        if case == "sculpt":     # expected failure: when this turns red, #513 is cured, so take this block out
-            now = _steps()
-            lost = {s for s in steps if now.get(s) != steps[s]}
-            copys = {s for s, (_label, of) in whose.items() if s not in first and of in pair}
-            d.check("the drag took steps made while sculpting the linked copy out of the list, and no others (#513)",
-                    lost and lost <= copys, [sorted(lost), sorted(lost - copys), whose, _whose()])
-            return
         if kind == "MESH":
-            d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
+            stays = case == "sculpt" and bpy.app.version < (5, 0)     # expected failure (#590), 4.2 only
+            d.check("the drag took the duplicate away" + " (#590: it stays)" * stays,
+                    (made[0] in bpy.context.scene.objects) == stays, C.info(d))
     _kept(d, steps, "the drag")
     pace = float(d.args.get("pace", 0.05))
 
     def truth(what):
-        # a mesh an undo leaves in a shape no step recorded isn't asked about here
+        # a mesh an undo leaves in a shape no step recorded isn't asked about here, nor one that is gone (#590)
+        if name not in bpy.data.objects:
+            return
         now, said = _coords(name), frozenset(_before_cursor() & strokes)
         if now != shapes.get(said) and now in shapes.values():
             really = next(k for k, v in shapes.items() if v == now)
@@ -228,6 +217,9 @@ def run(d):
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
     _kept(d, steps, "Ctrl+Shift+Z")
+    if case == "sculpt":     # expected failure: when this turns red, #590 is cured, so take these three lines out
+        d.check(f"{name} is gone after Ctrl+Shift+Z (#590)", name not in bpy.data.objects, sorted(bpy.data.objects.keys()))
+        return
     if case == "sculpt":
         d.check("after every undo and redo the cursor names the step whose shape the mesh has", not lies, lies[:6])
         yield from _drag(d, len(steps))
