@@ -92,11 +92,12 @@ DYNTOPO_VISIT_LABEL = "Dyntopo"
 def _keep_paused_baseline(obj, uid, st) -> bool:
     """D153: Dyntopo pauses recording (Record Dyntopo off, or more than DYNTOPO_TRIS_MAX faces). The baseline
     from before the visit is kept, so the visit becomes one step when it ends (end_paused); reading the
-    mesh again here, as before, left the history's earlier steps to be applied to another mesh."""
+    mesh again here, as before, left the history's earlier steps to be applied to another mesh. An object
+    without a step too: the visit is its first one (#579)."""
     if not dyntopo_active(obj) or st is None or not st.counts:
         return False
     h = _REG.history_for(uid)
-    if h is None or not h.entries or not h.enabled:
+    if h is not None and not h.enabled:
         return False
     _PAUSED.add(uid)
     return True
@@ -115,7 +116,8 @@ def end_paused(now: bool = False) -> None:
             continue
         if stroke_running():
             continue
-        commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True)
+        # straight from Sculpt Mode to Edit Mode: the visit is its own step, before the edit's
+        commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True, _edit=ob.mode == "EDIT")
         _PAUSED.discard(uid)
 
 
@@ -1001,7 +1003,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if uid in _PAUSED:                       # D153: the paused visit ends here: everything it changed, one step
         _PAUSED.discard(uid)
         full = True
-        label = DYNTOPO_VISIT_LABEL
+        label, mode = DYNTOPO_VISIT_LABEL, _shared("SCULPT")
     h = _REG.history_for(uid)
     if h is not None and (not h.enabled or h.held()):
         return None

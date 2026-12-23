@@ -223,10 +223,116 @@ def test_paused_visit_becomes_one_step():
     print("PASS test_paused_visit_becomes_one_step")
 
 
+def end_visit(ob, end):
+    """The ways a visit ends for a user. Edit Mode is entered straight from Sculpt Mode and left again."""
+    if end == "dyntopo off":
+        dyntopo(ob, False)
+    elif end == "save":
+        import tempfile
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(), "first.blend"))
+    elif end == "edit":
+        H.enter(ob, "EDIT")
+        runtime._tick_once()
+        H.enter(ob, "OBJECT")
+    elif end == "edit at once":                   # no timer tick while in Edit Mode
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.object.mode_set(mode="OBJECT")
+    else:
+        H.enter(ob, "OBJECT")
+        if end == "other object":
+            C.view_layer.objects.active = H.make_mesh(50, name="Other")
+    runtime._tick_once()
+    runtime._tick_once()
+
+
+def test_a_visit_is_one_step_with_or_without_earlier_steps():
+    """#579: Dyntopo as the first thing done to an object. The visit is one step however it ends, as on an object
+    with steps, and the start of the slider is the mesh from before it. It got no step at all: the mesh from before
+    was kept only for an object that had a history."""
+    old, out = runtime.DYNTOPO_TRIS_MAX, []
+    try:
+        for first in (True, False):
+            for pause in ("off", "big", "off, everything"):
+                for end in ("dyntopo off", "leave", "other object", "save", "edit", "edit at once"):
+                    ob = setup()
+                    if pause == "big":
+                        runtime.DYNTOPO_TRIS_MAX = 10
+                    else:
+                        prefs.FORCE["record_dyntopo"] = False
+                    if pause == "off, everything":
+                        prefs.FORCE["record_scope"] = "EVERYTHING"
+                    if not first:
+                        H.fake_stroke(ob, 1)
+                        assert runtime.commit(ob) is not None
+                    n, before = int(not first), read(ob)
+                    dyntopo(ob)
+                    assert runtime.commit(ob) is None, "paused"
+                    in_object_mode(ob, move)
+                    assert runtime.commit(ob) is None, "paused"
+                    after = read(ob)
+                    end_visit(ob, end)
+                    ob = bpy.data.objects["Dyn"]
+                    C.view_layer.objects.active = ob
+                    h = runtime.history_of(ob)
+                    labels = [e.load().label for e in h.entries] if h is not None else []
+                    row = f"{'first' if first else 'later'}, {pause}, {end}: "
+                    if labels[n:] != ["Dyntopo"]:
+                        out.append(row + f"LOST {labels}")
+                    else:
+                        runtime.goto(C, n)
+                        back = read(ob) == before
+                        runtime.goto(C, n + 1)
+                        out.append(row + ("ok" if back and read(ob)[:2] == after[:2] else "WRONG MESH"))
+                    runtime.DYNTOPO_TRIS_MAX = old
+                    prefs.FORCE["record_dyntopo"] = True
+                    prefs.FORCE["record_scope"] = None
+    finally:
+        runtime.DYNTOPO_TRIS_MAX = old
+        prefs.FORCE["record_dyntopo"] = True
+        prefs.FORCE["record_scope"] = None
+    print(f"OUTCOMES {sum(o.endswith(': ok') for o in out)} of {len(out)} ok; " + " | ".join(out))
+    assert all(o.endswith(": ok") for o in out), [o for o in out if not o.endswith(": ok")]
+    print("PASS test_a_visit_is_one_step_with_or_without_earlier_steps")
+
+
+def test_a_first_visit_that_changes_nothing_leaves_nothing():
+    """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
+    step and no history, and nothing is held for the visit any more."""
+    for undo in (False, True):
+        H.fresh()
+        prefs.FORCE["record_dyntopo"] = False
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+        ob = C.active_object
+        H.enter(ob, "SCULPT")
+        runtime._tick_once()
+        keep = ob.data.copy()
+        dyntopo(ob)
+        assert runtime.commit(ob) is None
+        if undo:
+            in_object_mode(ob, move)
+            assert runtime.commit(ob) is None
+            with runtime.suspended():
+                bpy.ops.object.mode_set(mode="OBJECT")
+                ob.data.vertices.foreach_set("co", [c for v in keep.vertices for c in v.co])
+                ob.data.update()
+            runtime.on_undo()
+        else:
+            H.enter(ob, "OBJECT")
+        runtime._tick_once()
+        runtime._tick_once()
+        h = runtime.history_of(ob)
+        assert h is None or not h.entries, (undo, [e.load().label for e in h.entries])
+        assert not runtime._PAUSED, undo
+    prefs.FORCE["record_dyntopo"] = True
+    print("PASS test_a_first_visit_that_changes_nothing_leaves_nothing")
+
+
 if __name__ == "__main__":
     for t in (test_off_by_default_pauses_as_before, test_each_change_is_a_step_and_exact,
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
-              test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step):
+              test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
+              test_a_visit_is_one_step_with_or_without_earlier_steps,
+              test_a_first_visit_that_changes_nothing_leaves_nothing):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None
     H.finish()
