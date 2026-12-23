@@ -9,7 +9,7 @@ the sidebar says which object it was and that the global history brings it back.
 
 Run: blender -b --factory-startup --python tests/test_bl_t1_added.py (or tests/run_tests.py).
 """
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import bpy
 
@@ -18,6 +18,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from hindsight.core import globaltl
+from hindsight.core.topopack import hash_of
 from hindsight.bl import datarec, idmap, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
@@ -708,6 +709,8 @@ def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
                 assert abs(v[0].co.x - x0) < 1e-6, (where, v[0].co.x)
                 assert abs(v[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone", v[5].co.z)
                 assert len(runtime.reg().history_for(fu).entries) == n, (where, "a step of F's was recorded")
+                for k, (a, s) in runtime._STATES[fu].sums.items():
+                    assert hash_of(a) == s, (where, "F's position is looked for with the old checksum", k)
 
 
 def _with_f():
@@ -1245,6 +1248,68 @@ def test_deleted_objects_come_back_complete():
     L.check_global(r, full=True)
 
 
+def _whole_after_opening(o, at):
+    """The object that operation o adds or deletes isn't in the file saved at position `at`, so Blender saves nothing of
+    it or its mesh. Opened again, every position still has it with its weights, shape keys, materials and properties."""
+    setup()
+    a = bpy.data.objects["A"]
+    a.vertex_groups.new(name="Arm").add([0, 1], 0.5, "REPLACE")
+    _dress_keys(a)
+    a.data.shape_keys.key_blocks["Raised"].value = 0.25
+    _dress_red(a)
+    a.data["note"] = "hello"
+    L.tick_like("dress")
+    runtime.set_global(C, True)
+    for x in (T.translate("A", (1, 0, 0)), o):
+        x.run()
+        L.tick_like(x.label)
+    n = glen()
+    states = []
+    for g in range(n + 1):
+        runtime.global_goto(C, g)
+        states.append(everything())
+    runtime.global_goto(C, n + at)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_whole_"), "whole.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    wrong = {}
+    for g in (*range(n, -1, -1), *range(n + 1)):
+        runtime.global_goto(C, g)
+        got = everything()
+        if got != states[g]:
+            wrong.setdefault(g, O.diff(states[g], got)[:8])
+    assert not wrong, wrong
+
+
+def test_an_object_added_ahead_of_the_saved_position_comes_whole():
+    _whole_after_opening(T.duplicate("A"), -1)
+
+
+def test_an_object_deleted_before_saving_comes_back_whole():
+    _whole_after_opening(T.delete(["A"]), 0)
+
+
+def test_a_vertex_group_made_by_a_step_goes_with_it_after_opening():
+    """Saved right after the step that made the group; opened again, the position before it has no group."""
+    setup()
+    runtime.set_global(C, True)
+    T.translate("A", (1, 0, 0)).run()
+    L.tick_like("move")
+    before = everything()
+    bpy.data.objects["A"].vertex_groups.new(name="Arm").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    n, after = glen(), everything()
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_group_"), "group.blend")
+    for opened in (False, True):
+        if opened:
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        for g, want in ((n - 1, before), (n, after), (n - 1, before), (n, after)):
+            runtime.global_goto(C, g)
+            got = everything()
+            assert got == want, (opened, g, n, O.diff(want, got)[:6])
+
+
 def test_deleted_object_comes_back_as_last_seen():
     """D149 (found by test_bl_t1_prop in the Blender 5.3 binary on CI): hidden, shown again, then deleted, an
     object came back hidden: its kept body (what brings it back) was read again only when the depsgraph
@@ -1538,6 +1603,9 @@ for fn in (test_added_object_is_recorded_fully, test_duplicate_of_a_child_keeps_
            test_the_owner_of_a_shared_mesh_after_a_reload,
            test_a_name_another_object_holds, test_a_deleted_object_back_while_its_name_is_taken,
            test_references_to_linked_objects, test_deleted_objects_come_back_complete,
+           test_an_object_added_ahead_of_the_saved_position_comes_whole,
+           test_an_object_deleted_before_saving_comes_back_whole,
+           test_a_vertex_group_made_by_a_step_goes_with_it_after_opening,
            test_deleted_object_comes_back_as_last_seen,
            test_several_objects_in_edit_mode, test_separate_is_one_operation,
            test_a_deleted_collection_comes_back, test_the_next_operation_while_a_reference_waits,

@@ -17,18 +17,21 @@ def mesh_lists(ob) -> dict:
     """The vertex group list, the UV map list and the shape key list of a mesh object, with their
     settings (the weights, UV coordinates and key positions are mesh channels). Read cheaply: a few
     attributes per item."""
-    me = ob.data
-    out = {"vgroups": [[g.name, bool(g.lock_weight)] for g in ob.vertex_groups] + [
-        int(ob.vertex_groups.active_index)]}
-    uvs = me.uv_layers
-    out["uvmaps"] = [[u.name, bool(u.active), bool(u.active_render)] for u in uvs]
-    key = me.shape_keys
+    out = group_lists(ob)
+    key = ob.data.shape_keys
     if key is None:
         out["shapekeys"] = None
     else:
         out["shapekeys"] = dict(shape_key_list(key, animated_slots(key) if key.animation_data is not None else {}),
                                 active=int(ob.active_shape_key_index), only=bool(ob.show_only_shape_key))
     return out
+
+
+def group_lists(ob) -> dict:
+    """mesh_lists without the shape keys."""
+    return {"vgroups": [[g.name, bool(g.lock_weight)] for g in ob.vertex_groups] + [
+                int(ob.vertex_groups.active_index)],
+            "uvmaps": [[u.name, bool(u.active), bool(u.active_render)] for u in ob.data.uv_layers]}
 
 
 def shape_key_list(key, anim=None) -> dict:
@@ -247,6 +250,5 @@ def drop_recreated_orphans() -> None:
             _RECREATED.discard(u)
             continue
         if c.users == 0 and not c.objects and not c.children and c.library is None:
-            _RECREATED.discard(u)
-            idmap.unnote(c)
+            _RECREATED.discard(u)            # (its id stays noted, see idmap.unnote)
             bpy.data.collections.remove(c)

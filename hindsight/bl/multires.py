@@ -22,10 +22,9 @@ import bpy
 import numpy as np
 
 from ..core import codec
-from ..core.types import TOPO, Snapshot, Step, make_key
+from ..core.types import MR_KEY, TOPO, Snapshot, Step
 from .prefs import value as _pref
 
-MR_KEY = make_key("multires:blob", "POINT", "INT8")
 _PLAIN: set = set()       # uids paused without the modifier: one found on them since was added while paused
 _BASE: dict = {}          # object uid -> (raw blob digest, compressed blob array) at the start of the visit
 _LEVEL: dict = {}         # object uid -> (levels, sculpt_levels, render_levels) seen while sculpting
@@ -33,6 +32,11 @@ _PENDING: dict = {}       # uid -> time the visit began; its baseline is read ag
                           # seconds: Sculpt Mode adds its own layers to the mesh after its first update, which is
                           # not a change of the sculpt
 SETTLE = [0.25]           # (tests set 0: no timer runs there)
+
+
+# Before Blender 5.0 a full undo step in Sculpt Mode writes the grids back: the same shape in other bytes. Compared with
+# a baseline from before it, leaving the visit was a step, and that step took the undone ones away (#467).
+PUSH_REWRITES = bpy.app.version < (5, 0, 0)
 
 
 def enabled() -> bool:
@@ -284,7 +288,10 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
-    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    st = runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    h = runtime.history_of(obj)
+    if r is not None and h is not None:
+        h.note(uid, st)
     rebase(uid, after, raw)
     if not active(obj):
         _PLAIN.add(uid)            # read only while paused: it can be added again

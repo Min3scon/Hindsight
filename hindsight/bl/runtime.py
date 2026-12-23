@@ -13,7 +13,7 @@ from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
-from ..core.history import History, MeshState
+from ..core.history import History, MeshState, WrongBase
 from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
@@ -202,10 +202,15 @@ class suspended:
         _SUSPEND[0] -= 1
 
 
+# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
+# is written on the main thread there.
+MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+
+
 def step_payload(entry):
     """The journal payload of a step: a function giving its bytes, with `.size` (the step's size as it is held)
     for the journal to decide where to encode it (R079: a big step's record is encoded and written on a helper
-    thread). The step is taken now: the packer may pack the entry meanwhile."""
+    thread), and `.on_main` where that thread isn't safe. The step is taken now: the packer may pack the entry meanwhile."""
     st, blob = entry.step, entry.blob
 
     def fn():
@@ -214,6 +219,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
 
@@ -558,11 +564,16 @@ def _watch_image_paint() -> bool:
     return obj is not None
 
 
+def _in_edit(obj) -> bool:
+    """obj's mesh is in Edit Mode, also when it is so through another object (a linked duplicate)."""
+    return obj.mode == "EDIT" or getattr(obj.data, "is_editmode", False)
+
+
 def read_mesh_snapshot(obj):
     """The object's mesh as a Snapshot. In Edit Mode the mesh attributes are the edit-mode layers,
     so the edit mesh is written back first and a plain copy is read instead."""
     ext = extras_on(obj)
-    if obj.mode != "EDIT":
+    if not _in_edit(obj):
         return meshio.read_snapshot(obj.data, ob=obj, extras=ext)
     with suspended():
         obj.update_from_editmode()
@@ -576,7 +587,7 @@ def read_mesh_snapshot(obj):
 
 def refresh_state_any_mode(obj) -> MeshState:
     """Read the object's mesh into its state again (in Edit Mode from a copy), keeping its values."""
-    if obj.mode != "EDIT":
+    if not _in_edit(obj):
         return ensure_state(obj, refresh=True, force=True)
     uid = obj_uid(obj, create=True)
     old = _STATES.get(uid)
@@ -593,7 +604,7 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
     st = _STATES.get(uid)
     if refresh and not force and st is not None and st.counts and is_paused(uid):
         return st
-    if obj.mode == "EDIT" and st is not None and st.counts:
+    if _in_edit(obj) and st is not None and st.counts:
         return st  # mesh arrays are not readable in Edit Mode; keep the pre-edit baseline
     if st is None or refresh or not st.counts:
         if dyntopo_active(obj) and not stroke_running():
@@ -701,6 +712,8 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
         _read_back(obj, st)
         return None
     me = me if me is not None else obj.data
+    if me.is_editmode:      # open in Edit Mode (maybe through a linked copy): "position" would look deleted
+        return None
     uid = obj_uid(obj)
     c = meshio.counts(me)
     ext = full and extras_on(obj)
@@ -777,9 +790,11 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
     """D43: Blender only takes weights from 0 to 1: the state keeps what Blender now holds, so the
     clamping is never recorded as a change."""
     clamped = False
-    for k, arr in st.light.items():
+    for k in list(st.light):
         if k.startswith(meshio.VG_PREFIX):
-            clamped |= meshio.clamp_weights(arr)
+            if meshio.clamp_weights(st._ensure(k)):
+                clamped = True
+                st.sums.pop(k, None)
     uid = obj_uid(obj)
     if clamped:
         WEIGHTS_CLAMPED.add(uid)
@@ -826,6 +841,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 st.removed.clear()
                 return
             if mode != "OBJECT" and is_active:
+                if "__TOPO__" in keys and multires.MR_KEY not in st.light:
+                    meshio.check_snapshot(st.to_snapshot())     # refused before the mode changes too
                 bpy.ops.object.mode_set(mode="OBJECT")
             if multires.MR_KEY in st.light:
                 multires.restore(obj, st.light[multires.MR_KEY])
@@ -948,8 +965,10 @@ def _leave_shared(obj, uid) -> None:
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False):
-    """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = (),
+           _undo: bool = False):
+    """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: Blender's undo
+    or redo changed it, not the user: never a step."""
     if obj is None or obj.type != "MESH":
         return None
     uid = obj_uid(obj, create=True)
@@ -960,7 +979,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if not _edit and obj.mode != "EDIT":
         _leave_shared(obj, uid)
         shared = _shared_owner(obj, uid)
-        if shared is not None:
+        if shared is not None and shared[1] not in _from:      # two copies can name each other
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
@@ -974,8 +993,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _STATES[uid] = _STATES[ou]
                 return None
             _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
-    if obj.mode == "EDIT" and not _edit:
+            return commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
+    if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
         return None
@@ -997,6 +1016,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         full = True
         label = DYNTOPO_VISIT_LABEL
     h = _REG.history_for(uid)
+    full = full or h is not None and uid in h.loose  # what Blender's undo left is recorded too
     if h is not None and (not h.enabled or h.held()):
         return None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
@@ -1035,7 +1055,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 bpy.data.meshes.remove(src)
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
-    if step is None:
+    if step is None and h is not None and full:
+        h.settle(uid, st)                    # the mesh is what its state says again
+    if step is None or h is not None and not native and datarec.only_left(h, uid, st, step):
         return None
     was = bool(_DYN_LAST.get(uid))
     if dyn or was:                           # D145: going back and forward puts Dyntopo on or off with it
@@ -1043,21 +1065,21 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         step.extra["dyn"] = [int(was), int(dyn)]
     _DYN_LAST[uid] = dyn
     if h is not None and native:
-        # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
-        # direction Blender went is tried first: after a step that returned to an earlier state,
-        # both neighbours can match.
-        back, fwd = (h.cursor - 1, True, -1), (h.cursor, False, 1)
-        for idx, inverse, move in ((fwd, back) if UNDO_DIRECTION[0] == "redo" else (back, fwd)):
-            near = h.step(idx)
-            if near is not None and _inverse_matches(step, near, st, inverse):
-                h.cursor += move
-                UNDO_MOVES[0] += 1
-                _apply_to_state(st, step)
-                if inverse:
-                    _LAST_UNDO_MATCH[0] = time.time()
-                _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
-                tag_redraw_all()
-                return None
+        # Native undo / redo / F9 redo moved the mesh onto a recorded state
+        vals = h.off.get(uid, st.values)
+        p = datarec.position_of(h, {uid: (st, vals, step)}, UNDO_DIRECTION[0])
+        if p is not None:
+            if p < h.cursor:
+                _LAST_UNDO_MATCH[0] = time.time()
+            h.cursor = p
+            UNDO_MOVES[0] += 1
+            st.values = vals
+            h.off.pop(uid, None)
+            _apply_to_state(st, step)
+            h.note(uid, st)
+            _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+            tag_redraw_all()
+            return None
         if uid in _WROTE and mode in RECORD_MODES:
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
@@ -1068,6 +1090,15 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # Global Undo off a jump isn't on Blender's undo). Blender's undo never records a step
             # or drops later ones: put the mesh back and say so.
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
+            return None
+        if _undo:
+            datarec.leave_loose(h, uid, st, step, obj)
+            return None
+    if h is not None and (h.away() or native and h.future_count()):
+        if not keep_later(h):
+            return None
+        step = _observe(obj, st, True, label, mode, deep=_deep) if _mr_step is None and not _edit else step
+        if step is None:
             return None
     if h is not None:
         fut = h.future_count()
@@ -1086,8 +1117,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                           "morph_target": None})
     _number(step)
     at = h.cursor
+    if uid not in h.sums:
+        h.note(uid, st)
     removed = h.push(step)
     _apply_to_state(st, step)
+    h.note(uid, st)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
@@ -1103,6 +1137,35 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     return step
 
 
+def _plays_alone(h, lo: int, hi: int) -> bool:
+    """Can entries lo to hi be crossed on the states alone, with nothing made, joined or swapped in Blender?"""
+    return not any(e.meta.get("kind") == JOIN or x.get("mesh") is not None or x.get("multires") or x.get("scene")
+                   for e in h.entries[lo:hi] for x in (e.meta.get("extra") or {},))
+
+
+def keep_later(h) -> bool:
+    """A change where no position is on screen (Blender's undo left something no step has) goes after the last step, so
+    none is cut: the states go there, Blender's data stays, and every difference is recorded from there. False: a step
+    in between can't be crossed that way, so the user is asked."""
+    n = h.future_count()
+    if n and not (_plays_alone(h, h.cursor, len(h.entries)) and h.reach()[1] == len(h.entries)):
+        for u in h.members:
+            _PENDING_TRUNCATE[u] = n
+        _ask_truncate(n)
+        return False
+    loose = set(h.loose)
+    if n:
+        states = {m: _STATES[m] for m in h.members if m in _STATES}
+        loose |= {u for u, keys in h.goto(len(h.entries), states, final=False).items() if datarec.split_keys(keys)[0]}
+        _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+    h.loose = loose                         # compared whole when it is recorded
+    h.off.clear()
+    for u in h.members:
+        datarec.forget_left(u)
+        datarec.mark(u, u in loose)
+    return True
+
+
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
     keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
     if obj.mode == "EDIT":
@@ -1113,6 +1176,8 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         ob = bpy.data.objects.get(name)
         if ob is not None:
             _write_state(ob, st, keys)
+            if (h := history_of(ob)) is not None:
+                h.loose.discard(obj_uid(ob))
             tag_redraw_all()
         return None
     # Never write meshes or switch modes inside Blender's undo handler: do it right after.
@@ -1475,6 +1540,8 @@ def _after_native_undo() -> None:
         moved = datarec.on_undo(UNDO_DIRECTION[0]) or set()
     except Exception as e:
         log.error_once(("datarec_undo", str(e)), f"data recorder error after undo: {e}", e)
+        for h in _REG.histories.values():
+            h.loose.update(m for m in h.members if m in _STATES and _STATES[m].counts)   # not looked at: written whole
     obj = _active()
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
@@ -1482,9 +1549,11 @@ def _after_native_undo() -> None:
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
-            commit(obj)
+            commit(obj, _undo=True)
     elif obj is not None and obj.type == "MESH" and obj.mode == "EDIT" and edit_steps_on(obj):
         if obj_uid(obj) in _STATES:
+            if h is not None and obj_uid(obj) in h.loose:
+                _NATIVE_PENDING.add(obj_uid(obj))      # every edit is a step here, so this one is Blender's: put back (D40)
             commit_edit(obj, "Edit")
 
 
@@ -1509,6 +1578,8 @@ def handlers_installed() -> dict:
 
 @persistent
 def on_load_post(*_a) -> None:
+    global _DRAGGED
+    _DRAGGED = None                 # a drag ends with its file
     _GEN[0] += 1
     added = ensure_handlers()
     if added:
@@ -1586,8 +1657,11 @@ History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires
 def _put_right(h, at: dict) -> None:
     """The one repair after a jump that failed: the cursor where it was before the part that failed (at, _crossings)
     and every state as Blender has it. An object that left the mesh its state is of (#156, #157) gets back the state it
-    had: Blender shows another mesh for it."""
+    had: Blender shows another mesh for it. So does one whose mesh wasn't its state's already (loose)."""
+    if h.cursor == at["cursor"]:
+        h.half &= at["half"]            # Blender has what the cursor says: nothing stays half crossed
     h.cursor = at["cursor"]
+    h.loose |= at["loose"]
     for m, st in at["states"].items():
         idb = _find_any(m)
         if idb is None:
@@ -1604,96 +1678,234 @@ OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh
                      "written, so '{owner}' keeps its changes of it")
 
 
-def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None | bool:
+def _elsewhere(owner: str, ob, h, b: int, goals: dict) -> bool:
+    """#303: at the steps h just crossed (from b to its cursor) of a global jump, owner, which recorded ob's mesh
+    before the jump, isn't on that mesh: it left it already, or the jump takes it (goals: history -> position) over a
+    change of mesh made before those steps (after them, going back). The path is the order the steps were made in,
+    not the order the histories are moved in"""
+    o = find_object(owner)
+    if o is None:
+        return False
+    if o.data is not ob.data:
+        return True
+    oh = _REG.history_for(owner)
+    goal = goals.get(id(oh), oh.cursor) if oh is not None else None
+    part = [e.seq for e in h.entries[min(b, h.cursor):max(b, h.cursor)]]
+    if goal is None or goal == oh.cursor or not part:
+        return False
+    changes = [e.seq for e in oh.entries[min(goal, oh.cursor):max(goal, oh.cursor)]
+               if (e.meta.get("extra") or {}).get("mesh")]
+    return any(c < max(part) for c in changes) if goal > oh.cursor else any(c > min(part) for c in changes)
+
+
+def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False,
+                 path=None) -> MeshState | None | bool:
     """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
     the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
     D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
     of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
-    nothing is written. None: target's own state is written (nothing to merge)"""
+    nothing is written. None: target's own state is written (nothing to merge). ordered (#363): a global jump, which
+    crosses the steps of both in the order they were made, so only that object's steps up to its cursor count"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
-    if ost is None:
+    if ost is None or path is not None and _elsewhere(owner, ob, *path):
         return None
     now, old, theirs = st.light, was.arrays, ost.light
     if not st.removed and ost.counts == st.counts == was.counts and not any(
-            k not in now or k not in old or k not in theirs or not theirs[k].flags.writeable
+            k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
-            theirs[k][i] = now[k][i]
+            ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
+            ost.sums.pop(k, None)
         return ost
     h = _REG.history_for(owner)
     mine = ost.arrays
     if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
+            or h is not None and any(
+            e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries))):
         return False
     ost.set_snapshot(st.to_snapshot())
     return ost
 
 
-def _crossings(h, pos: int, states: dict, movers, at: dict):
+def _hand_over(uid: str, ob, states: dict) -> None:
+    """#303: ob crossed its change of mesh forward, so a mesh it recorded and left is the next user's from here on, as
+    the tick after that change made it: else the tick after the jump finds ob as owner of a mesh its state isn't of
+    (when the jump brings it back there) and records a switch, which drops the undone steps. And as that tick (D44),
+    the next user's state is read from the mesh, which holds every step up to here: its own is of some earlier
+    position on the path (it didn't record the mesh), and its later steps would be written from it"""
+    here = ob.data.as_pointer()
+    tracked = datarec.tracked_uids()
+    for ptr in [p for p, u in datarec._MESH_OWNER.items() if u == uid and p != here]:
+        # shortcut: walks every object per change of mesh crossed, index the users by mesh if such jumps get slow
+        users = sorted((o.name, u, o) for o in bpy.data.objects if o is not ob and o.type == "MESH"
+                       and o.data is not None and o.data.as_pointer() == ptr and (u := idmap.uid_of(o)) in tracked)
+        if users:
+            _name, new, o = users[0]
+            datarec._MESH_OWNER[ptr] = new
+            if datarec._MESH_OF.get(new) != ptr and o.mode != "EDIT":
+                st = ensure_state(o, refresh=True, force=True)
+                if new in states:
+                    states[new] = st
+                if (nh := _REG.history_for(new)) is not None:
+                    nh.note(new, st)
+                datarec._MESH_OF[new] = ptr
+        else:
+            del datarec._MESH_OWNER[ptr]
+
+
+def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
-    of the mesh it leaves, what is written after it of the mesh it starts. D233: at has the
-    cursor and the mesh state of each of movers before the part (for _owner_merge and _put_right)"""
+    of the mesh it leaves, what is written after it of the mesh it starts. #375: a change of mesh of an object whose
+    mesh steps are crossed too is a part of its own, so each mesh step is written to the mesh it was recorded on, never
+    to a later one. D233: at has what was there before the part: the cursor, the mesh state of each of movers and of
+    each object written whole (for _owner_merge and _put_right), and the marks of the history"""
     es, fwd = h.entries, pos > h.cursor
 
     def cross(to):
-        at.update(cursor=h.cursor, states=states, held={m: states[m].to_snapshot() for m in movers})
-        return at["cursor"], h.goto(to, states, join_hook=_join_hook)
-    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
-    for i in (sw if fwd else sw[::-1]):
-        yield cross(i if fwd else i + 1)
-        step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
+        at.update(cursor=h.cursor, states=states, loose=set(h.loose), half=set(h.half),
+                  held={m: states[m].to_snapshot() for m in set(movers) | h.loose & states.keys()})
+        return at["cursor"], h.goto(to, states, join_hook=_join_hook, final=final)
+    span = range(min(h.cursor, pos), max(h.cursor, pos))
+    edited = {es[i].target for i in span if es[i].meta.get("kind") != DATA}
+    kinds = {i: (es[i].meta.get("extra") or {}).get("mesh") for i in span}
+    cuts = [i for i in span if datarec.is_switch(es[i].meta) or kinds[i] and es[i].target in edited]
+    for i in (cuts if fwd else cuts[::-1]):
+        near, far = (i, i + 1) if fwd else (i + 1, i)
+        yield cross(near)
+        step, target = h.step(i) if h.cursor == near else None, es[i].target
         if step is None:
-            return                      # a step before the switch, or the switch itself, can't be crossed
-        cross(i + 1 if fwd else i)
-        target = es[i].target
+            return                      # a step before the change of mesh, or the change itself, can't be crossed
+        part = cross(far)
+        if h.cursor != far:
+            return
+        if kinds[i] != "switched":
+            yield part
+            ob = find_object(target)
+            # D230: its state is of the mesh it uses now. #303: and going back onto a mesh no other object records: it
+            # records it from here on, and its state can be of another mesh (a later change of mesh read that one), so
+            # its steps before this one would be undone from the wrong shape. The mesh holds every step up to here
+            if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
+                                   and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
+                states[target] = ensure_state(ob, refresh=True, force=True)
+                h.note(target, states[target])
+                datarec._MESH_OF[target] = ob.data.as_pointer()
+            continue
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
+            h.note(target, states[target])
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
+            _hand_over(target, ob, states)
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
     yield cross(pos)
 
 
+def _keep_open_edits(uids) -> bool:
+    """#386: the open edit of each of these objects in Edit Mode, kept as a step (a jump may leave Edit Mode). Only
+    before a jump is planned: that step drops the undone ones, so during it the plan would point past the end"""
+    found = False
+    for u in uids:
+        ob = find_object(u)
+        if ob is None or ob.mode != "EDIT":
+            continue
+        found = True
+        with suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
+        commit(ob, label="Edit Mode", mode="EDIT", full=True)
+        with suspended():
+            bpy.ops.object.mode_set(mode="EDIT")
+    return found
+
+
+WRONG_BASE_TEXT = ("Nothing was moved: {name} was changed outside Hindsight's history, "
+                   "so going to that step would have damaged it.")
+
+
+def changed_since(context, everywhere: bool) -> bool:
+    """Did Blender's undo leave something that no step has? The next jump writes it back."""
+    h = None if everywhere else history_of(_ctx_active(context))
+    return any(x.away() for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
+
+
+def _bases_right(moves, final: bool) -> bool:
+    """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
+    before the first is moved: a jump happens whole or not at all."""
+    for h, pos in moves:
+        span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+        for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
+            ob = find_object(u)
+            st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
+            if st is None:
+                continue
+            try:
+                h.check(u, st)
+            except WrongBase:
+                text = WRONG_BASE_TEXT.format(name=ob.name if ob is not None else "an object")
+                log.warn(text)
+                if final and not bpy.app.background:
+                    bpy.context.window_manager.popup_menu(lambda menu, _c: menu.layout.label(text=text),
+                                                          title="Hindsight", icon="ERROR")
+                return False
+    return True
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
-    """_jump, put right when it fails."""
+    """_jump, put right when it fails. What moved before the part that failed stays, and acc says so."""
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
     except Exception:
-        if at:
+        if "cursor" in at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
-                    _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
-                                                   "object_mode": True}, {})
+                    _jump(h, at["cursor"], final, _new_acc(), {})
             _put_right(h, at)
+            if h.cursor != at["before"]:
+                _note_moved(h, acc, at)
         raise
+
+
+def _note_moved(h, acc: dict, at: dict) -> None:
+    """Note in acc where a jump took one history: its cursor and the values before and after."""
+    before = at["before"]
+    entry = acc["hists"].setdefault(h.uid, [before, h.cursor, h._id(before), h._id(h.cursor)])
+    entry[1::2] = h.cursor, h._id(h.cursor)
+    for k, v in at["vb"].items():
+        acc["vb"].setdefault(k, v)
+    acc["va"].update({m: dict(at["states"][m].values) for m in at["tracked"] if m in at["states"]})
+    acc["wrote"] = acc["wrote"] or before != h.cursor or bool(acc["meshes"])
 
 
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
-    move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
-    pos = max(0, min(int(pos), len(h.entries)))
+    move is noted in acc instead of being pushed onto Blender's undo stack on its own; the caller
+    has kept the open edits."""
     multires.flush()
+    if acc is None:
+        if _keep_open_edits(list(h.members)):
+            pos = min(pos, len(h.entries))   # the step asked for can be one the edit dropped
+        if not _bases_right([(h, pos)], final):
+            return {}
+        acc = _new_acc()
+        try:
+            return _goto_history(h, pos, final, acc)
+        finally:                            # also when it failed on the way: what moved is one undo step
+            acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+            if final:
+                _push_jump(acc, acc["vb"], acc["va"])
+    pos = max(0, min(int(pos), len(h.entries)))
     lo, hi = h.reach()
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = _multires_stops(h, max(lo, min(pos, hi)))
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
-        own = acc is None
-        if own:
-            acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
         for p in stops:
             _goto_history(h, p, final, acc)
-        changes = _goto_history(h, pos, final, acc)
-        if own:
-            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
-                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
-            datarec.resolve_missing_refs()
-        return changes
+        return _goto_history(h, pos, final, acc)
     states = {}
     for m in list(h.members):
         ob = find_object(m)
@@ -1705,31 +1917,26 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
             continue
         if ob is not None:
-            if ob.mode == "EDIT":
-                with suspended():
-                    bpy.ops.object.mode_set(mode="OBJECT")
-                commit(ob, label="Edit Mode", mode="EDIT", full=True)
-                with suspended():
-                    bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-            if not states[m].values and m in datarec.tracked_uids() and not datarec.is_linked(ob):
-                states[m] = datarec.baseline(ob, m)     # #538: not there at opening: read before the jump writes a part
+            if not states[m].values:            # never read (it was gone when the file was opened): whole, not only
+                states[m] = datarec.baseline(ob, m)     # the few values of the steps crossed
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
-    vb = {m: dict(states[m].values) for m in tracked if m in states}
+    datarec.put_back(h)
     before = h.cursor
+    at.update(before=before, states=states, tracked=tracked,
+              vb={m: dict(states[m].values) for m in tracked if m in states})
     changes = {}
-    wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
-    pushing = final and not IN_HANDLER[0] and datarec.can_push()
-    meshes = acc["meshes"] if acc is not None else {}
+    pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
+    meshes = acc["meshes"]
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
     swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh")}
     movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
-    for b, part in _crossings(h, pos, states, movers, at):
+    for b, part in _crossings(h, pos, states, movers, at, final):
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
             ob = _find_any(target)
@@ -1742,7 +1949,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if not isinstance(ob, bpy.types.Object):
                 if data_keys:
                     datarec.write(ob, st, data_keys)
-                    wrote_data = True
                 continue
             # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
             # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
@@ -1760,11 +1966,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
-                wrote_data = True
             if not mesh_keys:
                 if relink_last:
                     datarec.write(ob, st, data_keys)
-                    wrote_data = True
                 _after_mesh_write(ob)
                 continue
             # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
@@ -1772,44 +1976,37 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="OBJECT")
-            fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
+            # in every mode: without it any undo that left the values alone was taken for this jump's (#446)
+            fp = pushing and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
-                meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
+                meshes[target] = [mesh_fingerprint(ob), None, ob.data.session_uid]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target))
+            merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target), bool(acc and acc.get("ordered")),
+                                  (h, b, acc["goals"]) if acc and "goals" in acc else None)
             if merged is not False:
+                alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
+                acc["written"].add(target)
+                if alone and final and multires.MR_KEY not in st.light:
+                    h.note(target, st)          # the snapshot's mesh, read back
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
             if fp:
-                meshes[target][1] = mesh_fingerprint(ob)
+                meshes[target][1] = mesh_fingerprint(ob) if final else None     # a drag: read once, at its end
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
-                wrote_data = True
+    for m in states:
+        datarec._STRAYED.pop(m, None)       # in Blender again
+    datarec.follow(h, before, [m for m in h.members if m not in states])
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
-    ob = find_object(h.members[0]) if h.members else None
-    object_mode = ob is None or ob.mode == "OBJECT"
-    va = {m: dict(states[m].values) for m in tracked if m in states}
-    if acc is not None:
-        entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
-        entry[1] = h.cursor
-        for k, v in vb.items():
-            acc["vb"].setdefault(k, v)
-        acc["va"].update(va)
-        acc["wrote"] = acc["wrote"] or wrote_data or bool(meshes)
-        acc["object_mode"] = acc["object_mode"] and object_mode
-    elif (wrote_data or meshes) and final and not IN_HANDLER[0] and object_mode:
-        if datarec.push_undo():
-            datarec.note_jump({h.uid: [before, h.cursor, len(h.entries)]}, vb, va, meshes)
-    if acc is None:
-        datarec.resolve_missing_refs()
+    _note_moved(h, acc, at)
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
     return changes
 
@@ -1832,8 +2029,60 @@ def stroke_running() -> bool:
     return False
 
 
+# A drag of the slider: {"acc", "pre"} of the jump its moves have made so far, so that letting go puts the whole of it
+# onto Blender's undo stack. Without that step Blender's Edit Mode undo steps name objects the drag took away: a crash
+_DRAGGED: dict | None = None
+
+
+def begin_drag() -> None:
+    global _DRAGGED
+    _DRAGGED = {}
+
+
+def _new_acc(**kw) -> dict:
+    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "written": set(), "wrote": False, **kw}
+
+
+def _push_jump(acc: dict, before: dict, after: dict) -> None:
+    """The one place a jump ends, after its last write. Blender's Edit Mode, sculpt and paint undo steps keep names
+    and changes only: undoing one, Blender takes the open data to be the newest full step plus the steps after it, and
+    doesn't check. So a jump that moved a cursor or wrote anything ends in a full step, whatever mode it is in, or Blender crashes later."""
+    if not acc["wrote"] or IN_HANDLER[0] or not datarec.can_push():
+        return
+    for uid, m in list(acc["meshes"].items()):
+        if m[1] is None:                 # written by a move of the drag, which reads no fingerprint after it
+            ob = find_object(uid)
+            if ob is None or ob.type != "MESH":
+                del acc["meshes"][uid]
+            else:
+                m[1] = mesh_fingerprint(ob)
+    ob = bpy.context.view_layer.objects.active
+    mode = ob.mode if ob is not None else "OBJECT"
+    partial = mode.startswith("EDIT") or mode == "TEXTURE_PAINT"      # there Blender pushes a step of the edit alone
+    if partial:
+        with suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
+    if datarec.push_undo():
+        datarec.note_jump(acc["hists"], before, after, acc["meshes"])
+        if multires.PUSH_REWRITES and mode == "SCULPT" and multires.active(ob) and obj_uid(ob) in acc["written"]:
+            multires.begin_visit(ob)     # only a mesh this jump wrote: strokes no step has yet stay out of the baseline
+    if partial:
+        with suspended():
+            bpy.ops.object.mode_set(mode=mode)
+
+
 def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
+    global _DRAGGED
+    try:
+        _goto(context, pos, final, compared)
+    finally:
+        if final:
+            _DRAGGED = None
+        tag_redraw_all()                     # a jump that failed too: the slider shows where it stands
+
+
+def _goto(context, pos: int, final: bool, compared: bool) -> None:
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
@@ -1853,10 +2102,19 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
         h = history_of(_ctx_active(context))
         if h is None:
             return
-        held = _leave_edit_for_push(context, final)
-        _goto_history(h, pos, final)
-        _reenter_edit(context, held)
-    tag_redraw_all()
+        acc = None if _DRAGGED is None else _DRAGGED.setdefault("acc", _new_acc())
+        held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
+        if acc is not None and _keep_open_edits(list(h.members)):
+            pos = min(pos, len(h.entries))
+        try:
+            if acc is None or _bases_right([(h, pos)], final):
+                _goto_history(h, pos, final, acc)
+        finally:
+            if acc is not None:
+                acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+                if final:
+                    _push_jump(acc, acc["vb"], acc["va"])
+            _reenter_edit(context, held)
 
 
 def _mesh_editor(ob):
@@ -1870,10 +2128,11 @@ def _mesh_editor(ob):
     return None
 
 
-def _leave_edit_for_push(context, final: bool):
+def _leave_edit_for_push(context, final: bool, keep: bool = True):
     """A jump that goes onto Blender's undo stack is pushed in Object Mode: in Edit Mode the push
     would keep only the edit mesh, and Blender's undo would later put back stale data for every
-    other object. The edit is kept as a step first (as when a jump leaves Edit Mode). Returns the
+    other object. The edit is kept as a step first (as when a jump leaves Edit Mode), unless the
+    first move of a drag has done that (keep False: the mesh is the jump's own). Returns the
     object to put back into Edit Mode after the push, or None."""
     ob = _ctx_active(context)
     if not final or IN_HANDLER[0] or not datarec.can_push() or ob is None or ob.mode != "EDIT":
@@ -1882,7 +2141,8 @@ def _leave_edit_for_push(context, final: bool):
         return None
     with suspended():
         bpy.ops.object.mode_set(mode="OBJECT")
-    commit(ob, label="Edit Mode", mode="EDIT", full=True)
+    if keep:
+        commit(ob, label="Edit Mode", mode="EDIT", full=True)
     return ob.name
 
 
@@ -2035,23 +2295,42 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
     groups = _groups(vis)
     old = _gpos(vis, groups)
-    acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
-    held = _leave_edit_for_push(context, final) if g != old else None
+    drag = _DRAGGED if _DRAGGED is not None else {}
+    acc = drag.get("acc") or _new_acc(ordered=True)
+    held = _leave_edit_for_push(context, final, keep=not acc["wrote"]) if g != old or acc["wrote"] else None
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
-    # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
-    pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
-        h = _REG.histories.get(hid)
-        if h is not None and h.cursor != cur:
-            _goto_history(h, cur, final, acc)
-    datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event, only at its first
+    pre = drag.get("pre")
+    if pre is None and (final or _DRAGGED is not None) and not IN_HANDLER[0]:
+        pre = _recorded_values()
+    if _DRAGGED is not None:
+        _DRAGGED.update(acc=acc, pre=pre)
+    moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    if _keep_open_edits({m for hid, _cur in moves for m in _REG.histories[hid].members}):
+        groups = _groups(vis)
+        old = _gpos(vis, groups)
+        moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+    # an object whose mesh isn't its cursor's is written too when its own cursor doesn't move
+    going = {hid for hid, _cur in moves}
+    moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
+                       if (h.away() or h.half) and h.uid not in going)]
+    if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
+        _reenter_edit(context, held)
+        return
+    acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
+    try:
+        for hid, cur in moves:
+            h = _REG.histories.get(hid)
+            if h is not None and (h.cursor != cur or h.away()):
+                _goto_history(h, cur, final, acc)
+    finally:                                # also when one failed: the histories before it have moved
+        acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
+        if final and pre is not None:
+            _push_jump(acc, pre, _recorded_values())
+        _reenter_edit(context, held)
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
-    if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and pre is not None:
-        if datarec.push_undo():
-            datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
-    _reenter_edit(context, held)
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
         if piv is not None:
@@ -2196,6 +2475,8 @@ def step(context, delta: int) -> bool:
     new = info["pos"] + delta
     if new < 0 or new > info["len"]:
         return False
+    global _DRAGGED
+    _DRAGGED = None             # a step is no move of a drag: one left without its end would drop an open edit
     goto(context, new, final=True)
     return True
 
@@ -2348,7 +2629,7 @@ def _mesh_steps_elsewhere(ob) -> bool:
             and any(o != ob and o.data == ob.data and holds(o) for o in bpy.data.objects))
 
 
-def _plays_alone(h, uid, lo: int, hi: int) -> bool:
+def _plays_mesh(h, uid, lo: int, hi: int) -> bool:
     """Can uid's mesh be played over entries lo to hi with nothing but its own state?"""
     for e in h.entries[lo:hi]:
         x = e.meta.get("extra") or {}
@@ -2402,7 +2683,7 @@ def _saved_mesh(h, uid, fp, n: int, left) -> MeshState | None:
         if i is None:
             continue
         end = max(n, i + 1)
-        if not _plays_alone(h, uid, min(i, c), end) or not _take(left, h.entries[min(i, c):end]):
+        if not _plays_mesh(h, uid, min(i, c), end) or not _take(left, h.entries[min(i, c):end]):
             continue
         step = h.step(i)
         if step is None:
@@ -2589,7 +2870,7 @@ def _bridge_from_backup(ob, uid, h, fp, vals, left, copy) -> dict | None:
     # crash) are played onto the copy's mesh, so they must not need more than that
     c, n = h.cursor, len(h.entries)
     extras = topo_extras_on(ob, any_size=True)
-    if c < n and (extras or len(h.members) > 1 or not _plays_alone(h, uid, c, n)):
+    if c < n and (extras or len(h.members) > 1 or not _plays_mesh(h, uid, c, n)):
         return None
     snap = copy().pop(uid, None)
     if snap is None:
@@ -2634,7 +2915,7 @@ def _fits_steps(ob, uid, h, left) -> bool:
             near = True                     # of the steps that only move something the nearest is enough
             for i in way:
                 e = h.entries[i]
-                if not _plays_alone(h, uid, i, i + 1):
+                if not _plays_mesh(h, uid, i, i + 1):
                     break                   # what lies beyond is another mesh
                 if e.target != uid or e.kind == DATA or e.kind == DELTA and not near:
                     continue
@@ -2675,7 +2956,7 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     """#459: values were changed while the position was back. Takes the position and st.values, those that were saved, to
     the end of the history, in memory only, so the step for the change cuts none. False when that can't be done."""
     c, n = h.cursor, len(h.entries)
-    if len(h.members) > 1 or h.reach()[1] < n or not _plays_alone(h, u, c, n):
+    if len(h.members) > 1 or h.reach()[1] < n or not _plays_mesh(h, u, c, n):
         return False
     if any(e.target == u and e.kind != DATA for e in h.entries[c:]):      # back from there to the mesh as it is now
         end = _bridge_from_backup(ob, u, h, mesh_fingerprint(ob), st.values, left,
@@ -2751,12 +3032,12 @@ def _ready(h, u, ob, saved, old, left) -> bool:
     """Can h go to its end by _to_the_end (ob is None: by _take_back_missing)? Takes the size of its steps off left."""
     c, n = h.cursor, len(h.entries)
     es = h.entries[c:]
-    if len(h.members) > 1 or h.held() or not _plays_alone(h, u, c, n):
+    if len(h.members) > 1 or h.held() or not _plays_mesh(h, u, c, n):
         return False
     if ob is not None and (not isinstance(saved.get(u), dict) or u not in old and any(e.kind == DATA for e in es)
                            or any(e.kind != DATA for e in es) and (ob.mode == "EDIT" or topo_extras_on(ob, any_size=True))):
         return False
-    return _take(left, es) and all(h.step(i) is not None for i in range(c, n))
+    return _take(left, es) and all(_note_names(h, i) for i in range(c, n))
 
 
 def _after_all(h, left) -> bool:
@@ -2772,23 +3053,86 @@ def _after_all(h, left) -> bool:
     return h.cursor == len(h.entries)
 
 
-def _take_back_missing(back, st) -> None:
+_NAMED: dict = {}       # filled by _note_names, emptied when the opening is done
+
+
+def _note_names(h, i) -> bool:
+    """_NAMED[h's entry i] = [(mesh, an object that uses it, did the step add that object?)]. False: it can't be read.
+    _ready reads the steps ahead anyway, and _mesh_users then doesn't unpack them again."""
+    step = h.step(i)
+    if step is None:
+        return False
+    e, out = h.entries[i], []
+    for r in step.records or ():
+        for path, (a, b) in r.changes.items():
+            if path.startswith("body:"):
+                out += [(x.get("data") if isinstance(x, dict) else None, path[5:], a is datarec.MISSING) for x in (a, b)]
+            elif path == "data":
+                out += [(x, e.target, False) for x in (a, b) if isinstance(x, str)]
+    _NAMED[e] = out
+    return True
+
+
+def _mesh_users(scene, added, left) -> dict | None:
+    """#497: {mesh: ids of the objects that use it}: those in the file, in any scene and also hidden, and those the steps
+    have since the first of added came (deleted again, or on another mesh by now). None: some of it can't be read."""
+    out: dict = {}
+    for ob in bpy.data.objects:
+        if ob.type == "MESH":
+            out.setdefault(idmap.uid_of(ob.data), set()).add(idmap.uid_of(ob))
+    added, first = set(added), len(scene.entries)
+
+    def look(h, at) -> bool:
+        new = [i for i in at if h.entries[i] not in _NAMED]
+        # a copy of left: only a limit, the steps ahead are paid for already
+        if new and not (_take(list(left), [h.entries[i] for i in new]) and all(_note_names(h, i) for i in new)):
+            return False
+        for i in at:
+            for mesh, u, came in _NAMED[h.entries[i]]:
+                out.setdefault(mesh, set()).add(u)
+                if came:
+                    added.discard(u)
+        return True
+    while added and first:
+        first -= 1
+        if not look(scene, [first]):
+            return None
+    if added:
+        return None
+    since = scene.entries[first].seq
+    for h in _REG.histories.values():
+        # a step that changes a mesh can have the change to another mesh too: its extra says so
+        if not look(h, [i for i, e in enumerate(h.entries) if e.seq > since and (
+                e.kind == DATA or (e.meta.get("extra") or {}).get("mesh"))]):
+            return None
+    return out
+
+
+def _take_back_missing(back, scene, st, left) -> None:
     """#459: objects the steps ahead added (st: their scene, at its end) aren't in the file. One step takes back their own
     steps, so that the scene's step takes them away as the step that added them has them."""
+    gone = {}
     for h in list(back):
         u, es = h.members[0], h.entries[h.cursor:]
         if not es or idmap.find(u) is not None or u not in st.values.get(("scene", "objects"), ()):
             continue
         if ("scene", f"body:{u}") not in st.values:       # deleted without Hindsight: nothing has it, its steps stay
             continue
+        gone[h] = u, es
+    meshes = any(e.kind != DATA for _u, es in gone.values() for e in es)
+    users = _mesh_users(scene, [u for u, _es in gone.values()], left) if meshes else None
+    for h, (u, es) in gone.items():
         try:
-            _take_back(h, u, es, st)
+            mesh = (st.values["scene", f"body:{u}"] or {}).get("data")
+            _take_back(h, u, es, st, alone=users is not None and users.get(mesh, set()) <= {u})
         except Exception as e:
             del back[h]                     # it stays before its steps, which is how the scene's step has it
             log.error_once(("outside_missing", str(e)), f"could not take back the steps of an object: {e}", e)
 
 
-def _take_back(h, u, es, st) -> None:
+def _take_back(h, u, es, st, alone) -> None:
+    """alone: no other object has its mesh. Else (#497) the weights and shape keys that the step which added it has can be
+    older than what its own steps start from, so they stay out."""
     was, now = {}, {}
     for i in range(h.cursor, len(h.entries)):
         for r in h.step(i).records or ():
@@ -2801,10 +3145,13 @@ def _take_back(h, u, es, st) -> None:
     step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=u, time=time.time(), kind=DATA,
                 records=[DataChange(a, u, ch) for a, ch in sorted(by.items())])
     if any(e.kind != DATA for e in es):
-        end = MeshState({}, {})
-        end.set_snapshot(st.snaps[u])
+        end, snap = MeshState({}, {}), st.snaps[u]
+        if not alone:
+            snap = Snapshot(dict(snap.counts), {k: a for k, a in snap.arrays.items()
+                                                if not k.startswith((meshio.VG_PREFIX, meshio.SK_PREFIX))})
+        end.set_snapshot(snap)
         _play_alone(h, u, end, h.cursor, len(h.entries))
-        step.kind, step.before, step.after = TOPO, end.to_snapshot(), st.snaps[u]
+        step.kind, step.before, step.after = TOPO, end.to_snapshot(), snap
     _append_outside(h, _number(step))
 
 
@@ -2862,9 +3209,13 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
             ensure_state(ob, refresh=ob.mode != "EDIT")
             outside = True
     tracked = rec.get("values") is not None and u in datarec.tracked_uids()
-    h = _REG.history_for(u)
+    mine, h = h, _REG.history_for(u)
     if h in back and not tracked and h.cursor < len(h.entries) and not _to_the_end(ob, u, h, datarec._state(u), left):
         outside = _after_all(h, left) or outside
+    if fp is not None and mine is not None and not changed and u not in datarec.tracked_uids() and datarec.left_at(mine) is None:
+        # read while it is proven to be the cursor's shape, after the history went to its end (prime reads the tracked
+        # ones next): read at the first jump, a change made in between would be taken for that shape
+        mine.note(u, refresh_state_any_mode(ob))
     if tracked:
         st = datarec._state(u)
         st.values = dict(old)
@@ -2883,7 +3234,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                     datarec._state(u).values = now
                 return outside or bool(changes)     # not changed: it stays where it is, and nothing is lost
             if back and isinstance(ob, bpy.types.Scene):
-                _take_back_missing(back, datarec._state(u))
+                _take_back_missing(back, h, datarec._state(u), left)
         if old and h is not None and h.enabled and h.held() and _values_changed(old, datarec.capture(ob)):
             _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             datarec._state(u).values = datarec.capture(ob)
@@ -2927,6 +3278,7 @@ def check_outside_changes(saved: dict) -> None:
     try:
         _check_each(saved, left, changed, copy, back, same, outside)
     finally:
+        _NAMED.clear()
         OP_GROUP[0] = was
         for h in paused:
             h.enabled = False
@@ -3102,7 +3454,7 @@ def _changed_while_paused(obj, uid) -> bool:
             if me is not None:
                 with suspended():
                     bpy.data.meshes.remove(me)
-    return st is not None and datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj), idmap.uid_of(obj)))
+    return st is not None and datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj), uid))
 
 
 def turn_on(context, obj) -> None:
