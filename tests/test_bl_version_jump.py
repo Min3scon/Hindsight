@@ -141,6 +141,33 @@ def test_a_change_right_after_a_jump_is_a_step():
         recorded(what + ", light", had, lambda: lamp.energy, was, 77.0)
 
 
+def test_a_change_two_steps_back_goes_behind_the_position():
+    """By hand (#538): two steps back in an older file, another object selected and moved. The step landed behind those
+    that were ahead and the slider stayed; it belongs behind the position, as in any other file."""
+    wrong = []
+    beta2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "beta2", "rich", "scene.blend")
+    for path in [*FILES, beta2]:
+        H.fresh()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        C.view_layer.update()
+        before, n = steps(), len(steps())
+        runtime.goto(C, n - 2, True)
+        C.view_layer.update()
+        ob = [o for o in C.view_layer.objects if idmap.uid_of(o) in datarec.tracked_uids()][-1]
+        C.view_layer.objects.active = ob
+        select()
+        ob.location.z += 2
+        C.view_layer.update()
+        datarec.finish_operation("Move")
+        got = steps()
+        h = runtime.reg().history_for(idmap.uid_of(ob))
+        if got[:-1] != before[:n - 2] or h.cursor != len(h.entries) or h.entries[-1].meta["label"] != "Move":
+            wrong.append(f"{path[-24:]}: {ob.name} moved at {n - 2} of {n}: now {len(got)} steps, "
+                         f"{len(set(before) & set(got))} of the old ones, at {h.cursor} of {len(h.entries)}: "
+                         f"{[e.meta['label'] for e in h.entries][-3:]}")
+    assert not wrong, "\n".join(wrong)
+
+
 def test_the_recorded_value_stays_when_blender_reads_it_back_differently():
     kept = 0
     for what in scenes():
