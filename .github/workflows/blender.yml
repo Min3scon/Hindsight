@@ -484,6 +484,109 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run crash --blender "${{ matrix.version }}" \
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash
+      - name: A normal quit with unsaved strokes is no crash (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          # make: strokes, save, more strokes, then Blender's own quit; check keeps the profile (the crash journal
+          # lives in the extension's user folder) and opens the file again
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run quit --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg dir=.tmp/quit
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run quit --blender "${{ matrix.version }}" \
+            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/quit
+      - name: After a crash, several objects, Edit Mode, a read-only file; a quit while paused (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for c in many other edit readonly paused; do
+            for p in make check; do
+              if [ $p = make ]; then how=--fresh; else how=--no-install; fi
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" \
+                $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg phase=$p --arg dir=.tmp/crash_more_$c || bad=1
+            done
+          done
+          exit $bad
+      - name: After a crash, Blender started with the file, as a double click does; it asks before it closes (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for c in sculpt object; do
+            for g in 0 1; do
+              f=.tmp/crash_started_$c$g
+              for p in make check; do
+                if [ $p = make ]; then how=--fresh; else how="--no-install --arg blend=$f/$c.blend"; fi
+                xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                  python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$g$p" \
+                  $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg glob=$g --arg phase=$p --arg dir=$f || bad=1
+              done
+            done
+          done
+          exit $bad
+      - name: Unsaved steps of another save are kept, and come back with it; a crash with Global Undo off (#496)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for c in aside noundo; do
+            for p in make check; do
+              if [ $p = make ]; then how=--fresh; else how=--no-install; fi
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                python tests_ui/hs_ui.py run set_aside --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$p" \
+                $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg phase=$p --arg dir=.tmp/set_aside_$c || bad=1
+            done
+          done
+          exit $bad
+      - name: The same file in two Blenders, the first one hangs and is ended (#496, #333)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=0
+          for g in 0 1; do
+            f=.tmp/two_blenders_$g
+            one() {
+              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                python tests_ui/hs_ui.py run two_blenders --blender "${{ matrix.version }}" \
+                $2 --geometry 0,0,1600,900 --timeout 300 --arg phase=$1 --arg glob=$g --arg dir=$f
+            }
+            one first --fresh & first=$!
+            for i in $(seq 200); do [ -e $f/ready ] && break; sleep 1; done
+            [ -e $f/ready ] || { echo "FAIL the first Blender was never ready"; bad=1; }
+            one second --no-install || bad=1
+            touch $f/kill
+            wait $first || bad=1
+            one after --no-install || bad=1
+          done
+          exit $bad
       - name: Crash recovery after a big Voxel Remesh written by the journal helper (R079)
         if: success() || failure()
         env:

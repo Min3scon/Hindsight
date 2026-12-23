@@ -198,6 +198,7 @@ class History:
         self.enabled = True
         self.morph_target = None
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
+        self.waits = False      # recovered steps are ahead and nobody could be shown them: a change goes after them (#496)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
     def __len__(self) -> int:
