@@ -110,5 +110,7 @@ jobs:
         if: always()
         with:
           name: play-${{ matrix.version }}-${{ matrix.part }}
-          path: .tmp/ui/person/**/console.log
+          path: |
+            .tmp/ui/person/**/result.json
+            .tmp/ui/person/**/*.png
           include-hidden-files: true

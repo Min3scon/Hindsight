@@ -87,6 +87,11 @@ class Play:
             self.trace.append(f"{str(uid)[:4]} {h.cursor}/" + ",".join(f"{e.seq}:{e.meta.get('label')}:{e.meta.get('time') or 0:.2f}" for e in h.entries))
         return out
 
+    def where(self):
+        ob, w = bpy.context.view_layer.objects.active, bpy.context.window_manager.windows
+        return (ob and (ob.name, ob.mode, ob.select_get(), ob.visible_get()), bpy.context.area and bpy.context.area.type,
+                [m.bl_idname for x in w for m in getattr(x, "modal_operators", ())], len(w))
+
     def active(self):
         ob = bpy.context.view_layer.objects.active
         h = ob and C.mod("runtime").history_of(ob)
@@ -109,7 +114,7 @@ class Play:
             return self.together(what, was)
         if {u: s[2] for u, s in was.items()} == {u: s[2] for u, s in now.items()} and \
                 sum(len(s[0]) for s in now.values()) == sum(len(s[0]) for s in was.values()):
-            return self.notes.append("noop " + what)
+            return self.notes.append(f"noop {what} {self.where()}")
         for uid, s in was.items():
             gone = [i for i in s[0][:s[1]] if i not in now.get(uid, ([],))[0]]
             if gone:
@@ -173,7 +178,8 @@ class Play:
         yield 0.5
         a = bpy.context.view_layer.objects.active
         if a is None or a.name != name:
-            self.notes.append("missed " + name)
+            self.notes.append(f"missed {name} {self.where()}")
+            d.shot("missed")
             with self.d.override():
                 bpy.ops.object.select_all(action="DESELECT")
                 ob.select_set(True)
@@ -459,6 +465,6 @@ def run(d):
         i = C.info(d)
         if i and i["len"]:
             yield from p.act("j" + ",".join(str(q) for q in (0, *range(i["len"], -1, -1), i["len"])))
-    d.note("play", {"bad": p.bad, "notes": p.notes, "trace": p.trace if p.bad or d.args.get("why") == "1" else [], "steps": sum(len(s[0]) for s in p.state().values())})
+    d.note("play", {"bad": p.bad, "notes": p.notes, "trace": p.trace, "steps": sum(len(s[0]) for s in p.state().values())})
     d.check("every step and every shape", not p.bad, p.bad)
     d.shot("end")

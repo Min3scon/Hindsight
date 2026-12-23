@@ -10,7 +10,7 @@ part, parts, version = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 only = sys.argv[4].split(",") if sys.argv[4] != "all" else None
 names = re.findall(r'"(\w+)": "', (ROOT / "tests_ui/scenarios/s_person.py").read_text(encoding="utf-8").split("\n}\n")[0])
 jobs = {"tip": [(s, g) for s in names for g in ("10" if s[0] == "p" else "1") if not only or s in only]}
-jobs["base"] = [(s, g) for s, g in jobs["tip"] if s[0] == "a" or g == str(int(s[1:]) % 2)]
+jobs["base"] = [(s, g) for s, g in jobs["tip"] ]
 end = []
 for build in sys.argv[5:]:
     tag, z = build.split("=")
@@ -30,7 +30,7 @@ for build in sys.argv[5:]:
         log = f.parent / "console.log"
         errs = [x[:200] for x in log.read_text(errors="replace").splitlines() if re.search(r"Traceback|Error|EXCEPTION|[Ss]egmentation|crash", x)] if log.is_file() else []
         print("ERRS", version, tag, s, g, len(errs), errs[:6], flush=True)
-        if p.get("trace"):
+        if p.get("trace") and (word != "OK" or only and len(only) < 3):
             print("TRACE", version, tag, s, g, " | ".join(x for i, x in enumerate(p["trace"]) if x != (p["trace"][i - 1] if i else "")), flush=True)
         end.append(f"{tag}/{s}/g{g}={word}")
 print("ALL", version, " ".join(end))
