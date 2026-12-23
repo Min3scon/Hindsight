@@ -194,7 +194,8 @@ are gone even if the setting is changed afterwards. The decision that a recovere
 counts on the journal bringing everything back when the .blend is opened. That holds only with "Unsaved steps".
 
 The cost: a session closed normally without saving also leaves its steps in the journal. They come back ahead of the
-saved state the next time the file opens, with the objects as saved. If that is unwanted, a normal close can empty the
+saved state the next time the file opens, with the objects as saved. Such a journal ends with `META {"left": true}`
+(#496); after a crash that record is missing, and the file opens at the newest step instead. If that is unwanted, a normal close can empty the
 journal; that isn't built. The `exit_pre` handler exists in bpy 5.3.0 but not 4.2.23 (measured), so 4.2 would need
 Python's `atexit`, and whether either one runs at a close and not at a crash is still to be measured.
 
