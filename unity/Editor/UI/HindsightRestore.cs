@@ -73,13 +73,17 @@ namespace Hindsight.Editor
             int from = writer.Position(sceneId);
             branch = branch ?? fromBranch;
             step = Math.Max(0, Math.Min(step, writer.StepCount(sceneId, branch)));
-            if (branch == fromBranch && step == from) return;
+            // What a script made without Undo and an undo went past is in the scene, but not in the state clicked (#522).
+            List<string> stays = HindsightSceneCapture.StaysIn(scene, writer);
+            if (branch == fromBranch && step == from && stays.Count == 0) return;
 
             SceneState current = writer.StateNow(sceneId);
             SceneState target = writer.StateAt(sceneId, branch, step, out _);
             var walkedBack = writer.ValuesWalkedBack(sceneId, fromBranch, from, branch, step);
             if (walkedBack.Count > 0) target = target.With(walkedBack);
-            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(sceneId, fromBranch, from, branch, step), scene);
+            HashSet<string> between = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
+            between.UnionWith(stays);
+            HashSet<string> touched = LeaveOut(between, scene);
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
             GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id, scene);

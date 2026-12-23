@@ -1248,6 +1248,77 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(after - 1 + " of " + after, Jumps.Position(id) + " of " + Jumps.Length(id), "after its undo");
         }
 
+        // A jump's undo and a change in one update: the change was taken for a part of the jump's undo (#522).
+        [UnityTest]
+        public IEnumerator AChangeInTheSameUpdateAsAJumpsUndoIsAStep()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 4; i++) yield return MakeObject("HS_Same" + i);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int total = Jumps.Length(id);
+            Jumps.JumpTo(id, total - 2);
+            yield return Quiet();
+            Undo.PerformUndo();
+            Transform one = GameObject.Find("HS_Same0").transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(one, "Move");
+            one.localPosition += Vector3.right;
+            yield return Quiet();
+            Assert.AreEqual(total + 1 + " of " + (total + 1), Jumps.Position(id) + " of " + Jumps.Length(id), string.Join(" ", Kinds(id)));
+        }
+
+        // A script's change without Undo leaves Unity's redo as it was, so the redo after it is still no step (#522).
+        [UnityTest]
+        public IEnumerator ARedoAfterAScriptsChangeWithoutUndoIsNoStep()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Same" + i);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int total = Jumps.Length(id);
+            Undo.PerformUndo();
+            yield return Quiet();
+            new GameObject("HS_Script");
+            yield return Quiet();
+            Assert.AreEqual(total + " of " + total, Jumps.Position(id) + " of " + Jumps.Length(id), "the script's step");
+            for (int round = 0; round < 2; round++)
+            {
+                Undo.PerformRedo();
+                yield return Quiet();
+                Assert.AreEqual(1, Named("HS_Same2"), "Unity's redo still works");
+                Assert.AreEqual(total + " of " + total, Jumps.Position(id) + " of " + Jumps.Length(id), "redo " + round + ": " + string.Join(" ", Kinds(id)));
+                Undo.PerformUndo();
+                yield return Quiet();
+                Assert.AreEqual(total, Jumps.Length(id), "undo " + round + ": " + string.Join(" ", Kinds(id)));
+                Assert.AreEqual(1, Named("HS_Script"));
+            }
+        }
+
+        // An undo of a group without a step and a change in one update: the step is the change's, and its undo goes before it (#522).
+        [UnityTest]
+        public IEnumerator AChangeInTheSameUpdateAsAnUndoWithoutAStepKeepsItsNameAndGroup()
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Same0");
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int total = Jumps.Length(id);
+            var other = ScriptableObject.CreateInstance<Other>();
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(other, "Selection Change");
+            other.value++;
+            yield return Quiet();
+            Undo.PerformUndo();
+            Transform one = GameObject.Find("HS_Same0").transform;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(one, "Move");
+            one.localPosition += Vector3.right;
+            yield return Quiet();
+            Assert.AreEqual(total + 1 + " of " + (total + 1), Jumps.Position(id) + " of " + Jumps.Length(id), "the change's step");
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(total + " of " + (total + 1), Jumps.Position(id) + " of " + Jumps.Length(id), "after its undo");
+            UnityEngine.Object.DestroyImmediate(other);
+        }
+
         // The rule (#522): an undo or redo, at any speed, moves the position and nothing else. Random histories, random bursts.
         [UnityTest]
         public IEnumerator RandomUndosAndRedosNeverAddOrRemoveAStep([Values(1, 2, 5, 17, 40, 41, 42, 43, 44, 45, 46, 47)] int seed)
@@ -1351,7 +1422,7 @@ namespace Hindsight.Editor.Tests
                 if (now != then) wrong.Add(when + ": the scene is " + now + " for " + then);
             }
 
-            string Undoable(string look) => System.Text.RegularExpressions.Regex.Replace(look, "HS_S[^H]*", "");
+            string Undoable(string look) => System.Text.RegularExpressions.Regex.Replace(look, "HS_S[^H]*", "").Trim();
 
             string Look()
             {
