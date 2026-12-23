@@ -71,7 +71,7 @@ def run(d):
             yield from d.drag(reg, C.stroke_pts(reg, k, n=9), step_wait=0.012)
             yield 0.02
         before = undone[0]
-        for n in range(10):
+        for n in range(int(d.args.get("presses", "10"))):
             d.key("Z", ctrl=True, x=x, y=y)
             yield 0.03 if t % 2 else 0.15
             if walk:

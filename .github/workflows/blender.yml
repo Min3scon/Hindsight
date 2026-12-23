@@ -108,6 +108,7 @@ jobs:
           python tests_ui/hs_ui.py build-ref 8df56b97 "$PWD/base.zip"
           python tests_ui/hs_ui.py build-ref e444d9f1 "$PWD/p500.zip"
           python tests_ui/hs_ui.py build-ref a1d3cc35 "$PWD/quick.zip"
+          python tests_ui/ablate.py
           python tests_ui/cells.py "${{ matrix.version }}" ${{ github.event.inputs.filter }}
       - uses: actions/upload-artifact@v4
         if: always()

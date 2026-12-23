@@ -17,7 +17,7 @@ def one(job):
     cmd += ["--no-install"] if z == "none" else ["--zip", z]
     for f in flags:
         if f != "perturb":
-            cmd += ["--arg", f"{f}=1"]
+            cmd += ["--arg", "presses=" + f[1:] if f[1:].isdigit() else f"{f}=1"]
     r = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
     d = pathlib.Path(".tmp/ui/undo_crash") / tag
     rounds = (d / "rounds.txt").read_text() if (d / "rounds.txt").is_file() else ""
