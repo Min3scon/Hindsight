@@ -355,7 +355,11 @@ class History:
             step = self.step(order[i])
             if step is None:
                 break
-            History._cross(e, step, forward, states, join_hook, changed)
+            try:
+                History._cross(e, step, forward, states, join_hook, changed)
+            except ValueError as err:
+                err.place = order[i]       # for the jump, which says where it stopped
+                raise
             i += 1
         return i
 

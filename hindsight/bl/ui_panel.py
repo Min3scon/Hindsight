@@ -254,10 +254,20 @@ def draw_main(layout, context, units=None):
             if everything and _tracked(obj):
                 text = NO_HISTORY_EVERYTHING
             wrap(layout, context, text, 'INFO', units)
-        _draw_everything(layout, context, obj)
-        return
-    _draw_slider(layout, context, info, units)
+    else:
+        _draw_slider(layout, context, info, units)
+    draw_strokes_elsewhere(layout, context, obj, units)
     _draw_everything(layout, context, obj)
+
+
+def draw_strokes_elsewhere(layout, context, obj, units=None):
+    """Which object's slider has the strokes on obj's shared mesh (#513). Also in the History Menu."""
+    if getattr(_scene_props(context), "use_global", False):
+        return                              # the global history has them all
+    owner = _call("strokes_elsewhere", obj)
+    if isinstance(owner, str):
+        layout.separator()
+        wrap(layout, context, f"Strokes on this shared mesh are in the history of {owner}.", 'INFO', units)
 
 
 def _everything_on() -> bool:

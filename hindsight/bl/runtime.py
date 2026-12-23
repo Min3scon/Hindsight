@@ -905,6 +905,12 @@ def edit_steps_on(obj) -> bool:
         return False
 
 
+def _has_mesh_step(uid) -> bool:
+    """uid's history holds steps of uid's own mesh (steps of its values alone don't say so, #513)."""
+    h = _REG.history_for(uid) if uid else None
+    return h is not None and any(e.target == uid and e.kind != DATA for e in h.entries)
+
+
 def _shared_owner(obj, uid):
     """D104: the object whose history records obj's mesh when obj shares it with others (a linked
     duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
@@ -917,9 +923,13 @@ def _shared_owner(obj, uid):
         o = find_object(h.members[0])
         if o is not None and o.data == me:
             return o, h.members[0]
-    if h is not None and any(e.target == uid for e in h.entries):
+    if _has_mesh_step(uid):
         return None                       # obj records this mesh itself
-    best = None
+    best, owner = None, datarec._MESH_OWNER.get(me.as_pointer())     # with Record everything that one records the mesh
+    if owner != uid and owner not in _REG.disabled and _has_mesh_step(owner):
+        o = find_object(owner)
+        if o is not None and o.data == me and o.library is None:
+            return o, owner               # the best there is: thousands of copies aren't looked through
     for o in bpy.data.objects:
         if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
             continue
@@ -927,10 +937,23 @@ def _shared_owner(obj, uid):
         ho = _REG.history_for(ou) if ou else None
         if ho is None or not ho.entries or ou in _REG.disabled:
             continue
-        key = (o.name,)
+        key = (not _has_mesh_step(ou), ou != owner, o.name)
         if best is None or key < best[0]:
             best = (key, o, ou)
-    return (best[1], best[2]) if best else None
+    if best is None or (best[0][0] and owner == uid):
+        return None                       # nobody has a step of the mesh yet, and obj is the one to record it
+    return best[1], best[2]
+
+
+def strokes_elsewhere(obj) -> str | None:
+    """The object whose slider has the strokes on obj's shared mesh, if that isn't obj's own slider (#513)."""
+    # shortcut: asked on every redraw, it looks at all objects when the mesh is shared; keep the answer if thousands of
+    # linked copies ever make the tab slow
+    uid = obj_uid(obj)
+    shared = _shared_owner(obj, uid) if uid else None
+    if shared is None or not _has_mesh_step(shared[1]) or _REG.history_for(uid) is _REG.history_for(shared[1]):
+        return None
+    return shared[0].name
 
 
 def _leave_shared(obj, uid) -> None:
@@ -941,14 +964,40 @@ def _leave_shared(obj, uid) -> None:
         return
     if obj.data.users > 1 or any(e.target == uid for e in h.entries):
         return
-    _REG.remove_object(uid)
-    _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
-                      "morph_target": h.morph_target})
+    _leave(h, uid)
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
+def _leave(h, uid) -> None:
+    _REG.remove_object(uid)
+    _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
+                      "morph_target": h.morph_target})
+
+
+def leave_for_values(h, uid) -> bool:
+    """uid is in h only through strokes on a shared mesh and gets its first step of its own values: it leaves h, so no
+    slider moves another object (#513). The strokes stay in h, on the slider of the object h is of."""
+    if h.members[0] == uid or find_object(h.members[0]) is None:
+        return False                      # with that object gone, uid's slider is the only one the strokes have
+    for i, e in enumerate(h.entries):
+        if e.target == uid:
+            return False
+        if e.meta.get("kind") == JOIN:
+            step = h.step(i)
+            if step is None or any(m["uid"] == uid for m in step.extra["members"]):
+                return False              # joined with its history: h is its own too
+    _leave(h, uid)
+    return True
+
+
+def _share_mesh(uid, owner) -> None:
+    """The mesh is the owner's, the values (location, name, modifiers) stay the object's own (#513)."""
+    mesh, mine = _STATES[owner], _STATES.get(uid)
+    _STATES[uid] = MeshState(mesh.counts, mesh.arrays, mine.values if mine is not None else None)
+
+
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False):
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _owner: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None."""
     if obj is None or obj.type != "MESH":
         return None
@@ -959,22 +1008,25 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
     if not _edit and obj.mode != "EDIT":
         _leave_shared(obj, uid)
-        shared = _shared_owner(obj, uid)
+        shared = None if _owner else _shared_owner(obj, uid)       # asked once: neither may have a mesh step yet
         if shared is not None:
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
             ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
+            mine = _REG.history_for(uid)
+            if mine is not ho and uid not in _REG.disabled and not (mine and mine.entries):   # its own steps keep their slider
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
+            if (ou not in _STATES or not _STATES[ou].counts) and uid in _STATES and _STATES[uid].counts:
+                _share_mesh(ou, uid)      # only obj has the mesh from before this stroke: without it the stroke is lost
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _share_mesh(uid, ou)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            _share_mesh(uid, ou)
+            return commit(o, label=label, mode=mode or obj.mode, full=full, _owner=True)
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1659,19 +1711,56 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
     yield cross(pos)
 
 
+def _lost_with_join(h, place: int, states: dict) -> bool:
+    """Does the step at place ask for points that a join gave its mesh and that the mesh no longer has, because the list
+    of another object on the same mesh went back past it (#499)? Any other step that doesn't fit is a fault."""
+    uid, step = h.entries[place].target, h.step(place)
+    st, ob = states.get(uid), find_object(uid)
+    if st is None or step is None or ob is None or ob.type != "MESH":
+        return False
+    need: dict = {}
+    for d in step.deltas or ():
+        domain = split_key(d.key)[1]
+        if d.idx.size and int(d.idx.max()) >= max(need.get(domain, 0), st.counts.get(domain, 0)):
+            need[domain] = int(d.idx.max()) + 1
+    if not need:
+        return False
+    lists = [(h, uid, place)]
+    for o in bpy.data.objects:
+        if o != ob and o.data == ob.data:
+            other = _REG.history_for(obj_uid(o))
+            if other is not None and other is not h:
+                lists.append((other, obj_uid(o), len(other.entries)))
+    for g, target, end in lists:
+        at = [i for i, e in enumerate(g.entries[:end]) if e.target == target and e.meta.get("kind") in (JOIN, TOPO)]
+        first = next((i for i in at if g.entries[i].meta["kind"] == JOIN), end)
+        at = [i for i in at if i >= first]                  # the join, and what changed the topology after it
+        for i in at[-1:] if g is h else at[::-1]:           # h's own last one is what the mesh has at place
+            s = g.step(i)
+            if s is not None and s.after is not None and all(s.after.counts.get(k, 0) >= n for k, n in need.items()):
+                return True
+    return False
+
+
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
-    except Exception:
+    except Exception as e:
+        place = getattr(e, "place", None)
+        lost = place is not None and _lost_with_join(h, place, at["states"])    # asked before the states are put right
         if at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
                     _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
                                                    "object_mode": True}, {})
             _put_right(h, at)
-        raise
+        if not lost:
+            raise
+        log.error_once(("jump_step", h.uid, place), f"step {place + 1} doesn't fit the mesh: {e}", e)
+        tell(WALL_TEXT.format(way="back", n=place + 1) if pos < h.cursor else WALL_TEXT.format(way="forward", n=place))
+        return {}
 
 
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
@@ -2338,12 +2427,8 @@ def _outside_step(ob, uid, st, extras: bool) -> Step:
 def _mesh_steps_elsewhere(ob) -> bool:
     """ob shares its mesh and only another object's steps hold it (D104: one mesh, one history): a change made
     outside is noted there, once."""
-    def holds(o):
-        u = obj_uid(o)
-        h = _REG.history_for(u) if u else None
-        return h is not None and any(e.target == u and e.kind != DATA for e in h.entries)
-    return (ob.data.users > 1 and not holds(ob)
-            and any(o != ob and o.data == ob.data and holds(o) for o in bpy.data.objects))
+    return (ob.data.users > 1 and not _has_mesh_step(obj_uid(ob))
+            and any(o != ob and o.data == ob.data and _has_mesh_step(obj_uid(o)) for o in bpy.data.objects))
 
 
 def _plays_alone(h, uid, lo: int, hi: int) -> bool:

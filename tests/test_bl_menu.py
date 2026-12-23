@@ -31,6 +31,7 @@ for _n in ("set_global", "set_preserve_modes", "set_morph_target", "delete_past"
     setattr(fake, _n, _rec(_n))
 fake.history_of = lambda obj: (object() if state["history"] else None)
 fake.is_recording = lambda obj: state["recording"]
+fake.strokes_elsewhere = lambda obj: None
 sys.modules["hindsight.bl.runtime"] = fake
 hb.runtime = fake
 
