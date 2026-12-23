@@ -409,6 +409,20 @@ namespace Hindsight.Editor
             Adopt(scene, ids, find);
         }
 
+        internal const string ChangedOutside = "Changed Outside This Scene";
+
+        /// <summary>A step of these assets alone, at the position now, written at once (#423). False: it could not be written.</summary>
+        internal static bool RecordAssets(string sceneId, List<AssetChange> assets, string name = ChangedOutside)
+        {
+            ISceneStepWriter writer = StepWriter ?? defaultWriter;
+            if (writer == null || LastError != null) return false;
+            var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = name };
+            step.Assets.AddRange(assets);
+            try { writer.Write(step); }
+            catch (Exception exception) { ReportCaptureError(exception); return false; }
+            return true;
+        }
+
         /// <summary>A jump or its Undo made these objects of <paramref name="scene"/> the recorded state: they become the
         /// known state without a step, and their values are read again when next needed.</summary>
         internal static void Adopt(Scene scene, ICollection<string> ids, Func<string, GameObject> find)
@@ -1142,8 +1156,8 @@ namespace Hindsight.Editor
                 }
 
                 if (settingsDirty) AddSettings(steps);
-                List<AssetChange> assets = HindsightAssetHistory.Collect();
                 Scene active = SceneManager.GetActiveScene();
+                List<AssetChange> assets = HindsightAssetHistory.Collect(IsCaptureScene(active) ? SceneIdOf(active) : null);
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
                 dirtyObjects.ExceptWith(leftOut); // not watched: a tool rewriting a left-out object would keep the poll busy
                 Remember(dirtyObjects);
