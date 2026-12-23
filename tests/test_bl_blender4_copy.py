@@ -347,6 +347,100 @@ def test_every_opening_finds_its_record_and_leaves_none_behind():
     assert not wrong, wrong
 
 
+def _off_and_on(meanwhile=lambda: None):
+    """Hindsight is turned off as when Blender quits; the next opening is a new Blender's."""
+    sys.modules["hindsight"].unregister()
+    try:
+        meanwhile()
+    finally:
+        sys.modules["hindsight"].register()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+
+
+def _two_saves_changed_without_hindsight() -> str:
+    """Two saves of a file ("older" and "newer", also as "first" and "second" of one Blender), each with a change made
+    without Hindsight after it: opening one records that change."""
+    path = opened()
+    for x, names in ((4.0, ("older", "first")), (6.0, ("newer", "second"))):
+        _step(x)
+        bpy.ops.wm.save_mainfile()
+
+        def change(x=x):
+            D.objects["O"].location.x = x + 1.0
+            bpy.ops.wm.save_mainfile()
+        _off_and_on(change)
+        for name in names:
+            shutil.copy(path, f"{path}.{name}")
+    return path
+
+
+def _drop_records(path):
+    persistence._close_journal()
+    for p in (_record(path, False), _record(path, True)):
+        if os.path.exists(p):
+            os.remove(p)
+
+
+def test_only_steps_somebody_made_are_told_as_not_brought_back():
+    path = _two_saves_changed_without_hindsight()
+    wrong = []
+    for first, then in (("older", "second"), ("newer", "older"), ("first", "second")):
+        for quits in (False, True):
+            for made in (0, 1):
+                _drop_records(path)
+                _open_as(path, first)
+                assert steps()[-1][1] == runtime.OUTSIDE_LABEL, steps()
+                if made:
+                    _step(9.0)
+                if quits:
+                    _off_and_on()
+                _open_as(path, then)
+                told = [t for _sev, t in runtime.load_notes]
+                if then == "older":
+                    bpy.ops.wm.save_mainfile()
+                    told += [t for _sev, t in runtime.load_notes if t == persistence.LOST_IN_5_TEXT]
+                    want = [persistence.LEFT_IN_5_TEXT, persistence.LOST_IN_5_TEXT] * made
+                    shutil.copy(f"{path}.{then}", path)
+                else:
+                    want = [persistence.OTHER_SAVE_TEXT] * made
+                got = [t for t in told if t in (persistence.OTHER_SAVE_TEXT, persistence.LEFT_IN_5_TEXT,
+                                                persistence.LOST_IN_5_TEXT)]
+                if got != want:
+                    wrong.append((first, then, "quit" if quits else "crash", made, [t[:40] for t in got]))
+    assert not wrong, wrong
+
+
+def test_a_record_that_holds_one_thing_done_is_used_and_stays():
+    """A jump, a cleared history, or a step after a change made without Hindsight: the record is this save's, so it is
+    the one used, also in place of another save's with a step in it."""
+    def jump():
+        runtime.global_goto(bpy.context, steps()[0][0])
+
+    def clear():
+        runtime.reset_history(bpy.context, D.objects["O"])
+    for act, kind in ((jump, "CURSOR"), (clear, "RESET"), (lambda: _step(9.0), "STEP")):
+        if kind == "STEP":
+            path = _two_saves_changed_without_hindsight()
+            _open_as(path, "newer")
+            _step(8.0)
+        else:
+            path, _made = _interrupted_in_blender_5()
+        shutil.copy(path + ".older", path + ".same")
+        _open_as(path, "older")
+        act()
+        made, held = steps(), None
+        for which in ("", "older", "older", "same"):
+            if which:
+                _open_as(path, which)
+            assert persistence._J["beside"] == path, (kind, which, "the other record is used")
+            assert steps() == made, (kind, which, len(steps()), len(made))
+            persistence.drain_journal_writer()
+            persistence._J["journal"].flush()
+            there = [r[0] for r in persistence._read_record(_record(path, True))]
+            held = held or there.count(kind)
+            assert held and there.count(kind) == held, (kind, which, there)
+
+
 def test_steps_come_back_after_a_save_with_hindsight_off():
     """Blender 4.5 goes on beside Blender 5's record; the save made without Hindsight is one both Blenders read."""
     path, _made = _interrupted_in_blender_5()
@@ -377,7 +471,9 @@ def test_removing_the_data_removes_both_records():
     assert not [p for p in (_record(path, False), _record(path, True)) if os.path.exists(p)]
 
 
-for t in (test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
+for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
+          test_a_record_that_holds_one_thing_done_is_used_and_stays,
+          test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
           test_removing_the_data_removes_both_records, test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
           test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy,

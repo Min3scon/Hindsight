@@ -680,9 +680,9 @@ def _pick_record(path, reg, older_here, older_there) -> None:
 
     def look(record) -> tuple:
         recs = _read_record(record)
-        n = len(_since_save(recs, rid))
         of_this_save = any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs)
-        return (n, 0) if of_this_save else (-1, n)          # steps of this save (-1: another's), steps of another
+        # records of this save (-1: another's), and what is lost with another save's
+        return (len(_since_save(recs, rid)), 0) if of_this_save else (-1, len(_made_since_save(recs, rid)))
     (here, left), (here_beside, left_beside) = look(own), look(beside)
     use_beside = here_beside > max(here, 0) or (older_here and here < 0)
     _J["beside"] = path if use_beside else None
@@ -712,7 +712,7 @@ def _end_beside(path) -> None:
         return              # a Save As: the first file and its journal are as they were
     lost = False
     try:
-        lost = bool(_since_save(_read_record(journal_path(path))))
+        lost = bool(_made_since_save(_read_record(journal_path(path))))
         _carry_journal(path)
         with contextlib.suppress(FileNotFoundError):
             os.remove(own)
@@ -956,6 +956,19 @@ def _since_save(recs, save_id=None) -> list:
             if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))]
 
 
+def _made_since_save(recs, save_id=None) -> list:
+    """_since_save for a warning that work is lost: without what opening the file recorded by itself, a change made
+    without Hindsight (runtime.check_outside_changes ends with META "saved"). The next opening finds that again."""
+    out, opened = [], 0
+    for r in recs:
+        out.append(r)
+        if r[0] == "SAVE" or (r[0] == "META" and r[1].get("resync")):
+            opened = len(out)
+        elif r[0] == "META" and "saved" in r[1]:
+            del out[opened:]
+    return _since_save(out, save_id)
+
+
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
@@ -1019,7 +1032,7 @@ def on_load_post(*args) -> None:
                     j.flush(fsync=False)
                     kept = True
                     _report_replay(reg)
-                elif (_since_save(recs, getattr(reg, "save_id", None))
+                elif (_made_since_save(recs, getattr(reg, "save_id", None))
                       and ("WARNING", OTHER_SAVE_TEXT) not in runtime.load_notes):
                     _note("WARNING", OTHER_SAVE_TEXT)
             except Exception as e:
