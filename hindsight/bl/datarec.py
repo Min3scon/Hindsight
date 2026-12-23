@@ -1391,6 +1391,11 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _read_back(idb, st, data_keys)
+    if isinstance(idb, bpy.types.Scene):    # #538: what came back and wasn't there when the file was opened has no
+        for uid in tracked_uids():          # values yet: without them the next change of it isn't one, or is of them all
+            back = None if _state(uid).values else idmap.find(uid)
+            if back is not None and not is_linked(back):
+                baseline(back, uid)
     _DIRTY.pop(idmap.uid_of(idb), None)
 
 
