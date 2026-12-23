@@ -319,9 +319,9 @@ namespace Hindsight.Editor
         // Objects a jump made, by instance: saving turns their own IDs into aliases of the recorded ones.
         private static readonly Dictionary<int, string> restoredObjects = new Dictionary<int, string>();
 
-        /// <summary>The loaded object with this history ID, or null.</summary>
-        internal static GameObject FindLive(string objectId)
-            => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null ? known.Target : null;
+        /// <summary>The loaded object of this scene with this history ID, or null: a jump touches no other scene's.</summary>
+        internal static GameObject FindLive(string objectId, Scene scene)
+            => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null && known.Target.scene == scene ? known.Target : null;
 
         /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
         internal static void CommitNow()
@@ -717,7 +717,8 @@ namespace Hindsight.Editor
         {
             if (writer == null) return;
             bool untitled = from.StartsWith("session:", StringComparison.Ordinal);
-            try { writer.Continue(from, to, untitled); }
+            var fresh = new FreshIds(from, to);
+            try { writer.Continue(from, to, untitled, fresh); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 Debug.LogError("Hindsight could not carry the steps of " + scene.name + " over to its new file (" + e.Message + "). They are kept in " + EngineJournalPath + ".");
@@ -736,10 +737,17 @@ namespace Hindsight.Editor
                         string before = own.Replace(to, from);
                         recorded = untitled ? SessionState.GetString("Hindsight.ObjectSession." + from + "." + instanceId, string.Empty) : writer.AliasOf(before) ?? before;
                     }
-                    if (recorded.Length > 0) writer.Alias(to, own, recorded);
+                    if (recorded.Length == 0) continue;
+                    if (!untitled)
+                    {
+                        recorded = fresh.Text(recorded);
+                        if (restoredObjects.ContainsKey(instanceId)) restoredObjects[instanceId] = recorded;
+                        if (SessionState.GetString(RestoredKey + instanceId, string.Empty).Length > 0) SessionState.SetString(RestoredKey + instanceId, recorded);
+                    }
+                    writer.Alias(to, own, recorded);
                 }
             HindsightUndoSteps.instance.Renamed(from, to);
-            HindsightRestore.Renamed(from, to);
+            HindsightRestore.Renamed(from, to, untitled ? null : fresh);
         }
 
         /// <summary>Writes a scene step (#183) in order with the object steps. Not while the scene is behind its newest step

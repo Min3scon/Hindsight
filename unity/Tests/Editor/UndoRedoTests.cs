@@ -491,6 +491,100 @@ namespace Hindsight.Editor.Tests
             Assert.IsNotNull(GameObject.Find("HS_Again1"));
         }
 
+        /// <summary>Save As: the new scene has all the steps so far, under step IDs of its own.</summary>
+        private static void AssertACopy(string from, string copy, List<Guid> steps)
+        {
+            Assert.AreEqual(steps.Count, Count(copy), "the new scene has the history so far");
+            CollectionAssert.AreEqual(Kinds(from).GetRange(0, steps.Count), Kinds(copy));
+            CollectionAssert.IsEmpty(Ids(copy).FindAll(steps.Contains), "the copy's steps have IDs of their own");
+        }
+
+        /// <summary>The branches of a scene after a restart, each as its step IDs, read with the scene's own file.</summary>
+        private static List<List<Guid>> LinesAfterARestart(string sceneId)
+        {
+            var lines = new List<List<Guid>>();
+            AfterAKill(w =>
+            {
+                foreach (string branch in w.BranchesOf(sceneId))
+                {
+                    w.MoveCursor(sceneId, branch, w.StepCount(sceneId, branch));
+                    var line = new List<Guid>();
+                    for (int i = 0; i < w.StepCount(sceneId); i++) line.Add(w.RecordAt(sceneId, i).Id);
+                    lines.Add(line);
+                }
+            });
+            return lines;
+        }
+
+        [UnityTest]
+        public IEnumerator AJumpInTheCopyLeavesTheOpenOriginalAlone()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 4; i++) yield return MakeObject("HS_Both" + i);
+            SaveAs("Original");
+            SaveAs("Copy");
+            Scene original = EditorSceneManager.OpenScene(Folder + "/Original.unity", OpenSceneMode.Additive);
+            yield return Quiet();
+            Jumps.JumpTo(HindsightSceneCapture.GetSceneIdForHistory(scene), 2);
+            yield return Quiet();
+            Assert.AreEqual(4, original.rootCount, "the original is not the scene the jump was in");
+            Assert.Less(scene.rootCount, 4, "the copy went back");
+        }
+
+        [UnityTest]
+        public IEnumerator TheCopySavedBackOverItsOriginalKeepsBothHistories()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Old" + i);
+            string original = SaveAs("BackOver");
+            SaveAs("BackOverCopy");
+            yield return MakeObject("HS_InTheCopy");
+            SaveAs("BackOverCopy");
+            scene = EditorSceneManager.OpenScene(Folder + "/BackOver.unity");
+            yield return MakeObject("HS_InTheOriginal");
+            SaveAs("BackOver");
+            List<Guid> own = Ids(original);
+            scene = EditorSceneManager.OpenScene(Folder + "/BackOverCopy.unity");
+            yield return Quiet();
+            int copied = Count(HindsightSceneCapture.GetSceneIdForHistory(scene));
+            Assert.AreEqual(original, SaveAs("BackOver"));
+
+            for (int round = 0; round < 2; round++) // the second one after the next rewrite of the journal
+            {
+                List<List<Guid>> lines = LinesAfterARestart(original);
+                Assert.IsTrue(lines.Exists(line => line.Count >= own.Count && line.GetRange(0, own.Count).TrueForAll(own.Contains)), "every step of the scene saved over");
+                Assert.IsTrue(lines.Exists(line => line.Count >= copied && !line.Exists(own.Contains)), "every step of the scene saved over it");
+                yield return MakeObject("HS_Later" + round);
+                SaveAs("BackOver");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ASaveOverASceneWhoseHistoryFileIsReadOnlyKeepsBothApartAndRecords()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Locked" + i);
+            string target = SaveAs("Locked");
+            List<Guid> own = Ids(target);
+            string file = Folder + "/Locked.hindsight";
+            System.IO.File.SetAttributes(file, System.IO.FileAttributes.ReadOnly);
+            try
+            {
+                yield return NewUntitled();
+                yield return MakeObject("HS_Over0");
+                yield return MakeObject("HS_Over1");
+                List<Guid> over = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("could not write the history file"));
+                Assert.AreEqual(target, SaveAs("Locked"));
+                List<List<Guid>> lines = LinesAfterARestart(target);
+                Assert.IsTrue(lines.Exists(line => string.Join(",", line) == string.Join(",", over)), "the new scene's steps are one line");
+                Assert.IsTrue(lines.Exists(line => string.Join(",", line) == string.Join(",", own)), "the steps of the scene saved over are another");
+                yield return MakeObject("HS_StillRecording");
+                Assert.AreEqual(over.Count + 1, Count(target), "recording goes on");
+            }
+            finally { System.IO.File.SetAttributes(file, System.IO.FileAttributes.Normal); }
+        }
+
         [UnityTest]
         public IEnumerator TheFirstSaveOfOneOfTwoOpenScenesKeepsBothHistories()
         {
@@ -530,7 +624,7 @@ namespace Hindsight.Editor.Tests
             finally { SetRecording(prefs, true); }
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start again");
             yield return Quiet();
-            CollectionAssert.AreEqual(before, Ids(second), "nothing changed while Record was off");
+            AssertACopy(saved, second, before);
             CollectionAssert.AreEqual(before, Ids(saved));
         }
 
@@ -559,7 +653,7 @@ namespace Hindsight.Editor.Tests
             List<Guid> shared = Ids(first);
             string second = SaveAs("Two");
             Assert.AreNotEqual(first, second);
-            CollectionAssert.AreEqual(shared, Ids(second), "the new scene has the history so far");
+            AssertACopy(first, second, shared);
             yield return MakeObject("HS_OnlyInTwo");
             yield return Quiet();
             Assert.AreEqual(shared.Count + 1, Count(second));
