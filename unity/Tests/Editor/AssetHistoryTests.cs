@@ -907,7 +907,7 @@ namespace Hindsight.Editor.Tests
         public IEnumerator AssetsComeBackAtEveryJumpForward([Values("one", "folder", "new", "shared")] string how)
         {
             HindsightRestore jumps = HindsightRestore.Instance;
-            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), folder = Folder + "/Ten";
+            string sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), folder = Folder + "/Ten-" + how; // its own: Unity gives a path the id of the asset deleted there before
             var texts = new Dictionary<string, string>();
             for (int i = 0; i < (how == "folder" ? 10 : 1); i++) texts[folder + "/" + i + ".txt"] = "text " + i;
             int There() => new List<string>(texts.Keys).FindAll(p => File.Exists(p) && (p.EndsWith(".meta") || File.ReadAllText(p) == texts[p])).Count;
