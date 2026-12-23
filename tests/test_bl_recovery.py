@@ -571,6 +571,12 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
                 return count(*args)
         return mock.patch.object(persistence, "_unsaved_elsewhere", counting)
 
+    @contextlib.contextmanager
+    def blind():
+        with (mock.patch.object(persist, "replay", side_effect=MemoryError),
+              mock.patch.object(persistence, "_others_steps", side_effect=MemoryError)):
+            yield
+
     full = OSError(errno.ENOSPC, "No space left on device")
     gone = []
     for how, fault in (("no fault", contextlib.nullcontext),
@@ -578,7 +584,12 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
                        ("a step of a later version in the other's record", contextlib.nullcontext),
                        ("a step of a later version in the own record", contextlib.nullcontext),
                        ("disk full", lambda: mock.patch.object(journal.Journal, "append", side_effect=full)),
-                       ("no memory", lambda: mock.patch.object(persist, "replay", side_effect=MemoryError))):
+                       ("no memory", lambda: mock.patch.object(persist, "replay", side_effect=MemoryError)),
+                       ("no memory for the record", lambda: mock.patch.object(journal, "_records",
+                                                                              side_effect=MemoryError)),
+                       ("no memory to look at it either", blind),
+                       ("a saved history of an older build that can't be read now", lambda: mock.patch.multiple(
+                           persistence, _load_registry=lambda *_a: None, SAVE_ID_PROP="none"))):
         setup()
         live, _after, path = crashed("failed_" + "".join(c for c in how if c.isalpha()))
         persistence.drain_journal_writer()
@@ -603,6 +614,14 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
             with fault(), mock.patch.object(persistence, "_left", lambda: None):
                 bpy.ops.wm.open_mainfile(filepath=path)
                 persistence.drain_journal_writer()
+            told = [t for _sev, t in runtime.load_notes if t in (persistence.NOT_NOW_TEXT, persistence.NOT_READ_TEXT)]
+            want = ([persistence.NOT_READ_TEXT] if "own" in how else
+                    [persistence.NOT_NOW_TEXT] if how in ("disk full", "no memory") else [])
+            if told != want and how != "no memory for the record":      # which can't be looked at then
+                gone.append(f"{how}: told {told}")
+            now = persistence._J["journal"]
+            if (want or "memory" in how) and now and not now.closed and journal.headers(now.path)[1:]:
+                gone.append(f"{how}: the session goes on in that record")
             there = max(sum(t == "STEP" for t, _h, _b in journal.headers(p))
                         for p in glob.glob(glob.escape(own[:-4]) + "*.hsj") if not p.endswith("-1.hsj"))
             if there < 4:
@@ -613,6 +632,44 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
             if fd is not None:
                 os.close(fd)
     assert not gone, "; ".join(gone)
+
+
+def test_steps_this_version_cannot_read_are_kept_once_and_new_ones_are_recorded():
+    """#581: a crash record with steps of a later version, opened ten times: one record is kept, the message comes each
+    time, and what is done from here on survives the next crash."""
+    setup()
+    _live, after, path = crashed("ten_times")
+    persistence.drain_journal_writer()
+    own = persistence._J["journal"].path
+    recs = [(t, h, step.with_encoding(b, 200) if t == "STEP" else b) for t, h, b in journal.headers(own, payloads=True)]
+
+    def crash():
+        with mock.patch.object(persistence, "_left", lambda: None):
+            return interrupt(path)
+
+    def kept():
+        return [n for n in (sum(t == "STEP" for t, _h, _b in journal.headers(p))
+                            for p in glob.glob(glob.escape(own[:-4]) + "*.hsj")) if n]
+    with mock.patch.object(persistence, "_left", lambda: None):
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.wm.read_homefile(use_empty=True)
+    os.remove(own)
+    with journal.Journal(own) as j:
+        for r in recs:
+            j.append(*r)
+    files = []
+    for n in range(10):
+        ob = crash()
+        assert kept() == [4], (n, kept())
+        assert ("ERROR", persistence.NOT_READ_TEXT) in runtime.load_notes, (n, runtime.load_notes)
+        files.append(len(glob.glob(glob.escape(own[:-4]) + "*")))
+    assert files[-1] == files[3], files
+    H.enter(ob, "SCULPT")
+    stroke(ob, 90, after)
+    new = seqs(ob)
+    ob = crash()
+    assert seqs(ob) == new, (seqs(ob), new)
+    assert sorted(kept()) == [1, 4], kept()
 
 
 def test_entering_a_mode_after_a_recovery_is_no_change():

@@ -71,6 +71,11 @@ _KEPT = "They are kept on this computer and come back when {} is put back under 
 OTHER_SAVE_TEXT = ("Unsaved steps of another save of this file are kept on this computer. To get them, open that save "
                    "under this name")
 OTHER_SAVE_45_TEXT = OTHER_SAVE_TEXT + " in Blender 4.5"      # which read that save in the file
+# whole in a window 1180 px wide: bringing the steps back after a crash failed (_not_back)
+NOT_NOW_TEXT = ("Unsaved steps did not come back, but are kept on this computer. Free memory or disk space, then "
+                "open this file again before you save it")
+NOT_READ_TEXT = ("Unsaved steps did not come back, but are kept on this computer. Update Hindsight, then open this "
+                 "file again before you save it")
 ELSEWHERE_TEXT = ("This file is also open in another Blender, with {n} unsaved step{s}. Save there first, or close "
                   "that Blender and open the file again here to get {them} back")
 OLDER_COPY_TEXT = ("This file was last saved in Blender 5 by an older Hindsight, so steps made there may be missing here. "
@@ -183,6 +188,21 @@ def _set_aside(blend_path: str, record: str) -> None:
                 if not os.path.getsize(kept):
                     os.remove(kept)
             break
+
+
+def _start_new(blend_path: str, j: Journal) -> Journal:
+    """The steps in j don't come back now: it is set aside, and the session goes on in a new record."""
+    with contextlib.suppress(OSError):
+        j.close()                   # ours (_J["hold"]) until it has its name
+    _set_aside(blend_path, j.path)
+    _close_journal()
+    return _open_journal(blend_path)
+
+
+def _not_back(blend_path: str, reg, e: Exception) -> None:
+    """Bringing steps back failed with e: say so if a record on this computer holds some."""
+    if any(_others_steps(p) and not journal.held(p) for p in _names(blend_path, reg)):
+        _note("ERROR", NOT_NOW_TEXT if isinstance(e, (MemoryError, OSError)) else NOT_READ_TEXT)
 
 
 def _unsaved_elsewhere(blend_path: str, reg) -> int:
@@ -1145,16 +1165,16 @@ def on_load_post(*args) -> None:
 
     recover = reg is not None and bool(path) and _recovery() == "INTERRUPTED"
     # #57: a saved history that isn't in what was opened (Blender's autosave holds no copy of it, the folder is
-    # missing) leaves the journal of that save alone, for when the .blend itself is opened; replay skips this
-    # session's records
-    held_elsewhere = reg is None and text is not None and bool(text.get(SAVE_ID_PROP))
+    # missing) or can't be read now leaves the journal of that save alone, for when the .blend itself is opened;
+    # replay skips this session's records
+    held_elsewhere = reg is None and text is not None
     if path and (older_copy or not (held_elsewhere or _J["unsaved"])):
         try:
             _pick_record(path, reg, older_copy, older_there)
         except Exception as e:
             _J["beside"] = path if older_copy else None         # not read, so not emptied either
             guard.fail("loading", e, "could not read the journal")
-    j = None
+    j = failed = None
     # D29: a file without history gets no journal until something is recorded (opened on the first
     # step); one with history, or with a journal left by an interrupted session, gets it now
     if not _J["unsaved"] and (reg is not None or (not held_elsewhere and os.path.isfile(journal_path(path)))):
@@ -1162,6 +1182,7 @@ def on_load_post(*args) -> None:
             # without recovery the journal is emptied below in any case (not kept): R067 lets it go now
             j = _open_journal(path, keep=recover, discard=not recover, reg=reg if recover else None)
         except Exception as e:
+            failed = e
             guard.fail("loading", e, "could not open the journal")
     else:
         _close_journal(remove_untitled=True)
@@ -1175,7 +1196,8 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
-                elsewhere = _unsaved_elsewhere(path, reg)
+                with contextlib.suppress(Exception):        # only a message: the steps here come back without it
+                    elsewhere = _unsaved_elsewhere(path, reg)
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
@@ -1189,14 +1211,16 @@ def on_load_post(*args) -> None:
                     _report_replay(reg)
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
-                    j.close()                   # ours (_J["hold"]) until it has its name
-                    _set_aside(path, j.path)
-                    _close_journal()
-                    j = _open_journal(path)
+                    j = _start_new(path, j)
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
-                    back = set()
+                    failed, back = e, set()
+                    record, j = j, None             # #581: never emptied with steps in it
+                    with contextlib.suppress(Exception):
+                        j = _start_new(path, record) if _others_steps(record.path) else record
+                    if j is None:
+                        _close_journal()            # nobody can say: the next step opens another
                     # replay may have changed part of the history before it failed: start again
                     # from the file alone
                     notes = list(runtime.load_notes)
@@ -1204,6 +1228,9 @@ def on_load_post(*args) -> None:
                         _keep_last_saved(text)       # format 5's parts went from Blender as they were read
                     reg = _load_registry(path, text) or Registry()
                     runtime.load_notes[:] = notes
+        if recover and failed is not None:
+            with contextlib.suppress(Exception):
+                _not_back(path, reg, failed)
 
     if j is not None and not kept:
         # A fresh session (Last saved, nothing to recover, or a journal of another save). When the
