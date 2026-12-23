@@ -34,10 +34,17 @@ def _steps():
     return sum(len(h.entries) for h in C.mod("runtime").reg().all())
 
 
+def _labels():
+    return [getattr(e, "label", "") for h in C.mod("runtime").reg().all() for e in h.entries]
+
+
 def run(d):
     folder, phase = os.path.abspath(d.args["dir"]), d.args["phase"]
     os.makedirs(folder, exist_ok=True)
-    path, kill = os.path.join(folder, "two.blend"), os.path.join(folder, "kill")
+    path, kill, ready = (os.path.join(folder, n) for n in ("two.blend", "kill", "ready"))
+    if phase != "first":
+        with open(ready) as fh:
+            saved = int(fh.read())          # steps in the file: the two strokes, and what making the sphere recorded
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
@@ -52,10 +59,13 @@ def run(d):
                 with d.override():
                     bpy.ops.wm.save_as_mainfile(filepath=path)
                 yield 0.6
+                saved = _steps()
             yield from _stroke(d, "Blob", k % 3)
-        d.check("five strokes are five steps", _steps() == 5, _steps())
+        d.check("three strokes after the save are three steps", _steps() == saved + 3 and saved >= 2, (saved, _labels()))
         yield 0.5
-        open(os.path.join(folder, "ready"), "w").close()
+        with open(ready + ".new", "w") as fh:
+            fh.write(str(saved))
+        os.replace(ready + ".new", ready)
         yield from _until(kill)
         d.crash_now()
     shown, check = [], C.mod("selfcheck")
@@ -70,12 +80,12 @@ def run(d):
         d.check("the other Blender's three steps are named, once",
                 [t for t in shown if "another Blender, with 3 unsaved steps" in t] == shown and len(shown) == 1, shown)
         d.check("no word of a crash and no lasting note while it lives", not notes, notes)
-        d.check("only the saved steps are here", _steps() == 2, _steps())
+        d.check("only the saved steps are here", _steps() == saved, (saved, _labels()))
         open(kill, "w").close()
     else:
         d.check("the first one's three steps are back, with the message after a crash",
-                _steps() == 5 and any("unexpectedly" in t and "3 unsaved steps were brought back" in t for t in notes),
-                (_steps(), notes))
+                _steps() == saved + 3 and any("unexpectedly" in t and "3 unsaved steps were brought back" in t for t in notes),
+                (saved, _labels(), notes))
         d.check("no word of another Blender", not any("another Blender" in t for t in shown), shown)
         M._activate(d, "Blob", "WEIGHT_PAINT")
         yield 1.0
