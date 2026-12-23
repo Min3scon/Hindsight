@@ -1275,6 +1275,54 @@ namespace Hindsight.Editor.Tests
             UnityEngine.Object.DestroyImmediate(other);
         }
 
+        // A held drag, its first part a step already, dragged on and undone at once: the undo takes both parts, the redo brings
+        // both back. What a script made in the same group without Undo stays in the scene, so it stays in the history.
+        [UnityTest]
+        public IEnumerator TheRestOfAGroupUndoneBeforeItIsAStepComesBackWithTheRedo([Values(false, true)] bool script)
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Host");
+            Transform host = GameObject.Find("HS_Host").transform;
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id);
+            Undo.IncrementCurrentGroup();
+            for (int x = 1; x <= 2; x++)
+            {
+                Undo.RecordObject(host, "Move");
+                host.localPosition = Vector3.right * x;
+                if (x == 1) yield return Quiet();
+            }
+            if (script) new GameObject("HS_Script");
+            yield return null;
+            yield return null;
+            for (int round = 0; round < 2; round++)
+            {
+                Undo.PerformUndo();
+                yield return Quiet();
+                yield return Holds("undo " + round, 0, script ? first + 1 : first);
+                Undo.PerformRedo();
+                yield return Quiet();
+                yield return Holds("redo " + round, 2, script ? -1 : first + 2);
+            }
+            if (!script) Assert.AreEqual(first + 2, Jumps.Length(id), string.Join(" ", Kinds(id)));
+
+            // The scene is what its position stands for: away and back gives it again.
+            IEnumerator Holds(string when, float x, int position)
+            {
+                int at = Jumps.Position(id), objects = Named("HS_Script");
+                Assert.AreEqual(x, GameObject.Find("HS_Host").transform.localPosition.x, when);
+                Assert.AreEqual(script ? 1 : 0, objects, when);
+                if (position >= 0) Assert.AreEqual(position, at, when + ": " + string.Join(" ", Kinds(id)));
+                if (when != "redo 1") yield break; // a jump is an undo entry of its own
+                Jumps.JumpTo(id, first);
+                yield return Quiet();
+                Jumps.JumpTo(id, at);
+                yield return Quiet();
+                Assert.AreEqual(x, GameObject.Find("HS_Host").transform.localPosition.x, when + ", away and back");
+                Assert.AreEqual(objects, Named("HS_Script"), when + ", away and back");
+            }
+        }
+
         // An undo Hindsight has no step for that did change the scene still counts when it comes together with one that has.
         [UnityTest]
         public IEnumerator AnUnknownUndoInTheSameUpdateIsStillRecorded()

@@ -25,6 +25,8 @@ namespace Hindsight.Editor
         }
 
         [SerializeField] private List<Entry> entries = new List<Entry>();
+        // The undone group whose last changes had no step yet (#522): the first that Unity's redo meets, so there is only one.
+        [SerializeField] internal int rest = -1;
 
         /// <summary>The open scene got a new ID (#522): undoing a step from before still moves its cursor.</summary>
         internal void Renamed(string from, string to)
@@ -38,6 +40,7 @@ namespace Hindsight.Editor
         internal void Recorded(int group, string sceneId, int step)
         {
             entries.RemoveAll(entry => entry.undone);
+            rest = -1;
             entries.Add(new Entry { group = group, sceneId = sceneId, step = step });
             if (entries.Count > Limit) entries.RemoveRange(0, entries.Count - Limit);
         }
