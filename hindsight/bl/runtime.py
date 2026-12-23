@@ -1946,7 +1946,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             mesh_keys, data_keys = datarec.split_keys(keys)
             if data_keys and following is None:
                 following = datarec.written_again(h, goal)
-            again = following.get(target, ()) if data_keys else ()
+            again = following.get(target, frozenset()) if data_keys else frozenset()
             if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
                 ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
             if ob is None or st is None:
