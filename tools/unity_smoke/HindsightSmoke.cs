@@ -84,6 +84,21 @@ public static class HindsightSmoke
         yield return Wait(2);
         Check(Steps == saved, "the scene had " + saved + " steps and has " + Steps + " after reopening: " + Kinds() + Added(saved));
         foreach (object wait in Walk()) yield return wait;
+
+        // The history still knows the object: it alone goes back to its first step, and a new change is a step of it.
+        GameObject go = GameObject.Find("Smoke");
+        string id = HindsightSceneCapture.GetObjectIdForHistory(go);
+        var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+        int first = 1;
+        while (first <= saved && !writer.StateAt(SceneId, first, out _).Objects.ContainsKey(id)) first++;
+        Check(first < saved, "the history does not know the object " + id);
+        HindsightRestore.Instance.RestoreObject(SceneId, id, first);
+        yield return Wait(1);
+        go = GameObject.Find("Smoke");
+        Check(go != null && go.transform.position == Vector3.zero, "the object alone did not go back to its first step");
+        yield return Step(() => { Undo.RecordObject(go.transform, "Move"); go.transform.position = Vector3.one; });
+        Check(HindsightSceneCapture.GetObjectIdForHistory(go) == id, "the object has another ID after a change");
+        Check(writer.StateAt(SceneId, Steps, out _).Objects.ContainsKey(id), "the new step is not the object's");
         Pass("reopen");
     }
 

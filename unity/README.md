@@ -27,7 +27,7 @@ The first command compiles the package; search `compile.log` for `error CS` and 
 
 ### Smoke test on any Unity 6 version
 
-`python tools/unity_smoke.py <version>` (Windows, from an elevated shell, with a GPU) checks one editor version in a new project that has only this package: it compiles, records, walks back and forward, saves, exports a video, reopens, and is removed without breaking the scene. The run adds a row to `.tmp/results/unity/smoke.tsv`. A version that isn't in the Unity Hub folder is downloaded from Unity's own server (its signature is checked), installed there and removed again afterwards; the installer needs about 16 GB free while it unpacks. `--from <other version>` reopens the scene and history that version's run saved, to test files between versions.
+`python tools/unity_smoke.py <version>` (with a GPU) checks one installed editor version in a new project that has only this package: it compiles, records, walks back and forward, saves, exports a video, reopens, and is removed without breaking the scene. The run adds a row to `.tmp/results/unity/smoke.tsv`. It uses only editors that are already in the Unity Hub folder. `--from <version>` opens what that version's run saved in a second project that gets only the scene, its `.meta` and its `.hindsight` file, as when somebody passes a scene on.
 
 Only `Editor/UI/SessionId.cs` checks the Unity version (#305): object and scene ids are ints up to 6000.3 and 8 bytes from 6000.5. Use `SessionId` for them everywhere else.
 
