@@ -698,11 +698,13 @@ def _mesh_rest(me, snap, through, st=None) -> list:
                          for i in (cols.active_color_index, cols.render_color_index)]}]
 
 
-def _operation_running() -> bool:
+def _operation_running(own: bool = False) -> bool:
+    """own: only Blender's own operators count; an add-on's can run for the whole session."""
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
-                if not op.bl_idname.startswith(_PASSIVE_PREFIXES):
+                if not op.bl_idname.startswith(_PASSIVE_PREFIXES) and not (
+                        own and hasattr(bpy.types, op.bl_idname)):      # bpy.types has only those made in Python
                     return True
     except Exception:
         pass

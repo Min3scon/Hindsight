@@ -4,6 +4,9 @@ Real events: a sculpt stroke, a weight stroke, a move in Object Mode and one in 
 0 to 200 ms after the mouse button is let go (0: in the same moment), with global history off and on. Every saved file
 is copied, opened again at the end and compared with the session: the same steps, the same position, the same mesh.
 
+Then a script's save in the middle of a drag (G, a brush stroke, an extrude in Edit Mode): it makes no step of the half
+drag, and the drag is one step afterwards.
+
 HS_QUICK_ROUNDS: rounds for each kind of change and pause (2).
 """
 import hashlib
@@ -56,6 +59,62 @@ def _change(d, reg, kind, k):
         yield 0.02
     d.ev("LEFTMOUSE", "PRESS", x=x + (24 if k % 2 else -24), y=y + 9)
     d.ev("LEFTMOUSE", "RELEASE", x=x + (24 if k % 2 else -24), y=y + 9)
+
+
+def _drag_saved(d, what, tmp):
+    """Generator: a script saves in the middle of a drag. Returns the steps before, at the save and after, and
+    whether one step back and one forward give the shapes from before and after the drag."""
+    C.fresh_sphere(d, segments=48, rings=24)
+    yield 0.4
+    C.frame_view(d)
+    C.set_mode(d, {"stroke": "SCULPT", "extrude": "EDIT"}.get(what, "OBJECT"))
+    yield 0.6
+    if what == "extrude":
+        with d.override():
+            bpy.ops.mesh.select_all(action="SELECT")
+        yield 0.6
+    with d.override():
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tmp, f"drag_{what}.blend"))
+    yield 0.6
+    reg = d.view3d()[2]
+    x, y = d.region_to_win(reg, reg.width / 2, reg.height / 2)
+    ob = bpy.context.view_layer.objects.active
+    at, before = _steps(d), _shape(ob)
+    if what == "stroke":
+        gen = d.drag(reg, C.stroke_pts(reg, 1, n=9), step_wait=0.03)
+        for _ in range(6):
+            yield next(gen)
+    else:
+        d.ev("MOUSEMOVE", x=x, y=y)
+        yield 0.05
+        d.key("E" if what == "extrude" else "G", x=x, y=y)
+        yield 0.1
+        for i in range(1, 4):
+            d.ev("MOUSEMOVE", x=x + 20 * i, y=y)
+            yield 0.05
+    runs = [o.bl_idname for w in bpy.context.window_manager.windows for o in w.modal_operators]
+    with d.override():
+        bpy.ops.wm.save_mainfile()
+    mid = _steps(d)
+    if what == "stroke":
+        yield from gen
+    else:
+        yield 0.3
+        d.ev("MOUSEMOVE", x=x + 100, y=y)
+        yield 0.05
+        button = "RIGHTMOUSE" if what == "cancelled" else "LEFTMOUSE"
+        d.ev(button, "PRESS", x=x + 100, y=y)
+        d.ev(button, "RELEASE", x=x + 100, y=y)
+    yield 0.9
+    end, after, back = _steps(d), _shape(bpy.context.view_layer.objects.active), []
+    if what != "cancelled":
+        for step in (bpy.ops.hindsight.step_back, bpy.ops.hindsight.step_forward):
+            with d.override():
+                step()
+            yield 0.3
+            back.append(_shape(bpy.context.view_layer.objects.active))
+    return runs, at, mid, end, back == ([] if what == "cancelled" else [before, after]) and (
+        before == after) == (what == "cancelled")
 
 
 def run(d):
@@ -129,6 +188,14 @@ def run(d):
         t = total[use_global, kind, gap]
         d.check(f"{kind}, Ctrl+S {gap} ms after it, global {'on' if use_global else 'off'}: the step is in the file",
                 set(t) == {"right"}, t)
+    drags = []
+    for what in ("G", "cancelled", "stroke", "extrude"):
+        runs, at, mid, end, shapes = yield from _drag_saved(d, what, tmp)
+        n = at[1] + (what != "cancelled")
+        drags.append(f"{what} {runs} {at} {mid} {end} {shapes}")
+        d.check(f"a script's save in a drag ({what}): no half step, then the drag's own",
+                bool(runs) and mid == at and end == (n, n) and shapes, drags[-1])
+    d.log("DRAG OUTCOMES", "; ".join(drags))
     shutil.rmtree(tmp, ignore_errors=True)
     d.log("ALL OUTCOMES", "; ".join(f"{'global ' if g else ''}{kind} {gap} ms: "
                                     + ", ".join(f"{w} {n}" for w, n in t.items())
