@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import binascii
 import hashlib
+import itertools
 import os
 import queue
 import shutil
@@ -72,6 +73,8 @@ LEFT_IN_5_TEXT = ("Steps made in Blender 5 after its last save were found too, f
                   "when you open this file in Blender 5. Saving it here first loses them")
 LOST_IN_5_TEXT = ("The steps made in Blender 5 after its last save are lost: this file was saved here before Blender 5 "
                   "brought them back")
+TWO_LEFT_TEXT = ("Steps from two interrupted sessions were found for this save of the file. Those of the shorter one "
+                 "were not brought back. They are kept on this computer")
 _UNLISTED = [False]      # the last history read left step parts its index doesn't list: from a newer save (Blender 5's)
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
                  "to get its history back, with the steps since its last save. Saving this file over it replaces "
@@ -669,6 +672,14 @@ def _read_record(path) -> list:
         j.close()
 
 
+def _set_aside(blend_path: str, record: str) -> None:
+    """The crash record holds steps this opening doesn't bring back: it is kept under a name no Blender writes to (as in
+    #496). Can't it be renamed (a scanner holds it), it stays where it is."""
+    kept = (f"{journal_path(blend_path, False)[:-4]}-kept{n}.hsj" for n in itertools.count(1))
+    with contextlib.suppress(OSError):
+        os.rename(record, next(k for k in kept if not os.path.exists(k)))
+
+
 def _pick_record(path, reg, older_here, older_there) -> None:
     """#451: Blender 4.5 can read an older save in a .blend than Blender 5 does (older_there; older_here: it just did),
     so a .blend can have two crash journals: its own, and the one beside it. The session goes on with the one that holds
@@ -680,21 +691,22 @@ def _pick_record(path, reg, older_here, older_there) -> None:
 
     def look(record) -> tuple:
         recs = _read_record(record)
+        made = _made_since_save(recs, rid)
         of_this_save = any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs)
-        # records of this save (-1: another's), and what is lost with another save's
-        return (len(_since_save(recs, rid)), 0) if of_this_save else (-1, len(_made_since_save(recs, rid)))
+        return len(made) if of_this_save else -1, made        # -1: another save's
     (here, left), (here_beside, left_beside) = look(own), look(beside)
     use_beside = here_beside > max(here, 0) or (older_here and here < 0)
     _J["beside"] = path if use_beside else None
-    if use_beside:
-        left_beside = left
-    if older_there and use_beside == older_here and (use_beside or here_beside < 0):
-        if older_here and left_beside:
+    used = left_beside if use_beside else left
+    other, of_other, left = (own, here, left) if use_beside else (beside, here_beside, left_beside)
+    if older_there and use_beside == older_here and of_other < 0:
+        if older_here and left:
             _note("WARNING", LEFT_IN_5_TEXT)
         return
-    if left_beside:
-        _note("WARNING", OTHER_SAVE_TEXT)
-    if use_beside:
+    if left and (of_other < 0 or left != used[:len(left)]):       # else the record in use holds them too
+        _note("WARNING", OTHER_SAVE_TEXT if of_other < 0 else TWO_LEFT_TEXT)
+        _set_aside(path, other)
+    elif use_beside:
         Journal(own, discard=True).close()          # emptied, not removed: another Blender may have it open
     else:
         with contextlib.suppress(FileNotFoundError):
@@ -706,6 +718,7 @@ def _end_beside(path) -> None:
     over that file, the steps in its journal have nothing left to come back onto, and the user is told."""
     if not _J["beside"]:
         return
+    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != LEFT_IN_5_TEXT]
     own = journal_path(path)
     first, _J["beside"] = _J["beside"], None
     if not _same_path(first, path):
@@ -718,7 +731,6 @@ def _end_beside(path) -> None:
             os.remove(own)
     except Exception as e:
         guard.fail("saving", e, "journal error on save")
-    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != LEFT_IN_5_TEXT]
     if lost:
         _note("WARNING", LOST_IN_5_TEXT)
 

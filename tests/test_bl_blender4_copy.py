@@ -3,6 +3,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 both; nothing brings that copy up to date. Blender 4.5 lays the copy over the custom properties when it opens the file
 again: every step made in Blender 5 was gone. Hindsight's own properties must not be in that copy."""
 import contextlib
+import glob
 import shutil
 import tempfile
 
@@ -326,8 +327,10 @@ def test_a_save_under_another_name_leaves_the_crash_record():
     _step(7.0)
     other = os.path.join(os.path.dirname(path), "other.blend")
     shutil.copy(_record(path, False), _record(other, False))        # saved over a file with a crash record of its own
+    assert persistence.LEFT_IN_5_TEXT in _told(), _told()
     bpy.ops.wm.save_as_mainfile(filepath=other)
     assert "are lost" not in _told(), _told()
+    assert persistence.LEFT_IN_5_TEXT not in _told(), "said of the new file, which has no such steps"
     _open_as(path, "newer")
     assert steps() == made, f"{len(steps())} of {len(made)} steps"
 
@@ -423,6 +426,15 @@ def test_a_history_not_all_there_leaves_both_records():
     assert steps() == made, f"{len(steps())} of {len(made)} steps in the file as it was"
 
 
+def _kept(path) -> list:
+    """What the records hold that were set aside, not emptied."""
+    out = []
+    for p in sorted(glob.glob(glob.escape(_record(path, False)[:-4]) + "-kept*.hsj")):
+        with open(p, "rb") as fh:
+            out.append(fh.read())
+    return out
+
+
 def _record(path, beside) -> str:
     was, persistence._J["beside"] = persistence._J["beside"], path if beside else None
     try:
@@ -433,12 +445,13 @@ def _record(path, beside) -> str:
 
 # The file's own record and the one beside it: none (-), of the save that is read (t), of another save with steps (o) or
 # without (e). Then what each opening does. B: the steps come back. T: told, once, that steps belong to another save.
-# L: told that Blender 5 has steps. o, b: that record (own, beside) is another save's and stays as it was
+# L: told that Blender 5 has steps. o, b: that record (own, beside) is another save's and stays as it was. K: another
+# save's record was set aside with everything in it
 STATES = {        # 4.5 reads the older save, 5 the newer one, both read the same
-    "--": ("", "", ""),        "-t": ("B", "B", "B"),       "-o": ("T", "b", "T"),
-    "t-": ("B", "B", "B"),     "tt": ("B", "B", "B"),       "to": ("BT", "Bb", "BT"),
-    "o-": ("Lo", "T", "T"),    "ot": ("BLo", "BT", "BT"),   "oo": ("TLo", "Tb", "T"),
-    "e-": ("o", "", ""),       "et": ("Bo", "B", "B"),      "eo": ("To", "b", "T"),
+    "--": ("", "", ""),        "-t": ("B", "B", "B"),       "-o": ("T", "b", "TK"),
+    "t-": ("B", "B", "B"),     "tt": ("B", "B", "B"),       "to": ("BTK", "Bb", "BTK"),
+    "o-": ("Lo", "T", "T"),    "ot": ("BLo", "BTK", "BTK"), "oo": ("TLo", "Tb", "TK"),
+    "e-": ("o", "", ""),       "et": ("Bo", "B", "B"),      "eo": ("To", "b", "TK"),
 }
 
 
@@ -465,11 +478,9 @@ def test_every_opening_finds_its_record_and_leaves_none_behind():
     for state, row in STATES.items():
         for which, want in zip(("older", "newer", "same"), row, strict=True):
             this, other = ("older", "newer") if which == "older" else ("newer", "older")
-            persistence._close_journal()
+            _drop_records(path)
             put = {}
             for p, kind in zip((own, beside), state, strict=True):
-                if os.path.exists(p):
-                    os.remove(p)
                 if kind != "-":
                     put[p] = recs[(this, "o") if kind == "t" else (other, kind)]
                     with open(p, "wb") as fh:
@@ -482,6 +493,9 @@ def test_every_opening_finds_its_record_and_leaves_none_behind():
                 if kind in "oe" and os.path.exists(p):
                     with open(p, "rb") as fh:
                         got += name * (fh.read() == put[p])
+            kept = _kept(path)
+            got += "K" * len(kept)
+            assert all(k in put.values() for k in kept), (state, which)
             if os.path.exists(beside) and "b" not in got and persistence._J["path"] != beside:
                 got += " (left behind)"
             if got != want:
@@ -518,7 +532,7 @@ def _two_saves_changed_without_hindsight() -> str:
 
 def _drop_records(path):
     persistence._close_journal()
-    for p in (_record(path, False), _record(path, True)):
+    for p in glob.glob(glob.escape(_record(path, False)[:-4]) + "*.hsj") + [_record(path, True)]:
         if os.path.exists(p):
             os.remove(p)
 
@@ -603,6 +617,53 @@ def test_a_record_that_holds_one_thing_done_is_used_and_stays():
             assert held and there.count(kind) == held, (kind, which, there)
 
 
+def test_two_records_of_one_save_lose_no_step_without_a_word():
+    """Blender 4.5 opened the file with a change made without Hindsight in it, then the save before was put back from a
+    copy: both crash records can be of that save. The one with somebody's steps is used, whatever opening recorded in
+    the other. Have both of them steps, the shorter one is set aside and the person is told; the same steps in both are
+    not told as missing."""
+    path = opened()
+    _step(4.0)
+    bpy.ops.wm.save_mainfile()
+
+    def change():
+        bpy.ops.wm.save_mainfile()
+        for which in ("older", "newer", "same"):
+            shutil.copy(path, f"{path}.{which}")
+        D.objects["O"].location.x = 5.0
+        bpy.ops.wm.save_mainfile()
+    _off_and_on(change)
+    shutil.copy(path, path + ".changed")
+    recs, made = {}, {}
+    for kind, which, xs in (("change", "changed", ()), ("one", "newer", (9.0,)), ("two", "newer", (7.0, 8.0))):
+        _drop_records(path)
+        _open_as(path, which)
+        for x in xs:
+            _step(x)
+        persistence.drain_journal_writer()
+        persistence._J["journal"].flush()
+        with open(persistence._J["path"], "rb") as fh:
+            recs[kind], made[kind] = fh.read(), steps()
+    assert made["change"][-1][1] == runtime.OUTSIDE_LABEL, made["change"]
+    wrong = []
+    for kinds, used, kept in ((("one", "change"), "one", None), (("change", "one"), "one", None),
+                              (("one", "two"), "two", "one"), (("two", "one"), "two", "one"),
+                              (("one", "one"), "one", None)):
+        for which in ("older", "newer", "same"):
+            _drop_records(path)
+            for beside, kind in zip((False, True), kinds, strict=True):
+                with open(_record(path, beside), "wb") as fh:
+                    fh.write(recs[kind])
+            for opening in ("first", "again"):          # and again after a crash: nothing is told twice
+                _open_as(path, which)
+                told = [t for _sev, t in runtime.load_notes if "not brought back" in t]
+                got = (steps() == made[used], len(told), _kept(path) == ([recs[kept]] if kept else []))
+                if got != (True, int(kept is not None and opening == "first"), True):
+                    wrong.append((kinds, which, opening, got, [t[:50] for t in told]))
+                assert not told or told == [getattr(persistence, "TWO_LEFT_TEXT", None)], told
+    assert not wrong, wrong
+
+
 def test_steps_come_back_after_a_save_with_hindsight_off():
     """Blender 4.5 goes on beside Blender 5's record; the save made without Hindsight is one both Blenders read."""
     path, _made = _interrupted_in_blender_5()
@@ -637,6 +698,7 @@ def test_removing_the_data_removes_both_records():
 for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
           test_a_step_brought_back_before_an_outside_change_is_still_told,
           test_a_record_that_holds_one_thing_done_is_used_and_stays,
+          test_two_records_of_one_save_lose_no_step_without_a_word,
           test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
           test_removing_the_data_removes_both_records, test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
           test_the_history_is_held_once_after_opening, test_an_appended_object_brings_no_second_id,
