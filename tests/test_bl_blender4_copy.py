@@ -2,6 +2,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 """Blender 5 copies the custom properties of a file from Blender 4 into its system properties when it reads it and saves
 both; nothing brings that copy up to date. Blender 4.5 lays the copy over the custom properties when it opens the file
 again: every step made in Blender 5 was gone. Hindsight's own properties must not be in that copy."""
+import contextlib
 import shutil
 import tempfile
 
@@ -9,7 +10,7 @@ import bpy
 
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import cleanup, idmap, persistence, prefs, runtime
+from hindsight.bl import cleanup, guard, idmap, persistence, prefs, rigmark, runtime
 from hindsight.bl.adapters.idprops import _sys_group
 from hindsight.core.types import SETTINGS
 
@@ -118,6 +119,59 @@ def test_an_appended_object_brings_no_second_id():
         assert idmap.UID_PROP in x.keys() and idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
 
 
+def test_second_copies_an_older_build_saved_go_from_every_datablock():
+    """An older Hindsight opened a file from Blender 4 in Blender 5 and saved it: the copies are in the file."""
+    if bpy.app.version < (5, 0, 0):
+        return
+    real, cleanup.drop_second_copies = cleanup.drop_second_copies, lambda *_a: None
+    keys = [getattr(persistence, n + "_PROP") for n in (
+        "DATA", "DATA_BIN", "SAVE_ID", "PARTS", "SIDECAR", "SAVED_IN", "UNREADABLE", "UNREADABLE_PARTS")]
+    try:
+        path = opened()
+        with D.libraries.load(FILE, link=True) as (_there, get):
+            get.objects = ["O"]
+        bpy.context.scene.collection.objects.link(get.objects[0])
+        for x in (D.objects["O"], D.objects["O"].data, D.materials.new("M")):
+            x.use_fake_user = True
+            _sys_group(x, True)[idmap.UID_PROP] = "old"
+        _sys_group(D.objects["O"], True)[rigmark.RIG_PROP] = "old"
+        for k in keys:
+            _sys_group(D.texts[persistence.TEXT_NAME], True)[k] = "old"
+        bpy.ops.wm.save_mainfile()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        assert len(_left(keys)) >= len(keys) + 4, _left(keys)
+    finally:
+        cleanup.drop_second_copies = real
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert any(o.library for o in D.objects) and not _left(keys), _left(keys)
+
+    @bpy.app.handlers.persistent
+    def no_history(*_args):
+        D.texts.remove(D.texts[persistence.TEXT_NAME])
+    bpy.app.handlers.load_post.insert(0, no_history)
+    try:
+        bpy.ops.wm.open_mainfile(filepath=FILE)
+    finally:
+        bpy.app.handlers.load_post.remove(no_history)
+    assert D.version[0] == 4 and not _left(keys), _left(keys)
+
+
+def _left(keys) -> list:
+    return [(x.name, k) for col in cleanup._id_collections() for x in col if x.library is None
+            for k in (*keys, idmap.UID_PROP, rigmark.RIG_PROP) if k in (_sys_group(x) or {}).keys()]
+
+
+def test_append_into_an_opened_file_brings_no_second_id():
+    opened()
+    there = set(D.objects)
+    with contextlib.suppress(RuntimeError):         # Blender reports the name it doesn't find, and appends the other
+        bpy.ops.wm.append(directory=os.path.join(FILE, "Object") + os.sep, files=[{"name": "Not there"}, {"name": "O"}])
+    new = [o for o in D.objects if o not in there]
+    assert len(new) == 1, new
+    for x in (new[0], new[0].data):
+        assert idmap.UID_PROP not in (_sys_group(x) or {}).keys(), x
+
+
 def test_only_hindsights_own_keys_go():
     if bpy.app.version < (5, 0, 0):
         return
@@ -142,9 +196,11 @@ def test_blender_45_says_when_it_may_have_an_older_copy():
     def newer_part(*_args):         # what Blender 4.5 leaves of a newer save: a step part the older index doesn't list
         D.texts[persistence.TEXT_NAME][persistence.PARTS_PROP]["f" * 32] = {"0": b"steps"}
     try:
-        for seen in (False, True):
+        for seen in (False, True, False):
             if seen:
                 bpy.app.handlers.load_post.insert(0, newer_part)
+            elif newer_part in bpy.app.handlers.load_post:
+                bpy.app.handlers.load_post.remove(newer_part)
             bpy.ops.wm.open_mainfile(filepath=path)
             told = " ".join(t for _sev, t in runtime.load_notes)
             assert "may be missing" in told and ("Don't save" in told) == seen, (seen, told)
@@ -166,6 +222,9 @@ def test_blender_45_says_when_it_may_have_an_older_copy():
         if wrote:
             text[persistence.SAVED_IN_PROP] = wrote
         assert persistence._may_be_older_copy(text, here, saved_by) == told, (wrote, here, saved_by)
+    for k in persistence._STORED:
+        text.pop(k, None)
+    assert not persistence._may_be_older_copy(text, b45, b53), "no history in it, so none can be older"
 
 
 def test_blender_45_reads_the_history_whatever_saved_in_holds():
@@ -265,7 +324,9 @@ def test_a_save_under_another_name_leaves_the_crash_record():
     path, made = _interrupted_in_blender_5()
     _open_as(path, "older")
     _step(7.0)
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.path.dirname(path), "other.blend"))
+    other = os.path.join(os.path.dirname(path), "other.blend")
+    shutil.copy(_record(path, False), _record(other, False))        # saved over a file with a crash record of its own
+    bpy.ops.wm.save_as_mainfile(filepath=other)
     assert "are lost" not in _told(), _told()
     _open_as(path, "newer")
     assert steps() == made, f"{len(steps())} of {len(made)} steps"
@@ -279,6 +340,87 @@ def test_blender_45_brings_back_its_own_steps_in_an_older_copy():
     made = steps()
     _open_as(path, "older")
     assert steps() == made, f"{len(steps())} of {len(made)} steps: the crash record is of this very save"
+
+
+def test_a_save_that_keeps_the_last_history_keeps_the_steps_of_blender_45():
+    path, _made = _interrupted_in_blender_5()
+    _open_as(path, "older")
+    _step(7.0)
+    made, real = steps(), persistence.persist.registry_to_format5
+
+    def full(*_a, **_k):
+        raise MemoryError("planted")
+    persistence.persist.registry_to_format5 = full
+    try:
+        bpy.ops.wm.save_mainfile()
+    finally:
+        persistence.persist.registry_to_format5 = real
+    assert persistence.KEPT_LAST_SAVE_TEXT in _told(), _told()
+    shutil.copy(path, path + ".older")
+    _open_as(path, "older")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps after a crash since that save"
+
+
+def test_blender_45_keeps_out_of_the_files_own_record():
+    path, made = _interrupted_in_blender_5()
+    real = persistence._read_record
+
+    def broken(_path):
+        raise OSError("planted")
+    guard._FAILED.clear()
+    persistence._read_record = broken
+    try:
+        _open_as(path, "older")
+        assert "loading" in [n for n, _label, _text, _t in guard.failed()], "not told that the record can't be read"
+    finally:
+        persistence._read_record = real
+        guard._FAILED.clear()
+    _step(7.0)
+    _open_as(path, "newer")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps of Blender 5 after its record couldn't be read"
+
+    _drop_records(path)
+    _open_as(path, "older")
+    _step(8.0)
+    in_45 = steps()
+    _open_as(path, "newer")
+    assert persistence.OTHER_SAVE_TEXT not in _told(), _told()
+    _open_as(path, "older")
+    assert steps() == in_45, f"{len(steps())} of {len(in_45)} steps of Blender 4.5 after Blender 5 opened the file"
+
+
+def test_a_history_not_all_there_leaves_both_records():
+    path, made = _interrupted_in_blender_5()
+    shutil.copy(path + ".newer", path + ".same")
+    own, beside = _record(path, False), _record(path, True)
+    _open_as(path, "older")
+    _step(9.0)
+    gone = [None]
+
+    @bpy.app.handlers.persistent
+    def damage(*_args):
+        text = D.texts[persistence.TEXT_NAME]
+        for k in gone[0]:
+            text.pop(k, None)
+        if len(gone[0]) > 1:
+            text[persistence.SAVE_ID_PROP] = "older"
+    # an autosave without its parts, and one of an older build: a save id and no history (#57)
+    for gone[0] in ((persistence.PARTS_PROP,), (persistence.DATA_PROP, persistence.DATA_BIN_PROP, persistence.PARTS_PROP)):
+        for which in ("same", "older"):
+            persistence._close_journal()
+            was = [open(p, "rb").read() for p in (own, beside)]
+            bpy.app.handlers.load_post.insert(0, damage)
+            try:
+                _open_as(path, which)
+            finally:
+                bpy.app.handlers.load_post.remove(damage)
+            persistence._close_journal()
+            if which == "same":
+                assert [open(p, "rb").read() for p in (own, beside)] == was, (gone[0], "a record was changed")
+            else:
+                assert persistence.LEFT_IN_5_TEXT in _told(), (gone[0], _told())
+    _open_as(path, "newer")
+    assert steps() == made, f"{len(steps())} of {len(made)} steps in the file as it was"
 
 
 def _record(path, beside) -> str:
@@ -381,6 +523,26 @@ def _drop_records(path):
             os.remove(p)
 
 
+def test_a_step_brought_back_before_an_outside_change_is_still_told():
+    path = _two_saves_changed_without_hindsight()
+    _drop_records(path)
+    _open_as(path, "first")
+    _step(9.0)
+    mine = steps()
+
+    @bpy.app.handlers.persistent
+    def moved(*_args):
+        D.objects["O"].location.y += 5.0
+    bpy.app.handlers.load_post.insert(0, moved)
+    try:
+        _open_as(path, "first")
+    finally:
+        bpy.app.handlers.load_post.remove(moved)
+    assert steps()[:-1] == mine and steps()[-1][1] == runtime.OUTSIDE_LABEL, steps()
+    _open_as(path, "second")
+    assert persistence.OTHER_SAVE_TEXT in _told(), _told()
+
+
 def test_only_steps_somebody_made_are_told_as_not_brought_back():
     path = _two_saves_changed_without_hindsight()
     wrong = []
@@ -467,11 +629,13 @@ def test_removing_the_data_removes_both_records():
     path, _made = _interrupted_in_blender_5()
     _open_as(path, "older")
     _step(7.0)
+    os.remove(_record(path, False))         # as where each Blender version has a folder of its own for the records
     cleanup.remove()
     assert not [p for p in (_record(path, False), _record(path, True)) if os.path.exists(p)]
 
 
 for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
+          test_a_step_brought_back_before_an_outside_change_is_still_told,
           test_a_record_that_holds_one_thing_done_is_used_and_stays,
           test_every_opening_finds_its_record_and_leaves_none_behind, test_steps_come_back_after_a_save_with_hindsight_off,
           test_removing_the_data_removes_both_records, test_steps_made_in_blender_5_are_there_in_blender_45, test_a_copy_made_in_blender_5_keeps_its_own_id,
@@ -479,6 +643,9 @@ for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
           test_only_hindsights_own_keys_go, test_blender_45_says_when_it_may_have_an_older_copy,
           test_blender_45_reads_the_history_whatever_saved_in_holds, test_blender_45_leaves_the_crash_record_of_blender_5,
           test_a_save_in_blender_45_says_what_it_drops, test_a_save_under_another_name_leaves_the_crash_record,
-          test_blender_45_brings_back_its_own_steps_in_an_older_copy):
+          test_blender_45_brings_back_its_own_steps_in_an_older_copy,
+          test_second_copies_an_older_build_saved_go_from_every_datablock, test_append_into_an_opened_file_brings_no_second_id,
+          test_a_save_that_keeps_the_last_history_keeps_the_steps_of_blender_45,
+          test_blender_45_keeps_out_of_the_files_own_record, test_a_history_not_all_there_leaves_both_records):
     H.run(t)
 H.finish()
