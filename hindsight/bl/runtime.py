@@ -2782,7 +2782,9 @@ def _back_together(saved, changed, left, same) -> dict:
             old.add(u)
             if not differs:
                 try:
-                    was, now = _saved_values(rec), datarec.capture(ob)
+                    was = _saved_values(rec)
+                    datarec._state(u).values = dict(was)     # a kept datablock is compared with its record there (D156)
+                    now = datarec.capture(ob)
                     differs = _values_changed(was, now)
                     if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now):
                         same.add(u)
