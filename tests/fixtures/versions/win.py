@@ -28,6 +28,7 @@ def make():
     json.dump(w, open(D + "/want.json", "w")); bpy.ops.wm.save_as_mainfile(filepath=D + "/s.blend"); yield 1
     print("OUTCOMES make", WHAT, "moved", off(w["0"], w["1"]), off(w["1"], w["2"]), "sculpt/object", off(w["2"], w["end"]), "steps", list(steps().values()))
 def look():
+    H.fresh(); yield 1
     bpy.ops.wm.open_mainfile(filepath=D + "/s.blend"); yield 2
     ob = mesh(); C.view_layer.objects.active = ob; yield 1
     w = json.load(open(D + "/want.json")); first = steps(); brushes = set(b.name for b in bpy.data.brushes); vis = runtime._visible_uids(); n = len(runtime._groups(vis)); r = []
