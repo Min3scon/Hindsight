@@ -226,7 +226,7 @@ namespace Hindsight.Editor
             foreach (Branch b in had.Branches.Values)
             {
                 List<string> origins = b.Metas.ConvertAll(Meta.OriginOf);
-                if (b.Steps.Count > 0 && !lines.Exists(line => BeginsWith(line.Key, line.Value, b, origins))) names[b.Id] = Guid.NewGuid().ToString("N");
+                if (!lines.Exists(line => BeginsWith(line.Key, line.Value, b, origins))) names[b.Id] = Guid.NewGuid().ToString("N");
             }
             CopyBranches(had, h, to, names, null);
             scenes[to] = h;
@@ -238,10 +238,17 @@ namespace Hindsight.Editor
 
         /// <summary>Whether <paramref name="line"/> begins with all of <paramref name="b"/>: copies of the same steps in the same
         /// order, none emptied that <paramref name="b"/> still has, and a jump gets as far in it. Opening and closing a scene
-        /// changes nothing in it, so those steps may differ, but not the first: it says both start from the same scene. In doubt it doesn't.</summary>
+        /// changes nothing in it, so those steps may differ, but not the first: it says both start from the same scene. In doubt it doesn't.
+        /// Without a step, as after clearing the history, <paramref name="b"/> is the state recorded then: a jump in the line gives the same one.</summary>
         // shortcut: a line that differs only behind a common beginning is kept whole, the beginning twice; sharing it needs that line's object IDs in the rest.
         private static bool BeginsWith(Branch line, List<string> lineOrigins, Branch b, List<string> origins)
         {
+            if (b.Steps.Count == 0)
+            {
+                Checkpoint state = b.Checkpoints.FindLast(Undamaged);
+                return state == null || line.Checkpoints.Exists(c => c.Raw == state.Raw && c == line.Checkpoints.FindLast(o => o.Step == c.Step && Undamaged(o))
+                    && FreshIds.Without(Codec.Decompress(c.Blob, c.Raw)) == FreshIds.Without(Codec.Decompress(state.Blob, state.Raw)));
+            }
             if (line.Steps.Count == 0 || origins[0] != lineOrigins[0] || AdoptedAfterClosing(b)) return false;
             var places = new int[b.Steps.Count + 1]; // how many steps of the line hold the first i of b
             int at = 0;
@@ -616,5 +623,16 @@ namespace Hindsight.Editor
         public string Text(string text) => ObjectId.Replace(text, m => m.Groups[1].Value + Of(m.Groups[2].Value));
 
         public byte[] Bytes(byte[] bytes) => OneToOne.GetBytes(Text(OneToOne.GetString(bytes)));
+
+        /// <summary>The payload with its IDs numbered in the order they come in: the same for a copy and what it is a copy of.</summary>
+        public static string Without(byte[] bytes)
+        {
+            var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+            return ObjectId.Replace(OneToOne.GetString(bytes), m =>
+            {
+                if (!seen.TryGetValue(m.Groups[2].Value, out string number)) seen[m.Groups[2].Value] = number = seen.Count.ToString("x32");
+                return m.Groups[1].Value + number;
+            });
+        }
     }
 }
