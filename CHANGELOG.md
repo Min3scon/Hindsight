@@ -85,6 +85,13 @@ Faster and lighter:
 
 Fixed:
 
+- Changing a mesh without Hindsight (the add-on off, another computer, a script) no longer deletes that object's steps when you open and save the file. If the last recorded mesh can still be had, the change is one more step and you can go back over it; if not, the earlier steps stay in the file behind a step "Changed outside Hindsight" that can't be crossed. A note tells you which of the two it is. Each object is compared by itself, also one that was renamed meanwhile, so one whose saved notes can't be read no longer holds up the others. A file saved before beta 2 has no such notes: its steps stay usable as long as the mesh still fits them.
+- Steps that can't be reached any more are shown as such: greyed out in the step list with the reason in the tooltip, grey on the slider, and a jump that has to stop says why in the status bar.
+- Pausing a recording and changing the object no longer loses anything: when you resume, save or move the slider, what you changed while paused becomes one step at the end, and the later steps stay. This also holds for every object of a joined history, for Edit Mode and Multires, and after Blender's own undo.
+- Clear history and Delete earlier steps ask first, with the number of steps and the object's name.
+- A jump that breaks off half way (a damaged step, not enough memory) takes the object back to where it was, so the step list and the mesh agree, as long as there is memory for that.
+- Record everything: when there isn't enough memory to record a change beside a step that gave the object another mesh, the change waits and is tried again, and you are told once. Before, Record everything was off for the rest of the session.
+- Blender could close by itself when the number of steps changed while the step slider was in use: in the header's open popover, under the mouse, in a drag or while typing a number.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.
@@ -102,6 +109,8 @@ Fixed:
 - Crash recovery keeps one operation on several objects whole, and handles a crash in the middle of a join.
 - Saving while recording is paused on an object that changed adds one step for those changes, so going back later starts from the right mesh.
 - A saved history with a damaged step keeps the steps after it that can still be reached, instead of losing all of it.
+- Go back on the timeline, save, then open the file in another Blender version, or move something without Hindsight: the later steps stay. The change becomes a step after them. With Global history on, the slider then stands at the last position, the file as you saved it, and objects added or deleted in the later steps come and go with it.
+- A jump over a step that can't be read stops beside it and says why. Before, the jumps after it could show the mesh of another position.
 - When the history can't be stored in the .blend (out of memory), it goes into the history folder next to it instead of being lost.
 - Crash recovery on a full or failing disk: a record cut off part way no longer hides the steps written after it, and a save point that didn't reach the disk is reported.
 - The memory limit could drop steps that an object you had scrubbed back hadn't reached yet. Going forward again then gave shapes that never existed.
@@ -115,6 +124,7 @@ Fixed:
 - A mesh changed while Hindsight wasn't running keeps its history when Blender's backup copy of the file (.blend1) still holds the mesh as Hindsight saved it: the change becomes one step.
 - Objects whose names were swapped come back with the right names when the global history goes back over the swap.
 - Linked duplicates (Alt+D) share one history, as the tab says: going back on one no longer wipes strokes made on the other.
+- Moving the slider past the adding or deleting of an object leaves objects linked from another file in the scene. They were taken out, or the scene's own steps (render settings, objects added) stopped being recorded until Blender was started again.
 - Record everything: when only some items of a value are keyed (only X of Location), the others are recorded. Muted keys and drivers no longer stop a value from being recorded, and adding a keyframe makes no step.
 - An object the global history deleted and brings back keeps its physics and particle settings: cloth, soft body, fluid, collision, particles, force field and rigid body. Dynamic Paint surfaces and baked caches still don't come back.
 - An object the global history deleted and brings back keeps its Geometry Nodes inputs on Blender 5.2 and 5.3, and on every version its object inputs and other custom properties that point to something.

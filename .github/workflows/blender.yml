@@ -249,6 +249,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run regress_slider_visible --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: The number of steps changes while the slider is shown, dragged and typed in
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+          MALLOC_PERTURB_: "165"         # freed memory is overwritten at once: reading it crashes more often
+          MALLOC_CONF: "junk:true"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run slider_range --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600
       - name: Weight, Vertex and Texture Paint strokes in a real window
         if: success() || failure()
         env:
@@ -308,6 +322,18 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run slider_layout --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: Steps no jump gets to, on the slider and in the sidebar (#309)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run refused_jump --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Dyntopo strokes and jumps in a real window
         if: success() || failure()

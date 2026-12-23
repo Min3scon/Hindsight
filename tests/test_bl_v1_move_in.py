@@ -17,9 +17,10 @@ import tempfile
 import bpy
 
 import tests.harness as H
-from tests.test_core_migration import FILES, FIX, check_all_positions
-from hindsight.bl import idmap, persistence, runtime
+from tests.test_core_migration import FILES, FIX, check_all_positions, counts_of, expected
+from hindsight.bl import idmap, meshio, persistence, runtime
 from hindsight.core import persist
+from hindsight.core.types import Snapshot
 
 TMP = tempfile.mkdtemp(prefix="hindsight_v1_move_in_")
 
@@ -31,15 +32,18 @@ def sha(path):
 
 def v1_blend(name, mode):
     """(a .blend whose history is the V1 file `name`, as save mode `mode` left it, and the file's registry). It is
-    saved with Hindsight off, so nothing of this build is in it; the objects carry the ids the history records."""
+    saved with Hindsight off, so nothing of this build is in it; the objects carry the ids the history records, and the
+    mesh it holds at its cursor (another one can't be told from a mesh changed outside, #309)."""
     with open(os.path.join(FIX, name), "rb") as fh:
         raw = fh.read()
     blend = os.path.join(TMP, f"{os.path.splitext(name)[0]}_{mode}", "scene.blend")
     os.makedirs(os.path.dirname(blend))
     H.fresh(register=False)
     reg = persist.registry_from_bytes(raw)
-    for uid in reg.by_object:
+    for uid, hist in reg.by_object.items():
         ob = bpy.data.objects.new(uid, bpy.data.meshes.new(uid))
+        arrays = expected(hist, reg.histories[hist].cursor)
+        meshio.write_snapshot(ob.data, Snapshot(counts_of(arrays), arrays))
         bpy.context.scene.collection.objects.link(ob)
         ob[runtime.UID_PROP] = uid
     text = bpy.data.texts.new(persistence.TEXT_NAME)
