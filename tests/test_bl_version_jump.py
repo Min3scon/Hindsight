@@ -110,14 +110,17 @@ def scenes():
 
 
 def recorded(what, had, get, old, new):
-    """The change is one new step, the last (had: the steps before it): gone one step back, there again after it."""
+    """The change is one new step (had: the steps before it): the value is old up to it and new from it on."""
     select()
     assert abs(get() - new) < 1e-5, f"{what}: {get()}, not {new}"
     n, came = len(steps()), set(steps()) - set(had)
     assert len(came) == 1, f"{what}: {len(came)} new steps, not 1"
-    for g, v in ((n - 1, old), (n, new)):
+    values = []
+    for g in range(n + 1):          # steps of other datablocks that were ahead can come after it (#464)
         runtime.goto(C, g, True)
-        assert abs(get() - v) < 1e-5, f"{what}: {get()} at {g} of {n}, not {v}"
+        values.append(round(get(), 4))
+    at = values.index(new)
+    assert at and values[at - 1] == round(old, 4) and set(values[at:]) == {new}, f"{what}: {values}, not {old} then {new}"
     select()
     assert set(steps()) - set(had) == came, f"{what}: another step came"
 

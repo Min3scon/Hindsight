@@ -1398,19 +1398,21 @@ def _read_back(idb, st: MeshState, data_keys: dict) -> None:
     """#538: what Blender has of the values just written is what the next change is compared with: a value another
     version recorded can read back differently, and that is no change of the user's. Only what was written, and at
     once: whatever else changes, or changes it later (a handler, a driver), is still a change."""
-    adapters.value_changed(idb)             # its kept records are of before the write
-    if getattr(idb, "data", None) is not None:
-        adapters.value_changed(idb.data)
+    if any(aid != "rna" for aid in data_keys):      # (that one keeps no records)
+        adapters.value_changed(idb)                 # its kept records are of before the write
+        if getattr(idb, "data", None) is not None:
+            adapters.value_changed(idb.data)
     has = {}
-    for aid in data_keys:                   # not capture(): that looks up the preferences and every adapter each time
+    for aid, paths in data_keys.items():
         if aid in adapters.ADAPTERS and adapter_ok(aid):
             try:
-                has.update({(aid, p): v for p, v in adapters.ADAPTERS[aid].capture(idb).items()})
+                has.update({(aid, p): v for p, v in adapters.ADAPTERS[aid].read(idb, paths).items()})
             except Exception as e:
                 _adapter_failed(aid, e, "capture")
-    keys = [(aid, p) for aid, paths in data_keys.items() for p in paths]
-    for k, (_old, now) in _diff({k: st.values[k] for k in keys if k in st.values},
-                                {k: has[k] for k in keys if k in has}).items():
+    wrote = {k: st.values[k] for k in ((aid, p) for aid, paths in data_keys.items() for p in paths) if k in st.values}
+    if _same_values(wrote, has):
+        return
+    for k, (_old, now) in _diff(wrote, has).items():
         if now is MISSING:
             del st.values[k]
         else:
