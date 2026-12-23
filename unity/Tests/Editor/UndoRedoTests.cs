@@ -33,6 +33,9 @@ namespace Hindsight.Editor.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            bool closed = false; // the recorder takes a change for a part of the last Undo until two delayCalls later; the test before may have ended there
+            EditorApplication.delayCall += () => EditorApplication.delayCall += () => closed = true;
+            yield return WaitUntil(() => closed, "the last Undo to be over");
             scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
             start = Jumps.Length(HindsightSceneCapture.GetSceneIdForHistory(scene));
