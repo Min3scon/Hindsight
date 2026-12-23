@@ -25,7 +25,7 @@ namespace Hindsight.Editor
 
         /// <summary>Restores the loaded scene to <paramref name="step"/> of <paramref name="branch"/> (the current one when
         /// null): objects, components, values and hierarchy, as one Undo group. Throws, with the scene unchanged, when it
-        /// cannot.</summary>
+        /// cannot. Changes nothing when the user cancels the question about files this computer didn't record.</summary>
         void JumpTo(string sceneId, int step, string branch = null);
 
         /// <summary>Restores one object of the loaded scene to how it was at <paramref name="step"/> of the current branch
@@ -88,7 +88,7 @@ namespace Hindsight.Editor
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
 
             // The assets first: a scene reference to a sub-asset a step between added (a Timeline track) resolves only then.
-            HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step));
+            if (!HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step), true, writer.AllAssets)) return; // canceled
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             string name = "Hindsight: go to step " + step;
@@ -96,6 +96,8 @@ namespace Hindsight.Editor
             HindsightSceneCapture.Suspended = true;
             try
             {
+                // Steps that changed only assets leave Unity's Undo nothing to undo: Undo would take back the user's last edit instead.
+                Undo.RegisterCreatedObjectUndo(new TextAsset { name = name, hideFlags = HideFlags.DontSave }, name);
                 using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
                            (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
                     rebuild.SyncTo(target, touched);
@@ -104,7 +106,7 @@ namespace Hindsight.Editor
             catch (Exception e)
             {
                 Undo.RevertAllDownToGroup(group);
-                HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from));
+                HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from), false);
                 throw new InvalidOperationException("Hindsight could not restore step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
             finally { HindsightSceneCapture.Suspended = false; }
@@ -301,7 +303,7 @@ namespace Hindsight.Editor
                 GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id);
             });
-            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
+            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step), false);
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;

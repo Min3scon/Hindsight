@@ -402,6 +402,47 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(sceneId, HindsightSceneCapture.GetSceneIdForHistory(scene));
         }
 
+        // A rule set makes Unity compile the scripts, which waits until the test asks for it.
+        [UnityTest]
+        public IEnumerator RecordTurnedOnWhileUnityCompilesStartsWhenItIsDone()
+        {
+            const string rules = "Assets/Default.ruleset"; // Unity logs an error for another name here
+            Assume.That(File.Exists(rules), Is.False, "the project's own rule set");
+            yield return RecordThreeCubes();
+            yield return SetRecord(false);
+            recorded.Add(rules);
+            File.WriteAllText(rules, "<RuleSet Name=\"x\" ToolsVersion=\"10.0\" />");
+            AssetDatabase.ImportAsset(rules);
+            Assert.IsTrue(EditorApplication.isCompiling, "a compile is waiting");
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSettings.Save();
+            Assert.IsNull(HindsightSceneCapture.LastError, "it waits, it didn't fail");
+            Assert.IsFalse(HindsightSceneCapture.IsRecording);
+            AssetDatabase.DeleteAsset(rules);
+            yield return new RecompileScripts(false);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+        }
+
+        // The reason for the wait: no domain reload comes after a compile that fails, so nothing else would start recording.
+        [UnityTest]
+        public IEnumerator RecordTurnedOnWhileACompileFailsStartsWhenItIsDone()
+        {
+            const string broken = "Assets/HS_Broken.cs";
+            yield return RecordThreeCubes();
+            yield return SetRecord(false);
+            recorded.Add(broken);
+            File.WriteAllText(broken, "class HS_Broken {");
+            AssetDatabase.ImportAsset(broken);
+            Assert.IsTrue(EditorApplication.isCompiling, "a compile is waiting");
+            HindsightSettings.Preferences.recordingEnabled = true;
+            HindsightSettings.Save();
+            LogAssert.ignoreFailingMessages = true; // the compiler's error
+            yield return new RecompileScripts(true, false);
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            AssetDatabase.DeleteAsset(broken);
+            yield return new RecompileScripts();
+        }
+
         [UnityTest]
         public IEnumerator ChangesWhileRecordWasOffAreOneStepThatGoesBackToTheRecordedValues()
         {
@@ -721,6 +762,9 @@ namespace Hindsight.Editor.Tests
 
         private IEnumerator Record(int ops, int seed)
         {
+            bool closed = false; // the recorder takes a change for a part of the last Undo until two delayCalls later; the test before may have ended there
+            EditorApplication.delayCall += () => EditorApplication.delayCall += () => closed = true;
+            yield return WaitUntil(() => closed, "the last Undo to be over");
             EngineStepWriter.CheckpointEvery = 4;
             scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
