@@ -189,6 +189,21 @@ namespace Hindsight.Editor.Tests
             Assert.Throws<InvalidDataException>(() => store.Get(hash));
         }
 
+        // Bytes that don't pack are refused by their size on the disk, bytes that pack well while they are unpacked.
+        [TestCase(false, "is larger than")] [TestCase(true, "unpacks to more than")]
+        public void AVersionLargerThanAskedForIsRefused(bool packs, string why)
+        {
+            AssetBlobStore store = HindsightAssetHistory.Store;
+            var bytes = new byte[200000];
+            if (!packs) new System.Random(354).NextBytes(bytes);
+            string hash = store.Put(bytes);
+            store.Flush();
+            long onDisk = new FileInfo(Directory.GetFiles(store.Root, hash, SearchOption.AllDirectories)[0]).Length;
+            Assert.AreEqual(packs, onDisk < bytes.Length / 2, onDisk + " bytes on the disk");
+            Assert.AreEqual(bytes.Length, store.Get(hash, bytes.Length).Length, "exactly the limit");
+            StringAssert.Contains(why, Assert.Throws<InvalidDataException>(() => store.Get(hash, bytes.Length - 1)).Message);
+        }
+
         // "empty", "zeros": what a power cut leaves under the right name. "blocked": it can't be written (full disk, no rights).
         [TestCase("sound")] [TestCase("empty")] [TestCase("zeros")] [TestCase("blocked")]
         public void AJumpNeverLosesTheVersionItWritesOver(string how)

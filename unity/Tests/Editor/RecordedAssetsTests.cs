@@ -198,6 +198,17 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void AShortNameInAPathIsNotRecorded()
+        {
+            string target = Outside(); // in the temp folder: the project's own drive may make no short names
+            File.WriteAllText(Path.Combine(target, "LongFileName.txt"), "");
+            Assume.That(File.Exists(Path.Combine(target, "LONGFI~1.TXT")), "this drive makes no short names");
+            Link(Folder + "/Link", target);
+            Assert.IsTrue(HindsightAssetHistory.Recordable(Folder + "/Link/LongFileName.txt"));
+            Assert.IsFalse(HindsightAssetHistory.Recordable(Folder + "/Link/LONGFI~1.TXT"));
+        }
+
+        [Test]
         public void TheQuestionNamesEveryFile()
         {
             answer = 2;
@@ -588,6 +599,28 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(1, asked.Count, "one question for both");
             StringAssert.Contains(path, asked[0]);
             StringAssert.DoesNotContain(text, asked[0]);
+        }
+
+        // The question's own window, for many files; -1 closes it without an answer. Which key or button gives which answer is tried by hand.
+        [TestCase(0, "now", "then")] [TestCase(1, "now", "now")] [TestCase(2, "then", "then")] [TestCase(-1, "now", "now")]
+        public void TheWindowsAnswerIsWhatTheJumpDoes(int given, string unknown, string own)
+        {
+            const System.Reflection.BindingFlags Its = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            HindsightAssetHistory.Ask = files =>
+            {
+                var window = ScriptableObject.CreateInstance<HindsightWriteBackWindow>();
+                try { if (given >= 0) typeof(HindsightWriteBackWindow).GetMethod("Answer", Its).Invoke(window, new object[] { given }); }
+                catch (System.Reflection.TargetInvocationException) { } // Answer ends by throwing, which leaves OnGUI
+                int answered = (int)typeof(HindsightWriteBackWindow).GetField("answer", Its).GetValue(window);
+                if (window) UnityEngine.Object.DestroyImmediate(window);
+                return answered;
+            };
+            string path = Folder + "/A.gradle", guid = Asset(path, "now"), text = Folder + "/C.txt", textGuid = Asset(text, "now");
+            AssetChange[] steps = { To(guid, path, Put("then")), To(textGuid, text, Put("then")) };
+            HindsightRecordedAssets.Add(text, Encoding.UTF8.GetBytes("then"), File.ReadAllBytes(text + ".meta")); // this computer's own
+            Restore(steps);
+            Assert.AreEqual(unknown, File.ReadAllText(path));
+            Assert.AreEqual(own, File.ReadAllText(text));
         }
 
         [Test]
