@@ -5,9 +5,10 @@ import contextlib
 
 import bpy
 import bmesh
+import numpy as np
 
 import tests.harness as H
-from hindsight.bl import datarec, joinsep, runtime
+from hindsight.bl import datarec, joinsep, meshio, runtime
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from tests.test_bl_position_true import FAILED, Desk, another_mesh
@@ -209,6 +210,118 @@ def test_a_linked_copys_undone_steps_and_a_jump_over_a_topology_step():
         if mesh:
             runtime._goto_history(f, len(f.entries), True)
             assert abs(me.vertices[5].co.z - z) < 1e-6 and len(me.polygons) == 63, "F's step doesn't come back"
+
+
+def test_a_mesh_is_only_let_through_whole():
+    """Counts and arrays that don't add up crash Blender; a mesh without faces is a good one."""
+    def mesh(points, edges, faces, corners, offsets, **other):
+        a = {meshio.POSITION_KEY: np.zeros(points * 3, np.float32), meshio.EDGE_VERTS_KEY: np.zeros(edges * 2, np.int32),
+             meshio.CORNER_VERT_KEY: np.zeros(corners, np.int32), meshio.CORNER_EDGE_KEY: np.zeros(corners, np.int32)}
+        if offsets is not None:
+            a[meshio.FACE_OFFSETS_KEY] = np.array(offsets, np.int32)
+        return meshio.adds_up({"POINT": points, "EDGE": edges, "FACE": faces, "CORNER": corners}, {**a, **other})
+    assert mesh(3, 3, 1, 3, [0, 3])
+    for none in (None, [], [0]):
+        assert mesh(2, 1, 0, 0, none), f"edges without a face refused, offsets {none}"
+    assert not mesh(3, 3, 0, 3, None), "corners without a face"
+    assert not mesh(2, 1, 0, 0, None, **{meshio.POSITION_KEY: np.zeros(3, np.float32)}), "a position too few"
+    assert not mesh(3, 3, 2, 3, [0, 3]), "an offset too few"
+
+
+def subdivided(d, ob):
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:4], cuts=1)
+    bm.to_mesh(ob.data)
+    bm.free()
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message="Subdivide")
+    datarec.finish_operation("Subdivide")
+    d.learn()
+
+
+def test_a_state_no_position_has_is_made_again():
+    """From the mesh a topology step holds, on either side of it"""
+    for share in (0, 1):
+        with desk() as (d, ob):
+            d.change("mesh")
+            subdivided(d, ob)
+            d.change("mesh")
+            d.jump(share)
+            h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+            st = runtime._STATES[uid]
+            st.arrays[meshio.POSITION_KEY] = st.arrays[meshio.POSITION_KEY] + 1
+            st.at = None
+            assert not h.fits(uid, h.cursor, st)
+            h.loose.discard(uid)
+            h.check(uid, st)
+            assert h.fits(uid, h.cursor, st) and uid in h.loose, "not made again, or not compared whole afterwards"
+
+
+def test_a_state_says_no_position_once_a_step_is_half_crossed():
+    with desk() as (d, ob):
+        d.change("mesh")
+        h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+        st = runtime._STATES[uid]
+        h.check(uid, st)
+        assert st.at is not None
+        for x in h.step(0).deltas:
+            st.apply_delta(x, False)
+        assert st.at is None and not h.fits(uid, h.cursor, st)
+
+
+def test_a_look_without_a_change_records_nothing_of_what_undo_left():
+    for what in ("location", "mesh"):
+        with desk() as (d, ob):
+            for k in ("location", "mesh", "scale"):
+                d.change(k)
+            d.jump(0.34)
+            left_by_undo(d, ob, what)
+            h = d.hist("Ball")
+            old = ids(h)
+            H.commit(ob)
+            assert ids(h) == old and h.away(), f"{what}: {len(old)} steps, now {len(h.entries)}"
+            ob.scale.z += 1                     # a change of the person's own: one step, and it can be undone
+            C.view_layer.update()
+            datarec.finish_operation("Scale")
+            d.learn()
+            seen, n = d.look("Ball"), len(h.entries)
+            assert ids(h)[:3] == old and not h.away() and h.cursor == n > 3, f"{what}: {n}, {h.cursor}, {h.off}, {h.loose}"
+            H.commit(ob)
+            datarec.finish_operation("Nothing")
+            assert len(h.entries) == n, f"{what}: recorded a second time"
+            d.jump(0)
+            d.jump(1)
+            assert d.look("Ball") == seen, f"{what}: the end doesn't come back"
+
+
+def test_a_change_after_blenders_redo_asks_about_the_later_step():
+    with desk() as (d, ob):
+        ob.select_set(True)
+        H.enter(ob, "SCULPT")
+        moved, was, limit = [], runtime._journal, runtime.SETTINGS.truncation_threshold
+        try:
+            for _ in range(3):
+                d.change("stroke")
+            h = d.hist("Ball")
+            old = ids(h)
+            runtime._journal = lambda kind, *a, **k: (moved.append((kind, *a)), was(kind, *a, **k))[1]
+            for way, times, at in (("undo", 2, 1), ("redo", 1, 2)):
+                runtime._LAST_UNDO_MATCH[0] = 0.0
+                d.native(way, times)
+                ob, h = bpy.data.objects["Ball"], d.hist("Ball")     # Blender's undo makes it anew
+                H.commit(ob)
+                assert h.cursor == at and ids(h) == old, (way, h.cursor, len(h.entries))
+                cursors = [m[1]["cursor"] for m in moved if m[0] == "CURSOR"]
+                assert cursors and cursors[-1] == at, f"after a crash the position would be another: {cursors}"
+            runtime.SETTINGS.truncation_threshold = 1
+            ob.data.vertices[3].co.z += 2
+            ob.data.update()
+            H.commit(ob)
+            assert ids(h) == old and runtime._PENDING_TRUNCATE.get(runtime.obj_uid(ob)) == 1, "the later step was replaced"
+        finally:
+            runtime._journal, runtime.SETTINGS.truncation_threshold = was, limit
+            H.enter(bpy.data.objects["Ball"], "OBJECT")
 
 
 if __name__ == "__main__":
