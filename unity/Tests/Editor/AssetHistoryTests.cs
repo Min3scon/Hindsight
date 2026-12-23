@@ -657,6 +657,12 @@ namespace Hindsight.Editor.Tests
         private static void ForgetKnown() => ((System.Collections.IDictionary)typeof(HindsightAssetHistory).GetField("known", // as after a script reload
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Clear();
 
+        private sealed class Imports : AssetPostprocessor
+        {
+            internal static Action Seen;
+            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] from) => Seen?.Invoke();
+        }
+
         private static void Import(string path, string text)
         {
             File.WriteAllText(path, text);
@@ -664,7 +670,7 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator AChangeUnityHasNotSeenComesBackAfterAJump([Values("write", "meta", "reload", "during", "delete", "undo")] string how)
+        public IEnumerator AChangeUnityHasNotSeenComesBackAfterAJump([Values("write", "meta", "reload", "during", "delete", "undo", "undone")] string how)
         {
             HindsightRestore jumps = HindsightRestore.Instance;
             string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), main = jumps.Branch(sceneId);
@@ -704,6 +710,12 @@ namespace Hindsight.Editor.Tests
             }
             Assert.AreEqual(how == "delete" ? "gone" : how == "undo" ? "the second" : "one", File.Exists(path) ? File.ReadAllText(path) : "gone", "the jump goes on");
             Assert.AreEqual(past ? then : then + 1, jumps.Length(sceneId), "one step more, and none where the jump went");
+            if (how == "undone")
+            {
+                Undo.PerformUndo();
+                Assert.AreEqual(mine, File.ReadAllText(file), "Undo goes back to what was there before the jump");
+                yield break;
+            }
             IReadOnlyList<string> branches = jumps.Branches(sceneId);
             jumps.JumpTo(sceneId, past ? made + 1 : then + 1, past ? branches[branches.Count - 1] : main);
             Assert.AreEqual(mine, File.ReadAllText(file), "brought back");
@@ -744,7 +756,7 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator AnEditDuringAPreviewIsKeptAndBecomesAStep([Values("closed", "reloaded", "untouched")] string how)
+        public IEnumerator AnEditDuringAPreviewIsKeptAndBecomesAStep([Values("closed", "reloaded", "untouched", "half")] string how)
         {
             HindsightRestore jumps = HindsightRestore.Instance;
             string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
@@ -754,23 +766,28 @@ namespace Hindsight.Editor.Tests
             Import(path, "the second");
             yield return Quiet();
             int then = jumps.Position(sceneId);
+            string during = null; // the list as it is while the preview writes
+            if (how == "half") Imports.Seen = () => during = during ?? File.ReadAllText(HindsightAssetHistory.LivePath);
             Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, made), "the preview should open");
             yield return Settled();
+            Imports.Seen = null;
             Assert.AreEqual("one", File.ReadAllText(path));
             string list = File.ReadAllText(HindsightAssetHistory.LivePath);
+            if (how == "half") Assert.IsNotNull(list = during, "the preview imports what it writes");
             if (how == "closed") Import(path, "new work");
             HindsightTimelineReplay.EndPreview();
             yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
             if (how != "closed") // as the disk is after a script reload or a crash in the middle of the preview
             {
-                File.WriteAllText(path, how == "untouched" ? "one" : "new work");
+                File.WriteAllText(path, how == "untouched" ? "one" : how == "half" ? "o" : "new work");
                 ForgetKnown();
                 File.WriteAllText(HindsightAssetHistory.LivePath, list);
                 HindsightAssetHistory.RecoverLive();
             }
-            Assert.AreEqual(how == "untouched" ? "the second" : "new work", File.ReadAllText(path));
+            bool back = how == "untouched" || how == "half"; // nobody's work lies there
+            Assert.AreEqual(back ? "the second" : "new work", File.ReadAllText(path));
             yield return Quiet();
-            if (how == "untouched") yield break;
+            if (back) yield break;
             Assert.AreEqual(then + 1, jumps.Length(sceneId), "a step of its own");
             jumps.JumpTo(sceneId, made);
             Assert.AreEqual("one", File.ReadAllText(path));
@@ -778,35 +795,170 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual("new work", File.ReadAllText(path), "brought back");
         }
 
-        // Our own save of an edit still in Unity's memory wrote over the version on disk before anything read that.
+        // Changed on disk before the preview opened: closing it brings that back, and the next jump doesn't lose it.
         [UnityTest]
-        public IEnumerator AnEditInUnityAndAChangeOnDiskAreBothKept([Values("commit", "jump", "preview", "saved")] string how)
+        public IEnumerator AChangeFromBeforeAPreviewIsKept([Values("meta", "reload", "walked")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", file = how == "meta" ? path + ".meta" : path, sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Import(path, "one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Import(path, "the second");
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            string mine = how == "meta" ? File.ReadAllText(file).Replace("userData:", "userData: mine") : "new work";
+            File.WriteAllText(file, mine); // Unity has not noticed
+            if (how == "reload") ForgetKnown();
+            Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, made), "the preview should open");
+            yield return Settled();
+            if (how == "walked")
+            {
+                HindsightTimelineReplay.SetSelectedStep(then); // back to where it shows what lay on disk
+                yield return Settled();
+                Assert.AreEqual(mine, File.ReadAllText(file), "after its last step its own version shows");
+            }
+            HindsightTimelineReplay.EndPreview();
+            yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+            Assert.AreEqual(mine, File.ReadAllText(file), "the preview puts it back");
+            yield return Quiet();
+            jumps.JumpTo(sceneId, made);
+            Assert.AreEqual("one", File.ReadAllText(path), "the jump goes on");
+            jumps.JumpTo(sceneId, then + 1);
+            Assert.AreEqual(mine, File.ReadAllText(file), "brought back");
+        }
+
+        [UnityTest]
+        public IEnumerator AJumpLeavesAChangeItCouldNotRecord()
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/A.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), main = jumps.Branch(sceneId);
+            Import(path, "one");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Import(path, "the second");
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            File.WriteAllText(path, "new work"); // Unity has not noticed
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            var error = typeof(HindsightSceneCapture).GetField("captureError", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            LogAssert.Expect(LogType.Warning, new Regex(@"left these assets as they are: .*A\.txt \(its file holds a version that is not in this scene's history; that version could not be recorded, so nothing was changed\)"));
+            error.SetValue(null, new IOException("the history can't be written")); // as a full disk leaves it
+            try { HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, main, then, main, made), false, null, sceneId, () => writer.AssetsBetween(sceneId, main, made, main, then)); }
+            finally { error.SetValue(null, null); }
+            Assert.AreEqual("new work", File.ReadAllText(path));
+        }
+
+        // Storing what lies on disk takes too long (a slow disk): the jump doesn't start, and the next one still knows of every change.
+        [UnityTest]
+        public IEnumerator AJumpThatDoesNotStartForgetsNoChange()
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string a = Folder + "/A.txt", b = Folder + "/B.txt", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene), main = jumps.Branch(sceneId);
+            Import(a, "one");
+            Import(b, "one b");
+            yield return Quiet();
+            int made = jumps.Position(sceneId);
+            Import(a, "the second");
+            Import(b, "the second b");
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            File.WriteAllText(a, "new work"); // Unity has not noticed
+            File.WriteAllText(b, "new work b");
+            ForgetKnown(); // so the jump asks for the steps when the first file is stored: from there on storing takes too long
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            var storing = (List<System.Threading.Tasks.Task>)typeof(AssetBlobStore).GetField("tasks",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(HindsightAssetHistory.Store);
+            TimeSpan most = HindsightAssetHistory.MostStoring;
+            bool went;
+            try
+            {
+                went = HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, main, then, main, made), false, null, sceneId, () =>
+                {
+                    storing.Add(System.Threading.Tasks.Task.Delay(3000));
+                    HindsightAssetHistory.MostStoring = TimeSpan.Zero;
+                    return writer.AssetsBetween(sceneId, main, made, main, then);
+                });
+            }
+            finally { HindsightAssetHistory.MostStoring = most; }
+            Assert.IsFalse(went, "the jump should not start");
+            Assert.AreEqual("new work", File.ReadAllText(a));
+            Assert.AreEqual("new work b", File.ReadAllText(b));
+            jumps.JumpTo(sceneId, made);
+            Assert.AreEqual("one", File.ReadAllText(a), "the next jump goes on");
+            Assert.AreEqual("one b", File.ReadAllText(b), "the next jump goes on");
+            jumps.JumpTo(sceneId, jumps.Length(sceneId));
+            Assert.AreEqual("new work", File.ReadAllText(a), "brought back");
+            Assert.AreEqual("new work b", File.ReadAllText(b), "brought back");
+        }
+
+        // Saved in Unity while a preview was open, then a step without an asset: a later change on disk is still kept.
+        [UnityTest]
+        public IEnumerator ASaveDuringAPreviewHidesNoLaterChangeOnDisk()
         {
             HindsightRestore jumps = HindsightRestore.Instance;
             string path = Folder + "/Both.mat", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
-            AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { renderQueue = 2100 }, path);
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Unlit/Color")) { renderQueue = 2200 }, path);
+            yield return Quiet();
+            int then = jumps.Position(sceneId);
+            Undo.RegisterCreatedObjectUndo(new GameObject("Thing"), "Make Thing");
+            yield return Quiet();
+            Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, then), "the preview should open");
+            yield return Settled();
+            var material = Load<Material>(path);
+            material.renderQueue = 2250;
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssets();
+            HindsightTimelineReplay.EndPreview();
+            yield return WaitUntil(() => !HindsightTimelineReplay.IsPreviewing, "the preview to close");
+            Undo.RegisterCreatedObjectUndo(new GameObject("Another"), "Make Another");
+            yield return Quiet();
+            string mine = File.ReadAllText(path).Replace("2250", "2300");
+            StringAssert.Contains("2300", mine);
+            File.WriteAllText(path, mine); // Unity has not noticed
+            Edit(material, m => m.renderQueue = 2400);
+            yield return Quiet();
+            jumps.JumpTo(sceneId, jumps.Length(sceneId) - 1);
+            Assert.AreEqual(mine, File.ReadAllText(path), "the version on disk");
+        }
+
+        // Our own save of an edit still in Unity's memory wrote over the version on disk before anything read that.
+        [UnityTest]
+        public IEnumerator AnEditInUnityAndAChangeOnDiskAreBothKept([Values("commit", "jump", "preview", "saved", "savedbefore", "samedate", "samedatebig", "older")] string how)
+        {
+            HindsightRestore jumps = HindsightRestore.Instance;
+            string path = Folder + "/Both.mat", sceneId = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            var first = new Material(Shader.Find("Unlit/Color")) { renderQueue = 2100 };
+            if (how == "samedatebig") first.SetOverrideTag("Big", new string('x', 2 << 20)); // of a big file the size and date are remembered
+            AssetDatabase.CreateAsset(first, path);
             yield return Quiet();
             int made = jumps.Position(sceneId);
+            string older = File.ReadAllText(path);
             var material = Load<Material>(path);
             Edit(material, m => m.renderQueue = 2200);
+            if (how == "savedbefore") AssetDatabase.SaveAssets(); // that save is over when the file changes
             yield return Quiet();
             int then = jumps.Position(sceneId);
             Assert.Greater(then, made);
-            string mine = File.ReadAllText(path).Replace("2200", "2300");
-            StringAssert.Contains("2300", mine);
+            DateTime date = File.GetLastWriteTimeUtc(path);
+            string mine = how == "older" ? older : File.ReadAllText(path).Replace("2200", "2300");
+            StringAssert.Contains(how == "older" ? "2100" : "2300", mine);
+            if (how == "samedatebig") Assert.Greater(new FileInfo(path).Length, 1 << 20);
             if (how == "saved")
             {
                 Edit(material, m => m.renderQueue = 2300);
                 AssetDatabase.SaveAssets(); // the user's Ctrl+S, then on with the same edit
             }
             else File.WriteAllText(path, mine); // Unity has not noticed
+            if (how.StartsWith("samedate")) File.SetLastWriteTimeUtc(path, date); // as a copying tool does
             if (how == "commit" || how == "saved") Edit(material, m => m.renderQueue = 2400);
             else
             {
                 material.renderQueue = 2400; // as a script edits it: no Undo, so no step yet
                 EditorUtility.SetDirty(material);
             }
-            if (how == "preview")
+            if (how == "older") ForgetKnown(); // the file is back at an old step after a script reload: only the steps tell
+            if (how == "preview" || how == "older")
             {
                 LogAssert.Expect(LogType.Warning, new Regex(@"leaves these assets as they are in this preview: .*Both\.mat \(it has unsaved changes, and its file holds a version that is not in this scene's history; go to this step"));
                 Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, made), "the preview should open");
