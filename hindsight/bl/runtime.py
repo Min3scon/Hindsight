@@ -2790,7 +2790,7 @@ def _note_names(h, i) -> bool:
         for path, (a, b) in r.changes.items():
             if path.startswith("body:"):
                 out += [(x.get("data") if isinstance(x, dict) else None, path[5:], a is datarec.MISSING) for x in (a, b)]
-            elif path == "data" and r.adapter == "rna":
+            elif path == "data":
                 out += [(x, e.target, False) for x in (a, b) if isinstance(x, str)]
     _NAMED[e] = out
     return True
@@ -2824,8 +2824,9 @@ def _mesh_users(scene, added, left) -> dict | None:
         return None
     since = scene.entries[first].seq
     for h in _REG.histories.values():
-        if h is not scene and not look(h, [i for i, e in enumerate(h.entries) if e.seq > since and (
-                e.kind == DATA or (e.meta.get("extra") or {}).get("mesh") == "switched")]):
+        # a step that changes a mesh can have the change to another mesh too: its extra says so
+        if not look(h, [i for i, e in enumerate(h.entries) if e.seq > since and (
+                e.kind == DATA or (e.meta.get("extra") or {}).get("mesh"))]):
             return None
     return out
 

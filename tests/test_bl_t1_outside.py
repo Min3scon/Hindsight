@@ -22,6 +22,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import types
 
 import bpy
 
@@ -817,7 +818,7 @@ def without_names():
                         sum(x.data == o.data for x in obs))) for o in obs)
 
 
-def weights_ahead_and_opened(make):
+def weights_ahead_and_opened(make, keys=False):
     """Two groups on A, saved there with the steps of make() ahead, B moved without Hindsight, opened.
     -> {global position: what the scene was there when it was made}"""
     setup()
@@ -825,6 +826,8 @@ def weights_ahead_and_opened(make):
     runtime._scene_props(C).preserve_modes = False
     for g in "gh":
         bpy.data.objects["A"].vertex_groups.new(name=g).add([0, 1], 0.5, "REPLACE")
+    for name in ("Basis", "Up") if keys else ():
+        bpy.data.objects["A"].shape_key_add(name=name)
     L.tick_like("weights")
     first = where()[1]
     states = {first: without_names()}
@@ -855,11 +858,93 @@ def test_global_weights_ahead_on_a_copy_with_its_own_mesh():
     """#497: nothing else uses the copy's mesh, so its weights are taken back with it: every position is right, both ways."""
     states = weights_ahead_and_opened(lambda: (
         lambda: op(T.duplicate("A")), lambda: painted("A.001", .3), lambda: op(T.translate("A.001", (0, 2, 0))),
-        lambda: painted("A.001", .9)))
-    assert len(states) == 5, sorted(states)
+        lambda: painted("A.001", .9), lambda: op(T.duplicate("B"))))
+    assert len(states) == 6, sorted(states)
+    assert not runtime._NAMED, "what an opening noted isn't kept after it"
     for g in (*sorted(states, reverse=True), *sorted(states)):
         runtime.global_goto(C, g)
         assert without_names() == states[g], f"global position {g}: {without_names()}, not {states[g]}"
+
+
+def test_global_what_a_step_on_a_shared_mesh_leaves_out():
+    """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came."""
+    back, made = lambda: runtime.global_goto(C, where()[1] - 1), []         # noqa: E731
+    with swapped("_append_outside", lambda real: lambda h, step, *a: made.append(step) or real(h, step, *a)):
+        weights_ahead_and_opened(lambda: (
+            lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
+            lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)
+    after = [s.after.arrays for s in made if s.kind == runtime.TOPO]
+    assert after and all(after), [s.kind for s in made]
+    kept = [k for arrays in after for k in arrays if k.startswith((runtime.meshio.VG_PREFIX, runtime.meshio.SK_PREFIX))]
+    assert not kept, kept
+
+
+def test_global_an_object_that_takes_the_copys_mesh_in_a_step_that_changes_its_own():
+    """#497: B's mesh is changed and B gets the copy's mesh, in one operation: that is one step, and not one of data only.
+    The copy's mesh isn't the copy's alone then."""
+    seen, ids, kinds = [], {}, []
+
+    def both():
+        a, b = bpy.data.objects["A.001"], bpy.data.objects["B"]
+        b.data.vertices[0].co.z += 1
+        b.data.update()
+        b.data = a.data
+        L.tick_like("both")
+        ids.update(copy=idmap.uid_of(a), b=idmap.uid_of(b), mesh=idmap.uid_of(a.data))
+        h = runtime.reg().history_for(ids["b"])
+        kinds.extend((e.kind, (e.meta.get("extra") or {}).get("mesh")) for e in h.entries)
+    with swapped("_mesh_users", lambda real: lambda *a: seen.append(real(*a)) or seen[-1]):
+        weights_ahead_and_opened(lambda: (lambda: op(T.duplicate("A")), lambda: painted("A.001", .3), both))
+    assert any(kind != runtime.DATA and mesh for kind, mesh in kinds), kinds
+    assert [s and s[ids["mesh"]] for s in seen] == [{ids["copy"], ids["b"]}], (seen, ids, kinds)
+
+
+def test_who_uses_a_mesh_by_the_file_and_the_steps():
+    """#497: _mesh_users, step by step. One object too few and old weights come back on a mesh others use, one too many
+    and the copy's weights don't come back; a step that can't be read, or for which there is no room, gives no answer."""
+    setup()
+    a, b = (idmap.uid_of(bpy.data.objects[n]) for n in "AB")
+    mesh, other = (idmap.uid_of(bpy.data.objects[n].data) for n in "AB")
+    none = datarec.MISSING
+
+    class Entry:
+        def __init__(self, seq, target, path, was, now, kind=runtime.DATA, extra=None):
+            self.seq, self.target, self.kind, self.meta = seq, target, kind, {"extra": extra and {"mesh": extra}}
+            self.records = [runtime.DataChange("scene" if ":" in path else "rna", target, {path: (was, now)})]
+
+    def history(*entries):
+        return types.SimpleNamespace(entries=entries, step=lambda i: None if entries[i] is unread else entries[i])
+    use = {"data": mesh}
+    scene = history(Entry(1, "S", "body:earlier", use, none), Entry(3, "S", "body:new", none, use),
+                    Entry(5, "S", "body:deleted", use, none), Entry(8, "S", "body:new", use, none))
+    steps_of = history(Entry(2, "left before", "data", other, "x"), Entry(4, "came", "data", {"linked": 1}, mesh),
+                       Entry(6, "left", "data", mesh, "x", runtime.TOPO, "left"), Entry(7, "drawn on", "data", mesh, "x", runtime.TOPO))
+    unread = None
+
+    def users(room=99, added=("new",), noted=False):
+        if not noted:
+            runtime._NAMED.clear()
+        left = [room]
+        out = runtime._mesh_users(scene, added, left)
+        assert left == [room], "the steps ahead need that room"
+        return out
+
+    def take(left, entries):
+        left[0] -= len(entries)
+        return left[0] >= 0
+    want = {mesh: {a, "new", "deleted", "came", "left"}, other: {b}}
+    try:
+        with swapped("_take", lambda real: take), swapped("_REG", lambda real: types.SimpleNamespace(
+                histories={"scene": scene, "other": steps_of})):
+            got = users()
+            assert {m: got[m] for m in want} == want, got
+            assert users(room=0, noted=True) == got, "what is noted already needs no room"
+            assert users(room=0) is None
+            assert users(added=("new", "never came")) is None
+            for unread in (scene.entries[2], steps_of.entries[1]):
+                assert users() is None, unread.seq
+    finally:
+        runtime._NAMED.clear()
 
 
 def deleted(name):
@@ -1179,6 +1264,9 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_a_copy_of_a_copy_whose_first_is_deleted,
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
            test_global_weights_ahead_on_a_mesh_two_objects_use, test_global_weights_ahead_on_a_copy_with_its_own_mesh,
+           test_global_what_a_step_on_a_shared_mesh_leaves_out,
+           test_global_an_object_that_takes_the_copys_mesh_in_a_step_that_changes_its_own,
+           test_who_uses_a_mesh_by_the_file_and_the_steps,
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
            test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
