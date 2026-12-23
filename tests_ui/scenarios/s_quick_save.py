@@ -7,6 +7,8 @@ is copied, opened again at the end and compared with the session: the same steps
 Then a script's save in the middle of a drag (G, a brush stroke, an extrude in Edit Mode): it makes no step of the half
 drag, and the drag is one step afterwards.
 
+And Ctrl+S right after a change while an add-on's own operator runs all the time: the step is in the file too.
+
 HS_QUICK_ROUNDS: rounds for each kind of change and pause (2).
 """
 import hashlib
@@ -21,6 +23,18 @@ import common as C
 ROUNDS = int(os.environ.get("HS_QUICK_ROUNDS", "2"))
 GAPS = (0, 20, 50, 100, 200)
 KINDS = (("sculpt", "SCULPT"), ("weight", "WEIGHT_PAINT"), ("move", "OBJECT"), ("edit", "EDIT"))
+
+
+class HS_OT_test_forever(bpy.types.Operator):
+    bl_idname = "object.hs_test_forever"
+    bl_label = "An add-on's operator that runs all the time"
+
+    def invoke(self, context, event):
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        return {"PASS_THROUGH"}
 
 
 def _shape(ob):
@@ -117,6 +131,33 @@ def _drag_saved(d, what, tmp):
         before == after) == (what == "cancelled")
 
 
+def _addon_runs(d, kind, mode, tmp):
+    """Generator: Ctrl+S in the moment a change ends, with an add-on's operator running since before it. Returns
+    what ran, the steps before the change and in the opened file, and whether the file's object is the session's."""
+    C.fresh_sphere(d, segments=48, rings=24)
+    yield 0.4
+    C.frame_view(d)
+    C.set_mode(d, mode)
+    yield 0.6
+    path = os.path.join(tmp, f"addon_{kind}.blend")
+    with d.override():
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    yield 0.6
+    with d.override():
+        bpy.ops.object.hs_test_forever("INVOKE_DEFAULT")
+    yield 0.2
+    at = _steps(d)
+    yield from _change(d, d.view3d()[2], kind, 1)
+    d.key("S", ctrl=True)
+    yield 0.6
+    runs = [o.bl_idname for w in bpy.context.window_manager.windows for o in w.modal_operators]
+    shape = _shape(bpy.context.view_layer.objects.active)
+    with d.override():
+        bpy.ops.wm.open_mainfile(filepath=path)
+    yield 0.5
+    return runs, at, _steps(d), _shape(bpy.context.view_layer.objects.active) == shape
+
+
 def run(d):
     yield 1.0
     C.dismiss_splash(d)
@@ -196,6 +237,15 @@ def run(d):
         d.check(f"a script's save in a drag ({what}): no half step, then the drag's own",
                 bool(runs) and mid == at and end == (n, n) and shapes, drags[-1])
     d.log("DRAG OUTCOMES", "; ".join(drags))
+    bpy.utils.register_class(HS_OT_test_forever)
+    addon = []
+    for kind, mode in (("move", "OBJECT"), ("sculpt", "SCULPT")):
+        runs, at, got, same = yield from _addon_runs(d, kind, mode, tmp)
+        addon.append(f"{kind} {runs} {at} {got} {same}")
+        d.check(f"{kind}, Ctrl+S while an add-on's operator runs all the time: the step is in the file",
+                "OBJECT_OT_hs_test_forever" in runs and got == (at[1] + 1, at[1] + 1) and same, addon[-1])
+    bpy.utils.unregister_class(HS_OT_test_forever)
+    d.log("ADDON OUTCOMES", "; ".join(addon))
     shutil.rmtree(tmp, ignore_errors=True)
     d.log("ALL OUTCOMES", "; ".join(f"{'global ' if g else ''}{kind} {gap} ms: "
                                     + ", ".join(f"{w} {n}" for w, n in t.items())
