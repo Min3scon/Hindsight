@@ -895,10 +895,10 @@ def _fast_diff_ok() -> bool:
     return True
 
 
-def _diff(old: dict, new: dict) -> dict:
+def _diff(old: dict, new: dict, uid: str | None = None) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal."""
+    which isn't a removal. uid: whose values they are, old the recorded ones (see _read_back)."""
     out = {}
     failed = set()
     exact = _fast_diff_ok()
@@ -930,17 +930,17 @@ def _diff(old: dict, new: dict) -> dict:
             _adapter_failed(aid, e, "diff")
             failed.add(aid)
             continue
-        if changed:
+        if changed and not (uid in _READS_AS and _reads_as(uid, k, a, b)):
             out[k] = (a, b)
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
 
 
-def _data_diff(old: dict, new: dict) -> dict:
+def _data_diff(old: dict, new: dict, uid: str | None = None) -> dict:
     """_diff without the values that only come and go with ownership (see _owner_moves): after
     Blender's undo another object can own a shared mesh than when the history was made."""
-    out = _diff(old, new)
+    out = _diff(old, new, uid)
     for k in _moves_only(out):
         del out[k]
     return out
@@ -1090,7 +1090,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = {}
         else:
             new = capture(idb)
-            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, uid)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1391,37 +1391,60 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _read_back(idb, st, data_keys)
-    if isinstance(idb, bpy.types.Scene):    # #538: what came back and wasn't there when the file was opened has no
-        for uid in tracked_uids():          # values yet: without them the next change of it isn't one, or is of them all
-            back = None if _state(uid).values else idmap.find(uid)
-            if back is not None and not is_linked(back):
-                baseline(back, uid)
+    if "objects" in data_keys.get("scene", ()):     # #538: an object that wasn't there when the file was opened has
+        here = tracked_uids()                       # no values yet: without them the next change of it isn't one
+        for uid in st.values.get(("scene", "objects")) or ():
+            cur = rt._STATES.get(uid)
+            if uid in here and (cur is None or not cur.values):
+                back = idmap.find(uid)
+                if back is not None and not is_linked(back):
+                    baseline(back, uid)
     _DIRTY.pop(idmap.uid_of(idb), None)
 
 
+_READS_AS: dict = {}         # uid -> {(adapter, path): {recorded value, packed: what Blender made of it}}
+
+
+def _packed(v):
+    return None if v is MISSING else marshal.dumps(v, 2)
+
+
 def _read_back(idb, st: MeshState, data_keys: dict) -> None:
-    """#538: what Blender has of the values just written is what the next change is compared with: a value another
-    version recorded can read back differently, and that is no change of the user's. Only what was written, and at
-    once: whatever else changes, or changes it later (a handler, a driver), is still a change."""
+    """#538: a value another version recorded can read back differently once written, and that is no change of the
+    user's. What Blender made of it is kept next to the recorded value, never instead of it (the rest of the jump and
+    the steps go by what was recorded); _diff takes the two for the same. Only what was written, and at once:
+    whatever else changes, or changes it later (a handler, a driver), is still a change."""
+    uid = idmap.uid_of(idb)
     if any(aid != "rna" for aid in data_keys):      # (that one keeps no records)
         adapters.value_changed(idb)                 # its kept records are of before the write
         if getattr(idb, "data", None) is not None:
             adapters.value_changed(idb.data)
-    has = {}
+    has, keys = {}, []
     for aid, paths in data_keys.items():
         if aid in adapters.ADAPTERS and adapter_ok(aid):
             try:
                 has.update({(aid, p): v for p, v in adapters.ADAPTERS[aid].read(idb, paths).items()})
+                keys += [(aid, p) for p in paths]
             except Exception as e:
                 _adapter_failed(aid, e, "capture")
-    wrote = {k: st.values[k] for k in ((aid, p) for aid, paths in data_keys.items() for p in paths) if k in st.values}
-    if _same_values(wrote, has):
-        return
-    for k, (_old, now) in _diff(wrote, has).items():
-        if now is MISSING:
-            del st.values[k]
-        else:
-            st.values[k] = now
+    wrote = {k: st.values[k] for k in keys if k in st.values}
+    differs = {} if _same_values(wrote, has) else _diff(wrote, has)
+    known = _READS_AS.get(uid)
+    if known is not None:
+        for k in keys:              # it reads back as recorded now
+            if k not in differs and k in known:
+                known[k].pop(_packed(wrote.get(k, MISSING)), None)
+    for k, (was, now) in differs.items():
+        _READS_AS.setdefault(uid, {}).setdefault(k, {})[_packed(was)] = now
+
+
+def _reads_as(uid, k, was, now) -> bool:
+    """now is what Blender made of the recorded value was when a jump last wrote it."""
+    as_read = _READS_AS[uid].get(k)
+    if not as_read:
+        return False
+    got = as_read.get(_packed(was), as_read)        # (as_read itself: never written, equal to no value)
+    return got is not as_read and _same_value(got, now)
 
 
 def find_deleted(uid):
@@ -1582,6 +1605,7 @@ def resolve_missing_refs() -> None:
     Hindsight made again that the jump took out and left empty are removed."""
     resolve_taken_names()
     _sync_hidden_keys()
+    waiting = bool(adapters.loose._LOOSE_GONE)
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away
@@ -1590,6 +1614,10 @@ def resolve_missing_refs() -> None:
             if st is not None and st.values:
                 with contextlib.suppress(Exception):      # (as capture's _upd: a failed read changes nothing)
                     st.values.update({("scene", p): v for p, v in adapters.scene_loose(sc).items()})
+    for sc in bpy.data.scenes if waiting else ():       # #538: read back with those still there
+        uid = idmap.uid_of(sc)
+        if paths := {p for a, p in _READS_AS.get(uid, ()) if a == "scene"}:
+            _read_back(sc, _state(uid), {"scene": paths})
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
         return
@@ -1696,7 +1724,7 @@ def _jump_matches(j, seen: dict) -> bool:
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False
-    if not all(uid in seen and not _data_diff(vals, seen[uid]) for uid, vals in want.items()):
+    if not all(uid in seen and not _data_diff(vals, seen[uid], uid) for uid, vals in want.items()):
         return False
     # a datablock that exists on the other side of the jump only (brought back or removed by it)
     # must not exist now (a gone scene is in seen as {}, #110)
@@ -1780,7 +1808,7 @@ def _on_undo(direction: str):
             rt._NATIVE_PENDING.discard(uid)
         key = ("scene", adapters.SCENE_NAME)
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
-        diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
+        diff = (_diff if (key in st.values) != (key in vals) else _data_diff)(st.values, vals, uid)
         if (diff or mesh_step is not None) and h is not None and h.uid not in moved:
             # the direction Blender went first: after a step that returned to an earlier state,
             # both neighbours can match
@@ -1987,6 +2015,7 @@ def remake_mesh(h, mu: str, back: bool):
 
 def forget() -> None:
     _DIRTY.clear()
+    _READS_AS.clear()
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
