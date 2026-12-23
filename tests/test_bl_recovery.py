@@ -634,6 +634,29 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
     assert not gone, "; ".join(gone)
 
 
+def test_a_record_that_cannot_be_opened_is_told_but_not_a_living_blenders():
+    """No memory to open the crash record: the message says that its steps are kept. The unsaved steps of a Blender
+    that is still running did not get lost, so nothing is said about those."""
+    for alive in (False, True):
+        setup()
+        _live, _after, path = crashed(f"cannot_open_{alive}")
+        persistence.drain_journal_writer()
+        own = persistence._J["journal"].path
+        with mock.patch.object(persistence, "_left", lambda: None):
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.wm.read_homefile(use_empty=True)
+        fd = journal.hold(own)[0] if alive else None        # as a living Blender does
+        try:
+            with mock.patch.object(persistence, "Journal", side_effect=MemoryError):
+                bpy.ops.wm.open_mainfile(filepath=path)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        told = [t for _sev, t in runtime.load_notes if t in (persistence.NOT_NOW_TEXT, persistence.NOT_READ_TEXT)]
+        assert told == ([] if alive else [persistence.NOT_NOW_TEXT]), (alive, told)
+        assert sum(t == "STEP" for t, _h, _b in journal.headers(own)) == 4, alive
+
+
 def test_steps_this_version_cannot_read_are_kept_once_and_new_ones_are_recorded():
     """#581: a crash record with steps of a later version, opened ten times: one record is kept, the message comes each
     time, and what is done from here on survives the next crash."""
