@@ -1,5 +1,6 @@
 """#592: a crash in a file that was saved without any step. Such a file holds nothing of Hindsight's (D29), no ids and
 no save id, and its steps come back all the same, onto that very file only.
+Blender's own autosave can only be made in a window: tests_ui/scenarios/s_first_crash.py.
 
 Real processes: the children are the person's Blender and are killed; this one opens the file afterwards."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -73,10 +74,6 @@ def child(role, path, n):
         with open(path + ".shapes", "wb") as fh:
             pickle.dump(after, fh)
         persistence.current_journal().flush()
-    if role == "autosave":          # as Blender writes it: this file's path in it, and no add-on is asked
-        for handlers in (bpy.app.handlers.save_pre, bpy.app.handlers.save_post):
-            handlers.clear()
-        bpy.ops.wm.save_as_mainfile(filepath=path[:-6] + "_1_autosave.blend", copy=True)
     say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
 
@@ -116,11 +113,6 @@ def plain(code, path):
     with open(script, "w") as fh:
         fh.write(code)
     assert python(script, path).wait(90) == 0
-
-
-def steps_in_records(path):
-    return [len(persistence._made_since_save(persistence._read_record(p)))
-            for p in glob.glob(glob.escape(persistence.journal_path(path, False)[:-4]) + "*.hsj")]
 
 
 def set_aside(path):
@@ -191,6 +183,8 @@ def test_another_file_at_the_same_path_gets_none():
 def test_the_file_saved_again_without_hindsight_gets_none():
     for same_time in (False, True):
         path = new(f"again{same_time}", without_hindsight=True)
+        with open(path, "ab") as fh:
+            fh.write(bytes(1 << 20))            # Blender stops reading before it; the next save may be bigger
         crash(path, 3)
         shutil.copy2(path, path + ".mine")
         plain(AGAIN, path)
@@ -241,26 +235,6 @@ def test_a_copy_in_another_folder_gets_none_and_the_file_keeps_them():
     os.makedirs(os.path.join(TMP, "elsewhere"), exist_ok=True)
     copy = shutil.copy2(path, os.path.join(TMP, "elsewhere", "copied.blend"))
     assert count(R.interrupt(copy)) == 0
-    back(path, 3)
-
-
-def test_blenders_autosave_gets_none_and_the_file_keeps_them():
-    path = new("autosaved")
-    crash(path, 0)                              # saved once more, so that the file knows its name
-    crash(path, 3, "autosave")
-    shutil.copy2(path, path + ".mine")
-    bpy.ops.wm.recover_auto_save(filepath=path[:-6] + "_1_autosave.blend")
-    assert os.path.normcase(bpy.data.filepath) == os.path.normcase(path), bpy.data.filepath
-    assert count(bpy.data.objects[R.NAME]) == 0, "played onto the autosave's mesh"
-    assert persistence.NO_PARTS_TEXT in R.notes(), R.notes()
-    back(path, 3)
-    bpy.ops.wm.recover_auto_save(filepath=path[:-6] + "_1_autosave.blend")
-    ob = bpy.data.objects[R.NAME]
-    H.enter(ob, "SCULPT")
-    R.stroke(ob, 9, {})
-    R.save(ob, path)                            # the person goes on from the autosave
-    assert 3 in steps_in_records(path), "the steps after the last save are gone"
-    shutil.copy2(path + ".mine", path)
     back(path, 3)
 
 
