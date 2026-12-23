@@ -174,6 +174,8 @@ def set_registry(r: Registry) -> None:
     MEMORY.update(estimate=0, over=False, warned=False)
     _GEN[0] += 1
     _STATES.clear()
+    _NOT_PUT_BACK.clear()
+    datarec.NOT_PUT_BACK.clear()
     multires._BASE.clear()
     multires._PLAIN.clear()
     _DIRTY.clear()
@@ -708,6 +710,16 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
         return None
     me = me if me is not None else obj.data
     uid = obj_uid(obj)
+    kept = _NOT_PUT_BACK.pop(uid, None)
+    if kept is not None:                 # #577: a step if it isn't what Blender held, but from what the history says
+        if _observe(obj, st, full, label, mode, me, deep) is None:
+            _NOT_PUT_BACK[uid] = kept
+            return None
+        _NOT_PUT_BACK[uid] = kept
+        want = _wanted_mesh(uid, st)
+        if want is not None:
+            st.set_snapshot(want)
+            full = True
     c = meshio.counts(me)
     ext = full and extras_on(obj)
     if c != st.counts or (full and not meshio.topology_equal(me, st.counts, st.light, deep=deep, hashes=st.topo_hashes())):
@@ -1688,18 +1700,52 @@ def _set_mode(ob, mode: str) -> None:
         bpy.ops.object.mode_set(mode=mode)
 
 
-_NOT_PUT_BACK: dict = {}     # uid -> (state, the mesh it has by the history, steps then), see _keep_real
+_NOT_PUT_BACK: dict = {}     # uid -> (state, its arrays, the mesh it has by the history), see _keep_real
 
 
-def _keep_real(h, uid, st) -> None:
+def _keep_real(uid, st) -> None:
     """#577: a jump couldn't put back all of an object's data: what Blender holds is no change of the user's, so the
-    state takes it. The next jump starts from the mesh the history says (steps hold only what they changed)."""
+    state takes it. What the history says is kept: the next jump writes it first (_put_back_first), and an edit made
+    before that is a step from it (_observe): steps hold only what they changed."""
     ob = find_object(uid)
     if ob is None or ob.type != "MESH" or not st.counts or datarec.mesh_owned_elsewhere(ob) or (
             ob.mode != "EDIT" and ob.data.is_editmode):
         return
-    _NOT_PUT_BACK[uid] = st, st.to_snapshot(), len(h.entries)
+    want = st.to_snapshot()
     st.set_snapshot(read_mesh_snapshot(ob))
+    _NOT_PUT_BACK[uid] = st, dict(st.arrays), want
+
+
+def _wanted_mesh(uid, st):
+    """The mesh _keep_real kept for this state, taken out, or None. Not if the state has got another mesh since (the
+    topology may be packed away meanwhile: then it isn't in light)."""
+    kept = _NOT_PUT_BACK.pop(uid, None)
+    if kept is None or kept[0] is not st or any(st.light.get(k, v) is not v for k, v in kept[1].items()):
+        return None
+    return kept[2]
+
+
+def _put_back_first(ob, uid, st, final, meshes, pushing) -> bool:
+    """What the last jump couldn't put back (#577), before this one goes on from there. False: it still can't."""
+    want, keys = _wanted_mesh(uid, st), datarec.take_not_put_back(uid, st)
+    if want is None and not keys:
+        return True
+    editor = (ob if ob.mode == "EDIT" else _mesh_editor(ob)) if isinstance(ob, bpy.types.Object) else None
+    if editor is not None:
+        _set_mode(editor, "OBJECT")
+    if want is not None:
+        st.set_snapshot(want)
+        if pushing and ob.mode == "OBJECT" and uid in datarec.tracked_uids():
+            meshes.setdefault(uid, [mesh_fingerprint(ob), None, ob.data.name])
+    done = datarec.write(ob, st, keys)
+    if want is not None:
+        _write_state(ob, st, {"__TOPO__"}, final)
+        _after_mesh_write(ob)
+        if uid in meshes:
+            meshes[uid][1] = mesh_fingerprint(ob)
+    if editor is not None:
+        _set_mode(editor, "EDIT")
+    return done
 
 
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
@@ -1740,12 +1786,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-    again = set()                            # objects whose data an adapter couldn't put back (_keep_real)
-    for m in [m for m in states if m in _NOT_PUT_BACK]:
-        st, snap, n = _NOT_PUT_BACK.pop(m)
-        if st is states[m] and n == len(h.entries):
-            st.set_snapshot(snap)
-            again.add(m)
     tracked = [m for m in h.members if m in datarec.tracked_uids()]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
@@ -1755,6 +1795,11 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = final and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
+    again = set()                            # objects whose data an adapter couldn't put back (_keep_real)
+    for m in [m for m in states if m in _NOT_PUT_BACK or m in datarec.NOT_PUT_BACK]:
+        wrote_data = True
+        if not _put_back_first(_find_any(m), m, states[m], final, meshes, pushing):
+            again.add(m)
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
@@ -1833,7 +1878,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 _set_mode(editor, "EDIT")
     for m in again:
         if m in states:
-            _keep_real(h, m, states[m])
+            _keep_real(m, states[m])
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)

@@ -1129,6 +1129,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
+        if (changes or mesh_step is not None) and uid in NOT_PUT_BACK:
+            # #577: the step goes from what the history says to all the person has now, as its mesh does (_observe)
+            for k, v in NOT_PUT_BACK.pop(uid).items():
+                changes[k] = v, new.get(k, st.values.get(k, MISSING))
+            want = rt._wanted_mesh(uid, st) if mesh_step is None and getattr(idb, "mode", "") == "OBJECT" else None
+            if want is not None:
+                st.set_snapshot(want)
+                mesh_step = _mesh_step(idb, uid, label)
         if changes:
             adapters.drop_changed_refs(uid, changes)
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
@@ -1401,6 +1409,21 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+NOT_PUT_BACK: dict = {}     # uid -> {key: the value the history says}, where write() couldn't put it back (#577)
+
+
+def take_not_put_back(uid, st: MeshState) -> dict:
+    """The state gets the values write() couldn't put back. Returns their paths by adapter, to write them again."""
+    keys: dict = {}
+    for k, v in NOT_PUT_BACK.pop(uid, {}).items():
+        keys.setdefault(k[0], set()).add(k[1])
+        if v is MISSING:
+            st.values.pop(k, None)
+        else:
+            st.values[k] = v
+    return keys
+
+
 def write(idb, st: MeshState, data_keys: dict) -> bool:
     """Write the recorded values of the given paths back to the datablock. #577: what an adapter couldn't put back
     is no change of the user's: the state takes what Blender holds (False: the mesh may differ too). An adapter
@@ -1426,9 +1449,13 @@ def write(idb, st: MeshState, data_keys: dict) -> bool:
         for a in left:
             with contextlib.suppress(Exception):
                 now = {(a.id, p): v for p, v in a.capture(idb).items()}
-                for k in [k for k in st.values if k[0] == a.id and not k[1].startswith("body:")]:
+                want = {k: v for k, v in st.values.items() if k[0] == a.id and not k[1].startswith("body:")}
+                for k in want:
                     del st.values[k]
                 st.values.update(now)
+                NOT_PUT_BACK.setdefault(idmap.uid_of(idb), {}).update(
+                    {k: want.get(k, MISSING) for k in set(want) | set(now) if k not in want or k not in now
+                     or a.changed(k[1], want[k], now[k])})      # not _diff: it leaves out what is switched off
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()

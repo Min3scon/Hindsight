@@ -4,7 +4,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import adapters, runtime
+from hindsight.bl import adapters, guard, runtime
 from hindsight.bl.adapters import objects as object_adapter
 
 C = bpy.context
@@ -68,7 +68,7 @@ def _scene(ob):
     me = ob.data
     keys = me.shape_keys.key_blocks if me.shape_keys else ()
     a = me.attributes.get("mine")
-    return {"x": ob.location.x, "parent": ob.parent.name if ob.parent else None, "mods": [m.type for m in ob.modifiers],
+    return {"at": tuple(ob.location), "co": [tuple(v.co) for v in me.vertices], "parent": ob.parent.name if ob.parent else None, "mods": [m.type for m in ob.modifiers],
             "weights": {g.name: [round(e.weight, 5) for v in me.vertices for e in v.groups if e.group == g.index]
                         for g in ob.vertex_groups},
             "keys": {k.name: [tuple(p.co) for p in k.data] for k in keys},
@@ -134,6 +134,60 @@ def _planted(owner, name, make):
         assert _scene(ob) == want, (name, "after", at, _scene(ob), want)
 
 
+def _a_vertex(ob):
+    ob.data.vertices[0].co.z += 1.0
+    ob.data.update()
+    L.tick_like("Change")
+
+
+def _a_value(ob):
+    guard.reset()       # Check Hindsight: what failed is recorded again
+    ob.location.z = 4.0
+    C.view_layer.update()
+    L.tick_like("Move")
+
+
+def _nothing(ob):
+    pass
+
+
+def _edit_after(owner, name, edit, mode="OBJECT"):
+    """A jump that couldn't write, then the person edits, then goes further back than that jump: every position has
+    its own scene, and what the person did after it is one step."""
+    ob, arm = _start()
+    start, first = _scene(ob), L.max_seq()
+    ob.location.y = 3.0
+    C.view_layer.update()
+    L.tick_like("Move")
+    moved, mid = _scene(ob), L.max_seq()
+    _parent(ob, arm)
+    C.view_layer.objects.active = ob
+    last, end = L.max_seq(), _scene(ob)
+    real = getattr(owner, name)
+
+    def broken(*a, **k):
+        raise RuntimeError("planted")
+    setattr(owner, name, broken)
+    try:
+        L.goto_after(mid)
+        L.tick_like("Change")
+    finally:
+        setattr(owner, name, real)
+    _mode(ob, mode)
+    _mode(ob, "OBJECT")
+    before = _seqs()
+    edit(ob)
+    seen, seqs = _scene(ob), _seqs()
+    mine = [q for q in seqs if q not in before]
+    assert len(mine) == (edit is not _nothing), (name, edit.__name__, before, seqs)
+    ahead, there = (mine[0], seen) if mine else (last, end)
+    for at, want in ((first, start), (ahead, there), (mid, moved), (first, start), (ahead, there)):
+        L.goto_after(at)
+        L.tick_like("Change")
+        assert _seqs() == seqs, (name, edit.__name__, "steps", at, seqs, _seqs())
+        assert _scene(ob) == want, (name, edit.__name__, at, _scene(ob), want)
+
+
 def _case(name, fn, *args):
     def test():
         fn(*args)
@@ -149,4 +203,8 @@ if __name__ == "__main__":
     H.run(_case("test_planted_rna", _planted, type(adapters.ADAPTERS["rna"]), "write", _parent))
     H.run(_case("test_planted_modifiers", _planted, object_adapter, "write_modifiers", _parent))
     H.run(_case("test_planted_lists", _planted, object_adapter, "write_mesh_lists", _parent))
+    for owner, name in ((type(adapters.ADAPTERS["rna"]), "write"), (object_adapter, "write_modifiers"),
+                        (object_adapter, "write_mesh_lists")):
+        for edit in (_nothing, _a_vertex, _a_value):
+            H.run(_case(f"test_after_{name}{edit.__name__}", _edit_after, owner, name, edit))
     H.finish()
