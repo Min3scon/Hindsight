@@ -332,6 +332,137 @@ def test_another_object_active_during_the_visit():
     assert all(o.endswith(": ok") for o in out), out
 
 
+def test_a_file_opened_during_a_visit():
+    """#579: File > Revert, or another file with an object of the same id, while a visit is paused. The visit belongs to
+    the file that was closed: a stroke in the opened one starts from the mesh as it was opened."""
+    import tempfile
+    out = []
+    for how in ("revert", "other file", "revert, no step on it yet"):
+        ob = setup()
+        prefs.FORCE["record_dyntopo"] = False
+        H.fake_stroke(ob, 1)
+        runtime.commit(ob)
+        if how == "revert, no step on it yet":       # all triangles: Dyntopo alone is no step when the file is saved
+            H.enter(ob, "OBJECT")
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+            ob = C.active_object
+            H.enter(ob, "SCULPT")
+            runtime._tick_once()
+        name = ob.name
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "visit.blend")
+        dyntopo(ob)
+        assert runtime.commit(ob) is None
+        if how == "other file":
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(folder, "other.blend"), copy=True)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        in_object_mode(ob, move)
+        assert runtime.commit(ob) is None and runtime._PAUSED, "the visit isn't paused"
+        if how.startswith("revert"):
+            bpy.ops.wm.revert_mainfile()
+        else:
+            bpy.ops.wm.open_mainfile(filepath=os.path.join(folder, "other.blend"))
+        ob = bpy.data.objects[name]
+        bad = [f"still paused after opening: {len(runtime._PAUSED)}"] if runtime._PAUSED else []
+        C.view_layer.objects.active = ob
+        if ob.mode != "SCULPT":
+            bpy.ops.object.mode_set(mode="SCULPT")
+        on = ob.use_dynamic_topology_sculpting
+        dyntopo(ob)
+        loaded = read(ob)
+        runtime._tick_once()
+        in_object_mode(ob, move)
+        runtime.commit(ob)
+        H.enter(ob, "OBJECT")
+        runtime._tick_once()
+        after, h = state(ob), runtime.history_of(ob)
+        n = len(h.entries) if h is not None else 0
+        for pos, want in ((n - 1, loaded), (n, after)):
+            runtime.goto(C, max(pos, 0))
+            if state(ob) != want:
+                bad.append(f"wrong mesh at {pos} of {n}")
+        out.append(f"{how} (Dyntopo {'on' if on else 'off'} as opened): {bad or 'ok'}")
+    print("OUTCOMES file opened: " + " | ".join(out))
+    assert all(o.endswith(": ok") for o in out), out
+
+
+def test_blenders_undo_stops_inside_a_visit():
+    """#579: Blender 5.2.6 has an undo stop with Dyntopo off and the mesh cut into triangles. An undo never adds a step:
+    none is made there, and what the user does next decides. One more undo leaves nothing; anything else that keeps
+    the mesh is one step that starts at the mesh from before the visit."""
+    import tempfile
+    out = []
+    for first in (True, False):
+        for then in ("undo", "stroke", "object mode", "save", "jump", "dyntopo again"):
+            ob = setup()
+            prefs.FORCE["record_dyntopo"] = False
+            if not first:
+                H.fake_stroke(ob, 1)
+                runtime.commit(ob)
+            uid, had = runtime.obj_uid(ob), 0 if first else 1
+            before, kept = state(ob), ob.data.copy()
+            dyntopo(ob)
+            assert runtime.commit(ob) is None
+            in_object_mode(ob, move)
+            with runtime.suspended():
+                dyntopo(ob, False)               # where Blender's undo lands: Dyntopo off, triangles
+            runtime.on_undo()
+            runtime._tick_once()
+            runtime._DIRTY[uid] = 0.0            # Blender's late updates after its undo
+            runtime._tick_once()
+            runtime._tick_once()
+
+            def count():
+                h = runtime.history_of(ob)
+                return len(h.entries) if h is not None else 0
+            bad = [] if count() == had else [f"{count() - had} steps by the undo"]
+            want = state(ob)
+            if then == "undo":
+                with runtime.suspended():
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                    bm = bmesh.new()
+                    bm.from_mesh(kept)
+                    bm.to_mesh(ob.data)
+                    bm.free()
+                    bpy.ops.object.mode_set(mode="SCULPT")
+                want = state(ob)
+                assert want == before
+                runtime.on_undo()
+                runtime._tick_once()
+            elif then == "stroke":
+                H.fake_stroke(ob, 2)
+                want = state(ob)
+                runtime._DIRTY[uid] = 0.0
+            elif then == "object mode":
+                H.enter(ob, "OBJECT")
+            elif then == "save":
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(), "stop.blend"))
+            elif then == "jump":
+                runtime.goto(C, had)
+            else:
+                dyntopo(ob)
+                runtime.commit(ob)
+                in_object_mode(ob, move)
+                want = read(ob)
+                dyntopo(ob, False)
+                want = state(ob)
+            runtime._tick_once()
+            n = count()
+            if n != had + (then != "undo"):
+                bad.append(f"{n - had} steps at the end")
+            if runtime._PAUSED or getattr(runtime, "_UNDONE", None):
+                bad.append("still held")
+            if n:
+                for pos, mesh in ((had, before), (n, want)):
+                    runtime.goto(C, pos)
+                    if read(ob) != mesh:
+                        bad.append(f"wrong mesh at {pos} of {n}")
+            bpy.data.meshes.remove(kept)
+            out.append(f"{'first' if first else 'after a step'}, {then}: {bad or 'ok'}")
+    print(f"OUTCOMES undo stop, {sum(o.endswith(': ok') for o in out)} of {len(out)} ok: " + " | ".join(out))
+    assert all(o.endswith(": ok") for o in out), out
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
@@ -449,6 +580,7 @@ if __name__ == "__main__":
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
               test_a_visit_is_one_step_with_or_without_earlier_steps, test_another_object_active_during_the_visit,
+              test_a_file_opened_during_a_visit, test_blenders_undo_stops_inside_a_visit,
               test_a_visit_that_changes_nothing_leaves_nothing,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)

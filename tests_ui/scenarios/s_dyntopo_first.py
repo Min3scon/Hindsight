@@ -117,11 +117,17 @@ def run(d):
         yield from C.real_stroke(d, k)
         yield 0.4
     n = 0
-    while n < 8 and (ob.mode == "SCULPT" and ob.use_dynamic_topology_sculpting):
+    stops = []
+    # until Dyntopo is off and the mesh is the first one: Blender 5.2.6 stops once at the mesh cut into triangles, with
+    # Dyntopo off, before that. The recorder's timer runs many times at each stop.
+    while n < 8 and (C.dyntopo_state(d) != before or ob.mode == "SCULPT" and ob.use_dynamic_topology_sculpting):
         d.key("Z", ctrl=True, x=cx, y=cy)
         yield 1.0
         ob, n = bpy.context.view_layer.objects.active, n + 1
+        stops.append((ob.mode, ob.use_dynamic_topology_sculpting, *C.dyntopo_state(d)[:2], _labels(ob)))
     d.note("ctrl_z", n)
+    d.note("stops", stops)
+    d.check("no Ctrl+Z on the way made a step", stops and all(x[4] == [] for x in stops), stops)
     got = C.dyntopo_state(d)
     d.check("Ctrl+Z takes Dyntopo and the strokes back", got == before, (n, before, got))
     if ob.mode != "OBJECT":
