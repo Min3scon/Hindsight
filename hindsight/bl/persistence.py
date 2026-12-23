@@ -969,7 +969,7 @@ def _since_save(recs, save_id=None) -> list:
 
 
 def _made_since_save(recs, save_id=None) -> list:
-    """_since_save for a warning that work is lost: without what opening the file recorded by itself, a change made
+    """The steps somebody made, to pick a record or to warn that work is lost: _since_save without what opening the file recorded by itself, a change made
     without Hindsight (runtime.check_outside_changes ends with META "saved"). The next opening finds that again."""
     out, opened = [], 0
     for r in recs:
@@ -979,6 +979,13 @@ def _made_since_save(recs, save_id=None) -> list:
         elif r[0] == "META" and "saved" in r[1]:
             del out[opened:]
     return _since_save(out, save_id)
+
+
+@guard.guarded("loading")
+def _offer_idle_work() -> None:
+    """Steps from older files and steps saved in the quick form get re-packed when idle."""
+    if runtime.packer is not None:
+        runtime.packer.queue_recompress(e for h in runtime.reg().all() for e in h.entries)
 
 
 @bpy.app.handlers.persistent
@@ -1100,9 +1107,10 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
-        if runtime.packer is not None:
-            # steps from older files and steps saved in the quick form get re-packed when idle
-            runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
+        if not bpy.app.timers.is_registered(_offer_idle_work):
+            # not here: up to Blender 5.0 (Python 3.11) a thread woken while a script's operator still opens the
+            # file can crash Blender, which takes that thread's hold on Python for its own (#448)
+            bpy.app.timers.register(_offer_idle_work, first_interval=0.0, persistent=True)
     try:
         from . import datarec
         if reg is not None or text is None:     # a history that didn't load may hold "switched off" (#61)
