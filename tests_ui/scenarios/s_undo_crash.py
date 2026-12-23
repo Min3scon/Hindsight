@@ -1,0 +1,73 @@
+"""Ctrl+Z pressed ten times quickly right after two strokes on an object just added, past the start of the history (#578).
+Runs without the add-on too (hs_ui.py run ... --no-install): is the crash ours or Blender's?"""
+import faulthandler
+import gc
+import os
+import tempfile
+
+import bpy
+
+import common as C
+
+
+def _reader(*_a):
+    """What the recorder reads after Blender's undo, without the add-on."""
+    ob = bpy.context.view_layer.objects.active
+    if ob is not None:
+        ob.users_collection
+        ob.name, ob.mode, ob.type
+
+
+def run(d):
+    f = open(os.path.join(d.out, "stack.txt"), "w")
+    faulthandler.enable(f, all_threads=True)
+    said = os.open(os.path.join(d.out, "rounds.txt"), os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+
+    def say(text):
+        os.write(said, (text + "\n").encode())     # at once: a crash loses what print still holds
+
+    if d.args.get("reader"):
+        bpy.app.handlers.undo_post.append(_reader)
+    walk = d.args.get("walk")
+    yield 1.0
+    C.dismiss_splash(d)
+    yield 0.3
+    tmp = tempfile.mkdtemp(prefix="hs_undo_")
+    yield from C.warm_up(d)
+    rounds = int(d.args.get("rounds", "5"))
+    for t in range(rounds):
+        C.fresh_sphere(d, segments=48, rings=24)
+        yield 0.6
+        C.frame_view(d)
+        yield 0.5
+        with d.override():
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tmp, f"r{t}.blend"))
+        yield 0.5
+        say(f"round {t} saved")
+        reg = d.view3d()[2]
+        x, y = d.region_to_win(reg, reg.width / 2, reg.height / 2)
+        d.ev("MOUSEMOVE", x=x, y=y)
+        yield 0.05
+        d.key("A", shift=True, x=x, y=y)
+        yield 0.3
+        C.type_text(d, "uv sphere")
+        yield 0.5
+        d.key("RET")
+        yield 0.1
+        added = len(bpy.data.objects)
+        C.set_mode(d, "SCULPT")
+        yield 0.05
+        for k in (1, 2):
+            yield from d.drag(reg, C.stroke_pts(reg, k, n=9), step_wait=0.012)
+            yield 0.02
+        for n in range(10):
+            d.key("Z", ctrl=True, x=x, y=y)
+            yield 0.03
+            if walk:
+                say(f"round {t} undo {n}")
+                gc.collect()
+        yield 1.0
+        d.check(f"round {t}: the object was added and Ctrl+Z took it away", added == 2 and len(bpy.data.objects) < 2 or
+                [o.name for o in bpy.data.objects] != ["Blob", "Sphere"], (added, [o.name for o in bpy.data.objects]))
+        say(f"round {t} done {added} {[o.name for o in bpy.data.objects]}")
+    d.check("all rounds went through", True)
