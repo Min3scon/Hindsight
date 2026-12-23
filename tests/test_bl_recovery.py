@@ -5,13 +5,19 @@ that state at its cursor, and every position must give the shape the session had
 is "interrupted" by opening the file again without saving, with its journal left as it was.
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
+import errno
+import glob
 import shutil
 import tempfile
+from types import SimpleNamespace
+from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime, persistence, joinsep
+from hindsight.bl import cleanup, datarec, runtime, persistence, joinsep
 from hindsight.bl import prefs
+from hindsight.core import journal, persist, step
 from hindsight.core.types import SETTINGS, JOIN
 
 C = bpy.context
@@ -526,6 +532,373 @@ def test_last_saved_doesn_t_read_the_old_journal():
     H.assert_same(H.snapshot(ob), file_state, "the saved mesh")
     recs = J.Journal(jp).read()
     assert recs and recs[0][0] == "SAVE" and not [r for r in recs if r[0] == "STEP"], [r[0] for r in recs]
+
+
+# #496: nobody is asked in the background, so a script that changes something there cuts none of the recovered steps
+def shapes_from(ob, after, seqs_):
+    """The recovered steps are the first ones of ob's history, each with its own shape."""
+    h = runtime.history_of(ob)
+    assert seqs(ob)[:len(seqs_)] == seqs_, (seqs(ob), seqs_)
+    for i in range(1, len(seqs_) + 1):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), after[seqs_[i - 1]], f"position {i}")
+    runtime.goto(C, len(h.entries))
+
+
+def crashed(tag, name=NAME):
+    ob, after, path = start(tag, 3, name)
+    save(ob, path)
+    for s in range(4):
+        stroke(ob, 50 + s, after)
+    return seqs(ob), after, path
+
+
+def test_a_crash_record_is_never_emptied_because_something_failed():
+    """Whatever goes wrong while the steps after a crash are brought back, they stay on the disk (set aside, or where
+    they are), and the next opening without the fault brings them back."""
+    def goes_meanwhile():
+        """A second Blender with the file open ends, and its record goes, while this one counts its steps."""
+        count, read = persistence._unsaved_elsewhere, journal.headers
+
+        def headers(p, payloads=False):
+            recs = read(p, payloads)
+            if p.endswith("-1.hsj") and os.path.exists(p):
+                os.remove(p)
+            return recs
+
+        def counting(*args):
+            with mock.patch.object(journal, "headers", headers):
+                return count(*args)
+        return mock.patch.object(persistence, "_unsaved_elsewhere", counting)
+
+    @contextlib.contextmanager
+    def blind():
+        with (mock.patch.object(persist, "replay", side_effect=MemoryError),
+              mock.patch.object(persistence, "_others_steps", side_effect=MemoryError)):
+            yield
+
+    full = OSError(errno.ENOSPC, "No space left on device")
+    gone = []
+    for how, fault in (("no fault", contextlib.nullcontext),
+                       ("the other Blender's record goes meanwhile", goes_meanwhile),
+                       ("a step of a later version in the other's record", contextlib.nullcontext),
+                       ("a step of a later version in the own record", contextlib.nullcontext),
+                       ("disk full", lambda: mock.patch.object(journal.Journal, "append", side_effect=full)),
+                       ("no memory", lambda: mock.patch.object(persist, "replay", side_effect=MemoryError)),
+                       ("no memory for the record", lambda: mock.patch.object(journal, "_records",
+                                                                              side_effect=MemoryError)),
+                       ("no memory to look at it either", blind),
+                       ("a saved history of an older build that can't be read now", lambda: mock.patch.multiple(
+                           persistence, _load_registry=lambda *_a: None, SAVE_ID_PROP="none"))):
+        setup()
+        live, _after, path = crashed("failed_" + "".join(c for c in how if c.isalpha()))
+        persistence.drain_journal_writer()
+        own = persistence._J["journal"].path
+        recs = journal.headers(own, payloads=True)
+        later = [(t, h, step.with_encoding(b, 200) if t == "STEP" else b) for t, h, b in recs]
+        with mock.patch.object(persistence, "_left", lambda: None):
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.wm.read_homefile(use_empty=True)
+        fd = None
+        for record, its, wanted in ((own, later if "own" in how else recs, True),
+                                    (own[:-4] + "-1.hsj", later if "later" in how else recs, "other" in how)):
+            if wanted:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(record)
+                with journal.Journal(record) as j:
+                    for r in its:
+                        j.append(*r)
+        if "other" in how:
+            fd, _sure = journal.hold(own[:-4] + "-1.hsj")        # as a living Blender does
+        try:
+            with fault(), mock.patch.object(persistence, "_left", lambda: None):
+                bpy.ops.wm.open_mainfile(filepath=path)
+                persistence.drain_journal_writer()
+            told = [t for _sev, t in runtime.load_notes if t in (persistence.NOT_NOW_TEXT, persistence.NOT_READ_TEXT)]
+            want = ([persistence.NOT_READ_TEXT] if "own" in how else
+                    [persistence.NOT_NOW_TEXT] if how in ("disk full", "no memory") else [])
+            if told != want and how != "no memory for the record":      # which can't be looked at then
+                gone.append(f"{how}: told {told}")
+            now = persistence._J["journal"]
+            if (want or "memory" in how) and now and not now.closed and journal.headers(now.path)[1:]:
+                gone.append(f"{how}: the session goes on in that record")
+            there = max(sum(t == "STEP" for t, _h, _b in journal.headers(p))
+                        for p in glob.glob(glob.escape(own[:-4]) + "*.hsj") if not p.endswith("-1.hsj"))
+            if there < 4:
+                gone.append(f"{how}: {there} of 4 steps left on the disk")
+            elif "own" not in how and seqs(interrupt(path)) != live:
+                gone.append(f"{how}: not back at the next opening")
+        finally:
+            if fd is not None:
+                os.close(fd)
+    assert not gone, "; ".join(gone)
+
+
+def test_a_record_that_cannot_be_opened_is_told_but_not_a_living_blenders():
+    """No memory to open the crash record: the message says that its steps are kept. The unsaved steps of a Blender
+    that is still running did not get lost, so nothing is said about those."""
+    for alive in (False, True):
+        setup()
+        _live, _after, path = crashed(f"cannot_open_{alive}")
+        persistence.drain_journal_writer()
+        own = persistence._J["journal"].path
+        with mock.patch.object(persistence, "_left", lambda: None):
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.wm.read_homefile(use_empty=True)
+        fd = journal.hold(own)[0] if alive else None        # as a living Blender does
+        try:
+            with mock.patch.object(persistence, "Journal", side_effect=MemoryError):
+                bpy.ops.wm.open_mainfile(filepath=path)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        told = [t for _sev, t in runtime.load_notes if t in (persistence.NOT_NOW_TEXT, persistence.NOT_READ_TEXT)]
+        assert told == ([] if alive else [persistence.NOT_NOW_TEXT]), (alive, told)
+        assert sum(t == "STEP" for t, _h, _b in journal.headers(own)) == 4, alive
+
+
+def test_steps_this_version_cannot_read_are_kept_once_and_new_ones_are_recorded():
+    """#581: a crash record with steps of a later version, opened ten times: one record is kept, the message comes each
+    time, and what is done from here on survives the next crash."""
+    setup()
+    _live, after, path = crashed("ten_times")
+    persistence.drain_journal_writer()
+    own = persistence._J["journal"].path
+    recs = [(t, h, step.with_encoding(b, 200) if t == "STEP" else b) for t, h, b in journal.headers(own, payloads=True)]
+
+    def crash():
+        with mock.patch.object(persistence, "_left", lambda: None):
+            return interrupt(path)
+
+    def kept():
+        return [n for n in (sum(t == "STEP" for t, _h, _b in journal.headers(p))
+                            for p in glob.glob(glob.escape(own[:-4]) + "*.hsj")) if n]
+    with mock.patch.object(persistence, "_left", lambda: None):
+        bpy.ops.object.mode_set(mode="OBJECT")
+        bpy.ops.wm.read_homefile(use_empty=True)
+    os.remove(own)
+    with journal.Journal(own) as j:
+        for r in recs:
+            j.append(*r)
+    files = []
+    for n in range(10):
+        ob = crash()
+        assert kept() == [4], (n, kept())
+        assert ("ERROR", persistence.NOT_READ_TEXT) in runtime.load_notes, (n, runtime.load_notes)
+        files.append(len(glob.glob(glob.escape(own[:-4]) + "*")))
+    assert files[-1] == files[3], files
+    H.enter(ob, "SCULPT")
+    stroke(ob, 90, after)
+    new = seqs(ob)
+    ob = crash()
+    assert seqs(ob) == new, (seqs(ob), new)
+    assert sorted(kept()) == [1, 4], kept()
+
+
+def test_entering_a_mode_after_a_recovery_is_no_change():
+    for everyone in (False, True):
+        setup()
+        ob, after, path = start(f"enter_{everyone}", 2)
+        runtime.set_global(C, everyone)
+        save(ob, path)
+        for s in range(3):
+            stroke(ob, 50 + s, after)
+        live = seqs(ob)
+        ob = interrupt(path)
+        for mode in ("SCULPT", "OBJECT", "WEIGHT_PAINT", "OBJECT", "EDIT", "OBJECT", "SCULPT"):
+            H.enter(ob, mode)
+            h = runtime.history_of(ob)
+            assert (seqs(ob), h.cursor) == (live, 2), (everyone, mode, seqs(ob), h.cursor)
+        stroke(ob, 60, after)                    # a real one goes after them
+        assert seqs(ob)[:5] == live and h.cursor == len(h.entries) > 5, (everyone, seqs(ob), h.cursor)
+        shapes_from(ob, after, live)
+
+
+def test_a_change_by_a_script_goes_after_the_recovered_steps():
+    for how in ("stroke", "only saved", "saved unchanged first"):
+        setup()
+        live, after, path = crashed("script_" + how.replace(" ", "_"))
+        with mock.patch.object(persistence, "_left", lambda: None) if how == "stroke" else contextlib.nullcontext():
+            ob = interrupt(path)        # a crash: nothing says that the file was left
+        h = runtime.history_of(ob)
+        assert (seqs(ob), h.cursor) == (live, 3), (how, seqs(ob), h.cursor)
+        if how == "saved unchanged first":
+            bpy.ops.wm.save_mainfile()
+            assert (seqs(ob), h.cursor) == (live, 3), (how, seqs(ob), h.cursor)
+        H.fake_stroke(ob, 90, n=80)
+        mine = H.snapshot(ob)
+        if how == "stroke":
+            assert H.commit(ob) is not None
+        bpy.ops.wm.save_mainfile()
+        H.assert_same(H.snapshot(ob), mine, f"{how}: the scene jumped")
+        ob = interrupt(path)
+        h = runtime.history_of(ob)
+        assert (len(h.entries), h.cursor) == (8, 8), (how, seqs(ob), h.cursor)
+        H.assert_same(H.snapshot(ob), mine, f"{how}: opened again")
+        H.enter(ob, "SCULPT")
+        shapes_from(ob, after, live)
+        H.assert_same(H.snapshot(ob), mine, f"{how}: the newest position")
+
+
+def test_a_change_by_a_script_with_global_history_and_two_objects():
+    setup()
+    C.scene.hindsight.use_global = True
+    a, after, path = start("script_global", 2, "A")
+    H.enter(a, "OBJECT")
+    b, more, _ = start("script_global", 2, "B")
+    save(b, path)
+    stroke(b, 60, more)
+    stroke(b, 61, more)
+    H.enter(b, "OBJECT")
+    H.enter(a, "SCULPT")
+    stroke(a, 62, after)
+    live = {"A": seqs(a), "B": seqs(b)}
+    a = interrupt(path, "A")
+    b = bpy.data.objects["B"]
+    kept = H.snapshot(b)
+    H.fake_stroke(a, 90, n=80)
+    mine = H.snapshot(a)
+    bpy.ops.wm.save_mainfile()
+    a = interrupt(path, "A")
+    b = bpy.data.objects["B"]
+    H.assert_same(H.snapshot(a), mine, "A")
+    H.assert_same(H.snapshot(b), kept, "B")
+    for ob, shapes in ((a, after), (b, more)):
+        h, was = runtime.history_of(ob), live[ob.name]
+        assert seqs(ob)[:len(was)] == was and h.cursor == len(h.entries) > len(was), (ob.name, was, seqs(ob), h.cursor)
+        for i in range(1, len(was) + 1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), shapes[was[i - 1]], f"{ob.name} at {i}")
+
+
+def test_the_file_counts_as_changed_once_the_steps_are_played():
+    setup()
+    live, after, path = crashed("changed")
+    ob = interrupt(path)
+    H.enter(ob, "SCULPT")
+    opened, edit, timers = bpy.data.is_dirty, bpy.context.preferences.edit, []      # the bpy module of 4.2: True already
+    steps, prefs = edit.undo_steps, bpy.context.preferences.is_dirty
+    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+        runtime.show_recovered(set(live[3:]))
+    assert bpy.data.is_dirty == opened, "marked before anything was shown"
+    assert timers[0]() is None
+    assert runtime.history_of(ob).cursor == 7
+    assert bpy.data.is_dirty, "Blender would close without asking"
+    assert (edit.undo_steps, bpy.context.preferences.is_dirty) == (steps, prefs)
+
+
+def test_the_file_is_marked_once_more_after_blenders_own_start():
+    """Started with the file, Blender calls it saved after the first timers (window scenario crash_more, blend=)."""
+    setup()
+    live, after, path = crashed("started")
+    interrupt(path)
+    timers = []
+    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+        runtime.show_recovered(set(live[3:]))
+        assert timers[0]() is None
+    with mock.patch.object(datarec, "mark_changed") as mark:
+        assert timers[1]() is None and mark.call_count == 1
+        with mock.patch.object(runtime, "_REG", object()):
+            assert timers[1]() is None
+        assert mark.call_count == 1, "another file was opened in between: it is not marked"
+    assert len(timers) == 2, "marked again and again"
+
+
+def test_the_message_after_a_crash_says_to_save_until_that_is_done():
+    setup()
+    live, after, path = crashed("says")
+    interrupt(path)
+    timers = []
+    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+        runtime.show_recovered(set(live[3:]))
+    assert timers[0]() is None
+    assert notes()[-1] == "Blender closed unexpectedly. 4 unsaved steps were brought back. Save the file to keep them.", notes()
+    bpy.ops.wm.save_mainfile()
+    assert not notes(), notes()
+
+
+def test_marking_the_file_leaves_blenders_undo_and_the_preferences_alone():
+    setup()
+    prefs_, scene = C.preferences, C.scene
+    was = prefs_.edit.undo_steps, prefs_.is_dirty
+    no_push = SimpleNamespace(data=SimpleNamespace(is_dirty=False), context=C,
+                              ops=SimpleNamespace(ed=SimpleNamespace(undo_push=mock.Mock(side_effect=RuntimeError("no")))))
+    try:
+        prefs_.edit.undo_steps, prefs_.is_dirty = 32, False
+        for i in range(11):
+            scene.frame_current = 100 + i
+            bpy.ops.ed.undo_push(message=str(i))
+        with mock.patch.object(datarec, "bpy", SimpleNamespace(data=no_push.data, context=C, ops=bpy.ops)):
+            datarec.mark_changed()
+        assert (prefs_.edit.undo_steps, prefs_.is_dirty) == (32, False)
+        with mock.patch.object(datarec, "bpy", no_push):
+            datarec.mark_changed()                      # the push fails: still put back
+        assert no_push.ops.ed.undo_push.called
+        assert (prefs_.edit.undo_steps, prefs_.is_dirty) == (32, False), "Blender would save the person's settings"
+        for i in range(9, -1, -1):
+            bpy.ops.ed.undo()
+            assert C.scene.frame_current == 100 + i, (C.scene.frame_current, i)
+    finally:
+        prefs_.edit.undo_steps, prefs_.is_dirty = was
+
+
+def test_a_join_by_a_script_goes_after_the_recovered_steps():
+    setup()
+    live, after, path = crashed("script_join")
+    ob = interrupt(path)
+    other = H.make_mesh(200, name="Other")
+    for o in (other, ob):
+        o.select_set(True)
+    C.view_layer.objects.active = ob
+    assert joinsep.join_with_history(C) is True
+    assert seqs(ob)[:7] == live, (seqs(ob), live)
+
+
+def test_steps_that_cannot_be_shown_are_said_so_and_stay():
+    """No memory while the steps after a crash are played: the message says so, and the next stroke doesn't cut them."""
+    setup()
+    live, after, path = crashed("stuck")
+    ob = interrupt(path)
+    H.enter(ob, "SCULPT")
+    runtime.history_of(ob).waits = False        # as in a window: there the steps are played, nothing waits
+    timers, full = [], mock.Mock(side_effect=MemoryError)
+    with (mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)),
+          mock.patch.object(runtime, "goto", full), mock.patch.object(runtime, "_goto_history", full)):
+        runtime.show_recovered(set(live[3:]))
+        assert timers[0]() is None and full.called
+    told = [t for _sev, t in runtime.load_notes]
+    assert any("can't be shown here" in t for t in told), told
+    H.fake_stroke(ob, 91, n=80)
+    assert H.commit(ob) is not None
+    now = seqs(ob)
+    assert now[:7] == live and len(now) > 7, (live, now)
+    assert seqs(interrupt(path)) == now, "after a second crash"
+
+
+def test_a_value_changed_by_a_script_goes_after_the_recovered_steps():
+    setup()
+    live, after, path = crashed("value")
+    ob = interrupt(path)
+    H.enter(ob, "OBJECT")
+    ob.location.x += 1.0
+    datarec._commit("Move", [runtime.obj_uid(ob)], False)
+    now = seqs(ob)
+    assert now[:7] == live and len(now) > 7, (live, now)
+
+
+def test_removing_the_data_leaves_a_living_blenders_record():
+    setup()
+    ob, after, path = start("remove_held", 2)
+    save(ob, path)
+    theirs = persistence.journal_path(path, not persistence._J["beside"])
+    with journal.Journal(theirs) as j:
+        j.append("META", {"hist": "x"})
+    fd, _sure = journal.hold(theirs)            # as a living Blender does
+    try:
+        cleanup.remove()
+        assert os.path.exists(theirs), "the record of a living Blender was deleted"
+    finally:
+        os.close(fd)
 
 
 if __name__ == "__main__":

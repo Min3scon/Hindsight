@@ -109,6 +109,8 @@ def join_with_history(context) -> bool:
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
+        if h is not None and h.waits:
+            runtime.after_recovered(h, force=True)
         if h is not None and h.away() and not runtime.keep_later(h):
             return False
         if h is not None and h.future_count():

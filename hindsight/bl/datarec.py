@@ -1087,6 +1087,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
     targets.sort(key=lambda u: (u not in scenes, u))
+    for u in targets:
+        h = rt.reg().history_for(u)
+        if h is not None and h.waits and h.enabled and not h.held():
+            rt.after_recovered(h, label)
     steps = []
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
@@ -1702,6 +1706,23 @@ def push_undo(message: str = "Hindsight jump") -> bool:
     except Exception as e:
         log.error_once(("undo_push", str(e)), f"could not add the jump to Blender's undo: {e}", e)
         return False
+
+
+def mark_changed() -> None:
+    """Blender takes the file as changed and asks before it closes. A jump in Object Mode does that with its entry on
+    Blender's undo, one in another mode has none. With no undo steps allowed a push marks the file and adds nothing."""
+    if bpy.data.is_dirty:
+        return
+    prefs = bpy.context.preferences
+    steps, unsaved = prefs.edit.undo_steps, prefs.is_dirty
+    try:
+        prefs.edit.undo_steps = 0
+        bpy.ops.ed.undo_push(message="Hindsight")
+    except Exception as e:
+        log.error_once(("mark_changed", str(e)), f"could not mark the file as changed: {e}", e)
+    finally:
+        prefs.edit.undo_steps = steps
+        prefs.is_dirty = unsaved
 
 
 def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
