@@ -2198,12 +2198,12 @@ def mesh_changed(ob, stored) -> bool:
 
 
 def mesh_fingerprint(ob, algo: str = "x3", me=None) -> str:
-    """meshio.fingerprint of an object's mesh (algo "x3" or "blake2b"), also in Edit Mode (read from a copy). me: another
-    mesh, read with the object's extras (D205: one it doesn't use now)."""
+    """meshio.fingerprint of an object's mesh (algo "x3" or "blake2b"), also in Edit Mode, its own or a linked
+    copy's (read from a copy). me: another mesh, read with the object's extras (D205: one it doesn't use now)."""
     with_ob = ob if extras_on(ob) else None
     if me is not None and me != ob.data:
         return meshio.fingerprint(me, with_ob, algo)
-    if ob.mode != "EDIT":
+    if not _in_edit(ob):
         return meshio.fingerprint(ob.data, with_ob, algo)
     with suspended():
         ob.update_from_editmode()
