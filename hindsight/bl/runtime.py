@@ -1594,7 +1594,7 @@ def _put_right(h, at: dict) -> None:
             continue
         if m in at["held"]:
             st.set_snapshot(at["held"][m])
-        elif isinstance(idb, bpy.types.Object) and not datarec.mesh_owned_elsewhere(idb):
+        elif isinstance(idb, bpy.types.Object) and idb.type == "MESH" and not datarec.mesh_owned_elsewhere(idb):
             st = at["states"][m] = refresh_state_any_mode(idb)
         if st.values:
             st.values = datarec.capture(idb)
