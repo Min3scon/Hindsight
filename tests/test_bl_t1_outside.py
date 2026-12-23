@@ -771,6 +771,21 @@ def weights():
         op(o)
 
 
+def copy_of_a_copy():
+    """A has weights, A.001 is a copy of it, A.002 a copy of A.001, and A.001 is deleted."""
+    runtime._scene_props(C).preserve_modes = False      # as weights()
+    op(T.translate("A", (1, 0, 0)))
+    bpy.data.objects["A"].vertex_groups.new(name="g").add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    for o in (T.duplicate("A"), T.duplicate("A.001"), T.delete(["A.001"]), T.translate("A.002", (3, 0, 0))):
+        op(o)
+
+
+def test_global_a_copy_of_a_copy_whose_first_is_deleted():
+    """#459 and #497 together: the step made at opening takes the copies away as the steps that added them have them, whole."""
+    global_back_and_opened_again(copy_of_a_copy, 2, move_outside)
+
+
 def test_global_weights_and_mesh_steps_ahead():
     global_back_and_opened_again(weights, 2, move_outside)
 
@@ -781,6 +796,70 @@ def test_global_weights_nothing_changed():
 
 def test_global_shape_keys_nothing_changed():
     global_back_and_opened_again(shape_keys(), 2, lambda: None, new=False)
+
+
+def painted(name, weight, group="g"):
+    ob = bpy.data.objects[name]
+    H.enter(ob, "WEIGHT_PAINT")
+    ob.vertex_groups[group].add([0, 1, 2], weight, "REPLACE")
+    ob.data.update()
+    H.commit(ob)
+    H.enter(ob, "OBJECT")
+    L.tick_like("weights")
+
+
+def without_names():
+    """What each mesh object of the scene is, sorted: place, shape, weights, how many use its mesh. A copy that comes back
+    can have the name of its twin, and that is no fault of these tests."""
+    obs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    return sorted(repr(([round(x, 3) for x in o.location], [[round(x, 3) for x in v.co] for v in o.data.vertices],
+                        [sorted((o.vertex_groups[g.group].name, round(g.weight, 3)) for g in v.groups) for v in o.data.vertices],
+                        sum(x.data == o.data for x in obs))) for o in obs)
+
+
+def weights_ahead_and_opened(make):
+    """Two groups on A, saved there with the steps of make() ahead, B moved without Hindsight, opened.
+    -> {global position: what the scene was there when it was made}"""
+    setup()
+    runtime.set_global(C, True)
+    runtime._scene_props(C).preserve_modes = False
+    for g in "gh":
+        bpy.data.objects["A"].vertex_groups.new(name=g).add([0, 1], 0.5, "REPLACE")
+    L.tick_like("weights")
+    first = where()[1]
+    states = {first: without_names()}
+    for step in make():
+        step()
+        states = {g: s for g, s in states.items() if g < where()[0]}
+        states[where()[0]] = without_names()
+    runtime.global_goto(C, first)
+    save_and_change_outside(os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "weights.blend"),
+                            lambda: setattr(bpy.data.objects["B"].location, "x", 9))
+    return states
+
+
+def test_global_weights_ahead_on_a_mesh_two_objects_use():
+    """#497: A and its linked copy have one mesh, A is deleted ahead with weights painted after going back. What the copy's
+    own step has of the weights is older than its steps, so the opening leaves them out: the first positions stay right."""
+    back = lambda: runtime.global_goto(C, where()[1] - 1)       # noqa: E731
+    states = weights_ahead_and_opened(lambda: (
+        lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
+        lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))))
+    assert {1, 2} <= states.keys(), sorted(states)
+    for g in range(where()[1], 0, -1):
+        runtime.global_goto(C, g)
+        assert g > 2 or without_names() == states[g], f"global position {g}: {without_names()}, not {states[g]}"
+
+
+def test_global_weights_ahead_on_a_copy_with_its_own_mesh():
+    """#497: nothing else uses the copy's mesh, so its weights are taken back with it: every position is right, both ways."""
+    states = weights_ahead_and_opened(lambda: (
+        lambda: op(T.duplicate("A")), lambda: painted("A.001", .3), lambda: op(T.translate("A.001", (0, 2, 0))),
+        lambda: painted("A.001", .9)))
+    assert len(states) == 5, sorted(states)
+    for g in (*sorted(states, reverse=True), *sorted(states)):
+        runtime.global_goto(C, g)
+        assert without_names() == states[g], f"global position {g}: {without_names()}, not {states[g]}"
 
 
 def deleted(name):
@@ -1097,7 +1176,9 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_two_scenes, test_global_shape_keys,
            test_global_shape_keys_and_mesh_steps_ahead, test_global_opening_with_many_objects,
            test_global_joined_ahead_and_values_changed_while_back,
+           test_global_a_copy_of_a_copy_whose_first_is_deleted,
            test_global_weights_and_mesh_steps_ahead, test_global_weights_nothing_changed,
+           test_global_weights_ahead_on_a_mesh_two_objects_use, test_global_weights_ahead_on_a_copy_with_its_own_mesh,
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
            test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
