@@ -178,7 +178,7 @@ def check(path, out=None):
     PLACED.clear()
     info = opened(path)
     first = steps()
-    print("LABELS", os.path.basename(path), [(e.seq, e.step.label if hasattr(e, "step") else "?", e.seq in info["steps"]) for h in runtime.reg().histories.values() for e in h.entries][:20])
+    print("LABELS", os.path.basename(path), [(e.seq, e.meta.get("label"), e.seq in info["steps"]) for h in runtime.reg().histories.values() for e in h.entries][:20])
 
     def kept():
         lost = set(info["steps"]) - set(first)
