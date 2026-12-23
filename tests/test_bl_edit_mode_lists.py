@@ -1,10 +1,11 @@
 """#577: a jump over a step that makes or removes a vertex group, shape key, UV map or attribute, while the mesh is in
 a mode with its own copy of it, and a jump in which an adapter fails: no recorded step goes, none nobody made comes."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
+import bmesh
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import adapters, guard, runtime
+from hindsight.bl import adapters, datarec, guard, runtime
 from hindsight.bl.adapters import objects as object_adapter
 
 C = bpy.context
@@ -151,7 +152,42 @@ def _nothing(ob):
     pass
 
 
-def _edit_after(owner, name, edit, mode="OBJECT"):
+def _a_visit(ob):
+    _mode(ob, "EDIT")
+    bm = bmesh.from_edit_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].co.z += 1.0
+    bmesh.update_edit_mesh(ob.data)
+    _mode(ob, "OBJECT")
+
+
+def _a_jump_undone(ob):
+    """Ctrl+Z right after the next jump."""
+    name, was = ob.name, _scene(ob)
+    datarec.PUSH_IN_BACKGROUND[0] = True
+    try:
+        bpy.ops.ed.undo_push(message="Change")
+        L.goto_after(0)
+        bpy.ops.ed.undo_push(message="Hindsight jump")
+        bpy.ops.ed.undo()
+    finally:
+        datarec.PUSH_IN_BACKGROUND[0] = False
+    L.tick_like("Undo")
+    ob = bpy.data.objects[name]
+    assert _scene(ob) == was, ("undone", _scene(ob), was)
+    return ob
+
+
+def _saved_and_opened(ob):
+    name = ob.name
+    path = os.path.join(tempfile.mkdtemp(), "lists.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    L.tick_like("Change")
+    return bpy.data.objects[name]
+
+
+def _edit_after(owner, name, edit):
     """A jump that couldn't write, then the person edits, then goes further back than that jump: every position has
     its own scene, and what the person did after it is one step."""
     ob, arm = _start()
@@ -173,13 +209,11 @@ def _edit_after(owner, name, edit, mode="OBJECT"):
         L.tick_like("Change")
     finally:
         setattr(owner, name, real)
-    _mode(ob, mode)
-    _mode(ob, "OBJECT")
     before = _seqs()
-    edit(ob)
+    ob = edit(ob) or ob
     seen, seqs = _scene(ob), _seqs()
     mine = [q for q in seqs if q not in before]
-    assert len(mine) == (edit is not _nothing), (name, edit.__name__, before, seqs)
+    assert len(mine) == (edit in (_a_vertex, _a_value, _a_visit)), (name, edit.__name__, before, seqs)
     ahead, there = (mine[0], seen) if mine else (last, end)
     for at, want in ((first, start), (ahead, there), (mid, moved), (first, start), (ahead, there)):
         L.goto_after(at)
@@ -205,6 +239,6 @@ if __name__ == "__main__":
     H.run(_case("test_planted_lists", _planted, object_adapter, "write_mesh_lists", _parent))
     for owner, name in ((type(adapters.ADAPTERS["rna"]), "write"), (object_adapter, "write_modifiers"),
                         (object_adapter, "write_mesh_lists")):
-        for edit in (_nothing, _a_vertex, _a_value):
+        for edit in (_nothing, _a_vertex, _a_value, _a_visit, _a_jump_undone, _saved_and_opened):
             H.run(_case(f"test_after_{name}{edit.__name__}", _edit_after, owner, name, edit))
     H.finish()
