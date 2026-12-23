@@ -55,11 +55,6 @@ def _keys(d, text):
     yield 1.2
 
 
-def _sculpt(d):
-    C.set_mode(d, "SCULPT")
-    yield 0.8
-
-
 def _activate(d, name, mode):
     with d.override():
         if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
@@ -239,11 +234,10 @@ def check(d, folder, case):
         agrees("a save that failed", n)
     if case == "edit":
         yield from _keys(d, "gz3")
-    else:                       # after a step in Object Mode the person goes into Sculpt Mode first
-        if bpy.context.view_layer.objects.active.mode != "SCULPT":
-            yield from _keys(d, "gz1") if case == "other" else _sculpt(d)
-        if case != "other":
-            yield from C.real_stroke(d, 1)
+    elif bpy.context.view_layer.objects.active.mode == "SCULPT":
+        yield from C.real_stroke(d, 1)
+    else:                       # the slider ended at a step in Object Mode
+        yield from _keys(d, "gz1")
     i, now = C.info(d), _state(d)
     d.check(f"{case}: a change made then is one more step, nothing is cut",
             (i["pos"], i["len"]) == (n + 1, n + 1) and now != seen[n], (i, n, now != seen[n]))
