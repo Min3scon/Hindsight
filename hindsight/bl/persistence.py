@@ -865,6 +865,13 @@ def _since_save(recs, save_id=None) -> list:
             if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts")))]
 
 
+@guard.guarded("loading")
+def _offer_idle_work() -> None:
+    """Steps from older files and steps saved in the quick form get re-packed when idle."""
+    if runtime.packer is not None:
+        runtime.packer.queue_recompress(e for h in runtime.reg().all() for e in h.entries)
+
+
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
@@ -971,9 +978,10 @@ def on_load_post(*args) -> None:
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
-        if runtime.packer is not None:
-            # steps from older files and steps saved in the quick form get re-packed when idle
-            runtime.packer.queue_recompress(e for h in reg.all() for e in h.entries)
+        if not bpy.app.timers.is_registered(_offer_idle_work):
+            # not here: up to Blender 5.0 (Python 3.11) a thread woken while a script's operator still opens the
+            # file can crash Blender, which takes that thread's hold on Python for its own (#448)
+            bpy.app.timers.register(_offer_idle_work, first_interval=0.0, persistent=True)
     try:
         from . import datarec
         if reg is not None or text is None:     # a history that didn't load may hold "switched off" (#61)
