@@ -18,6 +18,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from hindsight.core import globaltl
+from hindsight.core.topopack import hash_of
 from hindsight.bl import datarec, idmap, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
@@ -708,6 +709,8 @@ def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
                 assert abs(v[0].co.x - x0) < 1e-6, (where, v[0].co.x)
                 assert abs(v[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone", v[5].co.z)
                 assert len(runtime.reg().history_for(fu).entries) == n, (where, "a step of F's was recorded")
+                for k, (a, s) in runtime._STATES[fu].sums.items():
+                    assert hash_of(a) == s, (where, "F's position is looked for with the old checksum", k)
 
 
 def _with_f():

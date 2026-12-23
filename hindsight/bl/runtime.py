@@ -1717,6 +1717,7 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
+            ost.sums.pop(k, None)
         return ost
     h = _REG.history_for(owner)
     mine = ost.arrays
