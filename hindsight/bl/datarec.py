@@ -1048,7 +1048,12 @@ def _mesh_step(ob, uid: str, label: str):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
     deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
-    return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
+    step = rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
+    h = rt.reg().history_for(uid) if step is not None and uid in _JUMP_MESH else None
+    if h is not None and me is ob.data and _JUMP_MESH[uid] == (h._id(h.cursor), rt.mesh_fingerprint(ob)):
+        leave_loose(h, uid, st, step, ob)       # #500: as the jump left it
+        return None
+    return step
 
 
 @guard.guarded("datarec")
@@ -1145,6 +1150,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            new = _without_left(uid, changes, new)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1448,6 +1454,8 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+    if TOUCHED[0] is not None:
+        TOUCHED[0].update((idmap.uid_of(idb), *away))
     _at_their_steps(away)
 
 
@@ -1789,6 +1797,7 @@ def on_undo(direction: str = "undo") -> None:
 def _on_undo(direction: str):
     rt = _rt()
     left, queued = _left_crossed(direction), set(_SWITCHES)
+    _JUMP_LEFT.clear()                      # another place: what is there is looked at below
     UNDOING[0] = True
     try:
         _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
@@ -1982,7 +1991,11 @@ def mark(uid: str, mesh: bool) -> None:
 
 
 def put_back(h) -> None:
-    """Before a jump: the recorded values of the cursor, where Blender's undo left others."""
+    """Before a jump: the recorded values of the cursor, where Blender's undo or the last jump left others."""
+    for uid in h.members:
+        idb = idmap.find(uid) if _JUMP_LEFT.pop(uid, None) else None
+        if idb is not None:
+            _write_off(idb, _state(uid))
     for uid in list(h.off):
         if h.off[uid] is _state(uid).values:
             continue                    # _at_their_steps left them: not Blender's undo
@@ -1990,6 +2003,63 @@ def put_back(h) -> None:
         if idb is not None:
             _write_off(idb, _state(uid))
         h.off.pop(uid)
+
+
+_JUMP_MESH: dict = {}         # object uid -> (id of the position, fingerprint) of the mesh a jump wrote for it
+_JUMP_LEFT: dict = {}         # uid -> {(adapter, path): value} on screen where the last jump ended, that no step has
+
+
+TOUCHED: list = [None]        # the uids a jump (all of a drag) has written, or Blender changed with it; None: none under way
+
+
+def touched(depsgraph) -> None:
+    """An update while a jump writes: Blender changed these with it (the children of what it removed)"""
+    if TOUCHED[0] is not None:
+        TOUCHED[0].update(idmap.uid_seen(getattr(u.id, "original", u.id)) for u in depsgraph.updates)
+
+
+def hidden_otherwise() -> set:
+    """The objects not hidden as recorded. Nothing tells: neither hiding with a click nor a scene that comes or goes,
+    whose view layers count for every object"""
+    states, key = _rt()._STATES, ("object", "hide")
+    with idmap.frame():
+        return {uid for uid in tracked_uids() if (st := states.get(uid)) is not None and key in st.values
+                and isinstance(ob := idmap.find(uid), bpy.types.Object) and st.values[key] != adapters._hidden(ob)}
+
+
+@guard.guarded("datarec")
+def jump_ended(meshes: dict) -> None:
+    """#500: what is on screen where a jump or drag ends and no step has is nobody's change: the next comparison starts
+    from it. Only what it touched is read. meshes: as in note_jump."""
+    rt = _rt()
+    with rt.suspended():
+        bpy.context.view_layer.update()     # names what else changed (see touched)
+    uids, TOUCHED[0] = tracked_uids() & (TOUCHED[0] | set(_DIRTY)) | hidden_otherwise(), None
+    for uid in uids:
+        _JUMP_LEFT.pop(uid, None)
+        idb, h, st = idmap.find(uid), rt.reg().history_for(uid), rt._STATES.get(uid)
+        if idb is None or st is None or not st.values or is_linked(idb) or rt.is_excluded(idb) \
+                or h is not None and (not h.enabled or h.held() or h.off.get(uid) is st.values):    # (see _at_their_steps)
+            continue
+        left = {k: now for k, (_was, now) in _off(st, capture(idb)).items()}
+        if left:
+            _JUMP_LEFT[uid] = left
+        if uid in meshes and h is not None:
+            _JUMP_MESH[uid] = (h._id(h.cursor), meshes[uid][1])
+
+
+def _without_left(uid: str, changes: dict, new: dict) -> dict:
+    """Takes out of changes what the last jump left and nobody has changed since; new with the recorded values there."""
+    left = {k: v for k, v in _JUMP_LEFT.pop(uid, {}).items() if k in changes and (
+        changes[k][1] is v or v is not MISSING and changes[k][1] is not MISSING and not _diff({k: v}, {k: changes[k][1]}))}
+    if left:
+        _JUMP_LEFT[uid], new = left, dict(new)
+        for k in left:
+            was = changes.pop(k)[0]
+            new.pop(k, None)
+            if was is not MISSING:
+                new[k] = was
+    return new
 
 
 def only_left(h, uid: str, st, step) -> bool:
@@ -2258,6 +2328,9 @@ def make_mesh(name: str, mu, snap, rest):
 
 def forget() -> None:
     _DIRTY.clear()
+    TOUCHED[0] = None
+    _JUMP_MESH.clear()
+    _JUMP_LEFT.clear()
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
