@@ -351,7 +351,7 @@ namespace Hindsight.Editor
             finally { journal = new EngineJournal(JournalPath); }
         }
 
-        /// <summary>The scene a step, checkpoint, branch, cursor or saved-position record belongs to; null for any other record or one that can't be read.</summary>
+        /// <summary>The scene a step, checkpoint, branch, cursor, saved-position or whole record belongs to; null for any other record or one that can't be read.</summary>
         private static string SceneOf(EngineRecord record)
         {
             if (record.Type == EngineJournal.StepRecord)
@@ -363,7 +363,7 @@ namespace Hindsight.Editor
             CheckpointHeader header = null;
             try { header = HindsightJson.FromJson<CheckpointHeader>(Encoding.UTF8.GetString(record.Header)); }
             catch (ArgumentException) { }
-            return header != null && (header.kind == CheckpointKind || header.kind == BranchKind || header.kind == CursorKind || header.kind == SavedKind) ? header.scene ?? string.Empty : null;
+            return header != null && (header.kind == CheckpointKind || header.kind == BranchKind || header.kind == CursorKind || header.kind == SavedKind || header.kind == WholeKind) ? header.scene ?? string.Empty : null;
         }
 
         /// <summary>A scene's history outside its file, as records <see cref="Index"/> reads back the same: each branch
