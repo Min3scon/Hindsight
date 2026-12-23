@@ -6,6 +6,8 @@ is "interrupted" by opening the file again without saving, with its journal left
 """
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
+import errno
+import glob
 import shutil
 import tempfile
 from types import SimpleNamespace
@@ -15,6 +17,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import datarec, runtime, persistence, joinsep
 from hindsight.bl import prefs
+from hindsight.core import journal, persist, step
 from hindsight.core.types import SETTINGS, JOIN
 
 C = bpy.context
@@ -548,6 +551,68 @@ def crashed(tag, name=NAME):
     for s in range(4):
         stroke(ob, 50 + s, after)
     return seqs(ob), after, path
+
+
+def test_a_crash_record_is_never_emptied_because_something_failed():
+    """Whatever goes wrong while the steps after a crash are brought back, they stay on the disk (set aside, or where
+    they are), and the next opening without the fault brings them back."""
+    def goes_meanwhile():
+        """A second Blender with the file open ends, and its record goes, while this one counts its steps."""
+        count, read = persistence._unsaved_elsewhere, journal.headers
+
+        def headers(p, payloads=False):
+            recs = read(p, payloads)
+            if p.endswith("-1.hsj") and os.path.exists(p):
+                os.remove(p)
+            return recs
+
+        def counting(*args):
+            with mock.patch.object(journal, "headers", headers):
+                return count(*args)
+        return mock.patch.object(persistence, "_unsaved_elsewhere", counting)
+
+    full = OSError(errno.ENOSPC, "No space left on device")
+    gone = []
+    for how, fault in (("no fault", contextlib.nullcontext),
+                       ("the other Blender's record goes meanwhile", goes_meanwhile),
+                       ("a step of a later version in the other's record", contextlib.nullcontext),
+                       ("a step of a later version in the own record", contextlib.nullcontext),
+                       ("disk full", lambda: mock.patch.object(journal.Journal, "append", side_effect=full)),
+                       ("no memory", lambda: mock.patch.object(persist, "replay", side_effect=MemoryError))):
+        setup()
+        live, _after, path = crashed("failed_" + "".join(c for c in how if c.isalpha()))
+        persistence.drain_journal_writer()
+        own = persistence._J["journal"].path
+        recs = journal.headers(own, payloads=True)
+        later = [(t, h, step.with_encoding(b, 200) if t == "STEP" else b) for t, h, b in recs]
+        with mock.patch.object(persistence, "_left", lambda: None):
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.wm.read_homefile(use_empty=True)
+        fd = None
+        for record, its, wanted in ((own, later if "own" in how else recs, True),
+                                    (own[:-4] + "-1.hsj", later if "later" in how else recs, "other" in how)):
+            if wanted:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(record)
+                with journal.Journal(record) as j:
+                    for r in its:
+                        j.append(*r)
+        if "other" in how:
+            fd, _sure = journal.hold(own[:-4] + "-1.hsj")        # as a living Blender does
+        try:
+            with fault(), mock.patch.object(persistence, "_left", lambda: None):
+                bpy.ops.wm.open_mainfile(filepath=path)
+                persistence.drain_journal_writer()
+            there = max(sum(t == "STEP" for t, _h, _b in journal.headers(p))
+                        for p in glob.glob(glob.escape(own[:-4]) + "*.hsj") if not p.endswith("-1.hsj"))
+            if there < 4:
+                gone.append(f"{how}: {there} of 4 steps left on the disk")
+            elif "own" not in how and seqs(interrupt(path)) != live:
+                gone.append(f"{how}: not back at the next opening")
+        finally:
+            if fd is not None:
+                os.close(fd)
+    assert not gone, "; ".join(gone)
 
 
 def test_entering_a_mode_after_a_recovery_is_no_change():
