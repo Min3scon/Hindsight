@@ -504,7 +504,8 @@ def test_mesh_switched_ahead_and_values_changed_while_back_keeps_the_steps():
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "switched.blend")
     outside = save_and_change_outside(path, move_outside)
     h = runtime.history_of(bpy.data.objects["A"])
-    assert h is not None and len(h.entries) >= n and state() == outside, "no step was cut"
+    got = h and [e.meta.get("label") for e in h.entries]
+    assert got and (len(got), got[-1], state()) == (n + 1, runtime.OUTSIDE_LABEL, outside), (n, got)
 
 
 def back_before_a_join():
@@ -522,7 +523,9 @@ def test_joined_ahead_and_values_changed_while_back_keeps_the_steps():
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "joined.blend")
     outside = save_and_change_outside(path, move_outside)
     h = runtime.history_of(bpy.data.objects["A"])
-    assert h is not None and len(h.entries) >= n and state() == outside, "no step was cut"
+    got = h and [(e.meta.get("label"), e.kind == runtime.DATA) for e in h.entries]
+    assert got and got[n:] == [(runtime.OUTSIDE_LABEL, False), (runtime.OUTSIDE_LABEL, True)], (n, got)     # mesh, values
+    assert state() == outside
 
 
 def test_joined_ahead_and_mesh_changed_while_back_keeps_the_steps():
@@ -992,6 +995,17 @@ def test_global_nothing_may_be_unpacked_while_opening():
     locked_after_an_end_out_of_reach(fault=lambda: swapped("OPENING_MAX", lambda _real: 0))
 
 
+def test_global_opening_with_room_for_just_the_steps_ahead():
+    """The steps ahead are read twice: what _back_together kept for a history is there again when it is its turn."""
+    def just(real):
+        def back_together(saved, changed, left, same):
+            ahead = [runtime.unpacked_size(e.blob) for h in runtime.reg().histories.values() for e in h.entries[h.cursor:]]
+            left[0] = sum(n for n, _most in ahead) + max(most for _n, most in ahead)
+            return real(saved, changed, left, same)
+        return back_together
+    global_back_and_opened_again(a_and_b, 2, move_outside, fault=lambda: swapped("_back_together", just))
+
+
 def test_global_a_step_of_a_newer_version_ahead():
     def newer(real):
         def later_build(*a, **k):           # A's second step as a later build may write it
@@ -1014,6 +1028,8 @@ def crashed_after_opening(path):
     SETTINGS.crash_recovery = "INTERRUPTED"
     runtime.set_global(C, True)
     paused_with_a_copy_ahead()
+    for z in (2, -2):                       # at its end C is as in the file: no step for it, but its position moves
+        op(T.translate("C", (0, 0, z)))
     states = []
     for g in range(where()[1] + 1):
         runtime.global_goto(C, g)
@@ -1085,7 +1101,8 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_shape_keys_nothing_changed,
            test_global_saved_in_edit_mode_while_back, test_global_one_paused,
            test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
-           test_global_nothing_may_be_unpacked_while_opening, test_global_a_step_of_a_newer_version_ahead,
+           test_global_nothing_may_be_unpacked_while_opening,
+           test_global_opening_with_room_for_just_the_steps_ahead, test_global_a_step_of_a_newer_version_ahead,
            test_global_a_crash_after_opening_loses_nothing):
     H.run(fn)
 H.finish()
