@@ -1257,6 +1257,8 @@ namespace Hindsight.Editor
             if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(SessionId.Of(gameObject)); return; }
             string sceneId = SceneIdOf(gameObject.scene);
             string objectId = GetObjectId(gameObject, sceneId);
+            // Unity's undo or redo made it again: the next save gives it another ID in the file, as with an object a jump made (#522).
+            if (pendingSerial == undoSerial) Bind(gameObject, objectId);
             if (knownObjects.ContainsKey(objectId))
             {
                 // Under a created or restructured root but already known: compare it like any other.
