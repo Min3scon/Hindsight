@@ -37,6 +37,7 @@ CHANNEL_TYPES = {
 BITS_DTYPE = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}
 
 POSITION_KEY = "position|POINT|FLOAT_VECTOR"
+MR_KEY = "multires:blob|POINT|INT8"      # a Multires snapshot (D221): the file of the mesh, no mesh channels
 MASK_KEY = ".sculpt_mask|POINT|FLOAT"
 FACE_SET_KEY = ".sculpt_face_set|FACE|INT"
 HIDE_VERT_KEY = ".hide_vert|POINT|BOOLEAN"

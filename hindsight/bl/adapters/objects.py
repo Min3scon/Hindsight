@@ -257,8 +257,9 @@ def _remake_data(body):
 
 def _remove_object(ob) -> None:
     with contextlib.suppress(Exception):
-        if bpy.context.view_layer.objects.active == ob and ob.mode != "OBJECT":
-            bpy.ops.object.mode_set(mode="OBJECT")
+        if ob.mode != "OBJECT":             # also one in Edit Mode beside the active object
+            with bpy.context.temp_override(object=ob, active_object=ob):
+                bpy.ops.object.mode_set(mode="OBJECT")
     bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
 
 

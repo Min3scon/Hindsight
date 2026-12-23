@@ -58,7 +58,8 @@ def run(d):
     yield 0.6
     C.set_mode(d, "OBJECT")
     yield 0.8
-    d.check("slider back: the displacement before the strokes", _hash(d) == h0 and C.info(d)["len"] == 1,
+    d.check("slider back: the displacement before the strokes, and leaving Sculpt Mode is no step",
+            _hash(d) == h0 and (C.info(d)["pos"], C.info(d)["len"]) == (0, 1),
             (_hash(d), h0, C.info(d), C.steps_detail(d, ob)))
 
     C.set_mode(d, "SCULPT")
@@ -80,3 +81,19 @@ def run(d):
             (C.info(d), h1, h2, C.steps_detail(d, ob)))
     d.check("Multires modifier and its levels kept", [m.type for m in ob.modifiers] == ["MULTIRES"]
             and ob.modifiers[0].total_levels == 2, [(m.type, getattr(m, "total_levels", None)) for m in ob.modifiers])
+    yield from C.drag_slider_to(d, 1)
+    yield 0.6
+    C.set_mode(d, "SCULPT")
+    yield 0.9
+    with d.override():
+        bpy.ops.ed.undo_push(message="Blender's own")     # as many of its operators do
+    yield 0.4
+    C.set_mode(d, "OBJECT")
+    yield 0.8
+    i = C.info(d)
+    if bpy.app.version < (5, 0):            # expected failure: when this turns red, #508 is cured, so take the branch out
+        d.check("back a step, then only looking around in Sculpt Mode: the undone step is replaced (#508)",
+                (i["pos"], i["len"]) == (2, 2) and _hash(d) == h1, (i, _hash(d), h1, C.steps_detail(d, ob)))
+    else:
+        d.check("back a step, then only looking around in Sculpt Mode: the undone step is still there",
+                (i["pos"], i["len"]) == (1, 2) and _hash(d) == h1, (i, _hash(d), h1, C.steps_detail(d, ob)))

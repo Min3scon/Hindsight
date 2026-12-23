@@ -146,9 +146,13 @@ class FakeRuntime:
         self.info = info
         self.calls = []
         self.redraws = 0
+        self.drags = 0
 
     def scrub_info(self, context):
         return self.info
+
+    def begin_drag(self):
+        self.drags += 1
 
     def goto(self, context, pos, final=True, compared=False):
         self.calls.append((pos, final))
@@ -182,6 +186,7 @@ def test_drag_throttle_and_final():
         d.move(None, S.x_from_pos(40, lay, 100))       # throttled, but end() uses it
         assert d.end(None, cancel=False) == 40
         assert fake.calls[-1] == (40, True), fake.calls
+        assert fake.drags == 1, fake.drags             # told once: the whole drag is one undo step
         assert fake.redraws == 3
 
         fake.calls.clear()

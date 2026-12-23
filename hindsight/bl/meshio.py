@@ -204,7 +204,10 @@ def read_snapshot(me, sculpt_only: bool = False, ob=None, extras: bool = False) 
             arrays[key] = a
     if extras and ob is not None:
         arrays.update(read_extras(ob, me))
-    return Snapshot(counts(me), arrays)
+    c = counts(me)
+    if c["POINT"] and POSITION_KEY not in arrays:      # kept, it would empty the mesh at the next jump
+        raise ValueError(f"the mesh {me.name!r} has no positions to read (is it in Edit Mode?)")
+    return Snapshot(c, arrays)
 
 
 # ----------------------------------------------------------------------------- D43: weights, shape keys
@@ -485,18 +488,20 @@ def adds_up(c: dict, arrays: dict) -> bool:
     def inside(key, n):
         a = arrays.get(key)
         return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
-    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
+    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")):
+        return False
+    if c["POINT"] and POSITION_KEY not in arrays or c["CORNER"] and not c["FACE"]:
         return False
     if any(c[d] and k not in arrays for d, k in (("EDGE", EDGE_VERTS_KEY), ("CORNER", CORNER_VERT_KEY),
                                                  ("CORNER", CORNER_EDGE_KEY), ("FACE", FACE_OFFSETS_KEY))):
         return False
     for key, a in arrays.items():
-        if key.startswith(IMG_PREFIX):
-            continue
+        if key.startswith(IMG_PREFIX) or key == FACE_OFFSETS_KEY and not c["FACE"]:
+            continue                        # without faces there are no offsets, or the one 0
         n = c.get(split_key(key)[1])
         if n is None or a.size != (n + 1 if key == FACE_OFFSETS_KEY else n * key_width(key)):
             return False
-    fo = arrays.get(FACE_OFFSETS_KEY)
+    fo = arrays.get(FACE_OFFSETS_KEY) if c["FACE"] else None
     if fo is not None and (int(fo[0]) != 0 or int(fo[-1]) != c["CORNER"] or bool((fo[1:] < fo[:-1]).any())):
         return False
     return (inside(EDGE_VERTS_KEY, c["POINT"]) and inside(CORNER_VERT_KEY, c["POINT"])
@@ -528,14 +533,22 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
     return same(EDGE_VERTS_KEY, _edge_verts(me, snap_counts["EDGE"]))
 
 
+def check_snapshot(snap: Snapshot) -> None:
+    """ValueError if the snapshot can't be written as a whole mesh. Blender crashes on a mesh with elements
+    but no valid indices, so this comes before anything is cleared."""
+    if not adds_up(snap.counts, snap.arrays):
+        raise ValueError(f"this recorded mesh is incomplete (counts {snap.counts}); the mesh was left as it is")
+    if not np.isfinite(snap.arrays.get(POSITION_KEY, 0)).all():
+        raise ValueError("this recorded mesh holds positions that aren't finite; the mesh was left as it is")
+
+
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
-    vertex group weights and shape keys are put back too (D43). ValueError, and nothing written, when it isn't a
-    mesh Blender can hold."""
+    vertex group weights and shape keys are put back too (D43). ValueError, and an untouched mesh, if the
+    snapshot is incomplete."""
+    check_snapshot(snap)
     c = snap.counts
     a = snap.arrays
-    if not adds_up(c, a):
-        raise ValueError("a recorded mesh doesn't add up")
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0
@@ -544,7 +557,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     me.edges.add(c["EDGE"])
     me.loops.add(c["CORNER"])
     me.polygons.add(c["FACE"])
-    me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
+    if c["POINT"]:
+        me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
     if c["EDGE"]:
         _set_ints(me, ".edge_verts", "EDGE", "INT32_2D", c["EDGE"], a[EDGE_VERTS_KEY], me.edges, "vertices")
     if c["CORNER"]:
