@@ -1,0 +1,249 @@
+"""#500: moving the slider, any number of times, never adds and never removes a recorded step. Random histories (one or
+two objects, global history on and off, Blender's undo and redo in between), then nothing but jumps, each followed by
+what the timer does when an operator has ended. HS_SEEDS=from,to plays others."""
+import contextlib
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import random
+
+import bpy
+
+import tests.harness as H
+from hindsight.bl import datarec, runtime
+from tests.test_bl_position_true import Desk
+
+C = bpy.context
+JUMPS = 12
+SHAPES = [0]
+KINDS = ("move", "scale", "dup", "delete", "join", "stroke", "parent", "scene", "undo", "undo", "redo")
+
+
+def steps():
+    return {u: [e.seq for e in h.entries] for u, h in runtime._REG.histories.items() if h.entries}
+
+
+def pick(rnd, more=False):
+    obs = [o for o in C.scene.objects if o.type == "MESH"]
+    if not obs or more and len(obs) < 2:
+        return None
+    bpy.ops.object.select_all(action="DESELECT")
+    ob = rnd.choice(obs)
+    for o in obs if more else (ob,):
+        o.select_set(True)
+    C.view_layer.objects.active = ob
+    return ob
+
+
+def act(kind, rnd):
+    """One thing a person does, and what the timer does after it; False: not possible now"""
+    if kind in ("undo", "redo"):
+        try:
+            getattr(bpy.ops.ed, kind)()
+        except RuntimeError:
+            return False
+        runtime._tick_once()
+        return True
+    ob = pick(rnd, kind in ("join", "parent"))
+    if ob is None:
+        return False
+    if kind == "move":
+        bpy.ops.transform.translate(value=(rnd.random() + 0.1, 0, 0))
+    elif kind == "scale":
+        ob.scale[0] += 0.25
+    elif kind == "dup":
+        bpy.ops.object.duplicate()
+    elif kind == "delete":
+        bpy.ops.object.delete()
+    elif kind == "join":
+        bpy.ops.object.join()
+    elif kind == "parent":
+        try:
+            bpy.ops.object.parent_set(type="OBJECT")
+        except RuntimeError:            # a loop: Blender refuses
+            return False
+    elif kind == "scene":
+        if len(bpy.data.scenes) > 1:
+            return False
+        bpy.data.scenes.new("Second")
+    else:
+        for v in list(ob.data.vertices)[:20]:
+            v.co.z += 0.1 + rnd.random()
+        ob.data.update()
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message=kind)
+    if kind == "stroke":
+        H.commit(ob)
+    else:
+        datarec.finish_operation(kind)
+    return True
+
+
+def wrong_shapes():
+    """Objects whose mesh on screen isn't the one of their history's place"""
+    n = 0
+    for u, st in list(runtime._STATES.items()):
+        ob = runtime.find_object(u)
+        if ob is not None and ob.type == "MESH" and st.counts and runtime.history_of(ob) is not None:
+            n += runtime._observe(ob, st, True, "Look", "OBJECT") is not None
+    return n
+
+
+def play(seed):
+    """(what was done, the first jump that changed the steps or None, jumps made)"""
+    rnd = random.Random(seed)
+    H.fresh()
+    orig, everywhere = datarec.push_undo, bool(seed % 2)
+    running = datarec._operation_running
+    datarec.PUSH_IN_BACKGROUND[0] = True
+    datarec.push_undo = lambda message="Hindsight jump": bool(bpy.ops.ed.undo_push(message=message))
+    try:
+        for name in ("A", "B")[:1 + seed // 2 % 2]:
+            H.make_mesh(12, name)
+        datarec.set_file_tracked(True)
+        C.scene.hindsight.use_global = everywhere
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Add")
+        datarec.finish_operation("Add")
+        done, want = [], rnd.randint(5, 8)
+        for _ in range(60):
+            if len(done) == want:
+                break
+            kind = rnd.choice(KINDS)
+            if act(kind, rnd):
+                done.append(kind)
+        was, places = steps(), []
+        for n in range(JUMPS):
+            if everywhere:
+                size = len(runtime._groups(runtime._visible_uids()))
+            else:
+                ob = pick(rnd)
+                h = runtime.history_of(ob) if ob is not None else None
+                if h is None:
+                    break
+                size = len(h.entries)
+            places.append(rnd.randint(0, size))
+            if seed % 3 == 2:                       # dragged there over two other places
+                runtime.begin_drag()
+                datarec._operation_running = lambda: True       # as in a window, where the drag is an operator
+                for _ in range(2):
+                    runtime.goto(C, rnd.randint(0, size), False)
+                    C.view_layer.update()
+                    runtime._tick_once()
+                datarec._operation_running = running
+            runtime.goto(C, places[-1], True)
+            C.view_layer.update()
+            runtime._tick_once()
+            datarec.finish_operation("Select")      # an operator that changes nothing: every object is compared
+            SHAPES[0] += wrong_shapes()
+            if steps() != was:
+                return done, f"jumps {places}: {sum(map(len, was.values()))} steps, now {sum(map(len, steps().values()))}", n + 1
+        return done, None, len(places)
+    finally:
+        datarec.push_undo, datarec._operation_running = orig, running
+        datarec.PUSH_IN_BACKGROUND[0] = False
+
+
+def test_the_slider_alone_never_changes_the_steps():
+    lo, hi = map(int, os.environ.get("HS_SEEDS", "0,40").split(","))
+    bad, jumps = [], 0
+    for seed in range(lo, hi):
+        done, wrong, n = play(seed)
+        jumps += n
+        if wrong:
+            bad.append(f"{seed} {'global' if seed % 2 else 'own'} {' '.join(done)}: {wrong}")
+    print(f"GENERATOR {hi - lo} histories, {jumps} jumps, {len(bad)} changed, {SHAPES[0]} wrong shapes")
+    assert not bad, "\n" + "\n".join(bad)
+
+
+@contextlib.contextmanager
+def two():
+    """Ball with two steps and the slider on it, Second beside it; the steps of Second as a function"""
+    d, o = Desk(("Ball", "Second")), bpy.data.objects
+    try:
+        for x in (1, 2):
+            o["Ball"].location.x = x
+            datarec.finish_operation("Move")
+        C.view_layer.objects.active = o["Ball"]
+        assert len(runtime.history_of(o["Ball"]).entries) == 2
+        yield o["Second"], lambda: len(getattr(runtime.history_of(o["Second"]), "entries", ()))
+    finally:
+        d.close()
+
+
+def test_what_told_nobody_before_a_jump_is_still_a_step():
+    """Hiding with a click sends no update: found at the end of the jump, it would count as left by the jump"""
+    with two() as (ob, n):
+        ob.hide_set(True)
+        runtime.goto(C, 0)
+        datarec.flush_pending()
+        assert (n(), ob.hide_get()) == (1, True), f"steps, hidden: {n()}, {ob.hide_get()}"
+
+
+def test_a_change_right_after_a_jump_is_a_step():
+    """An add-on answers the jump by moving Second: no step. Then a script on a timer moves it on: a step"""
+    with two() as (ob, n):
+        there = runtime._goto_there
+
+        def answered(*a):
+            there(*a)
+            ob.location.x = 5
+            C.view_layer.update()
+        runtime._goto_there = answered
+        try:
+            runtime.goto(C, 0)
+        finally:
+            runtime._goto_there = there
+        datarec.finish_operation("Look")
+        datarec.mark(runtime.obj_uid(ob), False)
+        datarec.flush_pending()
+        assert n() == 0, f"what the jump left became {n()} steps"
+        ob.location.x = 9
+        C.view_layer.update()
+        datarec.flush_pending()
+        assert n() == 1, f"a script's change after a jump: {n()} steps"
+
+
+def test_a_jump_that_gives_up_marks_nothing():
+    """No memory for a step that waits: no jump. What is on screen then is still the user's"""
+    with two() as (ob, n):
+        ob.hide_set(True)
+        flush, datarec.flush_pending = datarec.flush_pending, lambda: True
+        try:
+            runtime.goto(C, 0)
+        finally:
+            datarec.flush_pending = flush
+        assert runtime.history_of(bpy.data.objects["Ball"]).cursor == 2
+        datarec.mark(runtime.obj_uid(ob), False)
+        datarec.flush_pending()
+        assert n() == 1, f"{n()} steps"
+
+
+def test_an_object_that_comes_back_has_the_shape_of_the_position():
+    """Deleted, Ctrl+Z, a stroke: with all steps redone it is deleted, and a jump back undoes the stroke before the
+    deletion, while there is no object to write it to"""
+    H.fresh()
+    H.make_mesh(12, "A")
+    datarec.set_file_tracked(True)
+    C.scene.hindsight.use_global = True
+    bpy.ops.ed.undo_push(message="Add")
+    datarec.finish_operation("Add")
+    heights = [v.co.z for v in bpy.data.objects["A"].data.vertices]
+    act("delete", random.Random(0))
+    act("undo", None)
+    act("stroke", random.Random(0))
+    for dragged in (False, True):
+        for place in (2, 0):
+            if dragged:
+                runtime.begin_drag()
+                runtime.goto(C, place, False)
+            runtime.goto(C, place)
+        now = [v.co.z for v in bpy.data.objects["A"].data.vertices]
+        assert now == heights, f"dragged {dragged}: the stroke is still there at the first position"
+
+
+if __name__ == "__main__":
+    H.run(test_an_object_that_comes_back_has_the_shape_of_the_position)
+    H.run(test_what_told_nobody_before_a_jump_is_still_a_step)
+    H.run(test_a_change_right_after_a_jump_is_a_step)
+    H.run(test_a_jump_that_gives_up_marks_nothing)
+    H.run(test_the_slider_alone_never_changes_the_steps)
+    H.finish()

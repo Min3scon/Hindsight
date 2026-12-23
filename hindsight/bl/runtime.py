@@ -1357,6 +1357,8 @@ def on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder", where="on_depsgraph")
 def _on_depsgraph(scene, depsgraph=None) -> None:
+    if _SUSPEND[0] and depsgraph is not None:
+        datarec.touched(depsgraph)
     if _SUSPEND[0] or depsgraph is None:
         return
     guard.mark_ok("recorder")
@@ -1396,7 +1398,8 @@ def _tick_once() -> bool:
         multires.tick(ob_)
     if _DIRTY and stroke_running():
         return painting   # never split a stroke, even if a slow modifier stack pauses its updates
-    _commit_dirty(DEBOUNCE)
+    if not (_DRAGGED and datarec._operation_running()):      # #500: no step in the middle of a drag
+        _commit_dirty(DEBOUNCE)
     return painting
 
 
@@ -1988,6 +1991,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
                 acc["written"].add(target)
+                if datarec.TOUCHED[0] is not None:
+                    datarec.TOUCHED[0].add(target)
                 if alone and final and multires.MR_KEY not in st.light:
                     h.note(target, st)          # the snapshot's mesh, read back
             elif final:
@@ -2003,6 +2008,10 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     for m in states:
         datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])
+    # #500: mesh steps crossed while the object was deleted: its mesh waits in the file as it was, for global_goto
+    gone = {e.target for e in crossed if e.meta.get("kind") != DATA and find_object(e.target) is None}
+    h.loose |= gone
+    acc["unwritten"].update(dict.fromkeys(gone, h))
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
@@ -2036,11 +2045,11 @@ _DRAGGED: dict | None = None
 
 def begin_drag() -> None:
     global _DRAGGED
-    _DRAGGED = {}
+    _DRAGGED, datarec.TOUCHED[0] = {}, None
 
 
 def _new_acc(**kw) -> dict:
-    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "written": set(), "wrote": False, **kw}
+    return {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "written": set(), "wrote": False, "unwritten": {}, **kw}
 
 
 def _push_jump(acc: dict, before: dict, after: dict) -> None:
@@ -2074,11 +2083,15 @@ def _push_jump(acc: dict, before: dict, after: dict) -> None:
 def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     global _DRAGGED
+    last = datarec._JUMPS[-1:]
     try:
         _goto(context, pos, final, compared)
     finally:
         if final:
             _DRAGGED = None
+        if datarec.TOUCHED[0] is not None and _DRAGGED is None:     # not where a jump gave up: it left nothing
+            pushed = datarec._JUMPS[-1:]
+            datarec.jump_ended(pushed[0]["meshes"] if pushed and not (last and pushed[0] is last[0]) else {})
         tag_redraw_all()                     # a jump that failed too: the slider shows where it stands
 
 
@@ -2090,12 +2103,23 @@ def _goto(context, pos: int, final: bool, compared: bool) -> None:
         return
     if _PAUSED:
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
+    if _DRAGGED is not None and datarec.TOUCHED[0] is not None:
+        _goto_there(context, pos, final, compared)      # #500: nobody can act between two moves of a drag: nothing to compare
+        return
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
+    if not compared:
+        for u in datarec.hidden_otherwise():     # or they would count as what the jump left
+            datarec.mark(u, False)
     if datarec.flush_pending():
         return
+    datarec.TOUCHED[0] = set()
+    _goto_there(context, pos, final, compared)
+
+
+def _goto_there(context, pos: int, final: bool, compared: bool) -> None:
     if use_global(context):
         global_goto(context, pos, final, compared)
     else:
@@ -2137,12 +2161,14 @@ def _leave_edit_for_push(context, final: bool, keep: bool = True):
     ob = _ctx_active(context)
     if not final or IN_HANDLER[0] or not datarec.can_push() or ob is None or ob.mode != "EDIT":
         return None
-    if not any(datarec.is_tracked(o) for o in context.view_layer.objects if o.mode == "EDIT"):
+    obs = [o for o in context.view_layer.objects if o.mode == "EDIT"]
+    if not any(datarec.is_tracked(o) for o in obs):
         return None
     with suspended():
         bpy.ops.object.mode_set(mode="OBJECT")
     if keep:
-        commit(ob, label="Edit Mode", mode="EDIT", full=True)
+        for o in obs:                       # #500: all left it together, and the jump writes over each of them
+            commit(o, label="Edit Mode", mode="EDIT", full=True)
     return ob.name
 
 
@@ -2323,6 +2349,10 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
             h = _REG.histories.get(hid)
             if h is not None and (h.cursor != cur or h.away()):
                 _goto_history(h, cur, final, acc)
+        for u, h in list(acc["unwritten"].items()):
+            if find_object(u) is not None:      # a later history of this jump brought it back
+                del acc["unwritten"][u]
+                _goto_history(h, h.cursor, final, acc)
     finally:                                # also when one failed: the histories before it have moved
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
         if final and pre is not None:
