@@ -508,6 +508,17 @@ def mesh_owned_elsewhere(ob) -> bool:
     return owner is not None and owner != idmap.uid_of(ob)
 
 
+def mesh_shared(uid: str) -> bool:
+    """Does another recorded object use the mesh uid's state is of? uid's own object can be gone (deleted)."""
+    ob = idmap.find(uid)
+    if ob is not None and (getattr(ob, "type", None) != "MESH" or ob.data.users < 2):
+        return False
+    ptr = _MESH_OF.get(uid) if ob is None else ob.data.as_pointer()
+    return ptr is not None and any(
+        o is not None and getattr(o, "type", None) == "MESH" and o.data.as_pointer() == ptr
+        for o in (idmap.find(u) for u in tracked_uids() if u != uid))
+
+
 def mesh_owner_name(ob) -> str | None:
     me = getattr(ob, "data", None)
     owner = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
@@ -1970,6 +1981,8 @@ def follow(h, was: int, members) -> None:
         del gone[m]
     if was == at:
         return
+    # the other object's steps are in its state too (D204), so it isn't of `was`: it stays as it is (#499)
+    gone = {m: st for m, st in gone.items() if not mesh_shared(m)}
     behind = {m for m in gone if m in h.loose or not rt._plays_alone(h, min(was, at), max(was, at))}
     along, loose = {m: st for m, st in gone.items() if m not in behind}, set(h.loose)
     stay = dict.fromkeys(behind, h._id(was))

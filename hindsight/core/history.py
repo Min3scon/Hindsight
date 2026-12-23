@@ -263,6 +263,7 @@ class History:
         return lo, hi
 
     adds_up = staticmethod(lambda counts, arrays: True)     # does a whole mesh add up? (set by bl/runtime.py)
+    shared = staticmethod(lambda target: False)     # does another recorded object use target's mesh? (bl/runtime.py)
 
     def step(self, i: int) -> Step | None:
         """#309: the one door to a recorded step; nothing else calls Entry.load. None, never an error, when the cursor
@@ -411,6 +412,8 @@ class History:
         if self.fits(target, cur, st):
             st.at = (self.uid, here)
             self.half.discard(target)
+            return
+        if self.shared(target):         # the other one's steps change st too (D204): no position has to fit (#499)
             return
         p = self.find(target, st)
         starts = [] if p is None else [(abs(p - cur), p, None)]

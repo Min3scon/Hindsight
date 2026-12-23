@@ -1652,6 +1652,7 @@ NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is los
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
+History.shared = staticmethod(datarec.mesh_shared)
 
 
 def _put_right(h, at: dict) -> None:
