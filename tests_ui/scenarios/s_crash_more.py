@@ -12,6 +12,7 @@ args: case=...  phase=make|check  dir=<folder for the file and the expected stat
 import json
 import os
 import stat
+import time
 
 import bpy
 
@@ -145,9 +146,13 @@ def check(d, folder, case):
     C.dismiss_splash(d)
     yield 0.3
     s_crash._set_recovery("INTERRUPTED")
+    t0 = time.time()
     with d.override():
         bpy.ops.wm.open_mainfile(filepath=exp["file"])
     yield 2.0
+    if case != "paused":        # the first picture on a fresh machine can take longer than that: wait for the message
+        while not C.mod("runtime").load_notes and time.time() - t0 < 20:
+            yield 0.2
     said = [t for _sev, t in C.mod("runtime").load_notes]
     i, now = C.info(d), _state(d)
     if case == "paused":
