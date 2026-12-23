@@ -2463,8 +2463,29 @@ def _wall_off(h, uid) -> int:
 
 
 RECOVERED_START = "Blender closed unexpectedly. "
-RECOVERED_TEXT = RECOVERED_START + "{} brought back."
-RECOVERED_STUCK_TEXT = RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it."
+RECOVERED_TEXT = RECOVERED_START + "{} brought back. Save the file to keep {}."
+RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
+                        "Save the file to keep {}.")
+LEFT_START = "This file was closed without saving. "
+LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. Save the file to keep {}."
+
+
+def _brought_back(seqs: set) -> tuple:
+    """The words for these steps, counted as the slider counts them: one operation on several objects is one."""
+    n = len({globaltl._group_key(e) for h in _REG.all() for e in h.entries if e.seq in seqs})
+    return ("1 unsaved step was", "it") if n == 1 else (f"{n} unsaved steps were", "them")
+
+
+def _tell(sev: str, text: str) -> None:
+    load_notes.append((sev, text))
+    flash_status(text, 15.0)
+    tag_redraw_all()
+
+
+def say_left(seqs: set) -> None:
+    """#496: not saving was the person's choice, so the file stays as it was saved; they are told that the steps are
+    ahead, because the next change there replaces them."""
+    _tell("INFO", LEFT_TEXT.format(*_brought_back(seqs)))
 
 
 def keep_recovered(seqs: set) -> None:
@@ -2483,8 +2504,7 @@ def show_recovered(seqs: set) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
-    reg, n = _REG, len(seqs)
-    many = "1 unsaved step was" if n == 1 else f"{n} unsaved steps were"
+    reg, words = _REG, _brought_back(seqs)
 
     def ahead():
         return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
@@ -2518,11 +2538,8 @@ def show_recovered(seqs: set) -> None:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it
                     _wall_off(h, h.members[0])
                     _journal("META", {"hist": h.uid, "file_at": h.cursor})
-        text = (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(many)
-        load_notes.append(("WARNING" if stuck else "INFO", text))
-        from .selfcheck import flash_status
-        flash_status(text, 15.0)
-        tag_redraw_all()
+            datarec.mark_changed()
+        _tell("WARNING" if stuck else "INFO", (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*words))
         return None
     bpy.app.timers.register(later, first_interval=0.0)
 

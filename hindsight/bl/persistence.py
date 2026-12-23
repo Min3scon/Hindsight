@@ -629,7 +629,7 @@ def on_save_post_fail(*args) -> None:
 
 def _drop_save_notes() -> None:
     moved = MOVED_IN_TEXT.split("{")[0]          # shown once, after the save that moved the history in
-    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] not in _SAVE_NOTES and not n[1].startswith((moved, runtime.RECOVERED_START))]
+    runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] not in _SAVE_NOTES and not n[1].startswith((moved, runtime.RECOVERED_START, runtime.LEFT_START))]
 
 
 def _folder_message(path) -> None:
@@ -981,6 +981,8 @@ def on_load_post(*args) -> None:
             runtime.keep_recovered(back)
         elif back and crashed:
             runtime.show_recovered(back)
+        elif back:
+            runtime.say_left(back)
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if runtime.packer is not None:
             # steps from older files and steps saved in the quick form get re-packed when idle

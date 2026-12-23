@@ -1645,6 +1645,23 @@ def push_undo(message: str = "Hindsight jump") -> bool:
         return False
 
 
+def mark_changed() -> None:
+    """Blender takes the file as changed and asks before it closes. A jump in Object Mode does that with its entry on
+    Blender's undo, one in another mode has none. With no undo steps allowed a push marks the file and adds nothing."""
+    if bpy.data.is_dirty:
+        return
+    prefs = bpy.context.preferences
+    steps, unsaved = prefs.edit.undo_steps, prefs.is_dirty
+    try:
+        prefs.edit.undo_steps = 0
+        bpy.ops.ed.undo_push(message="Hindsight")
+    except Exception as e:
+        log.error_once(("mark_changed", str(e)), f"could not mark the file as changed: {e}", e)
+    finally:
+        prefs.edit.undo_steps = steps
+        prefs.is_dirty = unsaved
+
+
 def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
     -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
