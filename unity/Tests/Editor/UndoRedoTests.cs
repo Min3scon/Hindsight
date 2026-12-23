@@ -32,6 +32,7 @@ namespace Hindsight.Editor.Tests
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            for (int i = 0; i < 3; i++) yield return null; // an Undo of the test before is open for two more frames: a change made then counts as its own, not as a step
             scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
             start = Jumps.Length(HindsightSceneCapture.GetSceneIdForHistory(scene));
