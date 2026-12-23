@@ -393,7 +393,7 @@ namespace Hindsight.Editor.Tests
 
             SaveAs("FromTemplate");
             yield return Quiet();
-            scene = SceneManager.GetActiveScene(); // Unity opens it again by itself: that is a scene closed and a scene opened
+            scene = SceneManager.GetActiveScene(); // Unity 6000.0 opens it again by itself (a scene closed, a scene opened); 6000.7 keeps it open
             List<Guid> after = Ids(HindsightSceneCapture.GetSceneIdForHistory(scene));
             Assert.GreaterOrEqual(after.Count, before.Count);
             CollectionAssert.AreEqual(before, after.GetRange(0, before.Count));
