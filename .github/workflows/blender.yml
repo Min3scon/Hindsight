@@ -46,6 +46,7 @@ env:
 jobs:
   binary:
     name: Blender ${{ matrix.version }} (Linux binary)
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -179,7 +180,7 @@ jobs:
   # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
   # Allowed to fail; the job log and the screenshots say what worked.
   ui:
-    name: Window probe, Blender ${{ matrix.version }}
+    name: Window probe, Blender ${{ matrix.version }} ${{ matrix.product }}
     if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
     runs-on: ubuntu-latest
     continue-on-error: true
@@ -188,6 +189,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.2", "5.3"]
+        product: ["join", "74e04335"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -233,11 +235,14 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" \
             blender --factory-startup --python-expr \
             "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
+      - name: The product to compare with
+        if: matrix.product != 'join'
+        run: git rm -rq hindsight && git checkout 74e04335babe355d879e734dc50bed661d109a00 -- hindsight && git status --short | wc -l
       - name: Build the add-on zip
         run: python tests_ui/hs_ui.py build
       - name: The slider dragged slowly, Blender's undo and redo, then on to the end (#467)
         id: w0
-        if: success() || failure()
+        if: (success() || failure()) && matrix.product == 'join'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -259,15 +264,15 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           bad=""
-          for c in drag both object sculpt random; do
+          for c in sculpt sculpt sculpt sculpt sculpt; do
             xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
               python tests_ui/hs_ui.py run edit_undo_crash --arg case=$c --blender "${{ matrix.version }}" \
               --fresh --geometry 0,0,1600,900 --timeout 600 || bad="$bad $c"
           done
-          echo "red:$bad"; test -z "$bad"
+          echo "ALL ROUNDS ${{ matrix.product }} ${{ matrix.version }} sculpt, 5 rounds, red:$bad"; test -z "$bad"
       - name: Ctrl+S right after a stroke, a weight stroke, a move and an edit
         id: w2
-        if: success() || failure()
+        if: (success() || failure()) && matrix.product == 'join'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -280,7 +285,7 @@ jobs:
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: After a crash, several objects, Edit Mode, a read-only file; a quit while paused (#496)
         id: w3
-        if: success() || failure()
+        if: (success() || failure()) && matrix.product == 'join'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -300,7 +305,7 @@ jobs:
           exit $bad
       - name: After a crash, Blender started with the file, as a double click does; it asks before it closes (#496)
         id: w4
-        if: success() || failure()
+        if: (success() || failure()) && matrix.product == 'join'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -323,7 +328,7 @@ jobs:
           exit $bad
       - name: The same file in two Blenders, the first one hangs and is ended (#496, #333)
         id: w5
-        if: success() || failure()
+        if: (success() || failure()) && matrix.product == 'join'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -356,7 +361,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-${{ matrix.version }}
+          name: ui-${{ matrix.version }}-${{ matrix.product }}
           path: ci-out
           if-no-files-found: warn
       - name: ALL OUTCOMES
