@@ -157,7 +157,7 @@ def shapes(res):
     for order, forward in ((range(res.cursor - 1, -1, -1), False), (range(res.cursor, len(res.entries)), True)):
         s = res.state.to_snapshot()
         st = MeshState(s.counts, s.arrays)
-        out[res.cursor] = dict(s.arrays)
+        out[res.cursor] = {k: v.copy() for k, v in s.arrays.items()}
         for i in order:
             step = res.entries[i].load()
             if step.kind == TOPO:
@@ -203,7 +203,7 @@ def pair():
     rng = np.random.default_rng(5)
     a = fresh(rng, 200)
     b = {POS: a[POS].copy()}
-    b[POS][:300] += rng.normal(0, 1, 300).astype(np.float32)
+    b[POS][:300] = (rng.normal(0, 1, 300) * 10 ** rng.uniform(-3, 0, 300)).astype(np.float32)   # crosses many exponents
     ds = between(a, b, ADD)
     st = [Step(q, "Stroke", "SCULPT", o, 0.0, DELTA, deltas=ds) for q, o in ((3, "copy"), (4, "original"))]
     return a, b, ds, st
