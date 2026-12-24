@@ -989,10 +989,11 @@ def _kept(uid) -> bool:
 def keep_own(uid) -> None:
     """Call before uid's state becomes a mesh that no step of its history made."""
     h, st = _own_steps(uid), _STATES.get(uid)
-    if h is not None and st is not None and st.counts and not _kept(uid):
+    if h is not None and st is not None and st.counts and not _kept(uid) and not datarec._of_mesh_left(h, uid):
         s = st.to_snapshot()
         ob, ptr = find_object(uid), datarec._MESH_OF.get(uid)       # Ctrl+L: ob can use another mesh by now
-        me = next((m for m in bpy.data.meshes if m.as_pointer() == ptr), None) or getattr(ob, "data", None)
+        me = next((m for m in bpy.data.meshes if m.as_pointer() == ptr), None) or idmap.find(st.values.get(("rna", "data"))) \
+            or getattr(ob, "data", None)        # Blender's undo: ob uses the mesh of the place it went to, st is of the other
         _OWN[uid] = (h.uid, MeshState(s.counts, s.arrays), getattr(me, "session_uid", None))
 
 
@@ -1265,6 +1266,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             step = commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
             _take_mesh(uid, ou)
             return step
+        if obj.data.users > 1 and not _undo:
+            datarec.stroke_through(obj, uid, label or "Change")
     if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1996,13 +1999,14 @@ def _elsewhere(owner: str, ob, h, b: int, goals: dict) -> bool:
 
 
 def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False,
-                 path=None) -> MeshState | None | bool:
+                 path=None, away: bool = False) -> MeshState | None | bool:
     """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
     the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
     D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
     of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
     nothing is written. None: target's own state is written (nothing to merge). ordered (#363): a global jump, which
-    crosses the steps of both in the order they were made, so only that object's steps up to its cursor count"""
+    crosses the steps of both in the order they were made, so only that object's steps up to its cursor count.
+    away: these steps change target's mesh too, so that object's edits since were made while target used another"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
     if ost is None or path is not None and _elsewhere(owner, ob, *path):
@@ -2011,7 +2015,7 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     if not st.removed and ost.counts == st.counts == was.counts and not any(
             k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
-        if any(not np.array_equal(old[k], theirs[k]) for k in keys):
+        if not away and any(not np.array_equal(old[k], theirs[k]) for k in keys):
             return None         # #597: the step wasn't made against that state: both in one is a shape the mesh never had
         keep_own(owner)         # #597: its own steps start from the state without this change
         for k in keys:
@@ -2312,7 +2316,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target), bool(acc and acc.get("ordered")),
-                                  (h, b, acc["goals"]) if acc and "goals" in acc else None)
+                                  (h, b, acc["goals"]) if acc and "goals" in acc else None,
+                                  "data" in data_keys.get("rna", ()))
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)

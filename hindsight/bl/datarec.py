@@ -474,13 +474,7 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
                 return u
         if us[0][1] == keep and (h := rt.reg().history_for(keep)) is not None and h.entries:
             return keep
-        # #641: an owner with no history records nothing: one that came to its mesh from another records it (and reads
-        # it now), or that one's next stroke would be the difference between the two meshes
-        return next((u for _n, u, o in us if records_mesh(u, False, ptr) or came(u, o)), us[0][1])
-
-    def came(u, ob):
-        was = rt._STATES[u].values.get(("rna", "data")) if u in rt._STATES else None
-        return not UNDOING[0] and isinstance(was, str) and idmap.find(was) is not ob.data
+        return next((u for _n, u, _o in us if records_mesh(u, False, ptr)), us[0][1])
     for ptr, us in users.items():
         keep = _MESH_OWNER.get(ptr)
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
@@ -511,6 +505,10 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
             else:
                 # D44: it records a mesh it didn't before (Make Single User, a duplicate that was never
                 # an owner): its state starts from that mesh as it is
+                if keep not in (None, uid) and h is not None and uid not in _SWITCHES and not any(
+                        (e.meta.get("extra") or {}).get("mesh") for e in h.entries if e.target == uid):
+                    rt.keep_own(uid)        # #641: taken over from another user, whose steps the mesh shows too. After a
+                    # load nobody had it before: what the file says about the kept states counts
                 rt.ensure_state(ob, refresh=True)
                 if read is not None:
                     read.add(uid)
@@ -529,6 +527,30 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
     _MESH_OWNER.update(owners)
     _MESH_USERS.clear()
     _MESH_USERS.update({ptr: [uid] for ptr, uid in owners.items()})
+
+
+def _of_mesh_left(h, uid: str) -> bool:
+    """uid's last step up to h's cursor that says which mesh its state is of is a change of mesh without its switch"""
+    for e in reversed(h.entries[:h.cursor] if h is not None else ()):
+        m = (e.meta.get("extra") or {}).get("mesh")
+        if e.target == uid and (m or e.meta.get("kind") != DATA):
+            return m in ("changed", LEFT)
+    return False
+
+
+def stroke_through(ob, uid: str, label: str) -> None:
+    """#641: a stroke through ob on a mesh another object records: it is a step of ob, made on the state that object
+    has, not on ob's own, which is still of the mesh ob left. The owner stays the owner"""
+    keep, rt = _MESH_OWNER.get(ob.data.as_pointer()), _rt()
+    mine, its, h = rt._STATES.get(uid), rt._STATES.get(keep), rt.reg().history_for(uid)
+    if UNDOING[0] or keep in (None, uid) or None in (mine, its, h) or not (its.counts and mine.counts) \
+            or not _of_mesh_left(h, uid):
+        return
+    _SWITCHES[uid] = mine.to_snapshot()
+    s = its.to_snapshot()
+    rt._STATES[uid] = MeshState(s.counts, s.arrays, mine.values)
+    rt._OWN.pop(uid, None)
+    commit(label, [uid], mesh=False)        # the switch of its mesh state goes before the stroke
 
 
 def mesh_owned_elsewhere(ob) -> bool:
@@ -1284,8 +1306,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     _adapter_failed("object_mesh", e, "capture")
             # #156: the owner check reads this without unpacking the step. #164: LEFT, its mesh step is of that mesh
             extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
-            if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer():
-                extra["mesh"] = READ        # D230: its state is of the mesh it uses now, the next one leaves it
+            if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer() \
+                    and not _of_mesh_left(_rt().reg().history_for(uid), uid):
+                extra["mesh"] = READ        # D230: its state is of the mesh it uses now, the next one leaves it.
+                # #641: not from a mesh it had left already: only the switch after this holds the state it had
             if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
