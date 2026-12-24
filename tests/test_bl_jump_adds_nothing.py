@@ -36,6 +36,12 @@ def pick(rnd, more=False):
     return ob
 
 
+def move(ob, rnd):
+    for v in list(ob.data.vertices)[:20]:
+        v.co.z += 0.1 + rnd.random()
+    ob.data.update()
+
+
 def act(kind, rnd):
     """One thing a person does, and what the timer does after it; False: not possible now"""
     if kind in ("undo", "redo"):
@@ -68,9 +74,7 @@ def act(kind, rnd):
             return False
         bpy.data.scenes.new("Second")
     else:
-        for v in list(ob.data.vertices)[:20]:
-            v.co.z += 0.1 + rnd.random()
-        ob.data.update()
+        move(ob, rnd)
     C.view_layer.update()
     bpy.ops.ed.undo_push(message=kind)
     if kind == "stroke":
@@ -173,7 +177,9 @@ def histories(count=40):
         for seed in range(count):
             H.fresh()
             for name in ("A", "B"):
-                H.make_mesh(12, name)
+                C.view_layer.objects.active = H.make_mesh(12, name)
+            for mode in ("SCULPT", "OBJECT"):       # 4.2 makes its brushes the first time: not a step of the test
+                bpy.ops.object.mode_set(mode=mode)
             datarec.set_file_tracked(True)
             C.view_layer.update()
             datarec.finish_operation("Add")
@@ -194,8 +200,8 @@ def test_a_save_while_the_slider_is_held_makes_no_step():
             done = build(rnd, 6)
             bpy.ops.wm.save_as_mainfile(filepath=path)
             was = steps()
-            for ob in [o for o in C.scene.objects if o.type == "MESH" and runtime.history_of(o)]:
-                C.view_layer.objects.active = ob
+            for name in [o.name for o in C.view_layer.objects if o.type == "MESH" and runtime.history_of(o)]:
+                C.view_layer.objects.active = C.view_layer.objects[name]        # by name: a jump can make it new
                 size = int(runtime.scrub_info(C)["len"])
                 runtime.begin_drag()
                 with mock.patch.object(datarec, "_operation_running", lambda own=False: not own):   # the slider's own
@@ -203,8 +209,6 @@ def test_a_save_while_the_slider_is_held_makes_no_step():
                         runtime.goto(C, pos, False)
                         bpy.ops.wm.save_mainfile()
                 runtime.goto(C, size, True)
-                if ob.name not in C.scene.objects:
-                    break
             bpy.ops.wm.save_mainfile()
             bpy.ops.wm.open_mainfile(filepath=path)
             if steps() != was:
@@ -231,8 +235,12 @@ def test_showing_each_objects_steps_after_a_crash_keeps_them_all():
                 timers[0]()
             behind = [h.uid for h in runtime._REG.all() if h.cursor < len(h.entries)]
             shown, more = steps(), 0
-            if act("stroke", rnd):
+            if (ob := pick(rnd)) is not None:
                 more = 1
+                bpy.ops.object.mode_set(mode="SCULPT")  # as a person does: an object without a step is read there
+                move(ob, rnd)
+                H.commit(ob)
+                bpy.ops.object.mode_set(mode="OBJECT")
                 datarec.finish_operation("Select")      # an operator that changes nothing: every object is compared
             now = steps()
             if shown != was or behind or any(now.get(u, [])[:len(v)] != v for u, v in was.items()) \
