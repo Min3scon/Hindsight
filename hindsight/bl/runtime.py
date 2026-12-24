@@ -15,7 +15,7 @@ from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, WrongBase
 from ..core.registry import Registry, new_uid
-from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
+from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_from_bytes, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
     DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
@@ -1092,9 +1092,37 @@ def _show_newest(uids, final: bool, meshes: dict, ends: bool) -> None:
             _show_own(best[2], best[1], _STATES[best[1]], final, meshes)
 
 
-def own_after_load() -> None:
-    """An opened file holds one mesh: it is the state of the user with the newest step, the others' isn't known."""
+def _own_at(h) -> int:
+    """The number of the step h's cursor is after: a kept state read from a file is the one after that step."""
+    return h.entries[h.cursor - 1].seq if h.cursor else 0
+
+
+def own_to_bytes() -> bytes:
+    """The kept states for the file, as one step blob: uid -> [history uid, name of its mesh, _own_at]. One without
+    a snapshot isn't known."""
+    names = {me.session_uid: me.name for me in bpy.data.meshes if me.library is None}
+    own = {u: _OWN[u] for u in list(_OWN) if _kept(u)}
+    return step_to_bytes(Step(seq=0, label="", mode="OBJECT", target="", time=0.0, kind=DATA, extra={
+        "own": {u: [hid, names.get(me), _own_at(_REG.histories[hid])] for u, (hid, _st, me) in own.items()},
+        SNAPSHOTS_KEY: {u: st.to_snapshot() for u, (_hid, st, _me) in own.items() if st is not None}}), effort=0)
+
+
+def own_after_load(saved=None) -> None:
+    """saved: own_to_bytes() of the opened file; whoever isn't in it was at the state the mesh shows. A file without
+    it holds one mesh: it is the state of the user with the newest step, the others' isn't known."""
     _OWN.clear()
+    if saved is not None:
+        try:
+            extra = step_from_bytes(saved).extra
+            for u, (hid, name, at) in extra["own"].items():
+                h, s, me = _own_steps(u), extra[SNAPSHOTS_KEY].get(u), bpy.data.meshes.get(name or "")
+                if h is not None and h.uid == hid:
+                    known = s is not None and at == _own_at(h)      # else its cursor isn't where it was saved
+                    _OWN[u] = (hid, MeshState(s.counts, s.arrays) if known else None, getattr(me, "session_uid", None))
+            return
+        except Exception as e:
+            _OWN.clear()
+            log.error_once(("own", str(e)), f"the kept states of shared meshes are unreadable: {e}", e)
     by = {}
     for o in bpy.data.objects:
         u = any_uid(o) if o.type == "MESH" and o.data.users > 1 else None

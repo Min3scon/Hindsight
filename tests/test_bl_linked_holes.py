@@ -1,16 +1,17 @@
 """#597: what the guard on linked copies does not hold yet, each with the fewest actions. A mesh step may only be applied to
-the exact state it was made against; and no recorded step may get out of reach. 3 and 4 are red until the kept states are saved."""
-import os, random, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+the exact state it was made against; and no recorded step may get out of reach."""
+import os, random, signal, subprocess, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, persistence, prefs, runtime
+from hindsight.core.types import SETTINGS
 from tests.test_bl_linked_dup import linked_dup, stroke
 
 C = bpy.context
 
 
-def two_lists():
+def two_lists(save=None):
     """Alt+D, both moved, one stroke on the copy, one on the first object: two histories on one mesh."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
@@ -27,6 +28,8 @@ def two_lists():
         bpy.ops.transform.translate(value=(3, 0, 0))
         datarec.finish_operation("Move")
     shapes = [co(a)]
+    if save:
+        bpy.ops.wm.save_as_mainfile(filepath=save)
     for k, ob in enumerate((b, a)):
         stroke(ob, 1 + k, [])
         H.enter(ob, "OBJECT")
@@ -66,9 +69,14 @@ def walk(ob, shapes):
     return bad
 
 
-def reopen(name):
-    path = os.path.join(tempfile.mkdtemp(), "holes.blend")
-    bpy.ops.wm.save_as_mainfile(filepath=path)
+def reopen(name, older=False):
+    """older: a file as an older build saves it, without the kept states (under a name nothing knows)."""
+    path, key = os.path.join(tempfile.mkdtemp(), "holes.blend"), persistence.OWN_KEY
+    persistence.OWN_KEY = "unknown" if older else key
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    finally:
+        persistence.OWN_KEY = key
     bpy.ops.wm.open_mainfile(filepath=path)
     return bpy.data.objects[name]
 
@@ -138,7 +146,7 @@ def test_4_kept_states_are_saved():
 def test_5_global_moves_the_others():
     """One history whose start isn't known stays where it is; the jump moves the others and says so once."""
     _a, _b, _c, shapes = two_lists()
-    b = reopen("B")
+    b = reopen("B", older=True)
     a, told, tell = bpy.data.objects["A"], [], runtime.tell
     ha, hb = runtime.history_of(a), runtime.history_of(b)
     assert runtime._kept(runtime.obj_uid(b)) and runtime.own_state(runtime.obj_uid(b)) is None, "the test needs a start that isn't known"
@@ -151,6 +159,43 @@ def test_5_global_moves_the_others():
         runtime.tell = tell
     assert at == (0, len(hb.entries), 1), f"A's and B's place, told: {at}, {told}"
     assert ha.cursor == len(ha.entries) and not off(a, shapes[-1:]), (ha.cursor, off(a, shapes[-1:]))
+
+
+def child(form, path):
+    """Another process: saves, records strokes the file doesn't have, and is killed."""
+    a, b, _c, shapes = two_lists(path if form == "before" else None)
+    if form == "after":                             # B's state is kept in the file, A's only since B's next stroke
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        stroke(b, 3, [])
+        H.enter(b, "OBJECT")
+        shapes.append(co(b))
+        datarec.finish_operation("Object Mode")
+    persistence.drain_journal_writer()
+    np.save(path + ".npy", np.array(shapes))
+    os.kill(os.getpid(), signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+
+
+def killed(form):
+    path, exe = os.path.join(tempfile.mkdtemp(), "killed.blend"), bpy.app.binary_path
+    cmd = [exe, "-b", "--factory-startup", "--python", os.path.abspath(__file__), "--"] if exe else [sys.executable, os.path.abspath(__file__)]
+    subprocess.run([*cmd, "child", form, path], timeout=100)
+    H.fresh()
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    bpy.ops.wm.open_mainfile(filepath=path)
+    shapes, bad = list(np.load(path + ".npy")), {}
+    steps = [len([e for e in runtime.history_of(bpy.data.objects[n]).entries if e.meta.get("kind") != "DATA"]) for n in "AB"]
+    assert sum(steps) == len(shapes) - 1, f"steps of the mesh that came back: {steps}, strokes made: {len(shapes) - 1}"
+    for n in "BAB":
+        bad[n] = bad.get(n, []) + walk(bpy.data.objects[n], shapes)
+    assert not any(bad.values()), f"(asked, stopped at, mesh off by) {bad}"
+
+
+def test_3_after_a_crash():
+    killed("after")
+
+
+def test_4_after_a_crash():
+    killed("before")
 
 
 def session(clicks, users=2, other=False, to=None, wrong=("never", "stopped")):
@@ -186,9 +231,11 @@ def test_9_a_recovered_step_goes_with_the_deleted_object():
 
 
 if __name__ == "__main__":
+    if "child" in sys.argv:
+        child(*sys.argv[-2:])
     for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh, test_2_with_the_newest_stroke,
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
-              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_5_global_moves_the_others,
+              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_3_after_a_crash, test_4_after_a_crash, test_5_global_moves_the_others,
               test_6_a_step_beside_which_nothing_is_noted, test_7_what_is_written_is_what_was_checked,
               test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object):
         H.run(t)

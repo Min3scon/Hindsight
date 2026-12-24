@@ -624,6 +624,10 @@ def on_save_pre(*args, turning_off=False) -> None:
             index, parts = persist.registry_to_format5(reg, _codec())
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})
+            try:
+                group[OWN_KEY] = runtime.own_to_bytes()
+            except Exception as e:      # without them the file opens as an older build's: not known
+                guard.fail("saving", e, "could not store the kept states of shared meshes")
             del index                   # #125: the step parts go over one at a time (hand_over)
             # The held copy goes only once Blender holds the new one (#8 review): until then a failure puts it
             # back. Every key goes first: Blender cuts bytes at the first zero when it replaces a bytes property.
@@ -674,6 +678,7 @@ def on_save_pre(*args, turning_off=False) -> None:
             guard.fail("saving", e2, "could not put the last save's history back in the .blend")
 
 
+OWN_KEY = "own"      # beside the step parts: the states kept for linked copies (#597); older builds ignore it
 _STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP)      # what a save replaces on the Text
 OWN_PROPS = (*_STORED, SIDECAR_PROP, SAVED_IN_PROP, UNREADABLE_PROP, UNREADABLE_PARTS_PROP)        # all Hindsight keeps on it
 
@@ -1062,6 +1067,7 @@ def _load_registry(path: str, text):
                 text[UNREADABLE_PARTS_PROP] = text.pop(PARTS_PROP)      # kept, out of the way of the next save
             _note("ERROR", UNREADABLE_EMBED_TEXT)
             return None
+        reg.own = group.get(OWN_KEY)
         _UNLISTED[0] = any(hasattr(g, "keys") and g.keys() for g in group.values())
         del text[PARTS_PROP]    # its step parts are gone already; parts the index part doesn't list go with it
         return reg
@@ -1369,7 +1375,7 @@ def on_load_post(*args) -> None:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
-        runtime.own_after_load()
+        runtime.own_after_load(getattr(reg, "own", None))
         if back and bpy.app.background:
             runtime.keep_recovered(back)
         elif back and crashed:
