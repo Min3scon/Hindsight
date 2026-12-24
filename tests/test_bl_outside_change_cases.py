@@ -48,6 +48,7 @@ def test_step_back_in_the_global_timeline_moves_the_other_object():
     reopen(path)
     other = H.make_mesh(300, name="Other")
     runtime.ensure_state(other, refresh=True)
+    datarec.flush_pending()              # as the timer does: adding the object is a step before its strokes
     mine = [H.snapshot(other)]
     stroke(other, 5, mine)
     stroke(other, 6, mine)
@@ -60,11 +61,15 @@ def test_step_back_in_the_global_timeline_moves_the_other_object():
     ho = runtime.history_of(other)
     C.scene.hindsight.use_global = True
     try:
-        for want in (1, 0, 0):
+        for want in (1, 0):
             bpy.ops.hindsight.step_back()
             assert ho.cursor == want, (ho.cursor, want)
             H.assert_same(H.snapshot(other), mine[want], f"Other at {want}")
             H.assert_same(H.snapshot(ob), now, "the walled object")
+        for there in (False, False, True):       # back past the step that added it, once more at the start, forward
+            (bpy.ops.hindsight.step_forward if there else bpy.ops.hindsight.step_back)()
+            assert ("Other" in bpy.data.objects) == there and ho.cursor == 0, (there, ho.cursor)
+            H.assert_same(H.snapshot(bpy.data.objects[NAME]), now, "the walled object")
         for want in (1, 2):
             bpy.ops.hindsight.step_forward()
             assert ho.cursor == want, (ho.cursor, want)
@@ -107,6 +112,39 @@ def linked(backup, moves):
 
 def test_linked_duplicates_get_one_step_and_one_note():
     linked(False, False)
+
+
+def test_a_linked_duplicates_later_stroke_and_the_topology_step_before_it():
+    """#572: the duplicate's stroke is a later step of the one history both share, and in the file opened again the
+    duplicate is the mesh's owner. The jump back past the topology step was refused for "the owner's own mesh steps", which were the
+    steps being jumped. Every position has its own mesh, the last one the duplicate's stroke, global history off and on."""
+    for use_global in (False, True):
+        path, states = saved("own", topo=True)
+        ob, h = reopen(path)
+        dup = bpy.data.objects.new("Dup", ob.data)
+        C.collection.objects.link(dup)
+        stroke(dup, 20, states)
+        assert runtime.history_of(dup) is h
+        datarec.flush_pending()              # as the timer does
+        bpy.ops.wm.save_mainfile()
+        ob, h = reopen(path)
+        dup, n = bpy.data.objects["Dup"], len(h.entries)
+        runtime.ensure_state(dup, refresh=True)     # after opening the ids decide who the owner is: here the duplicate
+        datarec._MESH_OWNER[ob.data.as_pointer()] = runtime.obj_uid(dup)
+        C.view_layer.objects.active = ob
+        C.scene.hindsight.use_global = use_global
+        try:
+            lo, hi = h.reach()
+            for op, end in ((bpy.ops.hindsight.step_back, lo), (bpy.ops.hindsight.step_forward, hi)):
+                for _ in range(20):
+                    if h.cursor == end:
+                        break
+                    op()
+                    H.assert_same(H.snapshot(bpy.data.objects[NAME]), states[h.cursor], f"{use_global}, at {h.cursor}")
+                assert h.cursor == end, (use_global, h.cursor, end)
+        finally:
+            C.scene.hindsight.use_global = False
+        assert len(h.entries) == n, "a jump recorded a step"
 
 
 def test_linked_duplicates_with_a_backup_copy():

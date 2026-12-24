@@ -911,6 +911,11 @@ def edit_steps_on(obj) -> bool:
         return False
 
 
+def _takes_strokes(o) -> bool:
+    """False: commit(o) records no stroke (Multires), so a stroke on another user of its mesh would be lost."""
+    return not multires.active(o) and not _blocking(o)
+
+
 def _shared_owner(obj, uid):
     """D104: the object whose history records obj's mesh when obj shares it with others (a linked
     duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
@@ -921,7 +926,7 @@ def _shared_owner(obj, uid):
     h = _REG.history_for(uid)
     if h is not None and h.members and h.members[0] != uid:
         o = find_object(h.members[0])
-        if o is not None and o.data == me:
+        if o is not None and o.data == me and _takes_strokes(o):
             return o, h.members[0]
     if h is not None and any(e.target == uid for e in h.entries):
         return None                       # obj records this mesh itself
@@ -931,7 +936,7 @@ def _shared_owner(obj, uid):
             continue
         ou = obj_uid(o)
         ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled:
+        if ho is None or not ho.entries or ou in _REG.disabled or not _takes_strokes(o):
             continue
         key = (o.name,)
         if best is None or key < best[0]:
@@ -1648,7 +1653,8 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     h = _REG.history_for(owner)
     mine = ost.arrays
     if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and any(e.meta.get("kind") != DATA for e in h.entries)):
+            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
+            and any(e.meta.get("kind") != DATA for e in h.entries)):
         return False
     ost.set_snapshot(st.to_snapshot())
     return ost
@@ -1854,6 +1860,13 @@ def stroke_running() -> bool:
     return False
 
 
+def commit_waiting() -> bool | None:
+    """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
+    still waits for memory (datarec.flush_pending)."""
+    _commit_dirty(0.0)
+    return datarec.flush_pending()
+
+
 def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
@@ -1866,8 +1879,7 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
-    _commit_dirty(0.0)                       # #107: so is a change still waiting to settle (a filter)
-    if datarec.flush_pending():
+    if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
         return
     if use_global(context):
         global_goto(context, pos, final, compared)
@@ -2509,6 +2521,11 @@ def keep_recovered(seqs: set) -> None:
     """#496: a script in the background gets the file as it was saved; what it changes goes after the steps that were
     brought back (after_recovered)."""
     log.info(f"{len(seqs)} unsaved step(s) brought back; the scene is as it was last saved")
+    _wait_for(seqs)
+
+
+def _wait_for(seqs: set) -> None:
+    """Until these steps are shown, a change goes after them (commit) instead of cutting them."""
     for h in _REG.all():
         if any(e.seq in seqs for e in h.entries[h.cursor:]):
             h.waits = True
@@ -2535,12 +2552,19 @@ def show_recovered(seqs: set) -> None:
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
     reg, words = _REG, _brought_back(seqs)
+    _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
         return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
 
     def play():
         context = bpy.context
+        try:
+            bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
+            commit_waiting()
+        finally:
+            for h in reg.all():
+                h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
         if use_global(context) and not any(h.held() for h in ahead()):
             groups = _groups(_visible_uids())
             _begin_in_object_mode(context, groups)
@@ -3211,12 +3235,13 @@ def turn_off(context, obj) -> None:
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
-    n, everyone = 0, use_global(bpy.context)
-    for x in [x for x in _REG.all() if x.waits] if everyone else [h]:
+    n, hists = 0, [x for x in _REG.all() if x.waits] if use_global(bpy.context) else [h]
+    if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
+        return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
+    for x in hists:
         x.waits = False
         try:
-            if everyone or force or any(_changed_while_paused(o, m) for m in x.members if (o := find_object(m))):
-                n += commit_paused(x, label or "Change", True)
+            n += commit_paused(x, label or "Change", True)
         finally:
             x.waits = x.future_count() > 0
     return n
@@ -3297,12 +3322,12 @@ def from_ui() -> bool:
 
 
 def _changed_while_paused(obj, uid) -> bool:
-    st = _STATES.get(uid)
-    if obj.type == "MESH" and multires.changed(obj):
+    st, mesh = _STATES.get(uid), isinstance(obj, bpy.types.Object) and obj.type == "MESH"
+    if mesh and multires.changed(obj):
         return True
-    if obj.type == "MESH" and multires.active(obj):
+    if mesh and multires.active(obj):
         pass
-    elif obj.type == "MESH" and st is not None and st.counts:
+    elif mesh and st is not None and st.counts:
         if dyntopo_active(obj):
             _flush_dyntopo(obj)
         me = None
@@ -3317,7 +3342,7 @@ def _changed_while_paused(obj, uid) -> bool:
             if me is not None:
                 with suspended():
                     bpy.data.meshes.remove(me)
-    return st is not None and datarec.is_tracked(obj) and bool(datarec._diff(st.values, datarec.capture(obj)))
+    return bool(st is not None and st.values and datarec.is_tracked(obj) and datarec._diff(st.values, datarec.capture(obj)))
 
 
 def turn_on(context, obj) -> None:

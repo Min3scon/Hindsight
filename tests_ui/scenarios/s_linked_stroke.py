@@ -45,6 +45,8 @@ def run(d):
     d.check("Alt+D made a linked copy at X 3", copy.name != "Head" and copy.data.users == 2
             and abs(copy.location.x - 3) < 1e-4, (copy.name, tuple(copy.location)))
     step("the linked copy", 1)
+    press("ESC")                                        # the message after Alt+D takes the next key (#598)
+    yield 0.4
     for k in ("G", "Z", "ONE", "RET"):
         press(k)
         yield 0.2
