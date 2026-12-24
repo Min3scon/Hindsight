@@ -13,7 +13,7 @@ from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, idmap, persistence, prefs, runtime
+from hindsight.bl import cleanup, datarec, idmap, persistence, prefs, runtime
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
@@ -341,6 +341,27 @@ def test_saved_under_another_name_without_steps():
     path = new("as", without_hindsight=True)
     crash(path, 3, "saved as")
     back(path + ".as.blend", 3)
+
+
+def test_an_older_copy_whose_data_was_removed():
+    """Blender 4.5 reads an older history in what Blender 5 saved, and writes beside the file's own record until the
+    next save (#451). After a save without steps the next opening looks for the file's own."""
+    path = new("older_copy")
+    ob = H.make_mesh(1500, name=R.NAME)
+    R.save(ob, path)
+    R.stroke(ob, 1, {})
+    R.save(ob, path)
+    with mock.patch.object(persistence, "_may_be_older_copy", return_value=True):
+        ob = R.interrupt(path)
+    assert count(ob) == 1 and persistence._J["beside"]
+    cleanup.remove()
+    file, after = R.save(ob, path), {}
+    assert bpy.data.texts.get(persistence.TEXT_NAME) is None, "a save with a history: not this test's case"
+    for seed in 2, 3:
+        R.stroke(ob, seed, after)
+    ob = R.interrupt(path)
+    assert count(ob) == 2, f"{count(ob)} of 2 steps came back"
+    R.check(ob, after, file)
 
 
 def test_the_sample_reads_all_of_a_small_file_and_all_over_a_big_one():
