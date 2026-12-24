@@ -198,6 +198,43 @@ def test_4_after_a_crash():
     killed("before")
 
 
+def without_hindsight(code):
+    """The file of two_lists, changed and saved by a Blender without Hindsight, opened again: A, B, C, the shapes."""
+    _a, _b, c, shapes = two_lists()
+    path, exe = os.path.join(tempfile.mkdtemp(), "other.blend"), bpy.app.binary_path
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    with open(path + ".py", "w") as f:
+        f.write(f"import bpy\nbpy.ops.wm.open_mainfile(filepath={path!r})\nD = bpy.data\n{code}\n"
+                f"bpy.ops.wm.save_as_mainfile(filepath={path!r})\n")
+    subprocess.run([*([exe, "-b", "--factory-startup", "--python"] if exe else [sys.executable]), path + ".py"], timeout=100)
+    was = co(c)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    return *(bpy.data.objects[n] for n in "ABC"), shapes, was
+
+
+def test_10_the_mesh_was_renamed():
+    """Its old name is another mesh's now, with as many points."""
+    a, b, c, shapes, was = without_hindsight("m = D.objects['A'].data; n = m.name; m.name = 'X'; D.objects['C'].data.name = n")
+    assert a.data == b.data != c.data and a.data.name == "X", "the test needs a renamed mesh"
+    bad = walk(b, shapes), walk(a, shapes)
+    assert not off(c, [was]), "the kept state went onto another mesh"
+    assert not any(bad), f"(asked, stopped at, mesh off by) {bad}"
+
+
+def test_11_the_mesh_was_purged():
+    """A and B use another mesh with its name and as many points: it stays as it is."""
+    a, b, c, _shapes, was = without_hindsight(
+        "m = D.objects['A'].data; n = m.name; o = D.objects['C'].data.copy(); o.pop('_hindsight_uid', None)\n"
+        "o.vertices[0].co.x += 5; D.objects['A'].data = D.objects['B'].data = o; D.meshes.remove(m); o.name = n")
+    mesh = co(b)
+    assert a.data == b.data != c.data and off(b, [was]) > 4, "the test needs another mesh"
+    assert runtime.own_state(runtime.obj_uid(b)) is None, "the kept state was taken for another mesh's"
+    h = runtime.history_of(b)
+    runtime._goto_history(h, 0, True)
+    runtime._goto_history(h, len(h.entries), True)
+    assert not off(b, [mesh]) and not off(c, [was]), "the kept state went onto another mesh"
+
+
 def session(clicks, users=2, other=False, to=None, wrong=("never", "stopped")):
     """A session of test_bl_shared_random, cut down to its fewest actions. to: where its slider click goes."""
     import tests.test_bl_shared_random as R         # here: it changes the recorder's waiting time
@@ -235,7 +272,7 @@ if __name__ == "__main__":
         child(*sys.argv[-2:])
     for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh, test_2_with_the_newest_stroke,
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
-              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_3_after_a_crash, test_4_after_a_crash, test_5_global_moves_the_others,
+              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_3_after_a_crash, test_4_after_a_crash, test_10_the_mesh_was_renamed, test_11_the_mesh_was_purged, test_5_global_moves_the_others,
               test_6_a_step_beside_which_nothing_is_noted, test_7_what_is_written_is_what_was_checked,
               test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object):
         H.run(t)

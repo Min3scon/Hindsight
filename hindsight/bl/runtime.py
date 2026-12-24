@@ -1097,13 +1097,21 @@ def _own_at(h) -> int:
     return h.entries[h.cursor - 1].seq if h.cursor else 0
 
 
+def _mesh_saved(name, n, mu):
+    """The mesh a kept state was saved for: by its own id, or without one by its name and number of points."""
+    found = [me for me in bpy.data.meshes if me.library is None and (
+        idmap.uid_seen(me) == mu if mu else me.name == name and n in (None, len(me.vertices)))]
+    return found[0] if len(found) == 1 else next((me for me in found if me.name == name), None)
+
+
 def own_to_bytes() -> bytes:
-    """The kept states for the file, as one step blob: uid -> [history uid, name of its mesh, _own_at]. One without
-    a snapshot isn't known."""
-    names = {me.session_uid: me.name for me in bpy.data.meshes if me.library is None}
+    """The kept states for the file, as one step blob: uid -> [history uid, _own_at, _mesh_saved's arguments]. One
+    without a snapshot isn't known."""
+    saved = {me.session_uid: [me.name, None if me.is_editmode else len(me.vertices), idmap.uid_seen(me)]
+             for me in bpy.data.meshes if me.library is None}
     own = {u: _OWN[u] for u in list(_OWN) if _kept(u)}
     return step_to_bytes(Step(seq=0, label="", mode="OBJECT", target="", time=0.0, kind=DATA, extra={
-        "own": {u: [hid, names.get(me), _own_at(_REG.histories[hid])] for u, (hid, _st, me) in own.items()},
+        "own": {u: [hid, _own_at(_REG.histories[hid]), saved.get(me)] for u, (hid, _st, me) in own.items()},
         SNAPSHOTS_KEY: {u: st.to_snapshot() for u, (_hid, st, _me) in own.items() if st is not None}}), effort=0)
 
 
@@ -1160,10 +1168,10 @@ def _own_after_load(saved) -> None:
     if saved is not None:
         try:
             extra = step_from_bytes(saved).extra
-            for u, (hid, name, at) in extra["own"].items():
-                h, s, me = _own_steps(u), extra[SNAPSHOTS_KEY].get(u), bpy.data.meshes.get(name or "")
+            for u, (hid, at, mesh) in extra["own"].items():
+                h, s, me = _own_steps(u), extra[SNAPSHOTS_KEY].get(u), _mesh_saved(*mesh) if mesh else None
                 if h is not None and h.uid == hid:
-                    known = s is not None and at == _own_at(h)      # else its cursor isn't where it was saved
+                    known = s is not None and me is not None and at == _own_at(h)   # else the cursor isn't where it was
                     _OWN[u] = (hid, MeshState(s.counts, s.arrays) if known else None, getattr(me, "session_uid", None))
             return
         except Exception as e:
