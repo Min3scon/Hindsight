@@ -184,7 +184,8 @@ class Journal:
     def flush(self, fsync: bool = True) -> None
     def size(self) -> int                          # bytes of valid data
     def read(self, upto: int | None = None) -> list[tuple[str, dict, bytes]]
-        # stops silently at the first truncated/corrupt record (crash tolerance) and at `upto` bytes
+        # stops at a half-written end and at `upto` bytes; damaged bytes are passed over and come as "DAMAGED" (#646)
+        # the header of a record with a payload also holds its length ("len"), which read() leaves out
     def truncate(self, size: int) -> None
     def close(self) -> None
 RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, "SAVE": 7}

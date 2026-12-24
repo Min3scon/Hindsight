@@ -336,8 +336,8 @@ def test_open_keeping_records():
             j.append(*r)
         j.flush()
         j.close()
-        with open(path, "ab") as fh:                 # a record cut off by a crash
-            fh.write(_HEAD.pack(MAGIC, RTYPES["STEP"], 2, 5000) + b"{}" + b"x" * 100)
+        with open(path, "ab") as fh:                 # a record cut off by a crash, as append() writes it since #646
+            fh.write(_HEAD.pack(MAGIC, RTYPES["STEP"], 12, 5000) + b'{"len":5000}' + b"x" * 100)
         k = Journal(path, keep=True)
         assert k.read() == recs
         assert k.read() == recs                      # the second read reads the file
