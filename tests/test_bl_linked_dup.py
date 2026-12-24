@@ -115,8 +115,9 @@ def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
         i = runtime.scrub_info(C) or {"pos": 0, "len": 0}
         assert i["pos"] == i["len"], (label, i)
         what.append((label, i["len"]))
-        states[i["pos"]] = H.snapshot(C.active_object)
-        return i["len"]
+        if C.active_object.mode != "EDIT":          # there the mesh's attributes are the edit-mode layers
+            states[i["pos"]] = H.snapshot(C.active_object)
+        return sum(len(h.entries) for h in runtime.reg().histories.values())    # the other user's history too
     after("Start")
     for name in ("B", "C")[:users - 1]:
         linked_dup(a, name)

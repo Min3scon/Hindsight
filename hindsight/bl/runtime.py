@@ -939,6 +939,14 @@ def _shared_owner(obj, uid):
     return (best[1], best[2]) if best else None
 
 
+def _take_mesh(uid, owner) -> None:
+    """D104: uid's recorded mesh is its owner's. Its values stay its own: with one table for both, the next step of
+    each object took the other's name (#500)."""
+    mine, st = _STATES.get(uid), _STATES[owner]
+    new = _STATES[uid] = MeshState(st.counts, st._arrays, mine.values if mine is not None else None)
+    new._topo = st._topo
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
@@ -977,10 +985,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _take_mesh(uid, ou)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            step = commit(o, label=label, mode=mode or obj.mode, full=full)
+            _take_mesh(uid, ou)
+            return step
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1096,6 +1105,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     at = h.cursor
     removed = h.push(step)
     _apply_to_state(st, step)
+    if obj.data.users > 1:
+        # #409, #597: another user of this mesh may be the one that records it (_MESH_OWNER). It takes the mesh as
+        # recorded here, or the operation's end finds the same stroke again and records it a second time there
+        ou = datarec._MESH_OWNER.get(obj.data.as_pointer())
+        if ou not in (None, uid) and ou in _STATES and _STATES[ou].counts:
+            _take_mesh(ou, uid)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
