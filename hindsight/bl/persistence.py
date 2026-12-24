@@ -107,9 +107,10 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file (a file without its parts was opened, or a save's step parts did not all come back), and the journal of the
 # file's path is left as it was. "beside" (#451): until the next save the session journals beside the journal of the
 # file's path, see _pick_record (this .blend's path, else None). "path" is the name of the file's first record,
-# journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold
+# journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold. "bare": see _bare_file, None for a
+# file with a history; "told": the journal has the names of all ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
-      "hold": None, "sure": False}
+      "hold": None, "sure": False, "bare": None, "told": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -365,6 +366,53 @@ def _current_blend() -> str:
         return ""
 
 
+def _bare_file(path: str):
+    """#592: a file saved without any step holds nothing of Hindsight's (D29), so its crash record says what a history
+    would: which file it is (size and time), and what each datablock is called in it, to give the ids back by."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return {"file": [st.st_size, st.st_mtime_ns],
+            "names": {idb.session_uid: [c, idb.name] for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ())
+                      if idb.library is None}}
+
+
+def _sample(path: str) -> str:
+    """64 pieces of the file, spread over it: another save of the same size and time is told apart, without reading a
+    big file whole."""
+    h = hashlib.blake2b(digest_size=16)
+    with contextlib.suppress(OSError), open(path, "rb") as fh:
+        size = os.fstat(fh.fileno()).st_size
+        for at in range(0, size, max(65536, size // 64)):
+            fh.seek(at)
+            h.update(fh.read(65536))
+    return h.hexdigest()
+
+
+def _tell_ids(j: Journal) -> None:
+    """Write down which datablocks of the bare file got an id since the last record."""
+    names = _J["bare"]["names"]
+    new = {u: names[s] for s, u in idmap.given(not _J["told"]).items() if s in names}
+    _J["told"] = True
+    if new:
+        drain_journal_writer()
+        j.append("META", {"ids": new, "s": _J["sid"]})
+
+
+def _ids_from(recs) -> None:
+    """Give the datablocks of a bare file the ids its crash record knows them by."""
+    want = {}
+    for _t, header, _p in recs:
+        want.update({tuple(name): u for u, name in (header.get("ids") or {}).items()})
+    for c in {c for c, _name in want}:
+        for idb in getattr(bpy.data, c, ()):
+            u = want.get((c, idb.name)) if idb.library is None else None
+            if u is not None:
+                idb[idmap.UID_PROP] = u
+                idmap.note(idb, u)
+
+
 def _on_journal(rtype, header, payload_fn=None) -> None:
     # Every journal record is something the user just did (a stroke, a jump, a change to a history):
     # the packer's idle recompression keeps off the CPU while they work.
@@ -376,6 +424,10 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     j = _J["journal"]
     if j is None or j.closed:
         j = _open_journal("" if _J["unsaved"] else _current_blend())
+        if _J["bare"] and not j.size():
+            _mark_saved(j, _current_blend())
+    if _J["bare"]:
+        _tell_ids(j)
     header = dict(header, s=_J["sid"])
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
@@ -400,8 +452,10 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    j.append("SAVE", {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None,
-                      "s": _J["sid"]})
+    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
+    if _J["bare"]:
+        header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
+    j.append("SAVE", header)
     j.flush(fsync=True)
 
 
@@ -724,12 +778,14 @@ def on_save_post(*args) -> None:
         return
     _default_ids_back()
     path = _handler_path(args)
+    current = _current_blend()
     if not path or not _writes_anything(path):
         _take_parts_back()
+        if path and (not current or _same_path(path, current)):
+            _saved_bare(path)
         return
     kept = _FALLBACK["kept"]
     _FALLBACK["kept"] = False
-    current = _current_blend()
     if current and not _same_path(path, current):
         _take_parts_back()
         return   # "Save Copy": the session file itself did not change
@@ -763,7 +819,7 @@ def on_save_post(*args) -> None:
         return
     # The journal starts again first (dev/FORMAT5_JOURNAL.md): the file on disk and the journal name different
     # saves only between Blender putting the file in place and this handler
-    _J["unsaved"] = False
+    _J["unsaved"], _J["bare"] = False, None
     try:
         if _J["path"] != journal_path(path):
             _left()                  # Save As: the file before it was not left by a crash
@@ -778,6 +834,23 @@ def on_save_post(*args) -> None:
     if _MOVED_IN["folder"] and os.path.isdir(persist.sidecar_dir(path)):
         _note("INFO", MOVED_IN_TEXT.format(folder=os.path.basename(persist.sidecar_dir(path))))
     _MOVED_IN["folder"] = False
+
+
+def _saved_bare(path) -> None:
+    """The file was saved without any step: the journal starts again at this save, under this file's name. One that
+    isn't open yet waits for the first step (D29)."""
+    _end_beside(path)
+    _J["unsaved"], _J["bare"] = False, _bare_file(path)
+    j = _J["journal"]
+    if j is None or j.closed:
+        return
+    if _J["path"] != journal_path(path):
+        _left()                  # Save As: the file before it was not left by a crash
+        _close_journal(remove_untitled=True)
+        return
+    drain_journal_writer()
+    j.truncate(0)
+    _mark_saved(j, path)
 
 
 @bpy.app.handlers.persistent
@@ -1120,7 +1193,8 @@ def _since_save(recs, save_id=None) -> list:
         if r[0] == "SAVE" or (save_id and r[0] == "META" and r[1].get("parts") == save_id):
             start = i + 1
     return [r for r in recs[start:]
-            if not (r[0] == "META" and not r[1].get("hist") and (r[1].get("resync") or r[1].get("parts") or r[1].get("left")))]
+            if not (r[0] == "META" and not r[1].get("hist")
+                    and (r[1].get("resync") or r[1].get("parts") or r[1].get("left") or r[1].get("ids")))]
 
 
 def _made_since_save(recs, save_id=None) -> list:
@@ -1147,12 +1221,19 @@ def _offer_idle_work() -> None:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     _new_session()
-    _J["unsaved"], _J["beside"] = False, None
+    _J["unsaved"], _J["beside"], _J["bare"], _J["told"] = False, None, None, False
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     _drop_second_copies()
     path = _current_blend()
     text = bpy.data.texts.get(TEXT_NAME)
+    if path and text is None:
+        if _same_path(_handler_path(args), path):
+            _J["bare"] = _bare_file(path)
+        else:
+            _J["unsaved"] = True        # Blender's autosave of the file: later than the save its crash record goes with
+            if any(os.path.isfile(p) for p in _names(path)):
+                _note("WARNING", NO_PARTS_TEXT)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
     older_there = older_copy or _may_be_older_copy(text, (4,), tuple(bpy.data.version))      # when Blender 4.5 opens it
@@ -1160,6 +1241,12 @@ def on_load_post(*args) -> None:
     reg = _load_registry(path, text)
     if older_copy:
         _note("WARNING", NEWER_SEEN_TEXT if _UNLISTED[0] else OLDER_COPY_TEXT)
+    if _J["bare"] and _recovery() == "INTERRUPTED":
+        bare = Registry()
+        bare.file = _J["bare"]["file"]
+        if any(os.path.isfile(p) for p in _names(path, bare)):
+            bare.file = [*bare.file, _sample(path)]
+            reg = bare              # #592: nothing saved to put the steps on, and a crash record to look at
 
     # The folder's history wasn't read: none came from the .blend, or the .blend's was saved by this build while
     # the folder was missing (format 5's parts, or a main-branch build's save id: a beta 2 file saved both ways
@@ -1205,6 +1292,8 @@ def on_load_post(*args) -> None:
                 with contextlib.suppress(Exception):        # only a message: the steps here come back without it
                     elsewhere = _unsaved_elsewhere(path, reg)
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
+                    if _J["bare"]:
+                        _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
                     crashed = False if _was_left(recs) else True if _J["sure"] else None

@@ -698,13 +698,21 @@ def journal_belongs(reg, records: list) -> bool:
     save of the same path: a .blend1 renamed back, a copy, a crash between writing the file and
     resetting the journal) describes positions in a different history and must not be replayed.
     Files and journals of builds without save ids have none on either side and match as before.
+    A file saved without any step has no history to hold an id: its size, time and a sample of it stand for one (``file``, #592).
     A marker that the parts of this save hold every step journaled before it (#124) counts as its SAVE."""
     rid = getattr(reg, "save_id", None) or None
     at = _save_point(records, rid)
     if at < 0:
         return not records or rid is None
     rtype, header, _p = records[at]
-    return ((header or {}).get("parts" if rtype == "META" else "save_id") or None) == rid
+    header = header or {}
+    return ((header.get("parts" if rtype == "META" else "save_id") or None) == rid
+            and _same_file(header.get("file"), getattr(reg, "file", None)))
+
+
+def _same_file(a, b) -> bool:
+    """[size, time, sample]: some disks (FAT) keep the time in steps of 2 seconds."""
+    return a == b or bool(a and b and a[0] == b[0] and a[2:] == b[2:] and abs(a[1] - b[1]) <= 2_000_000_000)
 
 
 def _save_point(records: list, rid) -> int:
