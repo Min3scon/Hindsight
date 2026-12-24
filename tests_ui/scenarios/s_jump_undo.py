@@ -20,8 +20,8 @@ def run(d):
     mid = dict(x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
 
     def look():
-        ob = bpy.data.objects[NAME]
-        return C.mesh_hash(ob), round(ob.location.x, 4)
+        ob = bpy.data.objects.get(NAME)         # the start can be before the ball was made
+        return ob and (C.mesh_hash(ob), round(ob.location.x, 4))
 
     def mode(m):
         with d.override():
@@ -32,7 +32,8 @@ def run(d):
             bpy.ops.hindsight.goto('INVOKE_DEFAULT', True, position=p)
         yield 0.8
 
-    truth = {C.info(d)["pos"]: look()}
+    truth = {0: None}
+    truth[C.info(d)["pos"]] = look()
 
     def one_more():
         truth[C.info(d)["pos"]] = look()
