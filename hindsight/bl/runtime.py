@@ -2866,13 +2866,16 @@ def show_recovered(seqs: set) -> None:
             groups = _groups(_visible_uids())
             _begin_in_object_mode(context, groups)
             goto(context, len(groups))
-        for h in ahead():
-            if h.held():
-                continue
-            if h is history_of(_ctx_active(context)) and not use_global(context):
-                goto(context, len(h.entries))
-            else:
-                _goto_history(h, len(h.entries), True)
+        mine = None if use_global(context) else history_of(_ctx_active(context))
+        if mine in ahead() and not mine.held():
+            goto(context, len(mine.entries))    # first: it records what waits, and what the others leave is no change
+        datarec.TOUCHED[0] = set()
+        try:
+            for h in ahead():
+                if not h.held():
+                    _goto_history(h, len(h.entries), True)
+        finally:
+            datarec.jump_ended({})              # #500: or the next comparison records that and cuts the steps ahead
 
     def later():
         wm = bpy.context.window_manager
