@@ -124,6 +124,20 @@ namespace Hindsight.Editor
             return copy;
         }
 
+        /// <summary>Takes these objects out, or none of them when another object is under one: that one needs its parent.</summary>
+        internal void TakeOut(List<string> ids)
+        {
+            if (ids.Count == 0) return;
+            foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+                if (pair.Value.State != null && ids.Contains(pair.Value.State.parentId) && !ids.Contains(pair.Key)) return;
+            foreach (string id in ids)
+            {
+                if (Objects.TryGetValue(id, out RecordedObject old) && old.State != null) ChildrenOf(old.State.parentId).Remove(id);
+                Objects.Remove(id);
+                Children.Remove(id);
+            }
+        }
+
         private List<string> ChildrenOf(string parentId)
         {
             if (!Children.TryGetValue(parentId ?? string.Empty, out List<string> list)) Children[parentId ?? string.Empty] = list = new List<string>();

@@ -1398,7 +1398,7 @@ namespace Hindsight.Editor
                         int position = engine?.Position(sceneId) ?? 0;
                         HashSet<string> without = LeftOutIds(scene) ?? new HashSet<string>(StringComparer.Ordinal);
                         if (engine != null) without.UnionWith(StaysIn(scene, engine));
-                        history.Baseline(sceneId, SceneState.Read(scene, GetObjectIdForHistory), undoName, without);
+                        history.Baseline(sceneId, StateToKeep(scene, history), undoName, without);
                         if (redoneRest >= 0 && engine != null && engine.Position(sceneId) != position)
                             HindsightUndoSteps.instance.Recorded(redoneRest, sceneId, engine.BranchOf(sceneId), engine.Position(sceneId));
                         else if (engine != null && engine.Position(sceneId) != position) HindsightUndoSteps.instance.Parted(sceneId);
@@ -1422,7 +1422,7 @@ namespace Hindsight.Editor
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
                     if (IsCaptureScene(scene) && resync.Contains(SceneIdOf(scene)))
-                        checkpoints.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory));
+                        checkpoints.Baseline(SceneIdOf(scene), StateToKeep(scene, checkpoints));
                 }
             resync.Clear();
         }
@@ -1435,6 +1435,15 @@ namespace Hindsight.Editor
             if (here.Count == 0) return here;
             SceneState now = writer.StateNow(SceneIdOf(scene));
             return now == null ? new List<string>() : here.FindAll(id => !now.Objects.ContainsKey(id));
+        }
+
+        /// <summary>The scene as the state at its position: without what an undo left there, or a click on that step would
+        /// keep it (#522). The object is still in the scene and in its own step.</summary>
+        private static SceneState StateToKeep(Scene scene, ISceneCheckpointWriter writer)
+        {
+            SceneState state = SceneState.Read(scene, GetObjectIdForHistory);
+            if (writer is EngineStepWriter engine) state.TakeOut(StaysIn(scene, engine));
+            return state;
         }
 
         private static List<Scene> LoadedScenes()
