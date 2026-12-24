@@ -1,5 +1,9 @@
 """#597 by hand: Global history on, Alt+D and move the linked copy away, move it up, one brush stroke on it in Sculpt
-Mode, back to Object Mode, the slider to every position. One stroke is one step; every position is the mesh as it was."""
+Mode, back to Object Mode, the slider to every position. One stroke is one step; every position is the mesh as it was.
+Then a stroke on the original, saved, opened: both sliders."""
+import os
+import tempfile
+
 import bpy
 import numpy as np
 
@@ -74,3 +78,43 @@ def run(d):
                 f"at {i['pos'] - base}, farthest coordinate {np.abs(now).max():g}")
         if pos == base:
             d.shot("linked_stroke_start")
+
+    # the original sculpted too, saved, opened: each object's own slider shows only shapes the mesh had
+    name, shapes = copy.name, list(states.values())
+    bpy.context.scene.hindsight.use_global = False
+
+    def pick(n):
+        with d.override():
+            for o in bpy.context.view_layer.objects:
+                o.select_set(o.name == n)
+            bpy.context.view_layer.objects.active = bpy.data.objects[n]
+
+    pick("Head")
+    C.frame_view(d)
+    C.set_mode(d, "SCULPT")
+    yield 0.6
+    yield from C.real_stroke(d)
+    yield 0.6
+    C.set_mode(d, "OBJECT")
+    yield 1.0
+    d.check("the original's stroke changed the mesh", not any(np.array_equal(coords(), x) for x in shapes))
+    shapes.append(coords())
+    path = os.path.join(tempfile.mkdtemp(), "linked.blend")
+    with d.override():
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    yield 0.6
+    with d.override():
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    yield 1.5
+    d.check("opened: the last shape", np.array_equal(coords(), shapes[-1]))
+    for n in (name, "Head"):
+        pick(n)
+        yield 0.6
+        end = C.info(d)["len"]
+        for pos in [*range(end, -1, -1), *range(1, end + 1)]:
+            yield from C.drag_slider_to(d, pos)
+            yield 0.4
+            i, now = C.info(d), coords()
+            d.check(f"opened, {n}'s slider at {pos}: a shape the mesh had", i["pos"] == pos
+                    and any(np.array_equal(now, x) for x in shapes), f"at {i['pos']}, farthest coordinate {np.abs(now).max():g}")
+    d.shot("linked_stroke_opened")

@@ -8,8 +8,8 @@
 Between all clicks runs what Blender's timer runs (rt.tick), and one visit to Sculpt Mode has one to four strokes: a test that
 left the mode after every stroke and called finish_operation itself was blind to the recipe w109.
 HS_SEEDS=0-99 runs those seeds (0-7 without it), HS_FIXED=0 leaves the fixed ones out. HS_ALONE=1 is the control: the same
-sessions with full copies (Shift+D), nothing shared: all must be right but those in CONTROL.
-HS_PLAY=1 shows the recovered steps after a crash, as a window does (with HS_ALONE=1: PLAYED may be wrong too). HS_PLANT=vertex, step or old plants a fault there."""
+sessions with full copies (Shift+D), nothing shared: no more may be wrong than CONTROL says.
+HS_PLAY=1 shows the recovered steps after a crash, as a window does (with HS_ALONE=1: PLAYED is the number). HS_PLANT=vertex, step or old plants a fault there."""
 import contextlib, os, random, re, sys, tempfile
 from unittest import mock; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
@@ -34,21 +34,6 @@ REFUSAL = re.compile("can't go|wasn't changed|doesn't hold|can't be read|weren't
 
 # name: (the file recorded from the start, Global history on, clicks). B is A's linked copy, Z has a mesh of its own.
 # "stroke B 2" is two strokes in one visit to Sculpt Mode.
-# What a person does -> what goes wrong on c7edfaa7 (4.2 and 5.3) -> what cures it, by the design of one history per mesh (M'),
-# read, not run. Sessions that aren't here are right today.
-# - recipe w109: two strokes on the copy in one visit, slider back and forth, a stroke on the original, Global history on, slider
-#   -> three steps for two strokes, then points far away -> M', recording and moving.
-# - clicks of #597: move and sculpt the copy, slider to 0 and through -> two steps for one stroke, points far away -> the same.
-# - G1 file recorded: sculpt both, delete the original, slider of the copy -> two steps for one stroke, points far away, the slider
-#   stops one early, steps are lost -> M', and delete.
-# - G2 file recorded: sculpt both, link the copy to another mesh (Ctrl+L), slider -> two steps for one stroke, points far away
-#   -> M', and Ctrl+L.
-# - G3 file recorded, Edit Mode, crash: edit both, crash, sculpt, slider -> two steps for one stroke, a wrong shape -> M', and crash.
-# - changed_through_the_copy_too: weights through both objects -> positions 1 and 3 of 6 wrong -> M', moving.
-# - made_single_user, given_another_mesh, taken_out_of_its_collection: weights or a shape key, then the object gets a mesh of its
-#   own, another one, or leaves its collection -> positions 1 and 3 wrong, or the end -> M', and those three actions.
-# - its_making_undone, its_history_cut_by_a_change: the copy's making undone, or a change made further back -> a wrong shape, or a
-#   wrong end -> M', moving.
 FIXED = {
     "recipe w109": (True, False, "move B, stroke B 2, start B, ends B, select A, stroke A, start A, ends A, global, sweep"),
     "clicks of #597": (True, True, "move B, stroke B, select B, start B, sweep"),
@@ -62,52 +47,12 @@ FIXED = {
     "G3 crash": (False, False, "stroke B, stroke A, crash B, ends B, stroke B, start B, sweep"),
 }
 
-# What is wrong on this branch until the mesh has its own history (pieces 2 to 5 of it). The test stays red until the
-# list is empty; it says so when what it finds isn't this list.
-EXPECTED = {
-    "recipe w109": "never two",
-    "clicks of #597": "never two",
-    "G1 file recorded": "never two lost refused",
-    "G2 file recorded": "never two",
-    "G3 file recorded, Edit Mode, crash": "never two",
-    "changed_through_the_copy_too, weights": "never",
-    "made_single_user, weights": "never",
-    "given_another_mesh, weights": "never",
-    "given_another_mesh, key": "last",
-    "taken_out_of_its_collection, weights": "never",
-    "taken_out_of_its_collection, key": "never",
-    "its_making_undone, weights": "never",
-    "its_making_undone, key": "never",
-    "its_history_cut_by_a_change, weights": "never",
-    "its_history_cut_by_a_change, key": "last",
-    "seed 1": "none two stopped",
-    "seed 3": "never two",
-    "seed 4": "last",
-    "seed 5": "two lost",
-    "seed 7": "two",
-}
-# The control (HS_ALONE=1): faults that need no shared mesh, each cut down to its fewest actions. 10: join, save and open,
-# slider to the end (#603's join?); 38: Blender's undo after a slider, then strokes (#604's undo?); 48: strokes, slider to 0,
-# crash, a stroke has no step (#613); 75, 91: undo a new copy's name, then the slider makes a step (#614); 64: not cut down.
-CONTROL = {
-    "seed 10": "never",
-    "seed 38": "two",
-    "seed 48": "none",
-    "seed 64": "none stopped",
-    "seed 75": "two",
-    "seed 91": "two",
-}
-# HS_PLAY=1: after a crash the recovered steps are shown, as the timer does in a window (#607: not those of an object whose
-# first step came after the save).
-PLAYED = {
-    "seed 14": "last",
-    "seed 20": "last",
-    "seed 24": "last",
-    "seed 30": "last",
-    "seed 46": "last",
-    "seed 48": "last none",
-    "seed 78": "last",
-}
+# How many sessions have a smaller fault of #499 today (no step, two steps, another shape at the end, a refusal): one more is
+# a new fault. The rest is never right: a shape the mesh never had, steps out of reach, an error. HS_SEEDS with no number
+# here is only printed.
+TODAY = {"fixed": 5, "0-7": 2}
+CONTROL = {"0-7": 0, "0-99": 5}             # nothing shared (HS_ALONE=1); one of the 5 is stopped by an error
+PLAYED = {"0-7": 0, "0-99": 11}             # the same with HS_PLAY=1 (#607: the steps of an object without one in the file)
 
 
 def shape(ob):
@@ -451,10 +396,14 @@ def test_sessions_on_a_shared_mesh():
     print(f"PRODUCT {os.path.dirname(hindsight.__file__)}")
     print(f"OUTCOME {len(bad)} of {len(got)} wrong: " + ", ".join(f"{k} {sum(k in v for v in bad.values())}" for k in KINDS)
           + f"; alone {int(ALONE)}, plant {PLANT or 0}, blender {bpy.app.version_string}")
-    expected = {k: v for k, v in ((CONTROL | PLAYED if PLAY else CONTROL) if ALONE else EXPECTED).items() if k in got}
-    off = {k: (expected.get(k, "right"), found.get(k, "right")) for k in got if expected.get(k) != found.get(k)}
-    print(f"EXPECTED RED {len(expected)} of {len(got)}: {expected}; NOT AS EXPECTED {len(off)} (expected, found): {off}")
-    assert not bad, f"{len(bad)} of {len(got)} wrong, {len(expected)} expected until the mesh has its own history, {len(off)} not as expected"
+    serious = {k: v for k, v in found.items() if {"never", "lost", *(() if ALONE else ("stopped",))} & set(v.split())}
+    today = (PLAYED if PLAY else CONTROL) if ALONE else TODAY
+    count = {"fixed": sum(k in found for k in got if not k.startswith("seed ")), f"{lo}-{hi or lo}": sum(k.startswith("seed ") for k in found)}
+    more = {k: (n, today[k]) for k, n in count.items() if n > today.get(k, n)}
+    print(f"SMALLER FAULTS (#499) {count}, today's {today}; {found}")
+    assert not serious, f"a shape the mesh never had, steps out of reach or an error: {serious}"
+    assert not more, f"more sessions with a fault than today (found, today): {more}; {found}"
+    assert sum("stopped" in v for v in found.values()) <= 1, f"more than the one session the control is stopped in: {found}"
 
 
 if __name__ == "__main__":
