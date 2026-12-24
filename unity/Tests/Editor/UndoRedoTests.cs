@@ -1789,6 +1789,81 @@ namespace Hindsight.Editor.Tests
 
         private string Kinds() => string.Join(", ", captured.ConvertAll(r => r.Kind));
 
+        // By hand on #541: one drag of an object onto another in the Hierarchy was two steps, the second a sibling that moved up.
+        [UnityTest]
+        public IEnumerator SiblingsThatMoveAlongAreNoStepAndEveryStepKeepsItsOrder([Values("parent", "reorder", "delete", "duplicate")] string action)
+        {
+            yield return NewUntitled();
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id);
+            var orders = new List<string> { Order(scene) };
+            foreach (string name in new[] { "HS_P0", "HS_P1", "HS_P2", "HS_P3" })
+            {
+                yield return MakeObject(name);
+                orders.Add(Order(scene));
+            }
+            if (action == "reorder")
+                foreach (string name in new[] { "HS_P1", "HS_P2", "HS_P3" })
+                {
+                    Undo.IncrementCurrentGroup();
+                    Undo.SetTransformParent(GameObject.Find(name).transform, GameObject.Find("HS_P0").transform, "Parent");
+                    yield return Quiet();
+                    orders.Add(Order(scene));
+                }
+            Assert.AreEqual(first + orders.Count - 1, Jumps.Length(id), "one step each so far: " + Labels(id));
+
+            Undo.IncrementCurrentGroup();
+            if (action == "parent") Undo.SetTransformParent(GameObject.Find("HS_P1").transform, GameObject.Find("HS_P2").transform, "Change HS_P1 Parent");
+            else if (action == "reorder") Undo.SetSiblingIndex(GameObject.Find("HS_P3").transform, 0, "Reorder");
+            else if (action == "delete") Undo.DestroyObjectImmediate(GameObject.Find("HS_P1"));
+            else
+            {
+                Selection.activeGameObject = GameObject.Find("HS_P1");
+                Unsupported.DuplicateGameObjectsUsingPasteboard();
+            }
+            yield return Quiet();
+            Assert.AreNotEqual(orders[orders.Count - 1], Order(scene), "the action did nothing");
+            orders.Add(Order(scene));
+            Assert.AreEqual(first + orders.Count - 1, Jumps.Length(id), "one action, one step: " + Labels(id));
+
+            foreach (string name in new[] { "HS_P2", "HS_P3" }) // a real change of a sibling: one step, in its place
+            {
+                Transform sibling = GameObject.Find(name).transform;
+                Selection.activeGameObject = sibling.gameObject;
+                yield return Quiet();
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(sibling, "Move");
+                sibling.localPosition += Vector3.up;
+                yield return Quiet();
+                orders.Add(Order(scene));
+            }
+            Assert.AreEqual(first + orders.Count - 1, Jumps.Length(id), "and one for each move: " + Labels(id));
+
+            for (int i = orders.Count - 1; i >= 0; i--) { Jumps.JumpTo(id, first + i); Assert.AreEqual(orders[i], Order(scene), "back at step " + i); }
+            for (int i = 0; i < orders.Count; i++) { Jumps.JumpTo(id, first + i); Assert.AreEqual(orders[i], Order(scene), "forward at step " + i); }
+            Assert.AreEqual(first + orders.Count - 1, Jumps.Length(id), "the jumps added a step: " + Labels(id));
+        }
+
+        /// <summary>Every object of the scene in Hierarchy order, children in brackets.</summary>
+        private static string Order(Scene of)
+        {
+            string Under(Transform parent)
+            {
+                var names = new List<string>();
+                foreach (Transform child in parent) names.Add(child.name + Under(child));
+                return names.Count == 0 ? "" : "(" + string.Join(",", names) + ")";
+            }
+            return string.Join(",", Array.ConvertAll(of.GetRootGameObjects(), root => root.name + Under(root.transform)));
+        }
+
+        private static string Labels(string id)
+        {
+            var labels = new List<string>();
+            using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(id))
+                for (int i = 0; i < history.Count; i++) labels.Add(Timeline.SceneHistorySource.Label(history.ReadAt(i)));
+            return string.Join(" | ", labels);
+        }
+
         private static string NameOf(HistoryRecord record)
             => JsonUtility.FromJson<Payload>(Encoding.UTF8.GetString(record.CopyPayload())).name;
 

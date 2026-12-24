@@ -1351,6 +1351,8 @@ namespace Hindsight.Editor
                             AddCreated(left.Target, steps, created);
                         }
                     }
+                // Not for an undo's own reports: AfterUndo's TakeInOrder has them.
+                if (!(replay && undoMatched)) TakeInMovedAlong(steps);
                 Scene active = SceneManager.GetActiveScene();
                 List<AssetChange> assets = HindsightAssetHistory.Collect(IsCaptureScene(active) ? SceneIdOf(active) : null);
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
@@ -1425,6 +1427,38 @@ namespace Hindsight.Editor
                         checkpoints.Baseline(SceneIdOf(scene), StateToKeep(scene, checkpoints));
                 }
             resync.Clear();
+        }
+
+        /// <summary>The siblings of what a step made, deleted or moved to another place only moved up or down with it. Their
+        /// known place follows now, or the next look at one of them would be a step nobody made (#522). Siblings that
+        /// changed places among themselves were moved by something else: they stay as known, so that is still recorded.</summary>
+        private static void TakeInMovedAlong(Dictionary<string, SceneStep> steps)
+        {
+            foreach (Scene scene in LoadedScenes())
+            {
+                if (!steps.TryGetValue(SceneIdOf(scene), out SceneStep step)) continue;
+                var parents = new HashSet<string>(StringComparer.Ordinal);
+                var own = new HashSet<string>(StringComparer.Ordinal);
+                foreach (ObjectChange change in step.Objects)
+                {
+                    own.Add(change.ObjectId);
+                    if (change.Before?.parentId == change.After?.parentId && change.Before?.siblingIndex == change.After?.siblingIndex) continue;
+                    foreach (SceneObjectState state in new[] { change.Before, change.After })
+                        if (state != null) parents.Add(string.IsNullOrEmpty(state.parentId) ? "root:" + scene.handle.ToString(CultureInfo.InvariantCulture) : state.parentId);
+                }
+                foreach (string parent in parents)
+                {
+                    if (!childrenOf.TryGetValue(parent, out HashSet<string> children)) continue;
+                    var others = new List<ObjectSnapshot>();
+                    foreach (string child in children)
+                        if (!own.Contains(child) && knownObjects.TryGetValue(child, out ObjectSnapshot sibling) && sibling.Target != null) others.Add(sibling);
+                    others.Sort((a, b) => a.SiblingIndex.CompareTo(b.SiblingIndex));
+                    List<int> now = others.ConvertAll(sibling => sibling.Target.transform.GetSiblingIndex());
+                    bool along = true;
+                    for (int i = 1; i < now.Count; i++) along &= now[i - 1] < now[i];
+                    for (int i = 0; along && i < now.Count; i++) others[i].SiblingIndex = now[i];
+                }
+            }
         }
 
         /// <summary>The objects in the scene that an undo left there and the state at its position doesn't have (#522).</summary>
