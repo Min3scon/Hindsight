@@ -575,6 +575,9 @@ def test_a_name_that_is_not_utf8():
     strokes(bpy.data.objects["B"], 1)
     bpy.ops.wm.save_mainfile()
     assert persistence._J["named"], "the save knows no names"
+    for n in "AB":              # or their steps after this save have nobody to go to after the next crash
+        me = bpy.data.objects[n].data
+        assert persistence._J["named"]["names"]["meshes"].get(me.session_uid) == me.name, f"the bad name cost {me.name} its own"
     assert persistence.current_journal().size() < 1000, "the record didn't start again at the save"
     opened(path)
     assert (steps("A"), steps("B")) == ((2, 2), (2, 2)), (steps("A"), steps("B"))
@@ -629,6 +632,20 @@ def test_a_step_does_not_go_through_every_id():
         u = idmap.claim(copy)
         assert u != a[idmap.UID_PROP] and idmap.given(False) == {copy.session_uid: u}
         assert idmap.given(False) == {} and not idmap._fresh and not idmap._waits
+
+
+def test_who_waits_for_an_id_gets_it_when_it_is_its_own():
+    """Two carry one id: the crash record names neither, until one of them owns it. Without its name there the steps of
+    that one can't be shown after a crash."""
+    H.fresh()
+    a, c = H.make_mesh(300, name="A"), H.make_mesh(300, name="C")
+    u = "00000000deadbeef"
+    for ob in (a, c):
+        ob[idmap.UID_PROP] = u
+        idmap.note(ob, u)
+    assert not {a.session_uid, c.session_uid} & set(idmap.given(False)), "named before anybody owns it"
+    assert idmap.claim(a) == u
+    assert idmap.given(False).get(a.session_uid) == u, "it owns the id, and the record never names it"
 
 
 def test_an_object_of_a_library_has_the_same_name():
