@@ -1083,11 +1083,16 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
             thr = SETTINGS.truncation_threshold
             if not replace and thr > 0 and fut >= thr:
-                # Discard this stroke, ask first; the user repeats the stroke after confirming.
-                _revert(obj, st, step)
-                _PENDING_TRUNCATE[uid] = fut
-                _ask_truncate(fut)
-                return None
+                # Never throw the stroke away and never cut that many steps: it goes after the last one.
+                _DYN_LAST[uid] = was
+                for x in _REG.all() if use_global(bpy.context) else [h]:
+                    x.waits = x.enabled and x.future_count() > 0
+                if not after_recovered(h, label, True):
+                    return None
+                log.info(KEPT_LATER_TEXT.format(n=fut))
+                with contextlib.suppress(Exception):
+                    flash_status("Hindsight: " + KEPT_LATER_TEXT.format(n=fut), 10.0)
+                return h.step(len(h.entries) - 1)
     else:
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
@@ -1111,6 +1116,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     return step
 
 
+KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, as the last step"
+
+
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
     keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
     if obj.mode == "EDIT":
@@ -1131,13 +1139,6 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
     log.warn(text)
     with contextlib.suppress(Exception):
         flash_status("Hindsight: " + text, 10.0)
-
-
-def _revert(obj, st: MeshState, step: Step) -> None:
-    if step.kind == DELTA:
-        _write_state(obj, st, {d.key for d in step.deltas} | set(st.removed))
-    else:
-        _write_state(obj, st, {"__TOPO__"})
 
 
 def _ask_truncate(n: int) -> None:
