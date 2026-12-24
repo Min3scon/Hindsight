@@ -160,6 +160,29 @@ def test_what_our_undo_handler_removes_stays_avoided():
     addresses.pushed()
 
 
+def test_what_a_drag_made_is_its_own_only_until_the_drag_ends():
+    """Afterwards others push undo steps too, which name it: once taken away, its address stays avoided."""
+    from hindsight.bl import addresses
+    H.fresh()
+    nothing = lambda: runtime._push_jump(runtime._new_acc(), {}, {})     # a jump that wrote nothing: no undo step
+    was, datarec.PUSH_IN_BACKGROUND[0] = datarec.PUSH_IN_BACKGROUND[0], True
+    try:
+        for name, end in (("a new drag", runtime.begin_drag), ("the timer", runtime.tick), ("a jump", nothing),
+                          ("Ctrl+Z", datarec.on_undo)):
+            addresses.pushed()
+            ob = addresses.new("Mine", None)
+            at = ob.as_pointer()
+            end()
+            runtime._DRAGGED = None
+            addresses.remove(ob)
+            assert at in addresses._GONE, name
+            nothing()
+            assert at in addresses._GONE, f"{name}, then a jump without an undo step"
+    finally:
+        runtime._DRAGGED, datarec.PUSH_IN_BACKGROUND[0] = None, was
+        addresses.pushed()
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):
