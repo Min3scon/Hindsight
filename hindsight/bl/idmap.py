@@ -76,9 +76,11 @@ def _own(u, idb, ptr) -> None:
         _again(u)
 
 
-def _no_owners() -> None:
+def _no_owners(session: bool = False) -> None:
+    """Pointers change. Who owns an id stays, or a copy that still has its original's id took it after an undo."""
     _owner.clear()
-    _owns.clear()
+    if session:
+        _owns.clear()
     for u in list(_waits):
         _again(u)
 
@@ -272,11 +274,11 @@ def _claim(idb, ptr):
     u = uid_of(idb, create=True)
     if u is None:
         return None
-    owner = _owner.get(u)
-    if owner is None or owner == ptr:
+    owner = _owns.get(u)         # its session_uid, which Blender's undo keeps: a pointer would be another one after it
+    if owner is None or owner == idb.session_uid:
         _own(u, idb, ptr)
         return u
-    if any(x.as_pointer() == owner for x in _all_with(u)):
+    if any(x.session_uid == owner for x in _all_with(u)):
         nu = new_uid()
         idb[UID_PROP] = nu
         _own(nu, idb, ptr)
@@ -404,7 +406,7 @@ def forget(session: bool = False) -> None:
     """Drop caches (file load, undo: datablocks are rebuilt and pointers change). session: also the
     session ids (a new file, or Hindsight's data removed from this one)."""
     _cache.clear()
-    _no_owners()
+    _no_owners(session)
     if session:
         for d in (_session, _fresh, _waits, _carry):
             d.clear()

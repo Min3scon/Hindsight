@@ -1976,6 +1976,7 @@ def _on_undo(direction: str):
     reread = {u for u, s in rt._STATES.items() if u in was and was[u] is not s}
     for uid in set(_SWITCHES) - queued:
         del _SWITCHES[uid]      # D207, #500: Blender's undo changed this mesh, not the user: no step, wherever the cursor goes
+    moved = _across_change_of_mesh(direction)
     seen = {}
     for uid in tracked_uids():
         idb = idmap.find(uid)
@@ -1984,8 +1985,7 @@ def _on_undo(direction: str):
         elif _scene_deleted(uid):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
     if not seen:
-        return set()
-    moved = set()
+        return moved
     # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
     # counts only while the histories are where that jump left them and the data (values and
     # meshes) is exactly the state on its other side.
@@ -2077,6 +2077,40 @@ def _on_undo(direction: str):
     _DIRTY.clear()
     _MESH_DIRTY.clear()
     rt.tag_redraw_all()
+    return moved
+
+
+def _across_change_of_mesh(direction: str) -> set:
+    """Record everything is off: Blender's undo or redo that gives an object the mesh of the other side of a recorded
+    change of mesh takes the cursor and the state there too (histories moved), or the next stroke made it a new change."""
+    rt, moved, undo = _rt(), set(), direction == "undo"
+    for uid in [u for u in rt._STATES if mesh_unrecorded(u)]:
+        h, ob = rt.reg().history_for(uid), idmap.find(uid)
+        if h is None or not h.enabled or h.held() or ob.mode == "EDIT" or mesh_owned_elsewhere(ob):
+            continue
+        from . import meshio
+        snap = meshio.read_snapshot(ob.data, ob=ob, extras=rt.extras_on(ob))
+        here, now, link = MeshState(snap.counts, snap.arrays), idmap.uid_of(ob.data), None
+        lo, hi = h.reach()
+        for i in range(h.cursor - 1, lo - 1, -1) if undo else range(h.cursor, hi):
+            step = h.step(i)
+            if step is None or h.entries[i].target != uid:
+                break                           # another object's step: its own undo takes the cursor over it first
+            link = next((r.changes["data"][not undo] for r in step.records if r.target == uid and r.adapter == "rna"
+                         and "data" in r.changes), link)
+            p = i if undo else i + 1
+            if link != now or not h.fits(uid, p, here) or _switch_of(h, p + (-1 if undo else 1), p):
+                continue
+            at, was = h._id(h.cursor), h.cursor
+            h.cursor = p
+            here.values = _values_here(h, uid, at, rt._STATES[uid].values)
+            if here.values is None:
+                h.cursor = was
+                break
+            rt._STATES[uid] = here              # the mesh on screen is the recorded one of p
+            h.loose.discard(uid)
+            moved.add(h.uid)
+            break
     return moved
 
 
