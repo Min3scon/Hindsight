@@ -494,7 +494,8 @@ def _damaged_all(s, data, places, one):
         got = {u: [e.seq for e in h.entries] for u, h in reg.histories.items()}
         short = [u for u in want if got.get(u) != want[u]]
         errors += [f"{where}: steps of {u} that aren't its own" for u in short if got[u] != want[u][:len(got[u])]]
-        told = getattr(reg, "replay_report", {}).get("damaged")
+        # not replayed at all: on_load_post says that steps may be missing
+        told = getattr(reg, "replay_report", {"damaged": True}).get("damaged")
         if short and not told:
             errors.append(f"{where}: nothing told")
         if told and not short:

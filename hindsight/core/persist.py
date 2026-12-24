@@ -926,7 +926,7 @@ def replay(reg, records: list) -> int:
     last_op = None    # the operation of the step before, if it has several objects
     unsure = False    # a damaged step may belong to the operation of the step after it
     seen = damage_seen(records[:start])
-    lost = set()      # histories whose last cursor move is damaged: their next step says where they were
+    lost = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
 
     def hurt(uid):
@@ -996,9 +996,9 @@ def replay(reg, records: list) -> int:
                 for u in list(resets):
                     settle(reg.histories[u])
                 skew.clear(); stopped.clear(); live.clear(); lost.clear()
-            elif uid and b'"cursor":' in head:
+            elif uid and (b'"cursor":' in head or b'"keep":' in head):
                 lost.add(uid)
-            elif uid and _sound(payload) and (owner is None or _names_one(header, [owner])):
+            elif uid and uid not in lost and _sound(payload) and (owner is None or _names_one(header, [owner])):
                 rtype, header = "STEP", {"hist": uid}       # only its header is damaged: a step goes to the end
             elif uid:
                 hurt(uid)
@@ -1225,8 +1225,9 @@ def replay(reg, records: list) -> int:
         left_ops |= more
     if everything[0]:
         damaged.setdefault("", 0)
-    reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n},
-                         "damaged": {u: n for u, n in damaged.items() if n or not u}}
+    reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
+    if seen:
+        reg.replay_report["damaged"] = {u: n for u, n in damaged.items() if n or not u}
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
     return applied
