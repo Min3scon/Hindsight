@@ -31,6 +31,8 @@ The first command compiles the package; search `compile.log` for `error CS` and 
 
 Only `Editor/UI/SessionId.cs` checks the Unity version (#305): object and scene ids are ints up to 6000.3 and 8 bytes from 6000.5. Use `SessionId` for them everywhere else.
 
+Tested on 6000.0.56f1 and 6000.7.1f1. The versions between them (6000.1 to 6000.6) were checked by reading Unity's API for the calls the package uses, not by running it there.
+
 ### Package harness
 
 `Tests/Packages` (#187) runs in `.TestProject` (Built-in), `.TestProjectURP` and `.TestProjectHDRP`, whose manifests list the packages. Run each from a copy outside `unity/`: in place, the project's `Library` sits inside the package folder and Unity imports the packages' scripts without their classes, so what the harness saves comes back with missing scripts (its `ThePackagesScriptsAreBound` check stops the run with that message). A `Library` that is a junction does the same, so keep it a real folder. Copy `Assets`, `Packages` and `ProjectSettings`, point `com.hindsight` at this folder by its full path, open the copy once to import it, then run the harness with graphics (TextMeshPro needs them):
