@@ -17,30 +17,36 @@ def mesh_lists(ob) -> dict:
     """The vertex group list, the UV map list and the shape key list of a mesh object, with their
     settings (the weights, UV coordinates and key positions are mesh channels). Read cheaply: a few
     attributes per item."""
-    me = ob.data
-    out = {"vgroups": [[g.name, bool(g.lock_weight)] for g in ob.vertex_groups] + [
-        int(ob.vertex_groups.active_index)]}
-    uvs = me.uv_layers
-    out["uvmaps"] = [[u.name, bool(u.active), bool(u.active_render)] for u in uvs]
-    key = me.shape_keys
+    out = group_lists(ob)
+    key = ob.data.shape_keys
     if key is None:
         out["shapekeys"] = None
     else:
-        blocks = []
-        anim = animated_slots(key) if key.animation_data is not None else {}
-        for kb in key.key_blocks:
-            row = [kb.name] + [core.normalise(getattr(kb, f)) for f in _SK_FIELDS]
-            if anim:
-                pre = f'key_blocks["{bpy.utils.escape_identifier(kb.name)}"].'
-                for j, f in enumerate(_SK_FIELDS):
-                    if pre + f in anim:
-                        row[1 + j] = ANIMATED     # D124: keyed or driven, it follows the frame
-            row.append(kb.relative_key.name if kb.relative_key is not None else "")
-            blocks.append(row)
-        out["shapekeys"] = {"blocks": blocks, "use_relative": bool(key.use_relative),
-                            "active": int(ob.active_shape_key_index),
-                            "only": bool(ob.show_only_shape_key)}
+        out["shapekeys"] = dict(shape_key_list(key, animated_slots(key) if key.animation_data is not None else {}),
+                                active=int(ob.active_shape_key_index), only=bool(ob.show_only_shape_key))
     return out
+
+
+def group_lists(ob) -> dict:
+    """mesh_lists without the shape keys."""
+    return {"vgroups": [[g.name, bool(g.lock_weight)] for g in ob.vertex_groups] + [
+                int(ob.vertex_groups.active_index)],
+            "uvmaps": [[u.name, bool(u.active), bool(u.active_render)] for u in ob.data.uv_layers]}
+
+
+def shape_key_list(key, anim=None) -> dict:
+    """A mesh's shape keys with their settings, as _write_shapekeys takes them (#163: without an object)."""
+    blocks = []
+    for kb in key.key_blocks:
+        row = [kb.name] + [core.normalise(getattr(kb, f)) for f in _SK_FIELDS]
+        if anim:
+            pre = f'key_blocks["{bpy.utils.escape_identifier(kb.name)}"].'
+            for j, f in enumerate(_SK_FIELDS):
+                if pre + f in anim:
+                    row[1 + j] = ANIMATED     # D124: keyed or driven, it follows the frame
+        row.append(kb.relative_key.name if kb.relative_key is not None else "")
+        blocks.append(row)
+    return {"blocks": blocks, "use_relative": bool(key.use_relative)}
 
 
 _PENDING_UV: dict = {}       # object pointer -> UV map flags to set once the mesh is written

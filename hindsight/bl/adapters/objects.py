@@ -285,12 +285,9 @@ def _recreate_object(scene, uid, body, snap):
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
-        from .. import meshio
-        data = bpy.data.meshes.new(body.get("data_name") or body.get("name") or "Mesh")
-        meshio.write_snapshot(data, snap)
-        if body.get("data"):
-            data[idmap.UID_PROP] = body["data"]
-            idmap.note(data, body["data"])
+        from .. import datarec
+        data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
+                                 body.get("mesh"))
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
@@ -306,6 +303,8 @@ def _recreate_object(scene, uid, body, snap):
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
     ob.matrix_basis = to_rna(body["matrix"])
+    if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
+        ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
     for slot_mat, mu in zip(range(len(body.get("materials") or ())), body.get("materials") or ()):
         if data is not None and len(ob.material_slots) <= slot_mat and hasattr(data, "materials"):
             data.materials.append(idmap.find(mu) if mu else None)

@@ -296,14 +296,17 @@ def _saved_states(h):
         st = runtime._STATES.get(m)
         if st is not None:
             out[m] = (dict(st.counts), {k: v.copy() for k, v in st.arrays.items()}, dict(st.values),
-                      dict(st.snaps))
+                      dict(st.snaps), datarec._MESH_OF.get(m))
     return out
 
 
 def _restore_states(saved):
-    for m, (counts, arrays, values, snaps) in saved.items():
+    for m, (counts, arrays, values, snaps, of) in saved.items():
         st = runtime._STATES[m]
         st.counts, st.arrays, st.values, st.snaps = counts, arrays, values, snaps
+        datarec._MESH_OF.pop(m, None)   # D231: which mesh the state is of is Hindsight's too (a switch sets it)
+        if of is not None:
+            datarec._MESH_OF[m] = of
 
 
 def _emulate_blender_undo(group, direction):
@@ -321,7 +324,11 @@ def _emulate_blender_undo(group, direction):
         h.cursor = at[h.uid]
     _restore_states(saved)
     datarec.on_undo(direction)
-    return [(h, i if direction == "undo" else i + 1) for _seq, h, i in steps]
+    want = {}       # D231: an operation can record two steps in one history (a change of mesh and #157's switch)
+    for _seq, h, i in steps:
+        w = i if direction == "undo" else i + 1
+        want[h.uid] = (h, (min if direction == "undo" else max)(w, want.get(h.uid, (h, w))[1]))
+    return list(want.values())
 
 
 def check_undo_matching(r, depth=6):

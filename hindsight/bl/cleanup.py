@@ -40,6 +40,34 @@ def _ids_with_uid() -> list:
     return out
 
 
+def drop_second_copies(imported=None) -> None:
+    """Blender 5 copies the custom properties of a file from Blender 4 into its system properties and saves both.
+    Nothing brings that copy up to date, and Blender 4.5 lays it over the custom properties when it opens the file:
+    the history and the ids were those of before Blender 5. Hindsight's own go from the copy, and nobody else's.
+    The copy is made only while Blender 5 reads a file from Blender 4: opened, or appended from (imported: those)."""
+    # shortcut: linked data can't be changed, so what is made local later keeps its copy, cure in #460
+    from . import persistence, rigmark
+    from .adapters.idprops import _sys_group
+    if bpy.app.version < (5, 0, 0):
+        return
+
+    def drop(idb, keys) -> bool:
+        copy = _sys_group(idb)
+        own = [key for key in keys if key in copy.keys()] if copy else ()
+        for key in own:
+            del copy[key]
+        return bool(own)
+    if imported is None:
+        text = bpy.data.texts.get(persistence.TEXT_NAME)
+        held = text is not None and drop(text, persistence.OWN_PROPS)
+        if not held and tuple(bpy.data.version) >= (5, 0, 0):
+            return          # not from Blender 4, and no build without this saved it: no pass over every datablock
+        imported = (idb for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ()))
+    for idb in imported:
+        if idb.library is None:
+            drop(idb, (idmap.UID_PROP, rigmark.RIG_PROP))
+
+
 def _movie_fcurves(scene) -> list:
     from .movie import DATA_PATH
     ad = scene.animation_data
@@ -123,7 +151,7 @@ def describe(r: dict) -> list:
 
 def remove(delete_folder: bool = False) -> dict:
     """Take Hindsight's data out of this file. Returns what was removed."""
-    from .persistence import TEXT_NAME, journal_path
+    from .persistence import _J, TEXT_NAME, _close_journal, _open_journal, journal, journal_path
     from . import datarec
     r = report()
     from . import camrig, rigmark
@@ -156,11 +184,14 @@ def remove(delete_folder: bool = False) -> dict:
     datarec.forget()
     idmap.forget(session=True)
     try:
-        jp = journal_path(bpy.data.filepath or "")
-        from .persistence import _close_journal
+        path = bpy.data.filepath or ""
+        records = _open_journal(path, discard=True).path, journal_path(path, not _J["beside"])
         _close_journal()
-        if os.path.isfile(jp):
-            os.remove(jp)
+        for p in records:
+            if not journal.held(p):         # this Blender's own two, never one another Blender writes (#496)
+                for f in (p, p + ".lock"):
+                    if os.path.isfile(f):
+                        os.remove(f)
     except Exception as e:
         log.error_once(("cleanup_journal", str(e)), f"could not remove the crash journal: {e}", e)
     runtime.tag_redraw_all()

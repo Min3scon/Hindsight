@@ -123,10 +123,9 @@ def _apply(context, value) -> bool:
     runtime.IN_HANDLER[0] = True
     try:
         with runtime.suspended():
-            if _GOTO_TAKES_VIS:
-                runtime.goto(context, target, final=True, vis=vis)
-            else:
-                runtime.goto(context, target, final=True)
+            # the frame dragged in a timeline; while it plays, the user can work between two frames
+            held = any(w.screen.is_scrubbing for w in getattr(bpy.context.window_manager, "windows", ()))
+            runtime.drag_goto(context, target, "movie", held, **({"vis": vis} if _GOTO_TAKES_VIS else {}))
         _lamps_follow(context.scene)   # #112: still in the handler, so placing them doesn't walk the history
     finally:
         runtime.goto._movie = prev

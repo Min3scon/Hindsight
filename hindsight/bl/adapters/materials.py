@@ -544,9 +544,17 @@ def write_material_slots(ob, rec) -> None:
             # pop() leaves the object's own slot count behind (Blender 4.2 to 5.3); clear() doesn't.
             # The mesh's materials are set again below with each slot
             keep = [m for m in mats]
+            # #309: clear() drops the faces' material index too
+            at = data.attributes.get("material_index") if ob.type == "MESH" else None
+            index = [0] * (len(at.data) if at is not None else 0)
+            if index:
+                at.data.foreach_get("value", index)
             mats.clear()
             for i in range(len(want)):
                 mats.append(keep[i] if i < len(keep) else None)
+            if index:
+                at = data.attributes.get("material_index") or data.attributes.new("material_index", "INT", "FACE")
+                at.data.foreach_set("value", index)
         for i, row in enumerate(want):
             link, dref = row[0], row[1]
             oref = row[2] if len(row) > 2 else None
