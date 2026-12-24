@@ -3,7 +3,8 @@
 args: phase=make|check|autosave|recover  dir=<folder for the file and the expected states>  start=plain|added|other
   make      plain: the file is made by a Blender without the add-on, then opened here
             added: a sphere is added here and saved at once, which is a step in the file (#591)
-            other: like plain, then a stroke on a second object and a save; the three strokes are on the first (#607)
+            other: like plain, with the preference Record: Sculpting only; then a stroke on a second object and a save;
+                   the three strokes are on the first (#607). With Everything all objects have an id in the file
   check     opens it with File > Open, or finds it open when blend=<file> gave it at the start (the double click)
   autosave  waits for the file Blender writes on its own timer (the shortest is one minute) before the kill
   recover   File > Recover > Auto Save of that one, a stroke, a save; the file saved before it still gets its steps
@@ -66,6 +67,10 @@ def make(d, folder, autosave=False, added=False, other=False):
     if autosave:
         paths = bpy.context.preferences.filepaths
         paths.use_auto_save_temporary_files, paths.auto_save_time = True, 1
+    if other:
+        C.mod("prefs").get_prefs().record_scope = "SCULPT"
+        with d.override():
+            bpy.ops.wm.save_userpref()          # phase=check has it from the start, as a person's Blender does
     began = time.time()
     if added:
         C.fresh_sphere(d, segments=48, rings=24)
@@ -94,7 +99,7 @@ def make(d, folder, autosave=False, added=False, other=False):
             bpy.ops.wm.save_mainfile()
         held, holds = steps(), factory(HOLDS, path)
         d.check("saved with a step of the other object, and nothing in the file says anything of Blob",
-                held > 0 and len(holds) == 1 and "'Before'" in holds[0] and "'Blob'" not in holds[0], (held, holds))
+                held == 1 and len(holds) == 1 and "'Before'" in holds[0] and "'Blob'" not in holds[0], (held, holds))
         pick(d, "Blob")
     yield 1.5
     C.frame_view(d)
