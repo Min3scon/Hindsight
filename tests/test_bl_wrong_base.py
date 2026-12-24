@@ -89,6 +89,47 @@ def test_the_same_in_sculpt_mode():
         bpy.ops.object.mode_set(mode="OBJECT")
 
 
+def in_sculpt_mode():
+    want = scene()["E"]
+    ob = bpy.data.objects["E"]
+    C.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="SCULPT")
+    L.tick_like("entered")
+    assert len(hist().entries) == 4, len(hist().entries)
+    return want, ob
+
+
+def test_a_mask_blenders_undo_leaves_in_sculpt_mode_goes_with_the_next_jump():
+    """Steps 3 and 4 change the positions alone: only a mesh written whole loses a mask that no step has."""
+    want, ob = in_sculpt_mode()
+    mask = ob.data.attributes.new(".sculpt_mask", "FLOAT", "POINT")
+    mask.data.foreach_set("value", np.full(len(ob.data.vertices), 0.5, np.float32))
+    undone_to(want[4] + np.float32(0.77))
+    assert hist().cursor == 4 and len(hist().entries) == 4, (hist().cursor, len(hist().entries))
+    every_jump_right(want, (3,))
+    left = ob.data.attributes.get(".sculpt_mask")
+    assert left is None or not any(d.value for d in left.data), "the mask no step has is still there"
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def test_undo_history_in_sculpt_mode_past_a_move_and_a_stroke():
+    """Edit > Undo History, two entries up: the place and the shape change at once, and only both together fit step 4."""
+    want, ob = in_sculpt_mode()
+    was = ob.location.x
+    ob.location.x = was + 2
+    L.tick_like("move")
+    put(shape() + np.float32(0.5))
+    assert runtime.commit(ob, label="stroke", mode="SCULPT") is not None
+    assert len(hist().entries) == 6, len(hist().entries)
+    ob.location.x = was
+    undone_to(want[4])
+    assert hist().cursor == 4, hist().cursor
+    ob.update_tag()
+    L.tick_like("nothing")
+    assert hist().cursor == 4 and len(hist().entries) == 6, (hist().cursor, len(hist().entries))
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
 def test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape():
     want = scene()["E"]
     runtime._goto_history(hist(), 1, True)
@@ -149,6 +190,8 @@ if __name__ == "__main__":
     H.run(test_blenders_undo_lands_two_steps_away)
     H.run(test_blenders_undo_lands_on_a_shape_no_step_has)
     H.run(test_the_same_in_sculpt_mode)
+    H.run(test_a_mask_blenders_undo_leaves_in_sculpt_mode_goes_with_the_next_jump)
+    H.run(test_undo_history_in_sculpt_mode_past_a_move_and_a_stroke)
     H.run(test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape)
     H.run(test_a_change_between_opening_a_file_and_the_first_jump)
     H.run(test_a_jump_that_cant_be_right_moves_no_object)
