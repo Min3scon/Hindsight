@@ -6,8 +6,10 @@
 - lost:    moving a slider, saving, opening or a crash takes no step away;
 - refused: no slider stops before the position asked for, no step is "not known".
 HS_SEEDS=0-99 runs those seeds (0-7 without it), HS_FIXED=0 leaves the fixed ones out. HS_ALONE=1 is the control: the same
-sessions with full copies (Shift+D), nothing shared: all must be right. HS_PLANT=vertex, step or old plants a fault there."""
-import os, random, re, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sessions with full copies (Shift+D), nothing shared: all must be right but those in CONTROL.
+HS_PLAY=1 shows the recovered steps after a crash, as a window does (with HS_ALONE=1: PLAYED may be wrong too). HS_PLANT=vertex, step or old plants a fault there."""
+import os, random, re, sys, tempfile
+from unittest import mock; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
@@ -19,6 +21,7 @@ from tests import shared_scenes as S
 
 C = bpy.context
 ALONE, PLANT = os.environ.get("HS_ALONE") == "1", os.environ.get("HS_PLANT", "")
+PLAY = os.environ.get("HS_PLAY") == "1"
 MESH = ("stroke", "edit")                                    # a change of the mesh
 OTHER = ("move", "delete", "copy", "single", "link", "join")  # a change of something else
 SLIDER = ("slider", "ends", "start", "sweep")
@@ -58,10 +61,17 @@ EXPECTED = {
     "its_making_undone, key": "never",
     "its_history_cut_by_a_change, weights": "never",
     "its_history_cut_by_a_change, key": "last",
-    "seed 0": "last none",
+    "seed 0": "none",
     "seed 1": "two",
     "seed 3": "two",
+    "seed 4": "last",
 }
+# The control (HS_ALONE=1): faults that need no shared mesh. #603: a join into an object with its own history has no step;
+# #604: Blender's undo replaces a stroke's step. A shared session can meet them too.
+CONTROL = {"seed 10": "never", "seed 26": "two", "seed 35": "two", "seed 64": "two", "seed 68": "stopped"}
+# HS_PLAY=1: after a crash the recovered steps are shown, as the timer does in a window (#607: not those of an object whose
+# first step came after the save).
+PLAYED = {"seed 14": "last", "seed 21": "stopped", "seed 24": "last", "seed 30": "last", "seed 46": "last", "seed 50": "last", "seed 78": "last", "seed 94": "last"}
 
 
 def shape(ob):
@@ -180,6 +190,18 @@ class Session:
             self.wrong("refused", f"the slider stands at {got['pos']}, not at {pos}")
         quiet()                                                # by hand the timer runs while the slider stands there
 
+    def open(self):
+        if not PLAY:
+            bpy.ops.wm.open_mainfile(filepath=self.path)
+            return
+        late, add = [], bpy.app.timers.register
+        def register(f, **k):
+            late.append(f) if f.__qualname__.startswith("show_recovered") else add(f, **k)
+        with mock.patch.object(bpy.app.timers, "register", register), mock.patch.object(rt, "keep_recovered", lambda b: rt.show_recovered(b)):
+            bpy.ops.wm.open_mainfile(filepath=self.path)
+            for f in late:
+                f()
+
     def do(self, act, who=None, to=None):
         self.done.append(" ".join(x for x in (act, who, to) if x))
         obs = here()
@@ -255,7 +277,7 @@ class Session:
             if act == "reopen":
                 self.path = os.path.join(tempfile.mkdtemp(), "shared.blend")
                 bpy.ops.wm.save_as_mainfile(filepath=self.path)
-            bpy.ops.wm.open_mainfile(filepath=self.path)
+            self.open()
             C.view_layer.objects.active = bpy.data.objects[who]
         if PLANT == "step" and act == "stroke":
             h = next(h for h in rt.reg().histories.values() if h.entries and h.entries[-1].seq == max(seqs()))
@@ -372,7 +394,7 @@ def test_sessions_on_a_shared_mesh():
     print(f"PRODUCT {os.path.dirname(hindsight.__file__)}")
     print(f"OUTCOME {len(bad)} of {len(got)} wrong: " + ", ".join(f"{k} {sum(k in v for v in bad.values())}" for k in KINDS)
           + f"; alone {int(ALONE)}, plant {PLANT or 0}, blender {bpy.app.version_string}")
-    expected = {k: v for k, v in EXPECTED.items() if k in got} if not ALONE else {}
+    expected = {k: v for k, v in ((CONTROL | PLAYED if PLAY else CONTROL) if ALONE else EXPECTED).items() if k in got}
     off = {k: (expected.get(k, "right"), found.get(k, "right")) for k in got if expected.get(k) != found.get(k)}
     print(f"EXPECTED RED {len(expected)} of {len(got)}: {expected}; NOT AS EXPECTED {len(off)} (expected, found): {off}")
     assert not bad, f"{len(bad)} of {len(got)} wrong, {len(expected)} expected until the mesh has its own history, {len(off)} not as expected"
