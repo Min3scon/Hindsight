@@ -531,6 +531,36 @@ def made_again(uid: str):
     return _load_snapshot(uid, rec, {}, None) if rec else None
 
 
+# Blender 4.2 makes these by itself on entering a paint mode in a file without them (a copy a person makes is "Brush.001")
+_BLENDERS_OWN = frozenset(("Brush", "Palette", "Airbrush", "Ink Pen", "Ink Pen Rough", "Marker Bold", "Marker Chisel", "Pen",
+                           "Pencil", "Pencil Soft", "Fill Area", "Tint", "Eraser Soft", "Eraser Hard", "Eraser Point",
+                           "Eraser Stroke") + tuple(f"{k} Stroke" for k in (
+                               "Clone", "Grab", "Pinch", "Push", "Randomize", "Smooth", "Strength", "Thickness", "Twist"))
+                          + tuple(f"{k} {b}" for k in ("Vertex", "Weight") for b in ("Average", "Blur", "Draw", "Replace", "Smear")))
+
+
+def note_blenders_own() -> None:
+    """The mode changed: the brushes and palettes Blender made with it are nobody's change, so the recorded values
+    start with them. Changed later, they are recorded as any other.
+    shortcut: one a script gives such a name in the same operation as the mode is taken for Blender's"""
+    from .. import runtime
+    inv = _recorded_loose()
+    if inv is None:
+        return
+    own = {u for c in (bpy.data.brushes, bpy.data.palettes) for i in c
+           if i.name in _BLENDERS_OWN and i.library is None and (u := idmap.claim(i)) and u not in inv}
+    if not own:
+        return
+    for sc in bpy.data.scenes:
+        now = scene_loose(sc)               # {} but for the scene that records them
+        if now:
+            mine = {p for u in own for p in (SNAP_PREFIX + u, LPROPS_PREFIX + u)}
+            mine |= {DNA_PREFIX + now[p][1] for p in mine if p.startswith(SNAP_PREFIX) and p in now}
+            values = runtime._STATES[idmap.uid_of(sc)].values
+            values.update({("scene", p): now[p] for p in mine if p in now})
+            values[("scene", INV_LOOSE)] = sorted(own.union(inv))
+
+
 def flush_loose_removals() -> bool:
     """D152: end of a jump: remove the datablocks it went back (or forward) over the making of, unless
     something uses them now (never a datablock an object or scene uses: it is said in a note).

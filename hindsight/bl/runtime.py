@@ -1334,6 +1334,8 @@ def check_mode_transition() -> None:
     prev = find_object(_TRACK["uid"]) if _TRACK["uid"] else None
     pmode = _TRACK["mode"]
     _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode)
+    if mode != pmode:
+        adapters.note_blenders_own()
     if prev is not None and pmode == "SCULPT" and prev.mode != "SCULPT" and multires.active(prev):
         multires.leave(prev)              # a Multires visit is one step, taken (flush) once Sculpt Mode has ended
     if prev is not None and pmode == "EDIT" and prev.mode != "EDIT":
@@ -2418,6 +2420,7 @@ def _switch_to(context, ob, mode: str) -> None:
         except Exception as e:
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
     _TRACK.update(name=ob.name, uid=obj_uid(ob), mode=ob.mode)
+    adapters.note_blenders_own()
     if ob.mode in TRACK_MODES:
         ensure_state(ob)
 

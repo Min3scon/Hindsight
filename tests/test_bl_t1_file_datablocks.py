@@ -704,6 +704,81 @@ def test_made_data_something_unrecorded_uses_stays_and_is_no_step():
     assert D.images.get("Img") is not None and "Made" in D.palettes
 
 
+PAINT_MODES = ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT")
+
+
+def _three_images():
+    states, h = _scene_ops([(n, lambda n=n: D.images.new(n, 4, 4)) for n in "abc"], lambda: sorted(i.name for i in D.images),
+                           lambda: H.make_mesh(12, "A"))
+    return D.objects["A"], h
+
+
+def test_a_first_visit_to_a_mode_is_no_step():
+    """4.2 makes a brush on entering a paint mode in a file without one. In the middle of the slider the next click
+    recorded it there and cut the steps ahead"""
+    from tests import t1_gate_lib as L
+    for mode in PAINT_MODES:
+        for at in (1, 3):
+            ob, h = _three_images()
+            _goto(h, at)
+            H.enter(ob, mode)
+            L.tick_like("Select")
+            assert (h.cursor, len(h.entries)) == (at, 3), (mode, at, h.cursor, [h.step(i).label for i in range(len(h.entries))])
+            H.enter(ob, "OBJECT")
+            L.tick_like("Select")
+            for pos in (0, 3, at):
+                _goto(h, pos)
+                L.tick_like("Select")
+                assert (h.cursor, len(h.entries), len(D.images)) == (pos, 3, pos), (mode, at, pos, h.cursor, len(h.entries))
+
+
+def test_a_first_visit_to_a_grease_pencil_mode_is_no_step():
+    """The same on 4.2 with Grease Pencil's modes: some twenty brushes, and a palette"""
+    if bpy.app.version >= (4, 3):
+        return
+    from tests import t1_gate_lib as L
+    for mode in ("PAINT_GPENCIL", "SCULPT_GPENCIL", "WEIGHT_GPENCIL", "VERTEX_GPENCIL"):
+        _ob, h = _three_images()
+        bpy.ops.object.gpencil_add(type="STROKE")
+        L.track_all()
+        L.tick_like("Add")
+        n = len(h.entries)
+        bpy.ops.object.mode_set(mode=mode)
+        assert len(D.brushes) + len(D.palettes), mode
+        runtime.check_mode_transition()
+        L.tick_like("Select")
+        assert (h.cursor, len(h.entries)) == (n, n), (mode, n, h.cursor, [h.step(i).label for i in range(len(h.entries))])
+
+
+def test_a_persons_brush_is_a_step():
+    """What a person does with brushes is recorded: a changed setting of the one Blender made, a copy (what Add Brush
+    makes), a brush made right before the mode"""
+    from tests import t1_gate_lib as L
+    ob, h = _three_images()
+    D.brushes.new("Mine", mode="SCULPT")
+    H.enter(ob, "SCULPT")
+    L.tick_like("made")
+    assert len(h.entries) == 4, [h.step(i).label for i in range(len(h.entries))]
+    if bpy.app.version >= (4, 3):
+        return                          # from here on Blender makes no brush with the mode
+    ob, h = _three_images()
+    H.enter(ob, "SCULPT")
+    L.tick_like("Select")
+    brush = bpy.context.scene.tool_settings.sculpt.brush
+    uid, was = idmap.uid_of(brush), brush.strength
+    ops = (lambda: setattr(brush, "strength", 0.125), lambda: brush.copy(), lambda: bpy.ops.brush.add())
+    for n, op in enumerate(ops, 4):
+        op()
+        H.enter(ob, "OBJECT")           # before the timer looked
+        H.enter(ob, "SCULPT")
+        L.tick_like("brush")
+        assert (h.cursor, len(h.entries)) == (n, n), (n, h.cursor, [h.step(i).label for i in range(len(h.entries))])
+    _goto(h, 3)
+    assert abs(idmap.find(uid).strength - was) < 1e-6, (idmap.find(uid).strength, was)
+    _goto(h, 6)
+    assert abs(idmap.find(uid).strength - 0.125) < 1e-6 and len(h.entries) == 6
+
+
 def test_going_back_over_an_image_setting_keeps_its_paint():
     """#102 review 4: going back over a change of an image's settings replaces it with its snapshot, which
     holds no pixels of an image painted and not saved: the paint is kept."""
@@ -852,6 +927,7 @@ if __name__ == "__main__":
                       test_digest_leaves_out_the_runtime_fields_of_an_id,
                       test_digest_leaves_out_what_is_after_the_end_of_a_name,
                       test_digest_leaves_out_what_is_after_the_end_of_a_string,
-                      test_digest_reads_every_byte_of_a_long_string]:
+                      test_digest_reads_every_byte_of_a_long_string, test_a_first_visit_to_a_mode_is_no_step,
+                      test_a_first_visit_to_a_grease_pencil_mode_is_no_step, test_a_persons_brush_is_a_step]:
         H.run(t)
     H.finish()
