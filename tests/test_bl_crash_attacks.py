@@ -13,7 +13,7 @@ from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import adapters, datarec, guard, joinsep, persistence, prefs, runtime
+from hindsight.bl import adapters, datarec, guard, idmap, joinsep, persistence, prefs, runtime
 from hindsight.core.history import History
 from hindsight.core.types import SETTINGS
 from tests import test_bl_crash_objects as T
@@ -402,11 +402,62 @@ def test_a_value_a_jump_cannot_put_back_is_told_as_it_is():
                 mock.patch.object(runtime.log, "warn", said.append):
             runtime.goto(bpy.context, n - 1)
         assert (ob.location.x, len(h.entries), h.cursor) == (2, n, n - 1)
-        assert told[0] == "Hindsight could not show this step on 'A': it stays as it was. No step is lost." and told[2], told
+        assert told[0] == "Could not show this step on 'A': it stays as it was. No step is lost." and told[2], told
         assert not [x for x in said if "may not be recorded" in x], said
     finally:
         guard.reset()
         told[:] = "", 0.0, False
+
+
+def test_after_a_jump_that_could_not_put_a_value_back_recording_goes_on():
+    """What the person does next is recorded, and the difference the failed jump left is nobody's step."""
+    def moved(ob):
+        ob.location.x = 2
+
+    def added(ob):
+        ob.constraints.new("COPY_LOCATION")
+
+    def removed(ob):
+        ob.constraints.remove(ob.constraints[0])
+
+    for aid, change in ("rna", moved), ("object", added), ("object", removed):
+        H.fresh()
+        datarec.set_file_tracked(True)
+        ob = H.make_mesh(300, name="A")
+        bpy.context.view_layer.objects.active = ob
+        if change is removed:
+            added(ob)
+        datarec.commit("Add")
+        change(ob)
+        bpy.context.view_layer.update()
+        datarec.commit("Change")
+        h, uid = runtime.history_of(ob), idmap.uid_of(ob)
+        n, there = len(h.entries), len(ob.constraints)
+        try:
+            with mock.patch.object(type(adapters.ADAPTERS[aid]), "write", side_effect=ValueError("planted")):
+                runtime.goto(bpy.context, n - 1)
+            assert (len(ob.constraints), h.cursor) == (there, n - 1), "the planted error was not met"
+            assert not datarec.commit("Nobody", uids=[uid]), (change.__name__, "a step nobody made")
+            assert (len(h.entries), h.cursor) == (n, n - 1), (change.__name__, "the step ahead was cut")
+            runtime.goto(bpy.context, n)        # the next jump works again, both ways
+            runtime.goto(bpy.context, n - 1)
+            assert (ob.location.x, len(ob.constraints)) == (0, int(change is removed)), change.__name__
+            runtime.goto(bpy.context, n)
+            with mock.patch.object(type(adapters.ADAPTERS[aid]), "write", side_effect=ValueError("planted")):
+                runtime.goto(bpy.context, n - 1)
+            was = tuple(ob.location)
+            if aid == "rna":
+                ob.location.y = 3
+            else:
+                ob.constraints.new("LIMIT_SCALE")
+            bpy.context.view_layer.update()
+            assert len(datarec.commit("The person")) == 1, (change.__name__, "not recorded")
+            assert (len(h.entries), h.cursor) == (n, n), change.__name__
+            runtime.goto(bpy.context, n - 1)
+            assert (tuple(ob.location), len(ob.constraints)) == (was, there), (change.__name__, "undo goes further")
+        finally:
+            guard.reset()
+            runtime._TOLD[:] = "", 0.0, False
 
 
 # ------------------------------------------------------------------ the single nets, each on its own

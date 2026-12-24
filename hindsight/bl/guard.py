@@ -75,7 +75,7 @@ def fail(name, exc, where=""):
     if name in SOFT:
         _FAILED[name] = (time.time(), text)
         return
-    if name in _FAILED:
+    if name in _FAILED or where == "apply":     # a jump that can't put a value back: recording goes on
         return
     _FAILED[name] = (time.time(), text)
     log.warn(f"{label} is switched off for this session. Run Self-check in the Undo History tab to retry.")
