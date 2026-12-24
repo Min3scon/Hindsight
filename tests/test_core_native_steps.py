@@ -225,6 +225,7 @@ def run_twins(entries, start, cursor, plan, label):
     for name, cls in ENGINES:
         h, states = twin(entries, start, cursor, cls)
         twins.append((name, cls, h, states))
+    raised = False
     for step_no, pos in enumerate(plan):
         res = []
         for name, cls, h, states in twins:
@@ -242,6 +243,9 @@ def run_twins(entries, start, cursor, plan, label):
             assert r[1] == ref[1], (label, step_no, pos, r[0], r[1][:3], ref[1][:3])
             assert r[2] == ref[2], (label, step_no, pos, r[0], r[2], ref[2])
             assert r[3] == ref[3], (label, step_no, pos, r[0], "state differs")
+        raised = raised or ref[1][0] == "err"
+        for name, _cls, h, _states in twins:       # only a jump that raised may leave a state to be made again
+            assert raised or not (h.loose or h.half), (label, step_no, pos, name, h.loose, h.half)
     return twins
 
 

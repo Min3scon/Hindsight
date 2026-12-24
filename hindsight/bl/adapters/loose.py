@@ -318,7 +318,6 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             if old is not None:
                 _keep_paint(old, new)
                 old.user_remap(new)
-                idmap.unnote(old)
                 _remove(rec[0], old)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
@@ -559,7 +558,6 @@ def flush_loose_removals() -> bool:
             if kind == "actions":
                 with contextlib.suppress(Exception):
                     _LEFT[uid] = _take(kind, idb, None, False)[1]
-            idmap.unnote(idb)
             _remove(_LOOSE_COLL.get(kind, kind), idb)
         except Exception as e:
             log.error_once(("loose_rm", uid, str(e)), f"could not take away {getattr(idb, 'name', uid)}: {e}", e)

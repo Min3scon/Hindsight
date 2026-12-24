@@ -29,18 +29,27 @@ _owner: dict = {}        # uid -> as_pointer() of the datablock that owns it thi
 # but an id property set after Blender pushed its undo step (Hindsight hands out ids after the
 # operator) isn't in that step: restore_after_undo() puts the ids back.
 _session: dict = {}
+_fresh: dict = {}        # the part of _session given() hasn't handed out yet
 
 
 def note(idb, u) -> None:
     """Remember which id this datablock carries in this session."""
     with contextlib.suppress(Exception):
-        _session[idb.session_uid] = u
+        if _session.get(idb.session_uid) != u:
+            _session[idb.session_uid] = _fresh[idb.session_uid] = u
     idx = _IDX[0]
     if idx is not None:
         # an object that got its id inside a frame (a fresh id: no other datablock has it)
         with contextlib.suppress(Exception):
             if u not in idx[1] and isinstance(idb, bpy.types.Object) and idb.library is None:
                 idx[1][u] = idb
+
+
+def given(everything: bool) -> dict:
+    """session_uid -> id, for a crash record that goes by names (#592): all of this session, or those since the last call."""
+    out = dict(_session if everything else _fresh)
+    _fresh.clear()
+    return out
 
 
 # ----------------------------------------------------------------------------- frames
@@ -116,6 +125,8 @@ def _objects_index():
 
 
 def unnote(idb) -> None:
+    """For an id taken off a datablock that stays. Never for one a jump removes: Blender's undo of the jump brings back
+    this very datablock (same session_uid), perhaps without its id, and without the note its steps are lost (#500)."""
     with contextlib.suppress(Exception):
         _session.pop(idb.session_uid, None)
 
@@ -168,6 +179,17 @@ def uid_of(idb, create: bool = False) -> str | None:
         return u
     note(idb, u)
     return u
+
+
+def uid_seen(idb) -> str | None:
+    """uid_of() for Blender's update handler. After Blender's undo or redo that one runs before restore_after_undo(),
+    when a copy can still carry its original's id: an id known for this session is never replaced by what is read."""
+    with contextlib.suppress(Exception):
+        u = idb.get(UID_PROP)
+        if u is not None and idb.session_uid not in _session:
+            _session[idb.session_uid] = _fresh[idb.session_uid] = u
+        return u
+    return None
 
 
 def claim(idb) -> str | None:
@@ -337,3 +359,4 @@ def forget(session: bool = False) -> None:
     _owner.clear()
     if session:
         _session.clear()
+        _fresh.clear()

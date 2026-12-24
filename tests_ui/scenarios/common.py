@@ -2,6 +2,8 @@
 import hashlib
 import importlib
 import math
+import os
+import subprocess
 
 import bpy
 
@@ -40,6 +42,29 @@ def fresh_sphere(d, name="Blob", segments=96, rings=48, radius=1.2):
         ob.name = name
         bpy.ops.object.shade_smooth()
     return ob
+
+
+PLAIN = """
+import bpy, sys
+path, name, segments, rings = sys.argv[-4:]
+assert not [a for a in bpy.context.preferences.addons.keys() if "hindsight" in a.lower()]
+for ob in [o for o in bpy.data.objects if o.type == "MESH"]:
+    bpy.data.objects.remove(ob)
+bpy.ops.mesh.primitive_uv_sphere_add(segments=int(segments), ring_count=int(rings), radius=1.2)
+bpy.context.active_object.name = name
+bpy.ops.object.shade_smooth()
+bpy.ops.wm.save_as_mainfile(filepath=path)
+"""
+
+
+def open_plain_sphere(d, name="Blob", segments=96, rings=48):
+    """fresh_sphere in a file with no step: made and saved by the same Blender without the add-on, then opened here.
+    Made here, the sphere is step 1: a save records it (#591), and "Clear all histories" leaves it (#315)."""
+    path = os.path.join(d.out, "scene.blend")
+    subprocess.run([bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr", PLAIN,
+                    "--", path, name, str(segments), str(rings)], check=True, timeout=120)
+    with d.override():
+        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
 
 
 def frame_view(d):

@@ -201,8 +201,8 @@ def check(d, folder, case):
     d.check(f"{case}: the message says that they have to be saved", any("Save the file to keep them." in t for t in said), said)
     with d.override():
         mode, undo = bpy.context.object.mode, bpy.ops.ed.undo.poll()
-    if case != "edit":          # in Sculpt Mode the jump has no entry on Blender's undo; leaving Edit Mode makes one
-        d.check(f"{case}: an entry on Blender's undo in Object Mode only", undo == (mode == "OBJECT"), (mode, undo))
+    # whatever the mode: without a full step Blender's undo crashes later (#500); what the keys do with it: below
+    d.check(f"{case}: an entry on Blender's undo", undo, (mode, undo))
     if case == "other":
         d.check("other: opened where the newest step was made, in Object Mode", mode == "OBJECT", mode)
     if d.check(f"{case}: the file counts as changed", bpy.data.is_dirty):

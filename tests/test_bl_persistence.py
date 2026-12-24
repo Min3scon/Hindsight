@@ -256,6 +256,51 @@ def test_save_right_after_a_move():
     save_right_after("move", "OBJECT", move)
 
 
+def test_save_right_after_a_jump():
+    """A stroke or a hiding, a jump and a save before the timer runs once (#500, #572): the change is a step before the
+    jump, and neither the jump nor a save in the middle of the slider's drag makes another or cuts one."""
+    for what, everyone, drag in ((w, e, d) for w in ("stroke", "hiding") for e in (False, True) for d in (False, True)):
+        case = f"{what}, global {everyone}, {'a drag' if drag else 'a click'}"
+        setup()
+        bpy.context.scene.hindsight.use_global = everyone
+        path = os.path.join(TMP, f"jump_{what}_{everyone}_{drag}.blend")
+        ob = H.make_mesh(1500, name=NAME)
+        datarec.set_tracked(ob, True)
+        H.enter(ob, "SCULPT")
+        strokes(ob, (1, 2), [])
+        if what == "hiding":
+            H.enter(ob, "OBJECT")
+        datarec.flush_pending()
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        h = runtime.history_of(ob)
+        old = [e.seq for e in h.entries]
+        if what == "stroke":
+            H.fake_stroke(ob, 3, n=80)
+        else:
+            ob.hide_set(True)
+        shape, end = H.snapshot(ob), len(old) + 1
+        if drag:
+            runtime.begin_drag()
+            with mock.patch.object(datarec, "_operation_running", lambda own=False: not own):   # the slider's own
+                for pos in (2, 1):
+                    runtime.goto(bpy.context, pos, final=False)
+                    bpy.ops.wm.save_mainfile()
+                    assert (len(h.entries), h.cursor) == (end, pos), f"{case}: saved in the drag: {len(h.entries)}, {h.cursor}"
+        runtime.goto(bpy.context, 1)
+        now = [e.seq for e in h.entries]
+        assert (now[:-1], h.cursor) == (old, 1), f"{case}: the change isn't one step: {old}, {now}, at {h.cursor}"
+        bpy.ops.wm.save_mainfile()
+        datarec.flush_pending()
+        assert ([e.seq for e in h.entries], h.cursor) == (now, 1), f"{case}: the save changed the steps: {now}, {len(h.entries)}"
+        bpy.ops.wm.open_mainfile(filepath=path)
+        ob, h = bpy.data.objects[NAME], runtime.history_of(bpy.data.objects[NAME])
+        assert ([e.seq for e in h.entries], h.cursor) == (now, 1), f"{case}: opened again: {len(h.entries)}, {h.cursor}"
+        runtime.goto(bpy.context, end)
+        assert (len(h.entries), h.cursor) == (end, end), f"{case}: {len(h.entries)}, {h.cursor}"
+        H.assert_same(H.snapshot(ob), shape, case)
+        assert ob.hide_get() == (what == "hiding"), case
+
+
 class HS_TEST_OT_session(bpy.types.Operator):
     """An add-on's operator that runs for the whole session."""
     bl_idname = "hs_test.session"
@@ -299,7 +344,7 @@ def test_a_save_in_the_middle_of_a_drag_makes_no_step():
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
           test_opening_wakes_no_thread, test_journal_location_and_hook,
-          test_save_right_after_a_stroke, test_save_right_after_a_move,
+          test_save_right_after_a_stroke, test_save_right_after_a_move, test_save_right_after_a_jump,
           test_a_save_in_the_middle_of_a_drag_makes_no_step]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)

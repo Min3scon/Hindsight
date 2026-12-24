@@ -263,6 +263,18 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run slider_range --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 600
+      - name: Ctrl+Z ten times right after strokes on an object just added (#578)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run undo_crash --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg rounds=6
       - name: Weight, Vertex and Texture Paint strokes in a real window
         if: success() || failure()
         env:
@@ -455,6 +467,46 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run dyntopo_paused --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: The slider dragged slowly, Blender's undo and redo, then on to the end (#467)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run position_undo --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: The slider dragged back over a Delete after Blender's undo (#500)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run deleted_back --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 300
+      - name: Blender's undo in Edit Mode after a jump that removed the object, six ways
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          bad=""
+          for c in drag both object sculpt sculpt_cube random; do
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+              python tests_ui/hs_ui.py run edit_undo_crash --arg case=$c --blender "${{ matrix.version }}" \
+              --fresh --geometry 0,0,1600,900 --timeout 600 || bad="$bad $c"
+          done
+          echo "red:$bad"; test -z "$bad"
       - name: Topology packed while idle, then a real Voxel Remesh and the slider over it (R069)
         if: success() || failure()
         env:
@@ -496,6 +548,66 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run crash --blender "${{ matrix.version }}" \
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/crash
+      - name: A crash in a file saved without any step, then File > Open (#592)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg dir=.tmp/first_crash
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/first_crash
+      - name: A crash in a file where something was added and saved at once (#592)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg start=added --arg dir=.tmp/first_added
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/first_added
+      - name: A crash in a file saved without any step, then a double click on the file (#592)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=make --arg dir=.tmp/first_crash
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/first_crash --arg blend=.tmp/first_crash/first.blend
+      - name: Blender's own autosave after a crash in such a file (#592)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 600 --arg phase=autosave --arg dir=.tmp/first_autosave
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
+            --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=recover --arg dir=.tmp/first_autosave
       - name: A normal quit with unsaved strokes is no crash (#496)
         if: success() || failure()
         env:

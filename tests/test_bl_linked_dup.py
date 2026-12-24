@@ -188,8 +188,56 @@ def spike_test(name):
     return t
 
 
+def test_each_object_keeps_its_own_values():
+    """#500: after a stroke through the copy both objects had one table of values, so the next step of each took the
+    other's name, and the slider renamed them: the first object looked deleted."""
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for ob in (a, b):
+        datarec.baseline(ob, refresh=True)
+    for k, ob in enumerate((b, a, b)):
+        stroke(ob, 2 + k, [])
+        for o in (a, b):
+            got = runtime._STATES[runtime.obj_uid(o)].values[("rna", "name")]
+            assert got == o.name, f"after a stroke on {ob.name}, {o.name} is recorded as {got}"
+
+
+def test_an_edit_on_the_copy_after_a_stroke_on_the_first():
+    """#500: Edit Mode step by step on the copy starts from the mesh as it is, not as it was at the copy's last stroke"""
+    def coords(ob):
+        return [tuple(round(c, 5) for c in v.co) for v in ob.data.vertices]
+
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for k, ob in enumerate((b, a)):
+        stroke(ob, 2 + k, [])
+    H.enter(a, "OBJECT")
+    was = coords(b)
+    H.enter(b, "EDIT")
+    import bmesh
+    bm = bmesh.from_edit_mesh(b.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[0].co.x += 1.0
+    bmesh.update_edit_mesh(b.data)
+    runtime.commit_edit(b, "Move")
+    H.enter(b, "OBJECT")
+    h = runtime.history_of(b)
+    now = coords(b)
+    runtime.goto(C, len(h.entries) - 1)
+    off = sum(x != y for x, y in zip(coords(b), was))
+    assert not off, f"one step back: {off} of {len(was)} points are not where they were before the edit"
+    runtime.goto(C, len(h.entries))
+    assert coords(b) == now, "the last step is not the edited mesh"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history, *map(spike_test, SPIKES)):
+              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values,
+              test_an_edit_on_the_copy_after_a_stroke_on_the_first,
+              *map(spike_test, SPIKES)):
         H.run(t)
     H.finish()

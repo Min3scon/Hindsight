@@ -232,8 +232,13 @@ def test_a_redo_is_matched_on_meshes_too():
 def test_blender_undo_never_records_a_step():
     """D40: with Global Undo off a jump isn't on Blender's undo, so Blender's own Ctrl+Z in Edit Mode
     can land on an edit state that isn't next to Hindsight's place. It was recorded as a new step,
-    cutting off the steps after the cursor. Now the mesh is put back with a message, nothing is
-    recorded and no step is lost."""
+    cutting off the steps after the cursor. Now nothing is recorded and no step is lost: #446, on the
+    shape of a step the cursor goes to that step, on any other the mesh is put back with a message."""
+    for moved, at in ((0.0, 4), (0.77, 1)):
+        _undo_in_edit_mode(moved, at)
+
+
+def _undo_in_edit_mode(moved, at):
     H.fresh()
     T.build_scene()
     L.track_all()
@@ -246,6 +251,8 @@ def test_blender_undo_never_records_a_step():
     h = runtime.history_of(e)
     n = len(h.entries)
     end = meshio.read_snapshot(e.data)
+    key = next(k for k in end.arrays if k.startswith("position"))
+    end.arrays[key] = end.arrays[key] + type(end.arrays[key].flat[0])(moved)
     runtime._goto_history(h, 1, True)                    # back over three Edit Mode steps
     at_one = meshio.read_snapshot(e.data)
     T.select("E")
@@ -258,10 +265,10 @@ def test_blender_undo_never_records_a_step():
         bpy.ops.object.mode_set(mode="EDIT")
     runtime.UNDO_DIRECTION[0] = "undo"
     runtime._after_native_undo()
-    assert len(h.entries) == n and h.cursor == 1, (len(h.entries), h.cursor, n)
+    assert len(h.entries) == n and h.cursor == at, (len(h.entries), h.cursor, n, at)
     bpy.ops.object.mode_set(mode="OBJECT")
     got = meshio.read_snapshot(e.data)
-    assert _digest(got) == _digest(at_one), "the mesh is back at the history's place"
+    assert _digest(got) == _digest(end if at == n else at_one), "the mesh is the shape of the step the cursor names"
 
 
 for fn in (test_undo_and_redo_across_a_global_walk, test_a_jump_from_edit_mode_is_undone_in_one_go,
