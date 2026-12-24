@@ -6,13 +6,14 @@ from ...core.types import MISSING
 from .. import idmap, log, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
-from .core import Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
+from .core import Adapter, _UI_PROPS, animated_paths, kind_on, same, set_struct_values, struct_values, to_rna
 from .extparts import _upd
 from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (
     ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
-    SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
-from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
+    SCENE_NAME, SNAP_PREFIX, WORLDP_PREFIX, WORLD_PREFIX)
+from .loose import (
+    _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, same_snapshot, scene_loose, write_loose)
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
 from .objects import _recreate_object, _remove_object
 
@@ -22,6 +23,9 @@ class SceneAdapter(Adapter):
     snapshots of the objects that come or go are stored with the step by datarec."""
     id = "scene"
     id_types = ("Scene",)
+
+    def changed(self, path, old, new) -> bool:
+        return not (same(old, new) or (path.startswith(SNAP_PREFIX) and same_snapshot(old, new)))
 
     def capture(self, idb) -> dict:
         out = {SCENE_NAME: idb.name}             # #110: its making and deletion are steps

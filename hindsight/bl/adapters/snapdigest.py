@@ -3,14 +3,19 @@ replaced by block numbers and what Blender gives again on reading left out (pure
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 
 import numpy as np
 
 _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
-# padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
-_ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid")
+# padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory). #602: 4.2 calls the undo one
+# `recalc_up_to_undo_push` and writes both it and `runtime` (what an append did with the ID) as they are in memory
+_ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid", b"runtime")
+# the paths Blender itself rewrites when the .blend is saved (relative to it), by the names its DNA has for them
+_FILES = (b"filepath[1024]", b"name[1024]", b"icon_filepath[1024]")
+_FOLDERS = (b"path[1024]", b"cache_directory[1024]", b"cachepath[1024]")
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
@@ -72,12 +77,12 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                 if (types[t] == b"ID" and nm in _ID_RUNTIME) or nm.startswith(b"_pad"):
                     run += range(at, at + tlen[ft] * dims)
                 elif types[ft] == b"char" and nm.count(b"[") == 1 and dims >= _TEXT_MIN:
-                    txt.append((at, dims))
+                    txt.append((at, dims, 2 if nm in _FILES else int(nm in _FOLDERS)))
                 if ft in strc:
                     sub = ptr_offsets(ft)
                     out += [at + e * tlen[ft] + o for e in range(dims) for o in sub[0]]
                     run += [at + e * tlen[ft] + o for e in range(dims) for o in sub[1]]
-                    txt += [(at + e * tlen[ft] + o, m) for e in range(dims) for o, m in sub[2]]
+                    txt += [(at + e * tlen[ft] + o, m, f) for e in range(dims) for o, m, f in sub[2]]
                 at += tlen[ft] * dims
             offs[t] = out, run, txt
         return offs[t]
@@ -96,13 +101,23 @@ def _ptr_words(n: int, info: tuple, sdna: int):
     return b[(b % 8 == 0) & (b < n - n % 8)] // 8
 
 
-def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
+def _file_behind(path: bytes, folder: str, is_file: bool) -> bytes:
+    """The file a path field names, for a .blend in folder; anything else as it is."""
+    if is_file and path.startswith(b"//") and not path.strip(b"./\\"):
+        return b""          # no file: 4.2 makes a volume's empty path `//../../` when the .blend is saved
+    p = os.fsdecode(path)
+    p = os.path.join(folder, p[2:].replace("\\", "/")) if p.startswith("//") else p
+    return os.fsencode(os.path.normcase(os.path.normpath(p))) if os.path.isabs(p) else path
+
+
+def _digest(raw: bytes, blocks: list, info: tuple = ((), {}), folder: str = "") -> bytes:
     """The hash of a snapshot's own blocks (not the file's: GLOB holds the .blend's path), with every
     block address (memory addresses, which change when Blender allocates the data again) and every
     pointer to one replaced by the block's number, and every pointer to nothing written by 0 (Blender reads
     it as null; 5.0 writes an image's runtime pointer as an address from the blocks' counter). info
     (_dna_info): the blocks of _LEFT_OUT and the data they point to are left out (an empty group where
-    there was none is the same; the D151 writer puts them back; 4.2 leaves a text's byte after its end)."""
+    there was none is the same; the D151 writer puts them back; 4.2 leaves a text's byte after its end).
+    folder (the .blend's): a path counts as the file it names, not as it is written."""
     if not blocks:
         return hashlib.blake2b(raw, digest_size=16).digest()
     hs, so = _heads(raw)
@@ -134,11 +149,14 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
         if len(run) and size:
             r = (run[None, :] + size * np.arange((n - hs) // size)[:, None]).ravel()
             words.view(np.uint8)[r[r < 8 * k]] = 0
-        for a, m in txt if size else ():     # a name or path: what is after its end is left out
+        for a, m, path in txt if size else ():     # a name or path: what is after its end is left out
             r = (a + size * np.arange((n - hs) // size))[:, None] + np.arange(m)
             r = r[r[:, -1] < 8 * k]
             u8 = words.view(np.uint8)
             u8[r[np.cumsum(u8[r] == 0, axis=1) > 0]] = 0
+            for row in r if path and folder else ():
+                h.update(_file_behind(u8[row].tobytes().rstrip(b"\0"), folder, path == 2) + b"\0")
+                u8[row] = 0
         body = words.tobytes() + raw[pos + hs + 8 * k:pos + n]
         z = raw.find(b"\0", pos + hs, pos + n) if code == b"DATA" and s == 0 else -1
         if z >= pos + n - 4:    # a string: 4.2 rounds its block up to 4 bytes, the rest as it was in memory
@@ -151,7 +169,8 @@ def _dna_of(raw: bytes, blocks: list) -> tuple:
     """(DNA block, its id, its _dna_info, read once per DNA) of a snapshot written with its DNA."""
     mv = memoryview(raw)
     dna = b"".join(mv[p:p + n] for p, c, n in blocks if c == b"DNA1")
-    did = hashlib.blake2b(dna, digest_size=8).hexdigest() if blocks else ""
+    # without its block's address: 5.x counts the blocks, so each length of snapshot had a DNA of its own (#602)
+    did = hashlib.blake2b(dna[:8] + dna[16:], digest_size=8).hexdigest() if blocks else ""
     if did and did not in _DINFO:
         _DINFO[did] = _dna_info(raw, blocks)
     return dna, did, _DINFO.get(did, ((), {}))
