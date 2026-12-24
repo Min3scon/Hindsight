@@ -54,6 +54,13 @@ def bare(role, path):
     assert datarec.file_tracked() == (role != "sculpting only"), "not what is recorded by default: proves nothing"
     if role == "off first":
         datarec.set_file_tracked(False)
+    if role == "one on":
+        datarec.set_file_tracked(False)
+        bpy.ops.wm.save_mainfile()
+        ob = bpy.data.objects[F.R.NAME]
+        datarec.set_tracked(ob, True)
+        strokes(ob)
+        return leave(path, {F.R.NAME: H.snapshot(ob)})
     if role == "recreated":
         bpy.data.objects.remove(bpy.data.objects[new])
         record("Delete")
@@ -292,6 +299,18 @@ def test_first_sculpted_after_the_save():
 
 def test_the_file_was_opened_first():
     every_object("reopened", {"A": (2, 2), "B": (1, 1), "C": (0, 0)}, 2)
+
+
+def test_one_object_switched_on_after_everything_was_switched_off():
+    """Everything off, saved, one object on, a crash: the others stay off, as the person chose."""
+    path = F.new("bare one on", without_hindsight=True)
+    crash("bare one on", path)
+    opened(path)
+    told(2)
+    assert steps(F.R.NAME) == (2, 2), steps(F.R.NAME)
+    shapes(path)
+    on = [ob.name for ob in bpy.data.objects if datarec.is_tracked(ob)]
+    assert on == [F.R.NAME] and not datarec.is_tracked(bpy.context.scene), f"recorded after the crash: {on}"
 
 
 def test_global_history():
