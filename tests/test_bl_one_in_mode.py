@@ -1,8 +1,9 @@
 """#648: two objects of one mesh in Sculpt Mode at the same time can end Blender. After a jump at most one is, no write
 of a jump meets two, and none follows the switch to the object of the step. A mode is changed on the object it is meant
 for, and an object just removed stops nothing."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import itertools, os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
+import bmesh
 import tests.harness as H
 from hindsight.bl import meshio, morph, runtime
 
@@ -133,10 +134,82 @@ def test_a_jump_leaves_edit_mode_of_the_right_object():
         assert {o.name for o in C.selected_objects} == picked, picked
 
 
+def typing(ob, active, dz=0.5):
+    """ob in Edit Mode with a corner moved and not recorded yet, another object active."""
+    bpy.ops.object.select_all(action="DESELECT")
+    raw(ob, "EDIT")
+    C.view_layer.objects.active = active
+    bm = bmesh.from_edit_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+    bm.verts[7].co.z += dz
+    bmesh.update_edit_mesh(ob.data)
+    C.view_layer.update()
+    return bm.verts[7].co.z
+
+
+def corner(ob):
+    if ob.mode == "EDIT":
+        ob.update_from_editmode()
+    return ob.data.vertices[7].co.z
+
+
+def test_edits_of_an_object_not_active_are_a_step_before_the_jump():
+    """B is in Edit Mode, by itself or with A's mesh, and Z is active: the jump writes B's mesh, so its edits are kept."""
+    failed, real = [], runtime.log.error_once
+    runtime.log.error_once = lambda key, text, *k: failed.append(text)
+    try:
+        for shared, drag, follow in itertools.product((True, False), repeat=3):
+            a, b, z = scene()
+            C.scene.hindsight.preserve_modes = follow
+            who, at = b if shared else a, (shared, drag, follow)
+            want, n = typing(who, z), runtime.scrub_info(C)["len"]
+            if drag:
+                runtime.begin_drag()
+                for pos in (1, 0, 1):
+                    runtime.goto(C, pos, False, True)
+            runtime.goto(C, 0)
+            assert runtime.scrub_info(C)["len"] == n + 1, (at, n, runtime.scrub_info(C)["len"])
+            assert abs(corner(a) - want) > .1, at
+            if not follow:
+                assert (z.mode, who.mode, C.view_layer.objects.active) == ("OBJECT", "EDIT", z), (at, z.mode, who.mode)
+            runtime.goto(C, n + 1)
+            assert abs(corner(a) - want) < 1e-5, (at, corner(a), want)
+            if follow:                      # the step was made in Edit Mode
+                now = C.view_layer.objects.active
+                assert (now.data, now.mode) == (a.data, "EDIT"), (at, now, now.mode)
+            assert not failed, (at, failed)
+    finally:
+        runtime.log.error_once = real
+
+
+def test_edits_in_another_scene_stop_the_jump_with_a_message():
+    """B shares A's mesh and is in Edit Mode in a scene that isn't open here: nothing is moved, and the person is told."""
+    a, b, z = scene()
+    other = bpy.data.scenes.new("Other")
+    other.collection.objects.link(b)
+    C.scene.collection.objects.unlink(b)
+    vl = other.view_layers[0]
+    with C.temp_override(scene=other, view_layer=vl):
+        vl.objects.active = b
+        b.select_set(True, view_layer=vl)
+        bpy.ops.object.mode_set(mode="EDIT")
+    assert b.mode == "EDIT"
+    told, real, pos = [], runtime.log.warn, runtime.scrub_info(C)["pos"]
+    runtime.log.warn = lambda text, *k, **kw: told.append(text)
+    try:
+        runtime.goto(C, 0)
+    finally:
+        runtime.log.warn = real
+    assert told == [runtime.EDIT_ELSEWHERE_TEXT.format(name="B")], told
+    assert (runtime.scrub_info(C)["pos"], b.mode, a.mode) == (pos, "EDIT", "OBJECT")
+
+
 if __name__ == "__main__":
     H.run(test_the_switch_never_makes_a_second_one)
     H.run(test_a_jump_never_writes_with_two)
     H.run(test_an_object_just_removed_stops_nothing)
     H.run(test_a_stroke_of_morph_never_writes_with_two)
     H.run(test_a_jump_leaves_edit_mode_of_the_right_object)
+    H.run(test_edits_of_an_object_not_active_are_a_step_before_the_jump)
+    H.run(test_edits_in_another_scene_stop_the_jump_with_a_message)
     H.finish()

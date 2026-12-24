@@ -1885,23 +1885,33 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     yield cross(pos)
 
 
+def _editors(uids) -> list:
+    """The objects in Edit Mode that hold the mesh of one of these open: itself, or a linked duplicate (D51)."""
+    meshes = {ob.data for ob in map(find_object, uids) if ob is not None and ob.data.is_editmode}
+    return [o for o in bpy.data.objects if o.mode == "EDIT" and o.data in meshes] if meshes else []
+
+
 def _keep_open_edits(uids) -> bool:
-    """#386: the open edit of each of these objects in Edit Mode, kept as a step (a jump may leave Edit Mode). Only
-    before a jump is planned: that step drops the undone ones, so during it the plan would point past the end"""
-    found = False
-    for u in uids:
-        ob = find_object(u)
-        if ob is None or ob.mode != "EDIT":
-            continue
-        found = True
-        with suspended():
-            bpy.ops.object.mode_set(mode="OBJECT")
-        commit(ob, label="Edit Mode", mode="EDIT", full=True)
-        with suspended():
-            bpy.ops.object.mode_set(mode="EDIT")
-    return found
+    """#386, #648: the open edit of each of these objects, or of a linked duplicate, kept as a step whichever object is
+    active (a jump may leave Edit Mode). Only before a jump is planned: that step drops the undone ones, so during it
+    the plan would point past the end"""
+    were = [o for o in layer_objects() if o.mode == "EDIT"]
+    mine = [o for o in _editors(uids) if o in were]
+    if not mine:
+        return False
+    with suspended():
+        for o in mine:
+            if o.mode == "EDIT":                # Blender takes others out together with the first
+                set_mode([o], "OBJECT")
+    for o in mine:
+        commit(o, label="Edit Mode", mode="EDIT", full=True)
+    with suspended():
+        set_mode([o for o in were if o.mode != "EDIT"], "EDIT")
+    return True
 
 
+EDIT_ELSEWHERE_TEXT = ("Nothing was moved: {name} is in Edit Mode in another scene or view layer. "
+                       "Leave Edit Mode there first, so that its changes are kept.")
 WRONG_BASE_TEXT = ("Nothing was moved: {name} was changed outside Hindsight's history, "
                    "so going to that step would have damaged it.")
 
@@ -1915,8 +1925,18 @@ def changed_since(context, everywhere: bool) -> bool:
 def _bases_right(moves, final: bool) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
+    def stop(text):
+        log.warn(text)
+        if final and not bpy.app.background:
+            bpy.context.window_manager.popup_menu(lambda menu, _c: menu.layout.label(text=text),
+                                                  title="Hindsight", icon="ERROR")
+        return False
+    here = layer_objects()
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+        for o in _editors({e.target for e in span if e.meta.get("kind") != DATA}):
+            if o not in here:
+                return stop(EDIT_ELSEWHERE_TEXT.format(name=o.name))
         for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
             st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
@@ -1925,12 +1945,7 @@ def _bases_right(moves, final: bool) -> bool:
             try:
                 h.check(u, st)
             except WrongBase:
-                text = WRONG_BASE_TEXT.format(name=ob.name if ob is not None else "an object")
-                log.warn(text)
-                if final and not bpy.app.background:
-                    bpy.context.window_manager.popup_menu(lambda menu, _c: menu.layout.label(text=text),
-                                                          title="Hindsight", icon="ERROR")
-                return False
+                return stop(WRONG_BASE_TEXT.format(name=ob.name if ob is not None else "an object"))
     return True
 
 
@@ -2542,6 +2557,8 @@ def _recorded_values() -> dict:
 def _switch_to(context, ob, mode: str) -> None:
     if ob is None:
         return
+    if ob.mode != "EDIT":
+        ob = _mesh_editor(ob) or ob         # #648: its mesh is open through a linked duplicate: Blender refuses a second
     vl = context.view_layer
     cur = vl.objects.active
     with suspended():
