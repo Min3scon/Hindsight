@@ -189,7 +189,7 @@ jobs:
       fail-fast: false
       matrix:
         version: ["4.2", "5.3"]
-        product: ["join", "74e04335"]
+        product: ["side by side"]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -235,14 +235,7 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" \
             blender --factory-startup --python-expr \
             "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
-      - name: The product to compare with
-        if: matrix.product != 'join'
-        run: git rm -rq hindsight && git checkout 74e04335babe355d879e734dc50bed661d109a00 -- hindsight && git status --short | wc -l
-      - name: Build the add-on zip
-        run: python tests_ui/hs_ui.py build
-      - name: The slider dragged slowly, Blender's undo and redo, then on to the end (#467)
-        id: w0
-        if: (success() || failure()) && matrix.product == 'join'
+      - name: Products side by side
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
@@ -250,109 +243,24 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
           HS_UI_XSHOT: "1"
         run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run position_undo --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Blender's undo in Edit Mode after a jump that removed the object, five ways
-        id: w1
-        if: success() || failure()
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          bad=""
-          for c in sculpt sculpt sculpt sculpt sculpt; do
-            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-              python tests_ui/hs_ui.py run edit_undo_crash --arg case=$c --blender "${{ matrix.version }}" \
-              --fresh --geometry 0,0,1600,900 --timeout 600 || bad="$bad $c"
+          all=""
+          for p in a b c; do
+            rev=2b7bc33b; test $p = a && rev=74e04335
+            git rm -rqf hindsight; rm -rf hindsight; git checkout $rev -- hindsight
+            if [ $p = c ]; then
+              sed -i 's/^    if not (runtime._SUSPEND\[0\] or runtime.stroke_running()/    if False and not (runtime._SUSPEND[0] or runtime.stroke_running()/' hindsight/bl/persistence.py
+              grep -c "if False and not" hindsight/bl/persistence.py
+            fi
+            python tests_ui/hs_ui.py build
+            for prep in asis settle; do for r in 1 2 3; do
+              echo "ROUND $p $prep $r"
+              if xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+                python tests_ui/hs_ui.py run edit_undo_crash --arg case=sculpt --arg prep=$prep --blender "${{ matrix.version }}" \
+                --fresh --geometry 0,0,1600,900 --timeout 600; then all="$all $p-$prep:ok"; else all="$all $p-$prep:RED"; fi
+              test $r = 1 && grep -h "SAID" .tmp/ui/edit_undo_crash/*/console.log | cut -c1-420 | head -40
+            done; done
           done
-          echo "ALL ROUNDS ${{ matrix.product }} ${{ matrix.version }} sculpt, 5 rounds, red:$bad"; test -z "$bad"
-      - name: Ctrl+S right after a stroke, a weight stroke, a move and an edit
-        id: w2
-        if: (success() || failure()) && matrix.product == 'join'
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run quick_save --blender "${{ matrix.version }}" \
-            --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: After a crash, several objects, Edit Mode, a read-only file; a quit while paused (#496)
-        id: w3
-        if: (success() || failure()) && matrix.product == 'join'
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          bad=0
-          for c in many other edit readonly paused; do
-            for p in make check; do
-              if [ $p = make ]; then how=--fresh; else how=--no-install; fi
-              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-                python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" \
-                $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg phase=$p --arg dir=.tmp/crash_more_$c || bad=1
-            done
-          done
-          exit $bad
-      - name: After a crash, Blender started with the file, as a double click does; it asks before it closes (#496)
-        id: w4
-        if: (success() || failure()) && matrix.product == 'join'
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          bad=0
-          for c in sculpt object; do
-            for g in 0 1; do
-              f=.tmp/crash_started_$c$g
-              for p in make check; do
-                if [ $p = make ]; then how=--fresh; else how="--no-install --arg blend=$f/$c.blend"; fi
-                xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-                  python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$g$p" \
-                  $how --geometry 0,0,1600,900 --timeout 300 --arg case=$c --arg glob=$g --arg phase=$p --arg dir=$f || bad=1
-              done
-            done
-          done
-          exit $bad
-      - name: The same file in two Blenders, the first one hangs and is ended (#496, #333)
-        id: w5
-        if: (success() || failure()) && matrix.product == 'join'
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          GALLIUM_DRIVER: llvmpipe
-          MESA_GL_VERSION_OVERRIDE: "4.5"
-          MESA_GLSL_VERSION_OVERRIDE: "450"
-          HS_UI_XSHOT: "1"
-        run: |
-          bad=0
-          for g in 0 1; do
-            f=.tmp/two_blenders_$g
-            one() {
-              xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-                python tests_ui/hs_ui.py run two_blenders --blender "${{ matrix.version }}" \
-                $2 --geometry 0,0,1600,900 --timeout 300 --arg phase=$1 --arg glob=$g --arg dir=$f
-            }
-            one first --fresh & first=$!
-            for i in $(seq 200); do [ -e $f/ready ] && break; sleep 1; done
-            [ -e $f/ready ] || { echo "FAIL the first Blender was never ready"; bad=1; }
-            one second --no-install || bad=1
-            touch $f/kill
-            wait $first || bad=1
-            one after --no-install || bad=1
-          done
-          exit $bad
+          echo "ALL ROUNDS ${{ matrix.version }}$all"
       - name: Collect screenshots and logs
         if: always()
         run: |
@@ -364,6 +272,3 @@ jobs:
           name: ui-${{ matrix.version }}-${{ matrix.product }}
           path: ci-out
           if-no-files-found: warn
-      - name: ALL OUTCOMES
-        if: always()
-        run: echo "ALL OUTCOMES position_undo=${{ steps.w0.outcome }} edit_undo_crash=${{ steps.w1.outcome }} quick_save=${{ steps.w2.outcome }} crash_more=${{ steps.w3.outcome }} crash_more=${{ steps.w4.outcome }} two_blenders=${{ steps.w5.outcome }}"

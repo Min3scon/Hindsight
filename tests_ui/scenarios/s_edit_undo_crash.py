@@ -35,6 +35,8 @@ import common as C
 def _open_saved(d):
     """A saved file, opened: Blender's undo stack starts clean and full (operators run by a script don't push)."""
     C.fresh_sphere(d, segments=24, rings=12)
+    if d.args.get("prep") == "settle":
+        yield 1.5
     path = os.path.join(d.out, "scene.blend")
     with d.override():
         bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -124,7 +126,9 @@ def run(d):
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
-    _open_saved(d)
+    yield from _open_saved(d)
+    yield 1.0
+    print("SAID: opened", _steps(), flush=True)
     yield 1.0
     yield from C.warm_up(d)
     win, area, reg, ui, space = d.view3d()
@@ -198,6 +202,7 @@ def run(d):
         yield from _drag(d, 0)
         if kind == "MESH" and case != "sculpt":     # after strokes on it, it stays in some runs (#590)
             d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
+    print("SAID: dragged", bpy.context.mode, C.info(d), _steps(), _names(), flush=True)
     _kept(d, steps, "the drag")
     pace = float(d.args.get("pace", 0.05))
 
