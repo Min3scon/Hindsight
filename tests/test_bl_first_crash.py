@@ -85,32 +85,29 @@ def child(role, path, n):
         R.stroke(ob, 1, {})
         H.enter(ob, "OBJECT")
         ob = bpy.data.objects["Other"]
-    elif role == "seen":
-        datarec.set_tracked(ob, True)                 # the update handler works for recorded objects only
-        H.enter(ob, "SCULPT")
-        R.stroke(ob, 1, {})                         # the record has the ids known so far
-        H.enter(ob, "OBJECT")
-        ob = bpy.data.objects["Other"]
-        u = ob[idmap.UID_PROP] = idmap.new_uid()    # not noted: Blender's update handler is the first to see it
-        ob.update_tag()
-        bpy.context.view_layer.update()
-        assert idmap._session.get(ob.session_uid) == u, "the update handler hasn't seen it: proves nothing"
     elif role == "saved":
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, first)
         R.save(ob, path)
     elif role == "linked":
         runtime.history_of(next(o for o in bpy.data.objects if o.library))      # the panel asks for the active object's
-    elif role == "later":
+    elif role in ("later", "seen"):
         prefs.FORCE["record_scope"] = "SCULPT"
         path = path + ".later.blend"
         bpy.ops.wm.open_mainfile(filepath=path)
         ob = bpy.data.objects[R.NAME]
+        if role == "seen":
+            datarec.set_tracked(ob, True)           # the update handler looks only while something is recorded
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, {})
         H.enter(ob, "OBJECT")
         ob = bpy.data.objects["Other"]
         assert ob.get(idmap.UID_PROP) is None, "has its id already: proves nothing"
+        if role == "seen":
+            u = ob[idmap.UID_PROP] = idmap.new_uid()        # not noted: the update handler is the first to see it
+            ob.update_tag()
+            bpy.context.view_layer.update()
+            assert idmap._session.get(ob.session_uid) == u, "the update handler hasn't seen it: proves nothing"
     elif role == "reopened":
         first["file"] = H.snapshot(ob)
         H.enter(ob, "SCULPT")
@@ -414,8 +411,9 @@ def test_two_objects_worked_on_in_one_session():
 def test_an_id_the_update_handler_sees_first():
     """#500 with #592: the record has to name this object too, or its steps have nothing to go onto"""
     path = new("seen", without_hindsight=True)
+    shutil.copy2(path, path + ".later.blend")
     crash(path, 2, "seen")
-    assert count(R.interrupt(path)) == 1
+    assert count(R.interrupt(path + ".later.blend")) == 1
     assert count(bpy.data.objects["Other"]) == 2
 
 
