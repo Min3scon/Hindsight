@@ -1031,11 +1031,13 @@ def walk_own(h, pos: int, keep: bool = True) -> None:
     h.cursor = pos
 
 
-def _others_take(ob, uid) -> None:
-    """uid's state was written to a mesh others use: they see it, and record no step for it."""
-    if ob.data is not None and ob.data.users > 1:
+def _others_take(ob, uid, me=None) -> None:
+    """uid's state was written to a mesh (me: ob uses another one since) others use: they see it, and record no step
+    for it."""
+    me = me or ob.data
+    if me is not None and me.users > (me == ob.data):
         for o in bpy.data.objects:
-            ou = any_uid(o) if o != ob and o.data == ob.data else None
+            ou = any_uid(o) if o != ob and o.data == me else None
             if ou and ou in _STATES and _STATES[ou].counts:
                 _take_mesh(ou, uid)
 
@@ -1897,6 +1899,8 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     if not st.removed and ost.counts == st.counts == was.counts and not any(
             k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
+        if any(not np.array_equal(old[k], theirs[k]) for k in keys):
+            return None         # #597: the step wasn't made against that state: both in one is a shape the mesh never had
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
@@ -2121,7 +2125,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     before = h.cursor
     at.update(before=before, states=states, tracked=tracked,
               vb={m: dict(states[m].values) for m in tracked if m in states})
-    changes = {}
+    changes, wrote = {}, {}                 # wrote: object -> the mesh its state was written to last
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
@@ -2186,6 +2190,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
+                wrote[target] = ob.data.name
                 acc["written"].add(target)
                 if datarec.TOUCHED[0] is not None:
                     datarec.TOUCHED[0].add(target)
@@ -2204,9 +2209,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         for m in part:                  # #597: back on the mesh its kept state is of, before that mesh's steps are crossed
             if m in states and _own_here(find_object(m), m):
                 _show_own(find_object(m), m, states[m], final, meshes)
-    for m, keys in changes.items():
-        if (o := find_object(m)) is not None and o.type == "MESH" and datarec.split_keys(keys)[0]:
-            _others_take(o, m)
+    for m, name in wrote.items():           # by name: a mesh can be made again on the way
+        if (o := find_object(m)) is not None and o.type == "MESH" and (me := bpy.data.meshes.get(name)) is not None:
+            _others_take(o, m, me)
     for m in states:
         datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])
