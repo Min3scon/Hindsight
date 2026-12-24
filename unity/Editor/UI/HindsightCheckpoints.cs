@@ -124,6 +124,20 @@ namespace Hindsight.Editor
             return copy;
         }
 
+        /// <summary>Takes these objects out, or none of them when another object is under one: that one needs its parent.</summary>
+        internal void TakeOut(List<string> ids)
+        {
+            if (ids.Count == 0) return;
+            foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+                if (pair.Value.State != null && ids.Contains(pair.Value.State.parentId) && !ids.Contains(pair.Key)) return;
+            foreach (string id in ids)
+            {
+                if (Objects.TryGetValue(id, out RecordedObject old) && old.State != null) ChildrenOf(old.State.parentId).Remove(id);
+                Objects.Remove(id);
+                Children.Remove(id);
+            }
+        }
+
         private List<string> ChildrenOf(string parentId)
         {
             if (!Children.TryGetValue(parentId ?? string.Empty, out List<string> list)) Children[parentId ?? string.Empty] = list = new List<string>();
@@ -950,6 +964,15 @@ namespace Hindsight.Editor
 
         public string BranchOf(string sceneId) => History(sceneId).Active.Id;
 
+        /// <summary>The active branch when it holds the step before position <paramref name="step"/> of
+        /// <paramref name="branch"/> too, else that branch (#522).</summary>
+        public string LineOf(string sceneId, string branch, int step)
+        {
+            SceneHistory h = History(sceneId);
+            if (branch == null || !h.Branches.TryGetValue(branch, out Branch b) || step > b.Steps.Count) return h.Active.Id;
+            return step < 1 || step <= h.Steps.Count && ReferenceEquals(h.Steps[step - 1], b.Steps[step - 1]) ? h.Active.Id : branch;
+        }
+
         /// <summary>Every branch of the scene, oldest first. A branch is never deleted.</summary>
         public List<string> BranchesOf(string sceneId)
             => new List<string>(History(sceneId).Branches.Keys);
@@ -1544,11 +1567,14 @@ namespace Hindsight.Editor
         {
             var changed = new List<KeyValuePair<string, RecordedObject>>();
             var fresh = new HashSet<string>(StringComparer.Ordinal);
+            var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children may be in another order
             RecordedObject Old(string id) => !fresh.Contains(id) && built.Objects.TryGetValue(id, out RecordedObject o) ? o : null;
             foreach (string id in touched ?? (ICollection<string>)target.Objects.Keys)
             {
                 if (id == HindsightSceneCapture.SceneSettingsId || !target.Objects.TryGetValue(id, out RecordedObject wanted) || wanted.State == null) continue;
                 RecordedObject old = Old(id);
+                // Same leaves an object's place out: a step that only changed the order still has it put back below (#522).
+                moved.Add(wanted.State.parentId ?? string.Empty);
                 // A decoded checkpoint has new objects throughout: compare their contents before touching the scene.
                 if (old != null && Find(id) != null && (ReferenceEquals(old, wanted) || Same(old, wanted))) continue;
                 if (Find(id) == null)
@@ -1574,7 +1600,6 @@ namespace Hindsight.Editor
                 if (live) Undo.SetTransformParent(child, to, UndoName);
                 else child.SetParent(to, false);
             }
-            var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
             // object ID -> the keys of its components made again: only theirs are written whole (#187)
             var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, RecordedObject> pair in changed)
@@ -1596,7 +1621,6 @@ namespace Hindsight.Editor
                         }
                     SetParent(gameObject.transform, parentTransform);
                 }
-                moved.Add(pair.Value.State.parentId ?? string.Empty);
                 if (old != null) moved.Add(old.State.parentId ?? string.Empty);
             }
             var gone = new List<string>();

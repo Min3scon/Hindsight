@@ -234,7 +234,7 @@ namespace Hindsight.Editor
             byte[] payload = record.CopyPayload();
             Meta meta = Meta.Of(record);
             meta.branch = Advance(record.SceneId);
-            string json = JsonUtility.ToJson(meta);
+            string json = meta.ToJson();
             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(json), payload);
             journal.Flush(false);
             SceneHistory h = History(record.SceneId);
@@ -300,7 +300,7 @@ namespace Hindsight.Editor
             catch (ArgumentException) { }
             if (items == null || items.Length != count) throw new InvalidDataException("format 5: the step part's metas are damaged or do not match its steps");
             var list = new List<string>(count);
-            foreach (Meta item in items) list.Add(JsonUtility.ToJson(item));
+            foreach (Meta item in items) list.Add(item.ToJson());
             return list;
         }
 
@@ -316,6 +316,21 @@ namespace Hindsight.Editor
             public int schema;
             public bool hasAssets;
             public string[] assets;
+            public string origin;                // the step this one is a copy of, through every Save As (#522); empty: its own
+
+            /// <summary>No empty origin is written: a step from before there were any reads back byte for byte, which writing the file checks.</summary>
+            public string ToJson() => JsonUtility.ToJson(this).Replace(",\"origin\":\"\"", string.Empty);
+
+            /// <summary>What a step and its copies have in common; for an opening or closing of the scene it starts with the kind.</summary>
+            public static string OriginOf(string json)
+            {
+                Meta m = HindsightJson.FromJson<Meta>(json);
+                string origin = string.IsNullOrEmpty(m.origin) ? m.id : m.origin;
+                return IsVisit(m.kind) ? m.kind + " " + origin : origin;
+            }
+
+            public static bool IsVisit(string origin) => origin != null &&
+                (origin.StartsWith(HindsightSceneEvents.Opened, StringComparison.Ordinal) || origin.StartsWith(HindsightSceneEvents.Closed, StringComparison.Ordinal));
 
             public static Meta Of(HistoryRecord r) => new Meta
             {

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using Hindsight.Data;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -58,10 +59,9 @@ namespace Hindsight.Editor
         private static readonly HashSet<SessionId> dirtyTargets = new HashSet<SessionId>();
         private static readonly HashSet<SessionId> deepObjects = new HashSet<SessionId>();
         private static readonly HashSet<SessionId> createdRoots = new HashSet<SessionId>();
-        private static readonly HashSet<SessionId> rootScenes = new HashSet<SessionId>();
         // Values at the end of the previous operation for targets the next one had already changed when it began.
         private static readonly Dictionary<SessionId, Dictionary<string, string>> overrides = new Dictionary<SessionId, Dictionary<string, string>>();
-        // Objects whose known subtree may hold destroyed objects, and scenes whose known roots may.
+        // Objects whose known subtree may hold destroyed objects.
         private static readonly HashSet<SessionId> destroyedRoots = new HashSet<SessionId>();
         private static readonly HashSet<SessionId> restructuredRoots = new HashSet<SessionId>();
         // Known objects by parent ("root:<scene handle>" for roots), so a delete looks at its subtree only.
@@ -74,7 +74,6 @@ namespace Hindsight.Editor
         private static readonly Dictionary<SessionId, int> adoptedCounts = new Dictionary<SessionId, int>();
         private static readonly Dictionary<SessionId, int> hierarchyCounts = new Dictionary<SessionId, int>();
         private static readonly List<SessionId> recent = new List<SessionId>();
-        private static readonly HashSet<SessionId> walkedRoots = new HashSet<SessionId>();
         private static readonly List<GameObject> rootBuffer = new List<GameObject>();
         // Objects whose changes a filter left out of a step (#271): their known state stays the last recorded one.
         private static readonly HashSet<SessionId> leftOut = new HashSet<SessionId>();
@@ -92,6 +91,12 @@ namespace Hindsight.Editor
         private static bool undoOpen;
         private static string undoName;
         private static bool undoMatched;
+        private static bool undoMixed;   // the scene also holds what no step has yet: compared with the recorded state (#522)
+        private static bool undoOther;   // one of this update's undos had no step: what the report shows is its
+        private static bool undoTaken;   // taken in at the event: what the report still shows is a change made since
+        private static int redoneRest = -1; // the redone group, when a part of it had no step yet
+        private static int undoGroup;       // Unity's group when it told of the undo: a later one is a change made since
+        private static HashSet<string> undoTouched; // what the undo's steps name, while it is taken in
         private static int operationSerial;
         private static double lastEventAt;
         private static double eventGap;
@@ -328,6 +333,8 @@ namespace Hindsight.Editor
         /// <summary>True while a jump writes into the scene: what Unity reports then is not recorded.</summary>
         public static bool Suspended;
         private const string RestoredKey = "Hindsight.ObjectRestored.";
+        // Per scene ID, the instances deleted from it (comma-separated): undo or redo can bring each back, also after a Save As (#522).
+        private const string GoneKey = "Hindsight.ObjectsGone.";
         // Objects a jump made, by instance: saving turns their own IDs into aliases of the recorded ones.
         private static readonly Dictionary<SessionId, string> restoredObjects = new Dictionary<SessionId, string>();
 
@@ -431,6 +438,20 @@ namespace Hindsight.Editor
                 CommitPending();
             });
             Adopt(scene, ids, find);
+        }
+
+        internal const string ChangedOutside = "Changed Outside This Scene";
+
+        /// <summary>A step of these assets alone, at the position now, written at once (#423). False: it could not be written.</summary>
+        internal static bool RecordAssets(string sceneId, List<AssetChange> assets, string name = ChangedOutside)
+        {
+            ISceneStepWriter writer = StepWriter ?? defaultWriter;
+            if (writer == null || LastError != null) return false;
+            var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = name };
+            step.Assets.AddRange(assets);
+            try { writer.Write(step); }
+            catch (Exception exception) { ReportCaptureError(exception); return false; }
+            return true;
         }
 
         /// <summary>A jump or its Undo made these objects of <paramref name="scene"/> the recorded state: they become the
@@ -667,8 +688,8 @@ namespace Hindsight.Editor
                 bool continues = keepIfSameId && knownSceneIds.TryGetValue(SessionId.Of(scene), out known);
                 if (continues && string.Equals(known, sceneId, StringComparison.Ordinal))
                 {
+                    WriteAliases(scene, known); // before Saved, which writes them into the scene's .hindsight file
                     ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(known, file: SceneFileFingerprint(scene.path));
-                    WriteAliases(scene, known);
                     return;
                 }
                 if (continues) ContinueHistory(scene, known, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
@@ -757,6 +778,17 @@ namespace Hindsight.Editor
                         if (SessionState.GetString(RestoredKey + instanceId, string.Empty).Length > 0) SessionState.SetString(RestoredKey + instanceId, recorded);
                     }
                     writer.Alias(to, own, recorded);
+                }
+            // Undo or redo can bring these back into this scene: then they are the copy's too.
+            string gone = SessionState.GetString(GoneKey + from, string.Empty);
+            SessionState.EraseString(GoneKey + from);
+            SessionState.SetString(GoneKey + to, gone);
+            if (!untitled)
+                foreach (string text in new HashSet<string>(gone.Split(',')))
+                {
+                    if (!SessionId.TryParse(text, out SessionId instanceId) || SessionId.Find(instanceId) != null) continue;
+                    objectIds.Remove(instanceId);
+                    SessionState.SetString(RestoredKey + instanceId, fresh.Text(SessionState.GetString(RestoredKey + instanceId, string.Empty)));
                 }
             HindsightUndoSteps.instance.Renamed(from, to);
             HindsightRestore.Renamed(from, to, untitled ? null : fresh);
@@ -970,20 +1002,131 @@ namespace Hindsight.Editor
             Timed(() =>
             {
                 // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
-                CommitPending();
+                // What the undone group had changed and no step has yet (a held drag, dragged on after a rest) goes with
+                // the undo: compared now it would be a step back that nobody made (#522).
+                // Not in the group the last undo left open: only Unity's late report of that undo comes there, nobody's change.
+                bool rest = pending && !jump && !redo && (pendingGroup == group || pendingGroup > group && pendingGroup != undoGroup);
+                var touched = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                if (!jump) HindsightUndoSteps.instance.Look(group, redo, (sceneId, line, step) =>
+                {
+                    if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
+                    string branch = writer.BranchOf(sceneId);
+                    if (!touched.TryGetValue(sceneId, out HashSet<string> ids)) touched[sceneId] = ids = new HashSet<string>(StringComparer.Ordinal);
+                    ids.UnionWith(writer.ObjectsBetween(sceneId, branch, writer.Position(sceneId), writer.LineOf(sceneId, line, step), redo ? step : step - 1));
+                });
+                // The scene has this undo in it already: what it touched can't tell any more what was changed before it.
+                bool overlaps = pending && !rest && DropMarks(touched);
+                if (!rest) CommitPending();
                 operationSerial++;
                 undoSerial = operationSerial;
+                if (rest) pendingSerial = undoSerial;
+                bool together = undoOpen;
                 // Unity reports what its undo changed in the next frame, sometimes after starting another group.
                 undoOpen = true;
                 EditorApplication.delayCall += () => EditorApplication.delayCall += CloseUndo;
                 undoName = (redo ? "Redo " : "Undo ") + name;
-                undoMatched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, step) =>
+                bool restBack = redo && !jump && HindsightUndoSteps.instance.rest == group;
+                bool matched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, line, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-                    writer.MoveCursor(sceneId, writer.BranchOf(sceneId), redo ? step : step - 1);
+                    writer.MoveCursor(sceneId, writer.LineOf(sceneId, line, step), redo ? step : step - 1);
                     HistoryChanged?.Invoke();
-                }) > 0;
+                }) > 0 || restBack;
+                // Unity's redo brings that rest back: it gets its step then, and goes with the group from there on.
+                redoneRest = restBack ? group : -1;
+                if (restBack) HindsightUndoSteps.instance.rest = -1;
+                if (rest && matched && !together) HindsightUndoSteps.instance.rest = group;
+                // Unity reports the undos and redos of one update together, after the last one, and with them what was
+                // changed after them. Each is taken in on its own, so what is left by then is no part of it (#522).
+                undoOther &= together;
+                undoMixed = rest || redoneRest >= 0 || overlaps || undoOther;
+                undoTaken = false;
+                undoMatched = matched;
+                if (matched && !jump)
+                {
+                    var places = new Dictionary<string, int>(StringComparer.Ordinal);
+                    var engine = (StepWriter ?? defaultWriter) as EngineStepWriter;
+                    if (redoneRest >= 0 && engine != null) foreach (Scene scene in LoadedScenes()) places[SceneIdOf(scene)] = engine.Position(SceneIdOf(scene));
+                    TakeIn(touched);
+                    // What came back with the rest has its step now: taken in too, or Unity's late report is a second one.
+                    undoMixed = false;
+                    redoneRest = -1;
+                    touched.Clear();
+                    foreach (KeyValuePair<string, int> place in places)
+                        if (engine.Position(place.Key) != place.Value)
+                            touched[place.Key] = engine.ObjectsBetween(place.Key, engine.BranchOf(place.Key), place.Value, engine.BranchOf(place.Key), engine.Position(place.Key));
+                    if (touched.Count > 0) TakeIn(touched);
+                }
+                undoMixed = false;
+                undoOther |= !matched;
+                undoMatched = false;
+                undoTaken = !undoOther; // a jump's undo was taken in by Adopt
+                undoGroup = Undo.GetCurrentGroup();
             });
+        }
+
+        /// <summary>Drops the marks on the objects an undo or redo touched; true when there were any.</summary>
+        private static bool DropMarks(Dictionary<string, HashSet<string>> touched)
+        {
+            bool any = false;
+            foreach (HashSet<string> ids in touched.Values)
+                foreach (string id in ids)
+                {
+                    if (id == SceneSettingsId) { any |= settingsDirty; settingsDirty = false; continue; }
+                    if (!knownObjects.TryGetValue(id, out ObjectSnapshot known)) continue;
+                    any |= dirtyObjects.Remove(known.InstanceId) | createdRoots.Remove(known.InstanceId) | destroyedRoots.Remove(known.InstanceId);
+                }
+            return any;
+        }
+
+        /// <summary>An undo or redo moves the position and nothing else (#522). Unity has already changed the scene when it
+        /// tells of it, so what the steps touched is taken in as the known state now: whatever Unity reports or a count shows
+        /// later, however late, is compared with that and is no step unless somebody changed something since.</summary>
+        private static void TakeIn(Dictionary<string, HashSet<string>> touched)
+        {
+            if (undoMixed) LoadedScenes().ForEach(CheckHierarchy); // what a script made is known before the state is compared
+            var parents = new HashSet<string>(StringComparer.Ordinal);
+            foreach (HashSet<string> ids in touched.Values) parents.UnionWith(ids); // Unity reports the order of their children too
+            foreach (KeyValuePair<string, HashSet<string>> pair in touched)
+            {
+                var back = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string id in pair.Value)
+                {
+                    if (id == SceneSettingsId) { settingsDirty = true; continue; }
+                    if (!knownObjects.TryGetValue(id, out ObjectSnapshot known)) { back.Add(id); continue; }
+                    parents.Add(ParentKey(known));
+                    if (known.Target == null) { destroyedRoots.Add(known.InstanceId); continue; }
+                    dirtyObjects.Add(known.InstanceId);
+                    deepObjects.Add(known.InstanceId);
+                }
+                if (back.Count == 0) continue;
+                foreach (string text in SessionState.GetString(GoneKey + pair.Key, string.Empty).Split(','))
+                    if (SessionId.TryParse(text, out SessionId instance) && back.Contains(SessionState.GetString(RestoredKey + instance, string.Empty))) createdRoots.Add(instance);
+            }
+            // Siblings move up or down when others come and go, as after a jump (Adopt): that is no change of theirs.
+            TakeInOrder(parents);
+            pending = true;
+            pendingGroup = Undo.GetCurrentGroup();
+            pendingName = undoName;
+            pendingSerial = undoSerial;
+            undoTouched = new HashSet<string>(StringComparer.Ordinal);
+            foreach (HashSet<string> ids in touched.Values) undoTouched.UnionWith(ids);
+            CommitPending();
+            undoTouched = null;
+            // Where they are now, for the ones that came back or have another parent.
+            foreach (HashSet<string> ids in touched.Values)
+                foreach (string id in ids)
+                    if (knownObjects.TryGetValue(id, out ObjectSnapshot now)) parents.Add(ParentKey(now));
+            TakeInOrder(parents);
+        }
+
+        private static void TakeInOrder(HashSet<string> parents)
+        {
+            foreach (string parent in parents)
+                if (childrenOf.TryGetValue(parent, out HashSet<string> children))
+                    foreach (string child in children)
+                        if (knownObjects.TryGetValue(child, out ObjectSnapshot sibling) && sibling.Target != null)
+                            sibling.SiblingIndex = sibling.Target.transform.GetSiblingIndex();
         }
 
         /// <summary>Everything reported up to the first change report after Unity's undo or redo (or two editor
@@ -1028,27 +1171,42 @@ namespace Hindsight.Editor
             if (!knownRootCounts.TryGetValue(SessionId.Of(scene), out int count)) { SeedScene(scene); return; }
             ReadRoots(scene);
             // Objects added, removed or moved below a root without Undo: its transform count moved.
-            foreach (GameObject root in rootBuffer)
+            List<GameObject> walked = rootBuffer.FindAll(root => !hierarchyCounts.TryGetValue(SessionId.Of(root), out int known) || known != root.transform.hierarchyCount);
+            if (count == scene.rootCount && walked.Count == 0) return;
+            if (StartsNewOperation()) CommitPending();
+            // Look now, not when the step commits: the next operation's objects aren't this one's, and what Unity's next
+            // undo takes away is no delete of the user's (#522).
+            var gone = new List<ObjectSnapshot>();
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            var added = new List<SessionId>();
+            var moved = new List<SessionId>();
+            string sceneId = SceneIdOf(scene);
+            foreach (GameObject root in walked)
             {
-                SessionId id = SessionId.Of(root);
-                int transforms = root.transform.hierarchyCount;
-                if (hierarchyCounts.TryGetValue(id, out int known) && known == transforms) continue;
-                hierarchyCounts[id] = transforms;
-                Touch();
-                walkedRoots.Add(id);
+                hierarchyCounts[SessionId.Of(root)] = root.transform.hierarchyCount;
+                CollectDestroyedFrom(SessionId.Of(root), gone, visited, true);
+                // U036: the walk hands each object its id and its parent's, so none is looked up again through Unity.
+                WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
+                {
+                    if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) added.Add(SessionId.Of(gameObject));
+                    else if (known.ParentId != parentId) moved.Add(SessionId.Of(gameObject));
+                });
             }
-            if (count == scene.rootCount) return;
+            if (count != scene.rootCount)
+            {
+                knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
+                CollectDestroyed("root:" + SessionId.Of(scene), gone, visited, false);
+                foreach (GameObject root in rootBuffer)
+                {
+                    SessionId id = SessionId.Of(root);
+                    if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId)) added.Add(id);
+                }
+            }
+            if (gone.Count + added.Count + moved.Count == 0) return; // the change report told it all
             Touch();
-            knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
-            rootScenes.Add(SessionId.Of(scene));
-            // Look now, so an object made by the next operation isn't put in this one.
-            foreach (GameObject root in rootBuffer)
-            {
-                SessionId id = SessionId.Of(root);
-                if (createdRoots.Contains(id)) continue;
-                if (!objectIds.TryGetValue(id, out string objectId) || !knownObjects.ContainsKey(objectId))
-                    createdRoots.Add(id);
-            }
+            foreach (ObjectSnapshot snapshot in gone) destroyedRoots.Add(snapshot.InstanceId);
+            createdRoots.UnionWith(added);
+            dirtyObjects.UnionWith(moved);
         }
 
         /// <summary>Reads the selected objects' values ahead of an edit, so a change that comes without Unity's
@@ -1133,28 +1291,25 @@ namespace Hindsight.Editor
             pending = false;
             var steps = new Dictionary<string, SceneStep>(StringComparer.Ordinal);
             valuesLeft = StepValueBudget;
+            // An undo without a step and a change made since come in one report: one step, the change's, tied to its group.
+            bool since = pendingSerial == undoSerial && undoOther && !undoMatched && Undo.GetCurrentGroup() > undoGroup && !string.IsNullOrEmpty(Undo.GetCurrentGroupName());
+            bool replay = pendingSerial == undoSerial && !undoTaken && !since;
             try
             {
-                var loaded = new Dictionary<SessionId, Scene>();
-                for (int i = 0; i < SceneManager.sceneCount; i++)
-                {
-                    Scene scene = SceneManager.GetSceneAt(i);
-                    if (IsCaptureScene(scene)) loaded[SessionId.Of(scene)] = scene;
-                }
-
-                // Deleted: only under what was reported destroyed or restructured, and the roots of scenes
-                // whose root count moved.
+                // Deleted: only under what was reported destroyed or restructured, or found gone when a count moved.
                 var gone = new List<ObjectSnapshot>();
                 var visited = new HashSet<string>(StringComparer.Ordinal);
                 foreach (SessionId id in destroyedRoots) CollectDestroyedFrom(id, gone, visited, false);
                 foreach (SessionId id in restructuredRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (SessionId id in walkedRoots) CollectDestroyedFrom(id, gone, visited, true);
-                foreach (SessionId handle in rootScenes)
-                    if (loaded.ContainsKey(handle))
-                        CollectDestroyed("root:" + handle, gone, visited, false);
+                var goneIn = new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
                 foreach (ObjectSnapshot snapshot in gone)
                 {
                     RemoveKnown(snapshot);
+                    if (!goneIn.TryGetValue(snapshot.SceneId, out StringBuilder ids))
+                        goneIn[snapshot.SceneId] = ids = new StringBuilder(SessionState.GetString(GoneKey + snapshot.SceneId, string.Empty));
+                    ids.Append(snapshot.InstanceId).Append(',');
+                    // Unity's undo or redo brings it back as the same instance, also after a script reload emptied objectIds (#522).
+                    SessionState.SetString(RestoredKey + snapshot.InstanceId, snapshot.ObjectId);
                     var deleted = new ObjectChange
                     {
                         ObjectId = snapshot.ObjectId, Type = ObjectChangeType.Deleted, Before = ToState(snapshot),
@@ -1168,6 +1323,7 @@ namespace Hindsight.Editor
                     ForgetValues(snapshot);
                     Add(steps, snapshot.SceneId, deleted);
                 }
+                foreach (KeyValuePair<string, StringBuilder> pair in goneIn) SessionState.SetString(GoneKey + pair.Key, pair.Value.ToString());
 
                 var created = new HashSet<SessionId>();
                 foreach (SessionId id in createdRoots)
@@ -1175,21 +1331,6 @@ namespace Hindsight.Editor
                     var root = SessionId.Find(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
                     Walk(root.transform, gameObject => AddCreated(gameObject, steps, created));
-                }
-
-                // Below a walked root: objects not known yet were added, known ones under a new parent moved.
-                foreach (SessionId id in walkedRoots)
-                {
-                    var root = SessionId.Find(id) as GameObject;
-                    if (root == null || !IsCaptureScene(root.scene)) continue;
-                    string sceneId = SceneIdOf(root.scene);
-                    // U036: the walk hands each object its id and its parent's, so none is looked up again through Unity.
-                    WalkIds(root.transform, sceneId, ParentIdOf(root, sceneId), (gameObject, objectId, parentId) =>
-                    {
-                        if (created.Contains(SessionId.Of(gameObject))) return;
-                        if (!knownObjects.TryGetValue(objectId, out ObjectSnapshot known)) AddCreated(gameObject, steps, created);
-                        else if (known.ParentId != parentId) dirtyObjects.Add(SessionId.Of(gameObject));
-                    });
                 }
 
                 foreach (SessionId id in dirtyObjects)
@@ -1209,8 +1350,23 @@ namespace Hindsight.Editor
                 }
 
                 if (settingsDirty) AddSettings(steps);
-                List<AssetChange> assets = HindsightAssetHistory.Collect();
+                // What an undo left in the scene has its step on the line left behind: the new line's first step has it too (#522).
+                if (!replay && (StepWriter ?? defaultWriter) is EngineStepWriter line)
+                    foreach (Scene scene in LoadedScenes())
+                    {
+                        if (!steps.TryGetValue(SceneIdOf(scene), out SceneStep first)) continue;
+                        foreach (string id in StaysIn(scene, line))
+                        {
+                            ObjectSnapshot left = knownObjects[id];
+                            first.Objects.RemoveAll(change => change.ObjectId == id);
+                            RemoveKnown(left);
+                            AddCreated(left.Target, steps, created);
+                        }
+                    }
+                // Not for an undo's own reports: AfterUndo's TakeInOrder has them.
+                if (!(replay && undoMatched)) TakeInMovedAlong(steps);
                 Scene active = SceneManager.GetActiveScene();
+                List<AssetChange> assets = HindsightAssetHistory.Collect(IsCaptureScene(active) ? SceneIdOf(active) : null);
                 if (assets.Count > 0 && IsCaptureScene(active)) Step(steps, SceneIdOf(active)).Assets.AddRange(assets);
                 dirtyObjects.ExceptWith(leftOut); // not watched: a tool rewriting a left-out object would keep the poll busy
                 Remember(dirtyObjects);
@@ -1223,20 +1379,46 @@ namespace Hindsight.Editor
                 dirtyTargets.Clear();
                 deepObjects.Clear();
                 createdRoots.Clear();
-                rootScenes.Clear();
                 overrides.Clear();
                 destroyedRoots.Clear();
                 restructuredRoots.Clear();
-                walkedRoots.Clear();
                 settingsDirty = false;
             }
 
             ISceneStepWriter writer = StepWriter ?? defaultWriter;
             long now = DateTime.UtcNow.Ticks;
-            bool replay = pendingSerial == undoSerial;
+            if (since) pendingGroup = Undo.GetCurrentGroup();
             // Unity's undo or redo of a recorded group (or of a jump): the position moved and the known values are now
             // up to date, so it is no step.
-            if (replay && undoMatched) steps.Clear();
+            if (replay && undoMatched)
+            {
+                // Named by the undone steps, still there and not changed by the undo: a script's, and Unity leaves it.
+                if (undoTouched != null)
+                {
+                    foreach (SceneStep step in steps.Values)
+                        foreach (ObjectChange change in step.Objects) undoTouched.Remove(change.ObjectId);
+                    foreach (string id in undoTouched)
+                        if (knownObjects.TryGetValue(id, out ObjectSnapshot known) && known.Target != null && !HindsightUndoSteps.instance.stays.Contains(id))
+                            HindsightUndoSteps.instance.stays.Add(id);
+                }
+                // Some had no step: what the recorded state at the position doesn't explain is theirs, and a step.
+                // shortcut: reads the whole scene, only the touched objects if that shows in a big one
+                if (undoMixed && (StepWriter ?? defaultWriter) is ISceneCheckpointWriter history)
+                    foreach (Scene scene in LoadedScenes())
+                    {
+                        string sceneId = SceneIdOf(scene);
+                        if (redoneRest < 0 && !steps.ContainsKey(sceneId)) continue;
+                        var engine = history as EngineStepWriter;
+                        int position = engine?.Position(sceneId) ?? 0;
+                        HashSet<string> without = LeftOutIds(scene) ?? new HashSet<string>(StringComparer.Ordinal);
+                        if (engine != null) without.UnionWith(StaysIn(scene, engine));
+                        history.Baseline(sceneId, StateToKeep(scene, history), undoName, without);
+                        if (redoneRest >= 0 && engine != null && engine.Position(sceneId) != position)
+                            HindsightUndoSteps.instance.Recorded(redoneRest, sceneId, engine.BranchOf(sceneId), engine.Position(sceneId));
+                        else if (engine != null && engine.Position(sceneId) != position) HindsightUndoSteps.instance.Parted(sceneId);
+                    }
+                steps.Clear();
+            }
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
             foreach (SceneStep step in steps.Values)
             {
@@ -1245,7 +1427,7 @@ namespace Hindsight.Editor
                 try
                 {
                     writer?.Write(step);
-                    if (!replay && writer is EngineStepWriter engine) HindsightUndoSteps.instance.Recorded(pendingGroup, step.SceneId, engine.Position(step.SceneId));
+                    if (!replay && writer is EngineStepWriter engine) HindsightUndoSteps.instance.Recorded(pendingGroup, step.SceneId, engine.BranchOf(step.SceneId), engine.Position(step.SceneId));
                 }
                 catch (Exception exception) { ReportCaptureError(exception); }
             }
@@ -1254,9 +1436,81 @@ namespace Hindsight.Editor
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
                     if (IsCaptureScene(scene) && resync.Contains(SceneIdOf(scene)))
-                        checkpoints.Baseline(SceneIdOf(scene), SceneState.Read(scene, GetObjectIdForHistory));
+                        checkpoints.Baseline(SceneIdOf(scene), StateToKeep(scene, checkpoints));
                 }
             resync.Clear();
+        }
+
+        /// <summary>The siblings of what a step made, deleted or moved to another place only moved up or down with it. Their
+        /// known place follows now, or the next look at one of them would be a step nobody made (#522). Siblings that
+        /// changed places among themselves were moved by something else: they stay as known, so that is still recorded.</summary>
+        private static void TakeInMovedAlong(Dictionary<string, SceneStep> steps)
+        {
+            foreach (Scene scene in LoadedScenes())
+            {
+                string sceneId = SceneIdOf(scene);
+                if (!steps.TryGetValue(sceneId, out SceneStep step)) continue;
+                var parents = new HashSet<string>(StringComparer.Ordinal);
+                var own = new HashSet<string>(StringComparer.Ordinal);
+                foreach (ObjectChange change in step.Objects)
+                {
+                    own.Add(change.ObjectId);
+                    if (change.Before?.parentId == change.After?.parentId && change.Before?.siblingIndex == change.After?.siblingIndex) continue;
+                    foreach (SceneObjectState state in new[] { change.Before, change.After })
+                        if (state != null) parents.Add(state.parentId ?? string.Empty);
+                }
+                foreach (string parent in parents)
+                {
+                    var live = new List<GameObject>();
+                    string key = parent;
+                    if (parent.Length == 0)
+                    {
+                        scene.GetRootGameObjects(live);
+                        foreach (var known in knownSceneIds)
+                            if (known.Value == sceneId) key = FormattableString.Invariant($"root:{known.Key}");
+                    }
+                    else if (knownObjects.TryGetValue(parent, out ObjectSnapshot above) && above.Target != null)
+                        foreach (Transform child in above.Target.transform) live.Add(child.gameObject);
+                    if (!childrenOf.TryGetValue(key, out HashSet<string> children)) continue;
+                    var others = new List<ObjectSnapshot>();
+                    foreach (string child in children)
+                        if (!own.Contains(child) && knownObjects.TryGetValue(child, out ObjectSnapshot sibling) && sibling.Target != null) others.Add(sibling);
+                    others.Sort((a, b) => a.SiblingIndex.CompareTo(b.SiblingIndex));
+                    // One walk over the children: GetSiblingIndex for each would look through all of them again.
+                    var now = new List<int>(others.Count);
+                    for (int i = 0; i < live.Count && now.Count < others.Count; i++)
+                        if (live[i] == others[now.Count].Target) now.Add(i);
+                    if (now.Count < others.Count) continue;
+                    for (int i = 0; i < now.Count; i++) others[i].SiblingIndex = now[i];
+                }
+            }
+        }
+
+        /// <summary>The objects in the scene that an undo left there and the state at its position doesn't have (#522).</summary>
+        internal static List<string> StaysIn(Scene scene, EngineStepWriter writer)
+        {
+            List<string> here = HindsightUndoSteps.instance.stays.FindAll(id => knownObjects.TryGetValue(id, out ObjectSnapshot known)
+                && known.Target is GameObject there && there != null && there.scene == scene);
+            if (here.Count == 0) return here;
+            SceneState now = writer.StateNow(SceneIdOf(scene));
+            return now == null ? new List<string>() : here.FindAll(id => !now.Objects.ContainsKey(id));
+        }
+
+        /// <summary>The scene as the state at its position: without what an undo left there, or a click on that step would
+        /// keep it (#522). The object is still in the scene and in its own step.</summary>
+        private static SceneState StateToKeep(Scene scene, ISceneCheckpointWriter writer)
+        {
+            SceneState state = SceneState.Read(scene, GetObjectIdForHistory);
+            if (writer is EngineStepWriter engine) state.TakeOut(StaysIn(scene, engine));
+            return state;
+        }
+
+        private static List<Scene> LoadedScenes()
+        {
+            var scenes = new List<Scene>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                if (IsCaptureScene(SceneManager.GetSceneAt(i))) scenes.Add(SceneManager.GetSceneAt(i));
+            return scenes;
         }
 
         private static void AddCreated(GameObject gameObject, Dictionary<string, SceneStep> steps, HashSet<SessionId> created)
@@ -1966,7 +2220,6 @@ namespace Hindsight.Editor
             dirtyTargets.Clear();
             deepObjects.Clear();
             createdRoots.Clear();
-            rootScenes.Clear();
             overrides.Clear();
             destroyedRoots.Clear();
             restructuredRoots.Clear();
@@ -1974,7 +2227,6 @@ namespace Hindsight.Editor
             dirtyCounts.Clear();
             hierarchyCounts.Clear();
             recent.Clear();
-            walkedRoots.Clear();
             leftOut.Clear();
             settingsDirty = false;
             NotifyStatusChanged();
