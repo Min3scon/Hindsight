@@ -153,9 +153,10 @@ def test_the_middle_the_last_and_two_of_them():
 
 
 if __name__ == "__main__":
+    only = sys.argv[1] if sys.argv[0].endswith(".py") and len(sys.argv) > 1 else ""     # in Blender itself these are its own options
     try:
         for name, fn in list(globals().items()):
-            if name.startswith("test_") and callable(fn) and (len(sys.argv) < 2 or sys.argv[1] in name):
+            if name.startswith("test_") and callable(fn) and only in name:
                 H.run(fn)
     finally:
         shutil.rmtree(T.TMP, ignore_errors=True)

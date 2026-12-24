@@ -164,9 +164,10 @@ if __name__ == "__main__":
         prefs.FORCE["record_scope"] = "EVERYTHING"
         (joined(where) if role == "joined" else person(role, where) if role.startswith("mo")
          else scene(role, where) if role.startswith("scene") else T.child(role, where))
+    only = sys.argv[1] if sys.argv[0].endswith(".py") and len(sys.argv) > 1 else ""     # in Blender itself these are its own options
     try:
         for name, fn in list(globals().items()):
-            if name.startswith("test_") and callable(fn) and (len(sys.argv) < 2 or sys.argv[1] in name):
+            if name.startswith("test_") and callable(fn) and only in name:
                 H.run(fn)
     finally:
         shutil.rmtree(T.TMP, ignore_errors=True)
