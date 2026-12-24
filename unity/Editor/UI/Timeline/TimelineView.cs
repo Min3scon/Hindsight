@@ -20,8 +20,6 @@ namespace Hindsight.Editor.Timeline
         private readonly VisualElement stepsSection;
         private readonly List<Button> rows = new List<Button>(2 * RowsAround + 1);
         private readonly List<TimelineMessage> shownMessages = new List<TimelineMessage>();
-        private (int pos, int len, TimelineScope scope, bool shown) rowsKey;
-        private bool rowsKeySet;
 
         public Toggle GlobalToggle { get; }
         public Label Counter { get; }
@@ -167,10 +165,6 @@ namespace Hindsight.Editor.Timeline
 
         private void RefreshRows()
         {
-            var key = (vm.DisplayPosition, vm.Length, vm.Scope, vm.ShowTrack);
-            if (rowsKeySet && key.Equals(rowsKey)) return;
-            rowsKey = key;
-            rowsKeySet = true;
             var list = vm.StepRows(RowsAround);
             for (int i = 0; i < rows.Count; i++)
             {

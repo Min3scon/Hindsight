@@ -28,7 +28,7 @@ namespace Hindsight.Editor.Tests
         [Serializable]
         private class ScenePayload
         {
-            public string sceneId, name, path, previousSceneId, previousName, previousPath, mode;
+            public string sceneId, name, path, previousName, previousPath, mode;
             public bool removed, discardedChanges;
         }
 
@@ -142,12 +142,15 @@ namespace Hindsight.Editor.Tests
         [UnityTest]
         public IEnumerator StartingCaptureWhileItMovesStepsIntoASceneFileHooksEachEventOnce()
         {
-            // #199: a scene saved under a new path keeps its steps in the journal until its .hindsight file is written. Capture
+            // #199: a scene copied in the Project, opened and closed without a save has its steps in the journal only. Capture
             // starting then (Record Everything turned on, or after a domain reload) moves them into the file, and that file's
             // import tells the settings the project changed, which started capture a second time inside the first: every
             // scene event after it was recorded twice (OpeningUnloadingLoadingAndClosingASceneAreSteps' doubled steps).
-            string path = MakeSceneAsset("HS_Moved");
+            string path = Folder + "/HS_MovedCopy.unity";
+            Assert.IsTrue(AssetDatabase.CopyAsset(MakeSceneAsset("HS_Moved"), path));
             string id = AssetDatabase.AssetPathToGUID(path);
+            Assert.IsTrue(EditorSceneManager.CloseScene(EditorSceneManager.OpenScene(path, OpenSceneMode.Additive), true));
+            yield return WaitForStep("scene-closed", id);
             HindsightPreferences prefs = HindsightSettings.Preferences;
             prefs.recordingEnabled = false;
             HindsightSettings.Save();
@@ -167,33 +170,6 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
-        public IEnumerator SavingAnUntitledSceneStartsItsTimelineWithASaveStepAndAPlainSaveIsNotAStep()
-        {
-            Scene untitled = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            yield return ChangeAndSettle("HS_Untitled");
-            string untitledId = HindsightSceneCapture.GetSceneIdForHistory(untitled);
-            StringAssert.StartsWith("session:", untitledId);
-            captured.Clear();
-
-            string path = Folder + "/HS_Saved.unity";
-            Assert.IsTrue(EditorSceneManager.SaveScene(untitled, path));
-            string savedId = HindsightSceneCapture.GetSceneIdForHistory(untitled);
-            Assert.AreEqual(AssetDatabase.AssetPathToGUID(path), savedId);
-            yield return WaitForStep("scene-saved", savedId);
-            ScenePayload saved = Read(Step("scene-saved", savedId));
-            Assert.AreEqual(untitledId, saved.previousSceneId);
-            Assert.AreEqual(string.Empty, saved.previousPath ?? string.Empty);
-            Assert.AreEqual(path, saved.path);
-            Assert.AreEqual("HS_Saved", saved.name);
-
-            new GameObject("HS_AfterSave");
-            Assert.IsTrue(EditorSceneManager.SaveScene(untitled));
-            yield return null;
-            Assert.AreEqual(1, Steps(savedId).FindAll(r => r.Kind == "scene-saved").Count,
-                "a plain save changes nothing in the scene");
-        }
-
-        [UnityTest]
         public IEnumerator RenamingASceneInTheProjectIsAStepAndKeepsItsHistory()
         {
             string path = MakeSceneAsset("HS_Rename");
@@ -210,7 +186,7 @@ namespace Hindsight.Editor.Tests
 
             yield return WaitInTimeline(id, Step("scene-renamed", id).Id);
             using (HindsightSceneHistory history = HindsightSceneCapture.GetSceneHistory(id))
-                Assert.AreEqual("scene-saved", history.ReadAt(0).Kind, "the steps from before the rename stay");
+                Assert.AreEqual("scene-created", history.ReadAt(0).Kind, "the steps from before the rename stay");
         }
 
         [UnityTest]
@@ -255,7 +231,8 @@ namespace Hindsight.Editor.Tests
         public IEnumerator SceneStepsChangeNothingInThePreview()
         {
             string path = Folder + "/HS_Preview.unity";
-            Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));   // save as: a scene-saved step
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, path));
+            Assert.IsEmpty(AssetDatabase.RenameAsset(path, "HS_PreviewRenamed"));   // a scene-renamed step
             yield return ChangeAndSettle("HS_PreviewSeed");
             string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
             Scene extra = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
@@ -274,11 +251,11 @@ namespace Hindsight.Editor.Tests
                 for (int i = 0; i < count; i++)
                 {
                     HistoryRecord record = history.ReadAt(i);
-                    if (record.Kind == "scene-saved") savedStep = i;
+                    if (record.Kind == "scene-renamed") savedStep = i;
                     if (record.Id == made) madeStep = i;
                 }
             }
-            Assert.GreaterOrEqual(savedStep, 0, "the save step is in the timeline");
+            Assert.GreaterOrEqual(savedStep, 0, "the rename step is in the timeline");
             Assert.Greater(madeStep, savedStep);
 
             Assert.IsTrue(HindsightTimelineReplay.BeginPreview(scene, 0), "the preview should open");

@@ -12,6 +12,10 @@ This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blende
 
 New:
 
+- Unity: the first save of a new scene and Save As keep the whole history: every step, its number and name, and all branches (#522). The save itself is no step. Scenes made from a scene template show their steps too, before and after that save. After Save As the old and the new scene each have a history of their own. Objects that Undo or Redo made again are still the same objects in the history after a save and a restart, also when scripts compiled in between, and for somebody who gets the scene passed on together with its `.meta` and its `.hindsight` file. An object that Undo or Redo brings back after a Save As is there once, not twice. Two scenes saved over each other again and again, or the same backup every evening, hold each step once: the history grows with the edits, not with the saves.
+- Unity: Undo and Redo move the position in the timeline and change nothing else in it, however fast the keys are pressed (#522). Pressed quickly they could add steps nobody made, and a click in the timeline after that could take an object out of the scene. The same holds for a drag that is undone right away and for a change made straight after an undo.
+- Unity: dragging an object onto another in the Hierarchy is one step (#522). A second one could follow for an object that only moved up or down with it.
+- Unity: a click in the timeline before or after a step that only changed the order in the Hierarchy puts the order back (#522). It stayed as it was.
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.
 - Lighting when the scene has none: three sun lamps around the model, added only while the scene has no light of its own, and taken out again with Movie Mode.
 - Use this view points the Movie Mode camera from the direction your viewport looks. Frame the model places it again after the model has changed.

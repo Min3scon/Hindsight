@@ -124,6 +124,20 @@ namespace Hindsight.Editor
             return copy;
         }
 
+        /// <summary>Takes these objects out, or none of them when another object is under one: that one needs its parent.</summary>
+        internal void TakeOut(List<string> ids)
+        {
+            if (ids.Count == 0) return;
+            foreach (KeyValuePair<string, RecordedObject> pair in Objects)
+                if (pair.Value.State != null && ids.Contains(pair.Value.State.parentId) && !ids.Contains(pair.Key)) return;
+            foreach (string id in ids)
+            {
+                if (Objects.TryGetValue(id, out RecordedObject old) && old.State != null) ChildrenOf(old.State.parentId).Remove(id);
+                Objects.Remove(id);
+                Children.Remove(id);
+            }
+        }
+
         private List<string> ChildrenOf(string parentId)
         {
             if (!Children.TryGetValue(parentId ?? string.Empty, out List<string> list)) Children[parentId ?? string.Empty] = list = new List<string>();
@@ -873,6 +887,7 @@ namespace Hindsight.Editor
         private const string CursorKind = "cursor";
         private const string AliasKind = "alias";
         private const string SavedKind = "saved";
+        private const string WholeKind = "whole";
         private const string MainBranch = JournalStepWriter.BranchId;
         private readonly Dictionary<string, SceneHistory> scenes = new Dictionary<string, SceneHistory>(StringComparer.Ordinal);
         private readonly Dictionary<string, string> aliases = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -910,6 +925,8 @@ namespace Hindsight.Editor
             public HashSet<Guid> FileIds;        // the steps the scene's .hindsight file held when it was read (#198)
             public int FileSteps;                // the main branch's first steps are the file's, not the journal's
             public bool FileDamaged;             // the file could not be read: never overwritten
+            public bool Whole;                   // the journal holds every branch in full: the file is still the one of the scene saved over
+            public Branch Replaced;              // that file's line, while the journal is being read
             public SceneState Current;           // the state after the last step, when checkpoints are kept
             public SceneState Cached;            // the last jump's state, at CachedAt
             public int CachedAt = -1;
@@ -947,6 +964,15 @@ namespace Hindsight.Editor
 
         public string BranchOf(string sceneId) => History(sceneId).Active.Id;
 
+        /// <summary>The active branch when it holds the step before position <paramref name="step"/> of
+        /// <paramref name="branch"/> too, else that branch (#522).</summary>
+        public string LineOf(string sceneId, string branch, int step)
+        {
+            SceneHistory h = History(sceneId);
+            if (branch == null || !h.Branches.TryGetValue(branch, out Branch b) || step > b.Steps.Count) return h.Active.Id;
+            return step < 1 || step <= h.Steps.Count && ReferenceEquals(h.Steps[step - 1], b.Steps[step - 1]) ? h.Active.Id : branch;
+        }
+
         /// <summary>Every branch of the scene, oldest first. A branch is never deleted.</summary>
         public List<string> BranchesOf(string sceneId)
             => new List<string>(History(sceneId).Branches.Keys);
@@ -970,7 +996,7 @@ namespace Hindsight.Editor
         /// the journal in a new editor session, that ID names <paramref name="historyId"/> (#179).</summary>
         public void Alias(string sceneId, string objectId, string historyId)
         {
-            if (string.IsNullOrEmpty(objectId) || objectId == historyId || AliasOf(objectId) == historyId) return;
+            if (string.IsNullOrEmpty(objectId) || (AliasOf(objectId) ?? objectId) == historyId) return;
             aliases[objectId] = historyId;
             WriteMeta(new CheckpointHeader { kind = AliasKind, scene = sceneId, from = objectId, id = historyId }, new byte[0]);
         }
@@ -1160,6 +1186,13 @@ namespace Hindsight.Editor
 
         public int StepCount(string sceneId) => History(sceneId).Steps.Count;
 
+        /// <summary>True when any branch of the scene has a step.</summary>
+        internal bool HasSteps(string sceneId)
+        {
+            foreach (Branch b in History(sceneId).Branches.Values) if (b.Steps.Count > 0) return true;
+            return false;
+        }
+
         public int[] CheckpointSteps(string sceneId)
         {
             Settle();
@@ -1237,7 +1270,13 @@ namespace Hindsight.Editor
             if (h.Position == h.Steps.Count && CurrentOf(sceneId, h) != null && h.Checkpoints[h.Checkpoints.Count - 1].Step != h.Steps.Count)
                 WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
             // Saving the file rewrites the scene's journal records, the saved position among them (when it isn't the file's end).
-            if (!SaveFile(sceneId, h) && moved) WriteSaved(sceneId, h);
+            bool written = false;
+            try { written = SaveFile(sceneId, h); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Debug.LogWarning("Hindsight could not write the history file " + fileOf(sceneId) + " (" + e.Message + "). Every step is kept in " + JournalPath + " and goes into the file at the next save that can write it.");
+            }
+            if (!written && moved) WriteSaved(sceneId, h);
         }
 
         public SceneState Reopened(string sceneId, string file)
@@ -1440,7 +1479,17 @@ namespace Hindsight.Editor
                     if (header == null || header.step < 0) continue;
                     if (header.kind == AliasKind) { if (!string.IsNullOrEmpty(header.from) && !string.IsNullOrEmpty(header.id)) aliases[header.from] = header.id; continue; }
                     SceneHistory h = History(header.scene);
-                    if (header.kind == CheckpointKind)
+                    if (header.kind == WholeKind)
+                    {
+                        if (h.FileSteps > 0) h.Replaced = h.Branches[MainBranch];
+                        h.Branches.Clear();
+                        h.Active = BranchNamed(h, MainBranch);
+                        h.FileSteps = 0;
+                        h.FileIds = null;
+                        h.SavedStep = -1;
+                        h.Whole = true;
+                    }
+                    else if (header.kind == CheckpointKind)
                     {
                         Branch b = BranchNamed(h, header.branch);
                         AddCheckpoint(b.Checkpoints, new Checkpoint { Step = Math.Min(header.step, b.Steps.Count), Blob = record.Payload, Crc = header.crc, Raw = header.raw });
@@ -1461,6 +1510,7 @@ namespace Hindsight.Editor
                     }
                 }
             }
+            foreach (SceneHistory h in scenes.Values) KeepReplaced(h);
         }
     }
 
@@ -1517,11 +1567,14 @@ namespace Hindsight.Editor
         {
             var changed = new List<KeyValuePair<string, RecordedObject>>();
             var fresh = new HashSet<string>(StringComparer.Ordinal);
+            var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children may be in another order
             RecordedObject Old(string id) => !fresh.Contains(id) && built.Objects.TryGetValue(id, out RecordedObject o) ? o : null;
             foreach (string id in touched ?? (ICollection<string>)target.Objects.Keys)
             {
                 if (id == HindsightSceneCapture.SceneSettingsId || !target.Objects.TryGetValue(id, out RecordedObject wanted) || wanted.State == null) continue;
                 RecordedObject old = Old(id);
+                // Same leaves an object's place out: a step that only changed the order still has it put back below (#522).
+                moved.Add(wanted.State.parentId ?? string.Empty);
                 // A decoded checkpoint has new objects throughout: compare their contents before touching the scene.
                 if (old != null && Find(id) != null && (ReferenceEquals(old, wanted) || Same(old, wanted))) continue;
                 if (Find(id) == null)
@@ -1547,7 +1600,6 @@ namespace Hindsight.Editor
                 if (live) Undo.SetTransformParent(child, to, UndoName);
                 else child.SetParent(to, false);
             }
-            var moved = new HashSet<string>(StringComparer.Ordinal); // parents whose children were parented again
             // object ID -> the keys of its components made again: only theirs are written whole (#187)
             var remade = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, RecordedObject> pair in changed)
@@ -1569,7 +1621,6 @@ namespace Hindsight.Editor
                         }
                     SetParent(gameObject.transform, parentTransform);
                 }
-                moved.Add(pair.Value.State.parentId ?? string.Empty);
                 if (old != null) moved.Add(old.State.parentId ?? string.Empty);
             }
             var gone = new List<string>();
