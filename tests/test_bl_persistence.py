@@ -2,6 +2,9 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import shutil
 import tempfile
 
+from types import SimpleNamespace as NS
+from unittest import mock
+
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, runtime, persistence
@@ -228,6 +231,9 @@ def save_right_after(name, mode, change):
         change(ob)
         if updated:
             bpy.context.view_layer.update()
+        else:
+            persistence.on_save_pre()       # as Ctrl+S calls it: bpy.ops makes the update itself before it saves
+            assert len(runtime.history_of(ob).entries) == before + 1, f"{case}: the step isn't there when Blender saves"
         bpy.ops.wm.save_mainfile()
         shape, place = H.snapshot(ob), tuple(ob.location)
         bpy.ops.wm.open_mainfile(filepath=path)
@@ -250,10 +256,51 @@ def test_save_right_after_a_move():
     save_right_after("move", "OBJECT", move)
 
 
+class HS_TEST_OT_session(bpy.types.Operator):
+    """An add-on's operator that runs for the whole session."""
+    bl_idname = "hs_test.session"
+    bl_label = "Session"
+
+
+def test_a_save_in_the_middle_of_a_drag_makes_no_step():
+    """Half a stroke, half a move or half a jump is no step; an add-on's operator that runs all day doesn't keep a stroke out of the file."""
+    real = datarec._operation_running
+
+    def running(name):
+        fake = NS(types=bpy.types, context=NS(window_manager=NS(windows=[NS(modal_operators=[NS(bl_idname=name)])])))
+
+        def ask(own=False):
+            with mock.patch.object(datarec, "bpy", fake):
+                assert real(), f"{name}: the timer must wait for it"
+                return real(own)
+        return mock.patch.object(datarec, "_operation_running", ask)
+    bpy.utils.register_class(HS_TEST_OT_session)
+    try:
+        for case, during, more in (
+                ("a stroke", mock.patch.object(runtime, "stroke_running", lambda: True), 0),
+                ("Hindsight's own jump", runtime.suspended(), 0),
+                ("Blender's own operator", running("TRANSFORM_OT_translate"), 0),
+                ("an add-on's operator", running("HS_TEST_OT_session"), 1)):
+            setup()
+            ob = H.make_mesh(1500, name=NAME)
+            H.enter(ob, "SCULPT")
+            strokes(ob, (1, 2), [])
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.join(TMP, "drag.blend"))
+            before = len(runtime.history_of(ob).entries)
+            H.fake_stroke(ob, 3, n=80)
+            with during:
+                bpy.ops.wm.save_mainfile()
+            now = len(runtime.history_of(ob).entries)
+            assert now == before + more, f"saved during {case}: {now} steps, not {before + more}"
+    finally:
+        bpy.utils.unregister_class(HS_TEST_OT_session)
+
+
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
           test_opening_wakes_no_thread, test_journal_location_and_hook,
-          test_save_right_after_a_stroke, test_save_right_after_a_move]:
+          test_save_right_after_a_stroke, test_save_right_after_a_move,
+          test_a_save_in_the_middle_of_a_drag_makes_no_step]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()
