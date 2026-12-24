@@ -304,7 +304,7 @@ class _Merge:
     # ------------------------------------------------------------------ how often is a double missing
     def _explain(self, gap, doubles, counts) -> None:
         """gap (the true mesh minus the file's) must be whole numbers of the doubles, or the steps don't explain it."""
-        left = self._distinct(doubles)
+        left = self._distinct(doubles) if gap else []
         while gap and left:
             own = self._own(left, counts)
             turn = [i for i in left if own[i]]
