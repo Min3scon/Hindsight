@@ -34,6 +34,21 @@ REFUSAL = re.compile("can't go|wasn't changed|doesn't hold|can't be read|weren't
 
 # name: (the file recorded from the start, Global history on, clicks). B is A's linked copy, Z has a mesh of its own.
 # "stroke B 2" is two strokes in one visit to Sculpt Mode.
+# What a person does -> what goes wrong on c7edfaa7 (4.2 and 5.3) -> what cures it, by the design of one history per mesh (M'),
+# read, not run. Sessions that aren't here are right today.
+# - recipe w109: two strokes on the copy in one visit, slider back and forth, a stroke on the original, Global history on, slider
+#   -> three steps for two strokes, then points far away -> M', recording and moving.
+# - clicks of #597: move and sculpt the copy, slider to 0 and through -> two steps for one stroke, points far away -> the same.
+# - G1 file recorded: sculpt both, delete the original, slider of the copy -> two steps for one stroke, points far away, the slider
+#   stops one early, steps are lost -> M', and delete.
+# - G2 file recorded: sculpt both, link the copy to another mesh (Ctrl+L), slider -> two steps for one stroke, points far away
+#   -> M', and Ctrl+L.
+# - G3 file recorded, Edit Mode, crash: edit both, crash, sculpt, slider -> two steps for one stroke, a wrong shape -> M', and crash.
+# - changed_through_the_copy_too: weights through both objects -> positions 1 and 3 of 6 wrong -> M', moving.
+# - made_single_user, given_another_mesh, taken_out_of_its_collection: weights or a shape key, then the object gets a mesh of its
+#   own, another one, or leaves its collection -> positions 1 and 3 wrong, or the end -> M', and those three actions.
+# - its_making_undone, its_history_cut_by_a_change: the copy's making undone, or a change made further back -> a wrong shape, or a
+#   wrong end -> M', moving.
 FIXED = {
     "recipe w109": (True, False, "move B, stroke B 2, start B, ends B, select A, stroke A, start A, ends A, global, sweep"),
     "clicks of #597": (True, True, "move B, stroke B, select B, start B, sweep"),
@@ -73,7 +88,7 @@ EXPECTED = {
 }
 # The control (HS_ALONE=1): faults that need no shared mesh, each cut down to its fewest actions. 10: join, save and open,
 # slider to the end (#603's join?); 38: Blender's undo after a slider, then strokes (#604's undo?); 48: strokes, slider to 0,
-# crash, a stroke has no step; 75, 91: undo a new copy's name, then the slider makes a step; 64: not cut down.
+# crash, a stroke has no step (#613); 75, 91: undo a new copy's name, then the slider makes a step (#614); 64: not cut down.
 CONTROL = {
     "seed 10": "never",
     "seed 38": "two",
