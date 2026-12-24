@@ -290,7 +290,7 @@ def test_strokes_on_another_mesh_while_everything_is_off():
     Edit Mode visit), and each stroke is one."""
     for off, on in ((everything, everything), (lambda v: bpy.ops.hindsight.record_file(on=v),) * 2):
         for slider in (False, True):
-            for then in ("on", "never on", "opened", "opened in the mode", "edit first"):
+            for then in ("on", "never on", "opened", "opened in the mode", "edit first", "edit, undo, edit"):
                 strokes_on_another_mesh(off, on, slider, then)
 
 
@@ -309,6 +309,17 @@ def strokes_on_another_mesh(off, on, slider, then):
         edit()
         push("edit")
         states.append(state())
+    if then == "edit, undo, edit":
+        H.enter(cube(), "EDIT")
+        push("mode")
+        bpy.ops.mesh.select_all(action="SELECT")
+        for x, back in ((2, ""), (3, "z"), (5, "")):
+            bpy.ops.transform.resize(value=(x, 1, 1))
+            push("resize")
+            ctrl(back)
+        H.enter(cube(), "OBJECT")
+        push("mode")
+        states.append(state())
     H.enter(cube(), "SCULPT")
     push("mode")
     if then == "opened in the mode":
@@ -317,7 +328,7 @@ def strokes_on_another_mesh(off, on, slider, then):
     C.scene.hindsight.use_global = slider
     for i in range(3):
         n = len(runtime.history_of(cube()).entries)
-        assert n == had or i or then in ("edit first", "opened", "opened in the mode"), f"{then}: {n - had} steps before the first stroke"
+        assert n == had or i or then in ("edit first", "edit, undo, edit", "opened", "opened in the mode"), f"{then}: {n - had} steps before the first stroke"
         H.fake_stroke(cube(), 80 + i, n=60)
         cube().data.update()
         push("stroke")
@@ -341,6 +352,35 @@ def strokes_on_another_mesh(off, on, slider, then):
         runtime.goto(C, p)
         assert state() == there, (then, slider, p, where)
     assert len(runtime.history_of(cube()).entries) == had + len(made)
+
+
+def test_undo_past_a_change_of_mesh_while_everything_is_off():
+    """The slider goes along with Blender's undo: the next stroke is one step on the first mesh, and every place shows
+    what was on screen there."""
+    states = recorded()
+    everything(False)
+    other = cube().data.copy()
+    other.transform(Matrix.Diagonal((2, 1, 3, 1)))
+    cube().data = other
+    push("mesh")
+    for i, back in enumerate(("zzz", "")):
+        H.enter(cube(), "SCULPT")
+        push("mode")
+        H.fake_stroke(cube(), 80 + i, n=60)
+        cube().data.update()
+        push("stroke")
+        runtime.commit(cube())
+        ctrl(back)
+        assert not back or state() == states[-1]
+    states.append(state())
+    H.enter(cube(), "OBJECT")
+    push("mode")
+    everything(True)
+    push("on")
+    assert len(runtime.history_of(cube()).entries) == len(states) - 1
+    for p in [*reversed(range(len(states))), *range(len(states))]:
+        runtime.goto(C, p)
+        assert state() == states[p], p
 
 
 def another_mesh_in_any_mode(pause, resume):
@@ -375,6 +415,7 @@ if __name__ == "__main__":
               test_a_jump_while_paused_undone_and_redone, test_global_history, test_joined_history,
               test_the_other_object_goes_on, test_several_and_past_the_pause, test_one_undo_one_redo,
               test_another_mesh_resumed_in_any_mode, test_another_mesh_while_everything_was_off,
-              test_everything_off_and_on_after_stepping_back, test_strokes_on_another_mesh_while_everything_is_off):
+              test_everything_off_and_on_after_stepping_back, test_strokes_on_another_mesh_while_everything_is_off,
+              test_undo_past_a_change_of_mesh_while_everything_is_off):
         H.run(t)
     H.finish()

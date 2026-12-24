@@ -1605,6 +1605,8 @@ def _after_native_undo() -> None:
             if h is not None and obj_uid(obj) in h.loose:
                 _NATIVE_PENDING.add(obj_uid(obj))      # every edit is a step here, so this one is Blender's: put back (D40)
             commit_edit(obj, "Edit")
+    elif obj is not None and obj.mode == "EDIT" == _TRACK["mode"] and _TRACK["uid"] == obj_uid(obj) in _CAME:
+        _NATIVE_PENDING.discard(obj_uid(obj))   # the undo stayed inside the visit, which began on the mesh in _CAME
 
 
 _HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))

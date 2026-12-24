@@ -407,6 +407,47 @@ def test_visits_on_another_mesh_while_everything_is_off():
     print("PASS test_visits_on_another_mesh_while_everything_is_off")
 
 
+def test_undo_inside_a_visit_on_another_mesh_while_everything_is_off():
+    """Blender's undo inside the visit: the change of mesh is a step of its own all the same, before the visit's."""
+    ob = setup()
+    datarec.set_file_tracked(True)
+    states = [top_hash(ob), visit(ob, 1)[0]]
+    settle(ob)
+    bpy.ops.hindsight.record_everything(on=False)
+    bpy.ops.ed.undo_push(message="before")
+    other = ob.data.copy()
+    other.transform(Matrix.Diagonal((2, 1, 3, 1)))
+    ob.data = other
+    C.view_layer.update()
+    states.append(top_hash(ob))
+    bpy.ops.ed.undo_push(message="mesh")
+    for seeds in ((2, 3), (4,)):
+        H.enter(bpy.data.objects[NAME], "SCULPT")
+        runtime._tick_once()
+        bpy.ops.ed.undo_push(message="mode")
+        for seed in seeds:
+            with runtime.suspended():
+                bpy.ops.object.mode_set(mode="OBJECT")
+                reshape(bpy.data.objects[NAME], seed)
+                bpy.ops.object.mode_set(mode="SCULPT")
+            bpy.ops.ed.undo_push(message="stroke")
+        if len(seeds) > 1:
+            bpy.ops.ed.undo()
+            runtime._tick_once()
+        H.enter(bpy.data.objects[NAME], "OBJECT")
+        runtime._tick_once()
+        states.append(top_hash(bpy.data.objects[NAME]))
+    ob = bpy.data.objects[NAME]
+    h = runtime.history_of(ob)
+    extra = [e.meta.get("extra") or {} for e in h.entries]
+    last = {x.get("op") or e.seq: i + 1 for i, (e, x) in enumerate(zip(h.entries, extra))}     # of each operation
+    assert [bool(extra[i - 1].get("multires")) for i in last.values()] == [True, False, True, True], last
+    for i in (4, 1, 0, 2, 3, 4):
+        runtime.goto(C, [0, *last.values()][i])
+        assert top_hash(ob) == states[i], (i, top_hash(ob), states)
+    print("PASS test_undo_inside_a_visit_on_another_mesh_while_everything_is_off")
+
+
 def test_record_everything_keeps_an_object_mode_change():
     """Review of D221's first fix (it skipped every Multires object): an Object Mode mesh change on a
     Multires object is a step before a visit, after one (settled or not) and after a jump back to the
@@ -587,7 +628,8 @@ if __name__ == "__main__":
               test_a_visit_that_changes_nothing_is_no_step, test_a_visit_after_blenders_undo_left_something_is_kept, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
-              test_record_everything_takes_no_mesh_step_after_a_visit, test_visits_on_another_mesh_while_everything_is_off, test_record_everything_keeps_an_object_mode_change,
+              test_record_everything_takes_no_mesh_step_after_a_visit, test_visits_on_another_mesh_while_everything_is_off,
+              test_undo_inside_a_visit_on_another_mesh_while_everything_is_off, test_record_everything_keeps_an_object_mode_change,
               test_a_jump_ends_before_a_damaged_multires_step,
               test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change):
         H.run(t)
