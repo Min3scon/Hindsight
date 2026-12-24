@@ -3,6 +3,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, runtime
+from tests.test_bl_position_true import Desk
 
 C = bpy.context
 
@@ -32,6 +33,40 @@ def test_an_undo_that_leaves_the_mesh_does_not_undo_a_jump_made_in_sculpt_mode()
         datarec.PUSH_IN_BACKGROUND[0] = False
 
 
+def test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open():
+    """Ctrl+Z puts the copy back into Edit Mode: the first object is in Object Mode then, and its mesh is open too (#500)"""
+    d = Desk(("Blob",), everywhere=True)
+    try:
+        o = bpy.data.objects
+        stroked(o["Blob"])                                  # the mesh is recorded as Blob's
+        H.enter(o["Blob"], "OBJECT")
+        bpy.ops.object.duplicate(linked=True)
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Duplicate Linked")
+        datarec.finish_operation("Duplicate Linked")
+        for seed in (1, 2):
+            H.enter(o["Blob.001"], "SCULPT")
+            H.fake_stroke(o["Blob.001"], seed)
+            H.commit(o["Blob.001"])
+        H.enter(o["Blob.001"], "OBJECT")
+        bpy.ops.ed.undo_push(message="Object Mode")
+        H.enter(o["Blob.001"], "EDIT")
+        bpy.ops.ed.undo_push(message="Edit Mode")
+        d.learn()                                           # what the undo must bring back
+        runtime.global_goto(C, 0, True)
+        assert "Blob.001" not in o, "the jump to the start left the copy there"
+        jump = datarec._JUMPS[-1]
+        assert jump["meshes"], "the jump wrote no mesh"
+        d.native("undo")
+        o = bpy.data.objects                                # Blender's undo made it anew
+        assert o["Blob"].mode == "OBJECT" and o["Blob.001"].mode == "EDIT", [(x.name, x.mode) for x in o]
+        now, before = runtime.mesh_fingerprint(o["Blob"]), [m[0] for m in jump["meshes"].values()]
+        assert [now] == before, f"the open mesh is as before the jump, but is read as {now}, not {before}"
+    finally:
+        d.close()
+
+
 if __name__ == "__main__":
     H.run(test_an_undo_that_leaves_the_mesh_does_not_undo_a_jump_made_in_sculpt_mode)
+    H.run(test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open)
     H.finish()

@@ -718,6 +718,30 @@ def _save_point(records: list, rid) -> int:
     return at
 
 
+def unsaved_steps(reg, records: list) -> int:
+    """How many steps of these records the saved history `reg` doesn't hold, one operation on several objects counted
+    once. 0 for the records of another save. Reads only: reg stays as it is."""
+    if not journal_belongs(reg, records):
+        return 0
+    from .step import step_from_bytes
+    had = {e.seq for h in reg.all() for e in h.entries}
+    steps, strings = {}, {}             # history -> {position: operation}
+    for rtype, header, payload in records[_save_point(records, getattr(reg, "save_id", None) or None) + 1:]:
+        uid, at = header.get("hist"), {"STEP": "at", "TRUNC": "keep", "RESET": "", "DROP": "n"}.get(rtype)
+        if not uid or at is None:
+            continue
+        n, there = int(header.get(at) or 0), steps.get(uid, {})
+        if rtype == "DROP":
+            steps[uid] = {i - n: op for i, op in there.items() if i >= n}
+            continue
+        steps[uid] = {i: op for i, op in there.items() if i < n}
+        if rtype == "STEP":
+            entry = _journal_entry(payload, strings, step_from_bytes)
+            if entry.seq not in had:
+                steps[uid][n] = _group(entry)
+    return len({op for there in steps.values() for op in there.values()})
+
+
 def _journal_entry(payload, strings: dict, decode) -> Entry:
     """R064: a journaled step as an Entry holding its bytes, with the meta read from the step's header (no
     decompression, as for a step loaded from a history file; the journal's checksum covers the bytes). A

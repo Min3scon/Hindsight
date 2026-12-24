@@ -10,7 +10,9 @@ the slider then has only one object's own steps, and no drag on it takes an obje
   both     the same with the original and the duplicate in Edit Mode together
   sculpt   two strokes on the duplicate and a save, then the global history is turned on, then the Tabs: the drawing
            took a mesh of another size, and the two strokes were no longer in the list by their names
-           (#513, an expected failure: the drag takes the strokes out of the list; the checks after it wait for that)
+           (#513: no step is lost), and the slider gave the two objects each other's name (#500, #590)
+  sculpt_cube  the same strokes, but the file's history starts with Blender's own Cube: its first step takes the Cube
+           out and puts the sphere in, so at the slider's start there is the Cube and neither of the two objects
   object   Tab out again before the drag
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N); --arg strokes=1: with real strokes, and after every action each mesh
@@ -32,9 +34,14 @@ import bpy
 import common as C
 
 
-def _open_saved(d):
-    """A saved file, opened: Blender's undo stack starts clean and full (operators run by a script don't push)."""
+def _open_saved(d, no_steps=False):
+    """A saved file, opened: Blender's undo stack starts clean and full (operators run by a script don't push).
+    The save records the change from the Cube to the sphere; no_steps: that step is made and cleared before it."""
     C.fresh_sphere(d, segments=24, rings=12)
+    if no_steps:
+        yield 1.5
+        with d.override():
+            bpy.ops.hindsight.reset_all("EXEC_DEFAULT")
     path = os.path.join(d.out, "scene.blend")
     with d.override():
         bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -83,13 +90,6 @@ def _steps():
     return {e.seq: e.meta.get("label", "Step") for h in C.mod("runtime")._REG.histories.values() for e in h.entries}
 
 
-def _whose():
-    """Every step: its label and the object or scene it is of."""
-    rt, idmap = C.mod("runtime"), C.mod("idmap")
-    return {e.seq: (e.meta.get("label", "Step"), getattr(idmap.find(e.target), "name", e.target))
-            for h in rt._REG.histories.values() for e in h.entries}
-
-
 def _kept(d, steps, what):
     now = _steps()
     d.check(f"{what} kept every step and its name", all(now.get(s) == n for s, n in steps.items()), [steps, now])
@@ -103,6 +103,12 @@ def _coords(name):
     me = bpy.data.objects[name].data
     vs = bmesh.from_edit_mesh(me).verts if me.is_editmode else me.vertices
     return [tuple(round(c, 5) for c in v.co) for v in vs]
+
+
+def _names():
+    """{id: name} of the mesh objects: a name alone doesn't tell whether the slider gave it to the other object."""
+    uid_of = C.mod("datarec").idmap.uid_of
+    return {uid_of(o): o.name for o in bpy.data.objects if o.type == "MESH"}
 
 
 def _undos(d, n, pace, truth=None, **mods):
@@ -122,11 +128,15 @@ def _whole(d, what):
 
 def run(d):
     case = d.args.get("case", "drag")
+    cube = case == "sculpt_cube"
+    case = "sculpt" if cube else case
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
-    _open_saved(d)
+    yield from _open_saved(d, no_steps=case == "sculpt" and not cube)
     yield 1.0
+    if case == "sculpt":
+        d.check("the history starts with " + ("the Cube" if cube else "Blob"), bool(_steps()) == cube, _steps())
     yield from C.warm_up(d)
     win, area, reg, ui, space = d.view3d()
     yield from d.click(reg, 8, 8)         # a fresh window can eat its first press: this one, not the slider's or a stroke's
@@ -169,7 +179,6 @@ def run(d):
         yield 0.2
     shapes, strokes, lies = {}, set(), []     # which strokes are before the cursors -> the mesh they make
     if case == "sculpt":
-        first = set(_steps())
         shapes[frozenset()] = _coords(name)
         with d.override():
             bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode="SCULPT")
@@ -186,8 +195,7 @@ def run(d):
             bpy.ops.wm.save_mainfile()
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
         yield 0.5
-    steps, whose = _steps(), _whose()
-    pair = {o.name for o in bpy.data.objects if kind == "MESH" and o.data == bpy.data.objects[name].data}
+    steps, names, swapped = _steps(), _names(), []
     d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else kind == "MESH"), steps)
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
@@ -199,20 +207,32 @@ def run(d):
         yield 0.3
     else:
         yield from _drag(d, 0)
-        if case == "sculpt":     # expected failure: when this turns red, #513 is cured, so take this block out
-            now = _steps()
-            lost = {s for s in steps if now.get(s) != steps[s]}
-            copys = {s for s, (_label, of) in whose.items() if s not in first and of in pair}
-            d.check("the drag took steps made while sculpting the linked copy out of the list, and no others (#513)",
-                    lost and lost <= copys, [sorted(lost), sorted(lost - copys), whose, _whose()])
-            return
-        if kind == "MESH":
+        if kind == "MESH" and case != "sculpt":     # after strokes on it, it stays in some runs (#590)
             d.check("the drag took the duplicate away", made[0] not in bpy.context.scene.objects, C.info(d))
     _kept(d, steps, "the drag")
     pace = float(d.args.get("pace", 0.05))
 
+    places = []         # the slider's place after each undo and redo
+
+    def named(what):
+        # the first object is there all the time; the duplicate can be gone, but never under another name.
+        # A history that starts with the Cube: at place 0 the Cube alone, at every other place no Cube
+        now = _names()
+        if cube and (C.info(d) or {}).get("pos") == 0:
+            wrong = list(now.values()) != ["Cube"]
+        else:
+            wrong = (name not in now.values() or any(now.get(u, n) != n for u, n in names.items())
+                     or cube and "Cube" in now.values())
+        if wrong:
+            swapped.append(f"{what}: {now}, not {names}")
+            print("SAID: WRONG NAME", swapped[-1], flush=True)
+
     def truth(what):
-        # a mesh an undo leaves in a shape no step recorded isn't asked about here
+        places.append((C.info(d) or {}).get("pos"))
+        named(what)
+        # a mesh an undo leaves in a shape no step recorded isn't asked about here, nor one that is gone (named)
+        if name not in bpy.data.objects:
+            return
         now, said = _coords(name), frozenset(_before_cursor() & strokes)
         if now != shapes.get(said) and now in shapes.values():
             really = next(k for k, v in shapes.items() if v == now)
@@ -220,6 +240,8 @@ def run(d):
             print("SAID: CURSOR LIES", lies[-1], flush=True)
 
     truth = truth if case == "sculpt" else None
+    if truth:
+        named("the drag")
     yield from _undos(d, 7, pace, truth)
     yield 0.3
     _whole(d, "after Ctrl+Z")
@@ -227,8 +249,17 @@ def run(d):
     yield from _undos(d, 12, pace, truth, shift=True)
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
+    if cube and bpy.app.version[:2] == (4, 2):
+        now = _steps()
+        lost = sorted(n for s, n in steps.items() if now.get(s) != n)
+        d.check("EXPECTED FAILURE #602 on 4.2, exactly as known: the first Ctrl+Z leaves the slider at 0, and "
+                "Ctrl+Shift+Z loses two steps (red here: it is cured or it changed, so take this out)",
+                places[0] == 0 and lost == ["Changes Outside Hindsight", "Duplicate Linked"], [places, lost, now])
+        return      # the slider's places need the steps that are lost; case sculpt goes to them on 4.2
     _kept(d, steps, "Ctrl+Shift+Z")
     if case == "sculpt":
+        d.check("the first Ctrl+Z puts the slider back at the last step", places[0] == len(steps), places)
+        d.check("each object keeps its name", len(names) == 2 and None not in names and not swapped, swapped[:6] or names)
         d.check("after every undo and redo the cursor names the step whose shape the mesh has", not lies, lies[:6])
         yield from _drag(d, len(steps))
         yield 0.3
@@ -239,9 +270,17 @@ def run(d):
             yield from _drag(d, p)
             yield 0.4
             at, said = (C.info(d) or {}).get("pos"), frozenset(_before_cursor() & strokes)
+            if cube and p == 0:
+                there = [o.name for o in bpy.context.scene.objects if o.type == "MESH"]
+                d.check(f"the slider goes to 0 of {end}: the Cube, and neither of the two objects",
+                        at == 0 and there == ["Cube"], [at, there, C.info(d)])
+                named("the slider at 0")
+                continue
             d.check(f"the slider goes to {p} of {end}, with the shape and the copy of that place",
                     at == p and _coords(name) == shapes.get(said) and (made[0] in bpy.context.scene.objects) == (p > 0)
                     and (p < end or said == frozenset(strokes)), [at, sorted(said), C.info(d)])
+            named(f"the slider at {p}")
+        d.check("each object keeps its name on the slider", not swapped, swapped[:6])
 
 
 def _scene_now():

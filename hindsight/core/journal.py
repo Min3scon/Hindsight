@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import json
 import os
+import platform
 import struct
 import tempfile
 from .crc import crc32
@@ -95,6 +97,72 @@ def _records(scan, out: list):
             else:
                 out.append((RTYPE_NAMES[code], header, payload))
         yield rec
+
+
+_LOCK_AT = 1 << 30                  # behind what the file holds: Windows lets nobody read a locked byte
+
+
+def _lock(fd: int):
+    """True: locked until fd is closed or this process ends (the system takes it back, after a crash or a power cut
+    too). False: another living process holds it. None: this file system can't say."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, _LOCK_AT, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        return False if e.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK) else None
+    return True
+
+
+def hold(path: str):
+    """Take the journal at path for this process: None if another living one writes it, else (fd, sure). fd is open
+    for as long as the journal is ours (None: no lock to be had). sure: whoever wrote it before is gone. Not sure
+    without locks, nor for a record another computer wrote (a synced folder brings the file, not the lock)."""
+    here = hashlib.sha1(platform.node().encode("utf-8", "replace")).hexdigest()[:16].encode()
+    try:
+        fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    except OSError:
+        return None, False
+    locked = _lock(fd)
+    if locked is False:
+        os.close(fd)
+        return None
+    sure = False
+    with contextlib.suppress(OSError):
+        os.lseek(fd, 0, os.SEEK_SET)
+        wrote = os.read(fd, 64)
+        sure = bool(locked) and wrote == here
+        if wrote != here:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, here)
+            os.fsync(fd)                 # still there after a power cut
+    return fd, sure
+
+
+def held(path: str) -> bool:
+    """Whether another living process writes the journal at path. Changes nothing, unlike hold."""
+    try:
+        fd = os.open(path + ".lock", os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        return _lock(fd) is False
+    finally:
+        os.close(fd)
+
+
+def headers(path: str, payloads: bool = False) -> list:
+    """The records of a journal, without their payloads unless asked. Only reads: it may be another Blender's."""
+    out = []
+    with contextlib.suppress(OSError), open(path, "rb", buffering=_READ_BUF) as fh:
+        for _rec in _records(_scan(fh, os.path.getsize(path), payloads), out):
+            pass
+    return out
 
 
 class Journal:

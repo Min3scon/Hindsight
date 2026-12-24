@@ -101,4 +101,30 @@ def run(d):
         yield from C.drag_slider_to(d, p)
         yield 0.5
         d.check(f"the slider at {p}", C.info(d)["pos"] == p and look() == truth[p], C.info(d))
+    # hidden, then the slider: H is an operator with an undo push, a hide_set tells nobody (the eye in the Outliner)
+    with d.override():
+        bpy.context.scene.hindsight.use_global = True
+    yield 0.5
+    n = C.info(d)["len"]
+    hidden = lambda: bpy.data.objects[NAME].hide_get()
+    for k, (how, want) in enumerate((("H", True), ("Alt+H", False), ("the eye", True), ("the eye again", False)), 1):
+        if "H" in how:
+            d.ev("MOUSEMOVE", **mid)
+            yield 0.2
+            d.key("H", alt=not want)
+            yield 0.3
+        else:
+            with d.override():
+                bpy.data.objects[NAME].hide_set(want)
+        d.check(f"{how}: pressed", hidden() == want, hidden())
+        yield from slow_drag(d, (2, 1))
+        yield from C.drag_slider_to(d, n + k)
+        yield 0.8
+        i = C.info(d)
+        d.check(f"{how}, then the slider back and to the end: one step, kept",
+                (i["pos"], i["len"], hidden()) == (n + k, n + k, want), (i, n + k, hidden()))
+    for p, want in ((n + 1, True), (n + 2, False), (n + 3, True), (n, False)):
+        yield from C.drag_slider_to(d, p)
+        yield 0.5
+        d.check(f"hidden or not at {p}", (C.info(d)["pos"], hidden()) == (p, want), (C.info(d), hidden()))
     d.shot("position_undo")

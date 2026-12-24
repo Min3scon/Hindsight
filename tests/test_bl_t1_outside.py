@@ -632,10 +632,9 @@ def is_as(want, g, lost=()):
          for h in runtime.reg().histories.values()])
 
 
-def global_back_and_opened_again(make, p, change, new=True, lost=(), wrong=None, **k):
+def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
     """#459: global history on, the steps of make(), back to position p, saved, change() without Hindsight, opened. The
-    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was.
-    wrong: a list, for an expected failure: the positions that aren't as they were go into it, with what is_as says."""
+    slider is at what is on screen, the last position (new: one after all steps), and every position is as it was."""
     setup()
     runtime.set_global(C, True)
     make()
@@ -661,12 +660,7 @@ def global_back_and_opened_again(make, p, change, new=True, lost=(), wrong=None,
         assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}; {positions()}"
         for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
             runtime.global_goto(C, g)
-            try:
-                is_as(saved if g == end[0] else states[g], g, lost)
-            except AssertionError as e:
-                if wrong is None:
-                    raise
-                wrong.append((again, g, str(e)))
+            is_as(saved if g == end[0] else states[g], g, lost)
         if not again:
             path = path.replace("global", "again")
             bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -718,6 +712,24 @@ def test_global_mesh_and_values_changed_while_back():
 
 def test_global_nothing_changed_while_back():
     global_back_and_opened_again(head_and_copy, 2, lambda: None, new=False)
+
+
+def test_global_only_an_inner_number_changed_while_back():
+    """#496: every opening gives a datablock another session number, and Blender 4.2 notes in a line style a jump made
+    again which temporary file it came from. Nobody changed anything: no step, and the slider stays where it was."""
+    global_back_and_opened_again(kept_ones, 2, lambda: None, new=False)
+
+
+def kept_ones():
+    for kept in (bpy.data.palettes.new("Kept"), bpy.data.linestyles.new("Kept"), bpy.data.brushes.new("Kept", mode="SCULPT")):
+        kept.use_fake_user = True
+    head_and_copy()
+
+
+def test_global_a_kept_one_really_changed_while_back():
+    """The other side of the test above: what a person can change in a kept datablock is a step."""
+    for coll, prop, v in (("brushes", "strength", 0.125), ("linestyles", "thickness", 7.0), ("palettes", "name", "Mine")):
+        global_back_and_opened_again(kept_ones, 2, lambda: setattr(getattr(bpy.data, coll)["Kept"], prop, v))
 
 
 def test_global_only_another_version_while_back():
@@ -960,13 +972,8 @@ def test_global_an_object_with_steps_ahead_is_deleted():
 
 
 def test_global_the_copy_with_steps_ahead_is_deleted():
-    """At position 3 the copy is in the file and has steps on both sides. Expected failure, #503: going forward again the copy
-    has another shape at 2 and 3 (at 2 to 6 before #500). Everything else is checked, and one wrong position more or less fails: then change #503, too."""
-    wrong = []
-    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",), wrong=wrong)
-    assert [w[:2] for w in wrong] == [(again, g) for again in (False, True) for g in (2, 3)], wrong
-    for _, _, said in wrong:            # the copy's shape and nothing else
-        assert re.match(r"global position \d: \['/A\.001/mesh/co: [^']*'\]; ", said), said
+    """At position 3 the copy is in the file and has steps on both sides (#503: it had another shape going forward again)."""
+    global_back_and_opened_again(copy_with_steps_and_b_deleted, 3, lambda: deleted("A.001"), lost=("A.001",))
 
 
 def test_global_two_scenes():
@@ -1272,6 +1279,7 @@ for fn in (test_record_everything_switched_off_and_on, test_paused_and_resumed, 
            test_global_appended_and_linked_ahead, test_global_a_fault_after_the_outside_step_was_added,
            test_global_nothing_may_be_unpacked_while_opening,
            test_global_opening_with_room_for_just_the_steps_ahead, test_global_a_step_of_a_newer_version_ahead,
+           test_global_only_an_inner_number_changed_while_back, test_global_a_kept_one_really_changed_while_back,
            test_global_a_crash_after_opening_loses_nothing):
     H.run(fn)
 H.finish()

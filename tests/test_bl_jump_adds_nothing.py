@@ -4,11 +4,14 @@ what the timer does when an operator has ended. HS_SEEDS=from,to plays others.""
 import contextlib
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import random
+import shutil
+import tempfile
+from unittest import mock
 
 import bpy
 
 import tests.harness as H
-from hindsight.bl import datarec, runtime
+from hindsight.bl import datarec, persistence, runtime
 from tests.test_bl_position_true import Desk
 
 C = bpy.context
@@ -31,6 +34,12 @@ def pick(rnd, more=False):
         o.select_set(True)
     C.view_layer.objects.active = ob
     return ob
+
+
+def move(ob, rnd):
+    for v in list(ob.data.vertices)[:20]:
+        v.co.z += 0.1 + rnd.random()
+    ob.data.update()
 
 
 def act(kind, rnd):
@@ -65,9 +74,7 @@ def act(kind, rnd):
             return False
         bpy.data.scenes.new("Second")
     else:
-        for v in list(ob.data.vertices)[:20]:
-            v.co.z += 0.1 + rnd.random()
-        ob.data.update()
+        move(ob, rnd)
     C.view_layer.update()
     bpy.ops.ed.undo_push(message=kind)
     if kind == "stroke":
@@ -155,6 +162,94 @@ def test_the_slider_alone_never_changes_the_steps():
 
 
 @contextlib.contextmanager
+def histories(count=40):
+    """(seed, its random numbers, path of the file, build) for each; build(n) does n random things, no undo"""
+    folder = tempfile.mkdtemp(prefix="hindsight_jump_")
+
+    def build(rnd, n):
+        done, kinds = [], [k for k in KINDS if k not in ("undo", "redo")]
+        for _ in range(60):
+            if len(done) < n and act(kind := rnd.choice(kinds), rnd):
+                done.append(kind)
+        return done
+
+    def each():
+        for seed in range(count):
+            H.fresh()
+            for name in ("A", "B"):
+                C.view_layer.objects.active = H.make_mesh(12, name)
+            for mode in ("SCULPT", "OBJECT"):       # 4.2 makes its brushes the first time: not a step of the test
+                bpy.ops.object.mode_set(mode=mode)
+            datarec.set_file_tracked(True)
+            C.view_layer.update()
+            datarec.finish_operation("Add")
+            yield seed, random.Random(seed), os.path.join(folder, "file.blend"), build
+    try:
+        yield each()
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_a_save_while_the_slider_is_held_makes_no_step():
+    """What a jump leaves over (it can't put everything back) isn't a change when the file is saved in the middle of a
+    drag, whose operator is made in Python: recorded there, it cut every step after that place"""
+    bad = []
+    with histories() as each:
+        for seed, rnd, path, build in each:
+            C.scene.hindsight.use_global = bool(seed % 2)
+            done = build(rnd, 6)
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            was = steps()
+            for name in [o.name for o in C.view_layer.objects if o.type == "MESH" and runtime.history_of(o)]:
+                C.view_layer.objects.active = C.view_layer.objects[name]        # by name: a jump can make it new
+                size = int(runtime.scrub_info(C)["len"])
+                runtime.begin_drag()
+                with mock.patch.object(datarec, "_operation_running", lambda own=False: not own):   # the slider's own
+                    for pos in (size // 2, 0):
+                        runtime.goto(C, pos, False)
+                        bpy.ops.wm.save_mainfile()
+                runtime.goto(C, size, True)
+            bpy.ops.wm.save_mainfile()
+            bpy.ops.wm.open_mainfile(filepath=path)
+            if steps() != was:
+                bad.append(f"{seed} {' '.join(done)}: {was}, now {steps()}")
+    assert not bad, f"{len(bad)} files\n" + "\n".join(bad)
+
+
+def test_showing_each_objects_steps_after_a_crash_keeps_them_all():
+    """Own histories: every object's steps are played. What one leaves over isn't a change of another, whose steps are
+    still ahead: recorded there, it cut them. Then a stroke at once: one step more"""
+    bad = []
+    with histories() as each:
+        for seed, rnd, path, build in each:
+            done = build(rnd, seed % 4) + ["SAVE"]
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            old = {s for v in steps().values() for s in v}
+            done += build(rnd, 5)
+            was, timers = steps(), []
+            with mock.patch.object(persistence, "_left", lambda: None):
+                bpy.ops.wm.open_mainfile(filepath=path)
+            assert steps() == was, f"{seed} {done}: not brought back"
+            with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+                runtime.show_recovered({s for v in was.values() for s in v} - old)
+                timers[0]()
+            behind = [h.uid for h in runtime._REG.all() if h.cursor < len(h.entries)]
+            shown, more = steps(), 0
+            if (ob := pick(rnd)) is not None:
+                more = 1
+                bpy.ops.object.mode_set(mode="SCULPT")  # as a person does: an object without a step is read there
+                move(ob, rnd)
+                H.commit(ob)
+                bpy.ops.object.mode_set(mode="OBJECT")
+                datarec.finish_operation("Select")      # an operator that changes nothing: every object is compared
+            now = steps()
+            if shown != was or behind or any(now.get(u, [])[:len(v)] != v for u, v in was.items()) \
+                    or sum(map(len, now.values())) != sum(map(len, was.values())) + more:
+                bad.append(f"{seed} {' '.join(done)}: {was}, shown {shown}, behind {behind}, now {now}")
+    assert not bad, f"{len(bad)} files\n" + "\n".join(bad)
+
+
+@contextlib.contextmanager
 def two():
     """Ball with two steps and the slider on it, Second beside it; the steps of Second as a function"""
     d, o = Desk(("Ball", "Second")), bpy.data.objects
@@ -176,6 +271,22 @@ def test_what_told_nobody_before_a_jump_is_still_a_step():
         runtime.goto(C, 0)
         datarec.flush_pending()
         assert (n(), ob.hide_get()) == (1, True), f"steps, hidden: {n()}, {ob.hide_get()}"
+
+
+def test_a_change_after_a_jump_does_not_continue_the_step_before_it():
+    """Hidden, a drag there and back, shown again at once, a drag: merged as one running change, both would be gone"""
+    for glob in (True, False):
+        with two() as (ob, n):
+            C.scene.hindsight.use_global = glob
+            end = lambda: int(runtime.scrub_info(C)["len"])
+            for k, hidden in enumerate((True, False, True), 1):
+                ob.hide_set(hidden)
+                runtime.begin_drag()
+                for final in (False, True):
+                    runtime.goto(C, 0, final)
+                runtime.goto(C, end())
+                datarec.flush_pending()
+                assert (n(), ob.hide_get()) == (k, hidden), f"global {glob}, {k} times: {n()} steps, hidden {ob.hide_get()}"
 
 
 def test_a_change_right_after_a_jump_is_a_step():
@@ -243,7 +354,10 @@ def test_an_object_that_comes_back_has_the_shape_of_the_position():
 if __name__ == "__main__":
     H.run(test_an_object_that_comes_back_has_the_shape_of_the_position)
     H.run(test_what_told_nobody_before_a_jump_is_still_a_step)
+    H.run(test_a_change_after_a_jump_does_not_continue_the_step_before_it)
     H.run(test_a_change_right_after_a_jump_is_a_step)
     H.run(test_a_jump_that_gives_up_marks_nothing)
     H.run(test_the_slider_alone_never_changes_the_steps)
+    H.run(test_a_save_while_the_slider_is_held_makes_no_step)
+    H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
     H.finish()

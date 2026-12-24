@@ -712,11 +712,13 @@ def _mesh_rest(me, snap, through, st=None) -> list:
                          for i in (cols.active_color_index, cols.render_color_index)]}]
 
 
-def _operation_running() -> bool:
+def _operation_running(own: bool = False) -> bool:
+    """own: only Blender's own operators count; an add-on's can run for the whole session."""
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
-                if not op.bl_idname.startswith(_PASSIVE_PREFIXES):
+                if not op.bl_idname.startswith(_PASSIVE_PREFIXES) and not (
+                        own and hasattr(bpy.types, op.bl_idname)):      # bpy.types has only those made in Python
                     return True
     except Exception:
         pass
@@ -1087,6 +1089,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
     targets.sort(key=lambda u: (u not in scenes, u))
+    for u in targets:
+        h = rt.reg().history_for(u)
+        if h is not None and h.waits and h.enabled and not h.held():
+            rt.after_recovered(h, label)
     steps = []
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
@@ -1736,7 +1742,7 @@ def can_push() -> bool:
 
 
 def push_undo(message: str = "Hindsight jump") -> bool:
-    """Put the state after a jump on Blender's undo stack (Object Mode only)."""
+    """Put the state after a jump on Blender's undo stack, whatever the mode (see _push_jump)."""
     if bpy.app.background:
         return PUSH_IN_BACKGROUND[0]
     try:
@@ -1748,6 +1754,23 @@ def push_undo(message: str = "Hindsight jump") -> bool:
     except Exception as e:
         log.error_once(("undo_push", str(e)), f"could not add the jump to Blender's undo: {e}", e)
         return False
+
+
+def mark_changed() -> None:
+    """Blender takes the file as changed and asks before it closes. A jump does that with its entry on
+    Blender's undo, unless it got none. With no undo steps allowed a push marks the file and adds nothing."""
+    if bpy.data.is_dirty:
+        return
+    prefs = bpy.context.preferences
+    steps, unsaved = prefs.edit.undo_steps, prefs.is_dirty
+    try:
+        prefs.edit.undo_steps = 0
+        bpy.ops.ed.undo_push(message="Hindsight")
+    except Exception as e:
+        log.error_once(("mark_changed", str(e)), f"could not mark the file as changed: {e}", e)
+    finally:
+        prefs.edit.undo_steps = steps
+        prefs.is_dirty = unsaved
 
 
 def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
@@ -2078,8 +2101,9 @@ def jump_ended(meshes: dict) -> None:
     """#500: what is on screen where a jump or drag ends and no step has is nobody's change: the next comparison starts
     from it. Only what it touched is read. meshes: as in note_jump."""
     rt = _rt()
-    with rt.suspended():
-        bpy.context.view_layer.update()     # names what else changed (see touched)
+    if not rt.IN_HANDLER[0]:                # Blender is evaluating the frame then: 4.2 crashes (see _remove_object, too)
+        with rt.suspended():
+            bpy.context.view_layer.update()     # names what else changed (see touched)
     uids, TOUCHED[0] = tracked_uids() & (TOUCHED[0] | set(_DIRTY)) | hidden_otherwise(), None
     for uid in uids:
         _JUMP_LEFT.pop(uid, None)
