@@ -491,9 +491,11 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
                 rt.ensure_state(ob, refresh=True)
                 if read is not None:
                     read.add(uid)
-            _MESH_OF[uid] = ptr
             if not UNDOING[0] and (hu := rt.reg().history_for(uid)) is not None:
+                if mine is not None and mine.counts and uid in _MESH_OF and uid not in hu.loose and uid not in _STRAYED:
+                    hu.note(uid, mine)
                 hu.note(uid, rt._STATES[uid])       # at this place its state can be of either mesh
+            _MESH_OF[uid] = ptr
         owners[ptr] = uid
     owned = set(owners.values())
     # D190: a user whose mesh another object records has a stale state of it, so owning it again (D187) reads it
@@ -1808,7 +1810,8 @@ def _jump_matches(j, seen: dict) -> bool:
         return False
     for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
-        if ob is None and uid in other_side_only:
+        if ob is None and uid in other_side_only and all(rt._plays_alone(rt.reg().histories[i], min(c[:2]), max(c[:2]))
+                                                         for i, c in j["hists"].items() if uid in rt.reg().histories[i].members):
             continue                    # deleted or joined on this side: no mesh to compare, its history goes along
         if ob is not None and not _written(ob, written).users:
             continue                    # the jump went on to another mesh and nobody uses this one: undo may leave it as it is
@@ -1844,11 +1847,13 @@ def _on_undo(direction: str):
     rt = _rt()
     left, queued = _left_crossed(direction), set(_SWITCHES)
     _JUMP_LEFT.clear()                      # another place: what is there is looked at below
+    was = dict(rt._STATES)
     UNDOING[0] = True
     try:
         _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
     finally:
         UNDOING[0] = False
+    reread = {u for u, s in rt._STATES.items() if u in was and was[u] is not s}
     for uid in set(_SWITCHES) - queued:
         del _SWITCHES[uid]      # D207, #500: Blender's undo changed this mesh, not the user: no step, wherever the cursor goes
     seen = {}
@@ -1912,6 +1917,8 @@ def _on_undo(direction: str):
         if at is not None:
             # #630: back, but its state is of the place `at`: its values are taken to the cursor, its mesh is known by its sums
             st.values = _values_here(h, uid, at, st.values) or vals
+            stray[uid] = st if mesh_step is None else _after(st, mesh_step)
+        elif uid in reread and h is not None:       # read from the mesh on screen: that says nothing about the place
             stray[uid] = st if mesh_step is None else _after(st, mesh_step)
         if h is not None:
             if not st.values and not rt._scene_history(h):

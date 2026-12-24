@@ -23,7 +23,7 @@ SHAPES = [0]
 KINDS = ("move", "scale", "dup", "delete", "join", "stroke", "parent", "scene", "undo", "undo", "redo")
 SEVERAL = ("undo", "undo 2", "undo 2", "undo 3", "redo", "redo 2")
 MESHES = ("move", "stroke", "mesh", "subdivide", "delete")
-KNOWN = 34          # of test_undo_of_several_at_once_ends_at_the_place_it_shows
+KNOWN = 21          # of test_undo_of_several_at_once_ends_at_the_place_it_shows
 
 
 def steps():
@@ -197,6 +197,9 @@ def one_edit_more(rnd, everywhere, kinds=("stroke", "move")):
     now, picture = steps(), screen()
     lost = [u for u, v in kept.items() if now.get(u, [])[:len(v)] != v]
     more = sum(s not in old for v in now.values() for s in v)
+    # #157: a change of mesh is the values and the switch, one step to the user
+    more -= sum(len(h.entries) > 1 and h.entries[-2].seq not in old and datarec._switch_of(h, len(h.entries) - 1, len(h.entries) - 2)
+                for h in runtime._REG.histories.values())
     if lost or more != 1:
         return f"{kind}: {more} steps more, lost steps in {len(lost)} histories"
     end = len(runtime._groups(runtime._visible_uids())) if everywhere else len(runtime.history_of(C.object).entries)
@@ -490,6 +493,37 @@ def test_undo_of_several_at_once_ends_at_the_place_it_shows():
     worse += [w for w in bad if "raised: " in w]
     print(f"GENERATOR 3: {len(bad)} of {hi - lo} wrong (#632: {KNOWN} known), {len(worse)} never allowed")
     assert not worse and len(bad) <= KNOWN, "\n" + "\n".join(worse + bad)
+
+
+def test_an_edit_after_undo_over_a_change_of_mesh_starts_from_the_mesh_on_screen():
+    """#632: the slider to the end, then undo back over the change of mesh: Hindsight read the mesh on screen for a place
+    it isn't of, and the next stroke was recorded from the wrong mesh"""
+    wrong = []
+    for kinds, to_end, back, edit in ((("stroke", "subdivide", "mesh"), True, 3, "stroke"), (("stroke",), False, 1, "mesh"),
+                                      (("stroke", "mesh"), True, 2, "stroke"), ((), True, 0, "mesh")):
+        H.fresh()
+        H.make_mesh(8, "A")
+        datarec.set_file_tracked(True)
+        C.scene.hindsight.use_global = False
+        rnd = random.Random(1)
+        with mock.patch.object(datarec, "PUSH_IN_BACKGROUND", [True]), mock.patch.object(
+                datarec, "push_undo", lambda message="Hindsight jump": bool(bpy.ops.ed.undo_push(message=message))):
+            C.view_layer.update()
+            bpy.ops.ed.undo_push(message="Add")
+            datarec.finish_operation("Add")
+            for kind in kinds:
+                assert act(kind, rnd), kind
+                C.view_layer.update()
+            if kinds:
+                runtime.global_goto(C, len(runtime._groups(runtime._visible_uids())) if to_end else 0, True)
+                C.view_layer.update()
+                runtime._tick_once()
+                datarec.finish_operation("Select")
+                several("undo", back)
+                C.view_layer.update()
+            if bad := one_edit_more(rnd, False, (edit,)):
+                wrong.append(f"{kinds}, {back} back, {bad}")
+    assert not wrong, wrong
 
 
 def test_a_state_is_never_written_in_part_into_a_mesh_of_other_counts():
@@ -908,6 +942,7 @@ if __name__ == "__main__":
     H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_an_edit_after_several_undos_of_a_deleted_object_cuts_only_what_was_undone)
     H.run(test_undo_of_several_at_once_ends_at_the_place_it_shows)
+    H.run(test_an_edit_after_undo_over_a_change_of_mesh_starts_from_the_mesh_on_screen)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
     H.finish()
