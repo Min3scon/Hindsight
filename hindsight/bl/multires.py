@@ -28,6 +28,7 @@ from .prefs import value as _pref
 _PLAIN: set = set()       # uids paused without the modifier: one found on them since was added while paused
 _BASE: dict = {}          # object uid -> (raw blob digest, compressed blob array) at the start of the visit
 _LEVEL: dict = {}         # object uid -> (levels, sculpt_levels, render_levels) seen while sculpting
+_MESH: dict = {}          # object uid -> session_uid of the mesh _BASE was read from when the visit began
 _PENDING: dict = {}       # uid -> time the visit began; its baseline is read again at the first tick after SETTLE
                           # seconds: Sculpt Mode adds its own layers to the mesh after its first update, which is
                           # not a change of the sculpt
@@ -205,16 +206,25 @@ def hash_of(raw: bytes) -> bytes:
     return h.digest()
 
 
+def _on_new_mesh(uid) -> bool:
+    """Paused only because its change of mesh isn't recorded: the next visit that changes something records both."""
+    from . import runtime
+    return runtime.is_paused(uid) and runtime._REG.history_for(uid).enabled
+
+
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
-    if (uid in _BASE or uid in _PLAIN) and runtime.is_paused(uid):
-        return                         # compared with the mesh as it was when the recording was paused
+    if runtime.is_paused(uid):
+        if (uid in _BASE or uid in _PLAIN) and not _on_new_mesh(uid):
+            return                     # compared with the mesh as it was when the recording was paused
+        _PLAIN.discard(uid)
     raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
+    _MESH[uid] = obj.data.session_uid
     _PENDING[uid] = __import__("time").time()
 
 
@@ -273,8 +283,13 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     base = _BASE.get(uid)
     st = runtime._STATES.get(uid)
     added = uid in _PLAIN and active(obj) and st is not None and bool(st.counts)
-    if uid is None or (base is None and not added) or runtime.is_paused(uid):
+    if uid is None or (base is None and not added):
         return None
+    came = None
+    if runtime.is_paused(uid):
+        if base is None or not _on_new_mesh(uid) or _MESH.get(uid) != obj.data.session_uid:
+            return None
+        came = _snap(obj, base[1])
     raw = _mesh_bytes(obj)
     digest = hash_of(raw)
     if not added and digest == base[0]:
@@ -287,6 +302,9 @@ def end_visit(obj, label: str = "Multires Sculpt"):
                 before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
+    if came is not None:               # runtime.commit makes the change of mesh a step of its own before this one
+        runtime._CAME[uid] = obj.data.as_pointer(), came
+        runtime._NATIVE_PENDING.discard(uid)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
     st = runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
     h = runtime.history_of(obj)
@@ -314,6 +332,8 @@ def tick(obj) -> None:
         del _PENDING[uid]
         raw = _mesh_bytes(obj)
         _BASE[uid] = (hash_of(raw), pack(raw))
+    if _on_new_mesh(uid) and _MESH.get(uid) != obj.data.session_uid:
+        begin_visit(obj)               # it got the mesh in Sculpt Mode
     now = (m.levels, m.sculpt_levels, m.render_levels)
     if now != _LEVEL[uid]:
         end_visit(obj)
