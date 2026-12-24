@@ -527,6 +527,13 @@ def on_save_pre(*args, turning_off=False) -> None:
         return
     runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
     runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
+    if not (runtime._SUSPEND[0] or runtime.stroke_running() or runtime.datarec._operation_running(
+            own=not runtime._DRAGGED)):       # half a drag is no step, nor half a drag of the slider, which is made in Python (#500)
+        try:
+            bpy.context.view_layer.update()     # Ctrl+S in the moment a stroke ends: its update hasn't come yet
+            runtime.commit_waiting()
+        except Exception as e:
+            guard.fail("saving", e, "could not record the last change before saving")
     runtime.drop_unused_uids()
     drop_default_settings()
     _FALLBACK["kept"] = False
