@@ -72,7 +72,8 @@ def child(role, path):
         a.data = b.data.copy()
         a.name = "A2"
         bpy.context.collection.objects.link(a)
-    bpy.ops.wm.save_as_mainfile(filepath=path)
+    how = {"compress": False} if "badname" in path else {}         # that test looks for a name in the bytes
+    bpy.ops.wm.save_as_mainfile(filepath=path, **how)
     assert persistence.TEXT_NAME in bpy.data.texts, "no history in the file: proves nothing"
     if role not in ("copy", "removed"):
         assert a.get(idmap.UID_PROP) is None, "has its id already: proves nothing"
@@ -379,7 +380,7 @@ def test_a_name_that_is_not_utf8():
     path = crash("one", os.path.join(TMP, "badname.blend"))
     with open(path, "rb") as fh:
         raw = fh.read()
-    assert raw.count(b"MECcc") == 1, "the name isn't in the file: proves nothing"
+    assert raw.count(b"MECcc") == 1, f"the name is {raw.count(b'MECcc')} times in the file ({raw[:7]}): proves nothing"
     st = os.stat(path)
     rec = persistence.journal_path(path, False)
     # the record knows the file by a sample of its bytes, so the name is damaged and the record told of it
