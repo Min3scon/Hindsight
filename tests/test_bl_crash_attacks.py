@@ -26,13 +26,21 @@ bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
 """
 
 
+STEP = History.step      # without a planted error
+
+
 # ------------------------------------------------------------------ what is in every step
 def digest():
     """{number of a step: (its object, name, everything in it)} of every step there is."""
     out = {}
     for h in runtime.reg().all():
         for i, e in enumerate(h.entries):
-            step = h.step(i)
+            step = STEP(h, i)
+            if step is None and not (e._bc and runtime.is_wall(e._bc[0])):
+                step = e.load()     # the slider can't get there, it is in the file all the same
+            if step is None:        # a wall holds nothing
+                out[e.seq] = (tuple(h.members), "wall", "")
+                continue
             data = runtime.step_to_bytes(step, runtime.JOURNAL_CODEC, 0)
             out[e.seq] = (tuple(h.members), step.label, hashlib.sha1(data).hexdigest())
     return out
@@ -158,6 +166,9 @@ def attack(role, ops, plant=T.failing, bad="A"):
     try:
         T.opened(path)
         assert any(h.waits for h in runtime.reg().all()), "nothing waits: proves nothing"
+        error.stop()
+        was = digest()          # what is in the steps, and not only that they are there
+        error.start()
         for op in ops:
             before = W.by_object()
             cut = set()
@@ -242,6 +253,9 @@ def attack(role, ops, plant=T.failing, bad="A"):
             if n not in touched and n in bpy.data.objects:
                 bpy.context.view_layer.objects.active = bpy.data.objects[n]
                 runtime.goto(bpy.context, W.end())
+        now = digest()
+        if other := [s for s in was if s in now and now[s][1:] != was[s][1:]]:
+            out.append(f"{len(other)} steps have another content")
         try:
             T.shapes(first, touched)
         except AssertionError as e:
@@ -314,6 +328,26 @@ def test_a_change_that_is_not_simply_recorded_is_told():
         guard.reset()
 
 
+def test_only_a_failed_recording_is_told_and_once():
+    said, told = [], runtime._TOLD
+    told[:] = "", 0.0, False
+    try:
+        with mock.patch.object(runtime.log, "warn", lambda x: said.append(x) if "may not be recorded" in x else None):
+            for name, where in (("overlay", "draw"), ("morph", "stroke"), ("saving", "journal error on save")):
+                guard.fail(name, ValueError("planted"), where)
+            assert not said, said
+            for name, where, start in (("recorder", "on_depsgraph", "Recording failed"), ("datarec", "", "Recording other data"),
+                                       ("adapter:rna", "capture", "Recording transforms"),
+                                       ("saving", "could not record the last change before saving", "Saving history failed")):
+                for _ in range(3):
+                    guard.fail(name, ValueError("planted"), where)
+                assert len(said) == 1 and said.pop().startswith(start), (name, said)
+                assert told[2], "never put in the status bar"
+    finally:
+        guard.reset()
+        told[:] = "", 0.0, False
+
+
 def test_a_history_without_members_does_not_stop_the_comparison():
     """A join leaves one behind; a file changed outside is still noted as it is now."""
     path = os.path.join(T.TMP, "outside.blend")
@@ -332,6 +366,19 @@ def test_a_history_without_members_does_not_stop_the_comparison():
           mock.patch.object(runtime, "_journal", lambda kind, d, *a: (noted.append(d), journal(kind, d, *a)))):
         T.opened(path)
     assert [d for d in noted if "file_at" in d], noted
+
+
+def test_a_change_of_another_object_puts_no_wall_behind_steps_that_wait():
+    path = W.left("kept global")
+    with broken("A"):
+        T.opened(path)
+        bpy.ops.wm.save_mainfile()
+        T.opened(path)
+        h = runtime.history_of(bpy.data.objects["A"])
+        n = len(h.entries)
+        assert h.waits and h.stuck is None and runtime.use_global()
+        T.strokes(bpy.data.objects["B"], 1)
+        assert len(h.entries) == n and h.waits, (n, len(h.entries), h.waits)
 
 
 if __name__ == "__main__":
