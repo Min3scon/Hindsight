@@ -36,12 +36,11 @@ import common as C
 
 def _open_saved(d, no_steps=False):
     """A saved file, opened: Blender's undo stack starts clean and full (operators run by a script don't push).
-    The save records the change from the Cube to the sphere; no_steps: that step is made and cleared before it."""
-    C.fresh_sphere(d, segments=24, rings=12)
+    The save records the change from the Cube to the sphere; no_steps: a file that holds no step."""
     if no_steps:
-        yield 1.5
-        with d.override():
-            bpy.ops.hindsight.reset_all("EXEC_DEFAULT")
+        C.open_plain_sphere(d, segments=24, rings=12)
+        return
+    C.fresh_sphere(d, segments=24, rings=12)
     path = os.path.join(d.out, "scene.blend")
     with d.override():
         bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -133,7 +132,7 @@ def run(d):
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
-    yield from _open_saved(d, no_steps=case == "sculpt" and not cube)
+    _open_saved(d, no_steps=case == "sculpt" and not cube)
     yield 1.0
     if case == "sculpt":
         d.check("the history starts with " + ("the Cube" if cube else "Blob"), bool(_steps()) == cube, _steps())
