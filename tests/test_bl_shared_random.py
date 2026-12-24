@@ -137,7 +137,7 @@ class Session:
     def wrong(self, kind, what):
         self.found.setdefault(kind, f"{what}, after {self.done}")
 
-    def made(self, act):
+    def made(self, act, who=None, to=None):
         """The person changed something: what is shown now is what the meshes have."""
         now = {}
         for name, o in here().items():
@@ -147,9 +147,14 @@ class Session:
             self.mesh[name] = m
             now[m] = shape(o)
             self.shapes[m].add(now[m])
+        # a change made further back takes away the later steps of its own object only: the others still have theirs ahead
+        hit = here().get(to or who)
+        hit = hit.data.name if hit and (act in MESH + ("join",) or act == "move" and hit.data.users < 2) else None
         for name, m in self.mesh.items():
-            if m in now and (act not in OTHER or act in ("link", "join") or at_end() or name not in self.last):
+            if m in now and (m == hit or act in OTHER and at_end()):
                 self.last[name] = now[m]
+            elif m in now and (name not in self.last or act == "link" and name == who):   # what the mesh's other users end with
+                self.last[name] = next((self.last[n] for n, k in self.mesh.items() if k == m and n != name and n in self.last), now[m])
 
     def judge(self):
         """The shapes against what the meshes really had."""
@@ -261,7 +266,7 @@ class Session:
                 for name, o in here().items():
                     if before.get(name, shape(o)) != shape(o):
                         self.wrong("last", f"{act} changed the mesh of {name}")
-            self.made(act)
+            self.made(act, who, to)
         elif act in ("undo", "redo") and at_end():
             self.last.update({n: shape(o) for n, o in here().items()})
         if PLANT in ("vertex", "old") and act in SLIDER and here():
