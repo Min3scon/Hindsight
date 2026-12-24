@@ -50,7 +50,7 @@ FIXED = {
 # How many sessions have a smaller fault of #499 today (no step, two steps, another shape at the end, a refusal): one more is
 # a new fault. The rest is never right: a shape the mesh never had, steps out of reach, an error. HS_SEEDS with no number
 # here is only printed.
-TODAY = {"fixed": 5, "0-7": 2}
+TODAY = {"fixed": 4, "0-7": 2, "0-19": 4}
 CONTROL = {"0-7": 0, "0-99": 5}             # nothing shared (HS_ALONE=1); one of the 5 is stopped by an error
 PLAYED = {"0-7": 0, "0-99": 11}             # the same with HS_PLAY=1 (#607: the steps of an object without one in the file)
 
