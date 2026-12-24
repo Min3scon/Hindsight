@@ -958,7 +958,7 @@ def _shared_owner(obj, uid):
 
 # #597: a step's difference is only applied to the state it was made against. While _STATES[uid] is the mesh another
 # user of it (or Blender's undo) left, the state uid's own history left at its cursor is kept here:
-# uid -> (history uid, MeshState, or None: not known, the file was saved without it)
+# uid -> (history uid, MeshState, or None: not known, the file was saved without it, session_uid of its mesh)
 _OWN: dict = {}
 OWN_UNKNOWN_TEXT = ("'{obj}' shares its mesh, and the file doesn't hold the shape its steps start from: they stay in the "
                     "list, but the mesh wasn't changed")
@@ -981,7 +981,14 @@ def keep_own(uid) -> None:
     h, st = _own_steps(uid), _STATES.get(uid)
     if h is not None and st is not None and st.counts and not _kept(uid):
         s = st.to_snapshot()
-        _OWN[uid] = (h.uid, MeshState(s.counts, s.arrays))
+        ob, ptr = find_object(uid), datarec._MESH_OF.get(uid)       # Ctrl+L: ob can use another mesh by now
+        me = next((m for m in bpy.data.meshes if m.as_pointer() == ptr), None) or getattr(ob, "data", None)
+        _OWN[uid] = (h.uid, MeshState(s.counts, s.arrays), getattr(me, "session_uid", None))
+
+
+def _own_here(ob, uid) -> bool:
+    """Is uid's state kept, known, and of the mesh ob uses now? Only that mesh may be written with it."""
+    return ob is not None and _kept(uid) and _OWN[uid][1] is not None and ob.data.session_uid == _OWN[uid][2]
 
 
 def _back_to_own(uid, st) -> bool:
@@ -1020,7 +1027,7 @@ def walk_own(h, pos: int, keep: bool = True) -> None:
             h.goto(pos, kept, join_hook=_join_hook, final=False)
         h.loose = loose
         if h.cursor != pos:
-            _OWN.update((m, (h.uid, None)) for m in kept)      # it stopped on the way: not known any more
+            _OWN.update((m, (h.uid, None, None)) for m in kept)      # it stopped on the way: not known any more
     h.cursor = pos
 
 
@@ -1079,7 +1086,7 @@ def _show_newest(uids, final: bool, meshes: dict, ends: bool) -> None:
             key = (1, before[-1]) if before else (0, -at[0][1])
             n, end = n + 1, end and h.cursor == len(h.entries)
             best = max(best or (key, u, o), (key, u, o), key=lambda x: x[0])
-        if n > 1 and (end or not ends) and _kept(best[1]):
+        if n > 1 and (end or not ends) and _own_here(best[2], best[1]):
             _show_own(best[2], best[1], _STATES[best[1]], final, meshes)
 
 
@@ -1095,7 +1102,7 @@ def own_after_load() -> None:
             by.setdefault(o.data.name, []).append((seqs[-1] if seqs else -1, u, h.uid))
     for users in by.values():
         for _s, u, hid in sorted(users)[:-1]:
-            _OWN[u] = (hid, None)
+            _OWN[u] = (hid, None, None)
 
 
 def _take_mesh(uid, owner) -> None:
@@ -2114,7 +2121,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"]
     for m in states:
-        if _kept(m) and own_state(m) is not None:
+        if _own_here(find_object(m), m):
             _show_own(find_object(m), m, states[m], final, meshes)
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
@@ -2188,6 +2195,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
+        for m in part:                  # #597: back on the mesh its kept state is of, before that mesh's steps are crossed
+            if m in states and _own_here(find_object(m), m):
+                _show_own(find_object(m), m, states[m], final, meshes)
     for m, keys in changes.items():
         if (o := find_object(m)) is not None and o.type == "MESH" and datarec.split_keys(keys)[0]:
             _others_take(o, m)

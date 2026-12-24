@@ -82,8 +82,13 @@ def test_1_first_object_deleted():
     assert not bad, f"(asked, stopped at, mesh off by) {bad}"
 
 
-def test_2_linked_to_another_mesh():
+def linked_to_another_mesh(who, own_step):
     a, b, c, shapes = two_lists()
+    b = {"kept": b, "shown": a}[who]            # the object with the older stroke, or the one with the newest
+    if own_step:                                # the other mesh is recorded by its own object
+        stroke(c, 3, [])
+        H.enter(c, "OBJECT")
+        datarec.finish_operation("Object Mode")
     before = co(c)
     select(c, b)
     bpy.ops.object.make_links_data(type="OBDATA")
@@ -92,6 +97,22 @@ def test_2_linked_to_another_mesh():
     bad = walk(b, [*shapes, before])
     d = off(c, [before])
     assert not bad and not d, f"the other object's mesh is off by {d:.4f}; (asked, stopped at, mesh off by) {bad}"
+
+
+def test_2_linked_to_another_mesh():
+    linked_to_another_mesh("kept", False)
+
+
+def test_2_with_the_newest_stroke():
+    linked_to_another_mesh("shown", False)
+
+
+def test_2_kept_onto_a_recorded_mesh():
+    linked_to_another_mesh("kept", True)
+
+
+def test_2_newest_onto_a_recorded_mesh():
+    linked_to_another_mesh("shown", True)
 
 
 def test_3_a_stroke_on_the_older_one_after_opening():
@@ -115,6 +136,7 @@ def test_4_kept_states_are_saved():
 
 
 if __name__ == "__main__":
-    for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh,
+    for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh, test_2_with_the_newest_stroke,
+              test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
               test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved):
         H.run(t)
