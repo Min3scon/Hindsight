@@ -2474,6 +2474,7 @@ RECOVERED_START = "Blender closed unexpectedly. "
 RECOVERED_TEXT = RECOVERED_START + "{} brought back. " + SAVE_TO_KEEP + "{}."
 RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
                         + SAVE_TO_KEEP + "{}.")
+NOWHERE_TEXT = "{} kept, but can't be shown: the object isn't in this file as it was saved. " + SAVE_TO_KEEP + "{}."
 LEFT_START = "This file was closed without saving. "
 LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
 FOUND_TEXT = "{} found and brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
@@ -2483,6 +2484,17 @@ def _brought_back(seqs: set, of: str = "") -> tuple:
     """The words for these steps, counted as the slider counts them: one operation on several objects is one."""
     n = len({globaltl._group_key(e) for h in _REG.all() for e in h.entries if e.seq in seqs})
     return (f"1 unsaved step{of} was", "it") if n == 1 else (f"{n} unsaved steps{of} were", "them")
+
+
+def say_nowhere(seqs: set) -> set:
+    """#607: the steps among these whose object isn't in the file (added after the save), or can't be told. They stay in the
+    history, and nobody is told that they came back. With the scene recorded its own steps bring an object."""
+    if any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
+        return set()
+    gone = {e.seq for h in _REG.all() if not any(idmap.find(m) for m in h.members) for e in h.entries if e.seq in seqs}
+    if gone:
+        _tell("WARNING", NOWHERE_TEXT.format(*_brought_back(gone)))
+    return gone
 
 
 def _tell(sev: str, text: str) -> None:
