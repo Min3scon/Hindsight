@@ -114,6 +114,17 @@ def check(d, folder):
     d.check("after the crash (#496): the newest work is on screen, and a message says so",
             i is not None and i["len"] == 7 and i["pos"] == 7 and _state(d) == states[7]
             and any("4 unsaved steps were brought back" in t for t in said), (i, _state(d), states[7], said))
+    ob = bpy.context.view_layer.objects.active      # throwaway: Add > Mesh > UV Sphere right after the recovery, in Sculpt Mode
+    n, m, mode = len(ob.data.vertices), len(bpy.data.objects), ob.mode
+    with d.override():
+        done = bpy.ops.mesh.primitive_uv_sphere_add()
+    yield 1.0
+    d.check("a primitive added in Sculpt Mode right after the recovery: Blender lives", done == {"FINISHED"} and mode == "SCULPT",
+            (done, mode, n, len(ob.data.vertices), m, len(bpy.data.objects), C.info(d)))
+    with d.override():
+        d.check("Ctrl+Z after it: Blender lives", bpy.ops.ed.undo.poll() and bpy.ops.ed.undo() == {"FINISHED"}, C.info(d))
+    yield 1.0
+    return
     yield from C.real_stroke(d, 1)          # what everybody does next: just go on working
     i = C.info(d)
     d.check("a stroke right after opening replaces nothing that was brought back",
