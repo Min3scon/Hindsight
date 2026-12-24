@@ -139,7 +139,9 @@ def test_delete_earlier_steps_past_the_saved_step():
 
 
 # D78, #637: going back past the saved state and recording there replaces the steps that lead to the file's mesh. In a
-# window the mesh goes back through them and the new steps take their place; in the background they wait
+# window the mesh goes back through them and the new steps take their place; in the background they wait. Every session
+# here is killed: one that is closed without saving stays as saved (test_bl_crash_branch, closed_without_saving)
+@mock.patch.object(persistence, "_left", lambda: None)
 def test_new_branch_below_the_saved_step():
     from tests.test_bl_crash_branch import opened
     setup()
