@@ -27,7 +27,7 @@ import time
 
 import numpy as np
 
-from hindsight.core import persist
+from hindsight.core import journal, persist
 from hindsight.core.journal import Journal
 from hindsight.core.registry import Registry
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
@@ -431,8 +431,8 @@ def test_journal_cut_at_every_byte():
 
 
 def test_damaged_journal_reads_a_prefix():
-    """Bit flips and zero-filled stretches: reading stops at the first damaged record, never reads a
-    damaged record as a good one, and replay of what is read is consistent."""
+    """Bit flips and zero-filled stretches: a damaged record is never read as a good one, the good ones after it are
+    read (#646), and replay of what is read is consistent."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
         s, data = realistic_session(d)
@@ -452,10 +452,81 @@ def test_damaged_journal_reads_a_prefix():
                     b[i] ^= 1 << rng.randrange(8)
             with open(path, "wb") as fh:
                 fh.write(bytes(b))
-            recs = Journal(path).read()
-            assert recs == full[:len(recs)], f"trial {trial}: a damaged record was read"
+            j = Journal(path)
+            recs = j.read()
+            left = iter(full)
+            assert all(r in left for r in recs if r[0] != "DAMAGED"), f"trial {trial}: a damaged record was read"
+            recs += journal.damaged(j.cut)
+            j.close()
             errors += check_replay(file_bytes, meshes, recs, f"trial {trial}")[0]
         assert not errors, "\n".join(errors[:10])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _damaged_all(s, data, places, one):
+    """The record with each of places damaged (a list of (offset, bytes)): what is wrong with what comes back. one:
+    one byte, so two of the three objects come back complete."""
+    file_bytes, meshes = s.file
+    path = os.path.join(s.folder, "hurt.hsj")
+    whole = persist.registry_from_bytes(file_bytes)
+    persist.replay(whole, Journal(s.jpath).read())
+    want = {u: [e.seq for e in h.entries] for u, h in whole.histories.items()}
+    errors, costs = [], {}
+    for place in places:
+        b = bytearray(data)
+        for at, new in place:
+            b[at:at + len(new)] = new
+        with open(path, "wb") as fh:
+            fh.write(b)
+        where = "damage at " + ", ".join(str(at) for at, _n in place)
+        j = Journal(path, keep=True)
+        recs = j.read() + journal.damaged(j.cut)
+        j.close()
+        if bytes(b) != data:
+            if not j.copy or open(j.copy, "rb").read() != bytes(b):
+                errors.append(f"{where}: the damaged record is not kept")
+            else:
+                os.remove(j.copy)
+        bad, reg = check_replay(file_bytes, meshes, recs, where)
+        errors += bad
+        got = {u: [e.seq for e in h.entries] for u, h in reg.histories.items()}
+        short = [u for u in want if got.get(u) != want[u]]
+        errors += [f"{where}: steps of {u} that aren't its own" for u in short if got[u] != want[u][:len(got[u])]]
+        told = getattr(reg, "replay_report", {}).get("damaged")
+        if bytes(b) != data and not told:
+            errors.append(f"{where}: nothing told")
+        if one and len(short) > 1:
+            errors.append(f"{where}: {len(short)} objects lost steps")
+        costs[len(short)] = costs.get(len(short), 0) + 1
+    print("    places by number of objects that lost steps:", costs)
+    return errors
+
+
+def test_one_damaged_byte_costs_one_object():
+    """#646: every byte of the record of a crash changed once: the steps of the other objects come back, the hurt one
+    has those before the damage, it is said, and the damaged record is kept."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        s = Session(d)
+
+        ms = [c * 16 for c in "ABC"]
+        for m in ms:
+            s.add(m)
+            s.stroke(m)
+        s.save()
+        for _ in range(2):
+            for m in ms:
+                s.stroke(m)
+        s.journal.flush()
+        data = open(s.jpath, "rb").read()
+        n = len(data)
+        errors = _damaged_all(s, data, [[(i, bytes([data[i] ^ x]))] for i in range(n) for x in (0xFF, 1 << i % 8)], True)
+        rng = random.Random(3)
+        errors += _damaged_all(s, data, [[(i, bytes(min(100, n - i)))] for i in range(0, n, 7)], False)
+        errors += _damaged_all(s, data, [[(i, bytes([data[i] ^ 0xFF])) for i in rng.sample(range(n), 2)]
+                                         for _ in range(1500)], False)
+        assert not errors, f"{len(errors)} of {n} bytes and more:\n" + "\n".join(errors[:12])
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -793,6 +864,7 @@ def test_random_sessions():
 TESTS = [
     test_journal_cut_at_every_byte,
     test_damaged_journal_reads_a_prefix,
+    test_one_damaged_byte_costs_one_object,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
     test_journal_of_another_save_is_not_replayed,

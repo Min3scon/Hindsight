@@ -57,6 +57,9 @@ UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {t
 HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
+DAMAGED_TEXT = ("Part of the crash record is damaged. Steps {obj}from the interrupted session could not be brought back "
+                "from the damage on; everything else is back. {kept}")
+DAMAGED_KEPT_TEXT = "The damaged record is kept as {name}"
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
@@ -926,11 +929,7 @@ def on_save_post_fail(*args) -> None:
 def _read_record(path) -> list:
     if not os.path.isfile(path):
         return []
-    j = Journal(path, keep=True)
-    try:
-        return j.read()
-    finally:
-        j.close()
+    return journal.headers(path, payloads=True)      # only reads: opening it cuts a damaged end off (#646)
 
 
 def _pick_record(path, reg, older_here, older_there) -> None:
@@ -1221,9 +1220,10 @@ def _report_load(reg) -> None:
                          f"it is saved as format {persist.FORMAT_VERSION} from now on")
 
 
-def _report_replay(reg) -> None:
+def _report_replay(reg, copy=None) -> None:
     """Sidebar notes for steps crash recovery had to leave out (persist.replay says which)."""
-    for uid, n in (getattr(reg, "replay_report", None) or {}).get("stopped", {}).items():
+    report = getattr(reg, "replay_report", None) or {}
+    for uid, n in [*report.get("stopped", {}).items(), *((u, None) for u in report.get("damaged", ()))]:
         h = reg.histories.get(uid)
         obj = None
         for m in (h.members if h is not None else []):
@@ -1231,6 +1231,10 @@ def _report_replay(reg) -> None:
             if ob is not None:
                 obj = ob.name
                 break
+        if n is None:
+            _note("WARNING", DAMAGED_TEXT.format(
+                obj=f"of '{obj}' " if obj else "", kept=DAMAGED_KEPT_TEXT.format(name=copy) if copy else "").strip())
+            continue
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
 
@@ -1350,9 +1354,10 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                recs = recs + journal.damaged(j.cut)
                 with contextlib.suppress(Exception):        # only a message: the steps here come back without it
                     elsewhere = _unsaved_elsewhere(path, reg)
-                if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
+                if persist.journal_belongs(reg, recs) and any(r[0] in ("SAVE", "DAMAGED") for r in recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
@@ -1363,7 +1368,7 @@ def on_load_post(*args) -> None:
                     j.append("META", {"resync": True, "s": _J["sid"]})
                     j.flush(fsync=False)
                     kept = True
-                    _report_replay(reg)
+                    _report_replay(reg, j.copy)
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
