@@ -216,7 +216,8 @@ def run_one(tag, exe, scenario, args, zip_path, timeout, background, geometry, o
             code = "timeout"
     dt = time.time() - t0
     res_path = out / "result.json"
-    res = json.loads(res_path.read_text()) if res_path.is_file() else {"ok": False, "error": "no result.json"}
+    text = res_path.read_text() if res_path.is_file() else ""       # empty: an older driver, ended while it wrote
+    res = json.loads(text) if text.strip() else {"ok": False, "error": "no result.json"}
     res["exit_code"] = code
     res["seconds"] = round(dt, 1)
     res_path.write_text(json.dumps(res, indent=1))

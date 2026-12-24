@@ -260,8 +260,10 @@ def _finish(error=None):
            "notes": D.notes, "error": error, "blender": bpy.app.version_string,
            "scenario": os.path.basename(SPEC.get("scenario", "")), "date": time.strftime("%Y-%m-%dT%H:%M:%S"),
            "seconds_in_blender": round(time.time() - D.t0, 1)}
-    with open(os.path.join(OUT, "result.json"), "w", encoding="utf-8") as fh:
+    path = os.path.join(OUT, "result.json")
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(res, fh, indent=1, default=str)
+    os.replace(path + ".tmp", path)         # whole or not there: Blender can be ended on purpose at any time
     D.log("finished ok=%s" % res["ok"])
     if D.args.get("keep_open") == "1":
         return

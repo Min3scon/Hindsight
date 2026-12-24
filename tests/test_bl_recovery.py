@@ -1044,6 +1044,21 @@ def recorded_file(everyone):
     click("A")
 
 
+# expected to fail on 4.2 only, #611: Blender makes a brush when a jump enters Sculpt Mode, and the next click records it
+# as a step if everything's history is on. 0 for everyone once that is right (the two tests below are red then, too)
+BRUSH = int(bpy.app.version < (4, 3))
+
+
+def brush_steps(before):
+    """How many steps came since before (sequence numbers); each has to hold Blender's new brush and nothing else"""
+    new = [(h, i) for h in runtime._REG.all() for i, e in enumerate(h.entries) if e.seq not in before]
+    for h, i in new:
+        held = {k: c for r in h.step(i).records for k, c in r.changes.items()}
+        kinds = [now[0] for k, (_was, now) in held.items() if k.startswith("@ls:")]
+        assert kinds == ["brushes"] and all(k.startswith(("@ls:", "@dna:", "@inv:")) for k in held), (kinds, list(held))
+    return len(new)
+
+
 def test_a_click_after_a_recovery_makes_no_step():
     """#605: the file is recorded, so every click compares every object. Nothing was changed: no step, no jump"""
     for everyone, shown, where in ((e, s, w) for e in (False, True) for s in (False, True) for w in ("A", "B")):
@@ -1061,7 +1076,9 @@ def test_a_click_after_a_recovery_makes_no_step():
         assert sum(len(s) for s, _c in was) == 1 and sum(c for _s, c in was) == shown, (case, was)
         for name in (where, "B", "A"):
             click(name)
-            assert now() == was, (case, name, was, now())
+            assert now() == was or BRUSH and everyone and shown, (case, name, was, now())
+        live = [n for s, _c in was for n in s]
+        assert brush_steps(live) == BRUSH * (everyone and shown) and set(live) <= {n for s, _c in now() for n in s}, (case, was, now())
 
 
 def test_a_copys_recovered_stroke_is_the_end_of_the_slider():
@@ -1084,7 +1101,12 @@ def test_a_copys_recovered_stroke_is_the_end_of_the_slider():
         for pos in (0, size):
             runtime.global_goto(C, pos)
             datarec.finish_operation("Undo")
-        assert sorted(e.seq for h in runtime._REG.all() for e in h.entries) == live, (shown, live)
+        there = sorted(e.seq for h in runtime._REG.all() for e in h.entries)
+        cut = live[:1] if BRUSH and shown else []       # #611 too: the brush was there at 0, its step went in before the copy's
+        assert brush_steps(live) == BRUSH and sorted(set(live) - set(there)) == cut, (shown, live, there)
+        if cut:
+            assert "C" not in bpy.data.objects, "#611 is right now: BRUSH goes"
+            continue
         H.assert_same(H.snapshot(bpy.data.objects["C"]), mine, f"{shown}: the end of the slider")
 
 
