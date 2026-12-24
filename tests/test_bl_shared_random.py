@@ -5,16 +5,18 @@
 - none, two: every change has exactly one step, and what is no change has none;
 - lost:    moving a slider, saving, opening or a crash takes no step away;
 - refused: no slider stops before the position asked for, no step is "not known".
+Between all clicks runs what Blender's timer runs (rt.tick), and one visit to Sculpt Mode has one to four strokes: a test that
+left the mode after every stroke and called finish_operation itself was blind to the recipe w109.
 HS_SEEDS=0-99 runs those seeds (0-7 without it), HS_FIXED=0 leaves the fixed ones out. HS_ALONE=1 is the control: the same
 sessions with full copies (Shift+D), nothing shared: all must be right but those in CONTROL.
 HS_PLAY=1 shows the recovered steps after a crash, as a window does (with HS_ALONE=1: PLAYED may be wrong too). HS_PLANT=vertex, step or old plants a fault there."""
-import os, random, re, sys, tempfile
+import contextlib, os, random, re, sys, tempfile
 from unittest import mock; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
 import hindsight
-from hindsight.bl import datarec, dupsep, idmap, prefs, runtime as rt
+from hindsight.bl import datarec, dupsep, idmap, log, prefs, runtime as rt
 from hindsight.core import globaltl, registry
 from hindsight.core.types import SETTINGS
 from tests import shared_scenes as S
@@ -30,23 +32,25 @@ ACTIONS = (["stroke"] * 5 + ["edit"] * 2 + ["slider"] * 4 + ["ends"] * 2 + ["glo
 KINDS = ("never", "last", "none", "two", "lost", "refused", "stopped")
 REFUSAL = re.compile("can't go|wasn't changed|doesn't hold|can't be read|weren't")
 
-# name: (Global history on and the file recorded from the start, clicks). B is A's linked copy, Z has a mesh of its own.
+# name: (the file recorded from the start, Global history on, clicks). B is A's linked copy, Z has a mesh of its own.
+# "stroke B 2" is two strokes in one visit to Sculpt Mode.
 FIXED = {
-    "recipe w109": (False, "move B, stroke B, stroke B, start B, ends B, select A, stroke A, start A, ends A, global, sweep"),
-    "clicks of #597": (True, "move B, stroke B, select B, start B, sweep"),
-    "clicks of #597, Global off": (False, "move B, stroke B, select B, start B, sweep, select A, sweep"),
-    "G1 original deleted": (False, "stroke B, stroke A, delete A, select B, start B, ends B, sweep"),
-    "G2 kept one linked to another mesh": (False, "stroke B, stroke A, link B Z, start B, ends B, sweep"),
-    "G1 file recorded": (True, "stroke B, stroke A, delete A, select B, start B, ends B, sweep"),
-    "G2 file recorded": (True, "stroke B, stroke A, link B Z, start B, ends B, sweep"),
-    "G3 file recorded, Edit Mode, crash": (True, "move B, edit B, edit A, crash B, ends B, stroke B, start B, sweep"),
-    "G3 saved and opened": (False, "stroke B, stroke A, reopen B, stroke B, start B, sweep"),
-    "G3 crash": (False, "stroke B, stroke A, crash B, ends B, stroke B, start B, sweep"),
+    "recipe w109": (True, False, "move B, stroke B 2, start B, ends B, select A, stroke A, start A, ends A, global, sweep"),
+    "clicks of #597": (True, True, "move B, stroke B, select B, start B, sweep"),
+    "clicks of #597, Global off": (False, False, "move B, stroke B, select B, start B, sweep, select A, sweep"),
+    "G1 original deleted": (False, False, "stroke B, stroke A, delete A, select B, start B, ends B, sweep"),
+    "G2 kept one linked to another mesh": (False, False, "stroke B, stroke A, link B Z, start B, ends B, sweep"),
+    "G1 file recorded": (True, True, "stroke B, stroke A, delete A, select B, start B, ends B, sweep"),
+    "G2 file recorded": (True, True, "stroke B, stroke A, link B Z, start B, ends B, sweep"),
+    "G3 file recorded, Edit Mode, crash": (True, True, "move B, edit B, edit A, crash B, ends B, stroke B, start B, sweep"),
+    "G3 saved and opened": (False, False, "stroke B, stroke A, reopen B, stroke B, start B, sweep"),
+    "G3 crash": (False, False, "stroke B, stroke A, crash B, ends B, stroke B, start B, sweep"),
 }
 
 # What is wrong on this branch until the mesh has its own history (pieces 2 to 5 of it). The test stays red until the
 # list is empty; it says so when what it finds isn't this list.
 EXPECTED = {
+    "recipe w109": "never two",
     "clicks of #597": "never two",
     "G1 file recorded": "never two lost refused",
     "G2 file recorded": "never two",
@@ -61,17 +65,34 @@ EXPECTED = {
     "its_making_undone, key": "never",
     "its_history_cut_by_a_change, weights": "never",
     "its_history_cut_by_a_change, key": "last",
-    "seed 0": "none",
-    "seed 1": "two",
-    "seed 3": "two",
+    "seed 1": "none two stopped",
+    "seed 3": "never two",
     "seed 4": "last",
+    "seed 5": "two lost",
+    "seed 7": "two",
 }
-# The control (HS_ALONE=1): faults that need no shared mesh. #603: a join into an object with its own history has no step;
-# #604: Blender's undo replaces a stroke's step. A shared session can meet them too.
-CONTROL = {"seed 10": "never", "seed 26": "two", "seed 35": "two", "seed 64": "two", "seed 68": "stopped"}
+# The control (HS_ALONE=1): faults that need no shared mesh, each cut down to its fewest actions. 10: join, save and open,
+# slider to the end (#603's join?); 38: Blender's undo after a slider, then strokes (#604's undo?); 48: strokes, slider to 0,
+# crash, a stroke has no step; 75, 91: undo a new copy's name, then the slider makes a step; 64: not cut down.
+CONTROL = {
+    "seed 10": "never",
+    "seed 38": "two",
+    "seed 48": "none",
+    "seed 64": "none stopped",
+    "seed 75": "two",
+    "seed 91": "two",
+}
 # HS_PLAY=1: after a crash the recovered steps are shown, as the timer does in a window (#607: not those of an object whose
 # first step came after the save).
-PLAYED = {"seed 14": "last", "seed 21": "stopped", "seed 24": "last", "seed 30": "last", "seed 46": "last", "seed 50": "last", "seed 78": "last", "seed 94": "last"}
+PLAYED = {
+    "seed 14": "last",
+    "seed 20": "last",
+    "seed 24": "last",
+    "seed 30": "last",
+    "seed 46": "last",
+    "seed 48": "last none",
+    "seed 78": "last",
+}
 
 
 def shape(ob):
@@ -94,14 +115,27 @@ def at_end():
     return bool(hs) and all(h.cursor == len(h.entries) for h in hs)
 
 
-def quiet(label="Undo"):
-    rt.check_mode_transition()
-    datarec.finish_operation(label)
+rt.DEBOUNCE = 0                          # the person waits a moment after every click
+datarec._settle_time = lambda: 0
+
+
+def timer():
+    """What Blender's timer does between two clicks. Twice: what the first round leaves waiting has settled by the second."""
+    C.view_layer.update()
+    rt.tick()
+    rt.tick()
+
+
+def click(op, **k):
+    """An operator as a click runs it: with its undo step, and in the window's list, where the timer sees that it ended."""
+    op("EXEC_DEFAULT", True, **k)
+    timer()
 
 
 def settle(label):
-    quiet(label)
+    """The same for what isn't an operator here."""
     bpy.ops.ed.undo_push(message=label)
+    timer()
 
 
 def pick(name, *also):
@@ -109,8 +143,8 @@ def pick(name, *also):
     ob = bpy.data.objects[name]
     H.enter(ob, "OBJECT")
     for o in C.view_layer.objects:
-        o.select_set(o == ob or o.name in also)
-    settle("Select")
+        o.select_set(o.name in also)
+    click(bpy.ops.object.select_pattern, pattern=name, extend=True)
     return ob
 
 
@@ -141,7 +175,7 @@ class Session:
     def copy(self):
         self.n += 1
         op = bpy.ops.object.duplicate_move if ALONE else bpy.ops.object.duplicate_move_linked
-        op(TRANSFORM_OT_translate={"value": (3, 0, 0)})
+        op("EXEC_DEFAULT", True, TRANSFORM_OT_translate={"value": (3, 0, 0)})
         C.active_object.name = "BCDEFGHIJKLMNOPQRSTUVWXY"[self.n - 1]
 
     def wrong(self, kind, what):
@@ -188,7 +222,7 @@ class Session:
         got = rt.scrub_info(C)                                 # None: the slider took the active object away
         if got is not None and got["pos"] != pos and got["len"] == n:
             self.wrong("refused", f"the slider stands at {got['pos']}, not at {pos}")
-        quiet()                                                # by hand the timer runs while the slider stands there
+        timer()
 
     def open(self):
         if not PLAY:
@@ -204,6 +238,7 @@ class Session:
 
     def do(self, act, who=None, to=None):
         self.done.append(" ".join(x for x in (act, who, to) if x))
+        strokes, to = (int(to or 1), None) if act == "stroke" else (1, to)
         obs = here()
         if act not in SLIDER + ("global", "undo", "redo") and who not in obs:
             return                                             # at 0 with Global history on nothing may be here
@@ -214,7 +249,6 @@ class Session:
         ob = C.active_object
         if act in MESH + OTHER + ("select",):
             ob = pick(to or who, who)
-            quiet()
         # what picking recorded belongs to no change: it is counted with the action before it
         old, before = self.old, {n: shape(o) for n, o in here().items()}
         if seqs() and max(seqs()) > old[1]:
@@ -226,37 +260,32 @@ class Session:
         if act == "stroke":
             H.enter(ob, "SCULPT")
             settle("Mode")
-            H.fake_stroke(ob, self.r.randrange(10 ** 6), n=40)
-            rt.commit(ob)
-            settle("Stroke")
+            for _ in range(strokes):
+                H.fake_stroke(ob, self.r.randrange(10 ** 6), n=40)
+                settle("Stroke")
+                self.made(act, who)
             H.enter(ob, "OBJECT")
             settle("Mode")
         elif act == "edit":
             H.enter(ob, "EDIT")
             settle("Mode")
             bpy.ops.mesh.select_all(action="SELECT")
-            bpy.ops.transform.vertex_random(offset=0.1, seed=self.r.randrange(1000))
-            settle("Randomize")
+            click(bpy.ops.transform.vertex_random, offset=0.1, seed=self.r.randrange(1000))
             H.enter(ob, "OBJECT")
             settle("Mode")
         elif act == "move":
-            bpy.ops.transform.translate(value=(0, 0, 1))
-            settle("Move")
+            click(bpy.ops.transform.translate, value=(0, 0, 1))
         elif act == "copy":
             self.copy()
             settle("Duplicate Linked")
         elif act == "delete":
-            bpy.ops.object.delete()
-            settle("Delete")
+            click(bpy.ops.object.delete)
         elif act == "single":
-            bpy.ops.object.make_single_user(type="SELECTED_OBJECTS", object=False, obdata=True)
-            settle("Make Single User")
+            click(bpy.ops.object.make_single_user, type="SELECTED_OBJECTS", object=False, obdata=True)
         elif act == "link":                                    # who gets the mesh of `to`
-            bpy.ops.object.make_links_data(type="OBDATA")
-            settle("Link Object Data")
+            click(bpy.ops.object.make_links_data, type="OBDATA")
         elif act == "join":                                    # who goes into `to`
-            bpy.ops.object.join()
-            settle("Join")
+            click(bpy.ops.object.join)
         elif act == "sweep":
             for pos in range((rt.scrub_info(C) or {"len": 0})["len"] + 1):
                 self.goto("slider", pos)
@@ -272,7 +301,7 @@ class Session:
                 op()
                 if C.active_object is not None and C.active_object.mode != "OBJECT":
                     bpy.ops.object.mode_set(mode="OBJECT")
-                quiet()
+                timer()
         elif act in ("reopen", "crash"):
             if act == "reopen":
                 self.path = os.path.join(tempfile.mkdtemp(), "shared.blend")
@@ -302,10 +331,10 @@ class Session:
         new = [e for h in rt.reg().histories.values() for e in h.entries if e.seq > top]
         # one join is a step of two objects, but one position on the slider; a stroke is one object's
         new = len(new) if act in MESH else len({globaltl._group_key(e) for e in new})
-        if new > (act in MESH + OTHER):
+        if new > strokes * (act in MESH + OTHER):
             self.wrong("two", f"{new} new steps for {act}")
-        elif exact and not new:
-            self.wrong("none", f"no step for {act}")
+        elif exact and new < strokes:
+            self.wrong("none", f"no step for {act}" + f" ({new} of {strokes})" * (strokes > 1))
         if act in SLIDER + ("reopen", "crash") and len(seqs()) < count:
             self.wrong("lost", f"{act}: {count} steps before, {len(seqs())} after")
         if self.said:
@@ -318,13 +347,14 @@ class Session:
         tell = rt.tell
         rt.tell = lambda why: (self.said.append(why) if REFUSAL.search(why) else None, tell(why))
         self.old = len(seqs()), max(seqs(), default=0)
+        said, log.error_once = log.error_once, lambda key, msg, *a: (self.wrong("stopped", str(msg)[:160]), said(key, msg, *a))[1]
         try:
             for c in clicks if isinstance(clicks, list) else range(clicks):
                 self.do(*(c if isinstance(c, tuple) else self.choose()))
         except Exception as e:
             self.wrong("stopped", f"{type(e).__name__}: {str(e)[:160]}")
         finally:
-            rt.tell = tell
+            rt.tell, log.error_once = tell, said
         return self.found
 
     def choose(self):
@@ -334,9 +364,23 @@ class Session:
         if act in ("delete", "link", "join") and not others or act == "copy" and len(obs) > 4 \
                 or act == "single" and obs and obs[who].data.users < 2:
             act = "stroke"
-        return act, who, self.r.choice(others) if act in ("link", "join") else None
+        return act, who, self.r.choice(others) if act in ("link", "join") else str(self.r.choice((1, 1, 2, 3, 4))) if act == "stroke" else None
 
 
+@contextlib.contextmanager
+def same_ids():
+    """An outcome can depend on the ids: the same ones every time, whatever ran before."""
+    ids, was = random.Random(1), [(m, m.new_uid) for m in (registry, idmap, dupsep, rt)]
+    for m, _ in was:
+        m.new_uid = lambda: "%016x" % ids.getrandbits(64)
+    try:
+        yield
+    finally:
+        for m, f in was:
+            m.new_uid = f
+
+
+@same_ids()
 def random_session(seed):
     r = random.Random(seed)
     by_hand = seed % 2 == 0          # #597 by hand: own histories, the copy's Move is a step before its first stroke
@@ -344,15 +388,16 @@ def random_session(seed):
     if by_hand:
         first = [("move", "B")] + [("move", "A")] * (r.random() < 0.3)
         if seed % 4 == 0:            # the clicks of #597
-            first += [("stroke", "B"), ("stroke", "B"), ("start",), ("ends",), ("select", "A"), ("stroke", "A"), ("global",),
+            first += [("stroke", "B", "2"), ("start",), ("ends",), ("select", "A"), ("stroke", "A"), ("global",),
                       ("start",), ("ends",)]
         s.run(first)
     return s.run(14)
 
 
+@same_ids()
 def fixed_session(name):
-    on, clicks = FIXED[name]
-    return Session(random.Random(1), not on, on, 2, "Z" in clicks).run([tuple(c.split()) for c in clicks.split(", ")])
+    recorded, on, clicks = FIXED[name]
+    return Session(random.Random(1), not recorded, on, 2, "Z" in clicks).run([tuple(c.split()) for c in clicks.split(", ")])
 
 
 class Only(dict):
@@ -361,12 +406,11 @@ class Only(dict):
         return iter([self.one])
 
 
+@same_ids()
 def scene(name, change):
-    ids, was, every = random.Random(1), [(m, m.new_uid) for m in (registry, idmap, dupsep, rt)], S.CHANGES
+    every = S.CHANGES
     S.CHANGES = Only(every)
     S.CHANGES.one = change
-    for m, _ in was:                 # one scene's outcome depends on the ids
-        m.new_uid = lambda: "%016x" % ids.getrandbits(64)
     try:
         getattr(S, name)()
         return {}
@@ -376,8 +420,6 @@ def scene(name, change):
         return {"stopped": f"{type(e).__name__}: {str(e)[:160]}"}
     finally:
         S.CHANGES = every
-        for m, f in was:
-            m.new_uid = f
 
 
 def test_sessions_on_a_shared_mesh():
