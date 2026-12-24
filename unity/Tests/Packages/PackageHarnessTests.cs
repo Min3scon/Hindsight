@@ -77,6 +77,7 @@ namespace Hindsight.Packages.Tests
             string active = GraphicsSettings.currentRenderPipeline == null ? "Built-in" : GraphicsSettings.currentRenderPipeline.GetType().Name;
 #if HS_HDRP
             Assert.AreEqual("HDRenderPipelineAsset", active);
+            Assert.AreEqual(ColorSpace.Linear, PlayerSettings.colorSpace, "HDRP renders nothing in Gamma, only an error");
 #elif HS_URP
             Assert.AreEqual("UniversalRenderPipelineAsset", active);
 #else
@@ -146,7 +147,11 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "Cinemachine",
-                Driven = { "HS_MainCamera@0:UnityEngine.Transform#0", "HS_MainCamera@0:UnityEngine.Camera#0" },
+                Driven =
+                {
+                    ["HS_MainCamera@0:UnityEngine.Transform#0"] = "the Unity camera's place: Cinemachine's brain sets it from the live Cinemachine camera on every update, without Undo",
+                    ["HS_MainCamera@0:UnityEngine.Camera#0"] = "the Unity camera's lens: the brain sets it the same way"
+                },
                 Setup = () =>
                 {
                     new GameObject("HS_MainCamera", typeof(Camera), typeof(CinemachineBrain));
@@ -181,7 +186,7 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "ProBuilder",
-                StaleAfterUndo = true,
+                StaleAfterUndo = "the drawn mesh: ProBuilder rebuilds it from its data after an Undo only for the selection (its UndoUtility)",
                 Setup = () =>
                 {
                     pb = ShapeGenerator.CreateShape(ShapeType.Cube);
@@ -307,7 +312,7 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "Splines",
-                StaleAfterUndo = true,
+                StaleAfterUndo = "the cached length: Splines measures again after an Undo only from an open inspector (its SplineContainerEditor)",
                 Setup = () =>
                 {
                     container = new GameObject("HS_Spline").AddComponent<SplineContainer>();
@@ -396,7 +401,7 @@ namespace Hindsight.Packages.Tests
             var c = new PackageCase
             {
                 Name = "Polybrush",
-                StaleAfterUndo = true,
+                StaleAfterUndo = "the drawn mesh: Polybrush rebuilds it after an Undo only for the objects its window is editing (its UndoRedoPerformed)",
                 Setup = () =>
                 {
                     rock = GameObject.CreatePrimitive(PrimitiveType.Cube);

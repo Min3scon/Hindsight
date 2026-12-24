@@ -22,13 +22,15 @@ namespace Hindsight.Packages.Tests
         public readonly List<(string what, Action edit)> Edits = new List<(string, Action)>();
         public Func<string> Problem = () => null;
         /// <summary>Snapshot keys of values the package sets itself on every editor update, from other objects, without
-        /// Undo and without marking them changed (Cinemachine's brain on the Unity camera): Hindsight cannot see those
-        /// writes, so they are left out of the comparison (unity/PARITY.md, Packages).</summary>
-        public readonly List<string> Driven = new List<string>();
-        /// <summary>The package refreshes its derived state only from editor callbacks for the selection, after Unity's own
-        /// Undo as after a jump (unity/PARITY.md, Packages): <see cref="Problem"/> is checked after the setup, each edit
-        /// and reopening, not after a jump.</summary>
-        public bool StaleAfterUndo;
+        /// Undo and without marking them changed (Cinemachine's brain on the Unity camera), each with what it is and why:
+        /// Hindsight cannot see those writes, and they are the package's job (#283, decision 38), so they are left out of
+        /// the comparison (unity/PARITY.md, Packages).</summary>
+        public readonly Dictionary<string, string> Driven = new Dictionary<string, string>();
+        /// <summary>Null, or the derived state the package refreshes only from its own editor callbacks, after Unity's own
+        /// Undo as after a jump, and why it stays stale: refreshing it is the package's job (#283, decision 38;
+        /// unity/PARITY.md, Packages), so <see cref="Problem"/> is checked after the setup, each edit and reopening, not
+        /// after a jump.</summary>
+        public string StaleAfterUndo;
 
         public PackageCase Edit(string what, Action edit) { Edits.Add((what, edit)); return this; }
     }
@@ -121,7 +123,7 @@ namespace Hindsight.Packages.Tests
             // (Splines measuring a spline fills its tangent modes), and the snapshots compared must both have that.
             string problem = c.Problem();
             AssertSame(states[step], Snapshot(SceneManager.GetActiveScene(), c), c.Name + " " + when + " to step " + step);
-            if (!c.StaleAfterUndo) Assert.IsNull(problem, c.Name + " " + when + " to step " + step);
+            if (c.StaleAfterUndo == null) Assert.IsNull(problem, c.Name + " " + when + " to step " + step);
         }
 
         // ---- The snapshot: what a save writes, with references as stable names instead of instance IDs.
@@ -129,7 +131,7 @@ namespace Hindsight.Packages.Tests
         private static Dictionary<string, string> Snapshot(Scene scene, PackageCase c)
         {
             Dictionary<string, string> state = Snapshot(scene);
-            foreach (string key in c.Driven) state.Remove(key);
+            foreach (string key in c.Driven.Keys) state.Remove(key);
             return state;
         }
 
