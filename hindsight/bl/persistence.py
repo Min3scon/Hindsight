@@ -457,6 +457,8 @@ def _ids_from(recs) -> None:
         if len(names) != len(header["ids"]):        # the steps would be in the history without their object
             raise ValueError("the crash record's names are damaged")
         want.update(names)
+    if len(set(want.values())) != len(want):        # one id for two: nobody can say whose its steps are
+        raise ValueError("the crash record's names are damaged")
     for c in {c for c, _name in want}:
         for idb in getattr(bpy.data, c, ()):
             with contextlib.suppress(Exception):        # a name that can't be read costs the others nothing

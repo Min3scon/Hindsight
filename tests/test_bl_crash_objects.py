@@ -37,11 +37,54 @@ def strokes(ob, n=2):
     H.enter(ob, "OBJECT")
 
 
+def record(label):
+    bpy.context.view_layer.update()
+    assert datarec.commit(label), "nothing recorded: proves nothing"
+
+
 # ------------------------------------------------------------------ the person's Blender
+def bare(role, path):
+    """A file saved without Hindsight, with everything recorded by default: D is added, moved and sculpted."""
+    new = "Other" if role == "recreated" else "D"
+    if role == "appended":
+        bpy.data.libraries.write(path + ".lib.blend", {H.make_mesh(300, name=new)})
+    if role == "sculpting only":
+        prefs.FORCE["record_scope"] = "SCULPT"
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert datarec.file_tracked() == (role != "sculpting only"), "not what is recorded by default: proves nothing"
+    if role == "off first":
+        datarec.set_file_tracked(False)
+    if role == "recreated":
+        bpy.data.objects.remove(bpy.data.objects[new])
+        record("Delete")
+    if role == "appended":
+        with bpy.data.libraries.load(path + ".lib.blend") as (_there, here):
+            here.objects = [new]
+        d = here.objects[0]
+        bpy.context.collection.objects.link(d)
+    else:
+        d = H.make_mesh(300, name=new)
+    if role not in ("sculpting only", "off first"):
+        record("Add")
+        d.location.x = 7
+        record("Move")
+    strokes(d)
+    if role == "off later":
+        datarec.set_file_tracked(False)
+    done = {new: H.snapshot(d)}
+    if role == "deleted":
+        bpy.data.objects.remove(d)
+        record("Delete")
+        done = {}
+    leave(path, done)
+
+
 def child(role, path):
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
     prefs.FORCE["record_scope"] = "EVERYTHING"
+    if role.startswith("bare "):
+        return bare(role[5:], path)
     if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
         opened(path)
         a, b, c = (bpy.data.objects[n] for n in "ABC")
@@ -250,6 +293,41 @@ def test_an_object_added_after_the_save():
         assert total() == 3 + n, "the save dropped steps"
 
 
+def test_an_object_added_to_a_file_from_before_hindsight():
+    """The scene's own steps bring it, so its steps are shown; and the file is recorded as before the crash (#621)."""
+    bad = []
+    for role, n, gone, on in (("added", 4, 0, True), ("recreated", 5, 0, True), ("appended", 4, 0, True),
+                              ("deleted", 5, 0, True), ("off later", 4, 0, False),
+                              ("off first", 0, 2, False), ("sculpting only", 0, 2, False)):
+        path = F.new("bare " + role, without_hindsight=True)
+        crash("bare " + role, path)
+        if role == "sculpting only":
+            prefs.FORCE["record_scope"] = "SCULPT"
+        opened(path)
+        new = "Other" if role == "recreated" else "D"
+        try:
+            told(n, gone)
+            assert (new in bpy.data.objects) == (n > 0 and role != "deleted"), "the object"
+            if new in bpy.data.objects and not gone:
+                assert steps(new) == (n - (role == "recreated"),) * 2 or steps(new) == (3, 3), steps(new)
+                assert bpy.data.objects[new].location.x == 7
+            shapes(path, (new,) if gone else ())
+            m = total()
+            assert m == n + gone, f"{m} steps in the history"
+            bpy.context.view_layer.update()
+            m += bool(datarec.commit("Change"))     # an object the steps brought back: one of its own, as before #607
+            assert datarec.file_tracked() == on, "what is recorded"
+            bpy.data.objects[F.R.NAME].location.x = 3
+            bpy.context.view_layer.update()
+            assert bool(datarec.commit("Move")) == on, "another object, moved after the crash"
+            assert total() == m + on
+            print("BARE", role, "ok", flush=True)
+        except AssertionError as e:
+            print("BARE", role, "RED", str(e)[:200], flush=True)
+            bad.append(role)
+    assert not bad, bad
+
+
 def test_saved_again_without_hindsight_under_other_names():
     path = crash("one")
     plain(RENAMED, path)
@@ -320,8 +398,9 @@ def names(damage):
 def more(ids):
     """One more record of names after the first."""
     def add(recs):
-        i, h = next((i, h) for i, (_t, h, _p) in enumerate(recs) if h.get("ids"))
-        return [*recs[:i + 1], ("META", {**h, "ids": ids(next(iter(h["ids"])))}, b""), *recs[i + 1:]]
+        i, h, u = next((i, h, u) for i, (_t, h, _p) in enumerate(recs)
+                       for u, name in (h.get("ids") or {}).items() if name == ["objects", "A"])
+        return [*recs[:i + 1], ("META", {**h, "ids": ids(u)}, b""), *recs[i + 1:]]
     return add
 
 

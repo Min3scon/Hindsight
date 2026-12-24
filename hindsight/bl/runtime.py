@@ -2488,12 +2488,12 @@ def _brought_back(seqs: set, of: str = "") -> tuple:
 
 def say_nowhere(seqs: set, played: bool = False) -> set:
     """#607: the steps among these whose object isn't in the file (added after the save), or can't be told. They stay in the
-    history, and nobody is told that they came back. With the scene recorded its own steps can bring an object, or take it
-    away: said once they are played, about what no step of the scene has."""
+    history, and nobody is told that they came back. A step of the scene among these can bring an
+    object, or take it away: nothing is said of those. With the scene recorded an older one can too: said once they are played."""
     if not played and any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
         return set()
     lost = [h for h in _REG.all() if not any(idmap.find(m) for m in h.members) and any(e.seq in seqs for e in h.entries)]
-    if lost and played:
+    if lost:
         known = {u for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
                  if e.kind == DATA and e.seq in seqs for u in (getattr(h.step(i), "extra", None) or {}).get("_snapshots") or ()}
         lost = [h for h in lost if not known.intersection(h.members)]
