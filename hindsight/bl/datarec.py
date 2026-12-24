@@ -1907,7 +1907,7 @@ def _on_undo(direction: str):
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
-        if uid in _BODIES and not _same_values(st.values, vals) and (ob := rt.find_object(uid)) is not None:
+        if uid in _BODIES and not _same_values(st.values, vals) and (ob := idmap.find(uid)) is not None:
             _read_body(uid, ob)     # deleted next, it comes back as it is now, not as before the undo
         if h is not None and h.uid in jumped:
             _STRAYED.pop(uid, None)

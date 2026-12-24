@@ -29,17 +29,18 @@ def run(d):
         with d.override():
             bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode=m)
 
+    def named():
+        return sorted((e.seq, e.meta.get("label")) for h in R._REG.histories.values() for e in h.entries)
+
     select("Head")
+    C.frame_view(d)     # the strokes need the head under them
     mode("SCULPT")
     yield 0.6
-    yield from C.warm_up(d)
-    yield from d.click(d.view3d()[2], 8, 8)     # a fresh window can swallow the first press: this one, not a stroke's
-    yield 0.6
-    n = C.info(d)["len"]
+    before = named()
     for k in range(2):
         yield from C.real_stroke(d, k)
     yield 0.6
-    d.check("two strokes, two steps", C.info(d)["len"] == n + 2, C.info(d))
+    d.check("two strokes, two steps", len(named()) == len(before) + 2, (before, named()))
     mode("OBJECT")
     yield 0.6
 

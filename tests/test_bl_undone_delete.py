@@ -253,6 +253,42 @@ def test_the_clicks_with_the_slider_for_ctrl_z():
     undone_then_changed(nothing, delete_ball, lambda d: go(size() - 1, True), move_ball, HEAD)
 
 
+def test_the_clicks_with_a_shape_key():
+    """#532 as it was reported: back by the slider or Ctrl+Z, then the key's value, Apply All Transforms or its vertices"""
+    def key(d):
+        ob = bpy.data.objects["Ball"]
+
+        def add():
+            ob.shape_key_add(name="Basis")
+            ob.shape_key_add(name="Up").value = 0.3
+            ob.active_shape_key_index = 1
+        d.change("location", "Ball")
+        operator(d, ("Ball",), add, "Add Shape Key")
+        d.learn()
+
+    def value(d):
+        def more():
+            bpy.data.objects["Ball"].data.shape_keys.key_blocks["Up"].value += 0.2
+        operator(d, ("Ball",), more, "Value")
+        d.learn()
+
+    def apply(d):
+        d.change("scale", "Ball")
+        operator(d, ("Ball",), bpy.ops.object.transform_apply, "Apply Object Transform")
+        d.learn()
+
+    def vertices(d):
+        def up():
+            for v in bpy.data.objects["Ball"].data.shape_keys.key_blocks["Up"].data:
+                v.co.z += 0.5
+        operator(d, ("Ball",), up, "Move")
+        d.learn()
+
+    for change in (value, apply, vertices):
+        for undo in (undo_once, lambda d: go(size() - 1, True)):
+            undone_then_changed(key, delete_ball, undo, change, HEAD)
+
+
 def test_the_clicks_with_a_modifier():
     def modifier(d):
         ob = bpy.data.objects["Ball"]
@@ -369,6 +405,20 @@ def test_a_deleted_object_comes_back_as_it_was_after_the_undo():
                 d.change("mesh", "Ball")
                 print("CASE", away, "slider" if by_slider else "undo")
                 last_is_the_screen(d)
+
+
+def test_a_deleted_lamp_comes_back_as_it_was_after_the_undo():
+    """Move a lamp, Ctrl+Z, Delete: one position back it came back moved (only a mesh was read again after the undo)"""
+    with desk("Head") as d:
+        operator(d, ("Head",), lambda: bpy.ops.object.light_add(type="POINT", location=(3, 0, 3)), "Add Light")
+        lamp = C.view_layer.objects.active.name
+        operator(d, (lamp,), lambda: setattr(bpy.data.objects[lamp], "location", (5, 0, 3)), "Move")
+        d.native("undo")
+        assert bpy.data.objects[lamp].location.x == 3
+        deleted(d, lamp)
+        go(size() - 1, True)
+        assert lamp in C.scene.objects, "the lamp is gone before its Delete"
+        assert bpy.data.objects[lamp].location.x == 3, bpy.data.objects[lamp].location[:]
 
 
 def test_a_scene_deleted_by_mistake():
