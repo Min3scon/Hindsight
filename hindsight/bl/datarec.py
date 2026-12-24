@@ -281,7 +281,7 @@ def mesh_unrecorded(uid: str) -> bool:
     if not isinstance(was, str) or uid in rt.reg().everything or not scope_everything():
         return False
     ob = idmap.find(uid)
-    return isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.uid_of(ob.data) != was
+    return isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.find(was) != ob.data     # (a copy still has its id)
 
 
 def tracked_uids() -> set:
