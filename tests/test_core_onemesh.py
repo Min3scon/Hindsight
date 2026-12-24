@@ -86,15 +86,52 @@ def stroke(rng, shape):
     return new
 
 
-class Session:
-    """Objects of one mesh, each with its own list, as the old builds left them: the true shape after every step."""
+def grid(rng, n):
+    """Coordinates from 1 to 1.5 in steps of 1/4096: adding to them is exact, the same change twice has the same bits."""
+    return {POS: (1 + rng.integers(0, 2048, n * 3) / 4096).astype(np.float32)}
 
-    def __init__(self, seed):
+
+def shear(shape, a=0, b=2, by=1 / 16):
+    new = {k: v.copy() for k, v in shape.items()}
+    new[POS][a::3] += np.float32(by) * (new[POS][b::3] - 1)
+    return new
+
+
+def tool(rng, n):
+    """A change that can be made again, on whatever shape is there then."""
+    what, (a, b), by = rng.integers(6), rng.permutation(3)[:2], rng.choice([1 / 32, 1 / 16, -1 / 16])
+    rows = np.sort(rng.choice(n, int(rng.integers(1, n)), replace=False))
+    push = (rng.integers(-60, 60, (len(rows), 3)) / 4096).astype(np.float32)
+    at = float(rng.choice([1, 1.25]))
+
+    def use(shape):
+        if shape[POS].size != n * 3:
+            return shear(shape, a, b, by)
+        new = {k: v.copy() for k, v in shape.items()}
+        p = new[POS].reshape(-1, 3)
+        if what == 3:
+            p[rows] += push
+        elif what == 4:
+            p[:, a] = 2 * at - p[:, a]
+        elif what == 5:
+            np.negative(p[:, a], p[:, a])
+        else:
+            return shear(shape, a, b, by)
+        return new
+    return use
+
+
+class Session:
+    """Objects of one mesh, each with its own list, as the old builds left them: the true shape after every step.
+    again: the same tool is really used twice, by other objects too, and more whole meshes are known."""
+
+    def __init__(self, seed, again=False):
         rng = self.rng = np.random.default_rng(seed)
+        use = None
         self.op = XOR if rng.random() < 0.25 else ADD
         nl = int(rng.integers(2, 4))
         busy = nl - 1 if rng.random() < 0.15 else nl
-        self.lists, self.truth = [[] for _ in range(nl)], [fresh(rng, int(rng.integers(20, 300)))]
+        self.lists, self.truth = [[] for _ in range(nl)], [(grid if again else fresh)(rng, int(rng.integers(20, 300)))]
         self.log, self.whole, seq = [], [], 1        # log: (list, deltas or None, is a double)
         if rng.random() < 0.5:
             self.whole.append((1, snap(self.truth[0])))
@@ -113,6 +150,12 @@ class Session:
                     old = play(old, ds, -1, self.op)
                 self.add(who, seq, between(old, now, self.op), now, True)
                 continue
+            if again and rng.random() < 0.8:
+                if use is None or rng.random() < 0.4:
+                    use = tool(rng, now[POS].size // 3)
+                new = self.truth[-2] if rng.random() < 0.15 and self.log and self.log[-1][1] is not None else use(now)
+                self.add(who, seq, between(now, new, self.op), new, False)
+                continue
             if rng.random() < 0.1:
                 new = fresh(rng, int(rng.integers(20, 300)))
                 self.lists[who].append(Step(seq, "Remesh", "OBJECT", "ob%d" % who, 0.0, TOPO, before=snap(now), after=snap(new)))
@@ -128,6 +171,9 @@ class Session:
         order = sorted((s.seq, w, i) for w, l in enumerate(self.lists) for i, s in enumerate(l))
         self.at = len(order) if rng.random() < 0.5 else int(rng.integers(len(order) + 1))
         self.cursors = [sum(w == x for _s, w, _i in order[:self.at]) for x in range(nl)]
+        for q, (seq, _w, _i) in enumerate(order):
+            if again and rng.random() < 0.3:
+                self.whole.append((seq + 0.5, snap(self.truth[q + 1])))
         file, lo, hi = self.truth[self.at], self.at, self.at
         while lo and self.log[lo - 1][1] is not None:
             lo -= 1
@@ -171,11 +217,11 @@ def shapes(res):
 COUNT = int(os.environ.get("HS_ONEMESH_PAIRS", "1000"))
 
 
-def test_made_up_sessions_bit_for_bit():
+def test_made_up_sessions_bit_for_bit(again=False):
     good, refused, wrong, damaged, why = 0, 0, [], 0, {}
     for seed in range(COUNT):
         with np.errstate(all="ignore"):
-            s = Session(seed)
+            s = Session(seed + again * 10 ** 6, again)
             before = snap(s.file)
             res = s.convert()
             assert res.reason, "it always says why"
@@ -191,11 +237,15 @@ def test_made_up_sessions_bit_for_bit():
         damaged += ok and not same(s.file, s.truth[s.at])
         if not ok:
             wrong.append(seed)
-    print(f"  {good} of {COUNT} bit for bit ({damaged} of them repaired), {refused} refused, {len(wrong)} wrong {wrong[:8]}")
+    print(f"  {'the same change made twice: ' * again}{good} of {COUNT} bit for bit ({damaged} of them repaired), {refused} refused, {len(wrong)} wrong {wrong[:8]}")
     for r, n in sorted(why.items(), key=lambda x: -x[1]):
         print(f"    {n:4d} refused: {r}")
     assert not wrong
-    assert good > COUNT * 0.5 and damaged > COUNT * 0.05, "refusing everything is no converter"
+    assert good > COUNT * (0.25 if again else 0.5) and damaged > COUNT * 0.05, "refusing everything is no converter"
+
+
+def test_made_up_sessions_with_the_same_change_made_twice():
+    test_made_up_sessions_bit_for_bit(True)
 
 
 def pair():
@@ -216,11 +266,41 @@ def convert(lists, cursors, shape, whole=()):
 
 def test_a_double_is_repaired_and_stays_listed():
     a, b, ds, (x, y) = pair()
-    for whole in ((), [(1, snap(a))]):
+    flat = {POS: a[POS].copy()}
+    flat[POS][:300] = 0         # from 0 to anywhere: once more or once less gives no shape at all, no whole mesh needed
+    ds0 = between(flat, b, ADD)
+    x0, y0 = (Step(q, "Stroke", "SCULPT", o, 0.0, DELTA, deltas=ds0) for q, o in ((3, "copy"), (4, "original")))
+    for a, ds, x, y, whole in ((a, ds, x, y, [(1, snap(a))]), (flat, ds0, x0, y0, [(1, snap(flat))]), (flat, ds0, x0, y0, ())):
         res = convert([[x], [y]], [0, 0], play(a, ds, -1, ADD), whole)
         assert res.entries and [e.seq for e in res.entries] == [3, 4] and res.cursor == 0, res.reason
         assert same(res.state.arrays, a) and not res.entries[1].load().deltas
         assert all(map(same, shapes(res), [a, b, b]))
+
+
+def test_a_big_stroke_can_need_a_whole_mesh():
+    """Added once more, this stroke makes a shape 300 times too large: strange, but not impossible. So it is refused."""
+    a, _b, ds, (x, y) = pair()
+    res = convert([[x], [y]], [0, 0], play(a, ds, -1, ADD))
+    assert res.entries is None and "how often" in res.reason, res.reason
+
+
+def test_the_same_shear_on_both_objects():
+    """Both shears are real and have the same bits. Taken for a double, the shape after the second one would be wrong."""
+    a = grid(np.random.default_rng(8), 5000)
+    b = shear(a)
+    c = shear(b)
+    ds = between(a, b, ADD)
+    assert same(play(b, ds, 1, ADD), c) and np.unique(ds[0].vals).size > 1000, "the same bits, many numbers"
+    x, y = (Step(q, "Shear", "EDIT", "o%d" % q, 0.0, DELTA, deltas=ds) for q in (3, 4))
+    first, last = (1, snap(a)), (9, snap(c))
+    for cur, file in (([0, 0], a), ([1, 0], b), ([1, 1], c)):
+        assert convert([[x], [y]], cur, file).entries is None
+        res = convert([[x], [y]], cur, file, [first])
+        assert res.entries is None or (cur == [1, 1] and all(map(same, shapes(res), [a, b, c]))), res.reason
+        res = convert([[x], [y]], cur, file, [first, last])
+        assert res.entries and all(map(same, shapes(res), [a, b, c])), res.reason
+        res = convert([[x], [y]], cur, play(b, ds, sum(cur) - 2, ADD), [first, (9, snap(b))])     # and a real double
+        assert res.entries and all(map(same, shapes(res), [a, b, b])), res.reason
 
 
 def test_small_strokes_need_a_whole_mesh():
@@ -313,8 +393,10 @@ def test_nothing_recorded():
     assert res.entries == [] and res.cursor == 0 and same(res.state.arrays, a)
 
 
-for t in (test_a_double_is_repaired_and_stays_listed, test_small_strokes_need_a_whole_mesh,
+for t in (test_the_same_shear_on_both_objects, test_a_double_is_repaired_and_stays_listed,
+          test_a_big_stroke_can_need_a_whole_mesh, test_small_strokes_need_a_whole_mesh,
           test_the_same_change_made_twice_is_no_double, test_pixels_and_values_stay_where_they_belong,
-          test_hostile_input_is_refused, test_nothing_recorded, test_made_up_sessions_bit_for_bit):
+          test_hostile_input_is_refused, test_nothing_recorded, test_made_up_sessions_bit_for_bit,
+          test_made_up_sessions_with_the_same_change_made_twice):
     R.run(t)
 R.finish()
