@@ -111,7 +111,8 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all
 # ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
-      "hold": None, "sure": False, "bare": None, "named": None, "told": False}
+      "hold": None, "sure": False, "bare": None, "named": None, "told": False,
+      "lost": {}, "left": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -246,12 +247,7 @@ def _writer_loop(q) -> None:
         try:
             if item is None:
                 return
-            j, rtype, header, fn = item
-            payload = fn() if fn is not None else b""
-            with _JLOCK:
-                if not j.closed:
-                    j.append(rtype, header, payload)
-                    j.flush(fsync=False)
+            _write(*item)
         except Exception as e:
             _JW["error"] = e
         finally:
@@ -494,17 +490,33 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
         return
-    payload = payload_fn() if payload_fn is not None else b""
-    with _JLOCK:
-        j.append(rtype, header, payload)
-        j.flush(fsync=False)
+    _write(j, rtype, header, payload_fn)
+
+
+def _write(j: Journal, rtype, header, payload_fn) -> None:
+    """One record into the journal. When one is lost (no room on the disk) the next that is written says where: what
+    comes after it doesn't follow what was there, and a recovery stops in front of it (core.persist.replay, #644)."""
+    lost = _J["lost"]
+    try:
+        payload = payload_fn() if payload_fn is not None else b""
+        with _JLOCK:
+            if j.closed:
+                return
+            j.append(rtype, dict(header, lost=lost) if lost else header, payload)
+            j.flush(fsync=False)
+    except Exception:
+        if rtype in ("STEP", "DROP", "RESET"):
+            at = header["at"] if rtype == "STEP" else -1
+            lost[header["hist"]] = min(at, lost.get(header["hist"], at))
+        raise
+    lost.clear()
 
 
 def _new_session() -> None:
     """A new id for the records this Blender writes from now on (a file was opened). The journal is
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
-    _J["sid"] = uuid.uuid4().hex[:12]
+    _J["sid"], _J["lost"], _J["left"] = uuid.uuid4().hex[:12], {}, False
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
@@ -516,6 +528,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
     j.flush(fsync=True)
+    _J["lost"].clear()
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -1019,7 +1032,7 @@ def _folder_message(path) -> None:
 def _left() -> None:
     """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash.
     A script in the background that only read a crashed file says nothing: its steps wait for the next window (#637)."""
-    if bpy.app.background and any(h.waits for h in runtime._REG.all()):
+    if bpy.app.background and not _J["left"] and any(h.waits for h in runtime._REG.all()):
         return
     if _J["journal"] is not None and not _J["journal"].closed:
         runtime._journal("META", {"left": True})
@@ -1492,6 +1505,9 @@ def on_load_post(*args) -> None:
             datarec.record_file_default()
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
+    if crashed is False:        # opening the file doesn't change how it was left, however this Blender ends (#637)
+        _J["left"] = True
+        _left()
 
     runtime.tag_redraw_all()
     problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) + [

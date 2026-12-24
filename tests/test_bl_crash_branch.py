@@ -26,7 +26,8 @@ def state():
 
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
-    on the disk for the next cut), nostep (none for the next step), later (Delete later steps), undo (Ctrl+Z), leave (closed without saving)."""
+    on the disk for the next cut), nostep (none for the next step), norec (none for
+    anything) until room, later (Delete later steps), undo (Ctrl+Z), leave (closed without saving)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -59,6 +60,14 @@ def child(path, ops):
                     raise OSError(errno.ENOSPC, "No space left on device")
                 return add(self, rtype, header, payload)
             journal.Journal.append = no_room
+        elif op == "norec":
+            write = journal.Journal.append
+
+            def none(self, rtype, header, payload=b""):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            journal.Journal.append = none
+        elif op == "room":
+            journal.Journal.append = write
         elif op == "later":
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
         elif op == "undo":
@@ -212,24 +221,31 @@ def test_a_save_and_another_branch_below_it():
 
 
 def test_closed_without_saving_stays_that_after_a_script_read_the_file():
-    for tag, ops in ("left_read", "sA save sA leave"), ("left_read_branch", "sA sA sA save 1 sA leave"):
-        path = crashes(tag, ops)
+    for tag, *ops in (("left_read", "sA save sA leave"), ("left_read_branch", "sA sA sA save 1 sA leave"),
+                      ("left_killed", "sA save sA leave", ""), ("left_jumped", "sA sA save sA leave", "1 leave")):
+        path = crashes(tag, *ops)               # the second: a script that is killed, one that moves the slider
         F.time.sleep(1)                                     # Windows lets go of a killed process's record a moment later
         bpy.ops.wm.open_mainfile(filepath=path)             # in the background: a render
         assert not opened(path), f"{ops}: steps the person didn't save were played as after a crash"
 
 
 def test_no_room_on_the_disk_for_the_new_stroke():
-    path = crashes("no_step", "sA sA sA save 1 nostep sA sA")
-    with open(path + ".state", "rb") as fh:
-        known = pickle.load(fh)[1]
-    opened(path)
-    ob = bpy.data.objects["A"]
-    h = runtime.history_of(ob)
-    for i in range(len(h.entries), 0, -1):
-        runtime._goto_history(h, i, True)
-        H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"step {h.entries[i - 1].seq}, one before it is missing")
-    assert R.notes(), "a stroke is missing and nothing says so"
+    for n, (ops, want) in enumerate((
+            ("sA sA sA save 1 nostep sA sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sA", [1, 2, 3]),
+            ("sA sA sA save 1 sA norec sA room sA", [1, 4]), ("sA sA save nostep sA sA", [1, 2]),          # the last: #644
+            ("sA save sA sA 1 norec sA room sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sB", [1, 2, 3]),
+            ("sA sA sA save 1 norec sA room 0 sA", [5]))):       # replaces the lost one too: nothing is missing
+        path = crashes(f"no_step{n}", ops)
+        with open(path + ".state", "rb") as fh:
+            known = pickle.load(fh)[1]
+        opened(path)
+        ob = bpy.data.objects["A"]
+        h = runtime.history_of(ob)
+        assert [e.seq for e in h.entries] == want, f"{ops}: {[e.seq for e in h.entries]}, not {want}"
+        for i in range(len(h.entries), 0, -1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{ops}: step {h.entries[i - 1].seq}")
+        assert bool(R.notes()) == (want != [5]), f"{ops}: a stroke is missing and nothing says so ({R.notes()})"
 
 
 if __name__ == "__main__":

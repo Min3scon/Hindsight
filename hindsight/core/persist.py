@@ -36,6 +36,7 @@ import struct
 import time
 import weakref
 from itertools import accumulate
+from math import inf
 from .crc import crc32
 
 import numpy as np
@@ -800,6 +801,8 @@ def replay(reg, records: list, follow: bool = True) -> int:
       (``stopped``) and stays empty.
     - A cut (TRUNC) counts from the next step on: a crash between the two leaves the steps it cut. One that is
       all the person did ("alone") counts by itself.
+    - A record is missing (no room on the disk for it): the next one says at which place ("lost"), or a step's place
+      lies beyond the end. That history stops there, unless the session went back to before that place.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -853,6 +856,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
     left_ops = set()  # operations (global positions) that lost a step
     cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
     filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
+    lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
     offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
 
     def view(h):
@@ -919,6 +923,13 @@ def replay(reg, records: list, follow: bool = True) -> int:
             continue                                # written by another Blender with the file open
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
+        for u, at in header.get("lost", {}).items():
+            lost[u] = min(at, lost.get(u, at))
+        at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
+        if at > lost.get(uid, inf) or rtype == "STEP" and at + skew.get(uid, 0) > cuts.get(uid, inf):
+            stopped.setdefault(uid, 0)               # before the cut: the steps whose replacement is missing stay
+        elif rtype == "STEP":
+            lost.pop(uid, None)
         if rtype in ("STEP", "RESET", "DROP"):
             cut_all()
             offered.pop(uid, None)                   # the session went on without that branch
@@ -944,6 +955,8 @@ def replay(reg, records: list, follow: bool = True) -> int:
                     settle(h)
             k = skew.get(uid, 0)
             at = int(header.get("at", len(h.entries) - k)) + k
+            if at > len(h.entries):
+                stopped.setdefault(uid, 0)           # the step before it is missing
             if uid in stopped:
                 stopped[uid] += 1
                 left_ops.add(_group(entry))
@@ -1044,7 +1057,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 if header.get("resync"):
                     for u in list(resets):
                         settle(reg.histories[u])
-                    skew.clear(); stopped.clear(); live.clear(); cuts.clear()
+                    skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear()
                     for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
                         offered[u] = (at, view(reg.histories[u]))
                         show(reg.histories[u], v)
@@ -1090,6 +1103,8 @@ def replay(reg, records: list, follow: bool = True) -> int:
             del reg.by_object[m]
         elif m not in h.members:
             h.members.append(m)
+    for u in lost:
+        stopped[u] = stopped.get(u, 0) + 1
     for u, (at, v) in offered.items():               # a branch nobody took yet
         if u not in filed and u not in stopped:
             filed[u] = (at, view(reg.histories[u]))
