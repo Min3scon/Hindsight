@@ -24,7 +24,7 @@ namespace Hindsight.Editor.Timeline
         private readonly Dictionary<int, string> labels = new Dictionary<int, string>();
         // Per object: its restores (#270), as (the restore's step, the step it went back to).
         private readonly Dictionary<string, List<KeyValuePair<int, int>>> restores = new Dictionary<string, List<KeyValuePair<int, int>>>();
-        private string indexedScene;
+        private string indexedScene, indexedBranch;
         private int indexed;
         private (bool, int) last;
 
@@ -202,9 +202,11 @@ namespace Hindsight.Editor.Timeline
                 length = history.Count;
                 position = HindsightTimelineReplay.IsPreviewing ? Math.Min(length, HindsightTimelineReplay.SelectedStep)
                     : HindsightTimelineReplay.Position(sceneId, length);
-                if (indexedScene != sceneId || indexed > length)
+                string branch = jumps.Branch(sceneId);  // each branch has its own step under the same number
+                if (indexedScene != sceneId || indexedBranch != branch || indexed > length)
                 {
                     indexedScene = sceneId;
+                    indexedBranch = branch;
                     indexed = 0;
                     objectSteps.Clear();
                     restores.Clear();

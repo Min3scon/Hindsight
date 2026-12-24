@@ -166,6 +166,50 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        // By hand on #541: after an undone delete, the next step showed the delete's name, and an object's own steps were the old branch's.
+        [UnityTest]
+        public IEnumerator AStepAfterAnUndoneDeleteHasItsOwnNameAndTheDeleteStaysOnItsBranch([Values(true, false)] bool sameObject)
+        {
+            GameObject go = null;
+            int start = Jumps.Length(sceneId);
+            yield return MadeAndMoved(g => go = g, start);
+            Undo.IncrementCurrentGroup();
+            var other = new GameObject("HS_TlOther");
+            Undo.RegisterCreatedObjectUndo(other, "Create HS_TlOther");
+            yield return WaitUntil(() => Jumps.Length(sceneId) == start + 3, "the second creation");
+            string main = Jumps.Branch(sceneId);
+            TimelineScope scope = TimelineScope.Object(HindsightSceneCapture.GetObjectIdForHistory(other), "HS_TlOther");
+
+            Selection.activeGameObject = go;
+            Undo.IncrementCurrentGroup();
+            Unsupported.DeleteGameObjectSelection();
+            yield return WaitUntil(() => Jumps.Length(sceneId) == start + 4, "the delete");
+            Assert.AreEqual("Deleted HS_TlRestore", source.StepLabel(TimelineScope.Global, start + 4));
+            Assert.AreEqual(1, source.Read(scope).Length, "the other object's own steps");
+            Undo.PerformUndo();
+            yield return WaitUntil(() => Jumps.Position(sceneId) == start + 3, "the undo");
+            double end = EditorApplication.timeSinceStartup + 2;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+
+            GameObject changed = sameObject ? GameObject.Find("HS_TlRestore") : other;
+            Undo.IncrementCurrentGroup();
+            var values = new SerializedObject(changed.transform);   // as the Inspector's Position X does
+            values.FindProperty("m_LocalPosition.x").floatValue = 9;
+            values.ApplyModifiedProperties();
+            yield return WaitUntil(() => Jumps.Branch(sceneId) != main, "the change's step on a new branch");
+            Assert.AreEqual((start + 4, start + 4), (Jumps.Position(sceneId), Jumps.Length(sceneId)));
+            Assert.AreEqual("Moved " + changed.name, source.StepLabel(TimelineScope.Global, start + 4), "the change's own name");
+            Assert.AreEqual(sameObject ? 1 : 2, source.Read(scope).Length, "the other object's own steps on this branch");
+
+            // The window's menu: Branches > 1 main.
+            Assert.AreEqual(main, source.Branches(out _)[0]);
+            source.JumpToBranch(main);
+            Assert.AreEqual(main, Jumps.Branch(sceneId));
+            Assert.AreEqual(start + 4, Jumps.Position(sceneId), "at the delete");
+            Assert.IsNull(GameObject.Find("HS_TlRestore"), "the delete is still a step that can be shown");
+            Assert.AreEqual("Deleted HS_TlRestore", source.StepLabel(TimelineScope.Global, start + 4));
+        }
+
         [UnityTest]
         public IEnumerator DeleteEarlierSteps_KeepsTheLaterOnesAndClearHistory_KeepsNone()
         {
