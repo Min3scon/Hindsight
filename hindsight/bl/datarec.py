@@ -1795,6 +1795,8 @@ def _jump_matches(j, seen: dict) -> bool:
         ob = rt.find_object(uid)
         if ob is None and uid in other_side_only:
             continue                    # deleted or joined on this side: no mesh to compare, its history goes along
+        if ob is not None and not _written(ob, written).users:
+            continue                    # the jump went on to another mesh and nobody uses this one: undo may leave it as it is
         if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
@@ -1832,6 +1834,8 @@ def _on_undo(direction: str):
         _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
     finally:
         UNDOING[0] = False
+    for uid in set(_SWITCHES) - queued:
+        del _SWITCHES[uid]      # D207, #500: Blender's undo changed this mesh, not the user: no step, wherever the cursor goes
     seen = {}
     for uid in tracked_uids():
         idb = idmap.find(uid)
@@ -1933,10 +1937,6 @@ def _on_undo(direction: str):
                 h.settle(uid, st)
                 if h.uid in moved:
                     h.note(uid, st)         # a step of values alone: its mesh is the recorded one there too
-    for uid in set(_SWITCHES) - queued:
-        h = rt.reg().history_for(uid)
-        if h is not None and h.uid in moved and not _of_another_mesh(h):
-            del _SWITCHES[uid]      # D207: queued from its cursor before the undo moved it (back before its change of mesh)
     if moved:
         rt.UNDO_MOVES[0] += 1
     _DIRTY.clear()

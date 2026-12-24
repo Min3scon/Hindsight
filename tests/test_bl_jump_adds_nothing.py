@@ -597,6 +597,65 @@ def test_the_timer_records_nothing_while_the_slider_is_held():
             assert steps() == was and ball.location.x == 2, f"global {glob}: {was}, now {steps()}, at {ball.location.x}"
 
 
+def test_the_slider_keeps_every_step_after_undo_brought_back_an_object_that_changed_mesh():
+    """Deleted, the slider back, Ctrl+Z over the slider's move and over the deletion: Blender's undo had queued the
+    object's change of mesh once more, and the next slider move recorded it, which cut the steps after that place"""
+    wrong = []
+    for names in ("A", "AB"):
+        for together in (False, True):
+            for place in range(1, 5 * len(names)):
+                for undos in ("uu", "uruu", "uurruu"):
+                    H.fresh()
+                    for name in names:
+                        H.make_mesh(12, name)
+                    datarec.set_file_tracked(True)
+                    C.scene.hindsight.use_global = together
+                    with mock.patch.object(datarec, "PUSH_IN_BACKGROUND", [True]), mock.patch.object(
+                            datarec, "push_undo", lambda message="Hindsight jump": bool(bpy.ops.ed.undo_push(message=message))):
+                        def done(label):
+                            C.view_layer.update()
+                            bpy.ops.ed.undo_push(message=label)
+                            datarec.finish_operation(label)
+                        done("Add")
+                        for n, what in enumerate(("move", "move", "mesh", "move", "move")):
+                            for ob in map(bpy.data.objects.get, names):
+                                if what == "mesh":
+                                    ob.data = ob.data.copy()
+                                ob.data.vertices[n].co.z += n + 1
+                                ob.data.update()
+                                done(what)
+                        end = {name: screen()[name] for name in names}
+                        for name in names:
+                            C.view_layer.objects.active = bpy.data.objects[name]
+                            bpy.ops.object.select_all(action="DESELECT")
+                            bpy.data.objects[name].select_set(True)
+                            bpy.ops.object.delete()
+                            done("Delete")
+                        was = steps()
+                        runtime.global_goto(C, place, True)
+                        for c in undos + "u" * (len(names) - 1):
+                            (bpy.ops.ed.undo if c == "u" else bpy.ops.ed.redo)()
+                            runtime._tick_once()
+                        case = f"{names}, one slider {together}, place {place}, {undos}: "
+                        if [n for n in names if n not in bpy.data.objects or screen()[n] != end[n]]:
+                            wrong.append(case + "not as before the deletion")
+                            continue
+                        for name in names:
+                            C.view_layer.objects.active = bpy.data.objects[name]
+                            info = runtime.scrub_info(C)
+                            last, seen = int(info["len"]), {int(info["pos"]): screen()}
+                            for p in (0, *range(1, last + 1), *range(last, -1, -1)):
+                                runtime.goto(C, p)
+                                C.view_layer.update()
+                                runtime._tick_once()
+                                if seen.setdefault(p, screen()) != screen():
+                                    wrong.append(case + f"another picture at {p}")
+                        lost = sum(len(set(ids) - set(steps().get(u, ()))) for u, ids in was.items())
+                        if steps() != was:
+                            wrong.append(case + f"{lost} of {sum(map(len, was.values()))} steps lost")
+    assert not wrong, f"{len(wrong)}\n" + "\n".join(wrong[:12])
+
+
 if __name__ == "__main__":
     H.run(test_what_an_add_on_answers_while_steps_are_played_is_no_step)
     H.run(test_the_timer_records_nothing_while_the_slider_is_held)
@@ -609,6 +668,7 @@ if __name__ == "__main__":
     H.run(test_the_slider_alone_never_changes_the_steps)
     H.run(test_a_stroke_after_undo_onto_a_place_replaces_the_undone_step)
     H.run(test_undo_over_a_jump_takes_the_history_of_an_object_that_goes_with_it)
+    H.run(test_the_slider_keeps_every_step_after_undo_brought_back_an_object_that_changed_mesh)
     H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
