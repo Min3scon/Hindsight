@@ -1,4 +1,5 @@
-"""#532: an undone Delete stays in the list, and the slider back over it cuts recorded steps."""
+"""#532: an undone step followed by a change stays in the list and is left again at the change: the last position is the
+screen, every change is at a position, and the slider cuts no step."""
 import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 
@@ -77,15 +78,20 @@ def test_strayed_after_multires():
     strayed(multires_visit)
 
 
+def seen(d, name):
+    ob = bpy.data.objects[name]
+    return d.look(name), [m.name for m in ob.modifiers], [m and m.name for m in ob.data.materials]
+
+
 def last_is_the_screen(d):
     """The marker is at the end, and the slider shows there what is on screen now; no step cut on the way"""
     names, end = [o.name for o in bpy.data.objects if o.type == "MESH"], size()
-    now = {n: d.look(n) for n in names}
+    now = {n: seen(d, n) for n in names}
     at = runtime._gpos(runtime._visible_uids(), runtime._groups(runtime._visible_uids()))
     assert at == end, f"the marker is at {at} of {end}"
     for p in (*range(end, -1, -1), *range(end + 1)):
         go(p, True)
-    left = {n: d.look(n) for n in now if n in bpy.data.objects}
+    left = {n: seen(d, n) for n in now if n in C.scene.objects}
     assert left == now, f"at the end {[n for n in now if left.get(n) != now[n]]} not as on screen"
 
 
@@ -110,7 +116,7 @@ def test_the_recipe():
         deleted(d, "Ball")
         d.native("undo")
         d.change("location")
-        assert size() == n + 1, f"{size()} positions: the undone Delete is still there"
+        assert size() == n + 2, f"{size()} positions, not the Delete and the change after it"
         last_is_the_screen(d)
 
 
@@ -121,8 +127,131 @@ def test_a_stroke_after_an_undone_delete():
         deleted(d, "Ball")
         d.native("undo")
         d.change("stroke")
-        assert size() == n + 1
+        assert size() == n + 2
         last_is_the_screen(d)
+
+
+def undone_then_changed(prepare, delete, undo, change, names=("Ball",), saved=False, everywhere=True):
+    """Something deleted by mistake, brought back, worked on: that work is the last position, and at every one of its own"""
+    with desk(*names) as d:
+        C.scene.hindsight.use_global = d.everywhere = everywhere
+        d.change("stroke", names[-1])
+        d.change("stroke", names[-1])
+        prepare(d)
+        delete(d)
+        undo(d)
+        was = steps()
+        for _ in range(2):
+            change(d)
+            nothing_lost(was)
+            h = d.hist("Ball")
+            assert set(steps()[h.uid]) - set(was.get(h.uid, ())), "not recorded"
+            was = steps()
+            if everywhere:
+                last_is_the_screen(d)
+        if saved:
+            path = os.path.join(tempfile.mkdtemp(), "undone.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        last_is_the_screen(d) if everywhere else own_end_is_the_screen(d, "Ball")
+
+
+def own_end_is_the_screen(d, name):
+    """Global history off: the slider is the object's own"""
+    C.view_layer.objects.active = bpy.data.objects[name]
+    h, now = d.hist(name), seen(d, name)
+    assert h.cursor == len(h.entries), f"at {h.cursor} of {len(h.entries)}"
+    for p in (*range(h.cursor, -1, -1), *range(len(h.entries) + 1)):
+        runtime.goto(C, p, True)
+        assert name in C.scene.objects, f"gone at {p}"
+    assert seen(d, name) == now, "not as on screen"
+
+
+def nothing(d):
+    pass
+
+
+def delete_ball(d):
+    deleted(d, "Ball")
+
+
+def undo_once(d):
+    d.native("undo")
+
+
+def move_ball(d):
+    d.change("location", "Ball")
+
+
+HEAD = ("Ball", "Head")
+
+
+def test_the_clicks():
+    """Two strokes on the head, the ball deleted, Ctrl+Z, the ball moved"""
+    undone_then_changed(nothing, delete_ball, undo_once, move_ball, HEAD)
+
+
+def test_the_clicks_with_global_history_off():
+    undone_then_changed(nothing, delete_ball, undo_once, move_ball, HEAD, everywhere=False)
+
+
+def test_the_clicks_twice():
+    def twice(d):
+        delete_ball(d)
+        undo_once(d)
+        move_ball(d)
+        delete_ball(d)
+    undone_then_changed(nothing, twice, undo_once, move_ball, HEAD)
+
+
+def test_the_clicks_with_two_objects_deleted():
+    undone_then_changed(nothing, lambda d: deleted(d, "Ball", "Head"), undo_once, move_ball, HEAD)
+
+
+def test_the_clicks_with_a_delete_in_the_outliner():
+    """What the outliner's Delete does (it needs a window): the object goes, selected or not"""
+    def outliner(d):
+        operator(d, ("Head",), lambda: bpy.data.objects.remove(bpy.data.objects["Ball"]), "Delete")
+    undone_then_changed(nothing, outliner, undo_once, move_ball, HEAD)
+
+
+def test_the_clicks_with_the_slider_for_ctrl_z():
+    undone_then_changed(nothing, delete_ball, lambda d: go(size() - 1, True), move_ball, HEAD)
+
+
+def test_the_clicks_with_a_modifier():
+    def modifier(d):
+        ob = bpy.data.objects["Ball"]
+        operator(d, ("Ball",), lambda: ob.modifiers.new("Bevel", "BEVEL"), "Add Modifier")
+    undone_then_changed(nothing, delete_ball, undo_once, modifier, HEAD)
+
+
+def test_the_clicks_with_a_material():
+    def material(d):
+        ob = bpy.data.objects["Ball"]
+        operator(d, ("Ball",), lambda: ob.data.materials.append(bpy.data.materials.new("Red")), "Add Material")
+    undone_then_changed(nothing, delete_ball, undo_once, material, HEAD)
+
+
+def test_the_clicks_saved_and_opened():
+    undone_then_changed(nothing, delete_ball, undo_once, move_ball, HEAD, saved=True)
+
+
+def test_the_clicks_with_a_lamp():
+    with desk("Head") as d:
+        d.change("stroke", "Head")
+        operator(d, ("Head",), lambda: bpy.ops.object.light_add(type="POINT", location=(3, 0, 3)), "Add Light")
+        lamp = C.view_layer.objects.active.name
+        deleted(d, lamp)
+        d.native("undo")
+        for x in (5.0, 6.0):
+            operator(d, (lamp,), lambda: setattr(bpy.data.objects[lamp], "location", (x, 0, 3)), "Move")
+            end = size()
+            go(end - 1, True)
+            go(end, True)
+            assert lamp in C.scene.objects, "the lamp is gone at the last position"
+            assert bpy.data.objects[lamp].location.x == x, bpy.data.objects[lamp].location[:]
+            last_is_the_screen(d)
 
 
 def test_redo_instead_of_a_change_cuts_nothing():

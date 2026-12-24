@@ -1313,26 +1313,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
 _LEAVING = [False]
 
 
-def _only_deletes(h, uids: set) -> bool:
-    """Are the steps ahead in this scene's history the Delete of these objects and of no other?"""
-    for i in range(h.cursor, len(h.entries)):
-        step = h.step(i)
-        gone = {k[5:]: c[1] is MISSING for r in step.records if r.adapter == "scene"
-                for k, c in r.changes.items() if k.startswith("body:")} if step is not None else {}
-        if not gone or not all(gone.values()) or not uids.issuperset(gone):
-            return False
-    return True
-
-
 def leave_undone(steps: list) -> None:
     """#532, #573: with Global history on, steps that were undone don't stand between the timeline and the change just
-    recorded. An undone Delete of the changed objects is cut, as their own steps ahead are. Every other history keeps its
-    steps: its way back to what is on screen is recorded with the change, as one position."""
+    recorded: every other history behind its end keeps its steps, and its way back to what is on screen is recorded
+    with the change, as one position. So the last position is the screen."""
     rt, reg = _rt(), _rt().reg()
     if _LEAVING[0] or not steps or not rt.use_global():
         return
-    changed = {s.target for s in steps}
-    own = {reg.history_for(u) for u in changed}
+    own = {reg.history_for(s.target) for s in steps}
     ahead = [h for h in reg.histories.values() if h not in own and h.future_count() and h.enabled and not h.held()]
     if not ahead:
         return
@@ -1340,10 +1328,7 @@ def leave_undone(steps: list) -> None:
     for h in ahead:
         if visible.isdisjoint(h.members):
             continue
-        if any(map(_is_scene_uid, h.members)) and not h.away() and _only_deletes(h, changed):
-            h.truncate_future()
-            rt._journal("TRUNC", {"hist": h.uid, "keep": h.cursor})
-        elif rt._plays_alone(h, h.cursor, len(h.entries)) and all(
+        if rt._plays_alone(h, h.cursor, len(h.entries)) and all(
                 getattr(idmap.find(u), "mode", "OBJECT") == "OBJECT" for u in h.members) and rt.keep_later(h):
             back += h.members
     if back:
