@@ -4,6 +4,7 @@ is told that they came back.
 
 Real processes: the children are the person's Blender and are killed; this one opens the file afterwards."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import glob
 import pickle
 import shutil
 import time
@@ -12,8 +13,9 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, idmap, persistence, prefs, runtime
-from hindsight.core import journal
+from hindsight.core import journal, persist
 from hindsight.core.types import SETTINGS
+from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 from tests.test_bl_first_crash import plain, python
 from tests.test_bl_two_blenders import kill, say, wait_for
@@ -40,7 +42,13 @@ def child(role, path):
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
     prefs.FORCE["record_scope"] = "EVERYTHING"
+    if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
+        opened(path)
+        a, b, c = (bpy.data.objects[n] for n in "ABC")
+        strokes(c)
+        return leave(path, {ob.name: H.snapshot(ob) for ob in (a, b, c)})
     a, b, c = (H.make_mesh(300, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC"))
+    c.data.name = "Ccc"
     b.data.materials.append(bpy.data.materials.new("M"))
     lamp = bpy.data.objects.new("L", bpy.data.lights.new("L", "POINT"))
     bpy.context.collection.objects.link(lamp)
@@ -57,6 +65,8 @@ def child(role, path):
             here.objects = ["A"]
         bpy.context.collection.objects.link(here.objects[0])
         a = bpy.data.objects["A", None]
+    if role == "appended":
+        bpy.data.libraries.write(path + ".lib.blend", {b})
     if role == "copy":
         a = b.copy()                    # carries its original's id until it is recorded
         a.data = b.data.copy()
@@ -83,6 +93,15 @@ def child(role, path):
         d = H.make_mesh(300, name="D")
         name[d] = "D"
         done = [a, d] if role == "added too" else [d]
+    elif role == "appended":            # comes with B's id
+        done = [b]
+        with bpy.data.libraries.load(path + ".lib.blend") as (_there, here):
+            here.objects = ["B"]
+        d = here.objects[0]
+        bpy.context.collection.objects.link(d)
+        assert d[idmap.UID_PROP] == b[idmap.UID_PROP], "it has an id of its own: proves nothing"
+        runtime.history_of(d)
+        strokes(d)
     elif role == "removed":
         done = []
         d = H.make_mesh(300, name="D")
@@ -107,18 +126,24 @@ def child(role, path):
         runtime.history_of(c)           # the panel looks at it
         assert idmap._session[c.session_uid] == a[idmap.UID_PROP], "nobody knows C by A's id: proves nothing"
         strokes(a)
+    leave(path, {name[ob]: H.snapshot(ob) for ob in (a, b, c)})
+
+
+def leave(path, shapes):
     with open(path + ".shapes", "wb") as fh:
-        pickle.dump({name[ob]: H.snapshot(ob) for ob in (a, b, c)}, fh)
+        pickle.dump(shapes, fh)
     persistence.current_journal().flush()
     say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
 
 
 # ------------------------------------------------------------------ this one, afterwards
-def crash(role):
+def crash(role, path=None):
     R.setup()
     prefs.FORCE["record_scope"] = "EVERYTHING"
-    path = os.path.join(TMP, f"{role}.blend")
+    path = path or os.path.join(TMP, f"{role}.blend")
+    if os.path.exists(path + ".ready"):
+        os.remove(path + ".ready")
     p = python(os.path.abspath(__file__), "child", role, path)
     wait_for(path + ".ready", p)
     kill(p)
@@ -252,6 +277,185 @@ def test_an_object_the_recorded_scene_took_away():
     text = " | ".join(R.notes())
     assert "4 unsaved steps were brought back" in text and "can't be shown" not in text, text
     assert "D" not in bpy.data.objects
+
+
+def test_an_appended_object_with_the_id_of_another():
+    path = crash("appended")
+    opened(path)
+    assert steps("B") == (3, 3) and total() == 5, (steps("B"), total())
+    shapes(path)
+    told(2, 2)
+
+
+def test_a_second_crash_with_steps_on_another_object():
+    path = crash("one")
+    crash("again", path)
+    opened(path)
+    got = {n: steps(n) for n in "ABC"}
+    assert got == {"A": (2, 2), "B": (1, 1), "C": (2, 2)}, got
+    shapes(path)
+
+
+def again(path, write):
+    """The file opened with another crash record in the place of its own, as `write` makes it."""
+    H.fresh()
+    persistence._close_journal()
+    rec = persistence.journal_path(path, False)
+    for p in glob.glob(glob.escape(rec[:-4]) + "*.hsj"):
+        os.remove(p)
+    write(rec)
+    opened(path)
+    aside = [persist.unsaved_steps(runtime.reg(), journal.headers(p, payloads=True)) for p in F.kept(path)]
+    text = " | ".join(R.notes())
+    assert steps("B") == (1, 1) and steps("C") == (0, 0), f"steps of another object: B {steps('B')}, C {steps('C')}"
+    shapes(path, () if steps("A") == (2, 2) else "A")
+    return total() - 1, aside, text
+
+
+def names(damage):
+    return lambda recs: [(t, {**h, "ids": damage(h["ids"])} if h.get("ids") else h, p) for t, h, p in recs]
+
+
+def more(ids):
+    """One more record of names after the first."""
+    def add(recs):
+        i, h = next((i, h) for i, (_t, h, _p) in enumerate(recs) if h.get("ids"))
+        return [*recs[:i + 1], ("META", {**h, "ids": ids(next(iter(h["ids"])))}, b""), *recs[i + 1:]]
+    return add
+
+
+RECORDS = {**{what: names(damage) for what, damage in F.NAMES.items()},
+           "no names": lambda recs: [r for r in recs if not r[1].get("ids")],
+           "empty names": names(lambda ids: {}),
+           "names of no file": lambda recs: [(t, {k: v for k, v in h.items() if k != "file" or not h.get("ids")}, p)
+                                             for t, h, p in recs],
+           "a name twice, in two records": more(lambda u: {u[::-1]: ["objects", "A"]}),
+           "an id twice, in two records": more(lambda u: {u: ["objects", "C"]})}
+
+
+def test_damaged_names_in_a_file_with_a_history():
+    """Every step is in the history or in a record set aside, on its own object or on none, and the person is told."""
+    path = crash("one", os.path.join(TMP, "damaged.blend"))     # its own file: this Blender holds the record of "one"
+    good = journal.headers(persistence.journal_path(path, False), payloads=True)
+    bad = []
+    for what, damage in RECORDS.items():
+        def write(rec, damage=damage):
+            with journal.Journal(rec, discard=True) as j:
+                for r in damage(good):
+                    j.append(*r)
+        try:
+            n, aside, text = again(path, write)
+            ok = (n == 2 and not aside and ("brought back" in text if steps("A") == (2, 2) else "can't be shown" in text)
+                  or n == 0 and aside == [2] and persistence.NOT_READ_TEXT in text)
+            print("RECORD", what, "|", n, "in the history, A", steps("A"), "| set aside", aside, "|", text[:90], flush=True)
+        except AssertionError as e:
+            ok = False
+            print("RECORD", what, "|", e, flush=True)
+        if not ok:
+            bad.append(what)
+    assert not bad, bad
+
+
+def test_a_half_written_record():
+    """The computer went off while the record was written: what is whole comes back, on its own object."""
+    path = crash("one", os.path.join(TMP, "half.blend"))
+    with open(persistence.journal_path(path, False), "rb") as fh:
+        raw = fh.read()
+    got = []
+    for size in (len(raw), len(raw) - 1, *(len(raw) * k // 12 for k in range(11, 0, -1))):
+        def write(rec, size=size):
+            with open(rec, "wb") as fh:
+                fh.write(raw[:size])
+        n, aside, text = again(path, write)
+        got.append(n)
+        assert not aside and (n == 0 or "brought back" in text or "can't be shown" in text), (size, n, aside, text)
+        assert steps("A")[1] in (n, 0), (size, n, steps("A"))
+    print("HALF", len(raw), got, flush=True)
+    assert got[0] == 2 and got == sorted(got, reverse=True) and got[1] >= 1, got
+
+
+def test_a_name_that_is_not_utf8():
+    """It costs nothing but itself: the history loads, the crash's steps come back, and a save goes on."""
+    path = crash("one", os.path.join(TMP, "badname.blend"))
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    assert raw.count(b"MECcc") == 1, "the name isn't in the file: proves nothing"
+    st = os.stat(path)
+    rec = persistence.journal_path(path, False)
+    # the record knows the file by a sample of its bytes, so the name is damaged and the record told of it
+    with open(path, "wb") as fh:
+        fh.write(raw.replace(b"MECcc", b"MEC\xffc"))
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    now = [st.st_size, os.stat(path).st_mtime_ns, persistence._sample(path)]
+    recs = [(t, {**h, "file": now} if h.get("ids") else h, p) for t, h, p in journal.headers(rec, payloads=True)]
+    with journal.Journal(rec, discard=True) as j:
+        for r in recs:
+            j.append(*r)
+    opened(path)
+    try:
+        bpy.data.meshes.keys()
+    except Exception:
+        pass
+    else:
+        raise AssertionError("every name can be read: proves nothing")
+    assert (steps("A"), steps("B")) == ((2, 2), (1, 1)), (steps("A"), steps("B"), R.notes())
+    strokes(bpy.data.objects["B"], 1)
+    bpy.ops.wm.save_mainfile()
+    assert persistence._J["named"], "the save knows no names"
+    assert persistence.current_journal().size() < 1000, "the record didn't start again at the save"
+    opened(path)
+    assert (steps("A"), steps("B")) == ((2, 2), (2, 2)), (steps("A"), steps("B"))
+
+
+def test_an_error_in_the_names_costs_no_history_and_no_save():
+    """Each part of #607 that runs at opening or saving fails: the history is there, the steps too, and a save goes on."""
+    path = crash("one", os.path.join(TMP, "error.blend"))
+    with open(persistence.journal_path(path, False), "rb") as fh:
+        raw = fh.read()
+    with open(path, "rb") as fh:
+        blend, st = fh.read(), os.stat(path)
+
+    def write(rec):
+        with open(rec, "wb") as fh:
+            fh.write(raw)
+    bad = []
+    for owner, name in ((persistence, "_bare_file"), (persistence, "_sample"), (idmap, "given"), (runtime, "say_nowhere")):
+        with open(path, "wb") as fh:
+            fh.write(blend)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        try:
+            with mock.patch.object(owner, name, side_effect=RuntimeError("planted")):
+                n, aside, text = again(path, write)
+                assert n == 2 and not aside, (n, aside, text)
+                strokes(bpy.data.objects["B"], 1)
+                bpy.ops.wm.save_mainfile()
+            opened(path)
+            assert steps("B") == (2, 2) and total() == 4, (steps("B"), total())
+        except AssertionError as e:
+            bad.append((name, str(e)))
+    assert not bad, bad
+
+
+def test_a_step_does_not_go_through_every_id():
+    """10,000 objects: given() looks only at what is new since the last step."""
+    H.fresh()
+    a, b = H.make_mesh(20, name="A"), H.make_mesh(20, name="B")
+
+    class Closed(dict):
+        def _no(self, *_a):
+            raise AssertionError("a step went through every id")
+        __iter__ = keys = values = items = _no
+    idmap.claim(a)
+    copy = a.copy()
+    idmap.note(copy, copy[idmap.UID_PROP])          # carries A's id: waits until it has its own
+    assert a.session_uid in idmap.given(True)
+    with mock.patch.object(idmap, "_session", Closed(idmap._session)):
+        assert idmap.given(False) == {} and not idmap._fresh, idmap._fresh
+        u = idmap.claim(b)
+        assert idmap.given(False) == {b.session_uid: u}
+        u = idmap.claim(copy)
+        assert u != a[idmap.UID_PROP] and idmap.given(False) == {copy.session_uid: u}
+        assert idmap.given(False) == {} and not idmap._fresh and not idmap._waits
 
 
 def test_an_object_of_a_library_has_the_same_name():

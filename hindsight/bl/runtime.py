@@ -2587,7 +2587,11 @@ def show_recovered(seqs: set) -> None:
                 play()
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
-            gone = say_nowhere(seqs, True)
+            gone = set()
+            try:
+                gone = say_nowhere(seqs, True)
+            except Exception as e:
+                log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
             stuck = ahead()
             for h in stuck:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it

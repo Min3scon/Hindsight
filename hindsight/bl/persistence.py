@@ -378,9 +378,15 @@ def _bare_file(path: str):
     for c in idmap.COLLECTIONS:
         col = getattr(bpy.data, c, ())
         if len(col):                # whole lists, not one datablock at a time: this runs at every save and opening
-            uids = [0] * len(col)
-            col.foreach_get("session_uid", uids)
-            names[c] = dict(zip(uids, col.keys()))
+            try:
+                uids = [0] * len(col)
+                col.foreach_get("session_uid", uids)
+                names[c] = dict(zip(uids, col.keys()))
+            except Exception:       # one name that isn't valid UTF-8 is enough: all the others, one at a time
+                names[c] = {}
+                for idb in col:
+                    with contextlib.suppress(Exception):
+                        names[c][idb.session_uid] = idb.name
             if len(bpy.data.libraries):         # a linked one can have the name of one of the file's own
                 for idb in col:
                     if idb.library is not None:
@@ -390,11 +396,16 @@ def _bare_file(path: str):
 
 def _named_file(path: str):
     """#607: in a file with a history only what was recorded has an id. The same as _bare_file. Which ids the file holds
-    isn't looked up (35 to 60 ms of a save with 10,000 objects): the record names those too."""
-    at = _bare_file(path)
-    if at is not None:
-        at["path"] = path
-    return at
+    isn't looked up (35 to 60 ms of a save with 10,000 objects): the record names those too. Without it the record has
+    no names; the history loads and the save goes on."""
+    try:
+        at = _bare_file(path)
+        if at is not None:
+            at["path"] = path
+        return at
+    except Exception as e:
+        log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
+        return None
 
 
 def _file_of(at) -> list:
@@ -402,7 +413,7 @@ def _file_of(at) -> list:
     doesn't take); it is None when the file has been written again since: then nobody can say what is in it."""
     if len(at["file"]) < 3:
         now = None
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(Exception):
             st = os.stat(at["path"])
             if [st.st_size, st.st_mtime_ns] == at["file"]:
                 now = _sample(at["path"])
@@ -448,10 +459,11 @@ def _ids_from(recs) -> None:
         want.update(names)
     for c in {c for c, _name in want}:
         for idb in getattr(bpy.data, c, ()):
-            u = want.get((c, idb.name)) if idb.library is None else None
-            if u is not None:
-                idb[idmap.UID_PROP] = u
-                idmap.note(idb, u)
+            with contextlib.suppress(Exception):        # a name that can't be read costs the others nothing
+                u = want.get((c, idb.name)) if idb.library is None else None
+                if u is not None:
+                    idb[idmap.UID_PROP] = u
+                    idmap.note(idb, u)
 
 
 def _on_journal(rtype, header, payload_fn=None) -> None:
@@ -1411,7 +1423,10 @@ def on_load_post(*args) -> None:
             datarec.prime()
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
-        back -= runtime.say_nowhere(back)
+        try:
+            back -= runtime.say_nowhere(back)
+        except Exception as e:
+            log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
         seen = len(runtime.load_notes)
         try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
