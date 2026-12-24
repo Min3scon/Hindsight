@@ -255,9 +255,24 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     if uid is None or uid not in tracked_uids() or not _state(uid).values:
         return []
     refresh_mesh_users()
-    if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-        _MESH_DIRTY.add(uid)
-    return commit(label=label, uids={uid}, mesh=True)
+    in_mode = False
+    if isinstance(idb, bpy.types.Object) and idb.type == "MESH":
+        in_mode = idb.mode != "OBJECT" and _state(uid).counts and one_step(idb)
+        if in_mode or idb.mode == "OBJECT":
+            _MESH_DIRTY.add(uid)
+    return commit(label=label, uids={uid}, mesh=IN_MODE if in_mode else True)
+
+
+IN_MODE = "in its mode"      # _commit's mesh: compared in the mode the object is in, not only in Object Mode
+
+
+def one_step(ob) -> bool:
+    """Does catch_up compare ob's mesh too? In another mode than Object Mode when ob got another mesh, which it records:
+    a step of its own would put the new mesh's shape on the old mesh, before the change of mesh."""
+    rt = _rt()
+    return ob.mode == "OBJECT" or not (
+        _state(idmap.uid_of(ob)).values.get(("rna", "data")) == idmap.uid_of(ob.data) or rt._blocking(ob)
+        or mesh_owned_elsewhere(ob) or rt.dyntopo_active(ob) and rt.stroke_running())
 
 
 def tracked_uids() -> set:
@@ -1075,12 +1090,38 @@ def _mesh_step(ob, uid: str, label: str):
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
+    if ob.mode != "OBJECT":
+        return _step_in_mode(ob, uid, st, label)
     deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
     step = rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
     h = rt.reg().history_for(uid) if step is not None and uid in _JUMP_MESH else None
     if h is not None and me is ob.data and _JUMP_MESH[uid] == (h._id(h.cursor), rt.mesh_fingerprint(ob)):
         leave_loose(h, uid, st, step, ob)       # #500: as the jump left it
         return None
+    return step
+
+
+def _step_in_mode(ob, uid: str, st, label: str):
+    """_mesh_step in another mode than Object Mode (catch_up): read as runtime.commit reads it there."""
+    rt = _rt()
+    dyn, was = rt.dyntopo_active(ob), bool(rt._DYN_LAST.get(uid))
+    if dyn:
+        rt._flush_dyntopo(ob)
+    mode = "OBJECT" if ob.mode == "TEXTURE_PAINT" and not rt.texture_on() else ob.mode
+    tmp = None
+    if mode == "EDIT":
+        with rt.suspended():
+            ob.update_from_editmode()
+            tmp = ob.data.copy()
+    try:
+        step = rt._observe(ob, st, True, label, mode, me=tmp, deep=True)
+    finally:
+        if tmp is not None:
+            with rt.suspended():
+                bpy.data.meshes.remove(tmp)
+    if step is not None and (dyn or was):
+        step.extra = dict(step.extra or {}, dyn=[int(was), int(dyn)])     # D145
+        rt._DYN_LAST[uid] = dyn
     return step
 
 
@@ -1157,7 +1198,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
             _MESH_DIRTY.discard(uid)
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
+            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and (idb.mode == "OBJECT" or mesh == IN_MODE):
                 if adapter_ok("object_mesh"):
                     try:
                         mesh_step = _mesh_step(idb, uid, label)

@@ -3699,7 +3699,7 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
-        elif m in _STATES and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
+        elif m in _STATES and not (datarec.is_tracked(o) and datarec.one_step(o)):     # else catch_up reads it
             n += commit(o, label=label, full=True, _edit=o.mode == "EDIT") is not None
         if datarec.is_tracked(o):
             n += len(datarec.catch_up(o, label) or ())

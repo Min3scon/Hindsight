@@ -6,6 +6,7 @@ Real undo and redo (bpy.ops.ed), pushed the way a window does it."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 import bpy
+from mathutils import Matrix
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import joinsep, prefs, runtime
@@ -250,9 +251,33 @@ def test_the_other_object_goes_on():
     assert (h.cursor, len(h.entries)) == (1, 1), h.cursor
 
 
+def test_another_mesh_resumed_in_any_mode():
+    """The object got another mesh while paused. Resumed in another mode than Object Mode there were two steps, the
+    first with the new mesh's shape on the old mesh: the slider then cut both and every later one."""
+    for mode in ("OBJECT", "SCULPT", "EDIT", "WEIGHT_PAINT"):
+        for on in (False, True):
+            before = recorded()
+            C.scene.hindsight.use_global = on
+            pause()
+            other = cube().data.copy()
+            other.transform(Matrix.Diagonal((2, 1, 3, 1)))
+            cube().data = other
+            push("another mesh")
+            if mode != "OBJECT":
+                bpy.ops.object.mode_set(mode=mode)
+                push("mode")
+            resume()
+            if mode != "OBJECT":
+                bpy.ops.object.mode_set(mode="OBJECT")
+                push("mode")
+            print("  ", mode, "global" if on else "own")
+            everything_is_there([*before, state()])
+
+
 if __name__ == "__main__":
     for t in (test_what_the_undo_took_back_gets_no_step, test_resumed_before_the_pause,
               test_a_jump_while_paused_undone_and_redone, test_global_history, test_joined_history,
-              test_the_other_object_goes_on, test_several_and_past_the_pause, test_one_undo_one_redo):
+              test_the_other_object_goes_on, test_several_and_past_the_pause, test_one_undo_one_redo,
+              test_another_mesh_resumed_in_any_mode):
         H.run(t)
     H.finish()
