@@ -86,6 +86,7 @@ def child(role, path, n):
         H.enter(ob, "OBJECT")
         ob = bpy.data.objects["Other"]
     elif role == "seen":
+        datarec.set_tracked(ob, True)                 # the update handler works for recorded objects only
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, {})                         # the record has the ids known so far
         H.enter(ob, "OBJECT")
