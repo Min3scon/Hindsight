@@ -684,7 +684,8 @@ def on_save_pre(*args, turning_off=False) -> None:
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})
             try:
-                group[OWN_KEY] = runtime.own_to_bytes()
+                if runtime._OWN or any(me.users > 1 for me in bpy.data.meshes):     # else there is nothing to know
+                    group[OWN_KEY] = runtime.own_to_bytes()
             except Exception as e:      # without them the file opens as an older build's: not known
                 guard.fail("saving", e, "could not store the kept states of shared meshes")
             del index                   # #125: the step parts go over one at a time (hand_over)
