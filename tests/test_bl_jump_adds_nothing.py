@@ -466,7 +466,28 @@ def test_an_object_that_comes_back_has_the_shape_of_the_position():
         assert now == heights, f"dragged {dragged}: the stroke is still there at the first position"
 
 
+def test_a_jump_leaves_the_user_in_the_mode_they_are_in():
+    """A click on the slider and a drag of it, in every mode a mesh has: Blender's undo step of a jump is made in
+    Object Mode, and the mode is put back after it"""
+    bad = []
+    for mode in ("TEXTURE_PAINT", "EDIT", "SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT"):
+        for dragged in (False, True):
+            with two():
+                bpy.ops.object.mode_set(mode=mode)
+                runtime._tick_once()
+                if dragged:
+                    runtime.begin_drag()
+                    runtime.goto(C, 1, False)
+                runtime.goto(C, 0)
+                ball = bpy.data.objects["Ball"]
+                if (ball.mode, ball.location.x) != (mode, 0):
+                    bad.append(f"{mode}, dragged {dragged}: {ball.mode}, at {ball.location.x}")
+                bpy.ops.object.mode_set(mode="OBJECT")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
+    H.run(test_a_jump_leaves_the_user_in_the_mode_they_are_in)
     H.run(test_an_object_that_comes_back_has_the_shape_of_the_position)
     H.run(test_what_told_nobody_before_a_jump_is_still_a_step)
     H.run(test_a_change_after_a_jump_does_not_continue_the_step_before_it)
