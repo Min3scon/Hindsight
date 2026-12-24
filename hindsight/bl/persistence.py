@@ -627,6 +627,9 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
+    for h in reg.all():
+        if h.branch is not None:        # a script saves: the file gets the interrupted session's steps too (#637)
+            runtime.branch_in_memory(h)
     return runtime.bridge_paused(list(reg.histories.values()))
 
 

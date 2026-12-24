@@ -1670,7 +1670,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
-    h.waits = False         # a script that jumps has chosen where to go on (#496)
+    h.waits = h.branch is not None      # a script that jumps has chosen where to go on (#496), but can't see a branch (#637)
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
@@ -3321,8 +3321,6 @@ def bridge_paused(hists) -> int:
     the objects."""
     n = 0
     for h in hists:
-        if h.branch is not None:
-            branch_in_memory(h)
         if h.waits and h.enabled and any(_changed_while_paused(o, m) for m in h.members if (o := find_object(m))):
             n += after_recovered(h)
         if h.enabled or not h.entries:

@@ -138,9 +138,10 @@ def test_delete_earlier_steps_past_the_saved_step():
     check(ob, after, file_state)
 
 
-# D78: going back past the saved state and recording there removes the steps that lead to the file's
-# mesh; what was recorded from then on can't be reached from it and is left out, with a note
+# D78, #637: going back past the saved state and recording there replaces the steps that lead to the file's mesh. In a
+# window the mesh goes back through them and the new steps take their place; in the background they wait
 def test_new_branch_below_the_saved_step():
+    from tests.test_bl_crash_branch import opened
     setup()
     ob, after, path = start("branch", 5)
     saved = seqs(ob)
@@ -148,23 +149,26 @@ def test_new_branch_below_the_saved_step():
     runtime.goto(C, 2)
     stroke(ob, 50, after)
     stroke(ob, 51, after)
-    assert len(seqs(ob)) == 4
+    live = seqs(ob)
+    assert live[:2] == saved[:2] and len(live) == 4
     ob = interrupt(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == saved and h.cursor == 5, (seqs(ob), h.cursor)
-    check(ob, after, file_state)
-    assert any("2 steps of 'Sculpty'" in t and "could not be brought back" in t for t in notes()), notes()
-    # the next session works on the recovered history; a second interruption brings its strokes back
-    H.enter(ob, "SCULPT")
-    runtime.goto(C, 5)
-    stroke(ob, 60, after)
-    live = seqs(ob)
-    assert live[:5] == saved and len(live) == 6
-    ob = interrupt(path)
-    h = runtime.history_of(ob)
-    assert seqs(ob) == live and h.cursor == 5, (seqs(ob), h.cursor)
-    check(ob, after, file_state)
-    assert not notes(), notes()                  # what the first recovery left out isn't reported again
+    check(ob, after, file_state)                 # a script that jumps sees the file's steps, and makes none
+    assert seqs(ob) == saved and not notes(), (seqs(ob), notes())
+    stroke(ob, 60, after)                        # what it changes goes after the steps that wait
+    live.append(seqs(ob)[-1])
+    assert seqs(ob) == live and live[-1] not in saved, (seqs(ob), live)
+    for _ in range(2):                           # and a second interruption brings all of them back, as often as it happens
+        interrupt(path)
+        opened(path)
+        ob = bpy.data.objects[NAME]
+        h = runtime.history_of(ob)
+        assert seqs(ob) == live and h.cursor == 2 and not notes(), (seqs(ob), h.cursor, notes())
+        H.enter(ob, "SCULPT")
+        for i in (5, 4, 3, 2, 1, 5):
+            runtime.goto(C, i)
+            H.assert_same(H.snapshot(ob), after[live[i - 1]], f"position {i}")
 
 
 def test_branch_at_or_after_the_saved_step_is_recovered():

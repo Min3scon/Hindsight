@@ -2,6 +2,7 @@
 However often that happens, the file comes back as it was: the new stroke is there, the steps it replaced are not.
 Real processes: the children are the person's Blender and are killed; this one opens the file afterwards."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import errno
 import pickle
 
 import bpy
@@ -24,7 +25,8 @@ def state():
 
 
 def child(path, ops):
-    """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it)."""
+    """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
+    on the disk for the next cut), later (Delete later steps), undo (Ctrl+Z)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -48,6 +50,19 @@ def child(path, ops):
                 if rtype != "STEP":
                     return append(self, rtype, header, payload)
             journal.Journal.append = gone
+        elif op == "full":
+            add = journal.Journal.append
+
+            def no_room(self, rtype, header, payload=b""):
+                if rtype == "TRUNC":
+                    journal.Journal.append = add
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return add(self, rtype, header, payload)
+            journal.Journal.append = no_room
+        elif op == "later":
+            assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
+        elif op == "undo":
+            bpy.ops.ed.undo()
         elif op.isdigit():
             runtime.goto(bpy.context, int(op))
         else:
@@ -59,6 +74,8 @@ def child(path, ops):
             H.enter(ob, "SCULPT")
             seed += 1
             R.stroke(ob, seed, known)
+        if "undo" in ops and op != "undo":
+            bpy.ops.ed.undo_push(message=op)
     with open(path + ".state", "wb") as fh:
         pickle.dump((state(), known), fh)
     persistence.current_journal().flush()
@@ -86,12 +103,18 @@ class Window:
 
 
 def opened(path):
-    persistence.bpy, show = Window(), runtime.show_recovered
+    left, show = persistence._left, runtime.show_recovered
+
+    def was_background():               # the file before this one is left as what it was opened in
+        persistence.bpy = bpy
+        left()
+        persistence.bpy = Window()
+    persistence._left, persistence.bpy = was_background, Window()
     runtime.show_recovered = lambda seqs: None
     try:
         bpy.ops.wm.open_mainfile(filepath=path)
     finally:
-        persistence.bpy, runtime.show_recovered = bpy, show
+        persistence.bpy, persistence._left, runtime.show_recovered = bpy, left, show
 
 
 def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
@@ -105,6 +128,8 @@ def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
     opened(path)                                            # then in a window
     assert state() == was, (state(), was)
     path = crashes("script_saves", "sA sA sA save 1 sA")
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
     bpy.ops.wm.open_mainfile(filepath=path)
     bpy.ops.wm.save_mainfile()                              # a script saves: the scene as it was, after the new stroke
     H.assert_same(H.snapshot(ob()), known[3], "as saved, by the script")
@@ -163,6 +188,23 @@ def test_a_crash_between_the_cut_and_the_new_stroke():
     back(path, {"A": [1, 2, 3], "B": []})
     path = crashes("between_unsaved", "sA save sA sA 1 cut sA")
     back(path, {"A": [1, 2, 3], "B": []})
+
+
+def test_deleting_the_later_steps_is_kept():
+    back(crashes("later", "sA sA sA save 1 later"))
+    back(crashes("later_stroke", "sA sA sA save 2 later 1 sA", "0 later"))
+
+
+def test_no_room_on_the_disk_for_the_cut():
+    back(crashes("full", "sA sA sA save 1 full sA sA"))
+
+
+def test_ctrl_z_after_the_new_stroke():
+    back(crashes("ctrl_z", "sA sA sA save 1 sA sA undo"))
+
+
+def test_a_save_and_another_branch_below_it():
+    back(crashes("saved_twice", "sA sA sA save 1 sA sA save 1 sA"))
 
 
 if __name__ == "__main__":
