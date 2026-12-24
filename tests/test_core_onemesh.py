@@ -10,7 +10,7 @@ import numpy as np
 
 from hindsight.core import delta
 from hindsight.core.history import MeshState
-from hindsight.core.onemesh import one_list
+from hindsight.core.onemesh import _solve, one_list
 from hindsight.core.types import (ADD, DATA, DELTA, JOIN, POSITION_KEY as POS, MASK_KEY as MASK, TOPO, XOR, ChannelDelta,
                                   DataChange, Entry, Snapshot, Step)
 
@@ -437,7 +437,7 @@ def test_long_sessions(known=True):
     for seed in range(n):
         with np.errstate(all="ignore"):
             truth, lists, cursors, file = long_session(seed)
-            res = convert(lists, cursors, file, [(1, snap(truth[0]))] if known else ())
+            res = convert(lists, cursors, file, [(1, snap(truth[0])), (999, snap(truth[-1]))][:1 + seed % 2] if known else ())
             if res.entries is None:
                 why[res.reason] = why.get(res.reason, 0) + 1
             elif len(res.entries) + 1 == len(truth) and all(map(same, shapes(res), truth)):
@@ -452,6 +452,39 @@ def test_long_sessions_without_a_whole_mesh():
     test_long_sessions(False)
 
 
+def test_many_changes_really_made_twice():
+    """Twelve pushes, each made by both objects: a whole mesh at the end proves all of them, in one go."""
+    rng, n = np.random.default_rng(4), 300
+    truth, lists = [{POS: (0x3F800000 + rng.integers(0, 2 ** 22, n * 3)).astype(np.uint32).view(np.float32)}], [[], []]
+    for q in range(24):
+        if q % 2 == 0:
+            push = rng.integers(1, 2 ** 17, 60).astype(np.uint32)
+        new = {POS: truth[-1][POS].copy()}
+        bits(new[POS])[q // 2 * 30:q // 2 * 30 + 60] += push
+        lists[q % 2].append(Step(q + 2, "Push", "EDIT", "o", 0.0, DELTA, deltas=between(truth[-1], new, ADD)))
+        truth.append(new)
+    for at in (0, 13, 24):
+        res = convert(lists, [(at + 1) // 2, at // 2], truth[at], [(1, snap(truth[0])), (99, snap(truth[-1]))])
+        assert res.entries and all(map(same, shapes(res), truth)), res.reason
+
+
+def test_a_topology_step_recorded_twice_proves_nothing():
+    """What the second record of a remesh began with is not surely a shape the mesh had."""
+    a, b, ds, (x, y) = pair()
+    c = play(b, ds, 1, ADD)
+    remesh = Step(5, "Remesh", "OBJECT", "original", 0.0, TOPO, before=snap(c), after=snap(b))
+    first = Step(2, "Remesh", "OBJECT", "copy", 0.0, TOPO, before=snap(b), after=snap(a))
+    res = convert([[first, x], [y, remesh]], [2, 2], b)
+    assert res.entries is None and "made twice or recorded twice" in res.reason, res.reason
+
+
+def test_solve():
+    a = np.array([[2, 2, 0, 6], [0, 0, 3, 9], [4, 4, 0, 12]], np.uint32)
+    own, found = _solve(a, 3, np.uint32(2 ** 32 - 1))
+    assert own == {0, 2}, "an even step twice: the second one could be the first one again"
+    assert {c: int(v[0]) for c, v in found.items()} == {2: 3}
+
+
 def test_nothing_recorded():
     a = fresh(np.random.default_rng(1), 9)
     res = convert([[], []], [0, 0], a)
@@ -461,7 +494,9 @@ def test_nothing_recorded():
 for t in (test_the_same_shear_on_both_objects, test_a_double_is_repaired_and_stays_listed,
           test_a_big_stroke_can_need_a_whole_mesh, test_small_strokes_need_a_whole_mesh,
           test_the_same_change_made_twice_is_no_double, test_pixels_and_values_stay_where_they_belong,
-          test_hostile_input_is_refused, test_nothing_recorded, test_made_up_sessions_bit_for_bit,
+          test_hostile_input_is_refused, test_nothing_recorded, test_solve,
+          test_many_changes_really_made_twice, test_a_topology_step_recorded_twice_proves_nothing,
+          test_made_up_sessions_bit_for_bit,
           test_made_up_sessions_with_the_same_change_made_twice, test_long_sessions,
           test_long_sessions_without_a_whole_mesh):
     R.run(t)
