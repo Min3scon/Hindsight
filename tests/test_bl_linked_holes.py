@@ -269,8 +269,7 @@ def test_9_a_recovered_step_goes_with_the_deleted_object():
 
 def test_12_global_history_after_opening_and_a_delete():
     """Two strokes on the copy, saved, opened, the original deleted, Global history: the slider stopped with an error."""
-    import random
-    import test_bl_shared_random as R
+    from tests import test_bl_shared_random as R
     with R.same_ids():
         found = R.Session(random.Random(1), False, True, 2, True).run(
             [("stroke", "B", "2"), ("reopen", "A", None), ("delete", "A", None), ("sweep", None, None)])
