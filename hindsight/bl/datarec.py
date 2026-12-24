@@ -351,6 +351,14 @@ def refresh_mesh_users(jumped: bool = False) -> None:
         _refresh_mesh_users()
 
 
+def settle_strayed() -> None:
+    """After a jump: an object that is back at its cursor's place, values and mesh, is no longer marked (#632)"""
+    for u, at in list(_STRAYED.items()):
+        h = _rt().reg().history_for(u)
+        if h is not None and at == h._id(h.cursor) and idmap.find(u) is not None:
+            del _STRAYED[u]
+
+
 # uid -> [(history, cursor, steps, newest step number), up to its cursor, also after]: _mesh_steps of a history,
 # kept until it changes (#156: a walk on every refresh was users x steps; a step merged into the newest keeps
 # its number, but only a DATA step into a DATA step)
@@ -1498,10 +1506,16 @@ def _at_their_steps(uids) -> None:
     rt = _rt()
     for uid in uids:
         idb, st, h = idmap.find(uid), rt._STATES.get(uid), rt.reg().history_for(uid)
-        if idb is None or st is None or not st.values or uid in _STRAYED or is_linked(idb):
+        if idb is None or st is None or not st.values or is_linked(idb):
             continue
+        stray = h is not None and uid in _STRAYED
+        if stray:                       # #632: its state stayed at another place while it was deleted (follow)
+            vals = _values_here(h, uid, _STRAYED[uid], st.values)
+            if vals is None:
+                continue                # a step between can't be read
+            st.values, _STRAYED[uid] = vals, h._id(h.cursor)    # still marked: its mesh state isn't there yet
         # not where the values on screen may be the user's own: not recorded, or left by Blender's undo
-        if h is None or not h.enabled or h.held() or h.away() or rt.is_excluded(idb):
+        if h is None or not h.enabled or h.held() or (uid in h.off if stray else h.away()) or rt.is_excluded(idb):
             continue
         if uid in _EXCLUDED:
             h.off[uid] = st.values      # changed while left out, then deleted: that stays, and is recorded after the last step
@@ -2352,16 +2366,36 @@ def remake_mesh(h, mu: str, back: bool):
     cursor); going forward, the last one before it. #163: with its materials, custom properties and shape keys (a step
     from before #163 has none of them), D211: and vertex group weights, D220: and the actions it and its shape keys
     play (references, looked up now: one deleted since plays nothing). Returns it, or None."""
-    for i in (range(h.cursor, len(h.entries)) if back else range(h.cursor - 1, -1, -1)):
+    kept = _kept_mesh(h, mu, h.cursor, back)
+    return make_mesh(kept[0][1], mu, kept[1], kept[0][2:]) if kept else None
+
+
+def _kept_mesh(h, mu: str, at: int, back: bool):
+    """(mesh_left, snapshot) of mesh mu in the step remake_mesh takes with the cursor at `at`, or None"""
+    for i in (range(at, len(h.entries)) if back else range(at - 1, -1, -1)):
         e = h.entries[i]
         left = (e.meta.get("extra") or {}).get("mesh_left")
         if left and left[0] == mu:
             step = h.step(i)
             snap = ((step.extra or {}).get("_snapshots") or {}).get(mu) if step is not None else None
-            if snap is None:
-                return None
-            return make_mesh(left[1], mu, snap, left[2:])
+            return None if snap is None else (left, snap)
     return None
+
+
+def meshes_reach(h, pos: int) -> int:
+    """#632: how far towards pos the meshes go. A change of mesh isn't crossed when the mesh on its other side is gone
+    (Blender's undo takes a new one out of the file) and no step can make it again: the next steps are of that mesh."""
+    on = pos > h.cursor
+    for i in range(h.cursor, pos) if on else range(h.cursor - 1, pos - 1, -1):
+        e = h.entries[i]
+        if not (e.meta.get("extra") or {}).get("mesh") or _rt().find_object(e.target) is None:
+            continue
+        step = h.step(i)
+        for r in step.records if step is not None else ():
+            mu = r.changes["data"][on] if r.adapter == "rna" and r.target == e.target and "data" in r.changes else None
+            if isinstance(mu, str) and idmap.find(mu) is None and _kept_mesh(h, mu, i + on, not on) is None:
+                return i + (not on)
+    return pos
 
 
 def make_mesh(name: str, mu, snap, rest):

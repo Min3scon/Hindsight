@@ -1919,9 +1919,17 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
             if final:
                 datarec.refresh_mesh_users(jumped=True)    # an edit straight after it is of the mesh there now (#499)
+                datarec.settle_strayed()
                 _push_jump(acc, acc["vb"], acc["va"])
     pos = max(0, min(int(pos), len(h.entries)))
     lo, hi = h.reach()
+    near = max(lo, min(pos, hi))
+    stop = datarec.meshes_reach(h, near)
+    if stop != near:
+        tell(DAMAGED_TEXT.format(way="back" if stop > pos else "forward", n=stop))
+        pos = stop
+        if acc.get("goals"):
+            acc["goals"][id(h)] = pos
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = _multires_stops(h, max(lo, min(pos, hi)))
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
@@ -2345,6 +2353,17 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
+def _another_meshs_state(h, uid: str) -> bool:
+    """#632: a change of mesh was crossed while uid was deleted, so its state is of a mesh it doesn't use now, and what
+    it came back with is its place's (or nobody knows better): written whole, that mesh would get the other's shape"""
+    ob = find_object(uid)
+    ptr = ob.data.as_pointer() if ob.type == "MESH" else None
+    if datarec._MESH_OF.get(uid, ptr) == ptr:
+        return False
+    snap = read_mesh_snapshot(ob)
+    return not h.seen(uid) or h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
+
+
 def _mesh_of_its_place(uid: str, final: bool, acc: dict) -> None:
     """An object the jump brought back has the mesh it was deleted with: it gets its position's, also when its own
     cursor didn't move (the values: datarec._at_their_steps). Before the mesh users are read again: that takes the mesh
@@ -2422,7 +2441,10 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         for u, h in list(acc["unwritten"].items()):
             if find_object(u) is not None:      # a later history of this jump brought it back
                 del acc["unwritten"][u]
-                _goto_history(h, h.cursor, final, acc)
+                if _another_meshs_state(h, u):
+                    h.loose.discard(u)          # it stays as it came: refresh_mesh_users reads its state from it
+                else:
+                    _goto_history(h, h.cursor, final, acc)
         if datarec.CAME:                        # the mesh they use first, then what is in it
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
             for m in dict.fromkeys(datarec.CAME):
@@ -2431,6 +2453,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
         if final:
             datarec.refresh_mesh_users(jumped=True)    # an edit straight after it is of the mesh there now (#499)
+            datarec.settle_strayed()
         if final and pre is not None:
             _push_jump(acc, pre, _recorded_values())
         _reenter_edit(context, held)
