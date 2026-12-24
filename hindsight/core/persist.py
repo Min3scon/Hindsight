@@ -836,6 +836,11 @@ _KEYS = [b'{"%s":' % k for k in (b"resync", b"saved", b"uid", b"unnamed", b"left
 _OP = re.compile(rb'.op"\s*:|"[^"]p"\s*:|"o[^"]"\s*:|"op.\s*:|"op"', re.S)      # also with one byte changed
 
 
+def _starts(head, keys):
+    """Which of keys these bytes start with, one of them may be wrong. None without one."""
+    return next((k for k in keys if len(head) > len(k) and sum(map(operator.ne, head, k)) < 2), None)
+
+
 def _group(e) -> int:
     """The global position (one operation) a step belongs to: extra "op", or its own number."""
     meta = getattr(e, "meta", None)
@@ -988,7 +993,7 @@ def replay(reg, records: list) -> int:
         if rtype == "DAMAGED":
             seen = crc32(header["raw"], seen)
             head = header["head"] or b""
-            key = next((k for k in _KEYS if len(head) > len(k) and sum(map(operator.ne, head, k)) < 2), None)
+            key = _starts(head, _KEYS)
             uid = None if key else _names_one(header, uids)
             if key == _KEYS[0]:
                 owner = _names_one(header, {h.get("s") for _t, h, _p in records if h})
@@ -996,7 +1001,7 @@ def replay(reg, records: list) -> int:
                 for u in list(resets):
                     settle(reg.histories[u])
                 skew.clear(); stopped.clear(); live.clear(); lost.clear()
-            elif uid and (b'"cursor":' in head or b'"keep":' in head):
+            elif uid and _starts(head[len(uid) + 11:], (b'"cursor":', b'"keep":')):       # behind {"hist":"UID",
                 lost.add(uid)
             elif uid and uid not in lost and _sound(payload) and (owner is None or _names_one(header, [owner])):
                 rtype, header = "STEP", {"hist": uid}       # only its header is damaged: a step goes to the end

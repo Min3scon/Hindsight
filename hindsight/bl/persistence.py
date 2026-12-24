@@ -57,9 +57,9 @@ UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {t
 HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
-DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' from the damage on could not be brought back. "
+CRASH_DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' from the damage on could not be brought back. "
                 "The damaged record is kept in {folder}")
-DAMAGED_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
+CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
                      "The damaged record is kept in {folder}")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
@@ -941,6 +941,8 @@ def _pick_record(path, reg, older_here, older_there) -> None:
     rid = getattr(reg, "save_id", None)
     if not older_there:     # saved since: Blender 4.5 won't look for what its further windows left there either
         for p in glob.glob(glob.escape(beside[:-4]) + "-*.hsj"):
+            if "-damaged-" in os.path.basename(p):
+                continue                # kept as it is (Journal.truncate)
             recs = [] if journal.held(p) else journal.headers(p)
             if _made_since_save(recs, rid):
                 if not persist.journal_belongs(reg, recs):
@@ -1233,7 +1235,7 @@ def _report_replay(reg) -> None:
                 obj = ob.name
                 break
         if n is None:
-            _note("WARNING", (DAMAGED_TEXT if obj else DAMAGED_SOME_TEXT).format(obj=obj, folder=journal_dir()))
+            _note("WARNING", (CRASH_DAMAGED_TEXT if obj else CRASH_SOME_TEXT).format(obj=obj, folder=journal_dir()))
             continue
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
@@ -1373,7 +1375,7 @@ def on_load_post(*args) -> None:
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
                 elif hurt:
-                    _note("WARNING", DAMAGED_SOME_TEXT.format(folder=journal_dir()))
+                    _note("WARNING", CRASH_SOME_TEXT.format(folder=journal_dir()))
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:

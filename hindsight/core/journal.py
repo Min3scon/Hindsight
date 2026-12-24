@@ -8,12 +8,14 @@ Record layout (little endian):
 A crash in the middle of an append never loses the records written before it:
 on open, a trailing partial/corrupt record is cut off so new appends follow the
 last valid record. Damaged bytes are passed over, read as "DAMAGED" and stay in the
-file (#646): new records go behind them, and starting again renames such a file.
+file (#646): new records go behind them, and starting again renames such a file
+(<record>-damaged-<checksum>.hsj, the newest three of a record are kept).
 """
 from __future__ import annotations
 
 import contextlib
 import errno
+import glob
 import hashlib
 import json
 import os
@@ -361,11 +363,18 @@ class Journal:
             self._fh.close()
         if self._hurt and not size:
             # what can't be read is kept, under a name of its own: renaming needs no room on the disk
+            stem = os.path.splitext(self.path)[0] + "-damaged-"
+            name = f"{stem}{self._hurt & 0xFFFFFFFF:08x}.hsj"
             try:
-                os.replace(self.path, f"{os.path.splitext(self.path)[0]}-damaged-{self._hurt & 0xFFFFFFFF:08x}.hsj")
+                os.replace(self.path, name)
                 self._hurt = 0
             except OSError:
                 size = self._size        # another program holds it: the next records go behind it
+            else:
+                with contextlib.suppress(OSError):      # the newest three stay, this one among them
+                    olds = [p for p in glob.glob(glob.escape(stem) + "*.hsj") if not os.path.samefile(p, name)]
+                    for old in sorted(olds, key=os.path.getmtime)[:-2]:
+                        os.remove(old)
         self._fh = open(self.path, "ab")
         self._fh.truncate(size)
         self._size = size

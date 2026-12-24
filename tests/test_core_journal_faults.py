@@ -1,3 +1,4 @@
+import hashlib
 import traceback
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tests.runner as R
@@ -303,7 +304,7 @@ class Session:
     # -- persistence ----------------------------------------------------------------------------
     def save(self, journal_reset=True):
         self.save_no += 1
-        self.reg.save_id = f"{self.sid}-save{self.save_no}"
+        self.reg.save_id = hashlib.sha1(f"{self.sid} {self.save_no}".encode()).hexdigest()     # shares no part with sid
         self.file = (persist.registry_to_bytes(self.reg), dict(self.mesh))
         if journal_reset:
             self.journal.truncate(0)
@@ -464,14 +465,33 @@ def test_damaged_journal_reads_a_prefix():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def halves(whole, reg):
+    """Operations on several objects that came back in part, and steps that are there twice (half a join)."""
+    ops = {}
+    for h in whole.histories.values():
+        for e in h.entries:
+            op = (e.meta.get("extra") or {}).get("op")
+            if op is not None:
+                ops.setdefault(op, set()).add(e.seq)
+    there = [e.seq for h in reg.histories.values() for e in h.entries]
+    return ([f"operation {op} came back in part" for op, seqs in ops.items() if 0 < len(seqs & set(there)) < len(seqs)]
+            + ["steps are there twice"] * (len(there) > len(set(there))))
+
+
 def _damaged_all(s, data, places, one):
     """The record with each of places damaged (a list of (offset, bytes)): what is wrong with what comes back. one:
-    one byte, so two of the three objects come back complete."""
+    one byte, so all objects but one (s.tied: those one operation or a join ties together) come back complete."""
     file_bytes, meshes = s.file
     path = os.path.join(s.folder, "hurt.hsj")
     whole = persist.registry_from_bytes(file_bytes)
     persist.replay(whole, Journal(s.jpath).read())
     want = {u: [e.seq for e in h.entries] for u, h in whole.histories.items()}
+    # what the session had at any time: without its TRUNC a history is as it was before it, which is right too
+    was, recs = {}, Journal(s.jpath).read()
+    for k in range(len(recs) + 1):
+        reg = check_replay(file_bytes, meshes, recs[:k], "")[1]
+        for u, h in reg.histories.items():
+            was.setdefault(u, set()).add(tuple(e.seq for e in h.entries))
     errors, costs = [], {}
     for place in places:
         b = bytearray(data)
@@ -492,15 +512,17 @@ def _damaged_all(s, data, places, one):
         bad, reg = check_replay(file_bytes, meshes, recs, where)
         errors += bad
         got = {u: [e.seq for e in h.entries] for u, h in reg.histories.items()}
-        short = [u for u in want if got.get(u) != want[u]]
-        errors += [f"{where}: steps of {u} that aren't its own" for u in short if got[u] != want[u][:len(got[u])]]
+        short = [u for u in want if not set(want[u]) <= set(got.get(u, ()))]
+        errors += [f"{where}: steps of {u} that aren't its own" for u in got
+                   if not any(tuple(got[u]) == w[:len(got[u])] for w in was.get(u, ()))]
         # not replayed at all: on_load_post says that steps may be missing
         told = getattr(reg, "replay_report", {"damaged": True}).get("damaged")
         if short and not told:
             errors.append(f"{where}: nothing told")
         if told and not short:
             errors.append(f"{where}: told of missing steps, and none is")
-        if one and len(short) > 1:
+        errors += [f"{where}: {x}" for x in halves(whole, reg)]
+        if one and len(short) > s.tied:
             errors.append(f"{where}: {len(short)} objects lost steps")
         costs[len(short)] = costs.get(len(short), 0) + 1
     print("    places by number of objects that lost steps:", costs)
@@ -520,17 +542,57 @@ def test_one_damaged_byte_costs_one_object():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_half_an_operation_never_comes_back():
+    """#646: a damaged record is recovered, used, and recovered again after a second crash: an operation on two objects
+    and a join are there whole or not at all both times, and what was done in between is there."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        s, data, _one, _more = damage_cases(d)["operation and join"]
+        whole = persist.registry_from_bytes(s.file[0])
+        persist.replay(whole, Journal(s.jpath).read())
+        errors, made = [], []
+        for at in range(0, len(data), 5):
+            s.journal.close()
+            with open(s.jpath, "wb") as fh:
+                fh.write(data[:at] + bytes([data[at] ^ 0xFF]) + data[at + 1:])
+            for n, sid in enumerate(("c3" * 6, "d4" * 6)):
+                reopen(s, sid)
+                where = f"damage at {at}, recovery {n + 1}: "
+                errors += [where + x for x in halves(whole, s.reg)] + consistency_errors(s.reg, s.file[1], where)
+                if n:
+                    if made[-1] not in [e.seq for h in s.reg.histories.values() for e in h.entries]:
+                        errors.append(where + "the step made after the first recovery is missing")
+                else:
+                    s.stroke("C" * 16)
+                    made.append(max(e.seq for h in s.reg.histories.values() for e in h.entries))
+                    s.journal.flush()
+        assert not errors, f"{len(errors)}:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def damage_cases(d):
     """name -> (session, its record, one byte changed at every place, more bytes changed)."""
     out = {}
-    for name in ("strokes", "second session"):
+    for name in ("strokes", "second session", "operation and join"):
         s = Session(os.path.join(d, name), sid="a1" * 6)
         ms = [c * 16 for c in "ABC"]
         for m in ms:
             s.add(m)
             s.stroke(m)
         s.save()
-        for turn in range(2):
+        s.tied = 1
+        if name == "operation and join":
+            a, b, c = ms
+            s.stroke(c)
+            s.operation([a, b])
+            s.stroke(b)
+            s.stroke(c)
+            s.join(a, b)
+            s.stroke(a)
+            s.stroke(c)
+            s.tied = 2
+        for turn in range(2 if s.tied == 1 else 0):
             for m in ms:
                 s.stroke(m)
             s.scrub("A" * 16, 2)
@@ -881,7 +943,7 @@ def test_random_sessions():
 TESTS = [
     test_journal_cut_at_every_byte,
     test_damaged_journal_reads_a_prefix,
-    test_one_damaged_byte_costs_one_object,
+    test_one_damaged_byte_costs_one_object, test_half_an_operation_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
     test_journal_of_another_save_is_not_replayed,

@@ -409,17 +409,24 @@ def test_crash_tolerance():
             assert j.read() == recs[:3] + [("CURSOR", {"hist": "H", "cursor": 2}, b"")], cut
             j.close()
 
+        # What can't be read stays in the file and is read as DAMAGED, the sound records around it come back and new
+        # ones go behind it (#646: cutting it off lost what could still be read, and every sound record after it).
+        def sound(recs):
+            return [r for r in recs if r[0] != "DAMAGED"]
+
         # 2) garbage tail
         offs, full = fresh()
         with open(path, "ab") as fh:
             fh.write(b"HSJ1" + os.urandom(77))
         j = Journal(path)
-        assert j.read() == recs and j.size() == full and os.path.getsize(path) == full
+        got = j.read()
+        assert got[:5] == recs and [r[0] for r in got[5:]] == ["DAMAGED"], [r[0] for r in got]
+        assert j.size() == os.path.getsize(path) == full + 81
         j.append("RESET", {"hist": "H"})
-        assert j.read() == recs + [("RESET", {"hist": "H"}, b"")]
+        assert j.read() == got + [("RESET", {"hist": "H"}, b"")]
         j.close()
 
-        # 3) flipped byte in a payload, in a header JSON, in the magic -> stops before that record
+        # 3) flipped byte in a payload, in a header JSON, in the magic -> costs that record only
         for where in ("payload", "json", "magic"):
             offs, full = fresh()
             pos = {"payload": offs[2] + 17 + 30 + 50, "json": offs[2] + 17 + 2, "magic": offs[2]}[where]
@@ -428,30 +435,70 @@ def test_crash_tolerance():
                 b = fh.read(1)
                 fh.seek(pos)
                 fh.write(bytes([b[0] ^ 0x40]))
-            # reading through a fresh reader (no truncation yet) stops before record 2
             j = Journal(path)
-            assert j.read() == recs[:2], where
-            assert j.size() == offs[2], where
+            got = j.read()
+            assert sound(got) == recs[:2] + recs[3:] and [r[0] for r in got].index("DAMAGED") == 2, where
+            assert j.size() == os.path.getsize(path) == full, where
             j.append("SAVE", {"blend": "x.blend"})
-            assert j.read() == recs[:2] + [("SAVE", {"blend": "x.blend"}, b"")], where
+            assert j.read() == got + [("SAVE", {"blend": "x.blend"}, b"")], where
             j.close()
 
-        # 4) corruption appearing under a live journal: read() still stops silently
+        # 4) corruption appearing under a live journal: read() passes over it
         offs, full = fresh()
         j = Journal(path)
         with open(path, "r+b") as fh:
             fh.seek(offs[1] + 20)
             fh.write(b"\xff\xff\xff\xff")
-        assert j.read() == recs[:1]
+        got = j.read()
+        assert sound(got) == recs[:1] + recs[2:] and got[1][0] == "DAMAGED", [r[0] for r in got]
         j.close()
 
         # 5) empty / non-journal file
         with open(path, "wb") as fh:
             fh.write(b"not a journal at all")
         j = Journal(path)
-        assert j.read() == [] and j.size() == 0 and os.path.getsize(path) == 0
+        assert sound(j.read()) == [] and j.size() == os.path.getsize(path) == 20
         j.close()
     finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_record_is_kept():
+    """#646: starting again renames a record with damage. The newest three stay; if it can't be renamed nothing is
+    emptied and the next records go behind it."""
+    from hindsight.core import journal
+    d = _tmp()
+    replace = journal.os.replace
+    try:
+        path, left = os.path.join(d, "j.hsj"), []
+
+        def hurt(n):
+            with open(path, "wb") as fh:
+                fh.write(b"HSJ1" + bytes([100 + n]) * 50)
+            os.utime(path, (1000 - n, 1000 - n))        # its time doesn't say which was renamed last
+            return journal.Journal(path)
+        for n in range(1, 6):
+            j = hurt(n)
+            j.truncate(0)
+            j.append("SAVE", {"n": n})
+            assert j.read() == [("SAVE", {"n": n}, b"")]
+            j.close()
+            left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if "-damaged-" in f)
+            assert n in left and len(left) == min(n, 3), (n, left)
+
+        def held(*_a):
+            raise PermissionError("held")
+        j = hurt(9)
+        journal.os.replace = held
+        j.truncate(0)
+        journal.os.replace = replace
+        j.append("SAVE", {"n": 9})
+        assert [r[0] for r in j.read()] == ["DAMAGED", "SAVE"]
+        j.close()
+        with open(path, "rb") as fh:
+            assert fh.read().startswith(b"HSJ1" + bytes([109]) * 50)
+    finally:
+        journal.os.replace = replace
         shutil.rmtree(d, ignore_errors=True)
 
 
@@ -994,7 +1041,7 @@ def test_embed_base64():
 
 TESTS = [
     test_append_read_roundtrip,
-    test_crash_tolerance,
+    test_crash_tolerance, test_a_damaged_record_is_kept,
     test_atomic_write,
     test_registry_roundtrip,
     test_sidecar,
