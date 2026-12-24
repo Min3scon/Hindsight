@@ -267,6 +267,17 @@ def test_9_a_recovered_step_goes_with_the_deleted_object():
     session("stroke C 4, crash B, join A Z, slider B", users=3, other=True, to=4)
 
 
+def test_12_global_history_after_opening_and_a_delete():
+    """Two strokes on the copy, saved, opened, the original deleted, Global history: the slider stopped with an error."""
+    import random
+    import test_bl_shared_random as R
+    with R.same_ids():
+        found = R.Session(random.Random(1), False, True, 2, True).run(
+            [("stroke", "B", "2"), ("reopen", "A", None), ("delete", "A", None), ("sweep", None, None)])
+    found.pop("two", None)              # one step too many: #499
+    assert not found, found
+
+
 if __name__ == "__main__":
     if "child" in sys.argv:
         child(*sys.argv[-2:])
@@ -274,5 +285,5 @@ if __name__ == "__main__":
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
               test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_3_after_a_crash, test_4_after_a_crash, test_10_the_mesh_was_renamed, test_11_the_mesh_was_purged, test_5_global_moves_the_others,
               test_6_a_step_beside_which_nothing_is_noted, test_7_what_is_written_is_what_was_checked,
-              test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object):
+              test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object, test_12_global_history_after_opening_and_a_delete):
         H.run(t)

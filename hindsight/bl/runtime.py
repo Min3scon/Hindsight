@@ -1986,6 +1986,7 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
         if any(not np.array_equal(old[k], theirs[k]) for k in keys):
             return None         # #597: the step wasn't made against that state: both in one is a shape the mesh never had
+        keep_own(owner)         # #597: its own steps start from the state without this change
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
@@ -2000,6 +2001,7 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
             or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
             and any(e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries))):
         return False
+    keep_own(owner)
     ost.set_snapshot(st.to_snapshot())
     return ost
 
