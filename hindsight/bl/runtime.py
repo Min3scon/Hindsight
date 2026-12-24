@@ -1086,6 +1086,8 @@ def _show_own(ob, uid, st, final: bool, meshes: dict) -> None:
 def _show_newest(uids, final: bool, meshes: dict, ends: bool) -> None:
     """After a jump, a mesh with several histories shows the newest step at their cursors (ends: only with all of
     them at their end)."""
+    if not _OWN:
+        return                          # only a kept state is ever shown here
     done = set()
     for uid in uids:
         ob = find_object(uid)
@@ -2785,6 +2787,10 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
             for m in dict.fromkeys(datarec.CAME):
                 _mesh_of_its_place(m, final, acc)
+                ob = find_object(m)     # #645: it was gone while this jump wrote its mesh through another user
+                by = datarec._MESH_OWNER.get(ob.data.as_pointer()) if ob is not None and ob.type == "MESH" else None
+                if by != m and by in acc["written"] and by in _STATES:
+                    _take_mesh(m, by)
         _show_newest(list(_STATES), final, acc["meshes"], False)
     finally:                                # also when one failed: the histories before it have moved
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
