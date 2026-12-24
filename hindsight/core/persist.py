@@ -999,7 +999,7 @@ def replay(reg, records: list) -> int:
                 everything[0] = unsure = False
         elif owner is not None and header.get("s", owner) != owner:
             continue                                # written by another Blender with the file open
-        if payload and is_unknown(payload) and _sound(payload):
+        if payload and is_unknown(payload) and not is_wall(payload) and _sound(payload):
             raise UnknownEncoding("a step of a newer version")
         if rtype == "DAMAGED":
             seen = crc32(header["raw"], seen)
