@@ -452,6 +452,8 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
             return keep
         return next((u for _n, u, _o in us if records_mesh(u, False, ptr)), us[0][1])
     for ptr, us in users.items():
+        if len(us) > 1:
+            rt.mesh_record(us[0][2])        # #597: before anything below reads a state again
         keep = _MESH_OWNER.get(ptr)
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
@@ -1035,6 +1037,8 @@ def _mesh_step(ob, uid: str, label: str):
     rt = _rt()
     st = rt._STATES.get(uid)
     me = ob.data
+    if rt.mesh_record(ob) is not None:      # #597: a step of the mesh's own history, not part of this object's
+        return None
     if st is not None and mesh_owned_elsewhere(ob):
         # #164: it left the mesh its state is of for one another object records (#156): the step is of the mesh it
         # leaves (extra["mesh"] LEFT), never of this one compared with that state, which stays of the mesh it leaves
@@ -1042,7 +1046,7 @@ def _mesh_step(ob, uid: str, label: str):
         left = idmap.find(was) if isinstance(was, str) else None
         if left is not me:
             h = rt.reg().history_for(uid)
-            if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
+            if not isinstance(left, bpy.types.Mesh) or rt._is_recorded_mesh(idmap.uid_of(left)) or left.is_editmode or not st.counts or rt._blocking(ob) \
                     or h is not None and _left_since_mesh_step(h, uid):
                 return None     # D203: also when its state is of a mesh an earlier change of mesh left
             me = left
@@ -1113,6 +1117,17 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
         steps.append(step)
+    def own_mesh_step(ob):
+        nonlocal op_first
+        rt.OP_GROUP[0] = group if group is not None else [op_first]
+        try:
+            step = rt.commit(ob, label=label, mode="OBJECT", full=True,
+                             _deep="corners" if len(ob.data.vertices) <= OBJECT_DEEP_MAX else False)
+        finally:
+            rt.OP_GROUP[0] = group
+        if step is not None:
+            op_first = op_first or step.seq
+            steps.append(step)
     for uid in targets:
         if uid not in tracked:
             continue
@@ -1134,7 +1149,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
                 if adapter_ok("object_mesh"):
                     try:
-                        mesh_step = _mesh_step(idb, uid, label)
+                        if rt.mesh_record(idb) is not None:
+                            own_mesh_step(idb)
+                        else:
+                            mesh_step = _mesh_step(idb, uid, label)
                     except Exception as e:
                         _adapter_failed("object_mesh", e, "capture")
         st = _state(uid)

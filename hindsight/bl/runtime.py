@@ -922,58 +922,66 @@ def edit_steps_on(obj) -> bool:
         return False
 
 
-def _shared_owner(obj, uid):
-    """D104: the object whose history records obj's mesh when obj shares it with others (a linked
-    duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
-    no other user of it has a history yet."""
+def _is_recorded_mesh(mu) -> bool:
+    return mu in _REG.by_object or mu in _STATES and bool(_STATES[mu].counts)
+
+
+def mesh_record(obj):
+    """#597: the id of obj's mesh when that mesh has a history of its own, else None. It gets one when two objects use
+    it for the first time, and keeps it. It starts from the state of the object that recorded the mesh so far, so a
+    change no step holds yet is its first step; the steps made before stay in that object's history."""
     me = getattr(obj, "data", None)
-    if me is None or me.users < 2 or getattr(obj, "library", None) is not None:
+    if obj.type != "MESH" or me is None or me.library is not None or obj.library is not None:
         return None
-    h = _REG.history_for(uid)
-    if h is not None and h.members and h.members[0] != uid:
-        o = find_object(h.members[0])
-        if o is not None and o.data == me:
-            return o, h.members[0]
-    if h is not None and any(e.target == uid for e in h.entries):
-        return None                       # obj records this mesh itself
-    best = None
-    for o in bpy.data.objects:
-        if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
-            continue
-        ou = obj_uid(o)
-        ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled:
-            continue
-        key = (o.name,)
-        if best is None or key < best[0]:
-            best = (key, o, ou)
-    return (best[1], best[2]) if best else None
-
-
-def _take_mesh(uid, owner) -> None:
-    """D104: uid's recorded mesh is its owner's. Its values stay its own: with one table for both, the next step of
-    each object took the other's name (#500)."""
-    mine, st = _STATES.get(uid), _STATES[owner]
-    new = _STATES[uid] = MeshState(st.counts, st._arrays, mine.values if mine is not None else None)
+    mu = idmap.uid_of(me)
+    if mu is not None and _is_recorded_mesh(mu):
+        return mu
+    if me.users - me.use_fake_user < 2:
+        return None
+    ou = datarec._MESH_OWNER.get(me.as_pointer())
+    if ou is None or ou not in _STATES or not _STATES[ou].counts:       # without Record everything: who has steps
+        us = [u for o in bpy.data.objects if o.data == me and (u := obj_uid(o)) in _STATES and _STATES[u].counts]
+        ou = max(us, key=lambda u: (_last_mesh_seq(u), u == obj_uid(obj)), default=None)
+    if ou is None:
+        return None                          # nothing read it yet: the caller takes the first baseline
+    mu = idmap.uid_of(me, create=True)
+    st = _STATES[ou]
+    new = _STATES[mu] = MeshState(st.counts, st._arrays)
     new._topo = st._topo
+    _MESH_BEFORE[mu] = _last_mesh_seq(ou)
+    return mu
 
 
-def _leave_shared(obj, uid) -> None:
-    """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
-    (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
+_MESH_BEFORE: dict = {}     # mesh id -> the number of the last step of it in an object's history (0: none)
+
+
+def _last_mesh_seq(uid) -> int:
     h = _REG.history_for(uid)
-    if h is None or len(h.members) < 2 or h.members[0] == uid or getattr(obj, "data", None) is None:
-        return
-    if obj.data.users > 1 or any(e.target == uid for e in h.entries):
-        return
-    _REG.remove_object(uid)
-    _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
-                      "morph_target": h.morph_target})
-    ensure_state(obj, refresh=obj.mode != "EDIT")
+    return next((e.seq for e in reversed(h.entries if h is not None else ()) if e.meta.get("kind") != DATA), 0)
+
+
+def _baseline(obj, uid) -> MeshState:
+    """The mesh read again, as the state of uid (obj's own id, or its mesh's: mesh_record)."""
+    st = ensure_state(obj, refresh=True)
+    if uid != obj_uid(obj):
+        st = _STATES[uid] = MeshState(st.counts, st._arrays)
+    return st
+
+
+SHARED_SLIDER_TEXT = ("Hindsight can't move this slider yet: several objects share the mesh. "
+                      "Every step is kept and nothing was changed")
+
+
+def _slider_waits(obs) -> bool:
+    """Until sliders know a mesh's own history (#597): never write an object's older steps onto such a mesh."""
+    if any(o is not None and o.type == "MESH" and _is_recorded_mesh(idmap.uid_of(o.data)) for o in obs):
+        tell(SHARED_SLIDER_TEXT)
+        return True
+    return False
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = (),
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False,
            _undo: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: Blender's undo
     or redo changed it, not the user: never a step."""
@@ -984,44 +992,26 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     _STROKE_SEEN.discard(uid)
     if _mr_step is None and multires.active(obj):
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
-    if not _edit and obj.mode != "EDIT":
-        _leave_shared(obj, uid)
-        shared = _shared_owner(obj, uid)
-        if shared is not None and shared[1] not in _from:      # two copies can name each other
-            # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
-            # joins that history, so its slider shows it too.
-            o, ou = shared
-            ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
-                _REG.attach(uid, ho)
-                _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
-                                  "morph_target": ho.morph_target})
-            if ou not in _STATES or not _STATES[ou].counts:
-                ensure_state(o, refresh=True)
-                _take_mesh(uid, ou)
-                return None
-            step = commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
-            _take_mesh(uid, ou)
-            return step
+    own, uid = uid, mesh_record(obj) or uid      # #597: a shared mesh has one history, whoever is active
     if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
         return None
-    if uid in _REG.disabled or is_excluded(obj):
+    if own in _REG.disabled or is_excluded(obj):
         return None
     mode = _shared(mode or obj.mode)
     st = _STATES.get(uid)
     if st is not None and multires.MR_KEY in st.light and _mr_step is None:
-        st = ensure_state(obj, refresh=True)      # the state held a Multires snapshot: read the mesh again
+        st = _baseline(obj, uid)      # the state held a Multires snapshot: read the mesh again
     if st is None or not st.counts:          # no mesh baseline yet (or data values only)
-        ensure_state(obj, refresh=True)
+        _baseline(obj, uid)
         return None
     if _blocking(obj) and not _pause_end:
         if not _keep_paused_baseline(obj, uid, st):
-            ensure_state(obj, refresh=True)
+            _baseline(obj, uid)
         return None
-    if uid in _PAUSED:                       # D153: the paused visit ends here: everything it changed, one step
-        _PAUSED.discard(uid)
+    if own in _PAUSED:                       # D153: the paused visit ends here: everything it changed, one step
+        _PAUSED.discard(own)
         full = True
         label = DYNTOPO_VISIT_LABEL
     h = _REG.history_for(uid)
@@ -1034,7 +1024,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # Only a sculpt or paint stroke starts a history. Leaving Edit Mode on an object without
         # one (for example a file saved in Edit Mode) just takes a new baseline. An object recorded
         # with Record everything records the visit (D50).
-        ensure_state(obj, refresh=True)
+        _baseline(obj, uid)
         return None
     if label is None:
         label = {"SCULPT": "Sculpt", "VERTEX_PAINT": "Vertex Paint", "WEIGHT_PAINT": "Weight Paint", "TEXTURE_PAINT": "Texture Paint",
@@ -1047,7 +1037,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     dyn = dyntopo_active(obj)
     if dyn:
         if stroke_running():
-            _DIRTY[uid] = time.time()        # never in the middle of a stroke: when it ends
+            _DIRTY[own] = time.time()        # never in the middle of a stroke: when it ends
             return None
         if not _flush_dyntopo(obj):
             return None
@@ -1064,8 +1054,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if src is not None:
             with suspended():
                 bpy.data.meshes.remove(src)
-    native = uid in _NATIVE_PENDING
-    _NATIVE_PENDING.discard(uid)
+    native = own in _NATIVE_PENDING
+    _NATIVE_PENDING.discard(own)
     if step is None and h is not None and full:
         h.settle(uid, st)                    # the mesh is what its state says again
     if step is None or h is not None and not native and datarec.only_left(h, uid, st, step):
@@ -1091,7 +1081,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
             tag_redraw_all()
             return None
-        if uid in _WROTE and mode in RECORD_MODES:
+        if own in _WROTE and mode in RECORD_MODES:
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
             _put_back_after_native_undo(obj, st, step)
@@ -1126,6 +1116,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
+    if uid != own:
+        step.target = uid
+        step.extra = dict(step.extra or {}, after=_last_mesh_seq(uid) or _MESH_BEFORE.get(uid, 0))
     _number(step)
     at = h.cursor
     if uid not in h.sums:
@@ -1136,7 +1129,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
-        _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
+        _SHAPES_STALE.add(own)   # D106: a stroke can change a shape key; read again when leaving
     if removed:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
     entry = h.entries[-1]
@@ -2106,6 +2099,8 @@ def commit_waiting(hidden: bool = False) -> bool | None:
 def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
     global _DRAGGED
+    if _slider_waits([context.active_object]):
+        return
     last = datarec._JUMPS[-1:]
     try:
         _goto(context, pos, final, compared)
@@ -2334,6 +2329,8 @@ def _position(vis, groups) -> int:
 def global_goto(context, g: int, final: bool = True, compared: bool = False) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
+    if _slider_waits(bpy.data.objects):
+        return
     if _PAUSED:
         end_paused(now=True)                 # D153
     vis = _visible_uids()
