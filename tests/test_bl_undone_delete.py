@@ -359,6 +359,29 @@ def test_a_deleted_object_comes_back_as_it_was_after_the_undo():
                 last_is_the_screen(d)
 
 
+def test_a_scene_deleted_by_mistake():
+    """Its deletion stays a step, its making again is recorded with the change: the last position has the scene"""
+    with desk() as d:
+        try:
+            bpy.data.scenes.new("Second")
+            operator(d, ("Ball",), lambda: None, "New Scene")
+            n = size()
+            operator(d, ("Ball",), lambda: bpy.data.scenes.remove(bpy.data.scenes["Second"]), "Delete Scene")
+            assert size() == n + 1, "the deletion is no step"
+            d.native("undo")
+            assert "Second" in bpy.data.scenes
+            d.change("location")
+            assert size() == n + 2, f"{size()} positions, not the deletion and the change after it"
+            go(n + 1, True)
+            assert "Second" not in bpy.data.scenes, "the undone deletion does nothing any more"
+            go(n + 2, True)
+            last_is_the_screen(d)
+            assert "Second" in bpy.data.scenes, "the last position has no second scene"
+        finally:
+            if "Second" in bpy.data.scenes:
+                bpy.data.scenes.remove(bpy.data.scenes["Second"])
+
+
 def test_after_save_and_reopen():
     with desk("Ball", "Head") as d:
         d.change("location", "Ball")
