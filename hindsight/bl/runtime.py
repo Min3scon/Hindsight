@@ -1670,7 +1670,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
-    waits, h.waits = h.waits, h.stuck is not None       # a script that jumps has chosen where to go on (#496)
+    waits, h.waits = h.waits, h.waits and (h.stuck is not None or pos <= h.cursor)   # who jumps ahead has chosen where to go on (#496, #628)
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
@@ -2594,7 +2594,7 @@ def show_recovered(seqs: set) -> None:
             bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
             commit_waiting()
         finally:
-            for h in reg.all():
+            for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
         saved, failed = {h: h.cursor for h in ahead()}, set()       # each history on its own: one that fails costs no other (#628)
         if use_global(context) and not any(h.held() for h in saved):
@@ -2635,7 +2635,8 @@ def show_recovered(seqs: set) -> None:
                 gone = say_nowhere(seqs, True)
             except Exception as e:
                 log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
-            stuck = [h for h in reg.all() if h.stuck is not None or h in ahead()]
+            left = ahead()
+            stuck = [h for h in reg.all() if h.stuck is not None or h in left]
             for h in stuck:
                 if h.stuck is None and not h.held():        # play() ended before it: nothing may cut its steps
                     _leave_as_saved(h, h.cursor)

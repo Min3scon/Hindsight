@@ -281,13 +281,14 @@ def crash(role, path=None):
     return path
 
 
-def opened(path):
-    """Opened as in a window: the steps that came back are shown."""
+def opened(path, first=lambda: None):
+    """Opened as in a window: the steps that came back are shown (first: called just before)."""
     late, register, show = [], bpy.app.timers.register, runtime.show_recovered
     with mock.patch.object(bpy.app.timers, "register", lambda f, **k: late.append(f)
                            if f.__qualname__.startswith("show_recovered") else register(f, **k)), \
             mock.patch.object(runtime, "keep_recovered", show):
         bpy.ops.wm.open_mainfile(filepath=path)
+        first()
         for f in list(late):
             f()
 

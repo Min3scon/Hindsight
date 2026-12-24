@@ -8,8 +8,8 @@ JSON = {"version", "format", "writer", "next_seq", "use_global", "preserve_modes
         "disabled", "everything", "histories": [{"uid", "members", "cursor", "enabled", "morph_target",
                                    "n_entries", "metas": [entry.meta, ...], "crcs": [...]}]}
 
-A history also has "waits": true while its steps after the cursor can't be shown after a crash (#628): the next change
-goes after them. Older readers skip the field and open every step; a change made there cuts the steps after the cursor.
+A history also has "waits": true while steps that came back after a crash are ahead and weren't shown (#628): the next
+change goes after them. Older readers skip the field and open every step; a change made there cuts the steps after the cursor.
 
 Entry metas are stored in the JSON so loading never unpacks a step: entries come back as
 ``Entry(blob=..., meta=...)``.
@@ -179,7 +179,7 @@ def _hist_doc(h) -> dict:
     mt = h.morph_target
     return {"uid": h.uid, "members": list(h.members), "cursor": int(h.cursor), "enabled": bool(h.enabled),
             "morph_target": None if mt is None else int(mt), "n_entries": len(h.entries),
-            **({"waits": True} if h.stuck is not None else {})}     # #628: a change goes after the steps ahead
+            **({"waits": True} if h.waits else {})}     # #628: a change goes after the steps ahead
 
 
 def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
