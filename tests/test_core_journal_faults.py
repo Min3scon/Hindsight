@@ -27,7 +27,7 @@ import time
 
 import numpy as np
 
-from hindsight.core import journal, persist
+from hindsight.core import persist
 from hindsight.core.journal import Journal
 from hindsight.core.registry import Registry
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
@@ -332,7 +332,8 @@ def reopen(s, new_sid):
     reg = persist.registry_from_bytes(file_bytes)
     if persist.journal_belongs(reg, recs) and any(r[0] == "SAVE" for r in recs):
         persist.replay(reg, recs)
-        j.append("META", {"resync": True, "s": new_sid})      # this session owns the journal now
+        hurt = persist.damage_seen(recs)
+        j.append("META", {"resync": True, "s": new_sid, **({"damaged": hurt} if hurt else {})})      # this session owns the journal now
         j.flush(fsync=False)
     else:
         j.truncate(0)
@@ -456,7 +457,6 @@ def test_damaged_journal_reads_a_prefix():
             recs = j.read()
             left = iter(full)
             assert all(r in left for r in recs if r[0] != "DAMAGED"), f"trial {trial}: a damaged record was read"
-            recs += journal.damaged(j.cut)
             j.close()
             errors += check_replay(file_bytes, meshes, recs, f"trial {trial}")[0]
         assert not errors, "\n".join(errors[:10])
@@ -481,21 +481,24 @@ def _damaged_all(s, data, places, one):
             fh.write(b)
         where = "damage at " + ", ".join(str(at) for at, _n in place)
         j = Journal(path, keep=True)
-        recs = j.read() + journal.damaged(j.cut)
+        recs = j.read()
+        j.truncate(0)                   # the next save
         j.close()
-        if bytes(b) != data:
-            if not j.copy or open(j.copy, "rb").read() != bytes(b):
-                errors.append(f"{where}: the damaged record is not kept")
-            else:
-                os.remove(j.copy)
+        kept = [os.path.join(s.folder, n) for n in os.listdir(s.folder) if n.startswith("hurt-damaged-")]
+        if bytes(b) != data and [open(p, "rb").read() for p in kept] != [bytes(b)]:
+            errors.append(f"{where}: the damaged record is not kept")
+        for p in kept:
+            os.remove(p)
         bad, reg = check_replay(file_bytes, meshes, recs, where)
         errors += bad
         got = {u: [e.seq for e in h.entries] for u, h in reg.histories.items()}
         short = [u for u in want if got.get(u) != want[u]]
         errors += [f"{where}: steps of {u} that aren't its own" for u in short if got[u] != want[u][:len(got[u])]]
         told = getattr(reg, "replay_report", {}).get("damaged")
-        if bytes(b) != data and not told:
+        if short and not told:
             errors.append(f"{where}: nothing told")
+        if told and not short:
+            errors.append(f"{where}: told of missing steps, and none is")
         if one and len(short) > 1:
             errors.append(f"{where}: {len(short)} objects lost steps")
         costs[len(short)] = costs.get(len(short), 0) + 1
@@ -508,27 +511,40 @@ def test_one_damaged_byte_costs_one_object():
     has those before the damage, it is said, and the damaged record is kept."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
-        s = Session(d)
+        errors = []
+        for s, data, one, more in damage_cases(d).values():
+            errors += _damaged_all(s, data, one, True) + _damaged_all(s, data, more, False)
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
+
+def damage_cases(d):
+    """name -> (session, its record, one byte changed at every place, more bytes changed)."""
+    out = {}
+    for name in ("strokes", "second session"):
+        s = Session(os.path.join(d, name), sid="a1" * 6)
         ms = [c * 16 for c in "ABC"]
         for m in ms:
             s.add(m)
             s.stroke(m)
         s.save()
-        for _ in range(2):
+        for turn in range(2):
             for m in ms:
                 s.stroke(m)
+            s.scrub("A" * 16, 2)
+            s.stroke("A" * 16)
+            if name != "strokes" and not turn:
+                s.journal.flush()
+                reopen(s, "b2" * 6)
         s.journal.flush()
-        data = open(s.jpath, "rb").read()
-        n = len(data)
-        errors = _damaged_all(s, data, [[(i, bytes([data[i] ^ x]))] for i in range(n) for x in (0xFF, 1 << i % 8)], True)
-        rng = random.Random(3)
-        errors += _damaged_all(s, data, [[(i, bytes(min(100, n - i)))] for i in range(0, n, 7)], False)
-        errors += _damaged_all(s, data, [[(i, bytes([data[i] ^ 0xFF])) for i in rng.sample(range(n), 2)]
-                                         for _ in range(1500)], False)
-        assert not errors, f"{len(errors)} of {n} bytes and more:\n" + "\n".join(errors[:12])
-    finally:
-        shutil.rmtree(d, ignore_errors=True)
+        with open(s.jpath, "rb") as fh:
+            data = fh.read()
+        n, rng = len(data), random.Random(3)
+        out[name] = (s, data, [[(i, bytes([data[i] ^ x]))] for i in range(n) for x in (0xFF, 1 << i % 8)],
+                     [[(i, bytes(min(100, n - i)))] for i in range(0, n, 7)]
+                     + [[(i, bytes([data[i] ^ 0xFF])) for i in rng.sample(range(n), 2)] for _ in range(1500)])
+    return out
 
 
 def test_every_record_type_last():

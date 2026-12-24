@@ -57,9 +57,10 @@ UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {t
 HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
-DAMAGED_TEXT = ("Part of the crash record is damaged. Steps {obj}from the interrupted session could not be brought back "
-                "from the damage on; everything else is back. {kept}")
-DAMAGED_KEPT_TEXT = "The damaged record is kept as {name}"
+DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' from the damage on could not be brought back. "
+                "The damaged record is kept in {folder}")
+DAMAGED_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
+                     "The damaged record is kept in {folder}")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
@@ -929,7 +930,7 @@ def on_save_post_fail(*args) -> None:
 def _read_record(path) -> list:
     if not os.path.isfile(path):
         return []
-    return journal.headers(path, payloads=True)      # only reads: opening it cuts a damaged end off (#646)
+    return journal.headers(path, payloads=True)
 
 
 def _pick_record(path, reg, older_here, older_there) -> None:
@@ -1220,7 +1221,7 @@ def _report_load(reg) -> None:
                          f"it is saved as format {persist.FORMAT_VERSION} from now on")
 
 
-def _report_replay(reg, copy=None) -> None:
+def _report_replay(reg) -> None:
     """Sidebar notes for steps crash recovery had to leave out (persist.replay says which)."""
     report = getattr(reg, "replay_report", None) or {}
     for uid, n in [*report.get("stopped", {}).items(), *((u, None) for u in report.get("damaged", ()))]:
@@ -1232,8 +1233,7 @@ def _report_replay(reg, copy=None) -> None:
                 obj = ob.name
                 break
         if n is None:
-            _note("WARNING", DAMAGED_TEXT.format(
-                obj=f"of '{obj}' " if obj else "", kept=DAMAGED_KEPT_TEXT.format(name=copy) if copy else "").strip())
+            _note("WARNING", (DAMAGED_TEXT if obj else DAMAGED_SOME_TEXT).format(obj=obj, folder=journal_dir()))
             continue
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
@@ -1354,24 +1354,26 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
-                recs = recs + journal.damaged(j.cut)
+                hurt = persist.damage_seen(recs)
                 with contextlib.suppress(Exception):        # only a message: the steps here come back without it
                     elsewhere = _unsaved_elsewhere(path, reg)
                 if persist.journal_belongs(reg, recs) and any(r[0] in ("SAVE", "DAMAGED") for r in recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
-                    crashed = False if _was_left(recs) else True if _J["sure"] else None
+                    crashed = False if _was_left(recs) else True if _J["sure"] and recs[-1][0] != "DAMAGED" else None
                     back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
-                    j.append("META", {"resync": True, "s": _J["sid"]})
+                    j.append("META", {"resync": True, "s": _J["sid"], **({"damaged": hurt} if hurt else {})})
                     j.flush(fsync=False)
                     kept = True
-                    _report_replay(reg, j.copy)
+                    _report_replay(reg)
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
+                elif hurt:
+                    _note("WARNING", DAMAGED_SOME_TEXT.format(folder=journal_dir()))
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:

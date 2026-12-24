@@ -7,8 +7,8 @@ Record layout (little endian):
 
 A crash in the middle of an append never loses the records written before it:
 on open, a trailing partial/corrupt record is cut off so new appends follow the
-last valid record. Damaged bytes with a valid record after them are passed over
-and read as "DAMAGED" (#646). A file with either is copied beside itself first.
+last valid record. Damaged bytes are passed over, read as "DAMAGED" and stay in the
+file (#646): new records go behind them, and starting again renames such a file.
 """
 from __future__ import annotations
 
@@ -118,7 +118,7 @@ def damaged(raw: bytes) -> list:
                 text = raw[p + _HEAD.size:min(end, p + 2 ** 20)].decode("latin-1")
                 cut = p + _HEAD.size + json.JSONDecoder().raw_decode(text)[1]
                 rest, crc = raw[p + _HEAD.size:end - _CRC.size], _CRC.unpack(raw[end - _CRC.size:end])[0]
-                for code in RTYPE_NAMES:
+                for code in [code] if code in RTYPE_NAMES else RTYPE_NAMES:
                     first = _HEAD.pack(MAGIC, code, cut - p - _HEAD.size, end - _CRC.size - cut)
                     if crc32(rest, crc32(first)) & 0xFFFFFFFF == crc:
                         head, body = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size]
@@ -128,10 +128,19 @@ def damaged(raw: bytes) -> list:
     return out
 
 
+def _half(raw: bytes) -> bool:
+    """Whether raw is the start of a record the crash cut short: the normal end of a crash record, no damage."""
+    if len(raw) < _HEAD.size:
+        return raw[:4] == MAGIC[:len(raw)] and (len(raw) < 5 or raw[4] in RTYPE_NAMES)
+    magic, code, hlen, plen = _HEAD.unpack_from(raw)
+    return (magic == MAGIC and code in RTYPE_NAMES and hlen <= _MAX_HEADER
+            and _HEAD.size + hlen + plen + _CRC.size > len(raw) and damaged(raw)[0][1]["head"] is None)
+
+
 def _scan(fh, limit: int, want_payload: bool):
     """Yield (start, end, type_code, header_bytes, payload_or_None) for each
     valid record in fh (positioned at 0), never reading past `limit` bytes.
-    Damaged bytes with a sound record after them (#646): type_code None, the bytes as payload."""
+    Damaged bytes (#646): type_code None, the bytes as payload."""
     pos = 0
     at = None                     # where fh is (records are read in order: no seek between them)
     while True:
@@ -140,10 +149,11 @@ def _scan(fh, limit: int, want_payload: bool):
         rec = _one(fh, pos, limit, want_payload)
         if rec is None:
             end = _next_sound(fh, pos, limit) if pos < limit else None
-            if end is None:
-                return
             fh.seek(pos)
-            rec = pos, end, None, b"", fh.read(end - pos)
+            raw = fh.read((end or limit) - pos)
+            if not raw or end is None and _half(raw):
+                return
+            rec = pos, pos + len(raw), None, b"", raw
         yield rec
         pos = at = rec[1]
 
@@ -249,8 +259,7 @@ class Journal:
             os.makedirs(parent, exist_ok=True)
         self._size = 0
         self._kept = None                # (size, records) from that scan, until read() takes them
-        self.cut = b""                   # what was cut off the end: no sound record in it
-        self.copy = None                 # the copy of the file as it was, if part of it is damaged
+        self._hurt = 0                   # checksum of its damaged bytes, 0 without any
         if discard and not keep and os.path.exists(self.path):
             os.truncate(self.path, 0)
         elif os.path.exists(self.path):
@@ -258,23 +267,11 @@ class Journal:
             recs = [] if keep else None
             with open(self.path, "rb", buffering=_READ_BUF) as fh:
                 scan = _scan(fh, file_size, keep)
-                hurt = 0
                 for _start, end, code, _h, p in (_records(scan, recs) if keep else scan):
                     self._size = end
                     if code is None:
-                        hurt = crc32(p, hurt)
-                if file_size > self._size:
-                    fh.seek(self._size)
-                    self.cut = fh.read()
-            if hurt or self.cut:
-                # named after the damage: opened again, the same record is not copied again
-                copy = f"{os.path.splitext(self.path)[0]}-damaged-{crc32(self.cut, hurt) & 0xFFFFFFFF:08x}.hsj"
-                with contextlib.suppress(OSError):      # no room: what can be read still comes back
-                    if not os.path.exists(copy):
-                        with open(self.path, "rb") as fh:
-                            atomic_write(copy, fh.read())
-                    self.copy = copy
-            if self.cut:
+                        self._hurt = crc32(p, self._hurt)
+            if file_size > self._size:
                 os.truncate(self.path, self._size)
             if keep:
                 self._kept = (self._size, recs)
@@ -362,10 +359,17 @@ class Journal:
         size = max(0, min(int(size), self._size))
         if self._fh is not None:
             self._fh.close()
-        os.truncate(self.path, size)
+        if self._hurt and not size:
+            # what can't be read is kept, under a name of its own: renaming needs no room on the disk
+            try:
+                os.replace(self.path, f"{os.path.splitext(self.path)[0]}-damaged-{self._hurt & 0xFFFFFFFF:08x}.hsj")
+                self._hurt = 0
+            except OSError:
+                size = self._size        # another program holds it: the next records go behind it
+        self._fh = open(self.path, "ab")
+        self._fh.truncate(size)
         self._size = size
         self._good = size
-        self._fh = open(self.path, "ab")
 
     def close(self) -> None:
         if self._fh is None:
