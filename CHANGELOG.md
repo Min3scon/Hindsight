@@ -177,6 +177,7 @@ Also fixed:
 - On a slow modifier stack one stroke could be split into several steps.
 - Blender could crash when Ctrl+Z was pressed many times after the slider removed an object you were sculpting (#578).
 - An object changed while Collection Filtering left it out, then deleted, keeps that change when the slider brings it back (#500).
+- Ctrl+Z after dragging the slider over deleted objects no longer crashes Blender 4.2 (#500, #622).
 - After moving the on-screen slider and then using Blender's own undo or redo, the slider could stand at another step than the one you saw. Moving on from there could make a mesh that never existed, and the next change, or a few more undos and redos, could drop later steps. Now one Ctrl+Z takes a whole drag of that slider back, and the slider stands at the step you see, or the panel says the scene changed since. An object the slider brings back after a delete now looks as its own step has it: it could come back as it was when you deleted it, and that difference was recorded as a change and dropped the last step. Some mixes where an object is given another object's mesh, or where two linked copies are both changed and one is moved or deleted, are still wrong (#467, #380, #499).
 - Using Blender's own undo after a Hindsight jump in Sculpt Mode replayed old stroke data on top of the mesh and could drop later steps. Hindsight now reverses that and tells you to use Ctrl+Z or the slider.
 - Filling a mask and then clearing it was taken for an undo and the clear was never recorded.

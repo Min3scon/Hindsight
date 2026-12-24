@@ -19,7 +19,7 @@ from mathutils import Matrix
 from ..core.history import MeshState, TOPO_MARK
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import JOIN, Step, split_key
-from . import log, meshio, runtime
+from . import addresses, log, meshio, runtime
 
 MAP_ATTR = "_hs_src"
 CONFIRM_MESSAGE = "Join these objects and merge their histories?"
@@ -263,7 +263,7 @@ def _recreate(info, snap):
     meshio.write_snapshot(me, snap)
     for n in info.get("materials") or ():
         me.materials.append(bpy.data.materials.get(n) if n else None)
-    ob = bpy.data.objects.new(info.get("name") or me.name, me)
+    ob = addresses.new(info.get("name") or me.name, me)
     _link(ob, info.get("collections"))
     m = info.get("matrix")
     if m and len(m) == 16:
@@ -285,7 +285,7 @@ def _remove(uid, target_uid) -> None:
         _set_mode("OBJECT")
     me = ob.data
     with runtime.suspended():
-        bpy.data.objects.remove(ob, do_unlink=True)
+        addresses.remove(ob)
         if me is not None and me.users == 0:
             bpy.data.meshes.remove(me)
     runtime._UID_CACHE.pop(uid, None)

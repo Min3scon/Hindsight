@@ -20,7 +20,7 @@ from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
-from . import adapters, guard, idmap, log, rigmark
+from . import adapters, addresses, guard, idmap, log, rigmark
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -1814,7 +1814,10 @@ def on_undo(direction: str = "undo") -> None:
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
-        return _on_undo(direction)
+        try:
+            return _on_undo(direction)
+        finally:
+            addresses.settle()           # no push of ours follows here
 
 
 def _on_undo(direction: str):
