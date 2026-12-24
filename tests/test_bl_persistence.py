@@ -344,7 +344,7 @@ def test_a_save_in_the_middle_of_a_drag_makes_no_step():
 for f in [test_roundtrip, test_roundtrip_and_resave, test_missing_sidecar_message,
           test_crash_recovery_interrupted, test_crash_recovery_last_saved,
           test_opening_wakes_no_thread, test_journal_location_and_hook,
-          test_save_right_after_a_stroke, test_save_right_after_a_move,
+          test_save_right_after_a_stroke, test_save_right_after_a_move, test_save_right_after_a_jump,
           test_a_save_in_the_middle_of_a_drag_makes_no_step]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
