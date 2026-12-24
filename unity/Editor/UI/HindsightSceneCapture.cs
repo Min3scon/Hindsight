@@ -1436,7 +1436,8 @@ namespace Hindsight.Editor
         {
             foreach (Scene scene in LoadedScenes())
             {
-                if (!steps.TryGetValue(SceneIdOf(scene), out SceneStep step)) continue;
+                string sceneId = SceneIdOf(scene);
+                if (!steps.TryGetValue(sceneId, out SceneStep step)) continue;
                 var parents = new HashSet<string>(StringComparer.Ordinal);
                 var own = new HashSet<string>(StringComparer.Ordinal);
                 foreach (ObjectChange change in step.Objects)
@@ -1444,19 +1445,31 @@ namespace Hindsight.Editor
                     own.Add(change.ObjectId);
                     if (change.Before?.parentId == change.After?.parentId && change.Before?.siblingIndex == change.After?.siblingIndex) continue;
                     foreach (SceneObjectState state in new[] { change.Before, change.After })
-                        if (state != null) parents.Add(string.IsNullOrEmpty(state.parentId) ? "root:" + scene.handle.ToString(CultureInfo.InvariantCulture) : state.parentId);
+                        if (state != null) parents.Add(state.parentId ?? string.Empty);
                 }
                 foreach (string parent in parents)
                 {
-                    if (!childrenOf.TryGetValue(parent, out HashSet<string> children)) continue;
+                    var live = new List<GameObject>();
+                    string key = parent;
+                    if (parent.Length == 0)
+                    {
+                        scene.GetRootGameObjects(live);
+                        foreach (var known in knownSceneIds)
+                            if (known.Value == sceneId) key = FormattableString.Invariant($"root:{known.Key}");
+                    }
+                    else if (knownObjects.TryGetValue(parent, out ObjectSnapshot above) && above.Target != null)
+                        foreach (Transform child in above.Target.transform) live.Add(child.gameObject);
+                    if (!childrenOf.TryGetValue(key, out HashSet<string> children)) continue;
                     var others = new List<ObjectSnapshot>();
                     foreach (string child in children)
                         if (!own.Contains(child) && knownObjects.TryGetValue(child, out ObjectSnapshot sibling) && sibling.Target != null) others.Add(sibling);
                     others.Sort((a, b) => a.SiblingIndex.CompareTo(b.SiblingIndex));
-                    List<int> now = others.ConvertAll(sibling => sibling.Target.transform.GetSiblingIndex());
-                    bool along = true;
-                    for (int i = 1; i < now.Count; i++) along &= now[i - 1] < now[i];
-                    for (int i = 0; along && i < now.Count; i++) others[i].SiblingIndex = now[i];
+                    // One walk over the children: GetSiblingIndex for each would look through all of them again.
+                    var now = new List<int>(others.Count);
+                    for (int i = 0; i < live.Count && now.Count < others.Count; i++)
+                        if (live[i] == others[now.Count].Target) now.Add(i);
+                    if (now.Count < others.Count) continue;
+                    for (int i = 0; i < now.Count; i++) others[i].SiblingIndex = now[i];
                 }
             }
         }
