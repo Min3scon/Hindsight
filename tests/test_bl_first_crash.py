@@ -96,18 +96,15 @@ def child(role, path, n):
         path = path + ".later.blend"
         bpy.ops.wm.open_mainfile(filepath=path)
         ob = bpy.data.objects[R.NAME]
-        if role == "seen":
-            datarec.set_tracked(ob, True)           # the update handler looks only while something is recorded
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, {})
         H.enter(ob, "OBJECT")
         ob = bpy.data.objects["Other"]
         assert ob.get(idmap.UID_PROP) is None, "has its id already: proves nothing"
         if role == "seen":
-            u = ob[idmap.UID_PROP] = idmap.new_uid()        # not noted: the update handler is the first to see it
-            ob.update_tag()
-            bpy.context.view_layer.update()
-            assert idmap._session.get(ob.session_uid) == u, "the update handler hasn't seen it: proves nothing"
+            u = ob[idmap.UID_PROP] = idmap.new_uid()
+            assert ob.session_uid not in idmap._session, "noted already: proves nothing"
+            assert idmap.uid_seen(ob) == u          # as the update handler calls it
     elif role == "reopened":
         first["file"] = H.snapshot(ob)
         H.enter(ob, "SCULPT")
@@ -406,6 +403,17 @@ def test_two_objects_worked_on_in_one_session():
     crash(path, 2, "both")
     assert count(R.interrupt(path)) == 1
     assert count(bpy.data.objects["Other"]) == 2
+
+
+def test_an_id_the_update_handler_sees_first_is_handed_out():
+    R.setup()
+    ob = H.make_mesh(10, name=R.NAME)
+    idmap.given(True)
+    u = ob[idmap.UID_PROP] = idmap.new_uid()
+    assert ob.session_uid not in idmap._session, "noted already: proves nothing"
+    assert idmap.uid_seen(ob) == u
+    assert idmap.given(False) == {ob.session_uid: u}
+    assert idmap.uid_seen(ob) == u and idmap.given(False) == {}, "handed out twice"
 
 
 def test_an_id_the_update_handler_sees_first():
