@@ -199,6 +199,7 @@ class History:
         self.morph_target = None
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
         self.waits = False      # recovered steps are ahead and nobody could be shown them: a change goes after them (#496)
+        self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
     def __len__(self) -> int:
@@ -214,7 +215,7 @@ class History:
         """(first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't
         cross a step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md)."""
         es, n = self.entries, len(self.entries)
-        if not self.unknown:
+        if not self.unknown and self.stuck is None:
             return 0, n
         if self._span is not None:          # asked at every redraw: looked through again only after a change
             lo, hi, a, b, m, u = self._span
@@ -223,7 +224,7 @@ class History:
                 return lo, hi
 
         def stops(e):
-            return e.sound is False or e.step is None and _is_unknown(e._bc[0])
+            return e is self.stuck or e.sound is False or e.step is None and _is_unknown(e._bc[0])
         c = min(self.cursor, n)
         lo = next((i + 1 for i in range(c - 1, -1, -1) if stops(es[i])), 0)
         hi = next((i for i in range(c, n) if stops(es[i])), n)
@@ -259,8 +260,9 @@ class History:
 
     def held(self) -> bool:
         """Is a step this build can't read after the cursor? Recording would cut it, so the history is held: kept
-        as it is and not recorded into."""
-        return self.reach()[1] < len(self.entries)
+        as it is and not recorded into. Not so before a step that couldn't be shown after a crash: a change goes after
+        it, behind a wall (runtime.commit_paused)."""
+        return self.stuck is None and self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
     def truncate_future(self) -> list:

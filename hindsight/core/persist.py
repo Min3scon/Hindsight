@@ -175,7 +175,8 @@ def _hist_steps(h, pre, codec: str):
 def _hist_doc(h) -> dict:
     mt = h.morph_target
     return {"uid": h.uid, "members": list(h.members), "cursor": int(h.cursor), "enabled": bool(h.enabled),
-            "morph_target": None if mt is None else int(mt), "n_entries": len(h.entries)}
+            "morph_target": None if mt is None else int(mt), "n_entries": len(h.entries),
+            **({"waits": True} if h.stuck is not None else {})}     # #628: a change goes after the steps ahead
 
 
 def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
@@ -644,6 +645,7 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
     h.cursor = cursor
     h.enabled = bool(hd.get("enabled", True))
     h.morph_target = mt
+    h.waits = hd.get("waits") is True
     _clamp_hist(h)
     reg.histories[h.uid] = h
 

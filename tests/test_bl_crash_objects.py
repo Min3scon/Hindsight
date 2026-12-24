@@ -128,6 +128,21 @@ def many(role, path):
     leave(path, {n: H.snapshot(bpy.data.objects[n]) for n in "DE"})
 
 
+def kept(role, path):
+    """#628: three objects with 2 saved and 2 unsaved steps each, C on A as its parent."""
+    obs = [H.make_mesh(300, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC")]
+    obs[2].parent = obs[0]
+    runtime.set_global(bpy.context, "global" in role)
+    for ob in obs:
+        strokes(ob)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    with open(path + ".saved", "wb") as fh:
+        pickle.dump({ob.name: H.snapshot(ob) for ob in obs}, fh)
+    for ob in obs:
+        strokes(ob)
+    leave(path, {ob.name: H.snapshot(ob) for ob in obs})
+
+
 NEW = ("D", "E", "Light", "Camera", "Empty")
 
 
@@ -139,6 +154,8 @@ def child(role, path):
         return bare(role[5:], path)
     if role.startswith("many"):
         return many(role, path)
+    if role.startswith("kept"):
+        return kept(role, path)
     if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
         opened(path)
         a, b, c = (bpy.data.objects[n] for n in "ABC")
@@ -700,6 +717,81 @@ def test_an_object_whose_adding_was_undone_at_the_save():
     assert "D" in bpy.data.objects and steps("D") == (2, 2), "the strokes on D aren't on screen"
     shapes(path)
     told(2)
+
+
+def failing(names):
+    """A step ahead of the saved ones is written, then fails, on these objects."""
+    real = runtime._write_state
+
+    def write(ob, *a, **k):
+        real(ob, *a, **k)
+        if ob.name in names and runtime.history_of(ob).cursor > 2:
+            raise RuntimeError("planted")
+    return mock.patch.object(runtime, "_write_state", write)
+
+
+def test_an_object_that_cannot_be_shown_costs_only_itself():
+    """#628: the error at the first, a later one, or all; the others are whole, and every step of theirs is in reach."""
+    for role in ("kept", "kept global"):
+        for bad in ("A", "B", "C", "ABC"):
+            path, why = crash(role), (role, bad)
+            with failing(bad):
+                opened(path)
+            assert runtime.use_global() == ("global" in role), why
+            with open(path + ".saved", "rb") as fh:
+                saved = pickle.load(fh)
+            shapes(path, bad)
+            for n in "ABC":
+                h = runtime.history_of(bpy.data.objects[n])
+                assert (h.cursor, len(h.entries), h.reach()) == ((2, 4, (0, 2)) if n in bad else (4, 4, (0, 4))), (why, n, h, h.reach())
+                if n in bad:
+                    H.assert_same(H.snapshot(bpy.data.objects[n]), saved[n], f"{why} {n}: as the file has it")
+            text = " | ".join(R.notes())
+            good = 2 * (3 - len(bad))
+            assert (f"{good} unsaved steps were brought back" in text) == bool(good), (why, text)
+            assert f"{2 * len(bad)} unsaved steps of '{bad[0]}'" in text, (why, text)
+            with failing(bad):          # the slider goes through all of them
+                if "global" in role:
+                    top = len(runtime._groups(runtime._visible_uids()))
+                    assert top == 6 + good, (why, top)
+                    runtime.goto(bpy.context, 0)
+                    assert [runtime.history_of(bpy.data.objects[n]).cursor for n in "ABC"] == [0, 0, 0], why
+                    runtime.goto(bpy.context, top)
+                else:
+                    for n in "ABC":
+                        bpy.context.view_layer.objects.active = bpy.data.objects[n]
+                        runtime.goto(bpy.context, 0)
+                        runtime.goto(bpy.context, 4)
+            shapes(path, bad)
+            for n in bad:
+                H.assert_same(H.snapshot(bpy.data.objects[n]), saved[n], f"{why} {n}: after the slider")
+
+
+def test_a_change_on_an_object_that_cannot_be_shown_cuts_nothing():
+    """#628: from an older saved step too, after a second crash and after a save."""
+    for back in (False, True):
+        for saved in (False, True):
+            path, why = crash("kept"), (back, saved)
+            with failing("A"):
+                opened(path)
+            a = bpy.data.objects["A"]
+            live = [e.seq for e in runtime.history_of(a).entries]
+            bpy.context.view_layer.objects.active = a
+            if back:
+                runtime.goto(bpy.context, 1)
+            if saved:
+                bpy.ops.wm.save_mainfile()
+                bpy.ops.wm.open_mainfile(filepath=path)
+                a = bpy.data.objects["A"]
+            strokes(a, 1)
+            shape, now = H.snapshot(a), [e.seq for e in runtime.history_of(a).entries]
+            assert now[:4] == live and len(now) > 4, (why, live, now)
+            persistence.current_journal().flush()
+            with mock.patch.object(persistence, "_left", lambda: None):
+                opened(path)
+            a = bpy.data.objects["A"]
+            assert [e.seq for e in runtime.history_of(a).entries][:len(now)] == now, (why, "after a second crash")
+            H.assert_same(H.snapshot(a), shape, f"{why}: after a second crash")
 
 
 if __name__ == "__main__":
