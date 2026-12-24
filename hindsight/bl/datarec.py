@@ -1288,6 +1288,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 if not me.users:
                     with _through_object() as through:
                         extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
+            now = by_adapter["rna"]["data"][1]
+            if isinstance(now, str) and isinstance(idb.data, bpy.types.Mesh) and idb.data.library is None:
+                with _through_object() as through:      # #632: and the mesh it came to: Blender's undo can take it away
+                    kept = _mesh_snapshot(uid, {"type": "MESH", "data": now}, through)
+                if kept is not None:
+                    extra.setdefault("_snapshots", {})[now] = kept[0]
+                    extra["mesh_now"] = [now, idb.data.name, *kept[1]]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
             continue
@@ -2375,14 +2382,17 @@ def remake_mesh(h, mu: str, back: bool):
 
 
 def _kept_mesh(h, mu: str, at: int, back: bool):
-    """(mesh_left, snapshot) of mesh mu in the step remake_mesh takes with the cursor at `at`, or None"""
+    """(mesh_left or, #632, mesh_now, snapshot) of mesh mu in the step remake_mesh takes with the cursor at `at`, or
+    None. mesh_now is the mesh as the change of mesh came to it: only going forward, and only of the last one."""
+    came = not back
     for i in (range(at, len(h.entries)) if back else range(at - 1, -1, -1)):
-        e = h.entries[i]
-        left = (e.meta.get("extra") or {}).get("mesh_left")
-        if left and left[0] == mu:
+        x = h.entries[i].meta.get("extra") or {}
+        kept = next((m for m in (came and x.get("mesh_now"), x.get("mesh_left")) if m and m[0] == mu), None)
+        if kept:
             step = h.step(i)
             snap = ((step.extra or {}).get("_snapshots") or {}).get(mu) if step is not None else None
-            return None if snap is None else (left, snap)
+            return None if snap is None else (kept, snap)
+        came = came and x.get("mesh") in (None, "switched")
     return None
 
 

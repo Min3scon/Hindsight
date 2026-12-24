@@ -373,7 +373,7 @@ RIGHT = {
     'walk delete+swap+link': '0 3 4 13',
 }
 MOST = 72           # as many cases as may still be harmed: another mesh in an object, an edited mesh of a deleted one
-KNOWN = [("walk delete+swap", "4")]     # expected to fail, #499: worse than before #467; off the list once it is right
+KNOWN = []          # expected to fail: worse than before #467; off the list once it is right
 HARM = ("JUMPWRONG", "LOST", "UNRECORDED", "OVERWRITTEN", "RAISED")
 
 
