@@ -1466,6 +1466,57 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(1f, GameObject.Find("HS_Host").transform.localPosition.x, "the move");
         }
 
+        // The order of siblings an undo shifts, or an earlier step shifted, is no change of theirs (#522, seeds 50 and 68).
+        [UnityTest]
+        public IEnumerator SiblingsThatOnlyMovedUpOrDownAreNoStepOfAnUndo()
+        {
+            yield return NewUntitled();
+            foreach (string name in new[] { "HS_Host", "HS_A", "HS_B" }) yield return MakeObject(name);
+            Transform host = GameObject.Find("HS_Host").transform, a = GameObject.Find("HS_A").transform, b = GameObject.Find("HS_B").transform;
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            foreach ((Transform child, Transform parent) in new[] { (b, host), (a, host), (b, (Transform)null) })
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.SetTransformParent(child, parent, "Parent");
+                yield return Quiet();
+            }
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(host, "Move");
+            host.localPosition += Vector3.up;
+            yield return Quiet();
+            int length = Jumps.Length(id);
+            string steps = string.Join(",", Ids(id));
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(steps, string.Join(",", Ids(id)), "the undo wrote or cut a step");
+            Assert.AreEqual(length - 1, Jumps.Position(id));
+        }
+
+        [UnityTest]
+        public IEnumerator AClickOnTheStepAnUndoWentBackToGivesThatStepsSceneAndTheNextOneTheScriptsObjectBack()
+        {
+            yield return NewUntitled();
+            foreach (string name in new[] { "HS_Host", "HS_A", "HS_B" }) yield return MakeObject(name);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int before = Jumps.Length(id);
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(GameObject.Find("HS_A"));
+            yield return Quiet();
+            new GameObject("HS_Script");
+            yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(before, Jumps.Position(id));
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "an undo leaves what Unity's undo leaves");
+            Jumps.JumpTo(id, before);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Script"), "the step clicked has no such object");
+            Assert.IsNotNull(GameObject.Find("HS_A"));
+            Jumps.JumpTo(id, before + 2);
+            yield return Quiet();
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "its own step has it");
+        }
+
         // A change still pending when the undo comes: undone itself, or left in the scene by an undo of something else.
         [UnityTest]
         public IEnumerator AChangePendingWhenTheUndoComesIsNeitherLostNorWrittenAsTheUndosOwn([Values("undone", "kept", "same group")] string change)
