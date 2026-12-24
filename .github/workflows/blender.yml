@@ -115,7 +115,7 @@ jobs:
             --fresh --geometry 0,0,1600,900 --timeout 300
       - name: The add-on of the base
         if: success() || failure()
-        run: git checkout 961e1aae -- hindsight
+        run: git checkout 961e1aae -- hindsight && python tests_ui/hs_ui.py build
       - name: BASE (red expected) Deleted by mistake, Ctrl+Z, then worked on, in the viewport and in the Outliner (#532)
         if: success() || failure()
         env:
