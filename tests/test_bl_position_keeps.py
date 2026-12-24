@@ -3,6 +3,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
 import copy
+from unittest import mock
 
 import bpy
 import bmesh
@@ -452,6 +453,53 @@ def test_a_deleted_objects_state_stays_when_its_mesh_is_still_used():
         datarec.follow(h, was, h.members)
         assert st.checksums() == old, "played on without the other object's steps"
         assert datarec._STRAYED.get(uid) != h._id(0)
+
+
+def unread(h, place):
+    """The step there can't be read (damaged, or thrown out of the memory)"""
+    real = h.step
+    return mock.patch.object(h, "step", lambda i: None if i == place else real(i))
+
+
+def three_steps(d, ob):
+    for what, axis in (("location", 0), ("scale", 1), ("location", 0)):
+        getattr(ob, what)[axis] += 1
+        done(what)
+    h = d.hist("Ball")
+    assert h.cursor == len(h.entries) >= 3
+    return h, runtime.obj_uid(ob), h.cursor
+
+
+def test_a_deleted_objects_state_is_named_where_it_could_not_follow():
+    """Brought back, it is looked for from the position its state is of: another one would cut steps"""
+    with desk() as (d, ob):                         # a step on the way can't be read: it stays beside it
+        h, uid, was = three_steps(d, ob)
+        bpy.data.objects.remove(ob)
+        h.cursor = was - 3
+        with unread(h, was - 2):
+            datarec.follow(h, was, h.members)
+        assert h.cursor == was - 3 and datarec._STRAYED.get(uid) == h._id(was - 1), datarec._STRAYED
+    with desk() as (d, ob):                         # another mesh on the way: only Blender can cross that
+        ob.location.x += 1
+        done("Move")
+        new_mesh_step(d, ob)
+        h, uid = d.hist("Ball"), runtime.obj_uid(ob)
+        was, st = h.cursor, runtime._STATES[uid]
+        old = dict(st.values)
+        bpy.data.objects.remove(ob)
+        h.cursor = 0
+        datarec.follow(h, was, h.members)
+        assert datarec._STRAYED.get(uid) == h._id(was) and st.values == old, datarec._STRAYED
+
+
+def test_no_position_is_taken_behind_a_step_that_cannot_be_read():
+    with desk() as (d, ob):
+        h, uid, was = three_steps(d, ob)
+        ob.location.x -= 2                          # as before the first step, but the scale of the second is there
+        found = {uid: (runtime._STATES[uid], datarec.capture(ob), None)}
+        assert datarec.position_of(h, found, "undo") is None
+        with unread(h, was - 2):
+            assert datarec.position_of(h, found, "undo") is None, "what that step changed is on screen"
 
 
 def test_a_look_without_a_change_records_nothing_of_what_undo_left():

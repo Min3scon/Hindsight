@@ -416,6 +416,14 @@ def test_an_id_the_update_handler_sees_first_is_handed_out():
     assert idmap.uid_seen(ob) == u and idmap.given(False) == {}, "handed out twice"
 
 
+def test_an_id_given_after_the_record_began_is_handed_out():
+    R.setup()
+    ob = H.make_mesh(10, name=R.NAME)
+    idmap.given(True)
+    u = idmap.uid_of(ob, create=True)
+    assert idmap.given(False) == {ob.session_uid: u}, "the record would not name it: its steps have nothing to go onto"
+
+
 def test_an_id_the_update_handler_sees_first():
     """#500 with #592: the record has to name this object too, or its steps have nothing to go onto"""
     path = new("seen", without_hindsight=True)
