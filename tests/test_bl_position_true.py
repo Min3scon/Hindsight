@@ -791,6 +791,27 @@ def test_a_near_miss_is_no_position():
                 d.close()
 
 
+def test_undo_and_redo_of_a_step_back_to_an_earlier_state():
+    """Moved and moved back: the first and the last place look the same. Ctrl+Shift+Z ends at the last, or the next
+    change would cut both steps"""
+    d = Desk()
+    try:
+        for x in (1, 0):
+            bpy.data.objects["Ball"].location.x = x
+            C.view_layer.update()
+            bpy.ops.ed.undo_push(message="Move")
+            datarec.finish_operation("Move")
+        h = d.hist("Ball")
+        assert (h.cursor, len(h.entries)) == (2, 2)
+        for way, places in (("undo", (1, 0)), ("redo", (1, 2))):
+            for place in places:
+                getattr(bpy.ops.ed, way)()
+                C.view_layer.update()
+                assert d.hist("Ball").cursor == place, f"{way}: at {d.hist('Ball').cursor}, not {place}"
+    finally:
+        d.close()
+
+
 def test_undo_history_over_several_steps():
     for kinds in (KINDS[:3], ("mesh",) * 3):
         d = Desk()
