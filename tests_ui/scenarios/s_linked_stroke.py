@@ -31,10 +31,14 @@ def run(d):
         states[i["pos"]] = coords()
         d.check(f"{what}: {n} steps", i["pos"] == i["len"] == base + n, f"{i['pos'] - base} of {i['len'] - base}")
 
+    def press(k):                                       # a typed number needs its character, or the move ignores it
+        d.ev(k, "PRESS", **({"unicode": {"ONE": "1", "THREE": "3"}[k]} if k in ("ONE", "THREE") else {}))
+        d.ev(k, "RELEASE")
+
     d.key("D", alt=True)
     yield 0.4
     for k in ("X", "THREE", "RET"):
-        d.key(k)
+        press(k)
         yield 0.2
     yield 0.6
     copy = bpy.context.view_layer.objects.active
@@ -42,7 +46,7 @@ def run(d):
             and abs(copy.location.x - 3) < 1e-4, (copy.name, tuple(copy.location)))
     step("the linked copy", 1)
     for k in ("G", "Z", "ONE", "RET"):
-        d.key(k)
+        press(k)
         yield 0.2
     yield 0.6
     step("the move", 2)
