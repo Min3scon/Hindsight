@@ -156,6 +156,14 @@ def child(role, path):
         datarec.set_tracked(bpy.data.scenes.new("Other"), True)
     if role == "removed":
         datarec.set_tracked(bpy.context.scene, True)
+    if role == "forward":               # saved with the slider before the step that added D
+        datarec.set_tracked(bpy.context.scene, True)
+        runtime.set_global(bpy.context, True)
+        H.make_mesh(300, name="D")
+        record("Add")
+        n = len(runtime._groups(runtime._visible_uids()))
+        runtime.goto(bpy.context, n - 1)
+        assert "D" not in bpy.data.objects, "D is in the file: proves nothing"
     if role == "library":
         bpy.data.libraries.write(path + ".lib.blend", {a})
         with bpy.data.libraries.load(path + ".lib.blend", link=True) as (_there, here):
@@ -172,7 +180,7 @@ def child(role, path):
     how = {"compress": False} if "badname" in path else {}         # that test looks for a name in the bytes
     bpy.ops.wm.save_as_mainfile(filepath=path, **how)
     assert persistence.TEXT_NAME in bpy.data.texts, "no history in the file: proves nothing"
-    if role not in ("copy", "removed"):
+    if role not in ("copy", "removed", "forward"):
         assert a.get(idmap.UID_PROP) is None, "has its id already: proves nothing"
     if role in ("reopened", "global"):
         bpy.ops.wm.open_mainfile(filepath=path)
@@ -187,6 +195,10 @@ def child(role, path):
         a.name = "Another name"
     elif role == "swapped":
         a.name, c.name, a.name = "for now", "A", "C"
+    elif role == "forward":
+        runtime.goto(bpy.context, n)
+        done = [bpy.data.objects["D"]]
+        name[done[0]] = "D"
     elif role in ("added", "added too", "scene", "scene too"):
         d = H.make_mesh(300, name="D")
         name[d] = "D"
@@ -678,6 +690,14 @@ def test_an_object_of_a_library_has_the_same_name():
     assert linked[0].get(idmap.UID_PROP) is None, "it got the id of the file's own"
     h = runtime.history_of(mine)
     assert h is not None and (h.cursor, len(h.entries)) == (2, 2)
+    shapes(path)
+    told(2)
+
+
+def test_an_object_whose_adding_was_undone_at_the_save():
+    path = crash("forward")
+    opened(path)
+    assert "D" in bpy.data.objects and steps("D") == (2, 2), "the strokes on D aren't on screen"
     shapes(path)
     told(2)
 
