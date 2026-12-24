@@ -1221,6 +1221,34 @@ def _report_load(reg) -> None:
                          f"it is saved as format {persist.FORMAT_VERSION} from now on")
 
 
+def _take_branches(reg, crashed: bool, steps: dict) -> set:
+    """#637: the last session went back past the saved state and went on from there: the mesh goes back through the
+    file's steps to that place, and what the session made there replaces them, as it did then. Returns the steps left
+    out: the person didn't save on purpose, or the mesh can't go back (not there, or changed without Hindsight: more
+    than its `steps` now)."""
+    left, reg.replay_report = set(), {"stopped": {}}
+    for h in reg.all():
+        if h.branch is None:
+            continue
+        (at, entries, mt, unknown), h.branch = h.branch, None
+        go = crashed and len(h.entries) == steps.get(h.uid)
+        try:
+            if go:
+                runtime._goto_history(h, at, True)
+        except Exception as e:
+            guard.fail("loading", e, "could not go back to where the interrupted session went on")
+        if go and h.cursor == at:
+            h.entries, h.morph_target, h.unknown = entries, mt, unknown
+            runtime._journal("META", {"hist": h.uid, "branch": True})
+        else:
+            had = {e.seq for e in h.entries}
+            new = {e.seq for e in entries} - had
+            left |= new
+            reg.replay_report["stopped"][h.uid] = len(new)
+    _report_replay(reg)
+    return left
+
+
 def _report_replay(reg) -> None:
     """Sidebar notes for steps crash recovery had to leave out (persist.replay says which)."""
     for uid, n in (getattr(reg, "replay_report", None) or {}).get("stopped", {}).items():
@@ -1357,7 +1385,7 @@ def on_load_post(*args) -> None:
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
                     crashed = False if _was_left(recs) else True if _J["sure"] else None
-                    back = {e.seq for h in reg.all() for e in h.entries} - had
+                    back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch or ((), ()))[1])} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     j.append("META", {"resync": True, "s": _J["sid"]})
@@ -1430,10 +1458,12 @@ def on_load_post(*args) -> None:
         except Exception as e:
             log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
         seen = len(runtime.load_notes)
+        steps = {h.uid: len(h.entries) for h in reg.all()}
         try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        back -= _take_branches(reg, crashed is not False, steps)
         if back and bpy.app.background:
             runtime.keep_recovered(back)
         elif back and crashed:

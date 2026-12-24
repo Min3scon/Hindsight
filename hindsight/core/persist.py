@@ -789,10 +789,15 @@ def replay(reg, records: list) -> int:
     - The session dropped more of the oldest steps than lie before the saved state (step cap, memory
       limit, Delete earlier steps). Those before it are dropped; the rest stay, and later positions in
       the records are shifted by their count (``skew``).
-    - The session went back past the saved state and recorded a new step, which removed the steps
-      leading to the saved state, or cleared the history while it stood somewhere else. Nothing
+    - The session went back past the saved state and recorded a new step, which replaced the steps
+      leading to the saved state (#637). The saved mesh gets there by going back through those steps, so
+      the history keeps them and what the session went on with is in ``h.branch``, for the caller to
+      take (persistence._take_branches, which writes META "branch"; not taken, a "resync" ends it with
+      the next step). Dropping steps or a clear or join on such a branch isn't followed: ``stopped``.
+    - The session cleared the history while it stood somewhere else than at the saved state. Nothing
       recorded from there on can be reached from the saved mesh: that history stops being replayed
-      (``stopped``) and keeps what it had (or stays empty after a clear).
+      (``stopped``) and stays empty.
+    - A cut (TRUNC) counts from the next step on: a crash between the two leaves the steps it cut.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -844,6 +849,36 @@ def replay(reg, records: list) -> int:
     home = {}        # step number -> (part of the file's state?, from a history replayed in full?)
     absorbed = []    # (history, replayed in full?, file's steps) of those a join cleared just before
     left_ops = set()  # operations (global positions) that lost a step
+    cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
+    filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
+    offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
+
+    def view(h):
+        return h.entries, h.cursor, h.morph_target, h.unknown
+
+    def show(h, v):
+        h.entries, h.cursor, h.morph_target, h.unknown = v
+
+    def cut(h, keep):
+        if keep < h.cursor:                          # replaces steps that lead to the saved state
+            filed[h.uid] = (keep, filed[h.uid][1] if h.uid in filed else view(h))
+            h.cursor = keep
+        h.entries = h.entries[:keep]
+        _clamp_hist(h)
+
+    def cut_all():
+        for u, keep in cuts.items():
+            if u not in stopped:
+                cut(reg.histories[u], keep)
+        cuts.clear()
+
+    def off_branch(h):
+        """What comes now isn't followed on a branch: back to the file's own steps."""
+        if h.uid in filed:
+            new = [e for e in h.entries if e.seq not in {x.seq for x in filed[h.uid][1][0]}]
+            stopped[h.uid] = stopped.get(h.uid, 0) + len(new)
+            left_ops.update(_group(e) for e in new)
+            show(h, filed.pop(h.uid)[1])
 
     def settle(h):
         """Decide what the last RESET of h was, once the records after it show it."""
@@ -882,6 +917,9 @@ def replay(reg, records: list) -> int:
             continue                                # written by another Blender with the file open
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
+        if rtype in ("STEP", "RESET", "DROP"):
+            cut_all()
+            offered.pop(uid, None)                   # the session went on without that branch
         if rtype == "STEP":
             if not uid:
                 continue
@@ -904,14 +942,12 @@ def replay(reg, records: list) -> int:
                     settle(h)
             k = skew.get(uid, 0)
             at = int(header.get("at", len(h.entries) - k)) + k
-            if uid not in stopped and at < h.cursor:
-                stopped[uid] = 0                     # replaces steps that lead to the saved state
             if uid in stopped:
                 stopped[uid] += 1
                 left_ops.add(_group(entry))
                 continue
             if 0 <= at < len(h.entries):
-                h.entries = h.entries[:at]
+                cut(h, at)
             h.entries.append(entry)
             h.unknown += entry.step is None and is_wall(entry._bc[0])      # #309: reach() stops there again
             live[uid] = len(h.entries)
@@ -928,17 +964,13 @@ def replay(reg, records: list) -> int:
             h = get_hist(uid)
             settle(h)
             keep = max(0, int(header.get("keep", len(h.entries)))) + skew.get(uid, 0)
-            if uid not in stopped and keep < h.cursor:
-                stopped[uid] = 0                     # removes steps that lead to the saved state
-            if uid in stopped:
-                continue
-            h.entries = h.entries[:keep]
-            _clamp_hist(h)
+            cuts[uid] = min(keep, cuts.get(uid, keep))
         elif rtype == "DROP":
             if not uid:
                 continue
             h = get_hist(uid)
             settle(h)
+            off_branch(h)
             if uid in stopped:
                 continue
             k = skew.get(uid, 0)
@@ -959,6 +991,7 @@ def replay(reg, records: list) -> int:
                 continue
             h = get_hist(uid)
             settle(h)
+            off_branch(h)
             clean = uid not in stopped and not skew.get(uid)
             at = header.get("at")
             where = live.get(uid, h.cursor) if at is None else int(at) + skew.get(uid, 0)
@@ -1007,7 +1040,11 @@ def replay(reg, records: list) -> int:
                 if header.get("resync"):
                     for u in list(resets):
                         settle(reg.histories[u])
-                    skew.clear(); stopped.clear(); live.clear()
+                    skew.clear(); stopped.clear(); live.clear(); cuts.clear()
+                    for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
+                        offered[u] = (at, view(reg.histories[u]))
+                        show(reg.histories[u], v)
+                    filed.clear()
                     applied += 1
                 elif isinstance(header.get("saved"), dict):      # objects as the file holds them now
                     if isinstance(getattr(reg, "saved", None), dict):
@@ -1015,6 +1052,10 @@ def replay(reg, records: list) -> int:
                     applied += 1
                 continue
             h = get_hist(uid)
+            if header.get("branch") and uid in offered:
+                at, v = offered.pop(uid)
+                filed[uid] = (at, view(h))
+                show(h, v)
             if "file_at" in header and uid not in stopped:
                 # a step made when the file was opened, for changes the file already holds
                 settle(h)
@@ -1062,6 +1103,11 @@ def replay(reg, records: list) -> int:
         if not more - left_ops:
             break
         left_ops |= more
+    for u, (at, v) in filed.items():
+        offered[u] = (at, view(reg.histories[u]))
+        show(reg.histories[u], v)
+    for u, (at, (entries, _cursor, mt, unknown)) in offered.items():
+        reg.histories[u].branch = (at, entries, mt, unknown)
     reg.replay_report ={"stopped": {u: n for u, n in stopped.items() if n}}
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
