@@ -1,0 +1,320 @@
+"""One history per mesh (#499, #597): the steps several objects recorded of one mesh, put into one list. No bpy.
+
+Made-up sessions whose every shape is known: the list that comes back must give those shapes bit for bit, or be
+refused with a reason. A wrong shape is never allowed, a refusal is.
+"""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tests.runner as R
+
+import numpy as np
+
+from hindsight.core import delta
+from hindsight.core.history import MeshState
+from hindsight.core.onemesh import one_list
+from hindsight.core.types import (ADD, DATA, DELTA, JOIN, POSITION_KEY as POS, MASK_KEY as MASK, TOPO, XOR, ChannelDelta,
+                                  DataChange, Entry, Snapshot, Step)
+
+VG, HIDE, SETS, IMG = "vg:Group|POINT|FLOAT", ".hide_vert|POINT|BOOLEAN", "sets|POINT|INT", "img:a|POINT|FLOAT_COLOR"
+
+
+def bits(a):
+    return delta.view_bits(np.ascontiguousarray(a))
+
+
+def fresh(rng, n):
+    return {POS: rng.normal(0, 1, n * 3).astype(np.float32)}
+
+
+def snap(shape):
+    return Snapshot({"POINT": shape[POS].size // 3}, {k: v.copy() for k, v in shape.items()})
+
+
+def same(a, b):
+    """Equal to the bit, a missing layer counting as zeros."""
+    return all((bits(a[k]).size == bits(b[k]).size and np.array_equal(bits(a[k]), bits(b[k]))) if k in a and k in b
+               else not bits(a.get(k, b.get(k))).any() for k in set(a) | set(b))
+
+
+def between(old, new, op):
+    out = []
+    for k in sorted(set(old) | set(new)):
+        o, n = (s.get(k, np.zeros_like(old.get(k, new.get(k)))) for s in (old, new))
+        d = delta.diff(k, o, n, (k in old, k in new))
+        if d is not None:
+            if op == XOR:
+                d = ChannelDelta(k, d.idx, delta.as_xor(d, o), d.exists, XOR)
+            out.append(d)
+    return out
+
+
+def play(shape, deltas, times, op):
+    """The shape with the deltas added `times` times (XOR: when odd), as a slider in the old builds would."""
+    shape = {k: v.copy() for k, v in shape.items()}
+    for d in deltas:
+        a = shape.setdefault(d.key, np.zeros(shape[POS].size // 3 * d.vals.shape[1], {4: np.float32}.get(
+            d.vals.itemsize, np.bool_) if d.key != SETS else np.int32))
+        b = bits(a).reshape(-1, d.vals.shape[1])
+        if op == XOR:
+            b[d.idx] ^= d.vals if times % 2 else d.vals ^ d.vals
+        else:
+            b[d.idx] += d.vals * np.array(times % 2 ** (8 * d.vals.itemsize), dtype=d.vals.dtype)
+    return shape
+
+
+def stroke(rng, shape):
+    """The shape after one made-up change."""
+    new = {k: v.copy() for k, v in shape.items()}
+    p = new[POS].reshape(-1, 3)
+    n = len(p)
+    rows = rng.choice(n, int(rng.integers(1, max(2, n // 2))), replace=False)
+    what = rng.integers(12)
+    if what < 3:
+        p[rows] += rng.normal(0, 0.002, (len(rows), 3)).astype(np.float32)
+    elif what < 7:
+        p[rows] += rng.normal(0, rng.choice([0.3, 3]), (len(rows), 3)).astype(np.float32)
+    elif what == 7:         # the same change can be made twice for real, and gives the same difference both times
+        [lambda: np.multiply(p, 2, p), lambda: np.negative(p, p), lambda: np.add(p[:, 2], 0.25, p[:, 2])][rng.integers(3)]()
+    elif what == 8:
+        new.setdefault(MASK, np.zeros(n, np.float32))[rows] = rng.random(len(rows)).astype(np.float32)
+    elif what == 9:
+        new.setdefault(VG, np.zeros(n, np.float32))[rows] = rng.choice([0, 0.5, 1], len(rows)).astype(np.float32)
+    elif what == 10:
+        h = new.setdefault(HIDE, np.zeros(n, np.bool_))
+        h[rows] = ~h[rows]
+    else:
+        new.setdefault(SETS, np.zeros(n, np.int32))[rows] += 1
+    return new
+
+
+class Session:
+    """Objects of one mesh, each with its own list, as the old builds left them: the true shape after every step."""
+
+    def __init__(self, seed):
+        rng = self.rng = np.random.default_rng(seed)
+        self.op = XOR if rng.random() < 0.25 else ADD
+        nl = int(rng.integers(2, 4))
+        busy = nl - 1 if rng.random() < 0.15 else nl
+        self.lists, self.truth = [[] for _ in range(nl)], [fresh(rng, int(rng.integers(20, 300)))]
+        self.log, self.whole, seq = [], [], 1        # log: (list, deltas or None, is a double)
+        if rng.random() < 0.5:
+            self.whole.append((1, snap(self.truth[0])))
+        for _ in range(int(rng.integers(1, 12))):
+            seq += int(rng.integers(1, 4))
+            who, now = int(rng.integers(busy)), self.truth[-1]
+            run = []
+            for w, ds, dbl in reversed(self.log):
+                if w == who or ds is None:
+                    break
+                run += [] if dbl else [ds]
+            if run and rng.random() < 0.6:           # it finds the others' change and records it once more
+                run = run[:int(rng.integers(1, len(run) + 1))]
+                old = now
+                for ds in run:
+                    old = play(old, ds, -1, self.op)
+                self.add(who, seq, between(old, now, self.op), now, True)
+                continue
+            if rng.random() < 0.1:
+                new = fresh(rng, int(rng.integers(20, 300)))
+                self.lists[who].append(Step(seq, "Remesh", "OBJECT", "ob%d" % who, 0.0, TOPO, before=snap(now), after=snap(new)))
+                self.log.append((who, None, False)); self.truth.append(new)
+                continue
+            if rng.random() < 0.1 and run:           # another object's slider stands back while this one is changed
+                away = play(now, run[0], -1, self.op)
+                ds = between(away, stroke(rng, away), self.op)
+                self.add(who, seq, ds, play(now, ds, 1, self.op), False)
+                continue
+            new = stroke(rng, now)
+            self.add(who, seq, between(now, new, self.op), new, False)
+        order = sorted((s.seq, w, i) for w, l in enumerate(self.lists) for i, s in enumerate(l))
+        self.at = len(order) if rng.random() < 0.5 else int(rng.integers(len(order) + 1))
+        self.cursors = [sum(w == x for _s, w, _i in order[:self.at]) for x in range(nl)]
+        file, lo, hi = self.truth[self.at], self.at, self.at
+        while lo and self.log[lo - 1][1] is not None:
+            lo -= 1
+        while hi < len(order) and self.log[hi][1] is not None:
+            hi += 1
+        for _w, ds, dbl in self.log[lo:hi]:
+            if dbl:
+                file = play(file, ds, -int(rng.choice([0, 1, 1, 2])), self.op)
+        self.file = file
+
+    def add(self, who, seq, ds, new, dbl):
+        self.lists[who].append(Step(seq, "Stroke", "SCULPT", "ob%d" % who, 0.0, DELTA, deltas=ds))
+        self.log.append((who, ds, dbl)); self.truth.append(new)
+
+    def convert(self):
+        lists = [[Entry(s) for s in l] for l in self.lists]
+        for l in lists[::2]:
+            for e in l:
+                e.pack("zlib")
+        s = snap(self.file)
+        return one_list(lists, self.cursors, MeshState(s.counts, s.arrays), self.whole)
+
+
+def shapes(res):
+    """Every shape the one list gives, walked as History does from the repaired mesh."""
+    out = {}
+    for order, forward in ((range(res.cursor - 1, -1, -1), False), (range(res.cursor, len(res.entries)), True)):
+        s = res.state.to_snapshot()
+        st = MeshState(s.counts, s.arrays)
+        out[res.cursor] = dict(s.arrays)
+        for i in order:
+            step = res.entries[i].load()
+            if step.kind == TOPO:
+                st.set_snapshot(step.after if forward else step.before)
+            for d in step.deltas:
+                st.apply_delta(d, forward)
+            out[i + forward] = {k: v.copy() for k, v in st.arrays.items()}
+    return [out[i] for i in range(len(res.entries) + 1)]
+
+
+COUNT = int(os.environ.get("HS_ONEMESH_PAIRS", "1000"))
+
+
+def test_made_up_sessions_bit_for_bit():
+    good, refused, wrong, damaged, why = 0, 0, [], 0, {}
+    for seed in range(COUNT):
+        with np.errstate(all="ignore"):
+            s = Session(seed)
+            before = snap(s.file)
+            res = s.convert()
+            assert res.reason, "it always says why"
+            if res.entries is None:
+                refused += 1
+                why[res.reason] = why.get(res.reason, 0) + 1
+                continue
+            got = shapes(res)
+            seqs = sorted(x.seq for l in s.lists for x in l)
+            ok = [e.seq for e in res.entries] == seqs and len(got) == len(s.truth) and all(map(same, got, s.truth))
+        assert same(before.arrays, s.file), "what was passed in is unchanged"
+        good += ok
+        damaged += ok and not same(s.file, s.truth[s.at])
+        if not ok:
+            wrong.append(seed)
+    print(f"  {good} of {COUNT} bit for bit ({damaged} of them repaired), {refused} refused, {len(wrong)} wrong {wrong[:8]}")
+    for r, n in sorted(why.items(), key=lambda x: -x[1]):
+        print(f"    {n:4d} refused: {r}")
+    assert not wrong
+    assert good > COUNT * 0.5 and damaged > COUNT * 0.05, "refusing everything is no converter"
+
+
+def pair():
+    """Two lists, the second one holding the first one's stroke again, and the mesh it is missing from once."""
+    rng = np.random.default_rng(5)
+    a = fresh(rng, 200)
+    b = {POS: a[POS].copy()}
+    b[POS][:300] += rng.normal(0, 1, 300).astype(np.float32)
+    ds = between(a, b, ADD)
+    st = [Step(q, "Stroke", "SCULPT", o, 0.0, DELTA, deltas=ds) for q, o in ((3, "copy"), (4, "original"))]
+    return a, b, ds, st
+
+
+def convert(lists, cursors, shape, whole=()):
+    s = snap(shape)
+    return one_list([[Entry(x) for x in l] for l in lists], cursors, MeshState(s.counts, s.arrays), whole)
+
+
+def test_a_double_is_repaired_and_stays_listed():
+    a, b, ds, (x, y) = pair()
+    for whole in ((), [(1, snap(a))]):
+        res = convert([[x], [y]], [0, 0], play(a, ds, -1, ADD), whole)
+        assert res.entries and [e.seq for e in res.entries] == [3, 4] and res.cursor == 0, res.reason
+        assert same(res.state.arrays, a) and not res.entries[1].load().deltas
+        assert all(map(same, shapes(res), [a, b, b]))
+
+
+def test_small_strokes_need_a_whole_mesh():
+    """A small stroke looks fine however often it is added: without a whole mesh nobody can know, so it is refused."""
+    a = fresh(np.random.default_rng(6), 200)
+    b = {POS: a[POS].copy()}
+    b[POS][:300] = np.nextafter(np.nextafter(b[POS][:300], 9), 9) * np.float32(1.0001)
+    ds = between(a, b, ADD)
+    x, y = (Step(q, "Stroke", "SCULPT", "o%d" % q, 0.0, DELTA, deltas=ds) for q in (3, 4))
+    file = play(a, ds, -1, ADD)
+    assert convert([[x], [y]], [0, 0], file).entries is None
+    res = convert([[x], [y]], [0, 0], file, [(1, snap(a))])
+    assert res.entries and same(res.state.arrays, a), res.reason
+
+
+def test_the_same_change_made_twice_is_no_double():
+    """Mirrored by one object and back by the other: bit for bit the same difference, and both are real."""
+    a = fresh(np.random.default_rng(7), 200)
+    b = {POS: -a[POS]}
+    x, y = (Step(q, "Mirror", "EDIT", "o%d" % q, 0.0, DELTA, deltas=between(a, b, ADD)) for q in (3, 4))
+    for cur, file in (([0, 0], a), ([1, 1], a), ([1, 0], b)):
+        assert convert([[x], [y]], cur, file, [(1, snap(a))]).entries is None
+
+
+def test_pixels_and_values_stay_where_they_belong():
+    a, b, ds, (x, _y) = pair()
+    px = ChannelDelta(IMG, np.arange(2, dtype=np.uint32), np.ones((2, 4), np.uint32), (True, True), ADD)
+    rec = DataChange("rna", "copy", {"location": (0.0, 1.0)})
+    move = Step(2, "Move", "OBJECT", "copy", 0.0, DATA, records=[rec])
+    both = Step(3, "Stroke", "SCULPT", "copy", 0.0, DELTA, deltas=[*ds, px], records=[rec])
+    only = Step(5, "Paint", "TEXTURE_PAINT", "original", 0.0, DELTA, deltas=[px])
+    res = convert([[move, both], [only]], [2, 1], b)
+    assert res.entries and [e.seq for e in res.entries] == [3], res.reason
+    st = res.entries[0].load()
+    assert [d.key for d in st.deltas] == [POS] and st.records == [rec]
+    assert [[e.seq for e in l] for l in res.rest] == [[2, 3], [5]]
+    assert [d.key for e in (res.rest[0][1], res.rest[1][0]) for d in e.load().deltas] == [IMG, IMG]
+
+
+def test_hostile_input_is_refused():
+    a, b, ds, (x, y) = pair()
+    step = lambda seq=3, **kw: Step(seq, "Stroke", "SCULPT", "copy", 0.0, kw.pop("kind", DELTA), **kw)
+    d = lambda idx, vals, key=POS, op=ADD: [ChannelDelta(key, np.asarray(idx, np.uint32), np.asarray(vals), (True, True), op)]
+    u = lambda *s: np.ones(s, np.uint32)
+    huge = Snapshot({"POINT": 2 ** 40}, {POS: a[POS]})
+    huge2 = Snapshot({"POINT": 200, "FACE": 2 ** 40}, {POS: a[POS]})
+    bad = {
+        "a row outside": [[step(deltas=d([2 ** 31], u(1, 3)))], [y]],
+        "too few values": [[step(deltas=d([1, 2, 3], u(2, 3)))], [y]],
+        "wrong width": [[step(deltas=d([1], u(1, 2)))], [y]],
+        "wrong type": [[step(deltas=d([1], np.ones((1, 3), np.uint8)))], [y]],
+        "unknown layer": [[step(deltas=d([1], u(1, 1), "x|MOON|CHEESE"))], [y]],
+        "no layer name": [[step(deltas=d([1], u(1, 1), ""))], [y]],
+        "both kinds": [[step(deltas=d([1], u(1, 3), op=XOR))], [y]],
+        "seq twice": [[x], [step(3, deltas=ds)]],
+        "seq backwards": [[step(9, deltas=ds), x], [y]],
+        "seq no number": [[step("3", deltas=ds)], [y]],
+        "seq nan": [[step(float("nan"), deltas=ds)], [y]],
+        "join": [[step(kind=JOIN)], [y]],
+        "huge count": [[step(kind=TOPO, before=huge, after=huge)], [y]],
+        "huge faces": [[step(kind=TOPO, before=snap(a), after=huge2)], [step(4, deltas=d([1], u(1, 1), "f|FACE|INT"))]],
+        "half a topology step": [[step(kind=TOPO, before=snap(a))], [y]],
+        "a whole mesh of another": [[step(kind=TOPO, before=snap(fresh(np.random.default_rng(1), 9)), after=snap(b))], [y]],
+        "another mesh for a while": [[step(2, kind=DATA, extra={"mesh": "changed"}), x], [y]],
+        "not a step": [[None], [y]],
+    }
+    for name, lists in bad.items():
+        s = snap(a)
+        try:
+            entries = [[Entry(q) if q is not None else None for q in l] for l in lists]
+            res = one_list(entries, [0] * len(lists), MeshState(s.counts, s.arrays))
+        except Exception as e:
+            raise AssertionError(f"{name}: raised {e!r}")
+        assert res.entries is None and res.state is None and res.reason, name
+        assert same(s.arrays, a), name
+    good = [[Entry(x)], [Entry(y)]]
+    torn = Entry(blob=Entry(x).to_bytes("zlib")[:-9], meta=x.meta())
+    st = MeshState({"POINT": 200}, {POS: a[POS].copy()})
+    for args in (([[torn], good[1]], [0, 0], st), (good, [0], st), (good, [0, 5], st), (good, [-1, 0], st), (good, [0, 0], None),
+                 (good, ["0", 0], st), (good, [0, 0], MeshState({"POINT": 2 ** 40}, {POS: a[POS]})), (None, None, st),
+                 (good, [0, 0], st, [(1, huge)]), (good, [0, 0], st, [("x", None)]),
+                 ([[] for _ in range(10 ** 5)] + good, [0] * (10 ** 5 + 2), st)):
+        res = one_list(*args)
+        assert res.entries is None and res.reason, args
+
+
+def test_nothing_recorded():
+    a = fresh(np.random.default_rng(1), 9)
+    res = convert([[], []], [0, 0], a)
+    assert res.entries == [] and res.cursor == 0 and same(res.state.arrays, a)
+
+
+for t in (test_a_double_is_repaired_and_stays_listed, test_small_strokes_need_a_whole_mesh,
+          test_the_same_change_made_twice_is_no_double, test_pixels_and_values_stay_where_they_belong,
+          test_hostile_input_is_refused, test_nothing_recorded, test_made_up_sessions_bit_for_bit):
+    R.run(t)
+R.finish()
