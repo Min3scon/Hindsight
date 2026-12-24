@@ -1246,8 +1246,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     with _through_object() as through:
                         extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
-        if h is not None and (not h.enabled or h.held()):
+        if h is not None and not h.enabled:
             continue
+        if h is not None:
+            rt.keep_ahead(h)
         if h is None:
             h = rt.reg().create(uid)
             rt._journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,

@@ -379,7 +379,7 @@ def can_record(obj) -> bool:
     if uid in _REG.disabled:
         return False
     h = _REG.history_for(uid)
-    return h is None or (h.enabled and not h.held())
+    return h is None or h.enabled
 
 
 def _scene_props(context=None):
@@ -1003,7 +1003,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         full = True
         label = DYNTOPO_VISIT_LABEL
     h = _REG.history_for(uid)
-    if h is not None and (not h.enabled or h.held()):
+    if h is not None and not h.enabled:
         return None
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
         return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
@@ -1078,6 +1078,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
     if h is not None:
+        keep_ahead(h)
         fut = h.future_count()
         if fut > 0:
             replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
@@ -2318,6 +2319,18 @@ def tell_refusal() -> None:
         flash_status("Hindsight: " + _TOLD[0], TOLD_SECONDS)
 
 
+HELD_TEXT = "{why}. The steps from there on stay in the file, and your change is recorded after them"
+
+
+def keep_ahead(h) -> None:
+    """#643: called before a change is recorded into h. A step ahead that can't be read is never cut: all of them stay,
+    the change goes after them behind a wall, and that is said."""
+    if h.held():
+        tell(HELD_TEXT.format(why=_refused(h, len(h.entries)).rstrip(".")))
+        _wall_off(h, h.members[0])
+        h.waits = False
+
+
 def _refused(h, pos: int) -> str:
     """Why no jump of h gets to pos, in one sentence; "" when one does."""
     lo, hi = h.reach()
@@ -2612,9 +2625,7 @@ def show_recovered(seqs: set) -> None:
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back together: {e}", e)
         for h in ahead():
-            if h.held():
-                continue
-            if h not in failed:
+            if h not in failed and not h.held():
                 try:
                     if h is history_of(_ctx_active(context)) and not use_global(context):
                         goto(context, len(h.entries))
@@ -2622,7 +2633,7 @@ def show_recovered(seqs: set) -> None:
                         _goto_history(h, len(h.entries), True)
                 except Exception as e:
                     _not_shown(h, e)
-            if h.future_count() and not h.held():
+            if h.future_count() and (not h.held() or h.cursor == saved.get(h)):     # else shown up to one that can't be read (#643)
                 _leave_as_saved(h, saved.get(h, h.cursor))
 
     def later():
@@ -3351,9 +3362,11 @@ def _commit_paused(h, label, always, waits) -> int:
         except Exception:
             back()
             h.stuck, h._span = stuck, None
-            if h.held():
+            if not h.held():
+                raise
+            if not any(_changed_while_paused(o, m) for m, o in found.items()):
                 return 0
-            raise
+            keep_ahead(h)               # one on the way there turned out to be damaged (#643)
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
         for m, st in states.items():
             if multires.MR_KEY in st.light:
