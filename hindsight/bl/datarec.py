@@ -1036,7 +1036,9 @@ def _mesh_step(ob, uid: str, label: str):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
     deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
-    return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
+    def observe():
+        return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
+    return rt.own_step(uid, st, observe(), observe)
 
 
 @guard.guarded("datarec")
@@ -1771,7 +1773,7 @@ def _on_undo(direction: str):
     if j is not None and _jump_matches(j, seen):
         for hid, (cb, ca, _n) in j["hists"].items():
             h = rt.reg().histories[hid]
-            h.cursor = cb if not j["undone"] else ca
+            rt.walk_own(h, cb if not j["undone"] else ca)
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
@@ -1804,7 +1806,7 @@ def _on_undo(direction: str):
         key = ("scene", adapters.SCENE_NAME)
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
         diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
-        if (diff or mesh_step is not None) and h is not None and h.uid not in moved:
+        if (diff or mesh_step is not None) and h is not None and h.uid not in moved and not (mesh_step and rt._kept(uid)):
             # the direction Blender went first: after a step that returned to an earlier state,
             # both neighbours can match
             order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" else \
@@ -1822,6 +1824,8 @@ def _on_undo(direction: str):
                     break
         st.values = vals
         if mesh_step is not None:
+            if (h is None or h.uid not in moved) and getattr(getattr(idb, "data", None), "users", 0) > 1:
+                rt.keep_own(uid)        # #597: Blender's undo put a mesh back that isn't the one at the cursor
             rt._apply_to_state(st, mesh_step)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)

@@ -1279,6 +1279,7 @@ def on_load_post(*args) -> None:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        runtime.own_after_load()
         if back and bpy.app.background:
             runtime.keep_recovered(back)
         elif back and crashed:
