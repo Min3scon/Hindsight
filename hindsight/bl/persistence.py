@@ -61,6 +61,8 @@ CRASH_DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' fro
                 "The damaged record is kept in {folder}")
 CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
                      "The damaged record is kept in {folder}")
+NEWER_STEP_TEXT = ("Unsaved steps of '{obj}' did not come back, but are kept on this computer: one was made by a newer "
+                   "Hindsight. Update Hindsight, then open this file again before you save it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
@@ -1235,6 +1237,9 @@ def _report_replay(reg) -> None:
                 obj = ob.name
                 break
         if n is None:
+            if uid in report.get("newer", ()):
+                _note("WARNING", NEWER_STEP_TEXT.format(obj=obj or "an object"))
+                continue
             _note("WARNING", (CRASH_DAMAGED_TEXT if obj else CRASH_SOME_TEXT).format(obj=obj, folder=journal_dir()))
             continue
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
@@ -1356,13 +1361,14 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
-                hurt = persist.damage_seen(recs)
+                hurt = persist.damage_seen(recs)            # and replay finds the steps nobody can read
                 with contextlib.suppress(Exception):        # only a message: the steps here come back without it
                     elsewhere = _unsaved_elsewhere(path, reg)
                 if persist.journal_belongs(reg, recs) and any(r[0] in ("SAVE", "DAMAGED") for r in recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
+                    hurt = j._hurt = reg.replay_hurt        # Journal.truncate keeps such a record
                     crashed = False if _was_left(recs) else True if _J["sure"] and recs[-1][0] != "DAMAGED" else None
                     back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:

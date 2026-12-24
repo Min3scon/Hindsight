@@ -3,9 +3,12 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import glob
 import shutil
 import struct
+import zlib
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime
+from hindsight.core import journal, persist
+from hindsight.core.step import with_encoding
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 
@@ -145,6 +148,75 @@ def test_a_file_never_saved_with_history_whose_first_record_is_damaged():
             fh.write(data)
         F.back(path, 3)
         assert not [t for t in R.notes() if "crash record" in t], R.notes()
+
+
+def respell(data, step, blob):
+    """Put blob in the place of a STEP record's bytes (same length) and make the record's own checksum right."""
+    _t, start, at, end = step
+    assert len(blob) == end - 4 - at
+    data[at:end - 4] = blob
+    data[end - 4:end] = struct.pack("<I", zlib.crc32(data[start:end - 4]))
+
+
+def kept_when_saved(record):
+    with open(record, "rb") as fh:
+        before = fh.read()
+    bpy.ops.wm.save_mainfile()
+    kept = aside(record)
+    assert len(kept) == 1, kept
+    with open(kept[0], "rb") as fh:
+        assert fh.read().startswith(before), "the record with the step nobody could read isn't kept"
+
+
+def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
+    for i, want in ((0, {R.NAME: 1, OTHER: 3}), (1, {R.NAME: 2, OTHER: 3}), (3, {R.NAME: 3, OTHER: 2})):
+        path, shapes = two_objects(f"unreadable{i}")
+
+        def how(data):
+            step = [r for r in records(data) if r[0] == "STEP"][i]
+            blob = bytearray(data[step[2]:step[3] - 4])
+            blob[len(blob) // 2] ^= 0xFF
+            respell(data, step, blob)
+        record = change(path, how)
+        said = opened(path, shapes, want)
+        obj = R.NAME if i < 2 else OTHER
+        assert said == [persistence.CRASH_DAMAGED_TEXT.format(obj=obj, folder=persistence.journal_dir())], said
+        assert not [t for t in R.notes() if "Update Hindsight" in t], R.notes()
+        opened(path, shapes, want)              # a second crash: the same steps
+        kept_when_saved(record)
+
+
+def test_a_step_of_a_newer_version_says_so_and_costs_its_object_only():
+    path, shapes = two_objects("newer")
+
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][1]
+        respell(data, step, with_encoding(bytes(data[step[2]:step[3] - 4]), 200))
+    record = change(path, how)
+    assert not opened(path, shapes, {R.NAME: 2, OTHER: 3}), R.notes()
+    assert persistence.NEWER_STEP_TEXT.format(obj=R.NAME) in R.notes(), R.notes()
+    kept_when_saved(record)
+
+
+def test_another_failure_shows_nothing_half_and_keeps_the_record():
+    path, _shapes = two_objects("memory")
+    record = persistence.current_journal().path
+    real, calls = persist._journal_entry, []
+
+    def full(*a):
+        calls.append(1)
+        if len(calls) == 3:
+            raise MemoryError
+        return real(*a)
+    persist._journal_entry = full
+    try:
+        R.interrupt(path)
+    finally:
+        persist._journal_entry = real
+    assert len(calls) == 3 and persistence.NOT_NOW_TEXT in R.notes(), (calls, R.notes())
+    assert [F.count(bpy.data.objects[n]) for n in (R.NAME, OTHER)] == [1, 1]
+    kept = glob.glob(glob.escape(record[:-4]) + "*.hsj")
+    assert [p for p in kept if sum(r[0] == "STEP" for r in journal.headers(p)) == 4], kept
 
 
 if __name__ == "__main__":
