@@ -5,9 +5,21 @@ import bpy
 
 import tests.harness as H
 from hindsight.bl import datarec, runtime
-from tests.test_bl_brought_back import go, size, steps
+from tests.test_bl_brought_back import size, steps
 from tests.test_bl_jump_adds_nothing import KINDS, act
 from tests.test_bl_position_true import C, Desk, another_mesh, join_other, multires_visit
+
+
+def go(p, final=False):
+    """One place of the slider, by the slider's own call (global_goto alone leaves out jump_ended: what a jump leaves on
+    screen would count as a change, #500), and what the timer does after it"""
+    before = steps()
+    runtime.goto(C, p, final)
+    C.view_layer.update()
+    datarec.flush_pending()
+    now = steps()
+    cut = {u: [s for s in ids if s not in now.get(u, ())] for u, ids in before.items()}
+    assert not any(cut.values()), f"position {p} cut the steps {cut}"
 
 
 @contextlib.contextmanager
@@ -379,9 +391,43 @@ def test_a_scene_deleted_by_mistake():
             go(n + 2, True)
             last_is_the_screen(d)
             assert "Second" in bpy.data.scenes, "the last position has no second scene"
+            runtime.begin_drag()
+            for p in (*range(size(), -1, -1), *range(size())):
+                runtime.goto(C, p, False)       # nothing is recorded in the middle of a drag (datarec.tick, #500)
+            go(size(), True)
+            assert "Second" in bpy.data.scenes, "the last position has no second scene after a drag"
         finally:
             if "Second" in bpy.data.scenes:
                 bpy.data.scenes.remove(bpy.data.scenes["Second"])
+
+
+def test_undone_steps_not_left_yet():
+    """Expected failure #615: after these undone steps the marker stays before the next change. No step is lost."""
+    def mesh(d):
+        operator(d, ("Ball",), lambda: another_mesh(bpy.data.objects["Ball"]), "Another mesh")
+
+    def edited(d):
+        C.view_layer.objects.active = bpy.data.objects["Ball"]
+        H.enter(bpy.data.objects["Ball"], "EDIT")
+
+    for name, step, then in (("another mesh", mesh, None), ("edit mode", lambda d: d.change("scale", "Ball"), edited),
+                            ("multires", lambda d: multires_visit(bpy.data.objects["Ball"], d), None)):
+        with desk("Ball", "Head") as d:
+            d.change("location", "Head")
+            step(d)
+            bpy.ops.ed.undo()
+            runtime._tick_once()
+            if then:
+                then(d)
+            was = steps()
+            d.change("location", "Head")
+            at = runtime._gpos(runtime._visible_uids(), runtime._groups(runtime._visible_uids()))
+            lost = [i for u, ids in was.items() for i in ids if i not in steps().get(u, ())]
+            if then:
+                H.enter(bpy.data.objects["Ball"], "OBJECT")
+            assert not lost, f"{name}: {lost} are gone"
+            assert at < size(), f"#615 is cured for {name}: make this a normal test"
+            print(f"KNOWN #615: {name}: the marker is at {at} of {size()}")
 
 
 def test_after_save_and_reopen():

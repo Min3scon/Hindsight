@@ -32,7 +32,8 @@ def run(d):
     select("Head")
     mode("SCULPT")
     yield 0.6
-    yield from C.real_stroke(d, 2)      # a fresh window can swallow the first press
+    yield from C.warm_up(d)
+    yield from d.click(d.view3d()[2], 8, 8)     # a fresh window can swallow the first press: this one, not a stroke's
     yield 0.6
     n = C.info(d)["len"]
     for k in range(2):
