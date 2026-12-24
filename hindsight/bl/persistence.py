@@ -112,7 +112,7 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
       "hold": None, "sure": False, "bare": None, "named": None, "told": False,
-      "lost": {}, "left": False}
+      "lost": {}, "left": False, "no": 0, "on": None}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -484,6 +484,11 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _J["told"] = False
             log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
+    if _J["on"]:
+        header["on"] = _J["on"]                 # the session this one went on from, if its "resync" is missing
+    if rtype in ("STEP", "DROP", "RESET"):
+        _J["no"] += 1
+        header["no"] = _J["no"]                 # a number left out: that record is missing
     if rtype in ("STEP", "TRUNC") and (h := runtime.reg().histories.get(header["hist"])) is not None:
         at = header["at" if rtype == "STEP" else "keep"]
         header["after"] = h.entries[at - 1].seq if at else 0        # the step it stands on (core.persist.replay)
@@ -520,6 +525,7 @@ def _new_session() -> None:
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
     _J["sid"], _J["lost"], _J["left"] = uuid.uuid4().hex[:12], {}, False
+    _J["no"], _J["on"] = 0, None
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
@@ -532,6 +538,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     j.append("SAVE", header)
     j.flush(fsync=True)
     _J["lost"].clear()
+    _J["no"], _J["on"] = 0, None
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -1415,6 +1422,7 @@ def on_load_post(*args) -> None:
                     back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch or ((), ()))[1])} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
+                    _J["on"] = getattr(reg, "journal_owner", None)
                     j.append("META", {"resync": True, "s": _J["sid"]})
                     j.flush(fsync=False)
                     kept = True

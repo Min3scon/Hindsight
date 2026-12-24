@@ -861,6 +861,8 @@ def replay(reg, records: list, follow: bool = True) -> int:
     lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
+    number, missing = 0, 0      # of the last STEP, DROP or RESET; how many are missing that no writer knew of
+    unsure = set()   # histories a missing record may have changed: what stands on their start may not fit
 
     def view(h):
         return h.entries, h.cursor, h.morph_target, h.unknown
@@ -927,6 +929,16 @@ def replay(reg, records: list, follow: bool = True) -> int:
             h.cursor = 0
         _clamp_hist(h)
 
+    def resync():
+        """The session went on from the recovered state."""
+        for u in list(resets):
+            settle(reg.histories[u])
+        skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); unsure.clear()
+        for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
+            offered[u] = (at, view(reg.histories[u]))
+            show(reg.histories[u], v)
+        filed.clear()
+
     from .step import is_wall
     max_seq = None
     applied = 0
@@ -934,9 +946,17 @@ def replay(reg, records: list, follow: bool = True) -> int:
         header = header or {}
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
-            owner = header.get("s", owner)          # a recovered session took the journal over
+            owner, number = header.get("s", owner), 0       # a recovered session took the journal over
         elif owner is not None and header.get("s", owner) != owner:
-            continue                                # written by another Blender with the file open
+            if header.get("on") != owner:
+                continue                            # written by another Blender with the file open
+            owner, number = header["s"], 0          # it did, and the record that says so is missing
+            resync()
+        if "no" in header:
+            if header["no"] > number + 1 and not header.get("lost"):
+                missing += header["no"] - number - 1
+                unsure.update(reg.histories)
+            number = header["no"]
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
         for u, at in header.get("lost", {}).items():
@@ -954,7 +974,10 @@ def replay(reg, records: list, follow: bool = True) -> int:
                     gaps.discard(uid)
                     stopped.pop(uid)
                 lost.pop(uid, None)
+                unsure.discard(uid)
                 skew[uid] = n - at
+        elif rtype == "STEP" and uid in unsure:
+            stopped.setdefault(uid, 0)               # the first step of a history that may have been cleared
         elif at > lost.get(uid, inf) or rtype == "STEP" and at + skew.get(uid, 0) > cuts.get(uid, inf):
             stopped.setdefault(uid, 0)               # before the cut: the steps whose replacement is missing stay
         elif rtype == "STEP":
@@ -1085,13 +1108,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         elif rtype == "META":
             if not uid:
                 if header.get("resync"):
-                    for u in list(resets):
-                        settle(reg.histories[u])
-                    skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear()
-                    for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
-                        offered[u] = (at, view(reg.histories[u]))
-                        show(reg.histories[u], v)
-                    filed.clear()
+                    resync()
                     applied += 1
                 elif isinstance(header.get("saved"), dict):      # objects as the file holds them now
                     if isinstance(getattr(reg, "saved", None), dict):
@@ -1141,6 +1158,9 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 del lost[u]
     for u in lost:
         stopped[u] = stopped.get(u, 0) + 1
+    if missing and not any(stopped.values()):
+        stopped[None] = missing                      # nobody can say of which object
+    reg.journal_owner = owner
     if not follow:
         for u in list(filed):
             off_branch(reg.histories[u])
