@@ -2804,7 +2804,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
                 _mesh_of_its_place(m, final, acc)
                 ob = find_object(m)     # #645: it was gone while this jump wrote its mesh through another user
                 by = datarec._MESH_OWNER.get(ob.data.as_pointer()) if ob is not None and ob.type == "MESH" else None
-                if by != m and by in acc["written"] and by in _STATES:
+                if by != m and by in acc["written"] and by in _STATES and getattr(find_object(by), "data", ob.data) == ob.data:
                     _take_mesh(m, by)
         _show_newest(list(_STATES), final, acc["meshes"], False)
     finally:                                # also when one failed: the histories before it have moved
