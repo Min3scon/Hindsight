@@ -212,6 +212,17 @@ jobs:
         run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
       - name: Dependencies and native wheel
         run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
+      - name: Put a blender command on PATH that asks for the OpenGL backend
+        run: |
+          mkdir -p ~/shim
+          cat > ~/shim/blender <<EOF
+          #!/bin/sh
+          # tests_ui/hs_ui.py finds Blender with "which blender"; --command (extension build/install) must stay first
+          if [ "\${1:-}" = "--command" ]; then exec "${{ steps.blender.outputs.exe }}" "\$@"; fi
+          exec "${{ steps.blender.outputs.exe }}" --gpu-backend opengl "\$@"
+          EOF
+          chmod +x ~/shim/blender
+          echo "$HOME/shim" >> "$GITHUB_PATH"
       - name: What OpenGL does Xvfb plus llvmpipe give?
         continue-on-error: true
         env:
@@ -222,6 +233,8 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" \
             blender --factory-startup --python-expr \
             "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
+      - name: Build the add-on zip
+        run: python tests_ui/hs_ui.py build
       - name: The slider dragged slowly, Blender's undo and redo, then on to the end (#467)
         id: w0
         if: success() || failure()
