@@ -270,8 +270,9 @@ def one_step(ob) -> bool:
     """Does catch_up compare ob's mesh too? In another mode than Object Mode when ob got another mesh, which it records:
     a step of its own would put the new mesh's shape on the old mesh, before the change of mesh."""
     rt = _rt()
+    was = _state(idmap.uid_of(ob)).values.get(("rna", "data"))
     return ob.mode == "OBJECT" or not (
-        _state(idmap.uid_of(ob)).values.get(("rna", "data")) == idmap.uid_of(ob.data) or rt._blocking(ob)
+        isinstance(was, str) and idmap.find(was) == ob.data or rt._blocking(ob)     # (a copy still has its original's id)
         or mesh_owned_elsewhere(ob) or rt.dyntopo_active(ob) and rt.stroke_running())
 
 
