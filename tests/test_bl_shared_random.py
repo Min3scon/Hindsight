@@ -414,11 +414,17 @@ def test_sessions_on_a_shared_mesh():
     assert sum("stopped" in v for v in found.values()) <= 1, f"more than the one session the control is stopped in: {found}"
 
 
+def test_a_mesh_of_its_own_taken_back():
+    """B got a mesh of its own and strokes on it, all taken back before the next stroke: B's steps are of one mesh again."""
+    assert not (f := random_session(50)), f
+
+
 def test_an_object_that_came_back_to_a_shared_mesh():
     got = {n: fixed_session(n) for n in CAME_BACK}
     assert not any(set(v) - {"two"} for v in got.values()), got       # two: #499, the first stroke on the other mesh
 
 if __name__ == "__main__":
     H.run(test_sessions_on_a_shared_mesh)
+    H.run(test_a_mesh_of_its_own_taken_back)
     H.run(test_an_object_that_came_back_to_a_shared_mesh)
     H.finish()

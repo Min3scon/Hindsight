@@ -939,15 +939,21 @@ def _takes_strokes(o) -> bool:
     return not multires.active(o) and not _blocking(o)
 
 
-_STEPS_ON: dict = {}                    # uid -> session_uid of the mesh its last step was made on
+_STEPS_ON: dict = {}                    # seq of a step -> session_uid of the mesh it was made on
 MOVED = "moved"                         # extra: this step was the first one on another mesh than the step before it
+
+
+def _other_mesh_before(uid, h, me) -> bool:
+    """Was uid's last step before the cursor made on another mesh than me? The steps after it go with the next stroke."""
+    last = next((e for e in reversed(h.entries[:h.cursor]) if e.target == uid and e.meta.get("kind") != DATA), None)
+    return last is not None and _STEPS_ON.get(last.seq, me.session_uid) != me.session_uid
 
 
 def _was_elsewhere(ou, h, me) -> bool:
     """#641: does ou's history hold steps of another mesh than me? A jump over another user's stroke on me would cross
     them too, and write that mesh's shape into me: such a history takes no strokes of others."""
-    return _STEPS_ON.get(ou, me.session_uid) != me.session_uid or any(
-        e.target == ou and (e.meta.get("extra") or {}).get(MOVED) for e in h.entries)
+    return _other_mesh_before(ou, h, me) or any(
+        e.target == ou and (e.meta.get("extra") or {}).get(MOVED) for e in h.entries[:h.cursor])
 
 
 def _shared_owner(obj, uid):
@@ -1423,9 +1429,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if uid not in h.sums:
         h.note(uid, st)
     made_on = _made_on(obj, uid, st)
-    if _STEPS_ON.get(uid, obj.data.session_uid) != obj.data.session_uid:
+    if _other_mesh_before(uid, h, obj.data):
         step.extra[MOVED] = True
-    _STEPS_ON[uid] = obj.data.session_uid
+    _STEPS_ON[step.seq] = obj.data.session_uid
     removed = h.push(step)
     _apply_to_state(st, step)
     h.note(uid, st)
