@@ -613,6 +613,9 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
+        mu = mesh_record(obj) if obj.type == "MESH" and _is_recorded_mesh(idmap.uid_of(obj.data)) else None
+        if mu is not None and (force or mu not in _STATES or not _STATES[mu].counts):
+            _set_record(mu, st)
     return st
 
 
@@ -935,7 +938,9 @@ def mesh_record(obj):
         return None
     mu = idmap.uid_of(me)
     if mu is not None and _is_recorded_mesh(mu):
-        return mu
+        mu = idmap.claim(me)                 # a copy of the mesh (Make Single User) carries its id until it is claimed
+        if _is_recorded_mesh(mu):
+            return mu
     if me.users - me.use_fake_user < 2:
         return None
     ou = datarec._MESH_OWNER.get(me.as_pointer())
@@ -945,11 +950,15 @@ def mesh_record(obj):
     if ou is None:
         return None                          # nothing read it yet: the caller takes the first baseline
     mu = idmap.uid_of(me, create=True)
-    st = _STATES[ou]
-    new = _STATES[mu] = MeshState(st.counts, st._arrays)
-    new._topo = st._topo
+    _set_record(mu, _STATES[ou])
     _MESH_BEFORE[mu] = _last_mesh_seq(ou)
     return mu
+
+
+def _set_record(mu, st) -> None:
+    """The state a recorded mesh's history stands for: what st holds, without the object's values."""
+    new = _STATES[mu] = MeshState(st.counts, st._arrays)
+    new._topo = st._topo
 
 
 _MESH_BEFORE: dict = {}     # mesh id -> the number of the last step of it in an object's history (0: none)
