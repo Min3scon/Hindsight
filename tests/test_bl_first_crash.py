@@ -53,6 +53,7 @@ bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1], compress=False)
 # ------------------------------------------------------------------ the person's Blender
 def child(role, path, n):
     """Opens path or, if it isn't there, saves a new file as it; then n strokes, and waits to be killed."""
+    ready = path + ".ready"
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
     if os.path.exists(path):
@@ -121,7 +122,7 @@ def child(role, path, n):
         with open(path + ".shapes", "wb") as fh:
             pickle.dump(after, fh)
         persistence.current_journal().flush()
-    say(path + ".ready")
+    say(ready)
     time.sleep(100)                  # killed long before; never left behind
 
 
