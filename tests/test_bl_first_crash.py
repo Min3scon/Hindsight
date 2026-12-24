@@ -351,6 +351,10 @@ def test_an_older_copy_whose_data_was_removed():
     R.save(ob, path)
     R.stroke(ob, 1, {})
     R.save(ob, path)
+    shutil.copy(path, path + ".older")
+    R.stroke(ob, 4, {})
+    R.save(ob, path)                        # Blender 5's, which the file's own record goes with
+    shutil.copy(path + ".older", path)      # what Blender 4.5 reads in it
     with mock.patch.object(persistence, "_may_be_older_copy", return_value=True):
         ob = R.interrupt(path)
     assert count(ob) == 1 and persistence._J["beside"]
