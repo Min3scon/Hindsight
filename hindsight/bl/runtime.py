@@ -361,6 +361,9 @@ def is_recording(obj) -> bool:
     return h is None or h.enabled
 
 
+_CAME: dict = {}     # uid -> (pointer, Snapshot) of the mesh it got while its change isn't recorded, before the first stroke
+
+
 def is_paused(uid) -> bool:
     """True for an object whose steps are kept while its recording is paused, or its change of mesh isn't recorded:
     its baseline stays until what was changed since has its step (commit_paused, catch_up)."""
@@ -610,7 +613,7 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
     if st is None or refresh or not st.counts:
         if dyntopo_active(obj) and not stroke_running():
             _flush_dyntopo(obj)          # D145: the mesh as Dyntopo has it, not as it was last written back
-        snap = read_mesh_snapshot(obj)
+        snap = datarec._AS_IT_CAME.get(uid) or read_mesh_snapshot(obj)
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
@@ -1038,10 +1041,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     full = full or h is not None and uid in h.loose  # what Blender's undo left is recorded too
     if h is not None and (not h.enabled or h.held()):
         return None
-    if is_paused(uid):                       # a step now would put the new mesh's shape on the old mesh
-        if mode in RECORD_MODES and not full:
-            tell(OTHER_MESH_TEXT)
-        return None
+    came = None
+    if is_paused(uid):                       # the change of mesh comes first, else this step is of the old mesh
+        came = _CAME.get(uid)
+        if came is None or came[0] != obj.data.as_pointer() or uid in _NATIVE_PENDING:
+            _NATIVE_PENDING.discard(uid)
+            _CAME[uid] = obj.data.as_pointer(), read_mesh_snapshot(obj)
+            return None
+        st = MeshState(came[1].counts, came[1].arrays, st.values)
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
         return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
@@ -1140,6 +1147,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
+    if came is not None:
+        del _CAME[uid]
+        if not datarec.record_new_mesh(obj, uid, came[1]):
+            return None
+        st = _STATES[uid]
+        step = _mr_step or _observe(obj, st, full, label, mode, deep=_deep)
+        if step is None:
+            return None
     _number(step)
     at = h.cursor
     if uid not in h.sums:
@@ -1303,6 +1318,7 @@ def _active():
 
 def _enter(obj) -> None:
     uid = obj_uid(obj, create=True)
+    _CAME.pop(uid, None)     # read again: commit below, or here in Edit Mode
     _WROTE.discard(uid)      # entering a mode starts a fresh Blender undo context for it
     if obj.mode == "SCULPT" and multires.active(obj):
         multires.begin_visit(obj)
@@ -1320,6 +1336,8 @@ def _enter(obj) -> None:
             # Edit Mode step by step: changes made outside the history are their own step first,
             # so the first Edit Mode step holds only that operation.
             commit(obj, label="Changes Outside History", mode="OBJECT", full=True, _edit=True)
+        elif datarec.mesh_unrecorded(uid):
+            _CAME[uid] = obj.data.as_pointer(), read_mesh_snapshot(obj)
         return
     if (obj.mode == "WEIGHT_PAINT" and st is not None and st.counts and topo_extras_on(obj)
             and not any(k.startswith(meshio.VG_PREFIX) for k in st.light)):
@@ -1682,7 +1700,6 @@ GONE_TEXT = "You can't go {way} past step {n}: the mesh used there is no longer 
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
-OTHER_MESH_TEXT = "This object got another mesh while Record Everything was off. Switch it on to record again"
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
@@ -3718,6 +3735,10 @@ def bridge_paused(hists) -> int:
     for h in hists:
         if h.waits and h.enabled and any(_changed_while_paused(o, m) for m in h.members if (o := find_object(m))):
             n += after_recovered(h)
+        for m in h.members if h.enabled else ():
+            if datarec.mesh_unrecorded(m) and is_paused(m) and not h.held():
+                o, came = find_object(m), _CAME.pop(m, (0, None))
+                n += datarec.record_new_mesh(o, m, came[1] if came[0] == o.data.as_pointer() else read_mesh_snapshot(o))
         if h.enabled or not h.entries:
             continue
         h.enabled = True

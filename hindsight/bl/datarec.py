@@ -257,7 +257,10 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
         in_mode = idb.mode != "OBJECT" and _state(uid).counts and one_step(idb)
         if in_mode or idb.mode == "OBJECT":
             _MESH_DIRTY.add(uid)
-    return commit(label=label, uids={uid}, mesh=IN_MODE if in_mode else True)
+    made = commit(label=label, uids={uid}, mesh=IN_MODE if in_mode else True)
+    if made and in_mode and idb.mode == "EDIT":
+        _MESH_OF[uid] = idb.data.as_pointer()   # compared already: refresh_mesh_users made a second step after Edit Mode
+    return made
 
 
 IN_MODE = "in its mode"      # _commit's mesh: compared in the mode the object is in, not only in Object Mode
@@ -270,6 +273,26 @@ def one_step(ob) -> bool:
     return ob.mode == "OBJECT" or not (
         _state(idmap.uid_of(ob)).values.get(("rna", "data")) == idmap.uid_of(ob.data) or rt._blocking(ob)
         or mesh_owned_elsewhere(ob) or rt.dyntopo_active(ob) and rt.stroke_running())
+
+
+_AS_IT_CAME: dict = {}       # uid -> Snapshot of its new mesh before the stroke that is recorded next (record_new_mesh)
+
+
+def record_new_mesh(ob, uid: str, came) -> bool:
+    """Record everything is off and the first stroke on another mesh is to be recorded: the change of mesh is a step of
+    its own before it, with the mesh as it came."""
+    reg = _rt().reg()
+    _AS_IT_CAME[uid] = came
+    reg.everything.add(uid)
+    try:
+        if ob.mode == "EDIT":       # a save in Edit Mode
+            return bool(catch_up(ob))
+        refresh_mesh_users()
+        _MESH_DIRTY.discard(uid)
+        return bool(commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=False))
+    finally:
+        reg.everything.discard(uid)
+        del _AS_IT_CAME[uid]
 
 
 def mesh_unrecorded(uid: str) -> bool:
@@ -723,6 +746,14 @@ def _mesh_snapshot(uid, body, through):
     if me is None:
         return None
     from . import meshio
+    if me.is_editmode:      # its attributes are the edit-mode layers now: read a plain copy
+        with _rt().suspended():
+            tmp = me.copy()
+            try:
+                snap = meshio.read_snapshot(tmp)
+                return snap, _mesh_rest(tmp, snap, through)
+            finally:
+                bpy.data.meshes.remove(tmp)
     snap = meshio.read_snapshot(me)
     st = _rt()._STATES.get(uid) if uid not in _MESH_DIRTY and _MESH_OF.get(uid) == me.as_pointer() else None
     return snap, _mesh_rest(me, snap, through, st)
@@ -1347,7 +1378,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 except Exception as e:                  # an extra: the step is recorded without it
                     log.error_once(("mesh_now", str(e)), f"could not keep the mesh an object changed to: {e}", e)
                 if kept is not None:
-                    extra.setdefault("_snapshots", {})[now] = kept[0]
+                    extra.setdefault("_snapshots", {})[now] = _AS_IT_CAME.get(uid) or kept[0]
                     extra["mesh_now"] = [now, idb.data.name, *kept[1]]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
