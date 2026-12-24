@@ -9,10 +9,11 @@ import pickle
 import shutil
 import subprocess
 import time
+from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, persistence, runtime
+from hindsight.bl import datarec, idmap, persistence, prefs, runtime
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
@@ -26,7 +27,9 @@ for name in "Other", %r:
     bpy.context.object.name = name
 if "linked" in sys.argv[-1]:
     lib = sys.argv[-1] + ".lib.blend"
+    bpy.context.object["_hindsight_uid"] = "0123456789abcdef"      # recorded in its own file
     bpy.data.libraries.write(lib, {bpy.context.object})
+    del bpy.context.object["_hindsight_uid"]
     with bpy.data.libraries.load(lib, link=True) as (_there, here):
         here.objects = [name]
     bpy.context.collection.objects.link(here.objects[0])
@@ -85,6 +88,29 @@ def child(role, path, n):
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, first)
         R.save(ob, path)
+    elif role == "linked":
+        runtime.history_of(next(o for o in bpy.data.objects if o.library))      # the panel asks for the active object's
+    elif role == "later":
+        prefs.FORCE["record_scope"] = "SCULPT"
+        path = path + ".later.blend"
+        bpy.ops.wm.open_mainfile(filepath=path)
+        ob = bpy.data.objects[R.NAME]
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 1, {})
+        H.enter(ob, "OBJECT")
+        ob = bpy.data.objects["Other"]
+        assert ob.get(idmap.UID_PROP) is None, "has its id already: proves nothing"
+    elif role == "reopened":
+        first["file"] = H.snapshot(ob)
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 1, first)
+        persistence._close_journal()
+    elif role == "saved as":
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 1, {})
+        nothing_left()
+        path += ".as.blend"
+        R.save(ob, path)
     elif role == "copy":
         bpy.ops.wm.save_as_mainfile(filepath=path + ".copy.blend", copy=True)
     H.enter(ob, "SCULPT")
@@ -97,6 +123,12 @@ def child(role, path, n):
         persistence.current_journal().flush()
     say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
+
+
+def nothing_left():
+    """The next save is one without steps."""
+    runtime.reg().histories.clear()
+    runtime.reg().by_object.clear()
 
 
 def python(script, *args):
@@ -236,6 +268,8 @@ def test_steps_stay_with_the_object_of_the_file():
         crash(path, 3, role)
         back(path, 3)
         assert count(bpy.data.objects["Other"]) == 0
+        given = {ob.get(idmap.UID_PROP) for ob in bpy.data.objects if ob.library}
+        assert given <= {"0123456789abcdef"}, "a linked object got the id of the file's own"
     path = new("replaced", without_hindsight=True)
     crash(path, 3, "replaced")          # by a new object of the same name, which isn't in the file
     assert count(R.interrupt(path)) == 0, "steps of another object"
@@ -270,19 +304,68 @@ def test_two_blenders():
 
 
 def test_a_save_without_steps_starts_the_record_again():
-    path = new("again")
-    ob = H.make_mesh(1500, name=R.NAME)
-    R.save(ob, path)
-    H.enter(ob, "SCULPT")
-    R.stroke(ob, 1, {})
-    runtime.reg().histories.clear()             # nothing left to keep: the save is one without steps
-    runtime.reg().by_object.clear()
-    file_state = R.save(ob, path)
-    after = {}
-    R.stroke(ob, 2, after)
-    ob = R.interrupt(path)
-    assert count(ob) == 1, count(ob)
-    R.check(ob, after, file_state)
+    for sculpting in (False, True):             # saved in Sculpt Mode the object keeps its id
+        path = new(f"again_{sculpting}")
+        ob = H.make_mesh(1500, name=R.NAME)
+        R.save(ob, path)
+        R.stroke(ob, 1, {})
+        nothing_left()
+        if sculpting:
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            file_state = H.snapshot(ob)
+        else:
+            file_state = R.save(ob, path)
+        after = {}
+        R.stroke(ob, 2, after)
+        ob = R.interrupt(path)
+        assert count(ob) == 1, (sculpting, count(ob))
+        R.check(ob, after, file_state)
+
+
+def test_an_object_that_gets_its_id_later():
+    path = new("later", without_hindsight=True)
+    shutil.copy2(path, path + ".later.blend")
+    crash(path, 2, "later")
+    assert count(R.interrupt(path + ".later.blend")) == 1
+    assert count(bpy.data.objects["Other"]) == 2
+
+
+def test_a_record_closed_and_opened_again_in_one_session():
+    path = new("reopened", without_hindsight=True)
+    crash(path, 3, "reopened")
+    back(path, 4)
+
+
+def test_saved_under_another_name_without_steps():
+    path = new("as", without_hindsight=True)
+    crash(path, 3, "saved as")
+    back(path + ".as.blend", 3)
+
+
+def test_the_sample_reads_all_of_a_small_file_and_all_over_a_big_one():
+    path = os.path.join(TMP, "sample")
+    for mb in (3, 40):
+        size = mb << 20
+        with open(path, "wb") as fh:
+            fh.truncate(size)
+        seen = {persistence._sample(path)}
+        for n in range(64):
+            with open(path, "r+b") as fh:
+                fh.seek(n * (size // 64))
+                fh.write(b"x")
+            seen.add(persistence._sample(path))
+        assert len(seen) == 65, (mb, len(seen))
+
+
+def test_ids_are_no_steps_and_are_written_in_turn():
+    ids = ("META", {"ids": {"u": ["objects", "x"]}, "s": "a"}, b"")
+    assert persistence._since_save([("SAVE", {}, b""), ids]) == []
+    order = mock.Mock()
+    with mock.patch.dict(persistence._J, bare={"names": {1: ["objects", "x"]}}, told=False), \
+            mock.patch.object(idmap, "given", return_value={1: "u"}), \
+            mock.patch.object(persistence, "drain_journal_writer", order.drain):
+        persistence._tell_ids(order)
+    assert [c[0] for c in order.mock_calls] == ["drain", "append"], order.mock_calls
 
 
 def test_two_objects_worked_on_in_one_session():
