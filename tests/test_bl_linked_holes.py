@@ -11,35 +11,41 @@ C = bpy.context
 
 
 def two_lists():
-    """Alt+D, the copy moved, one stroke on the copy, one on the first object: two histories on one mesh."""
+    """Alt+D, both moved, one stroke on the copy, one on the first object: two histories on one mesh."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     c, a = H.make_mesh(1500, name="C", location=(9, 0, 0)), H.make_mesh(1500, name="A")
     runtime.set_global(C, False)
     H.enter(a, "SCULPT")                            # Blender 4.2 makes its brush here
     H.enter(a, "OBJECT")
+    datarec.set_file_tracked(True)
     datarec.finish_operation("Start")
     b = linked_dup(a)
     datarec.finish_operation("Duplicate Linked")
-    b.location.x += 3
-    datarec.finish_operation("Move")
-    shapes = [H.snapshot(a)]
+    for ob in (b, a):                               # a step of its own each: neither joins the other's history
+        select(ob)
+        bpy.ops.transform.translate(value=(3, 0, 0))
+        datarec.finish_operation("Move")
+    shapes = [co(a)]
     for k, ob in enumerate((b, a)):
-        stroke(ob, 1 + k, shapes)
+        stroke(ob, 1 + k, [])
         H.enter(ob, "OBJECT")
+        shapes.append(co(ob))
         datarec.finish_operation("Object Mode")
     assert runtime.history_of(a) is not runtime.history_of(b), "the test needs two histories on one mesh"
     return a, b, c, shapes
 
 
-def co(snap):
-    return snap.arrays["position"] if hasattr(snap, "arrays") else snap["position"]
+def co(ob):
+    v = np.empty(len(ob.data.vertices) * 3, np.float32)
+    ob.data.vertices.foreach_get("co", v)
+    return v
 
 
 def off(ob, shapes):
     """How far ob's mesh is from the nearest shape it really had (0: it is one)."""
-    now = co(H.snapshot(ob))
-    return min(float(np.abs(now - co(s)).max()) if now.shape == co(s).shape else float("inf") for s in shapes)
+    now = co(ob)
+    return min(float(np.abs(now - s).max()) if now.shape == s.shape else float("inf") for s in shapes)
 
 
 def select(active, *others):
@@ -78,7 +84,7 @@ def test_1_first_object_deleted():
 
 def test_2_linked_to_another_mesh():
     a, b, c, shapes = two_lists()
-    before = H.snapshot(c)
+    before = co(c)
     select(c, b)
     bpy.ops.object.make_links_data(type="OBDATA")
     datarec.finish_operation("Link Object Data")
@@ -92,8 +98,9 @@ def test_3_a_stroke_on_the_older_one_after_opening():
     _a, _b, _c, shapes = two_lists()
     b = reopen("B")
     n = len(runtime.history_of(b).entries)
-    stroke(b, 3, shapes)
+    stroke(b, 3, [])
     H.enter(b, "OBJECT")
+    shapes.append(co(b))
     datarec.finish_operation("Object Mode")
     h = runtime.history_of(b)
     assert len(h.entries) > n, "the stroke has no step"
