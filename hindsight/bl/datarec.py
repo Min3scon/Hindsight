@@ -181,13 +181,10 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         was_on = uid in rt.reg().everything
         rt.reg().everything.add(uid)
         h = rt.reg().history_for(uid)
-        if not was_on and h is not None and h.entries and _state(uid).values:
+        if not was_on and h is not None and h.entries:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            refresh_mesh_users()
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-                _MESH_DIRTY.add(uid)
-            commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
+            catch_up(idb)
         baseline(idb, uid, refresh=True)
     else:
         rt.reg().everything.discard(uid)
@@ -273,6 +270,18 @@ def one_step(ob) -> bool:
     return ob.mode == "OBJECT" or not (
         _state(idmap.uid_of(ob)).values.get(("rna", "data")) == idmap.uid_of(ob.data) or rt._blocking(ob)
         or mesh_owned_elsewhere(ob) or rt.dyntopo_active(ob) and rt.stroke_running())
+
+
+def mesh_unrecorded(uid: str) -> bool:
+    """Did the object get another mesh while Record everything is off for it? Sculpting is still recorded then, but
+    not on a mesh its history doesn't know."""
+    rt = _rt()
+    st = rt._STATES.get(uid)
+    was = st.values.get(("rna", "data")) if st is not None else None
+    if not isinstance(was, str) or uid in rt.reg().everything or not scope_everything():
+        return False
+    ob = idmap.find(uid)
+    return isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.uid_of(ob.data) != was
 
 
 def tracked_uids() -> set:

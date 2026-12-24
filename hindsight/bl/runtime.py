@@ -362,10 +362,10 @@ def is_recording(obj) -> bool:
 
 
 def is_paused(uid) -> bool:
-    """True for an object whose steps are kept while its recording is paused: its baseline stays until what was
-    changed since has its step (commit_paused)."""
+    """True for an object whose steps are kept while its recording is paused, or its change of mesh isn't recorded:
+    its baseline stays until what was changed since has its step (commit_paused, catch_up)."""
     h = _REG.history_for(uid)
-    return h is not None and not h.enabled and bool(h.entries)
+    return h is not None and bool(h.entries) and (not h.enabled or datarec.mesh_unrecorded(uid))
 
 
 def can_record(obj) -> bool:
@@ -1038,6 +1038,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     full = full or h is not None and uid in h.loose  # what Blender's undo left is recorded too
     if h is not None and (not h.enabled or h.held()):
         return None
+    if is_paused(uid):                       # a step now would put the new mesh's shape on the old mesh
+        if mode in RECORD_MODES and not full:
+            tell(OTHER_MESH_TEXT)
+        return None
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
         return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
@@ -1678,6 +1682,7 @@ GONE_TEXT = "You can't go {way} past step {n}: the mesh used there is no longer 
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+OTHER_MESH_TEXT = "This object got another mesh while Record Everything was off. Switch it on to record again"
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
