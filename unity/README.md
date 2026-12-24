@@ -31,7 +31,7 @@ The first command compiles the package; search `compile.log` for `error CS` and 
 
 Only `Editor/UI/SessionId.cs` checks the Unity version (#305): object and scene ids are ints up to 6000.3 and 8 bytes from 6000.5. Use `SessionId` for them everywhere else.
 
-Tested on 6000.0.56f1 and 6000.7.1f1. The versions between them (6000.1 to 6000.6) were checked by reading Unity's API for the calls the package uses, not by running it there.
+Tested on 6000.0.56f1 and 6000.7.1f1. The versions between them (6000.1 to 6000.6) were checked against Unity's upgrade guides, not run. Some fields exist in only one version, for example a Light's `m_CookieSize` or a MeshRenderer's `m_ForceMeshLod`. A scene opened in another version gets one step for them.
 
 ### Package harness
 
