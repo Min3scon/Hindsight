@@ -52,6 +52,7 @@ def test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open():
         bpy.ops.ed.undo_push(message="Object Mode")
         H.enter(o["Blob.001"], "EDIT")
         bpy.ops.ed.undo_push(message="Edit Mode")
+        d.learn()                                           # what the undo must bring back
         runtime.global_goto(C, 0, True)
         assert "Blob.001" not in o, "the jump to the start left the copy there"
         jump = datarec._JUMPS[-1]

@@ -10,8 +10,7 @@ the slider then has only one object's own steps, and no drag on it takes an obje
   both     the same with the original and the duplicate in Edit Mode together
   sculpt   two strokes on the duplicate and a save, then the global history is turned on, then the Tabs: the drawing
            took a mesh of another size, and the two strokes were no longer in the list by their names
-           (#513: no step is lost. #590, an expected failure: Ctrl+Shift+Z leaves the first object out; the checks after it wait
-           for that)
+           (#513: no step is lost), and the slider gave the two objects each other's name (#500, #590)
   object   Tab out again before the drag
   script   no jump: a script removes the object at the same place (what Blender does without Hindsight)
   random   200 random actions (--arg seed=N); --arg strokes=1: with real strokes, and after every action each mesh
@@ -99,6 +98,12 @@ def _coords(name):
     return [tuple(round(c, 5) for c in v.co) for v in vs]
 
 
+def _names():
+    """{id: name} of the mesh objects: a name alone doesn't tell whether the slider gave it to the other object."""
+    uid_of = C.mod("datarec").idmap.uid_of
+    return {uid_of(o): o.name for o in bpy.data.objects if o.type == "MESH"}
+
+
 def _undos(d, n, pace, truth=None, **mods):
     for k in range(n):
         yield from _key(d, "Z", ctrl=True, wait=pace, **mods)
@@ -179,7 +184,7 @@ def run(d):
             bpy.ops.wm.save_mainfile()
             bpy.ops.hindsight.toggle_global("INVOKE_DEFAULT", True)
         yield 0.5
-    steps = _steps()
+    steps, names, swapped = _steps(), _names(), []
     d.check("the steps so far are recorded", len(steps) >= (3 if case == "sculpt" else kind == "MESH"), steps)
     yield from _key(d, "TAB", n=6 if case == "object" else 5, wait=0.12)
     yield 0.6
@@ -196,8 +201,16 @@ def run(d):
     _kept(d, steps, "the drag")
     pace = float(d.args.get("pace", 0.05))
 
+    def named(what):
+        # the first object is there all the time; the duplicate can be gone, but never under another name
+        now = _names()
+        if name not in now.values() or any(now.get(u, n) != n for u, n in names.items()):
+            swapped.append(f"{what}: {now}, not {names}")
+            print("SAID: WRONG NAME", swapped[-1], flush=True)
+
     def truth(what):
-        # a mesh an undo leaves in a shape no step recorded isn't asked about here, nor one that is gone (#590)
+        named(what)
+        # a mesh an undo leaves in a shape no step recorded isn't asked about here, nor one that is gone (named)
         if name not in bpy.data.objects:
             return
         now, said = _coords(name), frozenset(_before_cursor() & strokes)
@@ -207,6 +220,8 @@ def run(d):
             print("SAID: CURSOR LIES", lies[-1], flush=True)
 
     truth = truth if case == "sculpt" else None
+    if truth:
+        named("the drag")
     yield from _undos(d, 7, pace, truth)
     yield 0.3
     _whole(d, "after Ctrl+Z")
@@ -215,12 +230,8 @@ def run(d):
     yield 0.5
     _whole(d, "after Ctrl+Shift+Z")
     _kept(d, steps, "Ctrl+Shift+Z")
-    # expected failure: when this turns red, #590 is cured, so take these lines out. On 4.2 it comes and goes with the
-    # same code: where the object is there, all that follows is judged
-    if case == "sculpt" and (bpy.app.version >= (5, 0) or name not in bpy.data.objects):
-        d.check(f"{name} is gone after Ctrl+Shift+Z (#590)", name not in bpy.data.objects, sorted(bpy.data.objects.keys()))
-        return
     if case == "sculpt":
+        d.check("each object keeps its name", len(names) == 2 and None not in names and not swapped, swapped[:6] or names)
         d.check("after every undo and redo the cursor names the step whose shape the mesh has", not lies, lies[:6])
         yield from _drag(d, len(steps))
         yield 0.3
@@ -234,6 +245,8 @@ def run(d):
             d.check(f"the slider goes to {p} of {end}, with the shape and the copy of that place",
                     at == p and _coords(name) == shapes.get(said) and (made[0] in bpy.context.scene.objects) == (p > 0)
                     and (p < end or said == frozenset(strokes)), [at, sorted(said), C.info(d)])
+            named(f"the slider at {p}")
+        d.check("each object keeps its name on the slider", not swapped, swapped[:6])
 
 
 def _scene_now():
