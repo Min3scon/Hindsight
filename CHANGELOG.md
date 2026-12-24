@@ -85,6 +85,7 @@ Faster and lighter:
 
 Fixed:
 
+- With Global history on, something undone with Ctrl+Z (a Delete by mistake, for example) no longer hides what you do next. The undone step stays in the list, your change comes after it, and the end of the slider shows the scene as you left it (#532, #527, #573).
 - Changing a mesh without Hindsight (the add-on off, another computer, a script) no longer deletes that object's steps when you open and save the file. If the last recorded mesh can still be had, the change is one more step and you can go back over it; if not, the earlier steps stay in the file behind a step "Changed outside Hindsight" that can't be crossed. A note tells you which of the two it is. Each object is compared by itself, also one that was renamed meanwhile, so one whose saved notes can't be read no longer holds up the others. A file saved before beta 2 has no such notes: its steps stay usable as long as the mesh still fits them.
 - Steps that can't be reached any more are shown as such: greyed out in the step list with the reason in the tooltip, grey on the slider, and a jump that has to stop says why in the status bar.
 - Pausing a recording and changing the object no longer loses anything: when you resume, save or move the slider, what you changed while paused becomes one step at the end, and the later steps stay. This also holds for every object of a joined history, for Edit Mode and Multires, and after Blender's own undo.

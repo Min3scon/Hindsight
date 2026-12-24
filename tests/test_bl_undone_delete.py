@@ -479,6 +479,8 @@ def random_history(seed, n):
 
 
 def test_the_last_position_in_random_histories():
+    """KINDS has no other mesh, no Multires and no Edit Mode: there the marker stays before the change (#615, named by
+    test_undone_steps_not_left_yet)"""
     lo, hi = map(int, os.environ.get("HS_SEEDS", "0,8").split(","))
     bad, looked = [], 0
     for seed in range(lo, hi):
