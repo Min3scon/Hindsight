@@ -642,10 +642,14 @@ def refresh_bodies(scene, only=None) -> None:
             continue          # Hindsight's own Movie Mode objects: no id, no body
         u = idmap.claim(ob)
         if u and (only is None or u in only):
-            try:
-                _BODIES[u] = _pack_body(adapters.object_body(ob))
-            except Exception as e:
-                log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
+            _read_body(u, ob)
+
+
+def _read_body(uid, ob) -> None:
+    try:
+        _BODIES[uid] = _pack_body(adapters.object_body(ob))
+    except Exception as e:
+        log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
 
 
 def _pack_body(body):
@@ -1164,10 +1168,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
             # D149: what changed is also what brings the object back if it's deleted later. Some changes
             # (hiding) send no depsgraph update, so the kept body is read again here, while it exists
-            try:
-                _BODIES[uid] = _pack_body(adapters.object_body(idb))
-            except Exception as e:
-                log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
+            _read_body(uid, idb)
         sw = _SWITCHES.pop(uid, None)
         h = rt.reg().history_for(uid)
         if sw is None and (changes or mesh_step is not None) and h is not None:
@@ -1321,14 +1322,15 @@ def leave_undone(steps: list) -> None:
     if _LEAVING[0] or not steps or not rt.use_global():
         return
     own = {reg.history_for(s.target) for s in steps}
-    ahead = [h for h in reg.histories.values() if h not in own and h.future_count() and h.enabled and not h.held()]
+    ahead = [h for h in reg.histories.values() if h not in own and h.future_count() and h.enabled and not h.held()
+             and not h.waits]       # brought back after a crash and not shown yet: nobody undid those
     if not ahead:
         return
     visible, back = rt._visible_uids(), []
     for h in ahead:
         if visible.isdisjoint(h.members):
             continue
-        if rt._plays_alone(h, h.cursor, len(h.entries)) and all(
+        if rt._plays_alone(h, h.cursor, len(h.entries), True) and all(
                 getattr(idmap.find(u), "mode", "OBJECT") == "OBJECT" for u in h.members) and rt.keep_later(h):
             back += h.members
     if back:
@@ -1361,6 +1363,13 @@ def _scenes_made(targets: list) -> None:
             _rt()._journal("META_EVERYTHING", {"uid": u, "on": True})
             _MADE.add(u)
             targets.append(u)
+
+
+def made_again(uid: str) -> None:
+    """A scene that is there though its last step deleted it (that was undone): the next commit records its making"""
+    st = _rt()._STATES.get(uid)
+    if st is not None and not st.values and isinstance(idmap.find(uid), bpy.types.Scene):
+        _MADE.add(uid)
 
 
 def _scene_deleted(uid: str) -> bool:
@@ -1898,6 +1907,8 @@ def _on_undo(direction: str):
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
+        if uid in _BODIES and not _same_values(st.values, vals) and (ob := rt.find_object(uid)) is not None:
+            _read_body(uid, ob)     # deleted next, it comes back as it is now, not as before the undo
         if h is not None and h.uid in jumped:
             _STRAYED.pop(uid, None)
             st.values = vals                # its mesh state was read again above

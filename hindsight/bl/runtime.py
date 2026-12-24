@@ -1149,10 +1149,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     return step
 
 
-def _plays_alone(h, lo: int, hi: int) -> bool:
-    """Can entries lo to hi be crossed on the states alone, with nothing made, joined or swapped in Blender?"""
-    return not any(e.meta.get("kind") == JOIN or x.get("mesh") is not None or x.get("multires") or x.get("scene")
-                   for e in h.entries[lo:hi] for x in (e.meta.get("extra") or {},))
+def _plays_alone(h, lo: int, hi: int, scenes: bool = False) -> bool:
+    """Can entries lo to hi be crossed on the states alone, with nothing made, joined or swapped in Blender? scenes:
+    also over a scene's making or deletion (only for keep_later: what Blender has is recorded after them)"""
+    return not any(e.meta.get("kind") == JOIN or x.get("mesh") is not None or x.get("multires")
+                   or x.get("scene") and not scenes for e in h.entries[lo:hi] for x in (e.meta.get("extra") or {},))
 
 
 def keep_later(h) -> bool:
@@ -1160,7 +1161,7 @@ def keep_later(h) -> bool:
     none is cut: the states go there, Blender's data stays, and every difference is recorded from there. False: a step
     in between can't be crossed that way, so the user is asked."""
     n = h.future_count()
-    if n and not (_plays_alone(h, h.cursor, len(h.entries)) and h.reach()[1] == len(h.entries)):
+    if n and not (_plays_alone(h, h.cursor, len(h.entries), True) and h.reach()[1] == len(h.entries)):
         for u in h.members:
             _PENDING_TRUNCATE[u] = n
         _ask_truncate(n)
@@ -1175,6 +1176,7 @@ def keep_later(h) -> bool:
     for u in h.members:
         datarec.forget_left(u)
         datarec.mark(u, u in loose)
+        datarec.made_again(u)
     return True
 
 

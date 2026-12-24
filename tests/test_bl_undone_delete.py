@@ -336,6 +336,29 @@ def test_only_the_other_object_was_undone():
                 last_is_the_screen(d)
 
 
+def test_a_deleted_object_comes_back_as_it_was_after_the_undo():
+    """Scale, Ctrl+Z (or the slider), Delete or Join, Ctrl+Z, a new shape: at 0 it came back scaled, which cut the new step"""
+    for away in ("delete", "join"):
+        for by_slider in (False, True):
+            with desk("Ball", "Head") as d:
+                for name in ("Ball", "Head"):         # the desk knows both before the join
+                    d.change("location", name)
+                n = size()
+                d.change("scale", "Ball")
+                if by_slider:
+                    go(n, True)
+                else:
+                    d.native("undo")
+                if away == "delete":
+                    deleted(d, "Ball")
+                else:
+                    operator(d, ("Head", "Ball"), bpy.ops.object.join, "Join")
+                d.native("undo")
+                d.change("mesh", "Ball")
+                print("CASE", away, "slider" if by_slider else "undo")
+                last_is_the_screen(d)
+
+
 def test_after_save_and_reopen():
     with desk("Ball", "Head") as d:
         d.change("location", "Ball")
