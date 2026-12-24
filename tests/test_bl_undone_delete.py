@@ -363,9 +363,11 @@ def test_a_scene_deleted_by_mistake():
     """Its deletion stays a step, its making again is recorded with the change: the last position has the scene"""
     with desk() as d:
         try:
+            d.change("location")
             bpy.data.scenes.new("Second")
             operator(d, ("Ball",), lambda: None, "New Scene")
             n = size()
+            d.learn()
             operator(d, ("Ball",), lambda: bpy.data.scenes.remove(bpy.data.scenes["Second"]), "Delete Scene")
             assert size() == n + 1, "the deletion is no step"
             d.native("undo")
