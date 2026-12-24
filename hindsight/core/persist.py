@@ -862,6 +862,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
     number, missing = 0, 0      # of the last STEP, DROP or RESET; how many are missing that no writer knew of
+    known = False    # a record since then said "lost": the next number left out is that one
     unsure = set()   # histories a missing record may have changed: what stands on their start may not fit
 
     def view(h):
@@ -946,17 +947,18 @@ def replay(reg, records: list, follow: bool = True) -> int:
         header = header or {}
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
-            owner, number = header.get("s", owner), 0       # a recovered session took the journal over
+            owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
         elif owner is not None and header.get("s", owner) != owner:
-            if header.get("on") != owner:
+            if header.get("on") != [owner, getattr(reg, "save_id", None)]:
                 continue                            # written by another Blender with the file open
-            owner, number = header["s"], 0          # it did, and the record that says so is missing
+            owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
             resync()
+        known = known or bool(header.get("lost"))
         if "no" in header:
-            if header["no"] > number + 1 and not header.get("lost"):
+            if header["no"] > number + 1 and not known:
                 missing += header["no"] - number - 1
                 unsure.update(reg.histories)
-            number = header["no"]
+            number, known = header["no"], False
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
         for u, at in header.get("lost", {}).items():

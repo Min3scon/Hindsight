@@ -1422,7 +1422,7 @@ def on_load_post(*args) -> None:
                     back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch or ((), ()))[1])} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
-                    _J["on"] = getattr(reg, "journal_owner", None)
+                    _J["on"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
                     j.append("META", {"resync": True, "s": _J["sid"]})
                     j.flush(fsync=False)
                     kept = True

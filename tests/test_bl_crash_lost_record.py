@@ -91,17 +91,18 @@ def write(record, recs, i, full):
     """The record again without number i; full: written as Blender does when there is no room for it."""
     os.remove(record)
     j, append = journal.Journal(record), journal.Journal.append
+    one = getattr(persistence, "_write", lambda j, t, h, p: j.append(t, h, p()))      # builds without #640: nothing said so
     lost = persistence._J.get("lost", {})
     lost.clear()
     for n, (t, h, p) in enumerate(recs):
         if n != i:
-            persistence._write(j, t, h, lambda p=p: p)
+            one(j, t, h, lambda p=p: p)
         elif full:
             def none(self, *a, **k):
                 raise OSError(errno.ENOSPC, "No space left on device")
             journal.Journal.append = none
             try:
-                persistence._write(j, t, h, lambda p=p: p)
+                one(j, t, h, lambda p=p: p)
             except OSError:
                 pass
             finally:
@@ -141,6 +142,8 @@ def lost_one(tag, ops, glob):
             C.opened(path)
             bad, text = judge(shapes, was)
             n += 1
+            what = "wrong" if any("step" in b for b in bad) else "silent" if bad else "said" if C.state() != was else "right"
+            print(f"CASE {tag}{' global' if glob else ''}|{'full' if full else 'gone'}|{i - first} {kind}{' LAST' if i == len(recs) - 1 else ''}|{what}")
             if bad:
                 red.append(f"{tag}{' global' if glob else ''}, {'full' if full else 'gone'}, {i - first} {kind}: {bad} {text}")
     print(f"RESULT {tag}{' global' if glob else ''}: {n - len(red)} of {n}; {[r[0] for r in recs[first:]]}", *red, sep="\nRESULT   ")
