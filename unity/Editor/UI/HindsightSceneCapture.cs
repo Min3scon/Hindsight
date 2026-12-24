@@ -1280,7 +1280,7 @@ namespace Hindsight.Editor
             var steps = new Dictionary<string, SceneStep>(StringComparer.Ordinal);
             valuesLeft = StepValueBudget;
             // An undo without a step and a change made since come in one report: one step, the change's, tied to its group.
-            bool since = undoOther && !undoMatched && Undo.GetCurrentGroup() > undoGroup && !string.IsNullOrEmpty(Undo.GetCurrentGroupName());
+            bool since = pendingSerial == undoSerial && undoOther && !undoMatched && Undo.GetCurrentGroup() > undoGroup && !string.IsNullOrEmpty(Undo.GetCurrentGroupName());
             bool replay = pendingSerial == undoSerial && !undoTaken && !since;
             try
             {

@@ -1527,6 +1527,16 @@ namespace Hindsight.Editor.Tests
             string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
             int first = Jumps.Length(id);
             var other = ScriptableObject.CreateInstance<Other>();
+            if (change == "kept")
+            {
+                // An undo without a step some time before: what is changed after it is a step of its own group all the same.
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(other, "Selection Change");
+                other.value++;
+                yield return Quiet();
+                Undo.PerformUndo();
+                yield return Quiet();
+            }
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(host, "Move");
             host.localPosition = Vector3.right;
