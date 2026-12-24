@@ -1,4 +1,4 @@
-"""#643: one of the unsaved steps that come back after a crash is damaged (a byte of it changed in the crash record). What
+"""#643: one of the unsaved steps that come back after a crash is damaged (bytes of it changed in the crash record). What
 the person does next on that object is recorded after it, nothing is cut, and it is said once."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil
@@ -14,13 +14,17 @@ from tests import test_bl_crash_waits as W
 
 
 def damage(path, which):
-    """A byte of A's unsaved step number `which` changed; the record around it stays whole, so the step is brought back."""
+    """16 bytes of A's unsaved step number `which` changed; the record around it stays whole, so the step is brought back."""
     jp = persistence.journal_path(path)
     data = open(jp, "rb").read()
     steps = [r for r in journal.headers(jp, payloads=True) if r[0] == "STEP"]
     steps = [r for r in steps if r[1]["hist"] == steps[0][1]["hist"]]      # A is the first one the child works on
     old = bytes(steps[which][2])
-    new = old[:-9] + bytes([old[-9] ^ 0x55]) + old[-8:]
+    mid = len(old) // 2
+    new = old[:mid] + b"\xff" * 16 + old[mid + 16:]
+    i = new.find(b"HSS3")       # the step's own sum too: else the whole record is refused at opening, which is said there
+    if i >= 0:
+        new = new[:i + 4] + struct.pack("<I", crc32(new[i + 8:])) + new[i + 8:]
     at, end = data.index(old), data.index(old) + len(old)
     crc = struct.unpack("<I", data[end:end + 4])[0] ^ crc32(old) ^ crc32(new)
     with open(jp, "wb") as fh:
