@@ -378,8 +378,9 @@ class History:
         if MR_KEY in st.light:                   # a Multires snapshot alone isn't the mesh: noted when it is read back
             return
         here = self._id(self.cursor)
-        if not self.fits(target, self.cursor, st):
-            self.sums.setdefault(target, {}).setdefault(here, []).append(st.checksums())
+        now = st.checksums()
+        if not any(s.items() <= now.items() for s in self.sums.get(target, {}).get(here, ())):
+            self.sums.setdefault(target, {}).setdefault(here, []).append(now)
         st.at = (self.uid, here)
         self.loose.discard(target)
 
@@ -388,13 +389,31 @@ class History:
         if target in self.loose and (not self.seen(target) or self.fits(target, self.cursor, st)):
             self.loose.discard(target)
 
+    def noted(self, target: str, pos: int):
+        """What target's data looks like at pos: noted there, or at the nearest place with no step of its mesh in between."""
+        sums = self.sums.get(target, {})
+        for way in (-1, 1):
+            p = pos
+            while not (got := sums.get(self._id(p))):
+                i = p - (way < 0)
+                if not 0 <= i < len(self.entries):
+                    break
+                m = self.entries[i].meta
+                if m.get("kind") == JOIN or self.entries[i].target == target and (
+                        m.get("kind", DELTA) != DATA or (m.get("extra") or {}).get("mesh")):
+                    break
+                p += way
+            if got:
+                return got
+        return ()
+
     def seen(self, target: str) -> bool:
         """Is it known what target's data looks like at the cursor?"""
-        return bool(self.sums.get(target, {}).get(self._id(self.cursor)))
+        return bool(self.noted(target, self.cursor))
 
     def fits(self, target: str, pos: int, st) -> bool:
         now = st.checksums().items()
-        return any(s.items() <= now for s in self.sums.get(target, {}).get(self._id(pos), ()))
+        return any(s.items() <= now for s in self.noted(target, pos))
 
     def find(self, target: str, st) -> int | None:
         """The position nearest the cursor whose recorded data st holds, or None."""
