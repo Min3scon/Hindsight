@@ -186,8 +186,8 @@ def uid_seen(idb) -> str | None:
     when a copy can still carry its original's id: an id known for this session is never replaced by what is read."""
     with contextlib.suppress(Exception):
         u = idb.get(UID_PROP)
-        if u is not None:
-            _session.setdefault(idb.session_uid, u)
+        if u is not None and idb.session_uid not in _session:
+            _session[idb.session_uid] = _fresh[idb.session_uid] = u
         return u
     return None
 
