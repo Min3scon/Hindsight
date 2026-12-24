@@ -14,7 +14,7 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import cleanup, datarec, idmap, persistence, prefs, runtime
-from hindsight.core import persist
+from hindsight.core import journal, persist
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
 from tests.test_bl_two_blenders import kill, say, wait_for
@@ -89,6 +89,14 @@ def child(role, path, n):
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, first)
         R.save(ob, path)
+    elif role == "names fail":
+        append, left = journal.Journal.append, [1]
+
+        def broken(self, rtype, header, payload=b""):
+            if left and header.get("ids"):      # handed out, and then not written down
+                raise OSError("planted %d" % left.pop())
+            return append(self, rtype, header, payload)
+        journal.Journal.append = broken
     elif role == "linked":
         runtime.history_of(next(o for o in bpy.data.objects if o.library))      # the panel asks for the active object's
     elif role == "later":
@@ -387,11 +395,56 @@ def test_ids_are_no_steps_and_are_written_in_turn():
     ids = ("META", {"ids": {"u": ["objects", "x"]}, "s": "a"}, b"")
     assert persistence._since_save([("SAVE", {}, b""), ids]) == []
     order = mock.Mock()
-    with mock.patch.dict(persistence._J, bare={"names": {1: ["objects", "x"]}}, told=False), \
+    with mock.patch.dict(persistence._J, bare={"names": {"objects": {1: "x"}}}, told=False), \
             mock.patch.object(idmap, "given", return_value={1: "u"}), \
             mock.patch.object(persistence, "drain_journal_writer", order.drain):
         persistence._tell_ids(order)
     assert [c[0] for c in order.mock_calls] == ["drain", "append"], order.mock_calls
+
+
+NAMES = {          # damaged in the crash record, where {id: [collection, name]} was
+    "a list": lambda ids: [[u, *n] for u, n in ids.items()],
+    "an empty list": lambda ids: [],
+    "a text": lambda ids: "names",
+    "one too few": lambda ids: {u: n[:1] for u, n in ids.items()},
+    "one too many": lambda ids: {u: [*n, "x"] for u, n in ids.items()},
+    "a text for the two": lambda ids: dict.fromkeys(ids, "ab"),
+    "a number for the name": lambda ids: {u: [n[0], 5] for u, n in ids.items()},
+    "a list for the collection": lambda ids: {u: [[n[0]], n[1]] for u, n in ids.items()},
+    "no such collection": lambda ids: {u: ["filepath", n[1]] for u, n in ids.items()},
+    "a name twice": lambda ids: {**ids, **{u[::-1]: n for u, n in ids.items()}},
+}
+
+
+def test_damaged_names_never_cost_the_steps():
+    """They come back, or their record is set aside and the person is told; never in the history without their object."""
+    bad = []
+    for role, saved in (("plain", 0), ("saved", 1)):
+        path = new("damaged " + role, without_hindsight=True)
+        crash(path, 3, role)
+        rec = persistence.journal_path(path, False)
+        good = journal.headers(rec, payloads=True)
+        for what, damage in NAMES.items():
+            H.fresh()
+            persistence._close_journal()
+            for p in glob.glob(glob.escape(rec[:-4]) + "*.hsj"):
+                os.remove(p)
+            with journal.Journal(rec, discard=True) as j:
+                for t, h, p in good:
+                    j.append(t, {**h, "ids": damage(h["ids"])} if h.get("ids") else h, p)
+            n = count(R.interrupt(path)) - saved
+            aside = [persist.unsaved_steps(runtime.reg(), journal.headers(p, payloads=True)) for p in kept(path)]
+            told = persistence.NOT_READ_TEXT in R.notes()
+            print("NAMES", role, "|", what, "|", n, "back,", len(aside), "set aside", aside, "told" if told else R.notes(), flush=True)
+            if not (n == 3 and not aside or n == 0 and len(aside) == 1 and told):
+                bad.append((role, what, n, len(aside), told))
+    assert not bad, bad
+
+
+def test_names_that_cannot_be_written_never_stop_the_steps():
+    path = new("names fail", without_hindsight=True)
+    crash(path, 3, "names fail")
+    back(path, 3)
 
 
 def test_two_objects_worked_on_in_one_session():
