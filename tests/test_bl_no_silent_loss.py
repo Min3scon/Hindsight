@@ -68,6 +68,73 @@ def test_resume_with_nothing_changed():
     H.assert_same(H.snapshot(ob), states[1])
 
 
+def back_and_sculpt(steps, at, save=False, again=1):
+    """`steps` strokes, the slider to `at`, then `again` strokes with the default preferences: every one is a step, no
+    later step goes, and every position shows what it showed."""
+    H.fresh()
+    assert SETTINGS.truncation_threshold == 10, "the default"
+    ob = H.make_mesh(1500, name="Cube")
+    H.enter(ob, "SCULPT")
+    states = [H.snapshot(ob)]
+    for s in range(steps):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+        states.append(H.snapshot(ob))
+    if save:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "many.blend"))
+    runtime.goto(C, at)
+    for s in range(again):
+        H.fake_stroke(ob, 700 + s, n=60)
+        done = H.snapshot(ob)
+        step = runtime.commit(ob)
+        H.assert_same(H.snapshot(ob), done, "the stroke stays on the mesh")
+        assert step is not None, "the stroke is recorded"
+        states.append(done)
+    h = runtime.history_of(ob)
+    assert (h.cursor, len(h.entries)) == (steps + again, steps + again), (h.cursor, len(h.entries))
+    for i in [*range(len(states) - 1, -1, -1), len(states) - 1]:
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), states[i], f"position {i}")
+
+
+def test_sculpt_after_going_back_over_many_steps():
+    back_and_sculpt(25, 1)
+
+
+def test_sculpt_after_going_back_over_exactly_ten_steps():
+    back_and_sculpt(11, 1, again=2)
+
+
+def test_sculpt_after_going_back_to_the_start_and_a_save():
+    back_and_sculpt(21, 0, save=True, again=3)
+
+
+def test_sculpt_after_going_back_over_many_steps_with_global_history():
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    obs = [H.make_mesh(400, name=n) for n in ("A", "B")]
+    states = [[H.snapshot(o) for o in obs]]
+    for s in range(24):
+        ob = obs[s // 12]
+        if s % 12 == 0:
+            H.enter(obs[0], "OBJECT")
+            H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, s, n=40)
+        assert runtime.commit(ob) is not None
+        states.append([H.snapshot(o) for o in obs])
+    runtime.goto(C, 1)
+    H.enter(obs[0], "SCULPT")
+    H.fake_stroke(obs[0], 700, n=40)
+    done = [H.snapshot(o) for o in obs]
+    assert runtime.commit(obs[0]) is not None, "the stroke is recorded"
+    count = runtime.scrub_info(C)["len"]
+    assert count >= 25 and runtime.scrub_info(C)["pos"] == count, runtime.scrub_info(C)
+    for i, want in [*enumerate(states), (count, done), (3, states[3]), (count, done)]:
+        runtime.goto(C, i)
+        for o, w in zip(obs, want):
+            H.assert_same(H.snapshot(o), w, f"position {i}, {o.name}")
+
+
 def test_save_while_paused():
     ob, h, states = paused_in_the_middle(4, 1)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "paused.blend"))
@@ -121,6 +188,8 @@ def test_delete_earlier_steps_asks():
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
-              test_delete_earlier_steps_asks):
+              test_delete_earlier_steps_asks, test_sculpt_after_going_back_over_many_steps,
+              test_sculpt_after_going_back_over_exactly_ten_steps, test_sculpt_after_going_back_to_the_start_and_a_save,
+              test_sculpt_after_going_back_over_many_steps_with_global_history):
         H.run(t)
     H.finish()
