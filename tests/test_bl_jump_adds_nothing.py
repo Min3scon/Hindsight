@@ -386,6 +386,7 @@ if __name__ == "__main__":
     H.run(test_a_change_right_after_a_jump_is_a_step)
     H.run(test_a_jump_that_gives_up_marks_nothing)
     H.run(test_the_slider_alone_never_changes_the_steps)
+    H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
     H.finish()
