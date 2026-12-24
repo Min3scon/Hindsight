@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import log, runtime
+from hindsight.bl import datarec, log, runtime
 from hindsight.core.history import MeshState
 
 C = bpy.context
@@ -130,6 +130,29 @@ def test_undo_history_in_sculpt_mode_past_a_move_and_a_stroke():
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
+def test_what_changes_a_mesh_as_the_slider_writes_it_makes_no_step():
+    """An add-on that answers a new mesh at once (played here by the write itself): no edit of the user's, so no step
+    of it, which would cut the undone ones."""
+    want, plain = scene()["E"], runtime._after_mesh_write
+    C.view_layer.objects.active = bpy.data.objects["E"]
+
+    def answered(ob):
+        plain(ob)
+        put(shape() + np.float32(0.25))
+    runtime._after_mesh_write, datarec.PUSH_IN_BACKGROUND[0] = answered, True    # as with a window: meshes are noted
+    try:
+        runtime.goto(C, 2)
+    finally:
+        runtime._after_mesh_write, datarec.PUSH_IN_BACKGROUND[0] = plain, False
+    assert (shape() != want[2]).any(), "nothing answered"
+    for _ in range(2):
+        bpy.data.objects["E"].data.update()         # looked at again, nothing edited
+        C.view_layer.update()
+        L.tick_like("nothing")
+        assert hist().cursor == 2 and len(hist().entries) == 4, (hist().cursor, len(hist().entries))
+    every_jump_right(want, (3, 0, 4))
+
+
 def test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape():
     want = scene()["E"]
     runtime._goto_history(hist(), 1, True)
@@ -192,6 +215,7 @@ if __name__ == "__main__":
     H.run(test_the_same_in_sculpt_mode)
     H.run(test_a_mask_blenders_undo_leaves_in_sculpt_mode_goes_with_the_next_jump)
     H.run(test_undo_history_in_sculpt_mode_past_a_move_and_a_stroke)
+    H.run(test_what_changes_a_mesh_as_the_slider_writes_it_makes_no_step)
     H.run(test_an_edit_after_such_an_undo_is_a_step_from_the_recorded_shape)
     H.run(test_a_change_between_opening_a_file_and_the_first_jump)
     H.run(test_a_jump_that_cant_be_right_moves_no_object)
