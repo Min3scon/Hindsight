@@ -567,6 +567,13 @@ def test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation():
                     places.append([(at, new + struct.pack("<I", zlib.crc32(data[start:at] + new)))])
             assert len(places) > 200, len(places)
             errors += _damaged_all(s, data, places, True)
+            recs = Journal(s.jpath).read()
+            for k, (rtype, header, step) in enumerate(recs):        # what is tied to a newer step waits for the update too
+                if rtype == "STEP":
+                    now = recs[:k] + [(rtype, header, with_encoding(step, 200))] + recs[k + 1:]
+                    report = check_replay(*s.file, now, "")[1].replay_report
+                    if not set(report.get("damaged", ())) <= set(report.get("newer", ())):
+                        errors.append(f"record {k}: {report}")
         assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
     finally:
         shutil.rmtree(d, ignore_errors=True)

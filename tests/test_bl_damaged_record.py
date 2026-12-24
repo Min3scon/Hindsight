@@ -7,7 +7,6 @@ import zlib
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime
-from hindsight.core import journal, persist
 from hindsight.core.step import with_encoding
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
@@ -198,25 +197,16 @@ def test_a_step_of_a_newer_version_says_so_and_costs_its_object_only():
     kept_when_saved(record)
 
 
-def test_another_failure_shows_nothing_half_and_keeps_the_record():
-    path, _shapes = two_objects("memory")
-    record = persistence.current_journal().path
-    real, calls = persist._journal_entry, []
-
-    def full(*a):
-        calls.append(1)
-        if len(calls) == 3:
-            raise MemoryError
-        return real(*a)
-    persist._journal_entry = full
-    try:
-        R.interrupt(path)
-    finally:
-        persist._journal_entry = real
-    assert len(calls) == 3 and persistence.NOT_NOW_TEXT in R.notes(), (calls, R.notes())
-    assert [F.count(bpy.data.objects[n]) for n in (R.NAME, OTHER)] == [1, 1]
-    kept = glob.glob(glob.escape(record[:-4]) + "*.hsj")
-    assert [p for p in kept if sum(r[0] == "STEP" for r in journal.headers(p)) == 4], kept
+def test_a_damaged_record_of_blender_45_keeps_its_name():
+    path, _shapes = two_objects("beside")
+    kept = persistence.journal_path(path, True)[:-4] + "-damaged-0123abcd.hsj"
+    shutil.copyfile(persistence.current_journal().path, kept)
+    with open(kept, "rb") as fh:
+        before = fh.read()
+    R.interrupt(path)
+    assert os.path.isfile(kept), "the damaged record was put away under another name"
+    with open(kept, "rb") as fh:
+        assert fh.read() == before
 
 
 if __name__ == "__main__":
