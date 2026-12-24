@@ -18,7 +18,6 @@ import binascii
 import errno
 import glob
 import hashlib
-import itertools
 import os
 import queue
 import shutil
@@ -108,7 +107,8 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file's path is left as it was. "beside" (#451): until the next save the session journals beside the journal of the
 # file's path, see _pick_record (this .blend's path, else None). "path" is the name of the file's first record,
 # journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold. "bare": see _bare_file, None for a
-# file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all ids but the newest (_tell_ids)
+# file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all
+# ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
       "hold": None, "sure": False, "bare": None, "named": None, "told": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
@@ -373,9 +373,18 @@ def _bare_file(path: str):
         st = os.stat(path)
     except OSError:
         return None
-    return {"file": [st.st_size, st.st_mtime_ns],
-            "names": {idb.session_uid: [c, idb.name] for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ())
-                      if idb.library is None}}
+    names = {}
+    for c in idmap.COLLECTIONS:
+        col = getattr(bpy.data, c, ())
+        if len(col):                # whole lists, not one datablock at a time: this runs at every save and opening
+            uids = [0] * len(col)
+            col.foreach_get("session_uid", uids)
+            names[c] = dict(zip(uids, col.keys()))
+            if len(bpy.data.libraries):         # a linked one can have the name of one of the file's own
+                for idb in col:
+                    if idb.library is not None:
+                        names[c].pop(idb.session_uid, None)
+    return {"file": [st.st_size, st.st_mtime_ns], "names": names}
 
 
 def _named_file(path: str):
@@ -383,10 +392,23 @@ def _named_file(path: str):
     the file holds: a datablock can get another one after the save (a copy that carried its original's)."""
     at = _bare_file(path)
     if at is not None:
-        at["file"].append(_sample(path))
+        at["path"] = path
         at["had"] = {idb.session_uid: u for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ())
-                     if idb.library is None and (u := idb.get(idmap.UID_PROP)) is not None}
+                     if (u := idb.get(idmap.UID_PROP)) is not None and idb.library is None}
     return at
+
+
+def _file_of(at) -> list:
+    """[size, time, sample] of the file of _named_file. The sample is read when first asked for (about 10 ms that a save
+    doesn't take); it is None when the file has been written again since: then nobody can say what is in it."""
+    if len(at["file"]) < 3:
+        now = None
+        with contextlib.suppress(OSError):
+            st = os.stat(at["path"])
+            if [st.st_size, st.st_mtime_ns] == at["file"]:
+                now = _sample(at["path"])
+        at["file"].append(now)
+    return at["file"]
 
 
 def _sample(path: str) -> str:
@@ -405,11 +427,12 @@ def _tell_ids(j: Journal) -> None:
     """Write down which datablocks of the saved file got an id since the last record."""
     at = _J["bare"] or _J["named"]
     names, had = at["names"], at.get("had", {})
-    new = {u: names[s] for s, u in idmap.given(not _J["told"]).items() if s in names and had.get(s) != u}
+    new = {u: [c, called[s]] for s, u in idmap.given(not _J["told"]).items() if had.get(s) != u
+           for c, called in names.items() if s in called}
     _J["told"] = True
     if new:
         drain_journal_writer()
-        j.append("META", {"ids": new, "s": _J["sid"], **({"file": at["file"]} if at is _J["named"] else {})})
+        j.append("META", {"ids": new, "s": _J["sid"], **({"file": _file_of(at)} if at is _J["named"] else {})})
 
 
 def _ids_from(recs) -> None:
@@ -417,9 +440,10 @@ def _ids_from(recs) -> None:
     again without Hindsight, with other names: then nobody can say whose they are (#607)."""
     want = {}
     for _t, header, _p in recs:
-        if not _J["bare"] and not (_J["named"] and persist._same_file(header.get("file"), _J["named"]["file"])):
+        if not header.get("ids") or not _J["bare"] and not (
+                _J["named"] and _file_of(_J["named"])[2] and persist._same_file(header.get("file"), _J["named"]["file"])):
             continue
-        want.update({tuple(name): u for u, name in (header.get("ids") or {}).items()})
+        want.update({tuple(name): u for u, name in header["ids"].items()})
     for c in {c for c, _name in want}:
         for idb in getattr(bpy.data, c, ()):
             u = want.get((c, idb.name)) if idb.library is None else None

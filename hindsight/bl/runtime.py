@@ -2486,12 +2486,18 @@ def _brought_back(seqs: set, of: str = "") -> tuple:
     return (f"1 unsaved step{of} was", "it") if n == 1 else (f"{n} unsaved steps{of} were", "them")
 
 
-def say_nowhere(seqs: set) -> set:
+def say_nowhere(seqs: set, played: bool = False) -> set:
     """#607: the steps among these whose object isn't in the file (added after the save), or can't be told. They stay in the
-    history, and nobody is told that they came back. With the scene recorded its own steps bring an object."""
-    if any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
+    history, and nobody is told that they came back. With the scene recorded its own steps can bring an object, or take it
+    away: said once they are played, about what no step of the scene has."""
+    if not played and any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
         return set()
-    gone = {e.seq for h in _REG.all() if not any(idmap.find(m) for m in h.members) for e in h.entries if e.seq in seqs}
+    lost = [h for h in _REG.all() if not any(idmap.find(m) for m in h.members) and any(e.seq in seqs for e in h.entries)]
+    if lost and played:
+        known = {u for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
+                 if e.kind == DATA and e.seq in seqs for u in (getattr(h.step(i), "extra", None) or {}).get("_snapshots") or ()}
+        lost = [h for h in lost if not known.intersection(h.members)]
+    gone = {e.seq for h in lost for e in h.entries if e.seq in seqs}
     if gone:
         _tell("WARNING", NOWHERE_TEXT.format(*_brought_back(gone)))
     return gone
@@ -2543,7 +2549,7 @@ def show_recovered(seqs: set) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
-    reg, words = _REG, _brought_back(seqs)
+    reg = _REG
     _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
@@ -2581,13 +2587,16 @@ def show_recovered(seqs: set) -> None:
                 play()
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
+            gone = say_nowhere(seqs, True)
             stuck = ahead()
             for h in stuck:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it
                     _wall_off(h, h.members[0])
                     _journal("META", {"hist": h.uid, "file_at": h.cursor})
             datarec.mark_changed()
-        _tell("WARNING" if stuck else "INFO", (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*words))
+        if seqs - gone:
+            _tell("WARNING" if stuck else "INFO",
+                  (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*_brought_back(seqs - gone)))
         bpy.app.timers.register(started, first_interval=0.0)
         return None
 

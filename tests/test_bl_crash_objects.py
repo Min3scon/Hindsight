@@ -46,6 +46,16 @@ def child(role, path):
     datarec.set_file_tracked(False)
     datarec.set_tracked(b, True)
     strokes(b, 1)
+    if role == "scene":                 # another one than D is added to: its steps don't know D
+        datarec.set_tracked(bpy.data.scenes.new("Other"), True)
+    if role == "removed":
+        datarec.set_tracked(bpy.context.scene, True)
+    if role == "library":
+        bpy.data.libraries.write(path + ".lib.blend", {a})
+        with bpy.data.libraries.load(path + ".lib.blend", link=True) as (_there, here):
+            here.objects = ["A"]
+        bpy.context.collection.objects.link(here.objects[0])
+        a = bpy.data.objects["A", None]
     if role == "copy":
         a = b.copy()                    # carries its original's id until it is recorded
         a.data = b.data.copy()
@@ -53,7 +63,7 @@ def child(role, path):
         bpy.context.collection.objects.link(a)
     bpy.ops.wm.save_as_mainfile(filepath=path)
     assert persistence.TEXT_NAME in bpy.data.texts, "no history in the file: proves nothing"
-    if role != "copy":
+    if role not in ("copy", "removed"):
         assert a.get(idmap.UID_PROP) is None, "has its id already: proves nothing"
     if role in ("reopened", "global"):
         bpy.ops.wm.open_mainfile(filepath=path)
@@ -68,10 +78,19 @@ def child(role, path):
         a.name = "Another name"
     elif role == "swapped":
         a.name, c.name, a.name = "for now", "A", "C"
-    elif role in ("added", "added too"):
+    elif role in ("added", "added too", "scene"):
         d = H.make_mesh(300, name="D")
         name[d] = "D"
-        done = [d] if role == "added" else [a, d]
+        done = [a, d] if role == "added too" else [d]
+    elif role == "removed":
+        done = []
+        d = H.make_mesh(300, name="D")
+        bpy.context.view_layer.update()
+        assert datarec.commit("Add"), "nothing recorded: proves nothing"
+        strokes(d)
+        bpy.data.objects.remove(d)
+        bpy.context.view_layer.update()
+        assert datarec.commit("Delete"), "nothing recorded: proves nothing"
     elif role == "data":
         done = []
         datarec.set_tracked(lamp, True)
@@ -198,6 +217,40 @@ def test_saved_again_without_hindsight_under_other_names():
     assert steps("A") == steps("Z") == (0, 0), "steps of another object"
     assert total() == 3
     told(0, 2)
+
+
+def test_an_object_added_while_another_scene_is_recorded():
+    path = crash("scene")
+    opened(path)
+    assert "D" not in bpy.data.objects
+    shapes(path)
+    text = " | ".join(R.notes())
+    assert "2 unsaved steps were kept, but can't be shown" in text, text
+    n = total()
+    bpy.ops.wm.save_mainfile()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert total() == n >= 3, "the save dropped steps"
+
+
+def test_an_object_the_recorded_scene_took_away():
+    path = crash("removed")
+    opened(path)
+    text = " | ".join(R.notes())
+    assert "4 unsaved steps were brought back" in text and "can't be shown" not in text, text
+    assert "D" not in bpy.data.objects
+
+
+def test_an_object_of_a_library_has_the_same_name():
+    path = crash("library")
+    opened(path)
+    mine = bpy.data.objects["A", None]
+    linked = [o for o in bpy.data.objects if o.library is not None]
+    assert [o.name for o in linked] == ["A"], "no object of a library: proves nothing"
+    assert linked[0].get(idmap.UID_PROP) is None, "it got the id of the file's own"
+    h = runtime.history_of(mine)
+    assert h is not None and (h.cursor, len(h.entries)) == (2, 2)
+    shapes(path)
+    told(2)
 
 
 if __name__ == "__main__":
