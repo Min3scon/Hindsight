@@ -505,11 +505,15 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
             else:
                 # D44: it records a mesh it didn't before (Make Single User, a duplicate that was never
                 # an owner): its state starts from that mesh as it is
-                if keep not in (None, uid) and h is not None and uid not in _SWITCHES and not any(
-                        (e.meta.get("extra") or {}).get("mesh") for e in h.entries if e.target == uid):
-                    rt.keep_own(uid)        # #641: taken over from another user, whose steps the mesh shows too. After a
-                    # load nobody had it before: what the file says about the kept states counts
-                rt.ensure_state(ob, refresh=True)
+                # #641: taken over from another user: what uid's own steps left is kept before it is read again, if the
+                # mesh shows another user's steps too (_made_on: a kept state means the mesh isn't uid's own)
+                keeps = keep not in (None, uid) and h is not None and uid not in _SWITCHES and not rt._kept(uid) and not any(
+                    (e.meta.get("extra") or {}).get("mesh") for e in h.entries if e.target == uid)
+                if keeps:
+                    rt.keep_own(uid)
+                now = rt.ensure_state(ob, refresh=True)
+                if keeps and rt._kept(uid) and now is not None and rt._OWN[uid][1].checksums() == now.checksums():
+                    del rt._OWN[uid]
                 if read is not None:
                     read.add(uid)
             if not UNDOING[0] and (hu := rt.reg().history_for(uid)) is not None:
