@@ -23,7 +23,7 @@ def run(d):
     with d.override():
         ob = bpy.context.object
     k = 0
-    while C.info(d)["len"] < 25 and k < 40:
+    while (C.info(d) or {"len": 0})["len"] < 25 and k < 40:
         yield from C.real_stroke(d, k)
         k += 1
     n = C.info(d)["len"]
