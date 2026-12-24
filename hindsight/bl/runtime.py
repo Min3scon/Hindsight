@@ -1670,7 +1670,9 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
-    waits, h.waits = h.waits, h.waits and (h.stuck is not None or pos <= h.cursor)   # who jumps ahead has chosen where to go on (#496, #628)
+    waits, first = h.waits, h.waits_at()
+    if first is None or h.stuck is None and max(pos, h.cursor) > first:
+        h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
@@ -2535,8 +2537,10 @@ def keep_recovered(seqs: set) -> None:
 def _wait_for(seqs: set) -> None:
     """Until these steps are shown, a change goes after them (commit) instead of cutting them."""
     for h in _REG.all():
-        if any(e.seq in seqs for e in h.entries[h.cursor:]):
-            h.waits = True
+        first = next((e for e in h.entries[h.cursor:] if e.seq in seqs), None)
+        if first is not None:
+            if h.waits_at() is None:        # else some wait since the crash before this one (#628)
+                h.waits = first
             for m in h.members:         # what a script changes is found by comparing with this
                 if (o := find_object(m)) is not None:
                     ensure_state(o)
@@ -2571,7 +2575,8 @@ def _leave_as_saved(h, at: int) -> None:
         with contextlib.suppress(Exception):
             _goto_history(h, at, True)
     if h.cursor == at:
-        h.stuck, h.waits, h._span = h.entries[at], True, None
+        h.stuck = h.waits = h.entries[at]
+        h._span = None
         _GROUPS.clear()
     else:                               # it can't go back either
         _wall_off(h, h.members[0])
@@ -3291,11 +3296,11 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     for x in hists:
-        x.waits = False
+        was, x.waits = x.waits, False
         try:
             n += commit_paused(x, label or "Change", True)
         finally:
-            x.waits = x.future_count() > 0
+            x.waits = was if x.future_count() else False
     return n
 
 

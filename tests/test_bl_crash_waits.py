@@ -1,6 +1,6 @@
 """#628: an object whose steps can't be shown after a crash, and what a person does next: work on others, save, open again,
 a second crash. None of its steps goes, and nobody else gets a step. Each case: s save, o open again, x a second crash,
-a a stroke on that object, b a stroke on another one, z the slider to 0, e to its end, d dragged fast, q saved as another file,
+a a stroke on that object, b a stroke on another one, z the slider to 0, f to 1 (before the steps that wait), e to its end, d dragged fast, q saved as another file,
 r deleted, u Blender's own Ctrl+Z, y its Ctrl+Shift+Z."""
 import glob
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -13,7 +13,7 @@ from hindsight.bl import datarec, persistence, prefs, runtime
 from tests import test_bl_crash_objects as T
 
 CASES = ("a ax axa bxa zax zeax dax bax soa sosoa sobsoa sobxa soxa qoa qobsoa sozea rx sorx ssa soboa"
-         " soza sozsoa sozbxa bua buya buyxa busoa soauy").split()
+         " soza sozfa sozfsoa sozfxa sozsoa sozbxa bua buya buyxa busoa soauy").split()
 SEEN = {}        # role: the files a killed Blender left
 
 
@@ -102,8 +102,8 @@ def played(role, bad, ops, opened, after=lambda: None):
             datarec.commit("Delete")
         elif op in "uy":
             assert (bpy.ops.ed.undo if op == "u" else bpy.ops.ed.redo)() == {"FINISHED"}, op
-        elif op in "ze":
-            slide(0 if op == "z" else end())
+        elif op in "zfe":
+            slide({"z": 0, "f": 1}.get(op, end()))
         elif op == "d":
             for p in [end(), 0, 1, end(), 2, 0, end()]:
                 slide(p)
