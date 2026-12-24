@@ -31,7 +31,7 @@ from .types import (DATA, DELTA, FACE_OFFSETS_KEY, MASK_KEY, POSITION_KEY, TOPO,
 COUNTS = range(-4, 5)       # how often a double can be missing (below 0: how often it is there too much)
 SANE, MAD = 10, 1000        # times the largest coordinate no double touches: normal up to here, impossible from here
 MOST_READINGS = 64          # ways to read the steps that are tried
-SAMPLE = 8                  # rows of every step that `_matrix` looks at
+SAMPLE, MOST_ROWS = 8, 8000 # rows of every step that `_matrix` looks at, and of all steps; past that nothing is settled
 MOST_LISTS, MOST_LOADS = 1000, 200_000
 
 
@@ -263,11 +263,11 @@ class _Merge:
     def _matrix(self, steps, shapes):
         """For `_solve`, per width of number: (mask, a few rows of every step, a column each, then of the shapes: dicts
         key -> rows of bits)."""
-        rows, cols = {}, {}
+        rows, cols, few = {}, {}, min(SAMPLE, MOST_ROWS // max(1, len(steps)))
         for i in steps:
             for d in self._deltas(i):
                 if d.idx.size:
-                    rows.setdefault(d.key, []).append(d.idx[np.linspace(0, d.idx.size - 1, SAMPLE).astype(np.int64)])
+                    rows.setdefault(d.key, []).append(d.idx[np.linspace(0, d.idx.size - 1, few).astype(np.int64)])
         for k, r in rows.items():
             rows[k] = r = np.unique(np.concatenate(r))
             cols[k] = np.zeros((r.size, key_width(k), len(steps) + len(shapes)), np.uint32)
