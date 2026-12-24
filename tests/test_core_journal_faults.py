@@ -21,17 +21,21 @@ history. Seeded random sessions do the same with strokes, scrubbing, branches, t
 drops, Delete earlier steps, Clear, recording off and on, morph targets, joins, operations on several
 objects at once and two interruptions in a row. Seeds that once failed are kept in REGRESSION_SEEDS.
 """
+import io
 import random
 import re
 import shutil
+import struct
 import tempfile
 import time
+import zlib
 
 import numpy as np
 
 from hindsight.core import persist
-from hindsight.core.journal import Journal
+from hindsight.core.journal import RTYPE_NAMES, Journal, _scan
 from hindsight.core.registry import Registry
+from hindsight.core.step import with_encoding
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
 
 ABSENT = "-"            # an object a join removed
@@ -504,6 +508,8 @@ def _damaged_all(s, data, places, one, tied=None):
         where = "damage at " + ", ".join(str(at) for at, _n in place)
         j = Journal(path, keep=True)
         recs = j.read()
+        bad, reg = check_replay(file_bytes, meshes, recs, where)
+        j._hurt = getattr(reg, "replay_hurt", j._hurt)      # as on_load_post does: steps nobody can read count too
         j.truncate(0)                   # the next save
         j.close()
         kept = [os.path.join(s.folder, n) for n in os.listdir(s.folder) if n.startswith("hurt-damaged-")]
@@ -511,7 +517,6 @@ def _damaged_all(s, data, places, one, tied=None):
             errors.append(f"{where}: the damaged record is not kept")
         for p in kept:
             os.remove(p)
-        bad, reg = check_replay(file_bytes, meshes, recs, where)
         errors += bad
         got = {u: [e.seq for e in h.entries] for u, h in reg.histories.items()}
         short = [u for u in want if not set(want[u]) <= set(got.get(u, ()))]
@@ -539,6 +544,29 @@ def test_one_damaged_byte_costs_one_object():
         errors = []
         for s, data, one, more in damage_cases(d).values():
             errors += _damaged_all(s, data, one, True) + _damaged_all(s, data, more, False)
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation():
+    """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it), or the step
+    from a newer version: an operation on two objects and a join come back whole or not at all, it is said, and the
+    record is kept."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors = []
+        for s, data, _one, _more in damage_cases(d).values():
+            places = []
+            for start, end, code, _h, step in _scan(io.BytesIO(data), len(data), True):
+                if RTYPE_NAMES[code] != "STEP":
+                    continue
+                at = end - 4 - len(step)
+                for new in [with_encoding(step, 200)] + [step[:i] + bytes([step[i] ^ 0xFF]) + step[i + 1:] for i in range(0, len(step), 4)]:
+                    assert len(new) == len(step)
+                    places.append([(at, new + struct.pack("<I", zlib.crc32(data[start:at] + new)))])
+            assert len(places) > 200, len(places)
+            errors += _damaged_all(s, data, places, True)
         assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -961,6 +989,7 @@ TESTS = [
     test_journal_cut_at_every_byte,
     test_damaged_journal_reads_a_prefix,
     test_one_damaged_byte_costs_one_object, test_a_damaged_key_of_a_position_costs_nothing,
+    test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation,
     test_half_an_operation_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
