@@ -486,7 +486,84 @@ def test_a_jump_leaves_the_user_in_the_mode_they_are_in():
     assert not bad, bad
 
 
+def test_what_an_add_on_answers_while_steps_are_played_is_no_step():
+    """An add-on's handler moves Second at an update while Hindsight writes: with a click, a drag and after a crash.
+    After the crash: the next change, then Ctrl+Z, which takes back that change alone"""
+    write, folder, timers = runtime._goto_history, tempfile.mkdtemp(prefix="hindsight_answer_"), []
+    path = os.path.join(folder, "file.blend")
+
+    def answered(*a):
+        write(*a)
+        with runtime.suspended():
+            bpy.data.objects["Second"].location.x = 5
+            C.view_layer.update()
+    try:
+        for way in ("click", "drag", "crash", "crash, Second active"):
+            with two():
+                C.scene.hindsight.use_global = False
+                if way.startswith("crash"):
+                    bpy.ops.wm.save_as_mainfile(filepath=path)
+                    bpy.data.objects["Ball"].location.x = 3
+                    datarec.finish_operation("Move")
+                    with mock.patch.object(persistence, "_left", lambda: None):
+                        bpy.ops.wm.open_mainfile(filepath=path)
+                    bpy.ops.ed.undo_push(message="Original")
+                    if way != "crash":
+                        C.view_layer.objects.active = bpy.data.objects["Second"]
+                was = steps()
+                with mock.patch.object(runtime, "_goto_history", answered):
+                    if way.startswith("crash"):
+                        with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+                            runtime.show_recovered({v[-1] for v in was.values()})
+                        timers.pop(0)()
+                    else:
+                        if way == "drag":
+                            runtime.begin_drag()
+                            runtime.goto(C, 1, False)
+                        runtime.goto(C, 0)
+                datarec.finish_operation("Select")      # an operator that changes nothing: every object is compared
+                assert steps() == was, f"{way}: {was}, now {steps()}"
+                if way.startswith("crash"):
+                    assert bpy.data.objects["Ball"].location.x == 3
+                    bpy.data.objects["Second"].location.y = 1
+                    bpy.ops.ed.undo_push(message="Move")
+                    datarec.finish_operation("Move")
+                    bpy.ops.ed.undo()
+                    runtime._tick_once()
+                    ball = bpy.data.objects["Ball"]
+                    assert ball.location.x == 3, f"Ctrl+Z after the crash: Ball at {ball.location.x}"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_the_timer_records_nothing_while_the_slider_is_held():
+    """Held still between two moves, with something on screen no step has: recorded there, it cut the steps ahead"""
+    for glob in (True, False):
+        with two():
+            C.scene.hindsight.use_global = glob
+            bpy.ops.object.mode_set(mode="SCULPT")
+            datarec.finish_operation("Toggle Sculpt Mode")      # 4.2 makes its brushes the first time: a step
+            ball, was = bpy.data.objects["Ball"], steps()
+            runtime.begin_drag()
+            with mock.patch.object(datarec, "_operation_running", lambda own=False: not own), \
+                    mock.patch.object(runtime, "DEBOUNCE", -1):
+                runtime.goto(C, 1, False)
+                z0 = ball.data.vertices[0].co.z
+                for z in (z0 + 5, z0):                       # an add-on answers the move, and takes it back
+                    ball.data.vertices[0].co.z = z
+                    ball.data.update()
+                    C.view_layer.update()
+                    runtime._tick_once()
+                assert steps() == was, f"global {glob}, held: {was}, now {steps()}"
+            runtime.goto(C, int(runtime.scrub_info(C)["len"]))
+            bpy.ops.object.mode_set(mode="OBJECT")
+            datarec.finish_operation("Select")
+            assert steps() == was and ball.location.x == 2, f"global {glob}: {was}, now {steps()}, at {ball.location.x}"
+
+
 if __name__ == "__main__":
+    H.run(test_what_an_add_on_answers_while_steps_are_played_is_no_step)
+    H.run(test_the_timer_records_nothing_while_the_slider_is_held)
     H.run(test_a_jump_leaves_the_user_in_the_mode_they_are_in)
     H.run(test_an_object_that_comes_back_has_the_shape_of_the_position)
     H.run(test_what_told_nobody_before_a_jump_is_still_a_step)
