@@ -77,6 +77,23 @@ def test_changed_while_left_out_then_deleted():
         assert scale() == 3, f"scale {scale()}"
 
 
+def test_changed_while_left_out_then_deleted_and_the_slider_dragged_twice():
+    """The global slider as a person moves it (runtime.goto): the size no step has yet becomes one, the next jump writes over it"""
+    with desk() as d:
+        C.scene.hindsight.use_global = True
+        d.change("location")
+        with left_out("Ball"):
+            resize()
+        delete("Ball")
+        for back in (1, 2):
+            runtime.goto(C, size() - back)
+            C.view_layer.update()
+            datarec.flush_pending()
+        h = d.hist("Ball")
+        assert any(3 in map(float, c[1]) for i in range(len(h.entries)) for r in h.step(i).records
+                   for k, c in r.changes.items() if k == "scale"), f"the size is in no step, on screen {scale()}"
+
+
 def test_deleted_while_left_out():
     with desk() as d:
         d.change("location")
