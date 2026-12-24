@@ -5,6 +5,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import datarec, persistence, prefs, runtime
+from hindsight.core import journal
 from hindsight.core.types import SETTINGS
 from tests.test_bl_linked_dup import linked_dup, stroke
 
@@ -175,10 +176,16 @@ def child(form, path):
     os.kill(os.getpid(), signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
 
 
-def killed(form):
+def crash(form):
+    """The file of a Blender that was killed (child)."""
     path, exe = os.path.join(tempfile.mkdtemp(), "killed.blend"), bpy.app.binary_path
     cmd = [exe, "-b", "--factory-startup", "--python", os.path.abspath(__file__), "--"] if exe else [sys.executable, os.path.abspath(__file__)]
     subprocess.run([*cmd, "child", form, path], timeout=100)
+    return path
+
+
+def killed(form):
+    path = crash(form)
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
     bpy.ops.wm.open_mainfile(filepath=path)
@@ -188,6 +195,51 @@ def killed(form):
     for n in "BAB":
         bad[n] = bad.get(n, []) + walk(bpy.data.objects[n], shapes)
     assert not any(bad.values()), f"(asked, stopped at, mesh off by) {bad}"
+
+
+def test_14_a_half_written_note_costs_only_itself():
+    """Killed while the note beside A's first stroke was written: B's stroke before it comes back, and its slider
+    shows only shapes the mesh had."""
+    path = crash("before")
+    record, shapes = persistence.journal_path(path), list(np.load(path + ".npy"))
+    with open(record, "rb") as f:
+        whole = f.read()
+    with open(path, "rb") as f:
+        blend = f.read()
+    with open(record, "rb") as f:
+        start, end, head = next((r[0], r[1], len(r[3])) for r in journal._scan(f, len(whole), True) if b'"made_on"' in r[3])
+    fixed, bad = journal._HEAD.size, {}
+    cuts = [1, fixed - 1, fixed, fixed + head // 2, fixed + head, end - start - 1]
+    for n in (*cuts, end - start):                  # the last one: all of the note, and nothing of the stroke
+        H.fresh()
+        SETTINGS.crash_recovery = "INTERRUPTED"
+        for name, data in ((path, blend), (record, whole[:start + n])):
+            with open(name, "wb") as f:
+                f.write(data)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        a, b = (bpy.data.objects[x] for x in "AB")
+        steps = [len([e for e in getattr(runtime.history_of(o), "entries", ()) if e.meta.get("kind") != "DATA"]) for o in (a, b)]
+        seen = walk(b, shapes[:2]), off(b, shapes[1:2])
+        if steps != [0, 1] or seen != ([], 0):
+            bad[n] = steps, seen
+    assert not bad, f"bytes of the note -> steps of A and B, B's slider: {bad}"
+
+
+def test_13_kept_states_are_packed_once():
+    """The same bytes while nothing kept changed; new ones when a kept state changed in place."""
+    a, b, _c, _shapes = two_lists()
+    blob = runtime.own_to_bytes()
+    h, uid = runtime.history_of(b), runtime.obj_uid(b)
+    assert runtime._kept(uid), "the test needs a kept state"
+    assert runtime.own_to_bytes() is blob, "packed again, and nothing had changed"
+    was = runtime.own_state(uid)
+    runtime.walk_own(h, h.cursor - 1)
+    assert runtime.own_state(uid) is was, "the test needs a state changed in place"
+    again = runtime.own_to_bytes()
+    runtime._OWN_BLOB[:] = None, None
+    assert again != blob and again == runtime.own_to_bytes(), "the file would get the state of before"
+    if runtime.packer is not None:
+        runtime.packer.drain(5)
 
 
 def test_3_after_a_crash():
@@ -284,5 +336,6 @@ if __name__ == "__main__":
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
               test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_3_after_a_crash, test_4_after_a_crash, test_10_the_mesh_was_renamed, test_11_the_mesh_was_purged, test_5_global_moves_the_others,
               test_6_a_step_beside_which_nothing_is_noted, test_7_what_is_written_is_what_was_checked,
-              test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object, test_12_global_history_after_opening_and_a_delete):
+              test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object, test_12_global_history_after_opening_and_a_delete,
+              test_13_kept_states_are_packed_once, test_14_a_half_written_note_costs_only_itself):
         H.run(t)

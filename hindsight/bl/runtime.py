@@ -1104,15 +1104,28 @@ def _mesh_saved(name, n, mu):
     return found[0] if len(found) == 1 else next((me for me in found if me.name == name), None)
 
 
+_OWN_BLOB: list = [None, None]       # what own_to_bytes last wrote: what it was made from, and the blob (an Entry)
+
+
 def own_to_bytes() -> bytes:
     """The kept states for the file, as one step blob: uid -> [history uid, _own_at, _mesh_saved's arguments]. One
-    without a snapshot isn't known."""
+    without a snapshot isn't known. Made again only when something in it changed: every save calls this."""
     saved = {me.session_uid: [me.name, None if me.is_editmode else len(me.vertices), idmap.uid_seen(me)]
              for me in bpy.data.meshes if me.library is None}
     own = {u: _OWN[u] for u in list(_OWN) if _kept(u)}
-    return step_to_bytes(Step(seq=0, label="", mode="OBJECT", target="", time=0.0, kind=DATA, extra={
-        "own": {u: [hid, _own_at(_REG.histories[hid]), saved.get(me)] for u, (hid, _st, me) in own.items()},
-        SNAPSHOTS_KEY: {u: st.to_snapshot() for u, (_hid, st, _me) in own.items() if st is not None}}), effort=0)
+    extra = {u: [hid, _own_at(_REG.histories[hid]), saved.get(me)] for u, (hid, _st, me) in own.items()}
+    states = {u: st for u, (_hid, st, _me) in own.items() if st is not None}
+    # walk_own changes a kept state in place, so its contents are compared
+    key = (extra, {u: (dict(st.counts), st.checksums(), {k: a.dtype.str for k, a in st.light.items()})
+                   for u, st in states.items()})
+    if key != _OWN_BLOB[0]:
+        entry = Entry(step=Step(seq=0, label="", mode="OBJECT", target="", time=0.0, kind=DATA, extra={
+            "own": extra, SNAPSHOTS_KEY: {u: st.to_snapshot() for u, st in states.items()}}))
+        entry.pack()
+        _OWN_BLOB[:] = key, entry
+        if packer is not None and states:
+            packer.queue_recompress([entry])        # smaller when the user is idle, as every full state in the list
+    return _OWN_BLOB[1].to_bytes()
 
 
 def _made_on(obj, uid, st):
