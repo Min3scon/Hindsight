@@ -1042,10 +1042,16 @@ def walk_own(h, pos: int, keep: bool = True) -> None:
     h.cursor = pos
 
 
-def _others_take(ob, uid) -> None:
-    """uid's state was written to a mesh others use: they see it, and record no step for it."""
-    me = ob.data
-    if me is not None and me.users > 1:
+def _shows_mesh_of(st):
+    """An object that uses the mesh st's values name, or None: st is of an object that is gone."""
+    me = idmap.find(st.values.get(("rna", "data"))) if st is not None and st.counts else None
+    return next((o for o in bpy.data.objects if o.data == me), None) if isinstance(me, bpy.types.Mesh) else None
+
+
+def _others_take(ob, uid, me=None) -> None:
+    """uid's state was written to a mesh others use: they see it, and record no step for it. me: uid's object is gone."""
+    me = me or ob.data
+    if me is not None and (ob is None or me.users > 1):
         for o in bpy.data.objects:
             ou = any_uid(o) if o != ob and o.data == me else None
             if ou and ou in _STATES and _STATES[ou].counts:
@@ -2245,6 +2251,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 states[m] = datarec.baseline(other, m)
             elif _scene_history(h):
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
+            elif _own_steps(m) is h and _shows_mesh_of(_STATES.get(m)) is not None:
+                states[m] = _STATES[m]          # #641: deleted, its mesh is still on screen
             continue
         if ob is not None:
             states[m] = ensure_state(ob)
@@ -2277,6 +2285,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             mesh_keys, data_keys = datarec.split_keys(keys)
             if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
                 ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
+            gone = ob is None and st is not None and mesh_keys
+            if gone:                    # #641: deleted, but its steps are of a mesh another object still shows
+                ob, data_keys = _shows_mesh_of(st), {}
             if ob is None or st is None:
                 continue
             if not isinstance(ob, bpy.types.Object):
@@ -2321,6 +2332,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
+                if gone:
+                    _others_take(None, target, ob.data)
                 acc["written"].add(target)
                 if datarec.TOUCHED[0] is not None:
                     datarec.TOUCHED[0].add(target)
