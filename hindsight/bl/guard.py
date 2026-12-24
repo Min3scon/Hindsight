@@ -67,7 +67,7 @@ def last_ok(name):
 def fail(name, exc, where=""):
     text = f"{type(exc).__name__}: {exc}"
     label = LABELS.get(name, name)
-    if name in ("recorder", "datarec") or name.startswith("adapter:") or where.startswith("could not record"):
+    if where != "apply" and (name in ("recorder", "datarec") or name.startswith("adapter:") or where.startswith("could not record")):
         with contextlib.suppress(Exception):    # a change can be missing now: never without a word
             from . import runtime
             runtime.tell(LOST_TEXT.format(label))

@@ -1414,6 +1414,9 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+NOT_SHOWN_TEXT = "Hindsight could not show this step on '{}': it stays as it was. No step is lost."
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1430,6 +1433,7 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+                rt.tell(NOT_SHOWN_TEXT.format(idb.name))
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()

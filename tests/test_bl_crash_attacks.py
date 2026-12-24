@@ -13,7 +13,7 @@ from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, guard, joinsep, persistence, prefs, runtime
+from hindsight.bl import adapters, datarec, guard, joinsep, persistence, prefs, runtime
 from hindsight.core.history import History
 from hindsight.core.types import SETTINGS
 from tests import test_bl_crash_objects as T
@@ -133,13 +133,16 @@ def test_two_real_crashes_without_an_error():
 
 
 # ------------------------------------------------------------------ attacks
-def broken(names, at=3):
-    """Another error: step `at` of these objects can't be read, on the disk or in memory."""
+def broken(names, at=3, reached=None):
+    """Another error: step `at` of these objects can't be read, on the disk or in memory. With a list no error is raised
+    (the slider stops before the step) and each time is noted there."""
     real = History.step
 
     def step(h, i):
         ob = runtime.find_object(h.members[0]) if h.members else None
         if i == at and ob is not None and ob.name in names:
+            if reached is not None:
+                return reached.append(i)
             raise ValueError("planted: unreadable")
         return real(h, i)
     return mock.patch.object(History, "step", step)
@@ -379,6 +382,121 @@ def test_a_change_of_another_object_puts_no_wall_behind_steps_that_wait():
         assert h.waits and h.stuck is None and runtime.use_global()
         T.strokes(bpy.data.objects["B"], 1)
         assert len(h.entries) == n and h.waits, (n, len(h.entries), h.waits)
+
+
+def test_a_value_a_jump_cannot_put_back_is_told_as_it_is():
+    """Nothing was being recorded, so nothing "may not be recorded": the object just didn't follow."""
+    H.fresh()
+    datarec.set_file_tracked(True)
+    ob, told, said = H.make_mesh(300, name="A"), runtime._TOLD, []
+    bpy.context.view_layer.objects.active = ob
+    datarec.commit("Add")
+    ob.location.x = 2
+    bpy.context.view_layer.update()
+    datarec.commit("Move")
+    h = runtime.history_of(ob)
+    n = len(h.entries)
+    told[:] = "", 0.0, False
+    try:
+        with mock.patch.object(type(adapters.ADAPTERS["rna"]), "write", side_effect=ValueError("planted")), \
+                mock.patch.object(runtime.log, "warn", said.append):
+            runtime.goto(bpy.context, n - 1)
+        assert (ob.location.x, len(h.entries), h.cursor) == (2, n, n - 1)
+        assert told[0] == "Hindsight could not show this step on 'A': it stays as it was. No step is lost." and told[2], told
+        assert not [x for x in said if "may not be recorded" in x], said
+    finally:
+        guard.reset()
+        told[:] = "", 0.0, False
+
+
+# ------------------------------------------------------------------ the single nets, each on its own
+def waiting(name, at):
+    """The history of a new object with 5 steps; those after `at` wait, as after a crash."""
+    ob = H.make_mesh(300, name=name)
+    T.strokes(ob, 5)
+    h = runtime.history_of(ob)
+    assert len(h.entries) == 5
+    runtime._goto_history(h, at, True)
+    h.waits = h.entries[at]
+    return h
+
+
+def test_steps_no_memory_can_play_go_on_waiting_after_a_crash():
+    H.fresh()
+    runtime.set_global(bpy.context, True)
+    a, b = waiting("A", 2), waiting("B", 2)
+    first, reached = a.entries[2], []
+    with broken("A", 3, reached):
+        runtime.after_recovered(b, force=True)
+    assert reached and not b.future_count()
+    assert (a.cursor, len(a.entries), a.waits is first, a.stuck) == (2, 5, True, None), (a.cursor, len(a.entries), a.waits)
+
+
+def test_a_change_elsewhere_leaves_what_cannot_be_shown_after_a_crash():
+    H.fresh()
+    runtime.set_global(bpy.context, True)
+    a, b = waiting("A", 2), waiting("B", 2)
+    first = a.stuck = a.waits
+    a._span = None
+    runtime.after_recovered(b, force=True)
+    assert not b.future_count()
+    assert (a.cursor, len(a.entries), a.stuck is first) == (2, 5, True), (a.cursor, len(a.entries), a.stuck)
+
+
+def test_the_first_that_waits_stays_the_first_after_a_crash():
+    H.fresh()
+    h = waiting("A", 2)
+    runtime._wait_for({h.entries[4].seq})
+    assert h.waits_at() == 2, h.waits_at()
+    h.waits = False
+    runtime._wait_for({h.entries[4].seq})
+    assert h.waits_at() == 4, h.waits_at()
+
+
+def test_the_object_goes_back_to_the_saved_step_after_a_crash():
+    H.fresh()
+    h = waiting("A", 5 - 1)
+    runtime._goto_history(h, 5, True)
+    runtime._leave_as_saved(h, 2)
+    assert (h.cursor, len(h.entries), h.waits_at()) == (2, 5, 2) and h.stuck is h.entries[2], (h.cursor, len(h.entries))
+
+
+def test_one_that_fails_does_not_end_the_jump_after_a_crash():
+    H.fresh()
+    runtime.set_global(bpy.context, True)
+    a, b = waiting("A", 3), waiting("B", 3)
+    a.waits = b.waits = False
+    failed = set()
+    with T.failing("A"):
+        runtime.goto(bpy.context, len(runtime._groups(runtime._visible_uids())), failed=failed)
+    assert failed == {a} and (a.cursor, b.cursor) == (3, 5), (failed, a.cursor, b.cursor)
+
+
+def test_a_history_without_members_does_not_hide_the_lost_after_a_crash():
+    H.fresh()
+    h = waiting("A", 2)
+    seqs = {e.seq for e in h.entries[2:]}
+    runtime.reg().create("left behind").members = []
+    bpy.data.objects.remove(bpy.data.objects["A"])
+    assert runtime.say_nowhere(seqs, True) == seqs
+
+
+def test_a_playback_that_stops_halfway_goes_back_after_a_crash():
+    """No error, only a step in the middle that can't be read: the object is as saved, not between two."""
+    reached = []
+    with mock.patch.object(T, "__file__", os.path.abspath(__file__)):
+        path = T.crash("hard")
+    with broken("A", 3, reached):
+        T.opened(path)
+    h = runtime.history_of(bpy.data.objects["A"])
+    assert reached and h.stuck is h.entries[2] and h.cursor == 2, (reached, h.cursor, h.waits_at(), len(h.entries))
+
+
+def test_a_playback_that_never_began_leaves_the_steps_waiting_after_a_crash():
+    with mock.patch.object(runtime, "bridge_paused", side_effect=ValueError("planted")) as planted:
+        T.opened(W.left("kept"))
+    left = [h for h in runtime.reg().all() if h.future_count()]
+    assert planted.called and left and all(h.stuck is h.waits is h.entries[h.cursor] for h in left), [h.waits for h in left]
 
 
 if __name__ == "__main__":
