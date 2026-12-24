@@ -752,8 +752,9 @@ def test_replay_after_save():
         n = replay(rec, records)
         assert n == 5, n
         hr = rec.histories["H1"]
-        assert len(hr.entries) == 7, len(hr.entries)
-        expect = steps + tail[:2]
+        # the cut belongs to the step that was cut off with it: what it was to replace stays (#637)
+        assert len(hr.entries) == 8, len(hr.entries)
+        expect = steps + tail
         assert all(_steps_equal(e.load(), s) for e, s in zip(hr.entries, expect))
         assert hr.cursor == 5, "cursor must stay at the saved value"
         assert hr.recovered_cursor == 6
@@ -869,20 +870,31 @@ def test_replay_keeps_the_saved_state_through_drops():
 
 
 def test_replay_stops_where_the_saved_state_is_left_behind():
-    """D78, D79: a step recorded below the saved cursor, or after the history was cleared somewhere
-    else, starts from a mesh the file doesn't hold. The history keeps what it had; the rest is counted."""
+    """D79: a step recorded after the history was cleared somewhere else starts from a mesh the file doesn't hold. The
+    history keeps what it had; the rest is counted. One recorded below the saved cursor can be reached, back through the
+    file's own steps (#637, D78 said it can't): it is in h.branch, unless steps were dropped there."""
     from hindsight.core.persist import replay
     reg, h = _saved_history(5, 5)
     n = replay(reg, [("CURSOR", {"hist": "H1", "cursor": 2}, b""), ("TRUNC", {"hist": "H1", "keep": 2}, b""),
                      _step_rec(6, 2), _step_rec(7, 3), ("DROP", {"hist": "H1", "n": 1}, b""),
                      ("CURSOR", {"hist": "H1", "cursor": 3}, b"")])
     assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 5, (_seqs(h), h.cursor)
-    assert reg.replay_report == {"stopped": {"H1": 2}} and n == 2, (reg.replay_report, n)
+    assert reg.replay_report == {"stopped": {"H1": 2}} and n == 5, (reg.replay_report, n)
     assert reg.next_seq == 8, "numbers of steps left out are never given again"
     # the same without a TRUNC record (a STEP below the cursor replaces what follows)
     reg, h = _saved_history(5, 4)
     replay(reg, [_step_rec(6, 3)])
-    assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 4 and reg.replay_report == {"stopped": {"H1": 1}}
+    assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 4 and reg.replay_report == {"stopped": {}}
+    assert h.branch[0] == 3 and [e.seq for e in h.branch[1]] == [1, 2, 3, 6], h.branch
+    # the person left without saving: not followed, and counted
+    reg, h = _saved_history(5, 4)
+    replay(reg, [_step_rec(6, 3)], follow=False)
+    assert _seqs(h) == [1, 2, 3, 4, 5] and h.branch is None and reg.replay_report == {"stopped": {"H1": 1}}
+    # a cut that is all the person did counts, one whose step never came doesn't
+    for alone, want in ((True, [1, 2, 3, 4]), (False, [1, 2, 3, 4, 5])):
+        reg, h = _saved_history(5, 4)
+        replay(reg, [("TRUNC", {"hist": "H1", "keep": 4, "alone": alone}, b"")])
+        assert _seqs(h) == want, (alone, _seqs(h))
     # at the saved cursor itself: only steps ahead of the saved state go
     reg, h = _saved_history(5, 4)
     replay(reg, [_step_rec(6, 4)])

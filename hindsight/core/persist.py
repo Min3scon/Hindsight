@@ -779,7 +779,7 @@ def _group(e) -> int:
         return e.seq
 
 
-def replay(reg, records: list) -> int:
+def replay(reg, records: list, follow: bool = True) -> int:
     """Apply journal records after the last SAVE onto reg. Returns records applied.
 
     Never touches meshes. The file on disk holds every mesh as it was at the last save, so each
@@ -793,11 +793,13 @@ def replay(reg, records: list) -> int:
       leading to the saved state (#637). The saved mesh gets there by going back through those steps, so
       the history keeps them and what the session went on with is in ``h.branch``, for the caller to
       take (persistence._take_branches, which writes META "branch"; not taken, a "resync" ends it with
-      the next step). Dropping steps or a clear or join on such a branch isn't followed: ``stopped``.
+      the next step). Dropping steps or a clear or join on such a branch isn't followed, and without ``follow``
+      (the person left without saving) no branch is: ``stopped``.
     - The session cleared the history while it stood somewhere else than at the saved state. Nothing
       recorded from there on can be reached from the saved mesh: that history stops being replayed
       (``stopped``) and stays empty.
-    - A cut (TRUNC) counts from the next step on: a crash between the two leaves the steps it cut.
+    - A cut (TRUNC) counts from the next step on: a crash between the two leaves the steps it cut. One that is
+      all the person did ("alone") counts by itself.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -965,6 +967,8 @@ def replay(reg, records: list) -> int:
             settle(h)
             keep = max(0, int(header.get("keep", len(h.entries)))) + skew.get(uid, 0)
             cuts[uid] = min(keep, cuts.get(uid, keep))
+            if header.get("alone"):
+                cut_all()
         elif rtype == "DROP":
             if not uid:
                 continue
@@ -1086,6 +1090,13 @@ def replay(reg, records: list) -> int:
             del reg.by_object[m]
         elif m not in h.members:
             h.members.append(m)
+    for u, (at, v) in offered.items():               # a branch nobody took yet
+        if u not in filed and u not in stopped:
+            filed[u] = (at, view(reg.histories[u]))
+            show(reg.histories[u], v)
+    if not follow:
+        for u in list(filed):
+            off_branch(reg.histories[u])
     # One operation is one global position: no history keeps a step of an operation that lost a step
     # elsewhere, nor what comes after it (its later steps start from that step's result). Steps of the
     # file's state (before the cursor) are never touched: an operation is either all in the file or not.
@@ -1094,19 +1105,18 @@ def replay(reg, records: list) -> int:
         for h in reg.histories.values():
             for i in range(h.cursor, len(h.entries)):
                 if _group(h.entries[i]) in left_ops:
-                    cut = h.entries[i:]
-                    more.update(_group(e) for e in cut)
+                    gone = h.entries[i:]
+                    more.update(_group(e) for e in gone)
                     h.entries = h.entries[:i]
-                    stopped[h.uid] = stopped.get(h.uid, 0) + len(cut)
+                    stopped[h.uid] = stopped.get(h.uid, 0) + len(gone)
                     _clamp_hist(h)
                     break
         if not more - left_ops:
             break
         left_ops |= more
     for u, (at, v) in filed.items():
-        offered[u] = (at, view(reg.histories[u]))
+        entries, _cursor, mt, unknown = view(reg.histories[u])
         show(reg.histories[u], v)
-    for u, (at, (entries, _cursor, mt, unknown)) in offered.items():
         reg.histories[u].branch = (at, entries, mt, unknown)
     reg.replay_report ={"stopped": {u: n for u, n in stopped.items() if n}}
     if max_seq is not None and reg.next_seq <= max_seq:

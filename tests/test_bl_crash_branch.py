@@ -77,11 +77,50 @@ def crashes(tag, *sessions):
     return path
 
 
-def back(path, want=None):
-    """The file, opened again, has the steps it had, each with its shape."""
+class Window:
+    """bpy as persistence sees it with a window; there, the steps are shown in a timer (show_recovered)."""
+    app = type("app", (), {"background": False, "__getattr__": lambda self, k: getattr(bpy.app, k)})()
+
+    def __getattr__(self, k):
+        return getattr(bpy, k)
+
+
+def opened(path):
+    persistence.bpy, show = Window(), runtime.show_recovered
+    runtime.show_recovered = lambda seqs: None
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path)
+    finally:
+        persistence.bpy, runtime.show_recovered = bpy, show
+
+
+def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
+    path = crashes("script", "sA sA sA save 1 sA")
     with open(path + ".state", "rb") as fh:
         was, known = pickle.load(fh)
+    ob = lambda: bpy.data.objects["A"]
+    bpy.ops.wm.open_mainfile(filepath=path)                 # in the background: a render
+    H.assert_same(H.snapshot(ob()), known[3], "as saved")
+    assert state()["A"] == [1, 2, 3], state()
+    opened(path)                                            # then in a window
+    assert state() == was, (state(), was)
+    path = crashes("script_saves", "sA sA sA save 1 sA")
     bpy.ops.wm.open_mainfile(filepath=path)
+    bpy.ops.wm.save_mainfile()                              # a script saves: the scene as it was, after the new stroke
+    H.assert_same(H.snapshot(ob()), known[3], "as saved, by the script")
+    bpy.ops.wm.open_mainfile(filepath=path)
+    h = runtime.history_of(ob())
+    assert state()["A"][:2] == was["A"] and h.cursor == len(h.entries) == 3, (state(), h.cursor)
+    H.assert_same(H.snapshot(ob()), known[3], "opened again")
+    runtime._goto_history(h, 2, True)
+    H.assert_same(H.snapshot(ob()), known[was["A"][1]], "the new stroke")
+
+
+def back(path, want=None):
+    """The file, opened again in a window, has the steps it had, each with its shape."""
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    opened(path)
     assert state() == (want or was), f"{state()}, before the crash {was}"
     assert not R.notes(), R.notes()
     for name in NAMES:

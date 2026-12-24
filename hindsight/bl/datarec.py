@@ -1388,7 +1388,7 @@ def _apply_continued(h, st, uid, step, records) -> None:
     at = len(h.entries) - 1
     for r in records:
         st.apply_record(r, True)
-    rt._journal("TRUNC", {"hist": h.uid, "keep": at})
+    rt._journal("TRUNC", {"hist": h.uid, "keep": at, **({} if step.records else {"alone": True})})
     if step.records:
         h.entries[-1] = Entry(step)
         entry = h.entries[-1]

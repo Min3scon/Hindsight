@@ -1164,7 +1164,7 @@ def confirm_truncate(obj) -> int:
     at = h.cursor
     n = len(h.truncate_future())
     if n:
-        _journal("TRUNC", {"hist": h.uid, "keep": at})
+        _journal("TRUNC", {"hist": h.uid, "keep": at, "alone": True})
     tag_redraw_all()
     return n
 
@@ -3246,12 +3246,34 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     for x in hists:
+        if x.branch is not None:
+            branch_in_memory(x)
         x.waits = False
         try:
             n += commit_paused(x, label or "Change", True)
         finally:
             x.waits = x.future_count() > 0
     return n
+
+
+def branch_in_memory(h) -> None:
+    """#637: what the interrupted session went on with replaces the file's steps, and the scene stays as it was saved: a
+    change, or a save by a script, goes after them (commit_paused). Fails with everything as it was."""
+    from . import joinsep
+    states = {m: ensure_state(o) for m in h.members if (o := find_object(m)) is not None}
+    was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+    try:
+        h.goto(h.branch[0], states, join_hook=joinsep.join_states)
+        if h.cursor != h.branch[0]:
+            raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
+    except Exception:
+        h.cursor = was
+        for m, (snap, values) in kept.items():
+            states[m].set_snapshot(snap)
+            states[m].values = values
+        raise
+    h.take_branch()
+    _journal("META", {"hist": h.uid, "branch": True})
 
 
 def commit_paused(h, label="Changes While Off", always=False) -> int:
@@ -3299,6 +3321,8 @@ def bridge_paused(hists) -> int:
     the objects."""
     n = 0
     for h in hists:
+        if h.branch is not None:
+            branch_in_memory(h)
         if h.waits and h.enabled and any(_changed_while_paused(o, m) for m in h.members if (o := find_object(m))):
             n += after_recovered(h)
         if h.enabled or not h.entries:

@@ -1014,7 +1014,10 @@ def _folder_message(path) -> None:
 
 
 def _left() -> None:
-    """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash."""
+    """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash.
+    A script in the background that only read a crashed file says nothing: its steps wait for the next window (#637)."""
+    if bpy.app.background and any(h.waits for h in runtime._REG.all()):
+        return
     if _J["journal"] is not None and not _J["journal"].closed:
         runtime._journal("META", {"left": True})
 
@@ -1221,24 +1224,29 @@ def _report_load(reg) -> None:
                          f"it is saved as format {persist.FORMAT_VERSION} from now on")
 
 
-def _take_branches(reg, crashed: bool, steps: dict) -> set:
+def _take_branches(reg, steps: dict) -> set:
     """#637: the last session went back past the saved state and went on from there: the mesh goes back through the
-    file's steps to that place, and what the session made there replaces them, as it did then. Returns the steps left
-    out: the person didn't save on purpose, or the mesh can't go back (not there, or changed without Hindsight: more
-    than its `steps` now)."""
+    file's steps to that place, and what the session made there replaces them, as it did then. In the background the scene
+    stays as it was saved and they wait (#496). Returns the steps left out: the mesh can't go back (not there, or changed
+    without Hindsight: more than its `steps` now)."""
     left, reg.replay_report = set(), {"stopped": {}}
     for h in reg.all():
         if h.branch is None:
             continue
-        (at, entries, mt, unknown), h.branch = h.branch, None
-        go = crashed and len(h.entries) == steps.get(h.uid)
+        go = len(h.entries) == steps.get(h.uid)
+        if go and bpy.app.background:
+            h.waits = True
+            continue
+        at, entries, _mt, _unknown = branch = h.branch
+        h.branch = None
         try:
             if go:
                 runtime._goto_history(h, at, True)
         except Exception as e:
             guard.fail("loading", e, "could not go back to where the interrupted session went on")
         if go and h.cursor == at:
-            h.entries, h.morph_target, h.unknown = entries, mt, unknown
+            h.branch = branch
+            h.take_branch()
             runtime._journal("META", {"hist": h.uid, "branch": True})
         else:
             had = {e.seq for e in h.entries}
@@ -1383,8 +1391,8 @@ def on_load_post(*args) -> None:
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
-                    persist.replay(reg, recs)
                     crashed = False if _was_left(recs) else True if _J["sure"] else None
+                    persist.replay(reg, recs, follow=crashed is not False or bpy.app.background)
                     back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch or ((), ()))[1])} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
@@ -1463,7 +1471,7 @@ def on_load_post(*args) -> None:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
-        back -= _take_branches(reg, crashed is not False, steps)
+        back -= _take_branches(reg, steps)
         if back and bpy.app.background:
             runtime.keep_recovered(back)
         elif back and crashed:

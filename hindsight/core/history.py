@@ -202,6 +202,10 @@ class History:
         self.branch = None      # (position, entries, morph target, unknown) the session went on with below the file's state (#637)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
+    def take_branch(self) -> None:
+        """The interrupted session's steps, from where it went on (#637). For an object that is there again."""
+        (self.cursor, self.entries, self.morph_target, self.unknown), self.branch, self._span = self.branch, None, None
+
     def __len__(self) -> int:
         return len(self.entries)
 
