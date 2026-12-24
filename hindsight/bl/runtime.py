@@ -911,6 +911,11 @@ def edit_steps_on(obj) -> bool:
         return False
 
 
+def _takes_strokes(o) -> bool:
+    """False: commit(o) records no stroke (Multires), so a stroke on another user of its mesh would be lost."""
+    return not multires.active(o) and not _blocking(o)
+
+
 def _shared_owner(obj, uid):
     """D104: the object whose history records obj's mesh when obj shares it with others (a linked
     duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
@@ -921,7 +926,7 @@ def _shared_owner(obj, uid):
     h = _REG.history_for(uid)
     if h is not None and h.members and h.members[0] != uid:
         o = find_object(h.members[0])
-        if o is not None and o.data == me:
+        if o is not None and o.data == me and _takes_strokes(o):
             return o, h.members[0]
     if h is not None and any(e.target == uid for e in h.entries):
         return None                       # obj records this mesh itself
@@ -931,7 +936,7 @@ def _shared_owner(obj, uid):
             continue
         ou = obj_uid(o)
         ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled:
+        if ho is None or not ho.entries or ou in _REG.disabled or not _takes_strokes(o):
             continue
         key = (o.name,)
         if best is None or key < best[0]:

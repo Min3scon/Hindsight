@@ -96,7 +96,7 @@ def test_make_single_user_leaves_the_shared_history():
     check_every_position(a, states)
 
 
-def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
+def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False, multires=False):
     """#597, the clicks: Global history on, a head, Alt+D and move the linked copy away, move it up, one stroke on it
     in Sculpt Mode, back to Object Mode, the slider to every position. All of these are steps. Every position is the
     mesh as it was then, and one stroke is one step."""
@@ -132,6 +132,10 @@ def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
         n = after("Rename")
         bpy.ops.transform.translate(value=(0, 0, 1))
         assert after("Move") == n + 1, f"the move is a step: {what}"
+    if multires:                                    # the copy can't record the stroke then: the head does
+        bpy.data.objects["B"].modifiers.new("Multires", "MULTIRES")
+        bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+        after("Multires")
     ob = bpy.data.objects[on]
     H.enter(ob, "OBJECT")
     n = after("Select")
@@ -173,7 +177,7 @@ def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
 SPIKES = {
     "global": {}, "own_slider": {"glob": False}, "on_the_original": {"on": "A"}, "two_strokes": {"strokes": 2},
     "three_users": {"users": 3}, "three_users_middle": {"users": 3, "on": "B", "strokes": 2},
-    "edit_mode": {"mode": "EDIT"}, "reopened": {"reopen": True}, "own_slider_reopened": {"glob": False, "reopen": True},
+    "edit_mode": {"mode": "EDIT"}, "multires_copy": {"on": "A", "multires": True}, "reopened": {"reopen": True}, "own_slider_reopened": {"glob": False, "reopen": True},
 }
 
 
