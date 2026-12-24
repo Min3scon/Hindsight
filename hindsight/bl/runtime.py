@@ -1918,6 +1918,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         finally:                            # also when it failed on the way: what moved is one undo step
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
             if final:
+                datarec.refresh_mesh_users(jumped=True)    # an edit straight after it is of the mesh there now (#499)
                 _push_jump(acc, acc["vb"], acc["va"])
     pos = max(0, min(int(pos), len(h.entries)))
     lo, hi = h.reach()
@@ -2169,6 +2170,7 @@ def _goto_there(context, pos: int, final: bool, compared: bool) -> None:
             if acc is not None:
                 acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
                 if final:
+                    datarec.refresh_mesh_users(jumped=True)    # as in _jump
                     _push_jump(acc, acc["vb"], acc["va"])
             _reenter_edit(context, held)
 
@@ -2343,6 +2345,41 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
+def _mesh_of_its_place(uid: str, final: bool, acc: dict) -> None:
+    """An object the jump brought back has the mesh it was deleted with: it gets its position's, also when its own
+    cursor didn't move (the values: datarec._at_their_steps). Before the mesh users are read again: that takes the mesh
+    on screen for the state."""
+    ob, st, h = find_object(uid), _STATES.get(uid), _REG.history_for(uid)
+    if ob is None or st is None or h is None or not st.counts or not h.seen(uid) or not h.enabled or h.held() \
+            or h.off or is_excluded(ob) or datarec.mesh_owned_elsewhere(ob):
+        return                              # (never seen there: the state can be of another mesh too)
+    if idmap.find(st.values.get(("rna", "data")) or "") != ob.data:
+        return                              # not the mesh of its place: what is in it is that one's own
+    ptr = ob.data.as_pointer()
+    if datarec._MESH_OF.get(uid, ptr) != ptr:       # D230: a change of mesh that is read from the mesh was crossed while
+        return              # the object was deleted: the state is still the other mesh's, and is read again at the end
+    # right as it came when it was seen here, or at a place with no step of the mesh and no change of mesh between
+    # (a place can have been seen with two meshes, and the state can be the other one)
+    snap, lo, hi = read_mesh_snapshot(ob), h.cursor, h.cursor
+    now = MeshState(snap.counts, snap.arrays)
+
+    def same(e):
+        return e.target != uid or e.meta.get("kind") == DATA and not (e.meta.get("extra") or {}).get("mesh")
+    while lo and same(h.entries[lo - 1]):
+        lo -= 1
+    while hi < len(h.entries) and same(h.entries[hi]):
+        hi += 1
+    if any(h.fits(uid, p, now) for p in range(lo, hi + 1)):
+        return
+    try:
+        h.check(uid, st)
+    except WrongBase:                       # only this object stays as it came
+        log.warn(WRONG_BASE_TEXT.format(name=ob.name))
+        return
+    h.loose.add(uid)                        # written whole
+    _goto_history(h, h.cursor, final, acc)
+
+
 def global_goto(context, g: int, final: bool = True, compared: bool = False) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
@@ -2376,6 +2413,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         _reenter_edit(context, held)
         return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
+    datarec.CAME.clear()
     try:
         for hid, cur in moves:
             h = _REG.histories.get(hid)
@@ -2385,8 +2423,14 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
             if find_object(u) is not None:      # a later history of this jump brought it back
                 del acc["unwritten"][u]
                 _goto_history(h, h.cursor, final, acc)
+        if datarec.CAME:                        # the mesh they use first, then what is in it
+            acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+            for m in dict.fromkeys(datarec.CAME):
+                _mesh_of_its_place(m, final, acc)
     finally:                                # also when one failed: the histories before it have moved
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
+        if final:
+            datarec.refresh_mesh_users(jumped=True)    # an edit straight after it is of the mesh there now (#499)
         if final and pre is not None:
             _push_jump(acc, pre, _recorded_values())
         _reenter_edit(context, held)

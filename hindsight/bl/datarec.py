@@ -335,7 +335,7 @@ def capture(idb) -> dict:
 _KEYS: dict = {}
 
 
-def refresh_mesh_users() -> None:
+def refresh_mesh_users(jumped: bool = False) -> None:
     """Which tracked object records each mesh (to see Object Mode changes to it). D39: a mesh shared
     by linked duplicates (Alt+D) is recorded once, by its owner: the object that recorded it first
     (kept while it uses the mesh, but given back to one whose steps are before its cursor, D187),
@@ -343,6 +343,11 @@ def refresh_mesh_users() -> None:
     only its own object data, and an object that becomes the owner starts from its mesh as it is (as
     the owner recorded it when the owner is gone, D189)."""
     with idmap.frame():
+        # jumped: only where the jump left an object with a mesh nobody records (a change of mesh crossed). An owner
+        # that is gone keeps its mesh: it comes back with the slider, and its steps go on from its state (D44)
+        if jumped and not any(isinstance(ob := idmap.find(u), bpy.types.Object) and ob.type == "MESH" and ob.data is not None
+                              and ob.data.as_pointer() not in _MESH_OWNER for u in tracked_uids()):
+            return
         _refresh_mesh_users()
 
 
@@ -1479,7 +1484,11 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                 baseline(ob, u)
     if TOUCHED[0] is not None:
         TOUCHED[0].update((idmap.uid_of(idb), *away))
+    CAME.extend(away)
     _at_their_steps(away)
+
+
+CAME: list = []      # uids of the objects this move of a jump has brought back (runtime.global_goto empties it)
 
 
 def _at_their_steps(uids) -> None:

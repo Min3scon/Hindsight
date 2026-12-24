@@ -23,7 +23,7 @@ SHAPES = [0]
 KINDS = ("move", "scale", "dup", "delete", "join", "stroke", "parent", "scene", "undo", "undo", "redo")
 SEVERAL = ("undo", "undo 2", "undo 2", "undo 3", "redo", "redo 2")
 MESHES = ("move", "stroke", "mesh", "subdivide", "delete")
-KNOWN = 21          # of test_undo_of_several_at_once_ends_at_the_place_it_shows
+KNOWN = 20          # of test_undo_of_several_at_once_ends_at_the_place_it_shows
 
 
 def steps():
@@ -941,8 +941,10 @@ if __name__ == "__main__":
     H.run(test_the_slider_keeps_every_step_after_undo_brought_back_an_object_that_changed_mesh)
     H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_an_edit_after_several_undos_of_a_deleted_object_cuts_only_what_was_undone)
+    H.run(test_several_entries_at_once_are_told_once_as_in_blender)
     H.run(test_undo_of_several_at_once_ends_at_the_place_it_shows)
     H.run(test_an_edit_after_undo_over_a_change_of_mesh_starts_from_the_mesh_on_screen)
+    H.run(test_a_state_is_never_written_in_part_into_a_mesh_of_other_counts)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
     H.finish()
