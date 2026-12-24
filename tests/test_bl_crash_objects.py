@@ -12,6 +12,7 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, idmap, persistence, prefs, runtime
+from hindsight.core import journal
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
 from tests.test_bl_first_crash import plain, python
@@ -101,6 +102,11 @@ def child(role, path):
         assert datarec.commit("Change"), "nothing recorded: proves nothing"
     for ob in done:
         strokes(ob)
+    if role == "carried":               # another add-on copies A's custom properties to C, its id with them
+        c[idmap.UID_PROP] = a[idmap.UID_PROP]
+        runtime.history_of(c)           # the panel looks at it
+        assert idmap._session[c.session_uid] == a[idmap.UID_PROP], "nobody knows C by A's id: proves nothing"
+        strokes(a)
     with open(path + ".shapes", "wb") as fh:
         pickle.dump({name[ob]: H.snapshot(ob) for ob in (a, b, c)}, fh)
     persistence.current_journal().flush()
@@ -116,6 +122,10 @@ def crash(role):
     p = python(os.path.abspath(__file__), "child", role, path)
     wait_for(path + ".ready", p)
     kill(p)
+    named = {}              # whichever of two with one id finds the steps first, the record may not name both
+    for rec in journal.headers(persistence.journal_path(path)):
+        for u, name in (rec[1].get("ids") or {}).items():
+            assert named.setdefault(u, name) == name, f"the crash record gives {u} to {named[u]} and {name}"
     return path
 
 
@@ -187,6 +197,10 @@ def test_two_objects_swapped_their_names():
 
 def test_a_copy_that_carried_its_originals_id():
     every_object("copy", {"A2": (2, 2), "B": (1, 1)}, 2)
+
+
+def test_another_object_carries_the_id_of_the_one_that_was_sculpted():
+    every_object("carried", {"A": (4, 4), "B": (1, 1), "C": (0, 0)}, 4)
 
 
 def test_a_lamp_and_a_material_first_changed_after_the_save():

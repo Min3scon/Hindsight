@@ -7,6 +7,8 @@ time Hindsight looks it up (`claim`). Lookups go through a small cache of (colle
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
+
 import bpy
 
 from ..core.registry import new_uid
@@ -30,6 +32,7 @@ _owner: dict = {}        # uid -> as_pointer() of the datablock that owns it thi
 # operator) isn't in that step: restore_after_undo() puts the ids back.
 _session: dict = {}
 _fresh: dict = {}        # the part of _session given() hasn't handed out yet
+_owns: dict = {}         # _owner with the session_uid in place of the pointer
 
 
 def note(idb, u) -> None:
@@ -46,9 +49,16 @@ def note(idb, u) -> None:
 
 
 def given(everything: bool) -> dict:
-    """session_uid -> id, for a crash record that goes by names (#592): all of this session, or those since the last call."""
-    out = dict(_session if everything else _fresh)
-    _fresh.clear()
+    """session_uid -> id, for a crash record that goes by names (#592): all of this session, or those since the last call.
+    Of datablocks that carry one id only its owner; the others wait until they have one of their own (#607)."""
+    n = Counter(_session.values())
+    out = {}
+    for s, u in list((_session if everything else _fresh).items()):
+        if _owns.get(u) == s or u not in _owns and n[u] == 1:
+            out[s] = u
+            _fresh.pop(s, None)
+        else:
+            _fresh[s] = u
     return out
 
 
@@ -153,6 +163,7 @@ def restore_after_undo() -> int:
     if n:
         _cache.clear()
         _owner.clear()
+        _owns.clear()
     return n
 
 
@@ -173,6 +184,7 @@ def uid_of(idb, create: bool = False) -> str | None:
         except Exception:
             return None
         _owner[u] = idb.as_pointer()
+        _owns[u] = idb.session_uid
         note(idb, u)
         return u
     note(idb, u)
@@ -214,14 +226,17 @@ def _claim(idb, ptr):
     owner = _owner.get(u)
     if owner is None or owner == ptr:
         _owner[u] = ptr
+        _owns[u] = idb.session_uid
         return u
     if any(x.as_pointer() == owner for x in _all_with(u)):
         nu = new_uid()
         idb[UID_PROP] = nu
         _owner[nu] = ptr
+        _owns[nu] = idb.session_uid
         note(idb, nu)
         return nu
     _owner[u] = ptr              # the old owner is gone (deleted, or undo rebuilt it)
+    _owns[u] = idb.session_uid
     return u
 
 
@@ -344,6 +359,7 @@ def forget(session: bool = False) -> None:
     session ids (a new file, or Hindsight's data removed from this one)."""
     _cache.clear()
     _owner.clear()
+    _owns.clear()
     if session:
         _session.clear()
         _fresh.clear()

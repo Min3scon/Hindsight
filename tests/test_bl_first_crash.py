@@ -387,7 +387,7 @@ def test_ids_are_no_steps_and_are_written_in_turn():
     ids = ("META", {"ids": {"u": ["objects", "x"]}, "s": "a"}, b"")
     assert persistence._since_save([("SAVE", {}, b""), ids]) == []
     order = mock.Mock()
-    with mock.patch.dict(persistence._J, bare={"names": {1: ["objects", "x"]}}, told=False), \
+    with mock.patch.dict(persistence._J, bare={"names": {"objects": {1: "x"}}}, told=False), \
             mock.patch.object(idmap, "given", return_value={1: "u"}), \
             mock.patch.object(persistence, "drain_journal_writer", order.drain):
         persistence._tell_ids(order)
