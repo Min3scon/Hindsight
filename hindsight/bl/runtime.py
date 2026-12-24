@@ -2325,10 +2325,10 @@ HELD_TEXT = "{why}. The steps from there on stay in the file, and your change is
 def keep_ahead(h) -> None:
     """#643: called before a change is recorded into h. A step ahead that can't be read is never cut: all of them stay,
     the change goes after them behind a wall, and that is said."""
-    if h.held():
+    if h.held() or h.stuck is not None and h.future_count():       # stuck: a join, where nothing was changed
         tell(HELD_TEXT.format(why=_refused(h, len(h.entries)).rstrip(".")))
         _wall_off(h, h.members[0])
-        h.waits = False
+        h.waits, h.stuck = False, None
 
 
 def _refused(h, pos: int) -> str:

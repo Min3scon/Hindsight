@@ -1,30 +1,48 @@
-"""#643: one of the unsaved steps that come back after a crash is damaged (bytes of it changed in the crash record). What
+"""#643: one of the unsaved steps that come back after a crash is damaged, or in an encoding this build doesn't know. What
 the person does next on that object is recorded after it, nothing is cut, and it is said once."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil
 import struct
+from unittest import mock
 from zlib import crc32
 
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, persistence, runtime
-from hindsight.core import journal
+from hindsight.core import journal, persist
+from hindsight.core.history import Entry
 from tests import test_bl_crash_objects as T
 from tests import test_bl_crash_waits as W
+from tests.f5_unknown import as_encoding
 
 
-def damage(path, which):
-    """16 bytes of A's unsaved step number `which` changed; the record around it stays whole, so the step is brought back."""
+BAD = set()      # seqs of steps whose bytes turn out to be damaged only when they are played
+_load = Entry.load
+
+
+def _load_or_not(e):
+    if e.seq in BAD:
+        raise ValueError("damaged")
+    return _load(e)
+
+
+Entry.load = _load_or_not
+
+
+def damage(path, which, kind="unknown"):
+    """A's unsaved step number `which`: "unknown": in an encoding no build knows (its sums are right, so it is brought
+    back), "load": reading it fails when it is played. Returns how many unsaved steps A has."""
     jp = persistence.journal_path(path)
-    data = open(jp, "rb").read()
     steps = [r for r in journal.headers(jp, payloads=True) if r[0] == "STEP"]
     steps = [r for r in steps if r[1]["hist"] == steps[0][1]["hist"]]      # A is the first one the child works on
+    BAD.clear()
+    if kind == "load":
+        BAD.add(persist._journal_entry(steps[which][2], {}, None).seq)
+        return len(steps)
+    data = open(jp, "rb").read()
     old = bytes(steps[which][2])
-    mid = len(old) // 2
-    new = old[:mid] + b"\xff" * 16 + old[mid + 16:]
-    i = new.find(b"HSS3")       # the step's own sum too: else the whole record is refused at opening, which is said there
-    if i >= 0:
-        new = new[:i + 4] + struct.pack("<I", crc32(new[i + 8:])) + new[i + 8:]
+    i = old.index(b"HSS3")
+    new = old[:i] + as_encoding(old[i:])
     at, end = data.index(old), data.index(old) + len(old)
     crc = struct.unpack("<I", data[end:end + 4])[0] ^ crc32(old) ^ crc32(new)
     with open(jp, "wb") as fh:
@@ -62,10 +80,10 @@ def same(a, want, why):
 
 def check(role):
     wrong = []
-    for which in (0, -1):
+    for kind, which in (("load", 0), ("load", -1)):
         for act in (stroke, moved, edited):
-            path, why = W.left(role), f"{role}, damaged {which}, {act.__name__}"
-            assert damage(path, which) > 1
+            path, why = W.left(role), f"{role}, {kind} {which}, {act.__name__}"
+            assert damage(path, which, kind) > 1
             T.opened(path)
             a = bpy.data.objects["A"]
             h = runtime.history_of(a)
@@ -89,6 +107,25 @@ def check(role):
             act(a)
             assert len(h.entries) > len(now) and not runtime._TOLD[0], (why, "said again", runtime._TOLD[0])
             end, count = look(a), len(h.entries)
+            persistence.current_journal().flush()
+            with mock.patch.object(persistence, "_left", lambda: None):     # a second crash
+                T.opened(path)
+            a = bpy.data.objects["A"]
+            bpy.context.view_layer.objects.active = a
+            H.enter(a, "OBJECT")                # global history goes back into the mode of the step
+            h = runtime.history_of(a)
+            assert len(h.entries) == count, (why, "a second crash", len(h.entries), count)
+            shown, notes = h.cursor == count, " | ".join(map(str, runtime.load_notes))
+            print("SAY  crashed again: shown", shown, h.cursor, count, "| notes:", notes[:200], flush=True)
+            if shown:
+                same(a, end, why + ": a second crash")
+            else:
+                assert "'A'" in notes, (why, "a second crash: not shown and not said")
+            runtime._TOLD[:] = "", 0.0, False
+            act(a)
+            assert len(h.entries) == count + 1 or "recorded after them" in runtime._TOLD[0], (why, "after a second crash")
+            assert h.cursor == len(h.entries) > count, (why, "a second crash: not recorded", h.cursor, len(h.entries))
+            end, count = look(a), len(h.entries)
             bpy.ops.wm.save_mainfile()
             bpy.ops.wm.open_mainfile(filepath=path)
             a = bpy.data.objects["A"]
@@ -108,7 +145,7 @@ def test_the_same_with_global_history():
 
 def test_a_join_keeps_the_steps_ahead():
     path = W.left("kept")
-    damage(path, 0)
+    damage(path, 0, "load")
     T.opened(path)
     a, b = bpy.data.objects["A"], bpy.data.objects["B"]
     before = {e.seq for e in runtime.history_of(a).entries}
