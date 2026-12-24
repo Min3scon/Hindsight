@@ -1,0 +1,321 @@
+"""#628, what a person can do while the steps of one object wait after a crash, and real crashes without any error.
+Each case is a row of letters: a, b, c a stroke on A, B, C; v A moved; s save, o open again, x a second crash; z the slider to 0,
+e to its end; E the error goes or comes back; m the file moved to another folder; k Delete Earlier Steps; p paused, a stroke,
+on again; j B joined into A; g global history on or off; w the crash record made read-only; d a copy of A with a stroke;
+h A moved in a Blender without Hindsight; t another Blender opens the same file, makes a stroke on C and is killed."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import glob
+import hashlib
+import pickle
+import shutil
+import stat
+from unittest import mock
+
+import bpy
+import tests.harness as H
+from hindsight.bl import datarec, joinsep, persistence, prefs, runtime
+from hindsight.core.history import History
+from hindsight.core.types import SETTINGS
+from tests import test_bl_crash_objects as T
+from tests import test_bl_crash_waits as W
+
+MOVED = """import sys, bpy
+bpy.ops.wm.open_mainfile(filepath=sys.argv[-1])
+bpy.data.objects["A"].location.z += 5
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
+"""
+
+
+# ------------------------------------------------------------------ what is in every step
+def digest():
+    """{number of a step: (its object, name, everything in it)} of every step there is."""
+    out = {}
+    for h in runtime.reg().all():
+        for i, e in enumerate(h.entries):
+            step = h.step(i)
+            data = runtime.step_to_bytes(step, runtime.JOURNAL_CODEC, 0)
+            out[e.seq] = (tuple(h.members), step.label, hashlib.sha1(data).hexdigest())
+    return out
+
+
+def keep(path):
+    with open(path + ".digest", "wb") as fh:
+        pickle.dump(digest(), fh)
+    T.leave(path, {o.name: H.snapshot(o) for o in bpy.data.objects if o.type == "MESH"})
+
+
+def differ(was, now, new=0):
+    assert was and all(now.get(s) == d for s, d in was.items()), \
+        {s: (d[1], now.get(s, ("", "GONE"))[1]) for s, d in was.items() if now.get(s) != d}
+    assert len(now) == len(was) + new, (len(was), len(now), [d[1] for s, d in now.items() if s not in was])
+
+
+def person(role, path):
+    """After the save: strokes and moves on all three (C on A as its parent), D added, B deleted."""
+    obs = [H.make_mesh(300, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC")]
+    obs[2].parent = obs[0]
+    runtime.set_global(bpy.context, "global" in role)
+    if "alone" in role:
+        for ob in obs:
+            datarec.set_tracked(ob, True)
+    else:
+        datarec.set_file_tracked(True)
+    for ob in obs:
+        T.strokes(ob)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    for ob in obs:
+        T.strokes(ob, 1)
+        ob.location.y += 2
+        T.record("Move")
+        T.strokes(ob, 1)
+    d = H.make_mesh(300, name="D", location=(9, 0, 0))
+    if "alone" in role:
+        datarec.set_tracked(d, True)
+    datarec.commit("Add")
+    T.strokes(d)
+    bpy.data.objects.remove(obs[1])
+    datarec.commit("Delete")
+    keep(path)
+
+
+def again(path):
+    """The same file after the first crash: more of everything, then killed too."""
+    T.opened(path)
+    for n in [n for n in "AD" if n in bpy.data.objects]:
+        T.strokes(bpy.data.objects[n], 1)
+    bpy.data.objects["C"].location.x += 1
+    T.record("Move")
+    keep(path)
+
+
+def saved_digest(path):
+    with open(path + ".digest", "rb") as fh:
+        return pickle.load(fh)
+
+
+def test_two_real_crashes_without_an_error():
+    for role in ("hard", "hard global", "hard alone"):
+        with mock.patch.object(T, "__file__", os.path.abspath(__file__)):
+            path = T.crash(role)
+            T.opened(path)
+            was = saved_digest(path)
+            differ(was, digest())
+            T.shapes(path, "BD" if "alone" in role else "")
+            for name in ("C",) if "global" in role else "AC" if "alone" in role else "ACD":
+                bpy.context.view_layer.objects.active = bpy.data.objects[name]
+                runtime.goto(bpy.context, 0)
+                if name in bpy.data.objects:
+                    bpy.context.view_layer.objects.active = bpy.data.objects[name]
+                runtime.goto(bpy.context, W.end())
+            differ(was, digest())
+            T.shapes(path, "BD" if "alone" in role else "")
+            T.strokes(bpy.data.objects["C"], 1)
+            now = digest()
+            differ(was, now, 1)
+            bpy.ops.wm.save_mainfile()
+            T.opened(path)
+            differ(now, digest())
+            T.crash("again", path)
+            T.opened(path)
+            more = saved_digest(path)
+            differ(now, more, 2 if "alone" in role else 3)
+            differ(more, digest())
+            T.shapes(path, "BD" if "alone" in role else "")
+            print("SAY", role, len(more), "steps, all with the same content", flush=True)
+
+
+# ------------------------------------------------------------------ attacks
+def broken(names, at=3):
+    """Another error: step `at` of these objects can't be read, on the disk or in memory."""
+    real = History.step
+
+    def step(h, i):
+        ob = runtime.find_object(h.members[0]) if h.members else None
+        if i == at and ob is not None and ob.name in names:
+            raise ValueError("planted: unreadable")
+        return real(h, i)
+    return mock.patch.object(History, "step", step)
+
+
+class both:
+    """A can't be written, B can't be read."""
+    def __init__(self, names):
+        self.all = [T.failing("A"), broken("B")]
+
+    def start(self):
+        for p in self.all:
+            p.start()
+
+    def stop(self):
+        for p in self.all:
+            p.stop()
+
+
+def attack(role, ops, plant=T.failing, bad="A"):
+    first = path = W.left(role)
+    error, on, out, touched = plant(bad), True, [], set(bad)
+    error.start()
+    try:
+        T.opened(path)
+        assert any(h.waits for h in runtime.reg().all()), "nothing waits: proves nothing"
+        for op in ops:
+            before = W.by_object()
+            cut = set()
+            if op in "abcvpdj" and runtime.use_global():
+                cut = {e.seq for h in runtime.reg().all() if not h.waits for e in h.entries[h.cursor:]}
+            ob = bpy.data.objects["ABC"["abc".index(op)] if op in "abc" else "A"]
+            if op not in "soxEmghwt":
+                bpy.context.view_layer.objects.active = ob
+                touched.add(ob.name)
+            if op in "abc":
+                T.strokes(ob, 1)
+            elif op == "v":
+                n = T.total()
+                ob.location.y += 1
+                bpy.context.view_layer.update()
+                datarec.commit("Move")
+                if T.total() + len(cut) <= n:
+                    out.append("'v' was not recorded")
+            elif op == "s":
+                bpy.ops.wm.save_mainfile()
+            elif op == "o":
+                T.opened(path)
+            elif op in "xt":
+                if op == "t":
+                    with mock.patch.object(T, "__file__", os.path.abspath(__file__)), mock.patch.object(T.R, "setup", lambda: None):
+                        T.crash("other", path)
+                    touched.add("C")
+                persistence.current_journal().flush()
+                with mock.patch.object(persistence, "_left", lambda: None):
+                    T.opened(path)
+            elif op in "ze":
+                W.slide(0 if op == "z" else W.end())
+            elif op == "E":
+                (error.stop if on else error.start)()
+                on = not on
+            elif op == "m":
+                there = os.path.join(T.TMP, "moved")
+                shutil.rmtree(there, ignore_errors=True)
+                os.makedirs(there)
+                for f in glob.glob(path[:-6] + "*"):
+                    if not f.endswith((".shapes", ".saved")):
+                        shutil.move(f, there)
+                path = os.path.join(there, os.path.basename(path))
+                T.opened(path)
+            elif op == "k":
+                cut = {e.seq for h in runtime.reg().all() for e in h.entries[:h.cursor]}
+                assert bpy.ops.hindsight.delete_past() == {"FINISHED"}
+            elif op == "p":
+                runtime.turn_off(bpy.context, ob)
+                ob.location.y += 1
+                bpy.context.view_layer.update()
+                runtime.turn_on(bpy.context, ob)
+            elif op == "j":
+                bpy.ops.object.select_all(action="DESELECT")
+                ob.select_set(True), bpy.data.objects["B"].select_set(True)
+                touched.add("B")
+                assert joinsep.join_with_history(bpy.context), "not joined: proves nothing"
+            elif op == "g":
+                runtime.set_global(bpy.context, not runtime.use_global())
+            elif op == "w":
+                os.chmod(persistence.journal_path(path), stat.S_IREAD)
+            elif op == "d":
+                bpy.ops.object.select_all(action="DESELECT")
+                ob.select_set(True)
+                bpy.ops.object.duplicate()
+                datarec.commit("Duplicate")
+                T.strokes(bpy.context.view_layer.objects.active, 1)
+            elif op == "h":
+                T.plain(MOVED, path)
+                T.opened(path)
+            now = W.by_object()
+            for m, seqs in before.items():
+                here = {s for k, v in now.items() if set(m) & set(k) or op == "j" for s in v}
+                if gone := set(seqs) - here - cut:
+                    out.append(f"'{op}' lost {len(gone)} of {[runtime.find_object(u).name for u in m if runtime.find_object(u)]}")
+            if op in "soxEgwzekm" and (new := {s for v in now.values() for s in v} - {s for v in before.values() for s in v}):
+                out.append(f"'{op}' made {len(new)}")
+        if on:
+            error.stop()
+            on = False
+        for n in "BC":
+            if n not in touched and n in bpy.data.objects:
+                bpy.context.view_layer.objects.active = bpy.data.objects[n]
+                runtime.goto(bpy.context, W.end())
+        try:
+            T.shapes(first, touched)
+        except AssertionError as e:
+            out.append("shape " + str(e)[:80])
+    finally:
+        if on:
+            error.stop()
+        for f in glob.glob(persistence.journal_path(path) + "*"):
+            os.chmod(f, stat.S_IREAD | stat.S_IWRITE)
+    return "; ".join(out)
+
+
+ATTACKS = [(T.failing, "A", c) for c in ("soEoa soEoEa soEoEsoa xExEa smoa smob sma wasoa wsoa kasoa skoa soka pso psoa sopsoa "
+                                         "gasoa sogsoa sogzgsoa dsoa sodsoa vsoa sovxa shsoa sotoa "
+                                         "soxbxsoa").split()] \
+    + [(broken, "A", c) for c in ("a asoa soa sosoa sobxa vxa soEoa soEa sopsoa").split()] \
+    + [(both, "AB", c) for c in ("ab absoab soaxb sosoba soEoab soEoEab").split()]
+
+
+def attacks(role):
+    wrong = {}
+    for plant, bad, ops in ATTACKS:
+        name = f"{getattr(plant, '__name__', plant)} {ops}"
+        try:
+            said = attack(role, ops, plant, bad)
+        except Exception as e:
+            said = "raised " + repr(e)[:160]
+        print("SAY", role, name, said or "held", flush=True)
+        if said:
+            wrong[name] = said
+    assert not wrong, (role, wrong)
+
+
+def test_what_a_person_does_while_steps_wait():
+    attacks("kept")
+
+
+def test_the_same_with_global_history():
+    attacks("kept global")
+
+
+def test_a_damaged_step_keeps_the_place_of_those_that_wait():
+    """The first step of the saved ones is damaged: the place in the file counts from the start, the steps kept don't."""
+    from hindsight.core import persist
+    for bad, waits, want in ((0, 3, 2), (1, 3, 1), (None, 3, 3), (4, 3, 3), (3, 3, None), (0, True, None), (0, 99, None), (0, -1, None)):
+        ob = H.make_mesh(8, name="W")
+        T.strokes(ob, 5)
+        h = runtime.history_of(ob)
+        slots = list(h.entries)
+        assert len(slots) == 5
+        first = slots[3]
+        if bad is not None:
+            slots[bad] = None
+        h.waits = False
+        persist._put_history(runtime.reg(), h, {"cursor": 3, "waits": waits}, slots, {"damaged": []})
+        assert h.waits_at() == want and (want is None or h.entries[want] is first), (bad, waits, want, h.waits_at())
+
+
+if __name__ == "__main__":
+    if "child" in sys.argv:
+        role, where = sys.argv[sys.argv.index("child") + 1:]
+        H.fresh()
+        SETTINGS.crash_recovery = "INTERRUPTED"
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        if role == "other":
+            T.opened(where)
+            T.strokes(bpy.data.objects["C"], 1)
+            keep(where)
+        again(where) if role == "again" else person(role, where) if role.startswith("hard") else T.child(role, where)
+    only = sys.argv[1] if sys.argv[0].endswith(".py") and len(sys.argv) > 1 else ""     # in Blender itself these are its own options
+    try:
+        for name, fn in list(globals().items()):
+            if name.startswith("test_") and callable(fn) and only in name:
+                H.run(fn)
+    finally:
+        shutil.rmtree(T.TMP, ignore_errors=True)
+    H.finish()
