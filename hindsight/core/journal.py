@@ -9,7 +9,8 @@ A crash in the middle of an append never loses the records written before it:
 on open, a trailing partial/corrupt record is cut off so new appends follow the
 last valid record. Damaged bytes are passed over, read as "DAMAGED" and stay in the
 file (#646): new records go behind them, and starting again renames such a file
-(<record>-damaged-<checksum>.hsj, the newest three of a record are kept).
+(<record>-damaged-<checksum>.hsj, the newest three of a .blend are kept). The header of a record with
+a payload has the payload's length a second time ("len"): read() leaves it out.
 """
 from __future__ import annotations
 
@@ -116,7 +117,7 @@ def damaged(raw: bytes) -> list:
             end = raw.find(MAGIC, p + 1)
             end = len(raw) if end < 0 else end
             # its type or lengths are damaged: the ones its size gives are right if the checksum says so
-            with contextlib.suppress(ValueError, struct.error):
+            with contextlib.suppress(ValueError, struct.error, RecursionError):
                 text = raw[p + _HEAD.size:min(end, p + 2 ** 20)].decode("latin-1")
                 cut = p + _HEAD.size + json.JSONDecoder().raw_decode(text)[1]
                 rest, crc = raw[p + _HEAD.size:end - _CRC.size], _CRC.unpack(raw[end - _CRC.size:end])[0]
@@ -131,12 +132,21 @@ def damaged(raw: bytes) -> list:
 
 
 def _half(raw: bytes) -> bool:
-    """Whether raw is the start of a record the crash cut short: the normal end of a crash record, no damage."""
+    """Whether raw is the start of a record the crash cut short: the normal end of a crash record, no damage. Only
+    where its bytes stop and nothing in them speaks against its lengths: anything else may be a whole one."""
     if len(raw) < _HEAD.size:
         return raw[:4] == MAGIC[:len(raw)] and (len(raw) < 5 or raw[4] in RTYPE_NAMES)
     magic, code, hlen, plen = _HEAD.unpack_from(raw)
-    return (magic == MAGIC and code in RTYPE_NAMES and hlen <= _MAX_HEADER
-            and _HEAD.size + hlen + plen + _CRC.size > len(raw) and damaged(raw)[0][1]["head"] is None)
+    if (magic != MAGIC or code not in RTYPE_NAMES or hlen > _MAX_HEADER
+            or _HEAD.size + hlen + plen + _CRC.size <= len(raw)):
+        return False
+    text = raw[_HEAD.size:_HEAD.size + hlen].decode("latin-1")
+    try:
+        header, end = json.JSONDecoder().raw_decode(text or " ")
+        # a record from before "len" with a payload: nobody can say, so it is kept
+        return end == hlen and header.get("len", 0) == plen
+    except (ValueError, AttributeError, RecursionError):
+        return len(text) < hlen and text.isascii() and (text.isprintable() or not text)     # json.dumps writes no other
 
 
 def _scan(fh, limit: int, want_payload: bool):
@@ -173,7 +183,8 @@ def _records(scan, out: list):
                 continue
             try:
                 header = json.loads(hbytes.decode("utf-8")) if hbytes else {}
-            except (ValueError, UnicodeDecodeError):
+                header.pop("len", None)     # append()'s own
+            except (ValueError, UnicodeDecodeError, AttributeError, RecursionError):
                 ok = False
             else:
                 out.append((RTYPE_NAMES[code], header, payload))
@@ -300,10 +311,12 @@ class Journal:
             raise ValueError("journal is closed")
         self._kept = None
         code = RTYPES[rtype]
-        hbytes = json.dumps(header if header is not None else {},
-                            separators=(",", ":")).encode("utf-8")
         if not isinstance(payload, (bytes, bytearray)):
             payload = bytes(payload)
+        header = header if header is not None else {}
+        if payload:
+            header = {**header, "len": len(payload)}     # a second time: a damaged length is no half-written end (_half)
+        hbytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
         prefix = _HEAD.pack(MAGIC, code, len(hbytes), len(payload)) + hbytes
         crc = crc32(payload, crc32(prefix)) & 0xFFFFFFFF
         start = self._size
@@ -371,8 +384,9 @@ class Journal:
             except OSError:
                 size = self._size        # another program holds it: the next records go behind it
             else:
-                with contextlib.suppress(OSError):      # the newest three stay, this one among them
-                    olds = [p for p in glob.glob(glob.escape(stem) + "*.hsj") if not os.path.samefile(p, name)]
+                with contextlib.suppress(OSError):      # the newest three of a .blend stay, this one among them
+                    one = os.path.join(os.path.dirname(stem), os.path.basename(stem).split("-")[0])   # <one>-<window>.hsj
+                    olds = [p for p in glob.glob(glob.escape(one) + "*-damaged-*.hsj") if not os.path.samefile(p, name)]
                     for old in sorted(olds, key=os.path.getmtime)[:-2]:
                         os.remove(old)
         self._fh = open(self.path, "ab")

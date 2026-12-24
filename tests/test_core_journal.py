@@ -463,6 +463,57 @@ def test_crash_tolerance():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_a_damaged_end_is_no_half_written_one():
+    """#646: a crash in the middle of a write leaves the start of a record: it is cut off and nothing is said. Two
+    damaged bytes in a whole last record, one in its lengths, looked the same and were cut off without a word."""
+    from hindsight.core import journal
+    d = _tmp()
+    try:
+        path = os.path.join(d, "j.hsj")
+        step = b"HSS3" + bytes(range(7, 256, 5))
+        plain = b'{"hist":"H","at":2}'
+        old = journal._HEAD.pack(b"HSJ1", 1, len(plain), len(step)) + plain + step     # as written before "len"
+        old += journal._CRC.pack(journal.crc32(old) & 0xFFFFFFFF)
+
+        def end(data):
+            with open(path, "wb") as fh:
+                fh.write(data)
+            j = journal.Journal(path, keep=True)
+            try:
+                return [r[0] for r in j.read()][1:], j.size()
+            finally:
+                j.close()
+        errors = []
+        for what, last in (("step", ("STEP", {"hist": "H", "at": 2}, step)), ("cursor", ("CURSOR", {"hist": "H", "cursor": 1})),
+                           ("old step", None)):
+            if os.path.exists(path):
+                os.remove(path)
+            j = journal.Journal(path)
+            j.append("SAVE", {"blend": "x"})
+            at = j.size()
+            if last:
+                j.append(*last)
+            j.close()
+            with open(path, "rb") as fh:
+                data = fh.read() + (b"" if last else old)
+            assert end(data) == ([what.split()[-1].upper()], len(data)), what
+            for cut in range(at + 1, len(data)):
+                # an old one that stops in its payload: nobody can tell, so it is kept and said
+                if end(data[:cut]) != ([], at) and (last or cut < at + journal._HEAD.size + len(plain)):
+                    errors.append(f"{what}, cut at {cut - at}: not taken for a half-written end")
+            for a in range(4, journal._HEAD.size):
+                for b in range(at + a + 1, len(data)):
+                    for x in (0xFF, 1 << b % 8):
+                        hurt = bytearray(data)
+                        hurt[at + a] ^= x
+                        hurt[b] ^= x
+                        if end(hurt) != (["DAMAGED"], len(data)):
+                            errors.append(f"{what}, bytes {a} and {b - at} ^ {x}: cut off as if half-written")
+        assert not errors, f"{len(errors)}:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_a_damaged_record_is_kept():
     """#646: starting again renames a record with damage. The newest three stay; if it can't be renamed nothing is
     emptied and the next records go behind it."""
@@ -485,6 +536,18 @@ def test_a_damaged_record_is_kept():
             j.close()
             left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if "-damaged-" in f)
             assert n in left and len(left) == min(n, 3), (n, left)
+
+        # each window of a .blend has a record of its own (j-1.hsj): three together, not three each; another .blend's stay
+        path = os.path.join(d, "k.hsj")
+        hurt(1).truncate(0)
+        path = os.path.join(d, "j-1.hsj")
+        for n in (6, 7):
+            hurt(n).truncate(0)
+        left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if f.startswith("j")
+                      and "-damaged-" in f)
+        assert len(left) == 3 and 7 in left, left
+        assert [f for f in os.listdir(d) if f.startswith("k-damaged-")]
+        path = os.path.join(d, "j.hsj")
 
         def held(*_a):
             raise PermissionError("held")
@@ -1041,7 +1104,7 @@ def test_embed_base64():
 
 TESTS = [
     test_append_read_roundtrip,
-    test_crash_tolerance, test_a_damaged_record_is_kept,
+    test_crash_tolerance, test_a_damaged_end_is_no_half_written_one, test_a_damaged_record_is_kept,
     test_atomic_write,
     test_registry_roundtrip,
     test_sidecar,

@@ -22,6 +22,7 @@ drops, Delete earlier steps, Clear, recording off and on, morph targets, joins, 
 objects at once and two interruptions in a row. Seeds that once failed are kept in REGRESSION_SEEDS.
 """
 import random
+import re
 import shutil
 import tempfile
 import time
@@ -478,9 +479,10 @@ def halves(whole, reg):
             + ["steps are there twice"] * (len(there) > len(set(there))))
 
 
-def _damaged_all(s, data, places, one):
+def _damaged_all(s, data, places, one, tied=None):
     """The record with each of places damaged (a list of (offset, bytes)): what is wrong with what comes back. one:
-    one byte, so all objects but one (s.tied: those one operation or a join ties together) come back complete."""
+    one byte, so all objects but one (s.tied: those one operation or a join ties together; or tied) come back complete."""
+    tied = s.tied if tied is None else tied
     file_bytes, meshes = s.file
     path = os.path.join(s.folder, "hurt.hsj")
     whole = persist.registry_from_bytes(file_bytes)
@@ -522,7 +524,7 @@ def _damaged_all(s, data, places, one):
         if told and not short:
             errors.append(f"{where}: told of missing steps, and none is")
         errors += [f"{where}: {x}" for x in halves(whole, reg)]
-        if one and len(short) > s.tied:
+        if one and len(short) > tied:
             errors.append(f"{where}: {len(short)} objects lost steps")
         costs[len(short)] = costs.get(len(short), 0) + 1
     print("    places by number of objects that lost steps:", costs)
@@ -537,6 +539,21 @@ def test_one_damaged_byte_costs_one_object():
         errors = []
         for s, data, one, more in damage_cases(d).values():
             errors += _damaged_all(s, data, one, True) + _damaged_all(s, data, more, False)
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_key_of_a_position_costs_nothing():
+    """#646: the name of a TRUNC's or CURSOR's position ("keep", "cursor") damaged: the object is known and the step
+    behind it says where it goes. No step is lost, and nothing is said of missing ones."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors = []
+        for s, data, _one, _more in damage_cases(d).values():
+            places = [[(m.start() + 1 + i, bytes([data[m.start() + 1 + i] ^ x]))] for m in re.finditer(rb'"(keep|cursor)":', data)
+                      for i in range(len(m.group(1))) for x in (0x01, 0xFF)]
+            errors += _damaged_all(s, data, places, True, 0)
         assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -943,7 +960,8 @@ def test_random_sessions():
 TESTS = [
     test_journal_cut_at_every_byte,
     test_damaged_journal_reads_a_prefix,
-    test_one_damaged_byte_costs_one_object, test_half_an_operation_never_comes_back,
+    test_one_damaged_byte_costs_one_object, test_a_damaged_key_of_a_position_costs_nothing,
+    test_half_an_operation_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
     test_journal_of_another_save_is_not_replayed,
