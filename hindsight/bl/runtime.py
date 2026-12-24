@@ -2015,13 +2015,19 @@ def changed_since(context, everywhere: bool) -> bool:
     return any(x.away() for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
 
 
+def _not_known(h, pos: int) -> bool:
+    """#597: would h move, while the shape its mesh steps start from isn't known? It stays, and the person is told."""
+    lost = next((m for m in h.members if _kept(m) and own_state(m) is None), None) if pos != h.cursor else None
+    if lost is not None:
+        tell(OWN_UNKNOWN_TEXT.format(obj=getattr(find_object(lost), "name", "an object")))
+    return lost is not None
+
+
 def _bases_right(moves, final: bool) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
-        lost = next((m for m in h.members if _kept(m) and own_state(m) is None), None)
-        if lost is not None and pos != h.cursor:                # #597
-            tell(OWN_UNKNOWN_TEXT.format(obj=getattr(find_object(lost), "name", "an object")))
+        if _not_known(h, pos):
             return False
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
         for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
@@ -2544,6 +2550,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
     going = {hid for hid, _cur in moves}
     moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
                        if (h.away() or h.half) and h.uid not in going)]
+    moves = [(hid, cur) for hid, cur in moves if hid not in _REG.histories or not _not_known(_REG.histories[hid], cur)]
     if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
         _reenter_edit(context, held)
         return

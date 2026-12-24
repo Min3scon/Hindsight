@@ -1,5 +1,5 @@
 """#597: what the guard on linked copies does not hold yet, each with the fewest actions. A mesh step may only be applied to
-the exact state it was made against; and no recorded step may get out of reach. All red until each is cured."""
+the exact state it was made against; and no recorded step may get out of reach. 3 and 4 are red until the kept states are saved."""
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
@@ -135,8 +135,26 @@ def test_4_kept_states_are_saved():
     assert not bad, f"(asked, stopped at, mesh off by) {bad}"
 
 
+def test_5_global_moves_the_others():
+    """One history whose start isn't known stays where it is; the jump moves the others and says so once."""
+    _a, _b, _c, shapes = two_lists()
+    b = reopen("B")
+    a, told, tell = bpy.data.objects["A"], [], runtime.tell
+    ha, hb = runtime.history_of(a), runtime.history_of(b)
+    assert runtime._kept(runtime.obj_uid(b)) and runtime.own_state(runtime.obj_uid(b)) is None, "the test needs a start that isn't known"
+    runtime.tell = told.append
+    try:
+        runtime.global_goto(C, 0)
+        at = ha.cursor, hb.cursor, len(set(told))       # runtime.tell says the same text only once
+        runtime.global_goto(C, 99)
+    finally:
+        runtime.tell = tell
+    assert at == (0, len(hb.entries), 1), f"A's and B's place, told: {at}, {told}"
+    assert ha.cursor == len(ha.entries) and not off(a, shapes[-1:]), (ha.cursor, off(a, shapes[-1:]))
+
+
 if __name__ == "__main__":
     for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh, test_2_with_the_newest_stroke,
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
-              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved):
+              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_5_global_moves_the_others):
         H.run(t)
