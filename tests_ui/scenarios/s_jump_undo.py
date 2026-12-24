@@ -25,6 +25,9 @@ def run(d):
 
     def mode(m):
         with d.override():
+            ob = bpy.context.view_layer.objects.active = bpy.data.objects[NAME]    # one that came back isn't active
+            ob.select_set(True)
+        with d.override():
             bpy.ops.object.mode_set('EXEC_DEFAULT', True, mode=m)
 
     def by_list(p):
