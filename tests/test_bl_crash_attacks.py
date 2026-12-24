@@ -14,7 +14,7 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import adapters, datarec, guard, idmap, joinsep, persistence, prefs, runtime
-from hindsight.core.history import History
+from hindsight.core.history import Entry, History
 from hindsight.core.types import SETTINGS
 from tests import test_bl_crash_objects as T
 from tests import test_bl_crash_waits as W
@@ -548,6 +548,95 @@ def test_a_playback_that_never_began_leaves_the_steps_waiting_after_a_crash():
         T.opened(W.left("kept"))
     left = [h for h in runtime.reg().all() if h.future_count()]
     assert planted.called and left and all(h.stuck is h.waits is h.entries[h.cursor] for h in left), [h.waits for h in left]
+
+
+# ------------------------------------------------------------------ memory runs short for a moment
+def short_once(place, everywhere):
+    """Memory runs short during one look at a changed object whose steps wait; the next look, or the next change, has enough."""
+    for more in (False, True):
+        H.fresh()
+        runtime.set_global(bpy.context, everywhere)
+        other = waiting("B", 2) if everywhere else None
+        h, met, said = waiting("A", 2), [], None
+        ob = bpy.data.objects["A"]
+        runtime._goto_history(h, 5, True)
+        end = H.snapshot(ob)
+        runtime._goto_history(h, 2, True)
+        h.waits = h.entries[2]
+        ob.data.vertices[0].co.z += 5
+        ob.data.update()
+        cross = History._cross
+
+        def load(e):
+            met.append(e)
+            raise MemoryError
+
+        def half(*a):           # the second state can't be built: the first one is
+            met.append(a[0])
+            if len(met) > 1:
+                raise MemoryError
+            cross(*a)
+        with mock.patch.object(*((Entry, "load", load) if place == "load" else (History, "_cross", staticmethod(half)))):
+            try:
+                runtime.commit(ob)
+            except MemoryError as e:
+                said = str(e)
+        where = (place, everywhere, more)
+        assert met, "the planted lack was not met"
+        for x in filter(None, (h, other)):
+            assert not any(e._bc and runtime.is_wall(e._bc[0]) for e in x.entries), (where, "a wall for good")
+            assert (len(x.entries), x.cursor, x.reach(), bool(x.waits)) == (5, 2, (0, 5), True), (where, x, x.reach(), x.waits)
+        if more:
+            ob.data.vertices[1].co.z += 5
+            ob.data.update()
+        now = H.snapshot(ob)
+        assert runtime.commit(ob) is not None, (where, "not recorded")
+        assert (len(h.entries), h.cursor, h.reach()) == (6, 6, (0, 6)), (where, h, h.reach())
+        assert other is None or other.reach() == (0, len(other.entries)), (where, other, other.reach())
+        runtime._goto_history(h, 5, True)
+        H.assert_same(H.snapshot(ob), end)
+        runtime._goto_history(h, 6, True)
+        H.assert_same(H.snapshot(ob), now)
+        assert said == runtime.NO_MEMORY_TEXT.format(n=2), (where, said)
+
+
+def test_a_step_that_memory_is_short_for_puts_no_wall_behind_those_that_wait():
+    short_once("load", False)
+
+
+def test_a_state_that_memory_is_short_for_puts_no_wall_behind_those_that_wait():
+    short_once("state", False)
+
+
+def test_short_of_memory_with_global_history_puts_no_wall_behind_those_that_wait():
+    short_once("load", True)
+    short_once("state", True)
+
+
+def test_a_step_that_is_damaged_still_gets_the_wall_that_keeps_it():
+    H.fresh()
+    h = waiting("A", 2)
+    ob = bpy.data.objects["A"]
+    ob.data.vertices[0].co.z += 5
+    ob.data.update()
+    with mock.patch.object(Entry, "load", side_effect=ValueError("planted")):
+        runtime.commit(ob)
+    assert runtime.is_wall(h.entries[5]._bc[0]) and len(h.entries) == h.cursor == 7, (h, h.reach())
+
+
+def test_short_of_memory_on_the_way_back_puts_no_wall_after_a_crash():
+    """The steps that came back can't be shown, and the way back to the saved one can't be played for a moment either."""
+    for name, owner in ("load", Entry), ("_cross", History):
+        H.fresh()
+        h = waiting("A", 4)
+        ob = bpy.data.objects["A"]
+        with mock.patch.object(owner, name, side_effect=MemoryError) as planted:
+            runtime._leave_as_saved(h, 2)
+        assert planted.called and (len(h.entries), h.cursor) == (5, 4) and h.stuck is h.waits is h.entries[4], (name, h, h.waits)
+        ob.data.vertices[0].co.z += 5
+        ob.data.update()
+        assert runtime.commit(ob) is not None, (name, "not recorded")
+        assert (len(h.entries), h.reach()) == (6, (0, 6)), (name, h, h.reach())
 
 
 if __name__ == "__main__":

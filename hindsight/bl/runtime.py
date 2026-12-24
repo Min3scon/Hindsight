@@ -2573,11 +2573,15 @@ def _name_of(h) -> str:
 def _leave_as_saved(h, at: int) -> None:
     """#628: h's steps after position at (where the file has it) can't be shown. Its object goes back there, the steps up
     to it stay in reach, and the next change goes after all of them."""
+    short = False
     if h.cursor != at:
-        with contextlib.suppress(Exception):
+        try:
             _goto_history(h, at, True)
-    if h.cursor == at:
-        h.stuck = h.waits = h.entries[at]
+            short = h.cursor > max(at, h.reach()[0])    # it stopped at a step with nothing wrong: there was no memory for it
+        except Exception as e:
+            short = isinstance(e, MemoryError)
+    if h.cursor == at or short:
+        h.stuck = h.waits = h.entries[h.cursor]
         h._span = None
         _GROUPS.clear()
     else:                               # it can't go back either
@@ -3334,15 +3338,20 @@ def _commit_paused(h, label, always, waits) -> int:
         try:
             try:
                 h.goto(h.reach()[1], states, join_hook=joinsep.join_states)
+                short = h.cursor < h.reach()[1]     # it stopped at a step with nothing wrong: there was no memory for it
             except Exception as e:
                 if not waits:
                     raise
+                short = isinstance(e, MemoryError)
                 log.error_once(("waits", h.uid, str(e)), f"could not play the steps of {_name_of(h)} that wait: {e}", e)
-            if h.future_count() and waits:      # not in memory either, whatever is known of them: a wall keeps them
+            if h.future_count() and waits:      # not in memory either: a wall keeps them, unless memory was short for a moment
+                no_memory = NO_MEMORY_TEXT.format(n=h.cursor)
                 back()
                 if not any(_changed_while_paused(o, m) for m, o in found.items()):
                     h.stuck, h._span = stuck, None
                     return 0                    # another object was changed (global history): these go on waiting
+                if short:
+                    raise MemoryError(no_memory)
                 tell(WAITING_WALL_TEXT.format(name=_name_of(h)))
                 _wall_off(h, h.members[0])
                 _journal("META", {"hist": h.uid, "file_at": h.cursor})
