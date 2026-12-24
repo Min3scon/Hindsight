@@ -938,6 +938,7 @@ def replay(reg, records: list) -> int:
     unsure = False    # a damaged step may belong to the operation of the step after it
     seen = damage_seen(records[:start])
     newer = set()     # histories that a newer version's step stopped
+    told = {}, set()  # damaged and newer before a "resync": said at every opening until the next save
     spoiled = seen != 0              # damage of another kind than that
     lost = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
@@ -993,6 +994,10 @@ def replay(reg, records: list) -> int:
             owner = header.get("s", owner)          # a recovered session took the journal over
             lost.clear()
             if header.get("damaged", 0) == seen:
+                if everything[0]:
+                    damaged.setdefault("", 0)
+                told[0].update({u: n for u, n in damaged.items() if n or not u})
+                told[1].update(newer if spoiled else damaged if newer else ())
                 damaged.clear()
                 newer.clear()
                 everything[0] = unsure = spoiled = False
@@ -1255,9 +1260,10 @@ def replay(reg, records: list) -> int:
         damaged.setdefault("", 0)
     reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
     if seen:
-        reg.replay_report["damaged"] = {u: n for u, n in damaged.items() if n or not u}
+        reg.replay_report["damaged"] = {**told[0], **{u: n for u, n in damaged.items() if n or not u}}
+        newer = told[1] | (newer if spoiled or not newer else set(damaged))
         if newer:           # what an operation or a join ties to them stopped for the same reason
-            reg.replay_report["newer"] = newer if spoiled else set(damaged)
+            reg.replay_report["newer"] = newer
     reg.replay_hurt = seen
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1

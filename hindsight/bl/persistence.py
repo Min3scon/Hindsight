@@ -61,6 +61,8 @@ CRASH_DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' fro
                 "The damaged record is kept in {folder}")
 CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
                      "The damaged record is kept in {folder}")
+CRASH_UNREAD_TEXT = ("The crash record can't be read, so unsaved steps may be missing. "
+                     "It is kept in {folder}")
 NEWER_STEP_TEXT = ("Unsaved steps of '{obj}' did not come back, but are kept on this computer: one was made by a newer "
                    "Hindsight. Update Hindsight, then open this file again before you save it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
@@ -1377,6 +1379,8 @@ def on_load_post(*args) -> None:
                     j.flush(fsync=False)
                     kept = True
                     _report_replay(reg)
+                elif hurt and not any(r[0] == "SAVE" for r in recs):
+                    _note("WARNING", CRASH_UNREAD_TEXT.format(folder=journal_dir()))    # whose steps, nobody can say
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)

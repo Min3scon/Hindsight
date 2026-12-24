@@ -7,6 +7,8 @@ import zlib
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime
+from hindsight.core import persist
+from hindsight.core.journal import headers
 from hindsight.core.step import with_encoding
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
@@ -207,6 +209,67 @@ def test_a_damaged_record_of_blender_45_keeps_its_name():
     assert os.path.isfile(kept), "the damaged record was put away under another name"
     with open(kept, "rb") as fh:
         assert fh.read() == before
+
+
+def test_the_damage_is_said_at_every_opening_until_the_file_is_saved():
+    path, shapes = two_objects("again")
+
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][1]
+        data[(step[2] + step[3]) // 2] ^= 0xFF
+    change(path, how)
+    text = persistence.CRASH_DAMAGED_TEXT.format(obj=R.NAME, folder=persistence.journal_dir())
+    for _ in range(3):
+        assert opened(path, shapes, {R.NAME: 2, OTHER: 3}) == [text], R.notes()
+    bpy.ops.wm.save_mainfile()
+    assert opened(path, shapes, {R.NAME: 2, OTHER: 3}) == [], R.notes()
+
+
+def test_a_record_nobody_can_read_is_kept_and_said():
+    """A power cut can leave zeros in the place of what was written: all of it, or the first of it with the save's name."""
+    for tag, size in (("zeros", None), ("firstzeros", 1024)):
+        path, shapes = two_objects(tag)
+        persistence._close_journal()
+
+        def how(data):
+            n = size or len(data)
+            data[:n] = bytes(n)
+        record = change(path, how)
+        with open(record, "rb") as fh:
+            before = fh.read()
+        assert opened(path, shapes, {R.NAME: 1, OTHER: 1}) == [
+            persistence.CRASH_UNREAD_TEXT.format(folder=persistence.journal_dir())], R.notes()
+        assert not [t for t in R.notes() if "another save" in t], R.notes()
+        kept = aside(record)
+        assert len(kept) == 1, kept
+        with open(kept[0], "rb") as fh:
+            assert fh.read() == before
+
+
+def test_an_empty_record_says_nothing():
+    path, shapes = two_objects("empty")
+    persistence._close_journal()
+    record = persistence.journal_path(path)
+    os.truncate(record, 0)
+    assert opened(path, shapes, {R.NAME: 1, OTHER: 1}) == [], R.notes()
+    assert not R.notes() and not aside(record), R.notes()
+
+
+def test_a_step_nobody_can_read_counts_as_unsaved():
+    path, _shapes = two_objects("count")
+    record = persistence.current_journal().path
+
+    def unsaved():
+        return persist.unsaved_steps(runtime.reg(), headers(record, payloads=True))
+    assert unsaved() == 0                   # the session holds them all
+
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][1]
+        blob = bytearray(data[step[2]:step[3] - 4])
+        blob[len(blob) // 2] ^= 0xFF
+        respell(data, step, blob)
+    change(path, how)
+    assert unsaved() == 1
 
 
 if __name__ == "__main__":
