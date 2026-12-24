@@ -668,10 +668,14 @@ def refresh_bodies(scene, only=None) -> None:
             continue          # Hindsight's own Movie Mode objects: no id, no body
         u = idmap.claim(ob)
         if u and (only is None or u in only):
-            try:
-                _BODIES[u] = _pack_body(adapters.object_body(ob))
-            except Exception as e:
-                log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
+            _keep_body(u, ob)
+
+
+def _keep_body(uid, ob) -> None:
+    try:
+        _BODIES[uid] = _pack_body(adapters.object_body(ob))
+    except Exception as e:
+        log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
 
 
 def _pack_body(body):
@@ -1190,10 +1194,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
             # D149: what changed is also what brings the object back if it's deleted later. Some changes
             # (hiding) send no depsgraph update, so the kept body is read again here, while it exists
-            try:
-                _BODIES[uid] = _pack_body(adapters.object_body(idb))
-            except Exception as e:
-                log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
+            _keep_body(uid, idb)
         sw = _SWITCHES.pop(uid, None)
         h = rt.reg().history_for(uid)
         if sw is None and (changes or mesh_step is not None) and h is not None:
@@ -2121,6 +2122,8 @@ def jump_ended(meshes: dict) -> None:
     for uid in uids:
         _JUMP_LEFT.pop(uid, None)
         idb, h, st = idmap.find(uid), rt.reg().history_for(uid), rt._STATES.get(uid)
+        if isinstance(idb, bpy.types.Object) and not is_linked(idb):
+            _keep_body(uid, idb)        # #634: made by the jump, or on another mesh now: deleted next, this is what it was
         if idb is None or st is None or not st.values or is_linked(idb) or rt.is_excluded(idb) \
                 or h is not None and (not h.enabled or h.held() or h.off.get(uid) is st.values):    # (see _at_their_steps)
             continue

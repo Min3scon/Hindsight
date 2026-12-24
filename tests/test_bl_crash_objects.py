@@ -139,6 +139,22 @@ def child(role, path):
         return bare(role[5:], path)
     if role.startswith("many"):
         return many(role, path)
+    if role == "new mesh":              # D is added, sculpted, gets another mesh and is sculpted again
+        bpy.ops.wm.open_mainfile(filepath=path)
+        d = H.make_mesh(300, name="D")
+        record("Add")
+        strokes(d, 1)
+        d.data = d.data.copy()
+        record("Mesh")
+        strokes(d)
+        return leave(path, {"D": H.snapshot(d)})
+    if role == "deleted":               # opened after a crash; D, which only the steps have, is deleted
+        opened(path)
+        d = bpy.data.objects["D"]
+        shape = H.snapshot(d)
+        bpy.data.objects.remove(d)
+        record("Delete")
+        return leave(path, {"D": shape})
     if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
         opened(path)
         a, b, c = (bpy.data.objects[n] for n in "ABC")
@@ -499,6 +515,22 @@ def test_a_second_crash_with_steps_on_another_object():
     got = {n: steps(n) for n in "ABC"}
     assert got == {"A": (2, 2), "B": (1, 1), "C": (2, 2)}, got
     shapes(path)
+
+
+def test_deleted_after_a_crash_and_a_second_crash():
+    """#634: an object only the steps have comes back over its deletion with the mesh it was deleted with, not its first."""
+    for role in ("many", "new mesh"):
+        path = F.new(role.replace(" ", "_") + "_deleted", without_hindsight=True)
+        crash(role, path)
+        crash("deleted", path)
+        opened(path)
+        assert "D" not in bpy.data.objects, "not deleted: proves nothing"
+        runtime.set_global(bpy.context, True)
+        top = len(runtime._groups(runtime._visible_uids()))
+        for way in (top - 1, 0, top - 1):       # over the deletion, then from before D was added
+            runtime.goto(bpy.context, way)
+            if way:
+                shapes(path)
 
 
 def again(path, write):
