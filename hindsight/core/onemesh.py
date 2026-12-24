@@ -10,7 +10,9 @@ the others' steps), and moving the sliders then took it off the mesh once too of
   topology step, or the snapshot a "Duplicate Linked" step carries: `whole`); without one, only if a single count
   gives normal shapes at every step;
 * the same bits can also be a real change made twice (a mirror, a shear, any tool used while the other object's slider
-  stood back). Unless that gives an impossible shape, every way to read the steps is tried against the whole meshes and the file; just one may fit;
+  stood back). The whole meshes and the file settle nearly all of these at once: they are sums of the steps, and how
+  often each step is in them has one solution (`_settle`). What stays open and could be real is tried, every way to
+  read the steps, against the whole meshes and the file; just one may fit;
 * whatever can't be proven is refused with a reason, and nothing that was passed in is changed.
 """
 from __future__ import annotations
@@ -29,6 +31,7 @@ from .types import (DATA, DELTA, FACE_OFFSETS_KEY, MASK_KEY, POSITION_KEY, TOPO,
 COUNTS = range(-4, 5)       # how often a double can be missing (below 0: how often it is there too much)
 SANE, MAD = 10, 1000        # times the largest coordinate no double touches: normal up to here, impossible from here
 MOST_READINGS = 64          # ways to read the steps that are tried
+SAMPLE = 8                  # rows of every step that `_matrix` looks at
 MOST_LISTS, MOST_LOADS = 1000, 200_000
 
 
@@ -75,6 +78,29 @@ def _minus(a, b, op):
 
 def _rows(arr, key):
     return _delta.view_bits(arr).reshape(-1, key_width(key))
+
+
+def _solve(a, m, mask):
+    """a: numbers modulo mask + 1, a column for each of m steps, then right-hand sides. Returns the columns that are no
+    sum of earlier ones, and {column: its factors} for those whose factor has just one solution. Changes a."""
+    free, pivots, own, even = np.ones(len(a), bool), {}, set(), False
+    for c in range(m):
+        col = np.where(free, a[:, c], 0)
+        odd = np.flatnonzero(col & 1)       # only an odd number can be divided by
+        if odd.size:
+            p = pivots[c] = odd[0]
+            free[p] = False
+            a[p] = a[p] * np.uint32(pow(int(a[p, c]), -1, 1 << 32)) & mask
+            hit = np.flatnonzero(a[:, c])
+            hit = hit[hit != p]
+            a[hit] = a[hit] - a[hit, c, None] * a[p] & mask
+            own.add(c)
+        elif col.any():
+            if not even:
+                own.add(c)
+            even = True                     # a later step could be the sum of this one and others
+    rest = [c for c in range(m) if c not in pivots]
+    return own, {c: a[p, m:] for c, p in pivots.items() if not a[p, rest].any()}
 
 
 def _sound(counts, arrays) -> None:
@@ -233,6 +259,72 @@ class _Merge:
         bad = [k for k, l in zip(COUNTS, level[0]) if l == 2]
         return any(t not in bad and t + 1 not in bad for t in turns)
 
+    # ------------------------------------------------------------------ which repeats are doubles for sure
+    def _matrix(self, steps, shapes):
+        """For `_solve`, per width of number: (mask, a few rows of every step, a column each, then of the shapes: dicts
+        key -> rows of bits)."""
+        rows, cols = {}, {}
+        for i in steps:
+            for d in self._deltas(i):
+                if d.idx.size:
+                    rows.setdefault(d.key, []).append(d.idx[np.linspace(0, d.idx.size - 1, SAMPLE).astype(np.int64)])
+        for k, r in rows.items():
+            rows[k] = r = np.unique(np.concatenate(r))
+            cols[k] = np.zeros((r.size, key_width(k), len(steps) + len(shapes)), np.uint32)
+            for c, s in enumerate(shapes, len(steps)):
+                if k in s:
+                    cols[k][:, :, c] = s[k][r]
+        for c, i in enumerate(steps):
+            for d in self._deltas(i):
+                if d.idx.size:
+                    at = np.searchsorted(d.idx, rows[d.key])
+                    at[at == d.idx.size] = 0
+                    hit = d.idx[at] == rows[d.key]
+                    cols[d.key][hit, :, c] = d.vals[at[hit]]
+        for size in {np.dtype(key_dtype(k)).itemsize for k in cols}:
+            a = np.concatenate([v.reshape(-1, v.shape[2]) for k, v in cols.items() if np.dtype(key_dtype(k)).itemsize == size])
+            if self.op == ADD:
+                yield np.uint32((1 << 8 * size) - 1), a
+            else:                           # every bit is an equation of its own; a few of them are enough
+                yield np.uint32(1), np.concatenate([a >> np.uint32(b) & np.uint32(1) for b in (0, 1, 2, 8 * size - 1)])
+
+    def _settle(self):
+        """(never, always): the steps that are real in no reading that fits, and those that are real in every one.
+        Between two topology steps each known shape is the first one plus the real steps (the file: also minus the
+        doubles it is missing). A step that is no sum of earlier ones is real; the factors of the others are solved."""
+        never, always, bounds = set(), set(), [-1, *self.topo, len(self.items)]
+        for t, hi in zip(bounds, bounds[1:]):
+            lo = t + 1
+            known = [(q, s) for q, s in self.whole if lo <= q <= hi]
+            if lo:
+                known.insert(0, (lo, self._step(self.items[t][3]).after))
+            if hi < len(self.items):
+                step = self._step(self.items[hi][3])
+                # not if the step could be another one's topology change, recorded once more
+                if hi == self.topo[0] or dict(step.before.counts) != dict(step.after.counts):
+                    known.append((hi, step.before))
+            if known and lo <= self.at <= hi:
+                known.append((self.at, self.file))
+            known = [(q, s) for q, s in known if dict(s.counts) == dict(known[0][1].counts)]
+            m = hi - lo
+            if len(known) < 2 or not m:
+                continue
+            i, (j, *ends) = np.arange(lo, hi), [q for q, _s in known]
+            real = np.stack([(i < q).astype(np.int64) - (i < j) for q in ends], 1).astype(np.uint32)
+            for mask, a in self._matrix(i.tolist(), [{k: _rows(v, k) for k, v in s.arrays.items() if k in self.touched}
+                                                     for _q, s in known]):
+                right = a[:, m + 1:] - a[:, m:m + 1]
+                own = sorted(_solve(a[:, :m].copy(), m, mask)[0])
+                left = [c for c in range(m) if c not in own]
+                right -= a[:, own] @ real[own]
+                for c, found in _solve(np.hstack([a[:, left], right]) & mask, len(left), mask)[1].items():
+                    c = left[c]
+                    if (found != real[c] & mask).any():
+                        never.add(lo + c)
+                    if any(f and s is not self.file for f, (_q, s) in zip(found, known[1:])):
+                        always.add(lo + c)
+        return never, always
+
     # ------------------------------------------------------------------ walking
     def _cross(self, st, i, forward) -> None:
         if i in self.double:
@@ -304,7 +396,17 @@ class _Merge:
     # ------------------------------------------------------------------ how often is a double missing
     def _explain(self, gap, doubles, counts) -> None:
         """gap (the true mesh minus the file's) must be whole numbers of the doubles, or the steps don't explain it."""
-        left = self._distinct(doubles) if gap else []
+        left, found = self._distinct(doubles) if gap else [], {}
+        for mask, a in self._matrix(left, [gap]):
+            for c, (k,) in _solve(a, len(left), mask)[1].items():
+                found[left[c]] = int(k) if k <= 16 else int(k) - int(mask) - 1
+        for i, k in found.items():
+            if not COUNTS[0] <= k <= 16:
+                raise _Unfit("the mesh in the file is not one the steps lead to")
+            if k:
+                self._add(gap, i, -k, counts)
+            left.remove(i)
+        gap = {k: g for k, g in gap.items() if g.any()}
         while gap and left:
             own = self._own(left, counts)
             turn = [i for i in left if own[i]]
@@ -390,20 +492,22 @@ class _Merge:
 
     # ------------------------------------------------------------------ the answer
     def result(self) -> OneList:
+        self._find_doubles(())
+        self.never, always = self._settle()
         todo, fit, why = [()], None, ""
         for tried, real in enumerate(todo):         # todo grows on the way
             if tried == MOST_READINGS:
                 raise _Refused("too many changes could be made twice or recorded twice")
             again = []
             try:
-                answer = self._read(real, again)
+                answer = self._read(always.union(real), again)
             except _Unfit as e:
                 why = why or str(e)
             else:
                 if fit:
                     raise _Refused("two objects hold the same change: made twice or recorded twice can't be told")
                 fit = answer
-            todo += [(*real, i) for i in again if not real or i > real[-1]]
+            todo += [(*real, i) for i in again if i not in self.never and (not real or i > real[-1])]
         if not fit:
             raise _Refused(why)
         found, nothing, reason = fit
@@ -416,7 +520,8 @@ class _Merge:
     def _read(self, real, again):
         """The mesh and the steps that change nothing, if the steps `real` are no doubles. Appends to `again` the
         doubles that could be real."""
-        self._find_doubles(real)
+        if real:
+            self._find_doubles(real)
         n, at = len(self.items), self.at
         first = self.topo[0] if self.topo else n
         # the start: a whole mesh (another step's, or the one the first topology step begins with), else the file's
@@ -447,7 +552,7 @@ class _Merge:
                         found.arrays.pop(k, None)
             if i == n:
                 break
-            if i in self.double and self._could_be_real(st, i, [0] if i >= j else [-2, -1, 0, 1]):
+            if i in self.double and i not in self.never and self._could_be_real(st, i, [0] if i >= j else [-2, -1, 0, 1]):
                 again.append(i)
             if i not in self.topo:
                 self._cross(st, i, True)
