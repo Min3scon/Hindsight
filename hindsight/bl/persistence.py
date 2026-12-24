@@ -389,13 +389,11 @@ def _bare_file(path: str):
 
 
 def _named_file(path: str):
-    """#607: in a file with a history only what was recorded has an id. The same as _bare_file for the others, and the ids
-    the file holds: a datablock can get another one after the save (a copy that carried its original's)."""
+    """#607: in a file with a history only what was recorded has an id. The same as _bare_file. Which ids the file holds
+    isn't looked up (35 to 60 ms of a save with 10,000 objects): the record names those too."""
     at = _bare_file(path)
     if at is not None:
         at["path"] = path
-        at["had"] = {idb.session_uid: u for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ())
-                     if (u := idb.get(idmap.UID_PROP)) is not None and idb.library is None}
     return at
 
 
@@ -427,9 +425,8 @@ def _sample(path: str) -> str:
 def _tell_ids(j: Journal) -> None:
     """Write down which datablocks of the saved file got an id since the last record."""
     at = _J["bare"] or _J["named"]
-    names, had = at["names"], at.get("had", {})
-    new = {u: [c, called[s]] for s, u in idmap.given(not _J["told"]).items() if had.get(s) != u
-           for c, called in names.items() if s in called}
+    new = {u: [c, called[s]] for s, u in idmap.given(not _J["told"]).items()
+           for c, called in at["names"].items() if s in called}
     _J["told"] = True
     if new:
         drain_journal_writer()
