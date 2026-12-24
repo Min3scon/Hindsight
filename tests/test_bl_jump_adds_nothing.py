@@ -276,6 +276,42 @@ def test_undo_between_jumps_changes_no_step_and_no_picture():
     assert not bad, "\n" + "\n".join(bad)
 
 
+def test_undo_over_a_jump_takes_the_history_of_an_object_that_goes_with_it():
+    """The jump brought a deleted or joined object back and wrote its mesh, Ctrl+Z takes both away: its history stayed
+    where the jump had put it, and later a place showed another shape than before (cut from seeds 45, 87 and 139)"""
+    wrong = []
+    for names, did in (("A", "stroke A, stroke A, delete A, 1, undo, 3, undo, undo"),
+                       ("AB", "delete A, stroke B, undo, delete B, 2, undo, 2"),
+                       ("AB", "stroke B, undo, join A, 1, undo, 1")):
+        H.fresh()
+        for name in names:
+            H.make_mesh(12, name)
+        datarec.set_file_tracked(True)
+        C.scene.hindsight.use_global = True
+        with mock.patch.object(datarec, "PUSH_IN_BACKGROUND", [True]), mock.patch.object(
+                datarec, "push_undo", lambda message="Hindsight jump": bool(bpy.ops.ed.undo_push(message=message))):
+            C.view_layer.update()
+            bpy.ops.ed.undo_push(message="Add")
+            datarec.finish_operation("Add")
+            was, seen = None, {}
+            for n, what in enumerate(did.split(", ")):
+                kind, _, name = what.partition(" ")
+                if kind.isdigit():
+                    was = was or steps()
+                    runtime.goto(C, int(kind), True)
+                    C.view_layer.update()
+                    runtime._tick_once()
+                    datarec.finish_operation("Select")
+                else:
+                    assert act(kind, mock.Mock(choice=lambda _obs: bpy.data.objects[name], random=lambda: 0.1 * n))
+                C.view_layer.update()
+                at = tuple(sorted((u, h.cursor) for u, h in runtime._REG.histories.items() if h.entries))
+                if was and (steps() != was or seen.setdefault(at, screen()) != screen()):
+                    wrong.append(f"{did}: " + ("other steps" if steps() != was else "another picture") + f" after action {n + 1}")
+                    break
+    assert not wrong, "\n" + "\n".join(wrong)
+
+
 @contextlib.contextmanager
 def histories(count=40):
     """(seed, its random numbers, path of the file, build) for each; build(n) does n random things, no undo"""
@@ -572,6 +608,7 @@ if __name__ == "__main__":
     H.run(test_a_jump_that_gives_up_marks_nothing)
     H.run(test_the_slider_alone_never_changes_the_steps)
     H.run(test_a_stroke_after_undo_onto_a_place_replaces_the_undone_step)
+    H.run(test_undo_over_a_jump_takes_the_history_of_an_object_that_goes_with_it)
     H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)

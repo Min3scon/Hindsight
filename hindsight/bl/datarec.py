@@ -1788,10 +1788,13 @@ def _jump_matches(j, seen: dict) -> bool:
         return False
     # a datablock that exists on the other side of the jump only (brought back or removed by it)
     # must not exist now (a gone scene is in seen as {}, #110)
-    if any(seen.get(uid) for uid in set(j["va"] if back else j["vb"]) - set(want)):
+    other_side_only = set(j["va"] if back else j["vb"]) - set(want)
+    if any(seen.get(uid) for uid in other_side_only):
         return False
     for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
+        if ob is None and uid in other_side_only:
+            continue                    # deleted or joined on this side: no mesh to compare, its history goes along
         if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
