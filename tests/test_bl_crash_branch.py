@@ -26,7 +26,7 @@ def state():
 
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
-    on the disk for the next cut), later (Delete later steps), undo (Ctrl+Z)."""
+    on the disk for the next cut), nostep (none for the next step), later (Delete later steps), undo (Ctrl+Z), leave (closed without saving)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -50,11 +50,11 @@ def child(path, ops):
                 if rtype != "STEP":
                     return append(self, rtype, header, payload)
             journal.Journal.append = gone
-        elif op == "full":
+        elif op in ("full", "nostep"):
             add = journal.Journal.append
 
-            def no_room(self, rtype, header, payload=b""):
-                if rtype == "TRUNC":
+            def no_room(self, rtype, header, payload=b"", full="TRUNC" if op == "full" else "STEP"):
+                if rtype == full:
                     journal.Journal.append = add
                     raise OSError(errno.ENOSPC, "No space left on device")
                 return add(self, rtype, header, payload)
@@ -63,6 +63,8 @@ def child(path, ops):
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
         elif op == "undo":
             bpy.ops.ed.undo()
+        elif op == "leave":
+            persistence._left()
         elif op.isdigit():
             runtime.goto(bpy.context, int(op))
         else:
@@ -110,11 +112,13 @@ def opened(path):
         left()
         persistence.bpy = Window()
     persistence._left, persistence.bpy = was_background, Window()
-    runtime.show_recovered = lambda seqs: None
+    shown = []
+    runtime.show_recovered = shown.append
     try:
         bpy.ops.wm.open_mainfile(filepath=path)
     finally:
         persistence.bpy, persistence._left, runtime.show_recovered = bpy, left, show
+    return shown
 
 
 def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
@@ -205,6 +209,27 @@ def test_ctrl_z_after_the_new_stroke():
 
 def test_a_save_and_another_branch_below_it():
     back(crashes("saved_twice", "sA sA sA save 1 sA sA save 1 sA"))
+
+
+def test_closed_without_saving_stays_that_after_a_script_read_the_file():
+    for tag, ops in ("left_read", "sA save sA leave"), ("left_read_branch", "sA sA sA save 1 sA leave"):
+        path = crashes(tag, ops)
+        F.time.sleep(1)                                     # Windows lets go of a killed process's record a moment later
+        bpy.ops.wm.open_mainfile(filepath=path)             # in the background: a render
+        assert not opened(path), f"{ops}: steps the person didn't save were played as after a crash"
+
+
+def test_no_room_on_the_disk_for_the_new_stroke():
+    path = crashes("no_step", "sA sA sA save 1 nostep sA sA")
+    with open(path + ".state", "rb") as fh:
+        known = pickle.load(fh)[1]
+    opened(path)
+    ob = bpy.data.objects["A"]
+    h = runtime.history_of(ob)
+    for i in range(len(h.entries), 0, -1):
+        runtime._goto_history(h, i, True)
+        H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"step {h.entries[i - 1].seq}, one before it is missing")
+    assert R.notes(), "a stroke is missing and nothing says so"
 
 
 if __name__ == "__main__":
