@@ -484,6 +484,9 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _J["told"] = False
             log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
+    if rtype in ("STEP", "TRUNC") and (h := runtime.reg().histories.get(header["hist"])) is not None:
+        at = header["at" if rtype == "STEP" else "keep"]
+        header["after"] = h.entries[at - 1].seq if at else 0        # the step it stands on (core.persist.replay)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
@@ -505,8 +508,8 @@ def _write(j: Journal, rtype, header, payload_fn) -> None:
             j.append(rtype, dict(header, lost=lost) if lost else header, payload)
             j.flush(fsync=False)
     except Exception:
-        if rtype in ("STEP", "DROP", "RESET"):
-            at = header["at"] if rtype == "STEP" else -1
+        if rtype in ("STEP", "DROP", "RESET") or "branch" in header or "file_at" in header:
+            at = header["at"] if rtype == "STEP" else -2 if "file_at" in header else 10**9 if "branch" in header else -1
             lost[header["hist"]] = min(at, lost.get(header["hist"], at))
         raise
     lost.clear()

@@ -248,6 +248,46 @@ def test_no_room_on_the_disk_for_the_new_stroke():
         assert bool(R.notes()) == (want != [5]), f"{ops}: a stroke is missing and nothing says so ({R.notes()})"
 
 
+def test_no_room_on_the_disk_for_the_record_that_the_branch_was_taken():
+    append = journal.Journal.append
+    for tag, ops in ("own", "sA sA sA save 1 sA"), ("global", "global sA sB sA sB save 2 sA sB"):
+        path = crashes("no_mark_" + tag, ops)
+        with open(path + ".state", "rb") as fh:
+            known = pickle.load(fh)[1]
+
+        def full(self, rtype, header, payload=b""):
+            if header.get("branch"):
+                journal.Journal.append = append
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return append(self, rtype, header, payload)
+        journal.Journal.append = full
+        try:
+            opened(path)
+        finally:
+            journal.Journal.append = append
+        ob = bpy.data.objects["A"]
+        bpy.context.view_layer.objects.active = ob
+        for h in runtime.reg().all():                           # as the window shows them after a crash
+            runtime._goto_history(h, len(h.entries), True)
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 77, known)
+        want = [e.seq for e in runtime.history_of(ob).entries]
+        persistence.drain_journal_writer()
+        record = persistence.current_journal().path
+        kept = {f: open(f, "rb").read() for f in (path, record)}
+        H.fresh()                                               # the crash: both files as they were then
+        for f, data in kept.items():
+            with open(f, "wb") as fh:
+                fh.write(data)
+        opened(path)
+        ob = bpy.data.objects["A"]
+        h = runtime.history_of(ob)
+        assert [e.seq for e in h.entries] == want, f"{tag}: {[e.seq for e in h.entries]}, not {want}"
+        for i in range(len(h.entries), 0, -1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{tag}: step {h.entries[i - 1].seq}")
+
+
 if __name__ == "__main__":
     if "child" in sys.argv:
         child(*sys.argv[sys.argv.index("child") + 1:])

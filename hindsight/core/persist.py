@@ -801,8 +801,10 @@ def replay(reg, records: list, follow: bool = True) -> int:
       (``stopped``) and stays empty.
     - A cut (TRUNC) counts from the next step on: a crash between the two leaves the steps it cut. One that is
       all the person did ("alone") counts by itself.
-    - A record is missing (no room on the disk for it): the next one says at which place ("lost"), or a step's place
-      lies beyond the end. That history stops there, unless the session went back to before that place.
+    - A record is missing (no room on the disk for it): a step names the one it stands on ("after", 0 for the first; older
+      builds only count, "at"). It goes where that step is, here or on a branch offered before. When that step isn't
+      there the history stops, until a step names one that is. The next record written also says at which place one is
+      missing ("lost"; -1: before the first step, -2: where the file's mesh is, 10**9: that a branch was taken), for what no name can tell.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -857,6 +859,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
     cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
     filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
     lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
+    gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
 
     def view(h):
@@ -885,6 +888,19 @@ def replay(reg, records: list, follow: bool = True) -> int:
             stopped[h.uid] = stopped.get(h.uid, 0) + len(new)
             left_ops.update(_group(e) for e in new)
             show(h, filed.pop(h.uid)[1])
+
+    def place(h, seq):
+        """How many steps lead up to and with step `seq`, on the branch or the file's own steps if it is there. None: missing."""
+        def find(entries):
+            return next((n for n in range(len(entries), 0, -1) if entries[n - 1].seq == seq), None)
+        n = find(h.entries)
+        if n is None and h.uid in offered and (n := find(offered[h.uid][1][0])):     # it was taken when the file was opened
+            at, v = offered.pop(h.uid)
+            filed[h.uid] = (at, view(h))
+            show(h, v)
+        elif n is None and h.uid in filed and (n := find(filed[h.uid][1][0])):
+            show(h, filed.pop(h.uid)[1])
+        return n
 
     def settle(h):
         """Decide what the last RESET of h was, once the records after it show it."""
@@ -926,13 +942,27 @@ def replay(reg, records: list, follow: bool = True) -> int:
         for u, at in header.get("lost", {}).items():
             lost[u] = min(at, lost.get(u, at))
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
-        if at > lost.get(uid, inf) or rtype == "STEP" and at + skew.get(uid, 0) > cuts.get(uid, inf):
+        after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
+        if after:
+            n = place(reg.histories[uid], after)
+            if n is None:
+                if uid not in stopped:
+                    gaps.add(uid)
+                stopped.setdefault(uid, 0)
+            elif uid not in stopped or uid in gaps:
+                if uid in gaps:
+                    gaps.discard(uid)
+                    stopped.pop(uid)
+                lost.pop(uid, None)
+                skew[uid] = n - at
+        elif at > lost.get(uid, inf) or rtype == "STEP" and at + skew.get(uid, 0) > cuts.get(uid, inf):
             stopped.setdefault(uid, 0)               # before the cut: the steps whose replacement is missing stay
         elif rtype == "STEP":
             lost.pop(uid, None)
         if rtype in ("STEP", "RESET", "DROP"):
             cut_all()
-            offered.pop(uid, None)                   # the session went on without that branch
+            if uid not in gaps:
+                offered.pop(uid, None)               # the session went on without that branch
         if rtype == "STEP":
             if not uid:
                 continue
@@ -1057,7 +1087,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 if header.get("resync"):
                     for u in list(resets):
                         settle(reg.histories[u])
-                    skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear()
+                    skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear()
                     for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
                         offered[u] = (at, view(reg.histories[u]))
                         show(reg.histories[u], v)
@@ -1103,12 +1133,14 @@ def replay(reg, records: list, follow: bool = True) -> int:
             del reg.by_object[m]
         elif m not in h.members:
             h.members.append(m)
-    for u in lost:
-        stopped[u] = stopped.get(u, 0) + 1
     for u, (at, v) in offered.items():               # a branch nobody took yet
-        if u not in filed and u not in stopped:
+        if u not in filed and (u not in stopped or u in gaps):
             filed[u] = (at, view(reg.histories[u]))
             show(reg.histories[u], v)
+            if lost.get(u) == 10**9:                  # only that it was taken is missing
+                del lost[u]
+    for u in lost:
+        stopped[u] = stopped.get(u, 0) + 1
     if not follow:
         for u in list(filed):
             off_branch(reg.histories[u])
