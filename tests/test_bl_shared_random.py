@@ -14,7 +14,7 @@ ACTIONS = ["stroke"] * 4 + ["edit"] * 2 + ["slider"] * 4 + ["ends", "global", "u
 def shape():
     me = bpy.data.objects["A"].data
     a = np.empty(len(me.vertices) * 3, np.float32)
-    me.attributes["position"].data.foreach_get("vector", a)
+    me.vertices.foreach_get("co", a)
     return a
 
 
@@ -60,8 +60,13 @@ def session(seed, actions=14):
         settle("Move")
     last = shape()
     real, done = {last.tobytes()}, []
-    for _ in range(actions):
-        act, who = r.choice(ACTIONS), r.choice(names)
+    clicks = [("stroke", "B"), ("stroke", "B"), ("start", "B"), ("ends", "B"), ("select", "A"), ("stroke", "A"),
+              ("global", "A"), ("start", "A"), ("ends", "A")] if seed % 4 == 0 else []      # the clicks of #597
+    for k in range(len(clicks) + actions):
+        act = r.choice(ACTIONS)
+        who = r.choice([n for n in names if n in bpy.data.objects])     # at 0 with Global history on a copy isn't there
+        if k < len(clicks):
+            act, who = clicks[k]
         done.append(f"{act} {who}")
         ob = C.active_object
         if act in ("stroke", "edit", "select", "move"):
@@ -87,11 +92,13 @@ def session(seed, actions=14):
         elif act == "move":
             bpy.ops.transform.translate(value=(0, 0, 1))
             settle("Move")
-        elif act in ("slider", "ends"):
+            last = shape()               # after going back, a new step drops the later ones: this is the end now
+        elif act in ("slider", "ends", "start"):
             n = (rt.scrub_info(C) or {"len": 0})["len"]
-            pos = n if act == "ends" else r.randint(0, n)
+            pos = {"ends": n, "start": 0}.get(act, r.randint(0, n))
             done[-1] = f"slider {ob.name} to {pos} of {n}"
             (rt.global_goto if rt.use_global(C) else rt.goto)(C, pos)
+            settle_quiet()               # by hand the timer runs while the slider stands there
         elif act == "global":
             rt.set_global(C, not rt.use_global(C))
             settle("Global")
@@ -99,6 +106,8 @@ def session(seed, actions=14):
             op = getattr(bpy.ops.ed, act)
             if op.poll():
                 op()
+                if C.active_object is not None and C.active_object.mode != "OBJECT":
+                    bpy.ops.object.mode_set(mode="OBJECT")
                 settle_quiet()
                 if all(h.cursor == len(h.entries) for h in hists()):
                     last = shape()
@@ -111,6 +120,8 @@ def session(seed, actions=14):
             real.add(last.tobytes())
         if os.environ.get("HS_PLANT") and act == "slider":
             bpy.data.objects["A"].data.attributes["position"].data[3].vector.x += 0.001
+        if bpy.data.objects["A"].data.is_editmode:
+            continue                     # the mesh is written when Edit Mode ends
         now = shape()
         if now.tobytes() not in real:
             far = float(np.nanmax(np.abs(now)))
