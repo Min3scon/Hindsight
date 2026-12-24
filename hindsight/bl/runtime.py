@@ -1906,6 +1906,9 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
             ost.sums.pop(k, None)
         return ost
+    h = _REG.history_for(target)
+    if h is not None and h is _REG.history_for(owner) and _own_steps(owner) is None:
+        return None             # #597: what that object changed are target's steps too: target's state holds them
     h = _REG.history_for(owner) if not _kept(owner) else None       # #597: its own state is kept
     mine = ost.arrays
     if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
