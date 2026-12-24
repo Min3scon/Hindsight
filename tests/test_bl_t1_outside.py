@@ -879,16 +879,27 @@ def test_global_weights_ahead_on_a_copy_with_its_own_mesh():
 
 
 def test_global_what_a_step_on_a_shared_mesh_leaves_out():
-    """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came."""
+    """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came.
+    #641: only a copy with a stroke of its own (here after A was deleted) gets one. A's strokes are steps of A alone, so
+    with those the opening makes no step of the copy, and every position is right."""
     back, made = lambda: runtime.global_goto(C, where()[1] - 1), []         # noqa: E731
-    with swapped("_append_outside", lambda real: lambda h, step, *a: made.append(step) or real(h, step, *a)):
-        weights_ahead_and_opened(lambda: (
-            lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
-            lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)
+
+    def opened(*last):
+        made.clear()
+        with swapped("_append_outside", lambda real: lambda h, step, *a: made.append(step) or real(h, step, *a)):
+            return weights_ahead_and_opened(lambda: (
+                lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
+                lambda: painted("A", .9), *last), keys=True)
+    opened(lambda: op(T.delete(["A"])), lambda: painted("A.001", .6, "h"))
     after = [s.after.arrays for s in made if s.kind == runtime.TOPO]
     assert after and all(after), [s.kind for s in made]
     kept = [k for arrays in after for k in arrays if k.startswith((runtime.meshio.VG_PREFIX, runtime.meshio.SK_PREFIX))]
     assert not kept, kept
+    states = opened(lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"])))
+    assert {s.target for s in made} == {idmap.uid_of(bpy.data.objects["A"])}, "a step of the copy that nobody made"
+    for g in range(where()[1], 0, -1):
+        runtime.global_goto(C, g)
+        assert g > 2 or without_names() == states[g], f"global position {g}: {without_names()}, not {states[g]}"
 
 
 def test_global_an_object_that_takes_the_copys_mesh_in_a_step_that_changes_its_own():
