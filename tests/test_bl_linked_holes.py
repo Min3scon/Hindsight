@@ -1,6 +1,6 @@
 """#597: what the guard on linked copies does not hold yet, each with the fewest actions. A mesh step may only be applied to
 the exact state it was made against; and no recorded step may get out of reach. 3 and 4 are red until the kept states are saved."""
-import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, random, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
@@ -153,8 +153,36 @@ def test_5_global_moves_the_others():
     assert ha.cursor == len(ha.entries) and not off(a, shapes[-1:]), (ha.cursor, off(a, shapes[-1:]))
 
 
+def session(clicks, users=2, other=False, to=None, wrong=("never", "stopped")):
+    """A session of test_bl_shared_random, cut down to its fewest actions. to: where its slider click goes."""
+    import tests.test_bl_shared_random as R         # here: it changes the recorder's waiting time
+    with R.same_ids():
+        s = R.Session(random.Random(1), False, True, users, other)
+        goto = s.goto
+        s.goto = lambda act, pos: goto(act, to if act == "slider" else pos)
+        found = s.run([tuple(c.split()) for c in clicks.split(", ")])
+    assert not set(wrong) & set(found), found
+
+
+def test_6_a_step_beside_which_nothing_is_noted():
+    """Seed 51: two objects' steps in one history; the state of one is the other's edit, and nothing is noted there."""
+    session("move C, delete A, stroke B 4, edit C, slider C", users=3, to=7)
+
+
+def test_7_what_is_written_is_what_was_checked():
+    """Seed 49: a step's difference was put on another user's state, which the step wasn't made against."""
+    session("stroke B 4, join A B, copy B, delete B, slider C", to=4)
+
+
+def test_8_no_step_for_the_mesh_it_was_linked_to():
+    """G2: Ctrl+L crossed forward; the other mesh's object took the state of the mesh that was left."""
+    session("stroke B, link B Z, start B, ends B, sweep", other=True, wrong=("never", "two", "stopped"))
+
+
 if __name__ == "__main__":
     for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh, test_2_with_the_newest_stroke,
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
-              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_5_global_moves_the_others):
+              test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_5_global_moves_the_others,
+              test_6_a_step_beside_which_nothing_is_noted, test_7_what_is_written_is_what_was_checked,
+              test_8_no_step_for_the_mesh_it_was_linked_to):
         H.run(t)
