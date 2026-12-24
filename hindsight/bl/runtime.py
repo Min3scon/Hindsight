@@ -21,7 +21,7 @@ from ..core.types import (
     DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
     key_dtype,
 )
-from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
+from . import adapters, addresses, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
 from .prefs import value as _pref
 from . import warnings as _warn
 from .selfcheck import flash_status
@@ -1751,6 +1751,8 @@ def tick() -> float:
     """Commits each stroke as it ends (or once updates settle). Never raises."""
     busy = False
     try:
+        if _DRAGGED is None:
+            addresses.settle()           # a drag that ended without its last jump (closed window, error)
         busy = _tick_once()
         ensure_handlers()
     except Exception as e:
@@ -1812,10 +1814,12 @@ def _after_native_undo() -> None:
         log.error_once(("datarec_undo", str(e)), f"data recorder error after undo: {e}", e)
         for h in _REG.histories.values():
             h.loose.update(m for m in h.members if m in _STATES and _STATES[m].counts)   # not looked at: written whole
+    for h in _REG.histories.values():
+        if h.uid in moved:                   # also when another object is active
+            _NATIVE_PENDING.difference_update(h.members)
     obj = _active()
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
-        _NATIVE_PENDING.discard(obj_uid(obj))
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
@@ -2343,6 +2347,7 @@ _DRAGGED: dict | None = None
 def begin_drag() -> None:
     global _DRAGGED
     _DRAGGED, datarec.TOUCHED[0] = {}, None
+    addresses.settle()
 
 
 def _new_acc(**kw) -> dict:
@@ -2353,7 +2358,11 @@ def _push_jump(acc: dict, before: dict, after: dict) -> None:
     """The one place a jump ends, after its last write. Blender's Edit Mode, sculpt and paint undo steps keep names
     and changes only: undoing one, Blender takes the open data to be the newest full step plus the steps after it, and
     doesn't check. So a jump that moved a cursor or wrote anything ends in a full step, whatever mode it is in, or Blender crashes later."""
-    if not acc["wrote"] or IN_HANDLER[0] or not datarec.can_push():
+    addresses.settle()
+    if not datarec.can_push():
+        addresses.pushed()               # no undo steps
+        return
+    if not acc["wrote"] or IN_HANDLER[0]:
         return
     for uid, m in list(acc["meshes"].items()):
         if m[1] is None:                 # written by a move of the drag, which reads no fingerprint after it
@@ -2369,6 +2378,7 @@ def _push_jump(acc: dict, before: dict, after: dict) -> None:
         with suspended():
             bpy.ops.object.mode_set(mode="OBJECT")
     if datarec.push_undo():
+        addresses.pushed()
         datarec.note_jump(acc["hists"], before, after, acc["meshes"])
         if multires.PUSH_REWRITES and mode == "SCULPT" and multires.active(ob) and obj_uid(ob) in acc["written"]:
             multires.begin_visit(ob)     # only a mesh this jump wrote: strokes no step has yet stay out of the baseline

@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 import contextlib
 from ...core.types import MISSING
-from .. import idmap, log
+from .. import addresses, idmap, log
 from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
@@ -263,7 +263,7 @@ def _remove_object(ob) -> None:
         if ob.mode != "OBJECT":             # also one in Edit Mode beside the active object
             with bpy.context.temp_override(object=ob, active_object=ob):
                 bpy.ops.object.mode_set(mode="OBJECT")
-    bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
+    addresses.remove(ob)                 # its data stays (it may come back)
 
 
 def _link_recorded(scene, ob, body) -> None:
@@ -301,7 +301,7 @@ def _recreate_object(scene, uid, body, snap):
     if data is None and body.get("type") not in ("EMPTY",):
         log.warn(f"{body.get('name')} can't be brought back: its data is gone")
         return None
-    ob = bpy.data.objects.new(body.get("name") or "Object", data)
+    ob = addresses.new(body.get("name") or "Object", data)
     ob[idmap.UID_PROP] = uid
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
