@@ -3,6 +3,7 @@ the position looked like."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
 import tempfile
+from unittest import mock
 
 import bpy
 import numpy as np
@@ -203,6 +204,21 @@ def test_a_new_mesh_the_saved_file_does_not_have():
                 h = d.hist("Ball")
                 assert (h.cursor == len(h.entries)) != older, (everywhere, older, h.cursor, len(h.entries))
                 assert (idmap.uid_of(bpy.data.objects["Ball"].data) == me) != older
+
+
+def test_a_change_of_mesh_is_recorded_when_the_mesh_it_came_to_cannot_be_kept():
+    H.fresh()
+    ob = H.make_mesh(60, "A")
+    datarec.set_file_tracked(True)
+    C.view_layer.update()
+    datarec.finish_operation("Add")
+    ob.data = ob.data.copy()
+    C.view_layer.update()
+    with mock.patch.object(datarec, "_mesh_snapshot", side_effect=MemoryError("planted")) as asked:
+        datarec.finish_operation("Mesh")
+    assert asked.called
+    h = runtime.history_of(ob)
+    assert h is not None and len(h.entries) == 1, "the change of mesh was not recorded"
 
 
 if __name__ == "__main__":

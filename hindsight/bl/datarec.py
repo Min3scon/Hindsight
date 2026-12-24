@@ -1329,8 +1329,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
             now = by_adapter["rna"]["data"][1]
             if isinstance(now, str) and isinstance(idb.data, bpy.types.Mesh) and idb.data.library is None:
-                with _through_object() as through:      # #632: and the mesh it came to: Blender's undo can take it away
-                    kept = _mesh_snapshot(uid, {"type": "MESH", "data": now}, through)
+                kept = None
+                try:            # #632: and the mesh it came to: Blender's undo can take it away
+                    with _through_object() as through:
+                        kept = _mesh_snapshot(uid, {"type": "MESH", "data": now}, through)
+                except Exception as e:                  # an extra: the step is recorded without it
+                    log.error_once(("mesh_now", str(e)), f"could not keep the mesh an object changed to: {e}", e)
                 if kept is not None:
                     extra.setdefault("_snapshots", {})[now] = kept[0]
                     extra["mesh_now"] = [now, idb.data.name, *kept[1]]
