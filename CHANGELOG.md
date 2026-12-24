@@ -84,6 +84,7 @@ Faster and lighter:
 - The engine that finds what a stroke changed and applies steps is now written in Rust, for Windows, macOS and Linux. Finding the changes of a stroke at 1M vertices takes 1.2 ms instead of 5.0 ms, and a 300-step jump about half the time. If it can't load, the Python version takes over.
 
 Fixed:
+- A stroke on a linked copy (Alt+D) is one step. It was recorded twice, once for each object, and going back took the same change off twice: points shot out of the model at every earlier step (#597, #409, #526).
 
 - Changing a mesh without Hindsight (the add-on off, another computer, a script) no longer deletes that object's steps when you open and save the file. If the last recorded mesh can still be had, the change is one more step and you can go back over it; if not, the earlier steps stay in the file behind a step "Changed outside Hindsight" that can't be crossed. A note tells you which of the two it is. Each object is compared by itself, also one that was renamed meanwhile, so one whose saved notes can't be read no longer holds up the others. A file saved before beta 2 has no such notes: its steps stay usable as long as the mesh still fits them.
 - Steps that can't be reached any more are shown as such: greyed out in the step list with the reason in the tooltip, grey on the slider, and a jump that has to stop says why in the status bar.

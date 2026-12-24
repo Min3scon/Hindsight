@@ -97,17 +97,19 @@ def test_make_single_user_leaves_the_shared_history():
 
 
 def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
-    """#597, by hand: Record everything, a head, Alt+D, the copy moved twice, a stroke, back to Object Mode. One
-    stroke is one step, and every position is the mesh as it was then."""
+    """#597, the clicks: Global history on, a head, Alt+D and move the linked copy away, move it up, one stroke on it
+    in Sculpt Mode, back to Object Mode, the slider to every position. All of these are steps. Every position is the
+    mesh as it was then, and one stroke is one step."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     H.make_mesh(300, name="Ball", location=(5, 0, 0))
     a = H.make_mesh(1500, name="A")
     runtime.set_global(C, glob)
-    for o in C.scene.objects:
-        datarec.set_tracked(o, True)
+    H.enter(a, "SCULPT")                            # Blender 4.2 makes its brush here; a startup file has it
+    H.enter(a, "OBJECT")
+    datarec.set_file_tracked(True)                  # the scene too: what is added later is recorded (D36)
     datarec.finish_operation("Start")
-    states, what = {}, []
+    states, what, wrong = {}, [], []
 
     def after(label):
         runtime.check_mode_transition()
@@ -120,17 +122,23 @@ def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
         return sum(len(h.entries) for h in runtime.reg().histories.values())    # the other user's history too
     after("Start")
     for name in ("B", "C")[:users - 1]:
-        linked_dup(a, name)
-        after("Duplicate Linked")
-    for v in ((3, 0, 0), (0, 0, 1)):
-        bpy.ops.transform.translate(value=v)
-        after("Move")
+        H.enter(a, "OBJECT")
+        for o in C.view_layer.objects:
+            o.select_set(o == a)
+        n = after("Select")
+        bpy.ops.object.duplicate_move_linked(TRANSFORM_OT_translate={"value": (3, 0, 0)})
+        C.active_object.name = name
+        assert after("Duplicate Linked") > n, f"the copy is a step: {what}"
+        n = after("Rename")
+        bpy.ops.transform.translate(value=(0, 0, 1))
+        assert after("Move") == n + 1, f"the move is a step: {what}"
     ob = bpy.data.objects[on]
     H.enter(ob, "OBJECT")
     n = after("Select")
     for seed in range(strokes):
         H.enter(ob, mode)
-        assert after("Mode") == n, f"entering {mode} is no step: {what}"
+        if after("Mode") != n:
+            wrong.append(f"entering {mode} is no step: {what}")
         if mode == "EDIT":
             bpy.ops.mesh.select_all(action="SELECT")
             bpy.ops.transform.vertex_random(offset=0.1, seed=seed)
@@ -140,18 +148,26 @@ def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False):
             after("Stroke")
         bpy.ops.object.mode_set(mode="OBJECT")
         n += 1
-        assert after("Mode") == n, f"one stroke, one step: {what}"
+        if after("Mode") != n:
+            wrong.append(f"one stroke, one step: {what}")
     if reopen:
         path = os.path.join(tempfile.mkdtemp(), "spike.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
         ob = bpy.data.objects[on]
     go = runtime.global_goto if glob else runtime.goto
-    last = max(states)
+    last, damaged = max(states), []
     for i in list(range(last, -1, -1)) + list(range(last + 1)) + [0, last]:
         go(C, i)
-        if i in states and bpy.data.objects.get(on) is not None:
-            H.assert_same(H.snapshot(bpy.data.objects["A"]), states[i], f"at {i} of {what}")
+        if i in states:
+            assert "A" in bpy.data.objects, f"at {i} the head has lost its name: {[o.name for o in bpy.data.objects]}"
+            try:
+                H.assert_same(H.snapshot(bpy.data.objects["A"]), states[i])
+            except AssertionError as e:
+                far = max(abs(x) for v in bpy.data.objects["A"].data.vertices for x in v.co)
+                damaged.append(f"at {i}:{e}, farthest coordinate {far:g}")
+    assert not damaged, f"{damaged} of {what}"
+    assert not wrong, wrong
 
 
 SPIKES = {
