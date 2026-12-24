@@ -1517,6 +1517,56 @@ namespace Hindsight.Editor.Tests
             Assert.IsNotNull(GameObject.Find("HS_Script"), "its own step has it");
         }
 
+        // Undos in quick succession compare the scene with the recorded state: what a script left there doesn't get into that
+        // state (#522, seeds 58 and 59), or the click keeps it. The click's undo gives the object back, its redo takes it again.
+        [UnityTest]
+        public IEnumerator AClickAfterUndosTakesTheScriptsObjectAndItsUndoGivesItBack([Values(false, true)] bool quick)
+        {
+            yield return NewUntitled();
+            yield return MakeObject("HS_Host");
+            Transform host = GameObject.Find("HS_Host").transform;
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int first = Jumps.Length(id);
+            for (int i = 1; i <= 2; i++)
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(host, "Move");
+                host.localPosition = Vector3.right * i;
+                yield return Quiet();
+            }
+            new GameObject("HS_Script");
+            yield return Quiet();
+            string steps = string.Join(",", Ids(id));
+            Undo.PerformUndo();
+            if (quick) yield return null;
+            else yield return Quiet();
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(first, Jumps.Position(id), "after the undos");
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "an undo leaves what Unity's undo leaves");
+            Jumps.JumpTo(id, first);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Script"), "the step clicked has no such object");
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "the click undone");
+            Undo.PerformRedo();
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Script"), "the click redone");
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "undone again");
+            Assert.AreEqual(first, Jumps.Position(id), "the click's undo and redo");
+            Jumps.JumpTo(id, first);
+            yield return Quiet();
+            Assert.IsNull(GameObject.Find("HS_Script"), "clicked again");
+            Assert.AreEqual(steps, string.Join(",", Ids(id)), "a step was added or lost");
+            Jumps.JumpTo(id, first + 3);
+            yield return Quiet();
+            Assert.IsNotNull(GameObject.Find("HS_Script"), "its own step has it");
+            Assert.AreEqual(2f, GameObject.Find("HS_Host").transform.localPosition.x, "the moves");
+        }
+
         // A change still pending when the undo comes: undone itself, or left in the scene by an undo of something else.
         [UnityTest]
         public IEnumerator AChangePendingWhenTheUndoComesIsNeitherLostNorWrittenAsTheUndosOwn([Values("undone", "kept", "same group")] string change)
@@ -1527,6 +1577,16 @@ namespace Hindsight.Editor.Tests
             string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
             int first = Jumps.Length(id);
             var other = ScriptableObject.CreateInstance<Other>();
+            if (change == "kept")
+            {
+                // An undo without a step some time before: what is changed after it is a step of its own group all the same.
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(other, "Selection Change");
+                other.value++;
+                yield return Quiet();
+                Undo.PerformUndo();
+                yield return Quiet();
+            }
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(host, "Move");
             host.localPosition = Vector3.right;
