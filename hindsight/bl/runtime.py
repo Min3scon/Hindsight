@@ -1559,10 +1559,12 @@ def _after_native_undo() -> None:
         log.error_once(("datarec_undo", str(e)), f"data recorder error after undo: {e}", e)
         for h in _REG.histories.values():
             h.loose.update(m for m in h.members if m in _STATES and _STATES[m].counts)   # not looked at: written whole
+    for h in _REG.histories.values():
+        if h.uid in moved:                   # also when another object is active
+            _NATIVE_PENDING.difference_update(h.members)
     obj = _active()
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
-        _NATIVE_PENDING.discard(obj_uid(obj))
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:

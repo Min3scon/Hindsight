@@ -28,6 +28,9 @@ def pick(rnd, more=False):
     obs = [o for o in C.scene.objects if o.type == "MESH"]
     if not obs or more and len(obs) < 2:
         return None
+    if C.mode != "OBJECT":              # Ctrl+Z can end in Edit Mode: left with Tab
+        bpy.ops.object.mode_set(mode="OBJECT")
+        datarec.finish_operation("Toggle Edit Mode")
     bpy.ops.object.select_all(action="DESELECT")
     ob = rnd.choice(obs)
     for o in obs if more else (ob,):
@@ -58,6 +61,18 @@ def act(kind, rnd):
         for mode in ("EDIT", "OBJECT"):
             H.enter(ob, mode)
             datarec.finish_operation("Toggle Edit Mode")
+        return True
+    if kind == "undone edit":           # moved in Edit Mode, taken back there with Ctrl+Z, left again
+        H.enter(ob, "EDIT")
+        bpy.ops.ed.undo_push(message="Toggle Edit Mode")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(0, 0, 0.5))
+        bpy.ops.ed.undo_push(message="Move")
+        bpy.ops.ed.undo()
+        runtime._tick_once()
+        H.enter(ob, "OBJECT")
+        bpy.ops.ed.undo_push(message="Toggle Edit Mode")        # as Blender does: redo can't bring the move back
+        datarec.finish_operation("Toggle Edit Mode")
         return True
     if kind == "move":
         bpy.ops.transform.translate(value=(rnd.random() + 0.1, 0, 0))
@@ -103,6 +118,37 @@ def screen():
     """Every mesh object as a person sees it: its shape and where it is"""
     return {o.name: ([round(x, 3) for v in o.data.vertices for x in v.co], [round(x, 3) for row in o.matrix_world for x in row])
             for o in C.scene.objects if o.type == "MESH"}
+
+
+def one_edit_more(rnd, everywhere):
+    """An edit where the jumps ended: one step more, none before that place lost, and the slider brings its picture
+    back. What was wrong, or None"""
+    # Blender's undo left something no place has: then no step at all may go (see runtime.keep_later)
+    kept = {u: [e.seq for e in h.entries][:None if h.away() else h.cursor] for u, h in runtime._REG.histories.items()}
+    old = {s for v in steps().values() for s in v}
+    left = any(h.away() for h in runtime._REG.histories.values())       # what no place has goes with the next jump
+    kind = rnd.choice(("stroke", "move"))
+    try:
+        if not act(kind, rnd):
+            return None
+    except Exception as e:              # the other histories are still played
+        return f"{kind}: {type(e).__name__}: {e}"
+    now, picture = steps(), screen()
+    lost = [u for u, v in kept.items() if now.get(u, [])[:len(v)] != v]
+    more = sum(s not in old for v in now.values() for s in v)
+    if lost or more != 1:
+        return f"{kind}: {more} steps more, lost steps in {len(lost)} histories"
+    end = len(runtime._groups(runtime._visible_uids())) if everywhere else len(runtime.history_of(C.object).entries)
+    for place in (0, end):
+        runtime.goto(C, place, True)
+        C.view_layer.update()
+        runtime._tick_once()
+        datarec.finish_operation("Select")
+    after = screen()
+    if steps() != now or after != picture and not left:
+        return f"{kind}, then to 0 and {end}: " + ("other steps" if steps() != now else
+                                                  f"another picture of {[n for n in picture | after if picture.get(n) != after.get(n)]}")
+    return None
 
 
 def play(seed, between=()):
@@ -162,6 +208,9 @@ def play(seed, between=()):
                 at, now = tuple(sorted((u, h.cursor) for u, h in runtime._REG.histories.items() if h.entries)), screen()
                 if between and (steps() != was or seen.setdefault(at, now) != now):
                     return done, f"jumps {places}: " + ("other steps" if steps() != was else f"another picture at {[c for _u, c in at]}"), n + 1
+        for n in range(3 if between and not everywhere else 0):     # global: #573, the steps ahead of other objects stay
+            if wrong := one_edit_more(rnd, everywhere):
+                return done, f"jumps {places}, edit {n}: {wrong}", len(places)
         return done, None, len(places)
     finally:
         datarec.push_undo, datarec._operation_running = orig, running
@@ -180,10 +229,48 @@ def test_the_slider_alone_never_changes_the_steps():
     assert not bad and not SHAPES[0], f"{SHAPES[0]} wrong shapes\n" + "\n".join(bad)
 
 
+def test_a_stroke_after_undo_onto_a_place_replaces_the_undone_step():
+    """Ctrl+Z over a jump takes A back while B is active: the next stroke on A is its only step, and the slider adds none"""
+    H.fresh()
+    a = H.make_mesh(12, "A")
+    H.make_mesh(12, "B")
+    datarec.set_file_tracked(True)
+    C.scene.hindsight.use_global = True
+    with mock.patch.object(datarec, "PUSH_IN_BACKGROUND", [True]), mock.patch.object(
+            datarec, "push_undo", lambda message="Hindsight jump": bool(bpy.ops.ed.undo_push(message=message))):
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Add")
+        datarec.finish_operation("Add")
+        C.view_layer.objects.active = a
+        a.scale[0] += 0.25
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="scale")
+        datarec.finish_operation("scale")
+        act("undo", None)
+        runtime.goto(C, 1, True)
+        C.view_layer.update()
+        datarec.finish_operation("Select")
+        act("undo", None)
+        a = bpy.data.objects["A"]
+        assert C.object.name == "B" and a.scale[0] == 1, (C.object.name, a.scale[0])
+        C.view_layer.objects.active = a
+        move(a, random.Random(0))
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="stroke")
+        H.commit(a)
+        was, picture = steps(), screen()
+        for place in (0, len(runtime.history_of(a).entries)):
+            runtime.goto(C, place, True)
+            C.view_layer.update()
+            datarec.finish_operation("Select")
+        assert steps() == was and [len(v) for v in was.values()] == [1], (was, steps())
+        assert screen() == picture
+
+
 def test_undo_between_jumps_changes_no_step_and_no_picture():
     """Ctrl+Z and redo over jumps, and Edit Mode looked into: no step comes or goes, and a place shows what it showed"""
     lo, hi = map(int, os.environ.get("HS_SEEDS", "0,40").split(","))
-    bad = [(seed, *play(seed, ("undo", "undo", "redo", "look"))) for seed in range(lo, hi)]
+    bad = [(seed, *play(seed, ("undo", "undo", "redo", "look", "undone edit"))) for seed in range(lo, hi)]
     bad = [f"{seed} {'global' if seed % 2 else 'own'} {' '.join(done)}: {wrong}" for seed, done, wrong, _n in bad if wrong]
     print(f"GENERATOR 2: {len(bad)} of {hi - lo} wrong")
     assert not bad, "\n" + "\n".join(bad)
@@ -386,6 +473,7 @@ if __name__ == "__main__":
     H.run(test_a_change_right_after_a_jump_is_a_step)
     H.run(test_a_jump_that_gives_up_marks_nothing)
     H.run(test_the_slider_alone_never_changes_the_steps)
+    H.run(test_a_stroke_after_undo_onto_a_place_replaces_the_undone_step)
     H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
