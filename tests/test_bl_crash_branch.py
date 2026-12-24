@@ -211,7 +211,8 @@ if __name__ == "__main__":
     if "child" in sys.argv:
         child(*sys.argv[sys.argv.index("child") + 1:])
     else:
+        only = sys.argv[1] if sys.argv[0].endswith(".py") and len(sys.argv) > 1 else ""     # in Blender itself these are its own options
         for name, fn in list(globals().items()):
-            if name.startswith("test_") and (len(sys.argv) < 2 or sys.argv[1] in name):
+            if name.startswith("test_") and only in name:
                 H.run(fn)
         H.finish()
