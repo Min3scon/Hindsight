@@ -2004,15 +2004,29 @@ def _elsewhere(owner: str, ob, h, b: int, goals: dict) -> bool:
     return any(c < max(part) for c in changes) if goal > oh.cursor else any(c > min(part) for c in changes)
 
 
+def _left_before(owner: str, target: str, h, b: int) -> bool:
+    """#641: did target leave the mesh between its steps h just crossed (from b to its cursor) and every later step of
+    owner on it? By the order they were made in: the change of mesh can be a step of its own, before or after this part"""
+    crossed = [e.seq for e in h.entries[min(b, h.cursor):max(b, h.cursor)] if e.target == target and e.meta.get("kind") != DATA]
+    oh = _own_steps(owner)
+    if not crossed or oh is None:
+        return False
+    left = next((e.seq for e in h.entries if e.target == target and e.seq >= crossed[0]
+                 and (e.meta.get("extra") or {}).get("mesh")), None)
+    later = [e.seq for e in oh.entries[:oh.cursor] if e.target == owner and e.meta.get("kind") != DATA and e.seq > crossed[0]]
+    return left is not None and bool(later) and left < min(later)
+
+
 def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False,
-                 path=None, away: bool = False) -> MeshState | None | bool:
+                 path=None, away: bool = False, b: int | None = None) -> MeshState | None | bool:
     """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
     the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
     D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
     of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
     nothing is written. None: target's own state is written (nothing to merge). ordered (#363): a global jump, which
     crosses the steps of both in the order they were made, so only that object's steps up to its cursor count.
-    away: these steps change target's mesh too, so that object's edits since were made while target used another"""
+    away: these steps change target's mesh too, so that object's edits since were made while target used another. b: the
+    cursor of target's history before these steps (_left_before)"""
     owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
     ost = _STATES.get(owner) if owner not in (None, target) else None
     if ost is None or path is not None and _elsewhere(owner, ob, *path):
@@ -2021,7 +2035,8 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     if not st.removed and ost.counts == st.counts == was.counts and not any(
             k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
-        if not away and any(not np.array_equal(old[k], theirs[k]) for k in keys):
+        if not away and any(not np.array_equal(old[k], theirs[k]) for k in keys) and not (
+                b is not None and _left_before(owner, target, _REG.history_for(target), b)):
             return None         # #597: the step wasn't made against that state: both in one is a shape the mesh never had
         keep_own(owner)         # #597: its own steps start from the state without this change
         for k in keys:
@@ -2328,7 +2343,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target), bool(acc and acc.get("ordered")),
                                   (h, b, acc["goals"]) if acc and "goals" in acc else None,
-                                  "data" in data_keys.get("rna", ()))
+                                  "data" in data_keys.get("rna", ()), b)
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
