@@ -89,6 +89,15 @@ def child(role, path, n):
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, first)
         R.save(ob, path)
+    elif role == "names fail":
+        given, left = idmap.given, [1]
+
+        def broken(everything):
+            out = given(everything)         # handed out, and then not written down
+            if left:
+                raise KeyError("planted %d" % left.pop())
+            return out
+        idmap.given = broken
     elif role == "linked":
         runtime.history_of(next(o for o in bpy.data.objects if o.library))      # the panel asks for the active object's
     elif role == "later":
@@ -431,6 +440,12 @@ def test_damaged_names_never_cost_the_steps():
             if not (n == 3 and not aside or n == 0 and len(aside) == 1 and told):
                 bad.append((role, what, n, len(aside), told))
     assert not bad, bad
+
+
+def test_names_that_cannot_be_written_never_stop_the_steps():
+    path = new("names fail", without_hindsight=True)
+    crash(path, 3, "names fail")
+    back(path, 3)
 
 
 def test_two_objects_worked_on_in_one_session():

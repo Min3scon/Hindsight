@@ -471,7 +471,11 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         if _J["bare"] and not j.size():
             _mark_saved(j, _current_blend())
     if _J["bare"] or _J["named"]:
-        _tell_ids(j)
+        try:
+            _tell_ids(j)
+        except Exception as e:          # the step is written all the same, and all names with the next one
+            _J["told"] = False
+            log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
