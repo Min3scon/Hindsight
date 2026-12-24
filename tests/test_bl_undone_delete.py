@@ -14,6 +14,7 @@ from tests.test_bl_position_true import C, Desk, another_mesh, join_other, multi
 def desk(*names):
     d = Desk(names or ("Ball",), everywhere=True)
     C.scene.hindsight.use_global = True
+    bpy.ops.ed.undo_push(message="Global history on")     # or Ctrl+Z to the start switches it off again
     try:
         yield d
     finally:
@@ -364,6 +365,7 @@ def random_history(seed, n):
                 break
             kind = "undo" if done and done[-1] == "delete" and rnd.random() < 0.6 else rnd.choice(KINDS)
             was = steps()
+            C.scene.hindsight.use_global = True         # Ctrl+Z to before it was switched on switches it off
             if act(kind, rnd):
                 done.append(kind)
         now, end, what = steps(), size(), " ".join(done)
