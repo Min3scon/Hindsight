@@ -9,10 +9,13 @@ the others' steps), and moving the sliders then took it off the mesh once too of
 * the mesh gets back what the doubles took. How often one is missing is proven by a whole mesh recorded before it (a
   topology step, or the snapshot a "Duplicate Linked" step carries: `whole`); without one, only if a single count
   gives normal shapes at every step;
+* the same bits can also be a real change made twice (a mirror, a shear, any tool used while the other object's slider
+  stood back). Unless that gives an impossible shape, every way to read the steps is tried against the whole meshes and the file; just one may fit;
 * whatever can't be proven is refused with a reason, and nothing that was passed in is changed.
 """
 from __future__ import annotations
 
+import hashlib
 from typing import NamedTuple, Optional
 
 import numpy as np
@@ -25,8 +28,7 @@ from .types import (DATA, DELTA, FACE_OFFSETS_KEY, MASK_KEY, POSITION_KEY, TOPO,
 
 COUNTS = range(-4, 5)       # how often a double can be missing (below 0: how often it is there too much)
 SANE, MAD = 10, 1000        # times the largest coordinate no double touches: normal up to here, impossible from here
-PLAIN = 64                  # up to so many different numbers a difference can be a real change made twice (a mirror,
-#                             a scale by 2, an equal nudge), which has the same bits both times
+MOST_READINGS = 64          # ways to read the steps that are tried
 MOST_LISTS, MOST_LOADS = 1000, 200_000
 
 
@@ -40,6 +42,10 @@ class OneList(NamedTuple):
 
 class _Refused(Exception):
     pass
+
+
+class _Unfit(_Refused):
+    """This way to read the steps does not lead to what is known; another one may."""
 
 
 def one_list(lists, cursors, state, whole=()) -> OneList:
@@ -133,11 +139,8 @@ class _Merge:
             _sound(snap.counts, snap.arrays)
             self.whole.append((sum(t[0] < seq for t in self.items), snap))
         self.whole.sort(key=lambda t: t[0])
-        self._find_doubles()
         done = [i for i, t in enumerate(self.items) if t[4]]
         self.at = done[-1] + 1 if done else 0
-        if any(not self.items[i][4] and i not in self.double for i in range(self.at)):
-            raise _Refused("the slider of one object stands back while a later change of another one is applied")
 
     @staticmethod
     def _step(e) -> Step:
@@ -155,12 +158,12 @@ class _Merge:
         return [d for d in self._step(self.items[i][3]).deltas if not d.key.startswith("img:")]
 
     # ------------------------------------------------------------------ doubles
-    def _find_doubles(self) -> None:
-        """self.double: index -> where the run of steps it repeats begins. Checks every step once on the way."""
-        self.double, self.plain, self.touched = {}, set(), {POSITION_KEY}
+    def _find_doubles(self, real) -> None:
+        """self.double: the steps that repeat a run of others, without those in `real`. Checks every step on the way."""
+        self.double, self.touched = set(), {POSITION_KEY}
         self.topo = [i for i, t in enumerate(self.items) if t[3].kind == TOPO]
         counts = self._step(self.items[self.topo[0]][3]).before.counts if self.topo else self.file.counts
-        ops, last, begin = set(), {}, 0
+        ops, last, begin, self.op = set(), {}, 0, ADD
         for i, (_seq, w, _i, e, _a) in enumerate(self.items):
             if e.kind == TOPO:
                 step = self._step(e)
@@ -181,19 +184,17 @@ class _Merge:
                 self.touched.add(d.key)
             if len(ops) > 1:
                 raise _Refused("steps of an old and of a newer version are mixed")
-            self.op = ops.copy().pop() if ops else ADD
-            run = self._repeats(i, ds, last.get(w, begin), counts)
-            if run is not None:
-                self.double[i] = run
-                if all(np.unique(d.vals).size <= PLAIN for d in ds):
-                    self.plain.add(i)
+            self.op = next(iter(ops), ADD)
+            if i not in real and self._repeats(i, ds, last.get(w, begin), counts):
+                self.double.add(i)
             last[w] = i + 1
-        self.op = ops.pop() if ops else ADD
+        if any(not self.items[i][4] and i not in self.double for i in range(self.at)):
+            raise _Refused("the slider of one object stands back while a later change of another one is applied")
 
-    def _repeats(self, i, ds, begin, counts):
-        """Where the run of the other lists' steps begins whose sum is step i, None if there is none."""
+    def _repeats(self, i, ds, begin, counts) -> bool:
+        """Is step i the sum of a run of the other lists' steps?"""
         if not any(d.idx.size for d in ds):
-            return None
+            return False
         total, part = {}, False
         for j in range(i - 1, begin - 1, -1):
             if j in self.double:
@@ -214,10 +215,23 @@ class _Merge:
                     big = (np.abs(d.vals[eq].view(np.int32).astype(np.int64)) > 1000).any(1)    # not by chance
                     part = np.count_nonzero(big) > d.idx.size // 100
             if match and sum(np.count_nonzero(t.any(1)) for t in total.values()) == sum(d.idx.size for d in ds):
-                return j
+                return True
         if part:
             raise _Refused("a step holds another object's change together with a change of its own")
-        return None
+        return False
+
+    def _could_be_real(self, st, i, turns) -> bool:
+        """Could step i be a change really made again? Not if that gives an impossible shape. That the same tool moves
+        things otherwise the second time is no proof: made while the other's slider stood back, it has the same bits.
+        turns: how often the change would be on st (which has it once) too often or too rarely just before step i."""
+        level = np.zeros((1, len(COUNTS)), np.uint8)
+        for d in self._deltas(i):
+            arr = st.arrays.get(d.key)
+            now = _rows(arr, d.key)[d.idx] if arr is not None else np.zeros_like(d.vals)
+            size = float(np.abs(arr).max(initial=0)) if arr is not None and key_dtype(d.key) is np.float32 else 0
+            self._level(level, d.key, [None, now, d.vals, np.zeros(d.idx.size, np.int64), size], slice(None))
+        bad = [k for k, l in zip(COUNTS, level[0]) if l == 2]
+        return any(t not in bad and t + 1 not in bad for t in turns)
 
     # ------------------------------------------------------------------ walking
     def _cross(self, st, i, forward) -> None:
@@ -227,14 +241,14 @@ class _Merge:
             pre, post = d.exists if forward else d.exists[::-1]
             arr = st.arrays.get(d.key)
             if not pre and arr is not None and _delta.view_bits(arr).any():
-                raise _Refused("the steps do not fit together: a layer has values before it was made")
+                raise _Unfit("the steps do not fit together: a layer has values before it was made")
             arr = st._ensure(d.key)
             _delta.apply(arr, d, forward)
             if d.key == POSITION_KEY and not np.isfinite(arr.reshape(-1, 3)[d.idx]).all():
-                raise _Refused("the steps do not fit together: a shape is not finite")
+                raise _Unfit("the steps do not fit together: a shape is not finite")
             if not post:
                 if _delta.view_bits(arr).any():
-                    raise _Refused("the steps do not fit together: a layer has values after it was removed")
+                    raise _Unfit("the steps do not fit together: a layer has values after it was removed")
                 st.arrays.pop(d.key)
 
     def _apart(self, a, b) -> dict:
@@ -242,7 +256,7 @@ class _Merge:
         touches and only one side has says nothing."""
         out = {}
         if dict(a.counts) != dict(b.counts):
-            raise _Refused("the steps do not lead to the mesh that is there: the number of vertices, edges or faces differs")
+            raise _Unfit("the steps do not lead to the mesh that is there: the number of vertices, edges or faces differs")
         for k in (set(a.arrays) | set(b.arrays)):
             x, y = a.arrays.get(k), b.arrays.get(k)
             if k.startswith("img:") or ((x is None or y is None) and k not in self.touched):
@@ -254,6 +268,16 @@ class _Merge:
             elif not np.array_equal(_delta.view_bits(x), _delta.view_bits(y)):
                 out[k] = _minus(_rows(x, k), _rows(y, k), self.op)
         return out
+
+    def _distinct(self, doubles) -> list:
+        """Of doubles of the same change only one: how often it is missing is one number for all of them."""
+        out = {}
+        for i in doubles:
+            h = hashlib.sha256()
+            for d in self._deltas(i):
+                h.update(d.key.encode() + b"\0" + d.idx.tobytes() + d.vals.tobytes())
+            out.setdefault(h.digest(), i)
+        return list(out.values())
 
     def _own(self, doubles, counts) -> dict:
         """Per double the rows that no other one of them touches: {index: {key: (rows, vals)}}."""
@@ -280,30 +304,29 @@ class _Merge:
     # ------------------------------------------------------------------ how often is a double missing
     def _explain(self, gap, doubles, counts) -> None:
         """gap (the true mesh minus the file's) must be whole numbers of the doubles, or the steps don't explain it."""
-        left = list(doubles)
+        left = self._distinct(doubles)
         while gap and left:
             own = self._own(left, counts)
             turn = [i for i in left if own[i]]
             if not turn:
                 raise _Refused("repeated changes cover one another: which of them the mesh is missing can't be told")
             for i in turn:
-                fits = [k for k in COUNTS if all(
+                k = next((k for k in (*range(17), *COUNTS[:4]) if all(
                     np.array_equal(_times(v, k, self.op), gap[key][r] if key in gap else np.zeros_like(v))
-                    for key, (r, v) in own[i].items())]
-                k = min((k for k in fits if k >= 0), default=None)
-                if k is None or (k and i in self.plain and min(fits) < 0):
-                    raise _Refused("the mesh in the file is not one the steps lead to")
+                    for key, (r, v) in own[i].items())), None)
+                if k is None:
+                    raise _Unfit("the mesh in the file is not one the steps lead to")
                 if k:
                     self._add(gap, i, -k, counts)
                 left.remove(i)
             gap = {k: g for k, g in gap.items() if g.any()}
         if gap:
-            raise _Refused("the mesh in the file is not one the steps lead to")
+            raise _Unfit("the mesh in the file is not one the steps lead to")
 
     def _judge(self, ref, at, end, doubles) -> None:
         """No whole mesh proves how often each double is missing from `ref` (the shape at `at`): look at every shape
         up to `end` for every count. One count must be normal throughout, all others impossible. Repairs ref."""
-        left, free = list(doubles), {}
+        left, free = self._distinct(doubles), {}
         for i in left:
             for d in self._deltas(i):
                 free.setdefault(d.key, np.ones(ref.counts[split_key(d.key)[1]], bool))[d.idx] = False
@@ -367,31 +390,56 @@ class _Merge:
 
     # ------------------------------------------------------------------ the answer
     def result(self) -> OneList:
+        todo, fit, why = [()], None, ""
+        for tried, real in enumerate(todo):         # todo grows on the way
+            if tried == MOST_READINGS:
+                raise _Refused("too many changes could be made twice or recorded twice")
+            again = []
+            try:
+                answer = self._read(real, again)
+            except _Unfit as e:
+                why = why or str(e)
+            else:
+                if fit:
+                    raise _Refused("two objects hold the same change: made twice or recorded twice can't be told")
+                fit = answer
+            todo += [(*real, i) for i in again if not real or i > real[-1]]
+        if not fit:
+            raise _Refused(why)
+        found, nothing, reason = fit
+        entries = [_packed(self._step(e), [] if i in nothing else self._deltas(i), None)
+                   if i in nothing or i in self.pixels else e for i, (_s, _w, _i, e, _a) in enumerate(self.items)]
+        return OneList(entries, self.at, MeshState(found.counts, found.arrays),
+                       [[r[i] for i in sorted(r)] for r in self.rest],
+                       reason + (f"; {len(nothing)} recorded twice" if nothing else ""))
+
+    def _read(self, real, again):
+        """The mesh and the steps that change nothing, if the steps `real` are no doubles. Appends to `again` the
+        doubles that could be real."""
+        self._find_doubles(real)
         n, at = len(self.items), self.at
         first = self.topo[0] if self.topo else n
-        early = [i for i in self.double if i < first]
-        # the start: from a whole mesh that no double lies before, else from the file's mesh (or the topology step's)
-        sure = next(((j, s) for j, s in self.whole if j <= first and all(self.double[i] >= j for i in early)), None)
-        j, ref = sure or ((at, self.file) if at <= first else (first, self._step(self.items[first][3]).before))
+        # the start: a whole mesh (another step's, or the one the first topology step begins with), else the file's
+        sure = next(((j, s) for j, s in self.whole if j <= first), None)
+        if sure is None and self.topo:
+            sure = first, self._step(self.items[first][3]).before
+        j, ref = sure or (at, self.file)
         st = MeshState(ref.counts, ref.copy().arrays)
-        if early and not sure:
-            if self.plain.intersection(early):
-                raise _Refused("two objects hold the same change: made twice or recorded twice can't be told")
-            self._judge(st, j, first, early)
-        for i in range(j - 1, -1, -1):
-            self._cross(st, i, False)
+        if self.double and not sure:
+            self._judge(st, j, first, sorted(self.double))
+        try:
+            for i in range(j - 1, -1, -1):
+                self._cross(st, i, False)
+        except _Unfit:
+            again += sorted(self.double)        # the walk below didn't look at them: each could be real
+            raise
         # one walk to the end: every whole mesh on the way must be the one the steps lead to
-        nothing, found = set(self.double), None
+        nothing, gap = set(self.double), None
         for i in range(n + 1):
             if any(self._apart(st, s) for q, s in self.whole if q == i):
-                raise _Refused("the steps do not lead to a whole mesh the history holds")
+                raise _Unfit("the steps do not lead to a whole mesh the history holds")
             if i == at:
-                lo = max((t + 1 for t in self.topo if t < at), default=0)
-                hi = min((t for t in self.topo if t >= at), default=n)
-                if any(q >= at for q in self.plain):
-                    raise _Refused("two objects hold the same change: made twice or recorded twice can't be told")
-                self._explain(self._apart(st, self.file), [q for q in self.double if lo <= q < hi], st.counts)
-                found = self.file.copy()
+                gap, counts, found = self._apart(st, self.file), st.counts, self.file.copy()
                 for k in self.touched | set(st.arrays):
                     if k in st.arrays:
                         found.arrays[k] = st.arrays[k].copy()
@@ -399,6 +447,8 @@ class _Merge:
                         found.arrays.pop(k, None)
             if i == n:
                 break
+            if i in self.double and self._could_be_real(st, i, [0] if i >= j else [-2, -1, 0, 1]):
+                again.append(i)
             if i not in self.topo:
                 self._cross(st, i, True)
                 continue
@@ -406,14 +456,13 @@ class _Merge:
             if i != first and dict(st.counts) == dict(step.after.counts) and not self._apart(st, step.after):
                 nothing.add(i)          # the other object's topology change, recorded once more
             elif self._apart(st, step.before):
-                raise _Refused("the steps do not lead to the mesh a topology step begins with")
+                raise _Unfit("the steps do not lead to the mesh a topology step begins with")
             else:
                 st.set_snapshot(step.after)
-        entries = [_packed(self._step(e), [] if i in nothing else self._deltas(i), None)
-                   if i in nothing or i in self.pixels else e for i, (_s, _w, _i, e, _a) in enumerate(self.items)]
-        return OneList(entries, at, MeshState(found.counts, found.arrays), [[r[i] for i in sorted(r)] for r in self.rest],
-                       "put in order by time" + (", proven by a whole mesh" if sure or first < n else "")
-                       + (f"; {len(nothing)} recorded twice" if nothing else ""))
+        lo = max((t + 1 for t in self.topo if t < at), default=0)
+        hi = min((t for t in self.topo if t >= at), default=n)
+        self._explain(gap, sorted(q for q in self.double if lo <= q < hi), counts)
+        return found, nothing, "put in order by time" + (", proven by a whole mesh" if sure else "")
 
 
 def _packed(step, deltas, records) -> Entry:
