@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import functools
+import hashlib
 import os
 
 import bpy
@@ -46,6 +46,10 @@ _SNAP_TURN = [0]
 _UNMATCHED: set = set()    # D156: uids snapshotted since the file was opened, not yet compared with their record
 _SNAP_READ = [False]
 _LEFT: dict = {}           # uid -> snapshot record of an action a jump took away (D162, D155)
+
+
+_SAME: dict = {}            # what same_snapshot found, by the hashes of the two
+_READ_AGAIN_MAX = 1 << 20   # characters of the two records
 
 
 def _unused(idb) -> bool:
@@ -120,7 +124,10 @@ def _take(name, idb, prev, new) -> list:
         if did not in _DNA:
             _DNA[did] = _b64(dna)
         raw = raw[:blocks[0][0]] + b"".join(mv[p:p + n] for p, c, n in blocks if c not in (b"DNA1", b"REND", b"TEST"))
-    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)], digest, new]
+    rec = [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)]
+    if prev is not None and same_snapshot(prev[1], rec):
+        rec = prev[1]
+    return [idb.session_uid, rec, digest, new]
 
 
 def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
@@ -163,7 +170,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
         rec = recorded(SNAP_PREFIX + u)
         if isinstance(rec, list):
             _UNMATCHED.discard(u)
-            if len(rec) >= 5 and rec != seen[u][1] and _same_as_recorded(u, seen[u], rec, recorded):
+            if len(rec) >= 5 and rec != seen[u][1] and _same_as_recorded(seen[u], rec, recorded):
                 seen[u][1] = rec
     _SNAP_READ[0] = True
     _SNAPS.clear()
@@ -187,23 +194,38 @@ def forget_snapshots() -> None:
     _SNAP_READ[0] = False
 
 
-@functools.lru_cache(maxsize=256)
-def _record_digest(did: str, _known: bool, body: str) -> bytes:
-    """The digest of a record's blocks (_known: its DNA has been read, which the digest needs to be exact)."""
-    from .. import multires
-    raw = _unb64(body)
-    return _digest(raw, multires.blend_blocks(raw), _DINFO.get(did, ((), {})))
-
-
 def same_snapshot(a, b) -> bool:
     """#602: two records of one datablock hold the same data. Their bytes can't be compared: they hold the memory
-    addresses the datablock had when each was written."""
+    addresses the datablock had when each was written. Same too: a path written another way (saving the .blend makes
+    it relative) that names the same file, and what Blender itself fills in when it reads one (_as_read)."""
     if not (isinstance(a, list) and isinstance(b, list) and len(a) == len(b) >= 5 and a[:2] == b[:2] and a[3:] == b[3:]):
         return False
+    if a[2] == b[2]:
+        return True
+    folder = os.path.dirname(bpy.data.filepath)
     try:
-        return a[2] == b[2] or len({_record_digest(r[1], r[1] in _DINFO, r[2]) for r in (a, b)}) == 1
+        key = (folder, a[1] in _DINFO, a[1] in _DNA, *(hashlib.blake2b(r[2].encode(), digest_size=16).digest() for r in (a, b)))
+        if key not in _SAME:
+            if len(_SAME) > 4096:
+                _SAME.clear()
+            _SAME[key] = _same_data(a, b, folder)
+        return _SAME[key]
     except Exception:       # a record that can't be read: a change, never a lost one
         return False
+
+
+def _same_data(a, b, folder) -> bool:
+    from .. import multires
+    raws = [_unb64(r[2]) for r in (a, b)]
+    info = _DINFO.get(a[1], ((), {}))
+    for f in ("", folder) if folder else ("",):
+        if len({_digest(raw, multires.blend_blocks(raw), info, f) for raw in raws}) == 1:
+            return True
+    # shortcut: a large one isn't read again (a painted image is a change at every stroke), so what Blender fills in
+    # there counts as a change; when a large kind it fills in turns up, name the kind here
+    if len(a[2]) + len(b[2]) > _READ_AGAIN_MAX or not (x := _as_read(a)):
+        return False
+    return x == _as_read(b)
 
 
 def _with_dna(rec, values, recorded):
@@ -222,17 +244,15 @@ def _with_dna(rec, values, recorded):
     return raw
 
 
-def _same_as_recorded(uid, c, rec, recorded) -> bool:
-    """D156: after a file is opened, a datablock is unchanged when its digest is its recorded snapshot's, or
-    that snapshot's once Blender reads it (4.2 gives a brush with no cavity curve one; another Blender's
-    snapshot is read with its own DNA): loaded into a separate main and written again from there."""
+def _as_read(rec, recorded=None):
+    """The digest of a recorded snapshot once Blender has read it, or None: loaded into a separate main and written
+    again from there. Two with the same one give the same datablock when they are made again. (4.2 to 5.3 give a brush
+    with no cavity curve the default one, and particle settings with a trail of 0, which nobody can set, one of 1;
+    another Blender's snapshot is read with its own DNA.)"""
     from .. import multires
-    raw = _unb64(rec[2])
-    if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))) == c[2]:
-        return True
     raw = _with_dna(rec, {}, recorded)
     if raw is None or not hasattr(bpy.data, "temp_data"):
-        return False
+        return None
     src_path, out = multires._tmp_path(), multires._tmp_path()
     try:
         with open(src_path, "wb") as fh:
@@ -240,20 +260,26 @@ def _same_as_recorded(uid, c, rec, recorded) -> bool:
         with bpy.data.temp_data() as td:
             with td.libraries.load(src_path, link=False) as (src, dst):
                 setattr(dst, rec[0], list(getattr(src, rec[0])))
-            x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
+            x = getattr(td, rec[0]).get(rec[3])
             if x is None:
-                return False
+                return None
             td.libraries.write(out, {x}, fake_user=False)
         with open(out, "rb") as fh:
             w = fh.read()
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
-        return False
+        return None
     finally:
         for f in (src_path, out):
             with contextlib.suppress(OSError):
                 os.remove(f)
-    return _dna_digest(w, multires.blend_blocks(w))[2] == c[2]
+    return _dna_digest(w, multires.blend_blocks(w))[2]
+
+
+def _same_as_recorded(c, rec, recorded) -> bool:
+    """D156: after a file is opened, a datablock is unchanged when its record says the same as the recorded snapshot,
+    or as that snapshot once Blender reads it."""
+    return same_snapshot(rec, c[1]) or _as_read(rec, recorded) == c[2]
 
 
 def _load_snapshot(uid, rec, values, recorded):

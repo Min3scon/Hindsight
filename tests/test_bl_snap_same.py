@@ -69,20 +69,27 @@ def test_an_unchanged_datablock_has_an_equal_snapshot():
         first = _record(kind)
         for way in WAYS:
             way(kind)
-            if _differs(first, _record(kind)):
+            if kind == "brushes" and "Made" not in bpy.data.brushes:
+                assert way is _deleted_and_undone and bpy.app.version >= (4, 3, 0)     # its undo leaves brushes out
+            elif _differs(first, _record(kind)):
                 bad.append((kind, way.__name__))
     assert not bad, bad
 
 
+def _save_and_open(name="snap_same.blend"):
+    path = os.path.join(tempfile.gettempdir(), name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+
+
 def test_an_unchanged_datablock_has_an_equal_snapshot_after_opening():
     bad = []
-    path = os.path.join(tempfile.gettempdir(), "snap_same.blend")
     for kind in KINDS:
         _make(kind)
         first = _record(kind)
         dna = dict(loose._DNA)
-        bpy.ops.wm.save_as_mainfile(filepath=path)
-        bpy.ops.wm.open_mainfile(filepath=path)
+        _save_and_open()
         rec = {first[0]: first[1], **{loose.DNA_PREFIX + k: v for k, v in dna.items()}}
         if _differs(first, _record(kind, rec.get)):
             bad.append(kind)
@@ -102,6 +109,50 @@ def test_a_real_change_is_seen_in_every_kind():
     assert not bad, bad
 
 
+def _is_seen(kind, change):
+    first = _record(kind)
+    change(_made(kind))
+    return _differs(first, _record(kind))
+
+
+def test_a_change_beside_what_is_left_out_is_seen():
+    """One in each struct a field is left out of, and in what Blender fills in when it reads a datablock."""
+    for kind in KINDS:                                      # ID: its undo field and `runtime`
+        _make(kind)
+        assert _is_seen(kind, lambda x: x.asset_mark()), kind
+    _make("particles")                                      # a trail of 0 reads as 1
+    _save_and_open()
+    assert _is_seen("particles", lambda x: setattr(x, "trail_count", 2))
+    _make("brushes")                                        # no cavity curve reads as the default one
+    first = _record("brushes")
+    _save_and_open()
+    assert not _differs(first, _record("brushes"))
+    _made("brushes").automasking_cavity_curve.curves[0].points[0].location = (0.0, 0.25)
+    assert _differs(first, _record("brushes")), "a cavity curve somebody changed"
+
+
+def test_a_path_is_the_file_it_names():
+    folder = tempfile.gettempdir()
+    for kind in ("sounds", "movieclips", "fonts", "cache_files", "images"):
+        _make(kind)
+        _save_and_open()
+        if kind == "images":
+            _made(kind).source = "FILE"
+
+        def as_(path):
+            _made(kind).filepath = path
+            return _record(kind)
+        whole = as_(os.path.join(folder, "a.dat"))
+        assert not _differs(whole, as_("//a.dat")), kind
+        for other in ("//b.dat", "//sub/a.dat", "//../a.dat", os.path.join(folder, "b.dat"), ""):
+            assert _differs(whole, as_(other)), (kind, other)
+        if kind == "movieclips":                            # a missing clip gets another `source` when its path is set
+            continue
+        beside = as_("//a.dat")                             # the folder moved with its files: nobody changed the path
+        _save_and_open(os.path.join("moved", "snap_same.blend"))
+        assert not _differs(beside, as_("//a.dat")), kind
+
+
 def test_a_record_that_cant_be_read_is_a_change():
     _make("palettes")
     path, rec = _record("palettes")
@@ -112,7 +163,8 @@ def test_a_record_that_cant_be_read_is_a_change():
 
 
 TESTS = [test_an_unchanged_datablock_has_an_equal_snapshot, test_an_unchanged_datablock_has_an_equal_snapshot_after_opening,
-         test_a_real_change_is_seen_in_every_kind, test_a_record_that_cant_be_read_is_a_change]
+         test_a_real_change_is_seen_in_every_kind,
+         test_a_change_beside_what_is_left_out_is_seen, test_a_path_is_the_file_it_names, test_a_record_that_cant_be_read_is_a_change]
 
 
 if __name__ == "__main__":
