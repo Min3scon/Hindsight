@@ -18,6 +18,7 @@ import binascii
 import errno
 import glob
 import hashlib
+import itertools
 import os
 import queue
 import shutil
