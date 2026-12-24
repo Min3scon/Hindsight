@@ -244,21 +244,18 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           all=""
-          for p in a b c; do
-            rev=2b7bc33b; test $p = a && rev=74e04335
+          for p in base tip; do
+            rev=079f4c72; test $p = base && rev=8bd7f1b8
             git rm -rqf hindsight; rm -rf hindsight; git checkout $rev -- hindsight
-            if [ $p = c ]; then
-              sed -i 's/^    if not (runtime._SUSPEND\[0\] or runtime.stroke_running()/    if False and not (runtime._SUSPEND[0] or runtime.stroke_running()/' hindsight/bl/persistence.py
-              grep -c "if False and not" hindsight/bl/persistence.py
-            fi
+            test $p = base || python t49_trace.py
             python tests_ui/hs_ui.py build
-            for prep in asis settle; do for r in 1 2 3; do
-              echo "ROUND $p $prep $r"
+            for r in 1 2 3; do
+              echo "ROUND $p $r"
               if xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-                python tests_ui/hs_ui.py run edit_undo_crash --arg case=sculpt --arg prep=$prep --blender "${{ matrix.version }}" \
-                --fresh --geometry 0,0,1600,900 --timeout 600; then all="$all $p-$prep:ok"; else all="$all $p-$prep:RED"; fi
-              test $r = 1 && grep -h "SAID" .tmp/ui/edit_undo_crash/*/console.log | cut -c1-420 | head -40
-            done; done
+                python tests_ui/hs_ui.py run edit_undo_crash --arg case=sculpt_cube --blender "${{ matrix.version }}" \
+                --fresh --geometry 0,0,1600,900 --timeout 600; then all="$all $p:ok"; else all="$all $p:RED"; fi
+              grep -h "SAID" .tmp/ui/edit_undo_crash/*/console.log | cut -c1-700 | head -60
+            done
           done
           echo "ALL ROUNDS ${{ matrix.version }}$all"
       - name: Collect screenshots and logs
