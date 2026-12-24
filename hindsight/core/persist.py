@@ -8,8 +8,9 @@ JSON = {"version", "format", "writer", "next_seq", "use_global", "preserve_modes
         "disabled", "everything", "histories": [{"uid", "members", "cursor", "enabled", "morph_target",
                                    "n_entries", "metas": [entry.meta, ...], "crcs": [...]}]}
 
-A history also has "waits": true while its steps after the cursor can't be shown after a crash (#628): the next change
-goes after them. Older readers skip the field and open every step; a change made there cuts the steps after the cursor.
+A history also has "waits" while steps that came back after a crash are ahead and weren't shown (#628): the place of the
+first of them, counted from 0; the next change goes after them. Older readers skip the field and open every step; a change
+made there cuts the steps after the cursor.
 
 Entry metas are stored in the JSON so loading never unpacks a step: entries come back as
 ``Entry(blob=..., meta=...)``.
@@ -179,7 +180,7 @@ def _hist_doc(h) -> dict:
     mt = h.morph_target
     return {"uid": h.uid, "members": list(h.members), "cursor": int(h.cursor), "enabled": bool(h.enabled),
             "morph_target": None if mt is None else int(mt), "n_entries": len(h.entries),
-            **({"waits": True} if h.stuck is not None else {})}     # #628: a change goes after the steps ahead
+            **({} if (at := h.waits_at()) is None else {"waits": at})}      # #628: a change goes after the steps ahead
 
 
 def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
@@ -627,6 +628,7 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
     bad = [i for i, e in enumerate(slots) if e is None]
     mt = hd.get("morph_target")
     mt = None if mt is None else int(mt)
+    at, lo = hd.get("waits"), 0
     if not bad:
         entries, cursor = slots, saved_cursor
     else:
@@ -648,7 +650,7 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
     h.cursor = cursor
     h.enabled = bool(hd.get("enabled", True))
     h.morph_target = mt
-    h.waits = hd.get("waits") is True
+    h.waits = entries[at - lo] if type(at) is int and lo <= at < lo + len(entries) else False
     _clamp_hist(h)
     reg.histories[h.uid] = h
 

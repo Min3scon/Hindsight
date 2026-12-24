@@ -198,7 +198,7 @@ class History:
         self.enabled = True
         self.morph_target = None
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
-        self.waits = False      # recovered steps are ahead and nobody could be shown them: a change goes after them (#496)
+        self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
@@ -210,6 +210,10 @@ class History:
 
     def future_count(self) -> int:
         return len(self.entries) - self.cursor
+
+    def waits_at(self) -> int | None:
+        """Where the steps that wait begin (waits); None when nothing waits."""
+        return next((i for i, e in enumerate(self.entries) if e is self.waits), None)
 
     def reach(self) -> tuple:
         """(first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't
