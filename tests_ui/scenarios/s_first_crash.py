@@ -25,8 +25,9 @@ PLAIN = """
 import bpy, sys
 for ob in [o for o in bpy.data.objects if o.type == "MESH"]:
     bpy.data.objects.remove(ob)
-bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.2)
-bpy.context.active_object.name = "Blob"
+for name, x in (("Before", 30), ("Blob", 0)):      # Before: far out of the view, only start=other works on it
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.2, location=(x, 0, 0))
+    bpy.context.active_object.name = name
 bpy.ops.object.shade_smooth()
 assert not [a for a in bpy.context.preferences.addons.keys() if "hindsight" in a.lower()]
 bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
@@ -82,9 +83,6 @@ def make(d, folder, autosave=False, added=False, other=False):
         d.check("made by a Blender without the add-on: no Hindsight data in the file",
                 held == 0 and len(holds) == 1 and holds[0].startswith("HOLDS [] of "), (held, holds))
     if other:
-        with d.override():
-            bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.2, location=(30, 0, 0))
-            bpy.context.active_object.name = "Before"
         pick(d, "Before")
         yield 1.0
         C.frame_view(d)
