@@ -407,8 +407,9 @@ def test_a_deleted_object_comes_back_as_it_was_after_the_undo():
                 last_is_the_screen(d)
 
 
-def test_a_deleted_lamp_comes_back_as_it_was_after_the_undo():
-    """Move a lamp, Ctrl+Z, Delete: one position back it came back moved (only a mesh was read again after the undo)"""
+def test_a_deleted_lamp_with_an_undone_move():
+    """Move a lamp, Ctrl+Z, Delete: every position is there. The undone move stays a step, so one position before the
+    Delete the lamp is moved, and the position before that has it as it was when it was deleted"""
     with desk("Head") as d:
         operator(d, ("Head",), lambda: bpy.ops.object.light_add(type="POINT", location=(3, 0, 3)), "Add Light")
         lamp = C.view_layer.objects.active.name
@@ -416,9 +417,13 @@ def test_a_deleted_lamp_comes_back_as_it_was_after_the_undo():
         d.native("undo")
         assert bpy.data.objects[lamp].location.x == 3
         deleted(d, lamp)
-        go(size() - 1, True)
-        assert lamp in C.scene.objects, "the lamp is gone before its Delete"
-        assert bpy.data.objects[lamp].location.x == 3, bpy.data.objects[lamp].location[:]
+        end = size()
+        for back, x in ((1, 5), (2, 3)):
+            go(end - back, True)
+            assert lamp in C.scene.objects, "the lamp is gone before its Delete"
+            assert bpy.data.objects[lamp].location.x == x, (back, bpy.data.objects[lamp].location[:])
+        go(end, True)
+        assert lamp not in C.scene.objects, "the last position is not the screen"
 
 
 def test_a_scene_deleted_by_mistake():
@@ -523,6 +528,9 @@ def random_history(seed, n):
             go(end, True)
         except AssertionError as e:
             return what, str(e)
+        held = [(e, s) for h in runtime.reg().all() for e in h.entries if (s := e.step) is not None]
+        if any(e._nbytes not in (None, s.nbytes()) for e, s in held):
+            return what, "a step's size, counted once, is not its size"
         after = picture()
         wrong = [k for k in before.keys() | after.keys() if before.get(k) != after.get(k)]
         return what, f"not as on screen: {wrong}" if wrong else ""

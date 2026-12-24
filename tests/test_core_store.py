@@ -7,7 +7,7 @@ import time
 import numpy as np
 
 from hindsight.core import codec, delta, step as stepmod, store
-from hindsight.core.types import (ADD, XOR, CHANNEL_TYPES, DELTA, TOPO, JOIN, ChannelDelta, Entry, Settings,
+from hindsight.core.types import (ADD, XOR, CHANNEL_TYPES, DELTA, TOPO, JOIN, ChannelDelta, DataChange, Entry, Settings,
                                   Snapshot, Step, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY,
                                   CORNER_EDGE_KEY, FACE_OFFSETS_KEY, MASK_KEY, HIDE_VERT_KEY,
                                   bits_dtype, make_key)
@@ -286,6 +286,26 @@ def test_entry_pack_load():
     assert steps_equal(st, e.load())
     assert e.to_bytes() is e.blob
     assert e.meta["seq"] == 7
+
+
+def test_a_step_is_measured_once():
+    """The full pass over a history adds up kept sizes: the same sum as a full count, raw and packed (#532)"""
+    from hindsight.core.history import History
+    h, rng, seen = History("h"), np.random.default_rng(3), []
+    real = Step.nbytes
+    Step.nbytes = lambda self: seen.append(self.seq) or real(self)
+    try:
+        for i in range(60):
+            st = make_delta_step(i)
+            st.records = [DataChange("rna", "o", {"a": (1.0, [1.0] * int(rng.integers(9))), "b": ("x" * i, None)})]
+            h.push(st)
+            if rng.random() < .3:
+                h.entries[int(rng.integers(len(h.entries)))].pack("zlib")
+            full = sum(real(e.step) if e.step is not None else len(e.blob) + 128 for e in h.entries)
+            assert store.total_bytes([h]) == full, i
+    finally:
+        Step.nbytes = real
+    assert sorted(set(seen)) == sorted(seen), f"{len(seen)} counts of {len(set(seen))} steps"
 
 
 def test_codec_fallback():

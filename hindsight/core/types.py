@@ -298,8 +298,11 @@ class Entry:
         return self.step is None
 
     def nbytes(self) -> int:
-        if self.step is not None:
-            return self.step.nbytes()
+        step = self.step                # read once: the packer thread may take it away
+        if step is not None:
+            if self._nbytes is None:
+                self._nbytes = step.nbytes()    # counted once: a recorded step never changes (freeze)
+            return self._nbytes
         b = self._bc[0]                 # a Slice gives its length without a copy
         return len(b) + 128 if b is not None else 128
 
