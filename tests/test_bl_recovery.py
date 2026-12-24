@@ -1014,6 +1014,102 @@ def test_a_value_changed_by_a_script_goes_after_the_recovered_steps():
     assert now[:7] == live and len(now) > 7, (live, now)
 
 
+def opened_after_crash(path, shown):
+    """interrupt, and with shown what a window does next: the recovered steps are played."""
+    late = []
+    with mock.patch.object(persistence, "_left", lambda: None):
+        if not shown:
+            interrupt(path, "A")
+            return
+        with mock.patch.object(runtime, "keep_recovered", lambda back: runtime.show_recovered(back)), \
+                mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: late.append(fn)):
+            interrupt(path, "A")
+            next(f for f in late if f.__qualname__.startswith("show_recovered"))()
+
+
+def click(name):
+    H.enter(bpy.data.objects[name], "OBJECT")
+    for o in C.view_layer.objects:
+        o.select_set(o.name == name)
+    runtime.check_mode_transition()
+    datarec.finish_operation("Select")
+
+
+def recorded_file(everyone):
+    setup()
+    for name in ("B", "A"):
+        H.make_mesh(300, name=name)
+    runtime.set_global(C, everyone)
+    datarec.set_file_tracked(True)
+    click("A")
+
+
+# expected to fail on 4.2 only, #611: Blender makes a brush when a jump enters Sculpt Mode, and the next click records it
+# as a step if everything's history is on. 0 for everyone once that is right (the two tests below are red then, too)
+BRUSH = int(bpy.app.version < (4, 3))
+
+
+def brush_steps(before):
+    """How many steps came since before (sequence numbers); each has to hold Blender's new brush and nothing else"""
+    new = [(h, i) for h in runtime._REG.all() for i, e in enumerate(h.entries) if e.seq not in before]
+    for h, i in new:
+        held = {k: c for r in h.step(i).records for k, c in r.changes.items()}
+        kinds = [now[0] for k, (_was, now) in held.items() if k.startswith("@ls:")]
+        assert kinds == ["brushes"] and all(k.startswith(("@ls:", "@dna:", "@inv:")) for k in held), (kinds, list(held))
+    return len(new)
+
+
+def test_a_click_after_a_recovery_makes_no_step():
+    """#605: the file is recorded, so every click compares every object. Nothing was changed: no step, no jump"""
+    for everyone, shown, where in ((e, s, w) for e in (False, True) for s in (False, True) for w in ("A", "B")):
+        case, path = (everyone, shown, where), os.path.join(TMP, f"click_{everyone}_{shown}_{where}.blend")
+        recorded_file(everyone)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        H.enter(bpy.data.objects["A"], "SCULPT")
+        stroke(bpy.data.objects["A"], 50, {})
+        H.enter(bpy.data.objects["A"], "OBJECT")
+        opened_after_crash(path, shown)
+
+        def now():
+            return [([e.seq for e in h.entries], h.cursor) for h in runtime._REG.all()]
+        was = now()
+        assert sum(len(s) for s, _c in was) == 1 and sum(c for _s, c in was) == shown, (case, was)
+        for name in (where, "B", "A"):
+            click(name)
+            assert now() == was or BRUSH and everyone and shown, (case, name, was, now())
+        live = [n for s, _c in was for n in s]
+        assert brush_steps(live) == BRUSH * (everyone and shown) and set(live) <= {n for s, _c in now() for n in s}, (case, was, now())
+
+
+def test_a_copys_recovered_stroke_is_the_end_of_the_slider():
+    """A copy made, saved, sculpted, a crash: back to before the copy was made and to the end again shows the stroke"""
+    for shown in (False, True):
+        path = os.path.join(TMP, f"copy_{shown}.blend")
+        recorded_file(True)
+        bpy.ops.object.duplicate()
+        C.view_layer.objects.active.name = "C"
+        datarec.finish_operation("Duplicate Objects")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        H.enter(bpy.data.objects["C"], "SCULPT")
+        stroke(bpy.data.objects["C"], 50, {})
+        mine = H.snapshot(bpy.data.objects["C"])
+        H.enter(bpy.data.objects["C"], "OBJECT")
+        live = sorted(e.seq for h in runtime._REG.all() for e in h.entries)
+        opened_after_crash(path, shown)
+        C.view_layer.objects.active = bpy.data.objects["C"]
+        size = runtime.scrub_info(C)["len"]
+        for pos in (0, size):
+            runtime.global_goto(C, pos)
+            datarec.finish_operation("Undo")
+        there = sorted(e.seq for h in runtime._REG.all() for e in h.entries)
+        cut = live[:1] if BRUSH and shown else []       # #611 too: the brush was there at 0, its step went in before the copy's
+        assert brush_steps(live) == BRUSH and sorted(set(live) - set(there)) == cut, (shown, live, there)
+        if cut:
+            assert "C" not in bpy.data.objects, "#611 is right now: BRUSH goes"
+            continue
+        H.assert_same(H.snapshot(bpy.data.objects["C"]), mine, f"{shown}: the end of the slider")
+
+
 def test_removing_the_data_leaves_a_living_blenders_record():
     setup()
     ob, after, path = start("remove_held", 2)

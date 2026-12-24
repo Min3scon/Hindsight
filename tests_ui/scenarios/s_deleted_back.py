@@ -1,7 +1,5 @@
 """#500: an object deleted at step 1 stands at step 2 after Blender's undo; dragging the slider back over the Delete
 brings it back as step 2 has it, and records nothing by itself (it dropped the last step)."""
-import os
-
 import bpy
 
 import common as C
@@ -11,15 +9,14 @@ def run(d):
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
-    C.fresh_sphere(d, "A", segments=32, rings=16)
-    with d.override():          # saved and opened, or making the scene is step 1 itself
-        bpy.context.scene.hindsight.use_global = True
-        path = os.path.join(d.out, "scene.blend")
-        bpy.ops.wm.save_as_mainfile(filepath=path)
-        bpy.ops.wm.open_mainfile(filepath=path, load_ui=False)
+    C.open_plain_sphere(d, "A", segments=32, rings=16)
     yield 1.0
-    yield from C.warm_up(d)
     R = C.mod("runtime")
+    d.check("the history starts empty", not any(h.entries for h in R._REG.histories.values()),
+            {u: len(h.entries) for u, h in R._REG.histories.items()})
+    with d.override():
+        bpy.context.scene.hindsight.use_global = True
+    yield from C.warm_up(d)
     win, area, reg, ui, space = d.view3d()
     at = dict(x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
 

@@ -54,6 +54,11 @@ def act(kind, rnd):
     ob = pick(rnd, kind in ("join", "parent"))
     if ob is None:
         return False
+    if kind == "look":
+        for mode in ("EDIT", "OBJECT"):
+            H.enter(ob, mode)
+            datarec.finish_operation("Toggle Edit Mode")
+        return True
     if kind == "move":
         bpy.ops.transform.translate(value=(rnd.random() + 0.1, 0, 0))
     elif kind == "scale":
@@ -94,8 +99,15 @@ def wrong_shapes():
     return n
 
 
-def play(seed):
-    """(what was done, the first jump that changed the steps or None, jumps made)"""
+def screen():
+    """Every mesh object as a person sees it: its shape and where it is"""
+    return {o.name: ([round(x, 3) for v in o.data.vertices for x in v.co], [round(x, 3) for row in o.matrix_world for x in row])
+            for o in C.scene.objects if o.type == "MESH"}
+
+
+def play(seed, between=()):
+    """(what was done, the first jump that changed the steps or None, jumps made). between: what a person does after a
+    jump, a few times: then every place of the slider also has to show what it showed the first time"""
     rnd = random.Random(seed)
     H.fresh()
     orig, everywhere = datarec.push_undo, bool(seed % 2)
@@ -114,10 +126,10 @@ def play(seed):
         for _ in range(60):
             if len(done) == want:
                 break
-            kind = rnd.choice(KINDS)
+            kind = rnd.choice([k for k in KINDS if k != "scene" or not between])    # undo beside a new scene: a place of its own
             if act(kind, rnd):
                 done.append(kind)
-        was, places = steps(), []
+        was, places, seen = steps(), [], {}
         for n in range(JUMPS):
             if everywhere:
                 size = len(runtime._groups(runtime._visible_uids()))
@@ -143,6 +155,13 @@ def play(seed):
             SHAPES[0] += wrong_shapes()
             if steps() != was:
                 return done, f"jumps {places}: {sum(map(len, was.values()))} steps, now {sum(map(len, steps().values()))}", n + 1
+            for kind in [None] + [rnd.choice(between) for _ in range(rnd.randint(0, 3) if between else 0)]:
+                if kind and act(kind, rnd):
+                    places.append(kind)
+                C.view_layer.update()
+                at, now = tuple(sorted((u, h.cursor) for u, h in runtime._REG.histories.items() if h.entries)), screen()
+                if between and (steps() != was or seen.setdefault(at, now) != now):
+                    return done, f"jumps {places}: " + ("other steps" if steps() != was else f"another picture at {[c for _u, c in at]}"), n + 1
         return done, None, len(places)
     finally:
         datarec.push_undo, datarec._operation_running = orig, running
@@ -158,6 +177,15 @@ def test_the_slider_alone_never_changes_the_steps():
         if wrong:
             bad.append(f"{seed} {'global' if seed % 2 else 'own'} {' '.join(done)}: {wrong}")
     print(f"GENERATOR {hi - lo} histories, {jumps} jumps, {len(bad)} changed, {SHAPES[0]} wrong shapes")
+    assert not bad and not SHAPES[0], f"{SHAPES[0]} wrong shapes\n" + "\n".join(bad)
+
+
+def test_undo_between_jumps_changes_no_step_and_no_picture():
+    """Ctrl+Z and redo over jumps, and Edit Mode looked into: no step comes or goes, and a place shows what it showed"""
+    lo, hi = map(int, os.environ.get("HS_SEEDS", "0,40").split(","))
+    bad = [(seed, *play(seed, ("undo", "undo", "redo", "look"))) for seed in range(lo, hi)]
+    bad = [f"{seed} {'global' if seed % 2 else 'own'} {' '.join(done)}: {wrong}" for seed, done, wrong, _n in bad if wrong]
+    print(f"GENERATOR 2: {len(bad)} of {hi - lo} wrong")
     assert not bad, "\n" + "\n".join(bad)
 
 
@@ -358,6 +386,7 @@ if __name__ == "__main__":
     H.run(test_a_change_right_after_a_jump_is_a_step)
     H.run(test_a_jump_that_gives_up_marks_nothing)
     H.run(test_the_slider_alone_never_changes_the_steps)
+    H.run(test_undo_between_jumps_changes_no_step_and_no_picture)
     H.run(test_a_save_while_the_slider_is_held_makes_no_step)
     H.run(test_showing_each_objects_steps_after_a_crash_keeps_them_all)
     H.finish()
