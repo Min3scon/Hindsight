@@ -127,8 +127,12 @@ def test_a_change_beside_what_is_left_out_is_seen():
     first = _record("brushes")
     _save_and_open()
     assert not _differs(first, _record("brushes"))
-    _made("brushes").automasking_cavity_curve.curves[0].points[0].location = (0.0, 0.25)
-    assert _differs(first, _record("brushes")), "a cavity curve somebody changed"
+    curve = getattr(_made("brushes"), "automasking_cavity_curve", None)
+    if curve is not None:
+        curve.curves[0].points[0].location = (0.0, 0.25)
+    else:                   # 5.3 fills it in too, but shows it to nobody: a field beside it
+        _made("brushes").hardness = 0.75
+    assert _differs(first, _record("brushes")), "a brush somebody changed"
 
 
 def test_a_path_is_the_file_it_names():
