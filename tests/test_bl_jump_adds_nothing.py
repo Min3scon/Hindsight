@@ -2,8 +2,10 @@
 two objects, global history on and off, Blender's undo and redo in between), then nothing but jumps, each followed by
 what the timer does when an operator has ended. HS_SEEDS=from,to plays others."""
 import contextlib
+import ctypes
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import random
+import re
 import shutil
 import tempfile
 from unittest import mock
@@ -49,23 +51,35 @@ def move(ob, rnd):
     ob.data.update()
 
 
+def undo_entries():
+    """(number of the active entry, numbers of all that Ctrl+Z doesn't skip). Python can't read Blender's undo list, only
+    print it"""
+    flush, keep = ctypes.CDLL("ucrtbase" if os.name == "nt" else None).fflush, os.dup(1)
+    sys.stdout.flush()
+    flush(None)
+    with tempfile.TemporaryFile() as f:
+        os.dup2(f.fileno(), 1)
+        try:
+            C.window_manager.print_undo_steps()
+            flush(None)
+        finally:
+            os.dup2(keep, 1)
+            os.close(keep)
+        f.seek(0)
+        found = re.findall(r"^\[(.)..(.)\] +(\d+) ", f.read().decode(errors="replace"), re.M)
+    return next(int(n) for a, _s, n in found if a == "*"), [int(n) for _a, s, n in found if s != "S"]
+
+
 def several(way, count):
-    """Edit > Undo History: several entries at once, and only then what Blender tells an add-on"""
-    tell, did = getattr(bpy.app.handlers, way + "_post"), 0
-    told = list(tell)
-    tell.clear()
-    try:
-        for _ in range(count):
-            getattr(bpy.ops.ed, way)()
-            did += 1
-    except RuntimeError:
-        pass                            # no more entries
-    finally:
-        tell.extend(told)
-    for f in told if did else ():
-        f(C.scene, None)
+    """Edit > Undo History: several entries at once, by Blender's own operator. It tells an add-on once, at the end, and
+    updates the depsgraph only after that; False: no entry there"""
+    active, all_of_them = undo_entries()
+    there = [n for n in reversed(all_of_them) if n < active] if way == "undo" else [n for n in all_of_them if n > active]
+    if not there:
+        return False
+    bpy.ops.ed.undo_history(item=there[:count][-1])
     runtime._tick_once()
-    return bool(did)
+    return True
 
 
 def act(kind, rnd):
@@ -431,6 +445,29 @@ def test_an_edit_after_several_undos_of_a_deleted_object_cuts_only_what_was_undo
                     bad.append(f"{kinds} {undone} undone, then {new}: {len(old)} steps, then {now}, pictures gone {len(want)},"
                                f" the new one {'gone' if made else 'there'}")
     assert not bad, "\n" + "\n".join(bad)
+
+
+def test_several_entries_at_once_are_told_once_as_in_blender():
+    """What several() is for: undo_post or redo_post once, at the last entry, and the depsgraph's handlers only after it"""
+    H.fresh()
+    ob = H.make_mesh(8, "A")
+    bpy.ops.ed.undo_push(message="Add")
+    for n in range(1, 5):
+        ob.location.x = n
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Move")
+    told, names = [], ("undo_post", "redo_post", "depsgraph_update_post")
+    mine = [(getattr(bpy.app.handlers, n), lambda *_a, n=n: told.append((n, bpy.data.objects["A"].location.x))) for n in names]
+    for handlers, f in mine:
+        handlers.append(f)
+    try:
+        assert several("undo", 3) and told[0] == ("undo_post", 1) and [n for n, _x in told].count("undo_post") == 1, told
+        told.clear()
+        assert several("redo", 2) and told[0] == ("redo_post", 3) and [n for n, _x in told].count("redo_post") == 1, told
+        assert several("redo", 9) and not several("redo", 1)        # as far as it goes, then no entry
+    finally:
+        for handlers, f in mine:
+            handlers.remove(f)
 
 
 def test_undo_of_several_at_once_ends_at_the_place_it_shows():
