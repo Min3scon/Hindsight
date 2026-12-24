@@ -1435,6 +1435,14 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+    objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
+    if isinstance(objects, (list, tuple, set, frozenset)):
+        # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
+        # its own steps would leave the rest of its values unknown, and the next look at it would record them all
+        for u in tracked_uids().intersection(objects):
+            ob = idmap.find(u) if not _state(u).values else None
+            if ob is not None:
+                baseline(ob, u)
 
 
 def find_deleted(uid):

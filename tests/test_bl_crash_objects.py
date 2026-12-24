@@ -79,12 +79,58 @@ def bare(role, path):
     leave(path, done)
 
 
+def many(role, path):
+    """#623: one of each kind is added and moved, the meshes are sculpted, one of them in a collection of its own. "many
+    full": the file has a history of several objects before."""
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert datarec.file_tracked(), "not what is recorded by default: proves nothing"
+    if role == "many full":
+        old = [H.make_mesh(300, name=n) for n in ("P", "Q")]
+        record("Add")
+        for ob in old:
+            strokes(ob, 1)
+        bpy.ops.wm.save_mainfile()
+        strokes(old[0], 1)
+        bpy.data.objects.remove(old[1])
+        record("Delete")
+    coll = bpy.data.collections.new("Own")
+    bpy.context.scene.collection.children.link(coll)
+    record("Add")
+    data = {"D": None, "E": None, "Light": bpy.data.lights.new("Light", "POINT"),
+            "Camera": bpy.data.cameras.new("Camera"), "Empty": None, "Still": None}
+    for name in NEW + ("Still",):
+        if name in "DE":
+            ob = H.make_mesh(300, name=name)
+        else:
+            ob = bpy.data.objects.new(name, data[name])
+            bpy.context.collection.objects.link(ob)
+        if name == "E":
+            coll.objects.link(ob)
+            bpy.context.collection.objects.unlink(ob)
+        record("Add")
+        if name == "Still":         # no step of its own
+            continue
+        ob.location.x = 7
+        record("Move")
+        if name in "DE":
+            strokes(ob)
+        if name == "Light":
+            ob.hide_set(True)           # tells nobody
+            assert datarec.commit("Hide", [idmap.uid_of(ob)]), "nothing recorded: proves nothing"
+    leave(path, {n: H.snapshot(bpy.data.objects[n]) for n in "DE"})
+
+
+NEW = ("D", "E", "Light", "Camera", "Empty")
+
+
 def child(role, path):
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
     prefs.FORCE["record_scope"] = "EVERYTHING"
     if role.startswith("bare "):
         return bare(role[5:], path)
+    if role.startswith("many"):
+        return many(role, path)
     if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
         opened(path)
         a, b, c = (bpy.data.objects[n] for n in "ABC")
@@ -315,7 +361,7 @@ def test_an_object_added_to_a_file_from_before_hindsight():
             m = total()
             assert m == n + gone, f"{m} steps in the history"
             bpy.context.view_layer.update()
-            m += bool(datarec.commit("Change"))     # an object the steps brought back: one of its own, as before #607
+            assert not datarec.commit("Change"), "a step nobody made"
             assert datarec.file_tracked() == on, "what is recorded"
             bpy.data.objects[F.R.NAME].location.x = 3
             bpy.context.view_layer.update()
@@ -325,6 +371,53 @@ def test_an_object_added_to_a_file_from_before_hindsight():
         except AssertionError as e:
             print("BARE", role, "RED", str(e)[:200], flush=True)
             bad.append(role)
+    assert not bad, bad
+
+
+def test_the_slider_keeps_the_steps_that_came_back():
+    """#623: the slider of an object the steps brought back, dragged to its start and to its end again: no step goes and
+    none is made. The next change of an object without a step of its own is recorded."""
+    bad = []
+
+    def look(where):
+        bpy.context.view_layer.update()
+        made = datarec.commit("Change")         # as the timer does
+        if made or {h.uid: [e.seq for e in h.entries] for h in runtime.reg().all()} != there:
+            raise AssertionError(f"{where}: {len(made)} step(s) nobody made, {total()} of {n}")
+    for role in ("many", "many full"):
+        path = F.new(role, without_hindsight=True)
+        crash(role, path)
+        for name in NEW + ("",):            # last: it adds a step to the record
+            opened(path)
+            there = {h.uid: [e.seq for e in h.entries] for h in runtime.reg().all()}
+            n = total()
+            try:
+                look("opened")
+                told(19 if role == "many full" else 17)         # P sculpted and Q deleted after the save, too
+                shapes(path)
+                if not name:
+                    bpy.data.objects["Still"].location.x = 5
+                    bpy.context.view_layer.update()
+                    assert datarec.commit("Move"), "the first change after the crash isn't recorded"
+                    continue
+                ob = bpy.data.objects[name]
+                assert ob.location.x == 7, "its steps aren't shown"
+                bpy.context.view_layer.objects.active = ob
+                end = len(runtime.history_of(ob).entries)
+                assert end == {"D": 3, "E": 3, "Light": 2}.get(name, 1), end
+                for pos in range(end, -1, -1):
+                    runtime.goto(bpy.context, pos, final=not pos, compared=pos != end)
+                    look(f"slider at {pos}")
+                assert ob.location.x == 0, "not at its start: proves nothing"
+                runtime.goto(bpy.context, end)
+                look("slider at the end")
+                assert ob.location.x == 7
+                shapes(path)
+            except AssertionError as e:
+                print("KEPT", role, name, "RED", str(e)[:200], flush=True)
+                bad.append((role, name))
+            else:
+                print("KEPT", role, name, "ok", flush=True)
     assert not bad, bad
 
 

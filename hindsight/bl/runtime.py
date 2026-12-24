@@ -2494,8 +2494,10 @@ def say_nowhere(seqs: set, played: bool = False) -> set:
         return set()
     lost = [h for h in _REG.all() if not any(idmap.find(m) for m in h.members) and any(e.seq in seqs for e in h.entries)]
     if lost:
-        known = {u for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
-                 if e.kind == DATA and e.seq in seqs for u in (getattr(h.step(i), "extra", None) or {}).get("_snapshots") or ()}
+        # (its details and not its mesh: a lamp, a camera or an empty has none)
+        known = {p[5:] for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
+                 if e.kind == DATA and e.seq in seqs for r in getattr(h.step(i), "records", None) or ()
+                 for p in r.changes if isinstance(p, str) and p.startswith("body:")}
         lost = [h for h in lost if not known.intersection(h.members)]
     gone = {e.seq for h in lost for e in h.entries if e.seq in seqs}
     if gone:
