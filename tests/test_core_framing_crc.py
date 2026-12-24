@@ -164,25 +164,37 @@ def test_journal_truncated_and_flipped_everywhere():
     p = os.path.join(d, "j")
     write_journal(journal, p, recs)
     data = open(p, "rb").read()
+    whole, want = outcome_journal(journal, data), read_all(journal, p)[1]
+    assert want == recs and [r[2] for r in whole] == [journal.RTYPES[t] for t, _h, _p in recs]
     tests = 0
-    # cut at every byte: both readers find the same records, and opening cuts the file back to the same size
+    # cut at every byte: exactly the records in front of the cut and no damage, in both readers, and opening cuts
+    # the file back to the same size
     for n in range(len(data) + 1):
         cut = data[:n]
         a, b = outcome_journal(journal, cut), outcome_journal(rjournal, cut)
-        assert a == b, n
+        assert a == b == [r for r in whole if r[1] <= n], n
         tests += 1
     for n in range(0, len(data), 5):
         for name in ("a.j", "b.j"):
             with open(os.path.join(d, name), "wb") as fh:
                 fh.write(data[:n])
         assert read_all(journal, os.path.join(d, "a.j")) == read_all(rjournal, os.path.join(d, "b.j")), n
-    # a flipped byte anywhere, and the same with the record's CRC patched to match the damage
+    # a flipped byte anywhere costs the record it is in, which is given as damage byte for byte, and no other one
     for i in range(len(data)):
         for xor in (0x01, 0x80, 0xFF):
             bad = bytearray(data)
             bad[i] ^= xor
-            assert outcome_journal(journal, bytes(bad)) == outcome_journal(rjournal, bytes(bad)), (i, xor)
+            hit = next(k for k, r in enumerate(whole) if i < r[1])
+            s, e = whole[hit][:2]
+            rule = whole[:hit] + [(s, e, None, b"", bytes(bad[s:e]))] + whole[hit + 1:]
+            assert outcome_journal(journal, bytes(bad)) == outcome_journal(rjournal, bytes(bad)) == rule, (i, xor)
             tests += 1
+        # opened and read (once per byte: closing it waits for the disk)
+        with open(os.path.join(d, "a.j"), "wb") as fh:
+            fh.write(bad)
+        size, got = read_all(journal, os.path.join(d, "a.j"))
+        assert size == len(data) and got[:hit] + got[hit + 1:] == want[:hit] + want[hit + 1:], i
+        assert got[hit][0] == "DAMAGED" and got[hit][1]["raw"] == bytes(bad[s:e]), i
     # a claimed payload or header length that runs past the file, or past the u64
     head = struct.Struct("<4sBIQ")
     for plen in (2 ** 64 - 1, 2 ** 63, 2 ** 40, len(data) + 1, 10):
