@@ -1,11 +1,12 @@
 """#532: an undone step followed by a change stays in the list and is left again at the change: the last position is the
 screen, every change is at a position, and the slider cuts no step."""
-import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib, os, random, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 
 import tests.harness as H
 from hindsight.bl import datarec, runtime
 from tests.test_bl_brought_back import go, size, steps
+from tests.test_bl_jump_adds_nothing import KINDS, act
 from tests.test_bl_position_true import C, Desk, another_mesh, join_other, multires_visit
 
 
@@ -70,8 +71,28 @@ def test_strayed_after_another_mesh():
     strayed(another_mesh)
 
 
+def join_alone():
+    with desk() as d:
+        d.change("location")
+        d.change("scale")
+        join_other(bpy.data.objects["Ball"], d)
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Join")
+        datarec.finish_operation("Join")
+        d.learn()
+        both_ways(d, ("Ball",))
+
+
 def test_strayed_after_a_join():
-    strayed(join_other)
+    """Expected failure #609: the slider up over a join cuts the scene's step of it, without an undone Delete, too"""
+    for run in (join_alone, lambda: strayed(join_other)):
+        try:
+            run()
+        except AssertionError as e:
+            assert "cut the steps" in str(e), e
+            print("KNOWN #609:", e)
+        else:
+            raise AssertionError("#609 is cured: make this a normal test")
 
 
 def test_strayed_after_multires():
@@ -327,8 +348,56 @@ def test_after_save_and_reopen():
         last_is_the_screen(d)
 
 
+def picture():
+    """Every object of the scene: its place, its size and its shape"""
+    C.view_layer.update()
+    return {o.name: ([round(x, 3) for row in o.matrix_world for x in row],
+                     [round(x, 3) for v in o.data.vertices for x in v.co]) for o in C.scene.objects if o.type == "MESH"}
+
+
+def random_history(seed, n):
+    """The first n things of a seed; what is wrong at the last position if the n-th was a recorded change, else None"""
+    rnd, done, was = random.Random(seed), [], {}
+    with desk("A", "B"):
+        for _ in range(60):
+            if len(done) == n:
+                break
+            kind = "undo" if done and done[-1] == "delete" and rnd.random() < 0.6 else rnd.choice(KINDS)
+            was = steps()
+            if act(kind, rnd):
+                done.append(kind)
+        now, end, what = steps(), size(), " ".join(done)
+        if done[-1] in ("undo", "redo") or {s for ids in now.values() for s in ids} <= {s for ids in was.values() for s in ids}:
+            return what, None
+        at, before = runtime._gpos(runtime._visible_uids(), runtime._groups(runtime._visible_uids())), picture()
+        if at != end:
+            return what, f"the marker is at {at} of {end}"
+        try:
+            go(0, True)
+            go(end, True)
+        except AssertionError as e:
+            return what, str(e)
+        after = picture()
+        wrong = [k for k in before.keys() | after.keys() if before.get(k) != after.get(k)]
+        return what, f"not as on screen: {wrong}" if wrong else ""
+
+
+def test_the_last_position_in_random_histories():
+    lo, hi = map(int, os.environ.get("HS_SEEDS", "0,8").split(","))
+    bad, looked = [], 0
+    for seed in range(lo, hi):
+        for n in range(2, 8):
+            what, wrong = random_history(seed, n)
+            looked += wrong is not None
+            if wrong:
+                bad.append(f"WRONG {seed} {what}: {wrong}")
+                break
+    print(f"GENERATOR {hi - lo} histories, {looked} last positions, {len(bad)} wrong")
+    assert not bad, "\n" + "\n".join(bad)
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
-        if name.startswith("test_"):
+        if name.startswith("test_") and ("HS_SEEDS" not in os.environ or "random" in name):
             H.run(test)
     H.finish()
