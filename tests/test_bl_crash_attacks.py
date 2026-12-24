@@ -13,7 +13,7 @@ from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, joinsep, persistence, prefs, runtime
+from hindsight.bl import datarec, guard, joinsep, persistence, prefs, runtime
 from hindsight.core.history import History
 from hindsight.core.types import SETTINGS
 from tests import test_bl_crash_objects as T
@@ -298,6 +298,40 @@ def test_a_damaged_step_keeps_the_place_of_those_that_wait():
         h.waits = False
         persist._put_history(runtime.reg(), h, {"cursor": 3, "waits": waits}, slots, {"damaged": []})
         assert h.waits_at() == want and (want is None or h.entries[want] is first), (bad, waits, want, h.waits_at())
+
+
+def test_a_change_that_is_not_simply_recorded_is_told():
+    told = runtime._TOLD
+    with broken("A"):
+        told[:] = "", 0.0, False
+        assert not attack("kept", "soa", broken) and told[0].startswith("The steps of 'A' that came back"), told
+    told[:] = "", 0.0, False
+    try:
+        with mock.patch.object(datarec, "_commit", side_effect=ValueError("planted")):
+            datarec.commit("Move")
+        assert "may not be recorded" in told[0], told
+    finally:
+        guard.reset()
+
+
+def test_a_history_without_members_does_not_stop_the_comparison():
+    """A join leaves one behind; a file changed outside is still noted as it is now."""
+    path = os.path.join(T.TMP, "outside.blend")
+    os.makedirs(T.TMP, exist_ok=True)
+    H.fresh()
+    datarec.set_file_tracked(True)
+    T.strokes(H.make_mesh(300, name="A"))
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    T.plain(MOVED, path)
+    real, noted, journal = runtime._back_together, [], runtime._journal
+
+    def back(*a):
+        runtime.reg().create("left behind").members = []
+        return real(*a)
+    with (mock.patch.object(runtime, "_back_together", back),
+          mock.patch.object(runtime, "_journal", lambda kind, d, *a: (noted.append(d), journal(kind, d, *a)))):
+        T.opened(path)
+    assert [d for d in noted if "file_at" in d], noted
 
 
 if __name__ == "__main__":

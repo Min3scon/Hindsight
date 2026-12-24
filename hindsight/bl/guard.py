@@ -36,6 +36,8 @@ LABELS = {
 # Features that are reported but never switched off (each call is independent, e.g. one file save).
 SOFT = {"saving", "loading", "registration"}
 
+LOST_TEXT = "{} failed, so your last change may not be recorded. Run Self-check in the Undo History tab"
+
 _FAILED = {}      # name -> (time, short error text)
 _ON_FAIL = {}     # name -> callable run once when the feature is switched off
 _LAST_OK = {}     # name -> time of the last successful call (only for features that ask for it)
@@ -65,6 +67,10 @@ def last_ok(name):
 def fail(name, exc, where=""):
     text = f"{type(exc).__name__}: {exc}"
     label = LABELS.get(name, name)
+    if name in ("recorder", "datarec") or name.startswith("adapter:") or where.startswith("could not record"):
+        with contextlib.suppress(Exception):    # a change can be missing now: never without a word
+            from . import runtime
+            runtime.tell(LOST_TEXT.format(label))
     log.error_once((name, where, text), f"{label} failed{(' in ' + where) if where else ''}: {text}", exc)
     if name in SOFT:
         _FAILED[name] = (time.time(), text)
