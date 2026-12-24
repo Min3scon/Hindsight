@@ -1873,7 +1873,7 @@ def _on_undo(direction: str):
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
-    jumped, todo = set(moved), {}
+    jumped, todo, stray = set(moved), {}, {}
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
@@ -1893,20 +1893,11 @@ def _on_undo(direction: str):
             mesh_step = _observe_undone(idb, st, me)
             read = True
             rt._NATIVE_PENDING.discard(uid)
-        if h is not None and _STRAYED.pop(uid, None) is not None:
-            # back, but its state is of another position: no position can be searched from it. The cursor stays, the
-            # values are the screen's, and a mesh that isn't the cursor's is written whole by the next jump
-            st.values = vals
-            h.off.pop(uid, None)
-            if mesh_step is None:
-                if read:
-                    h.settle(uid, st)
-            elif me is not None or h.seen(uid) and h.fits(uid, h.cursor, _after(st, mesh_step)):
-                rt._apply_to_state(st, mesh_step)
-                h.note(uid, st)
-            else:
-                leave_loose(h, uid, st, mesh_step, idb)
-            continue
+        at = _STRAYED.pop(uid, None) if h is not None else None
+        if at is not None:
+            # #630: back, but its state is of the place `at`: its values are taken to the cursor, its mesh is known by its sums
+            st.values = _values_here(h, uid, at, st.values) or vals
+            stray[uid] = st if mesh_step is None else _after(st, mesh_step)
         if h is not None:
             if not st.values and not rt._scene_history(h):
                 st.values = vals                # never read: nothing to compare with yet (a scene: it wasn't there)
@@ -1916,7 +1907,7 @@ def _on_undo(direction: str):
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
     for h, found in todo.values():
-        p = position_of(h, {u: f[:3] for u, f in found.items()}, direction)
+        p = position_of(h, {u: f[:3] for u, f in found.items()}, direction, stray)
         if p is not None and p != h.cursor:
             h.cursor = p
             moved.add(h.uid)
@@ -1933,6 +1924,8 @@ def _on_undo(direction: str):
                 else:
                     rt._apply_to_state(st, mesh_step)
                     h.note(uid, st)
+            elif p is None and uid in stray and not _mesh_of(h, uid, h.cursor, st):
+                h.loose.add(uid)
             elif read:
                 h.settle(uid, st)
                 if h.uid in moved:
@@ -2135,15 +2128,41 @@ def _off(st, vals: dict) -> dict:
     return _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
 
 
-def position_of(h, found: dict, direction: str) -> int | None:
+def _values_here(h, uid: str, at: int, vals: dict) -> dict | None:
+    """The values of a state of the place with the id `at`, taken to the cursor over the records between"""
+    p = next((n for n in range(len(h.entries) + 1) if h._id(n) == at), None)
+    if p is None:
+        return None
+    out, on = dict(vals), p < h.cursor
+    for i in range(p, h.cursor) if on else range(p - 1, h.cursor - 1, -1):
+        if h.entries[i].target != uid:
+            continue
+        if (step := h.step(i)) is None:
+            return None
+        out.update({(r.adapter, k): c[on] for r in step.records if r.target == uid for k, c in r.changes.items()})
+    return {k: v for k, v in out.items() if v is not MISSING}
+
+
+def _mesh_of(h, uid: str, p: int, st) -> bool:
+    """Is st's mesh the one of place p? What it was last seen like counts, over steps that leave it alone. Never seen: yes"""
+    while not h.sums.get(uid, {}).get(h._id(p)):
+        if not p or h.entries[p - 1].target == uid and h.entries[p - 1].meta.get("kind", DELTA) != DATA:
+            return True
+        p -= 1
+    return h.fits(uid, p, st)
+
+
+def position_of(h, found: dict, direction: str, stray: dict = {}) -> int | None:
     """The position nearest the cursor that has what is on screen of every member, or None. found: uid -> (its state, the
     values on screen, the step from its state's mesh to the one on screen). Of two as near, the way Blender went: after a
     step that returned to an earlier state both can fit."""
     off = {u: _off(st, vals) for u, (st, vals, _m) in found.items()}
-    if not any(off.values()) and all(m is None for _s, _v, m in found.values()):
+    # whose mesh isn't the one on screen at the cursor. stray: uid -> the state on screen, where the recorded one is of another place
+    away = {u for u, (_s, _v, m) in found.items() if (not _mesh_of(h, u, h.cursor, stray[u]) if u in stray else m is not None)}
+    if not any(off.values()) and not away:
         return h.cursor
     sums = {u: (st if m is None else _after(st, m)).checksums().items() for u, (st, _v, m) in found.items()}
-    ways = [_walk(h, found, {u: dict(d) for u, d in off.items()}, sums, way)
+    ways = [_walk(h, found, {u: dict(d) for u, d in off.items()}, sums, way, set(away), stray)
             for way in ((1, -1) if direction == "redo" else (-1, 1))]
     while ways:
         for w in list(ways):
@@ -2155,11 +2174,10 @@ def position_of(h, found: dict, direction: str) -> int | None:
     return None
 
 
-def _walk(h, found: dict, off: dict, sums: dict, way: int):
+def _walk(h, found: dict, off: dict, sums: dict, way: int, away: set, stray: dict):
     """Position by position from the cursor, the way given: the position if it fits, else -1. off: uid -> the values that
     differ from the screen there, kept up to date from the records of each step crossed."""
-    away = {u for u, (_s, _v, m) in found.items() if m is not None}     # whose mesh isn't the one on screen there
-    first, p, (lo, hi) = set(found), h.cursor, h.reach()
+    first, p, (lo, hi) = set(found) - set(stray), h.cursor, h.reach()
     while lo <= (i := p if way > 0 else p - 1) < hi:
         e, p = h.entries[i], p + way
         u, kind = e.target, e.meta.get("kind", DELTA)
@@ -2177,7 +2195,9 @@ def _walk(h, found: dict, off: dict, sums: dict, way: int):
                                         {k: vals[k] for k in here if k in vals}))
             if kind != DATA or u in away:
                 fits = any(s.items() <= sums[u] for s in h.sums.get(u, {}).get(h._id(p), ()))
-                if not fits and kind != DATA and u in first and mesh_step is not None:
+                if u in stray:
+                    fits = _mesh_of(h, u, p, stray[u])
+                elif not fits and kind != DATA and u in first and mesh_step is not None:
                     fits = _rt()._inverse_matches(mesh_step, step, st, way < 0)     # a position not seen this session
                 (away.discard if fits else away.add)(u)
                 if kind != DATA:

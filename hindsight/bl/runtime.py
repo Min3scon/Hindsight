@@ -811,6 +811,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
     want = dyn_now if want is None else (want and obj.mode == "SCULPT")
     dyn = dyn_now or want
     mr_sculpt = obj.mode == "SCULPT" and multires.active(obj)
+    if st.counts and meshio.counts(me) != st.counts:
+        keys = set(keys) | {"__TOPO__"}     # another mesh is on screen: its arrays don't fit, so all of it or nothing
     with suspended():
         if "__TOPO__" in keys or dyn or mr_sculpt:
             # D145: while Dyntopo is on the mesh is a BMesh that the next write-back would overwrite:

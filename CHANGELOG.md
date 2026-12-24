@@ -177,6 +177,8 @@ Also fixed:
 - On a slow modifier stack one stroke could be split into several steps.
 - Blender could crash when Ctrl+Z was pressed many times after the slider removed an object you were sculpting (#578).
 - An object changed while Collection Filtering left it out, then deleted, keeps that change when the slider brings it back (#500).
+- After several Ctrl+Z that bring back a deleted object, an edit cuts only the steps that were undone (#500, #630).
+- The slider no longer stops with an error when Blender's undo left a mesh with another number of points on screen; it writes the whole recorded mesh (#500).
 - Ctrl+Z after dragging the slider over deleted objects no longer crashes Blender 4.2 (#500, #622).
 - Ctrl+Z after a slider move that brought a deleted or joined object back no longer leaves the slider on another shape of that object (#500).
 - Ctrl+Z over a deletion no longer makes the next slider move drop steps of an object whose mesh was replaced (#500).
