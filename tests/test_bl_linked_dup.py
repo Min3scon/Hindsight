@@ -5,10 +5,10 @@ going back in A's history put the mesh back to before A's stroke and wiped B's s
 back in B's played B's steps onto a mesh A had changed. Now a stroke on either is a step of the one
 history, every position is a real state of the shared mesh, and both objects show that history.
 """
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime
+from hindsight.bl import datarec, prefs, runtime
 
 C = bpy.context
 
@@ -96,8 +96,100 @@ def test_make_single_user_leaves_the_shared_history():
     check_every_position(a, states)
 
 
+def spike(on="B", glob=True, strokes=1, users=2, mode="SCULPT", reopen=False, multires=False):
+    """#597, the clicks: Global history on, a head, Alt+D and move the linked copy away, move it up, one stroke on it
+    in Sculpt Mode, back to Object Mode, the slider to every position. All of these are steps. Every position is the
+    mesh as it was then, and one stroke is one step."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(300, name="Ball", location=(5, 0, 0))
+    a = H.make_mesh(1500, name="A")
+    runtime.set_global(C, glob)
+    H.enter(a, "SCULPT")                            # Blender 4.2 makes its brush here; a startup file has it
+    H.enter(a, "OBJECT")
+    datarec.set_file_tracked(True)                  # the scene too: what is added later is recorded (D36)
+    datarec.finish_operation("Start")
+    states, what, wrong = {}, [], []
+
+    def after(label):
+        runtime.check_mode_transition()
+        datarec.finish_operation(label)             # what the timer does when an operator has ended
+        i = runtime.scrub_info(C) or {"pos": 0, "len": 0}
+        assert i["pos"] == i["len"], (label, i)
+        what.append((label, i["len"]))
+        if C.active_object.mode != "EDIT":          # there the mesh's attributes are the edit-mode layers
+            states[i["pos"]] = H.snapshot(C.active_object)
+        return sum(len(h.entries) for h in runtime.reg().histories.values())    # the other user's history too
+    after("Start")
+    for name in ("B", "C")[:users - 1]:
+        H.enter(a, "OBJECT")
+        for o in C.view_layer.objects:
+            o.select_set(o == a)
+        n = after("Select")
+        bpy.ops.object.duplicate_move_linked(TRANSFORM_OT_translate={"value": (3, 0, 0)})
+        C.active_object.name = name
+        assert after("Duplicate Linked") > n, f"the copy is a step: {what}"
+        n = after("Rename")
+        bpy.ops.transform.translate(value=(0, 0, 1))
+        assert after("Move") == n + 1, f"the move is a step: {what}"
+    if multires:                                    # the copy can't record the stroke then: the head does
+        bpy.data.objects["B"].modifiers.new("Multires", "MULTIRES")
+        bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+        after("Multires")
+    ob = bpy.data.objects[on]
+    H.enter(ob, "OBJECT")
+    n = after("Select")
+    for seed in range(strokes):
+        H.enter(ob, mode)
+        if after("Mode") != n:
+            wrong.append(f"entering {mode} is no step: {what}")
+        if mode == "EDIT":
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.transform.vertex_random(offset=0.1, seed=seed)
+        else:
+            H.fake_stroke(ob, seed, n=60)
+            assert runtime.commit(ob) is not None
+            after("Stroke")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        n += 1
+        if after("Mode") != n:
+            wrong.append(f"one stroke, one step: {what}")
+    if reopen:
+        path = os.path.join(tempfile.mkdtemp(), "spike.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        ob = bpy.data.objects[on]
+    go = runtime.global_goto if glob else runtime.goto
+    last, damaged = max(states), []
+    for i in list(range(last, -1, -1)) + list(range(last + 1)) + [0, last]:
+        go(C, i)
+        if i in states:
+            assert "A" in bpy.data.objects, f"at {i} the head has lost its name: {[o.name for o in bpy.data.objects]}"
+            try:
+                H.assert_same(H.snapshot(bpy.data.objects["A"]), states[i])
+            except AssertionError as e:
+                far = max(abs(x) for v in bpy.data.objects["A"].data.vertices for x in v.co)
+                damaged.append(f"at {i}:{e}, farthest coordinate {far:g}")
+    assert not damaged, f"{damaged} of {what}"
+    assert not wrong, wrong
+
+
+SPIKES = {
+    "global": {}, "own_slider": {"glob": False}, "on_the_original": {"on": "A"}, "two_strokes": {"strokes": 2},
+    "three_users": {"users": 3}, "three_users_middle": {"users": 3, "on": "B", "strokes": 2},
+    "edit_mode": {"mode": "EDIT"}, "multires_copy": {"on": "A", "multires": True}, "reopened": {"reopen": True}, "own_slider_reopened": {"glob": False, "reopen": True},
+}
+
+
+def spike_test(name):
+    def t():
+        spike(**SPIKES[name])
+    t.__name__ = f"test_stroke_on_a_shared_mesh_{name}"
+    return t
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history):
+              test_make_single_user_leaves_the_shared_history, *map(spike_test, SPIKES)):
         H.run(t)
     H.finish()
