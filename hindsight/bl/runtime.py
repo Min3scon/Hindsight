@@ -2243,6 +2243,8 @@ def delete_past(context, obj) -> int:
     h = history_of(obj)
     if h is None:
         return 0
+    if h.branch is not None:        # a script, while the interrupted session's steps wait: they are not earlier ones (#639)
+        branch_in_memory(h)
     n = h.delete_past()
     if n:
         _journal("DROP", {"hist": h.uid, "n": n})
@@ -3261,19 +3263,21 @@ def branch_in_memory(h) -> None:
     change, or a save by a script, goes after them (commit_paused). Fails with everything as it was."""
     from . import joinsep
     states = {m: ensure_state(o) for m in h.members if (o := find_object(m)) is not None}
-    was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+    was = h.cursor, h.entries, h.morph_target, h.unknown, h.branch
+    kept = {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
     try:
         h.goto(h.branch[0], states, join_hook=joinsep.join_states)
         if h.cursor != h.branch[0]:
             raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
+        n = h.take_branch(lambda pos: h.goto(pos, states, join_hook=joinsep.join_states))
     except Exception:
-        h.cursor = was
+        h.cursor, h.entries, h.morph_target, h.unknown, h.branch = was
+        h._span = None
         for m, (snap, values) in kept.items():
             states[m].set_snapshot(snap)
             states[m].values = values
         raise
-    h.take_branch()
-    _journal("META", {"hist": h.uid, "branch": True})
+    _journal("META", {"hist": h.uid, "branch": True, "n": n})
 
 
 def commit_paused(h, label="Changes While Off", always=False) -> int:

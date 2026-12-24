@@ -26,7 +26,8 @@ def state():
 
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
-    on the disk for the next cut), later (Delete later steps), undo (Ctrl+Z)."""
+    on the disk for the next cut), later (Delete later steps), undo (Ctrl+Z), earlier (Delete earlier steps), clear (the
+    history of A), join (B into A)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -63,6 +64,10 @@ def child(path, ops):
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
         elif op == "undo":
             bpy.ops.ed.undo()
+        elif op == "earlier":
+            assert runtime.delete_past(bpy.context, bpy.data.objects["A"]), "nothing deleted"
+        elif op == "clear":
+            runtime.reset_history(bpy.context, bpy.data.objects["A"])
         elif op.isdigit():
             runtime.goto(bpy.context, int(op))
         else:
@@ -205,6 +210,35 @@ def test_ctrl_z_after_the_new_stroke():
 
 def test_a_save_and_another_branch_below_it():
     back(crashes("saved_twice", "sA sA sA save 1 sA sA save 1 sA"))
+
+
+def test_deleting_the_earlier_steps_on_the_way():
+    back(crashes("earlier", "sA sA sA save 1 sA sA earlier sA"))
+    back(crashes("earlier_part", "sA sA sA sA save 3 sA 1 earlier 1 sA", "earlier sA", "0 sA sA 1 earlier sA"))
+    back(crashes("earlier_last", "sA sA sA save 1 sA earlier"))         # killed before the next step
+    back(crashes("earlier_global", "global sA sB sA save 1 sA sB earlier sA"))
+
+
+def test_clearing_the_history_on_the_way():
+    back(crashes("clear", "sA sA sA save 1 sA sA clear sA"))
+    back(crashes("clear_back", "sA sA sA save 1 clear sA sA", "clear sA"))
+    back(crashes("clear_middle", "sA sA sA save 1 sA sA 2 clear sA"))
+    back(crashes("clear_last", "sA sA sA save 1 sA clear"))
+
+
+def test_a_script_saves_after_steps_were_deleted():
+    path = crashes("script_earlier", "sA sA sA save 1 sA earlier sA")
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    bpy.ops.wm.save_mainfile()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = bpy.data.objects["A"]
+    h = runtime.history_of(ob)
+    H.assert_same(H.snapshot(ob), known[3], "the scene stays as saved")
+    assert state()["A"][:1] == was["A"] and h.cursor == len(h.entries) == 2, (state(), was, h.cursor)
+    runtime._goto_history(h, 1, True)
+    H.assert_same(H.snapshot(ob), known[was["A"][0]], "the last stroke")
 
 
 if __name__ == "__main__":
