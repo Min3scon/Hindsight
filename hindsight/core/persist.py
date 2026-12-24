@@ -992,9 +992,12 @@ def replay(reg, records: list) -> int:
                 # #104: ids given since the save are not in the .blend, so their records find nothing:
                 # on or off for those objects (the default ended, or the whole file was switched)
                 reg.unnamed_on = bool(header["unnamed"])
+                reg.file_default = False
             elif t and hasattr(reg, "everything"):
                 on = bool(header.get("on"))
                 (reg.everything.add if on else reg.everything.discard)(t)
+                if header.get("default"):       # #621: added while everything was on by default, no choice
+                    reg.file_default = True
                 if hasattr(reg, "named_off"):
                     (reg.named_off.discard if on else reg.named_off.add)(t)
                 if not on:                      # #104: switched off is a choice the file keeps (#61)

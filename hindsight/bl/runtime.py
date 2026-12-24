@@ -129,6 +129,7 @@ _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was ru
 _TRACK = {"name": None, "uid": None, "mode": None}
 _SUSPEND = [0]
 IN_HANDLER = [False]          # True while Movie Mode applies a step from a frame-change handler
+_WAITS: dict = {}             # uid -> (state, timer): written by the timer; until then the mesh on screen isn't its place's
 _LAST_UNDO_MATCH = [0.0]
 # Objects whose next commit may be a Blender undo/redo landing on a recorded neighbour. Set by the
 # undo_post/redo_post handler. Without it, a change that happens to reverse the previous step
@@ -812,6 +813,8 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
     want = dyn_now if want is None else (want and obj.mode == "SCULPT")
     dyn = dyn_now or want
     mr_sculpt = obj.mode == "SCULPT" and multires.active(obj)
+    if st.counts and meshio.counts(me) != st.counts:
+        keys = set(keys) | {"__TOPO__"}     # another mesh is on screen: its arrays don't fit, so all of it or nothing
     with suspended():
         if "__TOPO__" in keys or dyn or mr_sculpt:
             # D145: while Dyntopo is on the mesh is a BMesh that the next write-back would overwrite:
@@ -830,14 +833,21 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
 
                 def _later():
                     ob = bpy.data.objects.get(name)
-                    if ob is not None:
-                        tmp = MeshState(snap.counts, snap.arrays)
-                        tmp.removed.update(removed)
-                        _write_state(ob, tmp, keys, final)
-                        if mr is not None and st.light.get(multires.MR_KEY) is mr:
-                            st.set_snapshot(tmp.to_snapshot())     # D221: no jump since: the mesh, read back
-                            st.removed.clear()
+                    try:
+                        if ob is not None:
+                            tmp = MeshState(snap.counts, snap.arrays)
+                            tmp.removed.update(removed)
+                            _write_state(ob, tmp, keys, final)
+                            if mr is not None and st.light.get(multires.MR_KEY) is mr:
+                                st.set_snapshot(tmp.to_snapshot())     # D221: no jump since: the mesh, read back
+                                st.removed.clear()
+                    finally:
+                        if _WAITS.get(uid, (None, None))[1] is _later:     # no jump since
+                            del _WAITS[uid]
+                            datarec.refresh_mesh_users(jumped=True)        # what the jump left to it
                     return None
+                uid = obj_uid(obj)
+                _WAITS[uid] = (st, _later)
                 bpy.app.timers.register(_later, first_interval=0.0)
                 st.removed.clear()
                 return
@@ -1933,6 +1943,7 @@ def _multires_stops(h, pos: int) -> list:
 
 
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
+GONE_TEXT = "You can't go {way} past step {n}: the mesh used there is no longer in the file"
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
@@ -2204,9 +2215,18 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         finally:                            # also when it failed on the way: what moved is one undo step
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
             if final:
+                datarec.refresh_mesh_users(jumped=True)    # an edit straight after it is of the mesh there now (#499)
+                datarec.settle_strayed()
                 _push_jump(acc, acc["vb"], acc["va"])
     pos = max(0, min(int(pos), len(h.entries)))
     lo, hi = h.reach()
+    near = max(lo, min(pos, hi))
+    stop = datarec.meshes_reach(h, near)
+    if stop != near:
+        tell(GONE_TEXT.format(way="back" if stop > pos else "forward", n=stop))
+        pos = stop
+        if acc.get("goals"):
+            acc["goals"][id(h)] = pos
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = _multires_stops(h, max(lo, min(pos, hi)))
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
@@ -2465,6 +2485,7 @@ def _goto_there(context, pos: int, final: bool, compared: bool) -> None:
             if acc is not None:
                 acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
                 if final:
+                    datarec.refresh_mesh_users(jumped=True)    # as in _jump
                     _push_jump(acc, acc["vb"], acc["va"])
             _reenter_edit(context, held)
 
@@ -2639,6 +2660,52 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
+def _another_meshs_state(h, uid: str) -> bool:
+    """#632: a change of mesh was crossed while uid was deleted, so its state is of a mesh it doesn't use now, and what
+    it came back with is its place's (or nobody knows better): written whole, that mesh would get the other's shape"""
+    ob = find_object(uid)
+    ptr = ob.data.as_pointer() if ob.type == "MESH" else None
+    if datarec._MESH_OF.get(uid, ptr) == ptr:
+        return False
+    snap = read_mesh_snapshot(ob)
+    return not h.seen(uid) or h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
+
+
+def _mesh_of_its_place(uid: str, final: bool, acc: dict) -> None:
+    """An object the jump brought back has the mesh it was deleted with: it gets its position's, also when its own
+    cursor didn't move (the values: datarec._at_their_steps). Before the mesh users are read again: that takes the mesh
+    on screen for the state."""
+    ob, st, h = find_object(uid), _STATES.get(uid), _REG.history_for(uid)
+    if ob is None or st is None or h is None or not st.counts or not h.seen(uid) or not h.enabled or h.held() \
+            or h.off or is_excluded(ob) or datarec.mesh_owned_elsewhere(ob):
+        return                              # (never seen there: the state can be of another mesh too)
+    if idmap.find(st.values.get(("rna", "data")) or "") != ob.data:
+        return                              # not the mesh of its place: what is in it is that one's own
+    ptr = ob.data.as_pointer()
+    if datarec._MESH_OF.get(uid, ptr) != ptr:       # D230: a change of mesh that is read from the mesh was crossed while
+        return              # the object was deleted: the state is still the other mesh's, and is read again at the end
+    # right as it came when it was seen here, or at a place with no step of the mesh and no change of mesh between
+    # (a place can have been seen with two meshes, and the state can be the other one)
+    snap, lo, hi = read_mesh_snapshot(ob), h.cursor, h.cursor
+    now = MeshState(snap.counts, snap.arrays)
+
+    def same(e):
+        return e.target != uid or e.meta.get("kind") == DATA and not (e.meta.get("extra") or {}).get("mesh")
+    while lo and same(h.entries[lo - 1]):
+        lo -= 1
+    while hi < len(h.entries) and same(h.entries[hi]):
+        hi += 1
+    if any(h.fits(uid, p, now) for p in range(lo, hi + 1)):
+        return
+    try:
+        h.check(uid, st)
+    except WrongBase:                       # only this object stays as it came
+        log.warn(WRONG_BASE_TEXT.format(name=ob.name))
+        return
+    h.loose.add(uid)                        # written whole
+    _goto_history(h, h.cursor, final, acc)
+
+
 def global_goto(context, g: int, final: bool = True, compared: bool = False) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
@@ -2673,6 +2740,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         _reenter_edit(context, held)
         return
     acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
+    datarec.CAME.clear()
     try:
         for hid, cur in moves:
             h = _REG.histories.get(hid)
@@ -2681,10 +2749,20 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         for u, h in list(acc["unwritten"].items()):
             if find_object(u) is not None:      # a later history of this jump brought it back
                 del acc["unwritten"][u]
-                _goto_history(h, h.cursor, final, acc)
+                if _another_meshs_state(h, u):
+                    h.loose.discard(u)          # it stays as it came: refresh_mesh_users reads its state from it
+                else:
+                    _goto_history(h, h.cursor, final, acc)
+        if datarec.CAME:                        # the mesh they use first, then what is in it
+            acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
+            for m in dict.fromkeys(datarec.CAME):
+                _mesh_of_its_place(m, final, acc)
         _show_newest(list(_STATES), final, acc["meshes"], False)
     finally:                                # also when one failed: the histories before it have moved
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
+        if final:
+            datarec.refresh_mesh_users(jumped=True)    # an edit straight after it is of the mesh there now (#499)
+            datarec.settle_strayed()
         if final and pre is not None:
             _push_jump(acc, pre, _recorded_values())
         _reenter_edit(context, held)
@@ -3101,6 +3179,7 @@ RECOVERED_START = "Blender closed unexpectedly. "
 RECOVERED_TEXT = RECOVERED_START + "{} brought back. " + SAVE_TO_KEEP + "{}."
 RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
                         + SAVE_TO_KEEP + "{}.")
+NOWHERE_TEXT = "{} kept, but can't be shown: the object isn't in this file as it was saved. " + SAVE_TO_KEEP + "{}."
 LEFT_START = "This file was closed without saving. "
 LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
 FOUND_TEXT = "{} found and brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
@@ -3110,6 +3189,25 @@ def _brought_back(seqs: set, of: str = "") -> tuple:
     """The words for these steps, counted as the slider counts them: one operation on several objects is one."""
     n = len({globaltl._group_key(e) for h in _REG.all() for e in h.entries if e.seq in seqs})
     return (f"1 unsaved step{of} was", "it") if n == 1 else (f"{n} unsaved steps{of} were", "them")
+
+
+def say_nowhere(seqs: set, played: bool = False) -> set:
+    """#607: the steps among these whose object isn't in the file (added after the save), or can't be told. They stay in the
+    history, and nobody is told that they came back. A step of the scene among these can bring an
+    object, or take it away: nothing is said of those. With the scene recorded an older one can too: said once they are played."""
+    if not played and any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
+        return set()
+    lost = [h for h in _REG.all() if not any(idmap.find(m) for m in h.members) and any(e.seq in seqs for e in h.entries)]
+    if lost:
+        # (its details and not its mesh: a lamp, a camera or an empty has none)
+        known = {p[5:] for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
+                 if e.kind == DATA and e.seq in seqs for r in getattr(h.step(i), "records", None) or ()
+                 for p in r.changes if isinstance(p, str) and p.startswith("body:")}
+        lost = [h for h in lost if not known.intersection(h.members)]
+    gone = {e.seq for h in lost for e in h.entries if e.seq in seqs}
+    if gone:
+        _tell("WARNING", NOWHERE_TEXT.format(*_brought_back(gone)))
+    return gone
 
 
 def _tell(sev: str, text: str) -> None:
@@ -3158,7 +3256,7 @@ def show_recovered(seqs: set) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
-    reg, words = _REG, _brought_back(seqs)
+    reg = _REG
     _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
@@ -3199,13 +3297,20 @@ def show_recovered(seqs: set) -> None:
                 play()
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
+            gone = set()
+            try:
+                gone = say_nowhere(seqs, True)
+            except Exception as e:
+                log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
             stuck = ahead()
             for h in stuck:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it
                     _wall_off(h, h.members[0])
                     _journal("META", {"hist": h.uid, "file_at": h.cursor})
             datarec.mark_changed()
-        _tell("WARNING" if stuck else "INFO", (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*words))
+        if seqs - gone:
+            _tell("WARNING" if stuck else "INFO",
+                  (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*_brought_back(seqs - gone)))
         bpy.app.timers.register(started, first_interval=0.0)
         return None
 

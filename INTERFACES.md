@@ -309,6 +309,11 @@ Operator idnames (all `bl_idname = "hindsight.<name>"`, labels exactly as listed
 Snapshots are stored in `extra` as Snapshot objects under key `"_snapshots"` by uid (serialised by
 step_to_bytes as additional snapshot blobs).
 
+A DATA step that changes the mesh of an object has `extra["mesh"]` and, when they can be needed, `"mesh_left"` and (#632)
+`"mesh_now"`: `[uid, name, *datarec._mesh_rest]` of the mesh it left and of the one it came to, their shapes in
+`"_snapshots"` by uid. Both optional: without `"mesh_now"` (older files) the slider stops there once that mesh is gone, and
+older readers skip it. The Unity package records no such step.
+
 ## 8. Test harness — `tests/harness.py` (main session)
 
 ```python
