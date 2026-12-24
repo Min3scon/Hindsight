@@ -35,7 +35,7 @@ import numpy as np
 from hindsight.core import persist
 from hindsight.core.journal import RTYPE_NAMES, Journal, _scan
 from hindsight.core.registry import Registry
-from hindsight.core.step import with_encoding
+from hindsight.core.step import UnknownEncoding, with_encoding
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
 
 ABSENT = "-"            # an object a join removed
@@ -550,9 +550,9 @@ def test_one_damaged_byte_costs_one_object():
 
 
 def test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation():
-    """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it), or the step
-    from a newer version: an operation on two objects and a join come back whole or not at all, it is said, and the
-    record is kept."""
+    """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it): an operation on
+    two objects and a join come back whole or not at all, it is said, and the record is kept. A step of a newer version
+    is no damage: nothing is replayed, the caller keeps the whole record."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
         errors = []
@@ -562,18 +562,20 @@ def test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation():
                 if RTYPE_NAMES[code] != "STEP":
                     continue
                 at = end - 4 - len(step)
-                for new in [with_encoding(step, 200)] + [step[:i] + bytes([step[i] ^ 0xFF]) + step[i + 1:] for i in range(0, len(step), 4)]:
+                for new in (step[:i] + bytes([step[i] ^ 0xFF]) + step[i + 1:] for i in range(0, len(step), 4)):
                     assert len(new) == len(step)
                     places.append([(at, new + struct.pack("<I", zlib.crc32(data[start:at] + new)))])
             assert len(places) > 200, len(places)
             errors += _damaged_all(s, data, places, True)
             recs = Journal(s.jpath).read()
-            for k, (rtype, header, step) in enumerate(recs):        # what is tied to a newer step waits for the update too
+            for k, (rtype, header, step) in enumerate(recs):
                 if rtype == "STEP":
                     now = recs[:k] + [(rtype, header, with_encoding(step, 200))] + recs[k + 1:]
-                    report = check_replay(*s.file, now, "")[1].replay_report
-                    if not set(report.get("damaged", ())) <= set(report.get("newer", ())):
-                        errors.append(f"record {k}: {report}")
+                    try:
+                        persist.replay(persist.registry_from_bytes(s.file[0]), now)
+                        errors.append(f"record {k}: a newer version's step was passed over")
+                    except UnknownEncoding:
+                        pass
         assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
     finally:
         shutil.rmtree(d, ignore_errors=True)

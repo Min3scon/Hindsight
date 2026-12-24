@@ -889,12 +889,12 @@ def replay(reg, records: list) -> int:
     - A damaged record (#646) stops its own history until the next "resync", and the join and the operation on
       several objects it is part of; one that nobody can place stops them all. A "resync" counts only if its session
       knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
-    - A whole record whose step can't be read (damaged before it was written, or a newer version's) counts as one.
+    - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
+      damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
 
     ``reg.replay_report`` is {"stopped": {history uid: steps left out}, "damaged": the same for damage ("": some may be
-    missing, nobody can say whose), "newer": those of them that only a newer version's step stopped}. ``reg.replay_hurt``
-    is the checksum of all damage, 0 without any. The last journaled cursor of a
-    history is kept in ``h.recovered_cursor``."""
+    missing, nobody can say whose)}. ``reg.replay_hurt`` is the checksum of all damage, 0 without any. The last
+    journaled cursor of a history is kept in ``h.recovered_cursor``."""
     from .history import History
     from .step import CorruptStep, UnknownEncoding, is_unknown, is_wall, step_from_bytes
 
@@ -937,9 +937,7 @@ def replay(reg, records: list) -> int:
     last_op = None    # the operation of the step before, if it has several objects
     unsure = False    # a damaged step may belong to the operation of the step after it
     seen = damage_seen(records[:start])
-    newer = set()     # histories that a newer version's step stopped
-    told = {}, set()  # damaged and newer before a "resync": said at every opening until the next save
-    spoiled = seen != 0              # damage of another kind than that
+    told = {}         # damaged before a "resync": said at every opening until the next save
     lost = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
 
@@ -996,16 +994,15 @@ def replay(reg, records: list) -> int:
             if header.get("damaged", 0) == seen:
                 if everything[0]:
                     damaged.setdefault("", 0)
-                told[0].update({u: n for u, n in damaged.items() if n or not u})
-                told[1].update(newer if spoiled else damaged if newer else ())
+                told.update({u: n for u, n in damaged.items() if n or not u})
                 damaged.clear()
-                newer.clear()
-                everything[0] = unsure = spoiled = False
+                everything[0] = unsure = False
         elif owner is not None and header.get("s", owner) != owner:
             continue                                # written by another Blender with the file open
+        if payload and is_unknown(payload) and _sound(payload):
+            raise UnknownEncoding("a step of a newer version")
         if rtype == "DAMAGED":
             seen = crc32(header["raw"], seen)
-            spoiled = True
             head = header["head"] or b""
             key = _starts(head, _KEYS)
             uid = None if key else _names_one(header, uids)
@@ -1039,10 +1036,6 @@ def replay(reg, records: list) -> int:
                 entry = _journal_entry(payload, strings, step_from_bytes)
             except (CorruptStep, UnknownEncoding):
                 seen = crc32(json.dumps(header).encode() + payload[:2 ** 16], seen)
-                if not (_sound(payload) and is_unknown(payload)):
-                    spoiled = True
-                elif uid not in damaged:
-                    newer.add(uid)
                 hurt(uid)
                 damaged[uid] += 1
                 unsure = True                       # nobody can say which operation it belongs to
@@ -1260,10 +1253,7 @@ def replay(reg, records: list) -> int:
         damaged.setdefault("", 0)
     reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
     if seen:
-        reg.replay_report["damaged"] = {**told[0], **{u: n for u, n in damaged.items() if n or not u}}
-        newer = told[1] | (newer if spoiled or not newer else set(damaged))
-        if newer:           # what an operation or a join ties to them stopped for the same reason
-            reg.replay_report["newer"] = newer
+        reg.replay_report["damaged"] = {**told, **{u: n for u, n in damaged.items() if n or not u}}
     reg.replay_hurt = seen
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1

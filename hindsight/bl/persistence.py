@@ -63,8 +63,6 @@ CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may 
                      "The damaged record is kept in {folder}")
 CRASH_UNREAD_TEXT = ("The crash record can't be read, so unsaved steps may be missing. "
                      "It is kept in {folder}")
-NEWER_STEP_TEXT = ("Unsaved steps of '{obj}' did not come back, but are kept on this computer: one was made by a newer "
-                   "Hindsight. Update Hindsight, then open this file again before you save it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
@@ -1239,9 +1237,6 @@ def _report_replay(reg) -> None:
                 obj = ob.name
                 break
         if n is None:
-            if uid in report.get("newer", ()):
-                _note("WARNING", NEWER_STEP_TEXT.format(obj=obj or "an object"))
-                continue
             _note("WARNING", (CRASH_DAMAGED_TEXT if obj else CRASH_SOME_TEXT).format(obj=obj, folder=journal_dir()))
             continue
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))

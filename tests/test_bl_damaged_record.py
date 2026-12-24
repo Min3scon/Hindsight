@@ -187,16 +187,34 @@ def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
         kept_when_saved(record)
 
 
-def test_a_step_of_a_newer_version_says_so_and_costs_its_object_only():
-    path, shapes = two_objects("newer")
+def test_a_step_of_a_newer_version_is_no_damage():
+    """The whole record waits for the newer Hindsight, damaged or not: nothing of it comes back here, it is kept complete,
+    and what is done from here on is recorded."""
+    for tag in ("alone", "with damage", "in a damaged record"):
+        path, shapes = two_objects("newer " + tag)
 
-    def how(data):
-        step = [r for r in records(data) if r[0] == "STEP"][1]
-        respell(data, step, with_encoding(bytes(data[step[2]:step[3] - 4]), 200))
-    record = change(path, how)
-    assert not opened(path, shapes, {R.NAME: 2, OTHER: 3}), R.notes()
-    assert persistence.NEWER_STEP_TEXT.format(obj=R.NAME) in R.notes(), R.notes()
-    kept_when_saved(record)
+        def how(data):
+            steps = [r for r in records(data) if r[0] == "STEP"]
+            respell(data, steps[1], with_encoding(bytes(data[steps[1][2]:steps[1][3] - 4]), 200))
+            if tag == "with damage":
+                data[(steps[0][2] + steps[0][3]) // 2] ^= 0xFF
+            elif tag == "in a damaged record":
+                data[steps[1][2] - 3] ^= 0xFF           # in its header
+        record = change(path, how)
+        with open(record, "rb") as fh:
+            before = fh.read()
+        assert opened(path, shapes, {R.NAME: 1, OTHER: 1}) == [], (tag, R.notes())
+        assert persistence.NOT_READ_TEXT in R.notes(), (tag, R.notes())
+        kept = glob.glob(glob.escape(record[:-4]) + "-kept*.hsj")
+        assert len(kept) == 1 and not aside(record), (tag, kept, aside(record))
+        with open(kept[0], "rb") as fh:
+            assert fh.read().startswith(before), tag
+        ob = bpy.data.objects[OTHER]
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 4, shapes[OTHER])
+        persistence.current_journal().flush()
+        opened(path, {}, {})
+        assert F.count(bpy.data.objects[OTHER]) == 2, (tag, "the step made after it is gone")
 
 
 def test_a_damaged_record_of_blender_45_keeps_its_name():
