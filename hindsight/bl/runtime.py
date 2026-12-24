@@ -2803,6 +2803,7 @@ RECOVERED_START = "Blender closed unexpectedly. "
 RECOVERED_TEXT = RECOVERED_START + "{} brought back. " + SAVE_TO_KEEP + "{}."
 RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
                         + SAVE_TO_KEEP + "{}.")
+NOWHERE_TEXT = "{} kept, but can't be shown: the object isn't in this file as it was saved. " + SAVE_TO_KEEP + "{}."
 LEFT_START = "This file was closed without saving. "
 LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
 FOUND_TEXT = "{} found and brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
@@ -2812,6 +2813,25 @@ def _brought_back(seqs: set, of: str = "") -> tuple:
     """The words for these steps, counted as the slider counts them: one operation on several objects is one."""
     n = len({globaltl._group_key(e) for h in _REG.all() for e in h.entries if e.seq in seqs})
     return (f"1 unsaved step{of} was", "it") if n == 1 else (f"{n} unsaved steps{of} were", "them")
+
+
+def say_nowhere(seqs: set, played: bool = False) -> set:
+    """#607: the steps among these whose object isn't in the file (added after the save), or can't be told. They stay in the
+    history, and nobody is told that they came back. A step of the scene among these can bring an
+    object, or take it away: nothing is said of those. With the scene recorded an older one can too: said once they are played."""
+    if not played and any(datarec._is_scene_uid(u) for u in datarec.tracked_uids()):
+        return set()
+    lost = [h for h in _REG.all() if not any(idmap.find(m) for m in h.members) and any(e.seq in seqs for e in h.entries)]
+    if lost:
+        # (its details and not its mesh: a lamp, a camera or an empty has none)
+        known = {p[5:] for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
+                 if e.kind == DATA and e.seq in seqs for r in getattr(h.step(i), "records", None) or ()
+                 for p in r.changes if isinstance(p, str) and p.startswith("body:")}
+        lost = [h for h in lost if not known.intersection(h.members)]
+    gone = {e.seq for h in lost for e in h.entries if e.seq in seqs}
+    if gone:
+        _tell("WARNING", NOWHERE_TEXT.format(*_brought_back(gone)))
+    return gone
 
 
 def _tell(sev: str, text: str) -> None:
@@ -2860,7 +2880,7 @@ def show_recovered(seqs: set) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
-    reg, words = _REG, _brought_back(seqs)
+    reg = _REG
     _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
@@ -2901,13 +2921,20 @@ def show_recovered(seqs: set) -> None:
                 play()
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back: {e}", e)
+            gone = set()
+            try:
+                gone = say_nowhere(seqs, True)
+            except Exception as e:
+                log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
             stuck = ahead()
             for h in stuck:
                 if not h.held():            # a held history isn't recorded into, so nothing cuts it
                     _wall_off(h, h.members[0])
                     _journal("META", {"hist": h.uid, "file_at": h.cursor})
             datarec.mark_changed()
-        _tell("WARNING" if stuck else "INFO", (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*words))
+        if seqs - gone:
+            _tell("WARNING" if stuck else "INFO",
+                  (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*_brought_back(seqs - gone)))
         bpy.app.timers.register(started, first_interval=0.0)
         return None
 

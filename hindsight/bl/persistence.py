@@ -108,9 +108,10 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file's path is left as it was. "beside" (#451): until the next save the session journals beside the journal of the
 # file's path, see _pick_record (this .blend's path, else None). "path" is the name of the file's first record,
 # journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold. "bare": see _bare_file, None for a
-# file with a history; "told": the journal has the names of all ids but the newest (_tell_ids)
+# file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all
+# ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
-      "hold": None, "sure": False, "bare": None, "told": False}
+      "hold": None, "sure": False, "bare": None, "named": None, "told": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -373,9 +374,51 @@ def _bare_file(path: str):
         st = os.stat(path)
     except OSError:
         return None
-    return {"file": [st.st_size, st.st_mtime_ns],
-            "names": {idb.session_uid: [c, idb.name] for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ())
-                      if idb.library is None}}
+    names = {}
+    for c in idmap.COLLECTIONS:
+        col = getattr(bpy.data, c, ())
+        if len(col):                # whole lists, not one datablock at a time: this runs at every save and opening
+            try:
+                uids = [0] * len(col)
+                col.foreach_get("session_uid", uids)
+                names[c] = dict(zip(uids, col.keys()))
+            except Exception:       # one name that isn't valid UTF-8 is enough: all the others, one at a time
+                names[c] = {}
+                for idb in col:
+                    with contextlib.suppress(Exception):
+                        names[c][idb.session_uid] = idb.name
+            if len(bpy.data.libraries):         # a linked one can have the name of one of the file's own
+                for idb in col:
+                    if idb.library is not None:
+                        names[c].pop(idb.session_uid, None)
+    return {"file": [st.st_size, st.st_mtime_ns], "names": names}
+
+
+def _named_file(path: str):
+    """#607: in a file with a history only what was recorded has an id. The same as _bare_file. Which ids the file holds
+    isn't looked up (35 to 60 ms of a save with 10,000 objects): the record names those too. Without it the record has
+    no names; the history loads and the save goes on."""
+    try:
+        at = _bare_file(path)
+        if at is not None:
+            at["path"] = path
+        return at
+    except Exception as e:
+        log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
+        return None
+
+
+def _file_of(at) -> list:
+    """[size, time, sample] of the file of _named_file. The sample is read when first asked for (about 10 ms that a save
+    doesn't take); it is None when the file has been written again since: then nobody can say what is in it."""
+    if len(at["file"]) < 3:
+        now = None
+        with contextlib.suppress(Exception):
+            st = os.stat(at["path"])
+            if [st.st_size, st.st_mtime_ns] == at["file"]:
+                now = _sample(at["path"])
+        at["file"].append(now)
+    return at["file"]
 
 
 def _sample(path: str) -> str:
@@ -391,26 +434,38 @@ def _sample(path: str) -> str:
 
 
 def _tell_ids(j: Journal) -> None:
-    """Write down which datablocks of the bare file got an id since the last record."""
-    names = _J["bare"]["names"]
-    new = {u: names[s] for s, u in idmap.given(not _J["told"]).items() if s in names}
+    """Write down which datablocks of the saved file got an id since the last record."""
+    at = _J["bare"] or _J["named"]
+    new = {u: [c, called[s]] for s, u in idmap.given(not _J["told"]).items()
+           for c, called in at["names"].items() if s in called}
     _J["told"] = True
     if new:
         drain_journal_writer()
-        j.append("META", {"ids": new, "s": _J["sid"]})
+        j.append("META", {"ids": new, "s": _J["sid"], **({"file": _file_of(at)} if at is _J["named"] else {})})
 
 
 def _ids_from(recs) -> None:
-    """Give the datablocks of a bare file the ids its crash record knows them by."""
+    """Give the datablocks of the file the ids its crash record knows them by. A file with a history can have been saved
+    again without Hindsight, with other names: then nobody can say whose they are (#607)."""
     want = {}
     for _t, header, _p in recs:
-        want.update({tuple(name): u for u, name in (header.get("ids") or {}).items()})
+        if "ids" not in header or not _J["bare"] and not (
+                _J["named"] and _file_of(_J["named"])[2] and persist._same_file(header.get("file"), _J["named"]["file"])):
+            continue
+        names = {tuple(n): u for u, n in header["ids"].items()
+                 if u and type(n) is list and len(n) == 2 and n[0] in idmap.COLLECTIONS and type(n[1]) is str}
+        if len(names) != len(header["ids"]):        # the steps would be in the history without their object
+            raise ValueError("the crash record's names are damaged")
+        want.update(names)
+    if len(set(want.values())) != len(want):        # one id for two: nobody can say whose its steps are
+        raise ValueError("the crash record's names are damaged")
     for c in {c for c, _name in want}:
         for idb in getattr(bpy.data, c, ()):
-            u = want.get((c, idb.name)) if idb.library is None else None
-            if u is not None:
-                idb[idmap.UID_PROP] = u
-                idmap.note(idb, u)
+            with contextlib.suppress(Exception):        # a name that can't be read costs the others nothing
+                u = want.get((c, idb.name)) if idb.library is None else None
+                if u is not None:
+                    idb[idmap.UID_PROP] = u
+                    idmap.note(idb, u)
 
 
 def _on_journal(rtype, header, payload_fn=None) -> None:
@@ -426,8 +481,12 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         j = _open_journal("" if _J["unsaved"] else _current_blend())
         if _J["bare"] and not j.size():
             _mark_saved(j, _current_blend())
-    if _J["bare"]:
-        _tell_ids(j)
+    if _J["bare"] or _J["named"]:
+        try:
+            _tell_ids(j)
+        except Exception as e:          # the step is written all the same, and all names with the next one
+            _J["told"] = False
+            log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
@@ -820,7 +879,7 @@ def on_save_post(*args) -> None:
         return
     # The journal starts again first (dev/FORMAT5_JOURNAL.md): the file on disk and the journal name different
     # saves only between Blender putting the file in place and this handler
-    _J["unsaved"], _J["bare"] = False, None
+    _J["unsaved"], _J["bare"], _J["named"], _J["told"] = False, None, _named_file(path), False
     try:
         if _J["path"] != journal_path(path):
             _left()                  # Save As: the file before it was not left by a crash
@@ -841,7 +900,7 @@ def _saved_bare(path) -> None:
     """The file was saved without any step: the journal starts again at this save, under this file's name. One that
     isn't open yet waits for the first step (D29)."""
     _end_beside(path)
-    _J["unsaved"], _J["bare"] = False, _bare_file(path)
+    _J["unsaved"], _J["bare"], _J["named"] = False, _bare_file(path), None
     j = _J["journal"]
     if j is None or j.closed:
         return
@@ -1222,7 +1281,7 @@ def _offer_idle_work() -> None:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     _new_session()
-    _J["unsaved"], _J["beside"], _J["bare"], _J["told"] = False, None, None, False
+    _J["unsaved"], _J["beside"], _J["bare"], _J["named"], _J["told"] = False, None, None, None, False
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
     _drop_second_copies()
@@ -1235,6 +1294,8 @@ def on_load_post(*args) -> None:
             _J["unsaved"] = True        # Blender's autosave of the file: later than the save its crash record goes with
             if any(os.path.isfile(p) for p in _names(path)):
                 _note("WARNING", NO_PARTS_TEXT)
+    elif path and _same_path(_handler_path(args), path):
+        _J["named"] = _named_file(path)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
     older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
     older_there = older_copy or _may_be_older_copy(text, (4,), tuple(bpy.data.version))      # when Blender 4.5 opens it
@@ -1293,8 +1354,7 @@ def on_load_post(*args) -> None:
                 with contextlib.suppress(Exception):        # only a message: the steps here come back without it
                     elsewhere = _unsaved_elsewhere(path, reg)
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
-                    if _J["bare"]:
-                        _ids_from(recs)
+                    _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
                     crashed = False if _was_left(recs) else True if _J["sure"] else None
@@ -1322,7 +1382,9 @@ def on_load_post(*args) -> None:
                     notes = list(runtime.load_notes)
                     with contextlib.suppress(Exception):
                         _keep_last_saved(text)       # format 5's parts went from Blender as they were read
+                    file = getattr(reg, "file", None)
                     reg = _load_registry(path, text) or Registry()
+                    reg.file = file         # a file without a history: _not_back knows its records by this (#607)
                     runtime.load_notes[:] = notes
         if recover and failed is not None:
             with contextlib.suppress(Exception):
@@ -1364,6 +1426,10 @@ def on_load_post(*args) -> None:
             datarec.prime()
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
+        try:
+            back -= runtime.say_nowhere(back)
+        except Exception as e:
+            log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
         seen = len(runtime.load_notes)
         try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46

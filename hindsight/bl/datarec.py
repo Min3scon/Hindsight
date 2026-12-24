@@ -143,11 +143,12 @@ def record_file_default() -> None:
     """#10: "Everything in this file" is on in a file where nobody switched anything on or off (its
     history has nothing switched on and keeps no choice, #61): called when a file is loaded. It is no
     choice of the user's, so it isn't journaled and alone it saves nothing (D29); loading the file
-    applies it again. After a crash that ended the default (#104), it comes back on the objects the
+    applies it again, also after a crash that left it on (#621). After a crash that ended the default (#104), it comes back on the objects the
     journal didn't switch off."""
     r = _rt().reg()
     unnamed = getattr(r, "unnamed_on", None)
-    if not scope_everything() or unnamed is False or (unnamed is None and (r.everything or r.everything_chosen)):
+    if not scope_everything() or unnamed is False or (
+            unnamed is None and not r.file_default and (r.everything or r.everything_chosen)):
         return
     r.file_default = unnamed is None
     off = r.named_off if unnamed else ()
@@ -195,6 +196,12 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         refresh_mesh_users()
 
 
+def _journal_new(uid: str) -> None:
+    """Nobody chose this: where the default is on, the record says so, and a crash doesn't end it (#621)."""
+    rt = _rt()
+    rt._journal("META_EVERYTHING", {"uid": uid, "on": True, **({"default": True} if rt.reg().file_default else {})})
+
+
 def _track_new(uid: str) -> None:
     """D36: an object added or duplicated while the scene is recorded is recorded fully from the
     start. Otherwise its later changes were lost when the global history took it away and brought
@@ -209,7 +216,7 @@ def _track_new(uid: str) -> None:
         return
     rt.reg().everything.add(uid)
     baseline(ob, uid, refresh=True)
-    rt._journal("META_EVERYTHING", {"uid": uid, "on": True})
+    _journal_new(uid)
     refresh_mesh_users()
 
 
@@ -1327,7 +1334,7 @@ def _scenes_made(targets: list) -> None:
     for u in sorted(now - known) if known is not None else ():
         if u not in reg.everything and u not in reg.disabled:
             reg.everything.add(u)
-            _rt()._journal("META_EVERYTHING", {"uid": u, "on": True})
+            _journal_new(u)
             _MADE.add(u)
             targets.append(u)
 
@@ -1460,6 +1467,14 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+    objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
+    if isinstance(objects, (list, tuple, set, frozenset)):
+        # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
+        # its own steps would leave the rest of its values unknown, and the next look at it would record them all
+        for u in tracked_uids().intersection(objects):
+            ob = idmap.find(u) if not _state(u).values else None
+            if ob is not None:
+                baseline(ob, u)
     if TOUCHED[0] is not None:
         TOUCHED[0].update((idmap.uid_of(idb), *away))
     _at_their_steps(away)
