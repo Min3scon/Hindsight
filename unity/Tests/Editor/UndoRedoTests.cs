@@ -584,6 +584,32 @@ namespace Hindsight.Editor.Tests
             finally { System.IO.File.SetAttributes(file, System.IO.FileAttributes.Normal); }
         }
 
+        // Another program holds the history file during the save (a sync, a scanner): its line is there once it can be read again.
+        [UnityTest]
+        public IEnumerator ASaveOverASceneWhoseHistoryFileIsLockedKeepsItsLine()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 2; i++) yield return MakeObject("HS_Shut" + i);
+            string target = SaveAs("Shut");
+            Guid first = Ids(target)[0];
+            WithJournal(1, path =>
+            {
+                LogAssert.ignoreFailingMessages = true; // the file can't be read
+                try
+                {
+                    using (System.IO.File.Open(Folder + "/Shut.hindsight", System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None))
+                    using (var w = new EngineStepWriter(path, null, null)) w.Continue("a", target, true, null);
+                }
+                finally { LogAssert.ignoreFailingMessages = false; }
+                using (var w = new EngineStepWriter(path, null, null))
+                    Assert.IsTrue(w.BranchesOf(target).Exists(branch =>
+                    {
+                        w.MoveCursor(target, branch, w.StepCount(target, branch));
+                        return w.StepCount(target) > 0 && w.RecordAt(target, 0).Id == first;
+                    }), "the line of the scene saved over");
+            });
+        }
+
         [UnityTest]
         public IEnumerator TheFirstSaveOfOneOfTwoOpenScenesKeepsBothHistories()
         {
@@ -919,10 +945,11 @@ namespace Hindsight.Editor.Tests
             yield return Quiet();
             Assert.IsNull(GameObject.Find("HS_Z2"));
             string copy = SaveAs("JumpThenSaveAsCopy");
-            int steps = Jumps.Length(copy);
+            int steps = Jumps.Length(copy), lines = Jumps.Branches(copy).Count;
             Undo.PerformUndo();
             yield return Quiet();
             Assert.IsNotNull(GameObject.Find("HS_Z2"), "the undo takes the jump back");
+            Assert.AreEqual(lines, Jumps.Branches(copy).Count, "the undo starts no branch");
             Assert.AreEqual(steps, Jumps.Length(copy), "the undo is no step");
             Assert.AreEqual(steps, Jumps.Position(copy), "the copy is where it was before the jump");
         }
@@ -1291,6 +1318,15 @@ namespace Hindsight.Editor.Tests
                 Assert.AreEqual(total, Jumps.Length(id), "undo " + round + ": " + string.Join(" ", Kinds(id)));
                 Assert.AreEqual(1, Named("HS_Script"));
             }
+            // Both lines have a step at this place: the position is on the redone one.
+            Undo.PerformRedo();
+            yield return Quiet();
+            Jumps.JumpTo(id, total - 1);
+            yield return Quiet();
+            Assert.AreEqual(0, Named("HS_Same2"), "before the redone step");
+            Jumps.JumpTo(id, total);
+            yield return Quiet();
+            Assert.AreEqual(1, Named("HS_Same2"), "away and back is the redone step, not the script's");
         }
 
         // An undo of a group without a step and a change in one update: the step is the change's, and its undo goes before it (#522).
@@ -1698,6 +1734,26 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(0, Named("HS_Quick0") + Named("HS_Quick1"), "after it");
         }
 
+        // Work from before the history was cleared: each undo of it changes the scene, so each is a step.
+        [UnityTest]
+        public IEnumerator UndosWithoutAStepAreAStepEach()
+        {
+            yield return NewUntitled();
+            for (int i = 0; i < 3; i++) yield return MakeObject("HS_Before" + i);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            HindsightUndoSteps.instance.Forget(id);
+            int total = Jumps.Length(id);
+            for (int undone = 1; undone <= 2; undone++)
+            {
+                Undo.PerformUndo();
+                yield return Quiet();
+                Assert.AreEqual(total + undone, Jumps.Position(id), "undo " + undone + ": " + string.Join(" ", Kinds(id)));
+            }
+            Jumps.JumpTo(id, total + 1);
+            yield return Quiet();
+            Assert.AreEqual("1 0", Named("HS_Before1") + " " + Named("HS_Before2"), "between the two undos");
+        }
+
         [Test]
         public void SavingOverASceneWhoseOnlyStateIsUnreadableKeepsIt() => WithJournal(0, path =>
         {
@@ -1758,15 +1814,18 @@ namespace Hindsight.Editor.Tests
                 scene = SceneManager.GetActiveScene();
                 yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start again");
             }
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            int length = Count(id), lines = Jumps.Branches(id).Count;
             if (SessionState.GetBool("HS_UndoRedoTests.ByRedo", false)) Undo.PerformRedo(); else Undo.PerformUndo();
             yield return Quiet();
             Assert.AreEqual(1, Named("HS_BackY"), "Unity brought it back");
+            Assert.AreEqual(length + " in " + lines, Count(id) + " in " + Jumps.Branches(id).Count, "coming back is no step and starts no branch: " + string.Join(" ", Kinds(id)));
+            Assert.AreEqual(SessionState.GetBool("HS_UndoRedoTests.ByRedo", false) ? length : length - 1, Jumps.Position(id), "the copy's position");
             Transform back = GameObject.Find("HS_BackY").transform;
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(back, "Move it");
             back.position = new Vector3(5, 0, 0);
             yield return Quiet();
-            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
             int steps = Count(id);
             Jumps.JumpTo(id, 1);
             yield return Quiet();
