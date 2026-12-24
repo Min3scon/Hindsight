@@ -472,9 +472,15 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         for _n, u, _o in us:
             if records_mesh(u, True, ptr):
                 return u
-        if us[0][1] == keep:
+        if us[0][1] == keep and (h := rt.reg().history_for(keep)) is not None and h.entries:
             return keep
-        return next((u for _n, u, _o in us if records_mesh(u, False, ptr)), us[0][1])
+        # #641: an owner with no history records nothing: one that came to its mesh from another records it (and reads
+        # it now), or that one's next stroke would be the difference between the two meshes
+        return next((u for _n, u, o in us if records_mesh(u, False, ptr) or came(u, o)), us[0][1])
+
+    def came(u, ob):
+        was = rt._STATES[u].values.get(("rna", "data")) if u in rt._STATES else None
+        return not UNDOING[0] and isinstance(was, str) and idmap.find(was) is not ob.data
     for ptr, us in users.items():
         keep = _MESH_OWNER.get(ptr)
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)

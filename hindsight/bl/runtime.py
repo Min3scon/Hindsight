@@ -1049,7 +1049,11 @@ def _others_take(ob, uid, me=None) -> None:
         for o in bpy.data.objects:
             ou = any_uid(o) if o != ob and o.data == me else None
             if ou and ou in _STATES and _STATES[ou].counts:
-                _take_mesh(ou, uid)
+                if me == ob.data:
+                    _take_mesh(ou, uid)
+                else:       # #641: uid's state can be of the mesh ob uses now
+                    keep_own(ou)
+                    ensure_state(o, refresh=True, force=True)
 
 
 def _show_own(ob, uid, st, final: bool, meshes: dict) -> None:
@@ -2076,7 +2080,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     span = range(min(h.cursor, pos), max(h.cursor, pos))
     edited = {es[i].target for i in span if es[i].meta.get("kind") != DATA}
     kinds = {i: (es[i].meta.get("extra") or {}).get("mesh") for i in span}
-    cuts = [i for i in span if datarec.is_switch(es[i].meta) or kinds[i] and es[i].target in edited]
+    cuts = [i for i in span if datarec.is_switch(es[i].meta) or kinds[i] == datarec.READ or kinds[i] and es[i].target in edited]
     for i in (cuts if fwd else cuts[::-1]):
         near, far = (i, i + 1) if fwd else (i + 1, i)
         yield cross(near)
@@ -2096,7 +2100,10 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
                                    and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
                 states[target] = ensure_state(ob, refresh=True, force=True)
                 h.note(target, states[target])
-                datarec._MESH_OF[target] = ob.data.as_pointer()
+                ptr = datarec._MESH_OF[target] = ob.data.as_pointer()
+                ho = _REG.history_for(datarec._MESH_OWNER.get(ptr))
+                if kinds[i] == datarec.READ and fwd and (ho is None or not ho.entries):
+                    datarec._MESH_OWNER[ptr] = target       # #641: as when it was made (_refresh_mesh_users)
             continue
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
@@ -2252,7 +2259,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     before = h.cursor
     at.update(before=before, states=states, tracked=tracked,
               vb={m: dict(states[m].values) for m in tracked if m in states})
-    changes, wrote = {}, {}                 # wrote: object -> the mesh its state was written to last
+    changes, wrote = {}, {}                 # wrote: mesh -> the object whose state was written to it last
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
     pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
@@ -2317,7 +2324,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
-                wrote[target] = ob.data.name
+                wrote[ob.data.name] = target
                 acc["written"].add(target)
                 if datarec.TOUCHED[0] is not None:
                     datarec.TOUCHED[0].add(target)
@@ -2336,7 +2343,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         for m in part:                  # #597: back on the mesh its kept state is of, before that mesh's steps are crossed
             if m in states and _own_here(find_object(m), m):
                 _show_own(find_object(m), m, states[m], final, meshes)
-    for m, name in wrote.items():           # by name: a mesh can be made again on the way
+    for name, m in wrote.items():           # by name: a mesh can be made again on the way
         if (o := find_object(m)) is not None and o.type == "MESH" and (me := bpy.data.meshes.get(name)) is not None:
             _others_take(o, m, me)
     for m in states:

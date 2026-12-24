@@ -4,9 +4,10 @@ import itertools
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import bmesh
+import numpy as np
 import tests.harness as H
 from tests import oracle as O, t1_gate_lib as L
-from hindsight.bl import runtime
+from hindsight.bl import datarec, runtime
 from hindsight.core import globaltl
 
 C = bpy.context
@@ -177,9 +178,91 @@ def test_an_open_edit_is_kept_before_the_jump_is_planned():
     assert length() == 2 and abs(e.data.vertices[7].co.x - x) < 1e-6, (length(), e.data.vertices[7].co.x, x)
 
 
+def every_mesh() -> dict:
+    """The shape of every mesh in the file by its name, and which one each object uses"""
+    out = {o.name: o.data.name for o in bpy.data.objects if o.type == "MESH"}
+    for me in bpy.data.meshes:
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        out["mesh " + me.name] = co
+    return out
+
+
+def differ(is_, was) -> list:
+    """What isn't as it was. A mesh made later, or gone since because no object uses it, has nothing to compare"""
+    return sorted(k for k in was.keys() & is_.keys() if not np.array_equal(is_[k], was[k]))
+
+
+def wrong_after(script: str, sizes, everywhere: bool) -> list:
+    """Ball strokes (s), gets Head's mesh (D), gets a copy of its own (O); Head strokes (a). Head has no history before.
+    Then the slider to every place and to its ends: what is wrong there, and every step made or lost on the way"""
+    H.fresh()
+    for name, n in zip(("Head", "Ball"), sizes):
+        H.make_mesh(n, name)
+    datarec.set_file_tracked(True)
+    C.scene.hindsight.use_global = everywhere
+    C.view_layer.update()
+    datarec.finish_operation("Add")
+    head, ball = bpy.data.objects["Head"], bpy.data.objects["Ball"]
+    C.view_layer.objects.active = ball
+
+    def place():
+        if everywhere:
+            vis = runtime._visible_uids()
+            return runtime._gpos(vis, runtime._groups(vis))
+        h = runtime.history_of(ball)
+        return h.cursor if h is not None else 0
+
+    def steps():
+        return sorted(e.seq for h in runtime.reg().histories.values() for e in h.entries)
+    truth = {place(): every_mesh()}
+    for i, op in enumerate(script):
+        ob = head if op == "a" else ball
+        if op in "sa":
+            H.fake_stroke(ob, i + 1)
+            ob.data.update()
+        else:
+            ball.data = head.data if op == "D" else ball.data.copy()
+        C.view_layer.update()
+        if op in "sa":
+            H.commit(ob)
+        datarec.finish_operation("Stroke" if op in "sa" else "Data")
+        truth[place()] = every_mesh()
+    made, end, bad = steps(), max(truth), []
+    up, drag = sorted(truth), [(p, False) for p in sorted(truth)]
+    for p, final in (*((p, True) for p in (*up[::-1], *up, 0, end, 0, end)), *drag[::-1], (0, True), *drag, (end, True)):
+        runtime._TOLD[0] = None
+        try:
+            runtime.goto(C, p, final)
+        except Exception as e:
+            bad.append((p, repr(e)[:80]))
+        C.view_layer.update()
+        if final:
+            datarec.finish_operation("Select")
+        if (d := differ(every_mesh(), truth[p])) or place() != p or steps() != made:
+            bad.append((p, d, f"at {place()}", len(steps()) - len(made)))
+    return bad
+
+
+def test_a_mesh_never_gets_the_shape_of_another():
+    """#641: Head isn't recorded yet. A stroke on its mesh through Ball, which came from another mesh, was recorded as
+    the difference from Ball's old mesh, and going back over it wrote that one's shape into Head's mesh"""
+    bad, n = {}, 0
+    for script in ("Ds", "sDs", "sDsOs", "DsOs", "sDas", "sDsa", "sDsOa", "sDsOsDs"):
+        for sizes in ((60, 30), (60, 60)):
+            for everywhere in (True, False)[:1 if "a" in script else 2]:     # Head's steps are not on Ball's own slider
+                n += 1
+                if (b := wrong_after(script, sizes, everywhere)):
+                    bad[script, sizes, "global" if everywhere else "own"] = b
+    for k, b in bad.items():
+        print("   WRONG", *k, len(b), str(b[0])[:150])
+    assert not bad, f"{len(bad)} of {n} sessions"
+
+
 if __name__ == "__main__":
     H.run(test_every_jump_gives_both_objects_their_shape)
     H.run(test_back_and_then_forward_past_the_copy_without_a_fake_user)
     H.run(test_a_position_has_one_shape_however_it_is_reached)
     H.run(test_an_open_edit_is_kept_before_the_jump_is_planned)
+    H.run(test_a_mesh_never_gets_the_shape_of_another)
     H.finish()
