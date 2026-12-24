@@ -999,7 +999,8 @@ namespace Hindsight.Editor
                 // Undo and Redo are operations of their own, even when Unity keeps the Undo group.
                 // What the undone group had changed and no step has yet (a held drag, dragged on after a rest) goes with
                 // the undo: compared now it would be a step back that nobody made (#522).
-                bool rest = pending && !jump && !redo && pendingGroup >= group;
+                // Not in the group the last undo left open: only Unity's late report of that undo comes there, nobody's change.
+                bool rest = pending && !jump && !redo && (pendingGroup == group || pendingGroup > group && pendingGroup != undoGroup);
                 var touched = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
                 if (!jump) HindsightUndoSteps.instance.Look(group, redo, (sceneId, line, step) =>
                 {
@@ -1080,6 +1081,7 @@ namespace Hindsight.Editor
         {
             if (undoMixed) LoadedScenes().ForEach(CheckHierarchy); // what a script made is known before the state is compared
             var parents = new HashSet<string>(StringComparer.Ordinal);
+            foreach (HashSet<string> ids in touched.Values) parents.UnionWith(ids); // Unity reports the order of their children too
             foreach (KeyValuePair<string, HashSet<string>> pair in touched)
             {
                 var back = new HashSet<string>(StringComparer.Ordinal);
@@ -1096,6 +1098,8 @@ namespace Hindsight.Editor
                 foreach (string text in SessionState.GetString(GoneKey + pair.Key, string.Empty).Split(','))
                     if (int.TryParse(text, out int instance) && back.Contains(SessionState.GetString(RestoredKey + instance, string.Empty))) createdRoots.Add(instance);
             }
+            // Siblings move up or down when others come and go, as after a jump (Adopt): that is no change of theirs.
+            TakeInOrder(parents);
             pending = true;
             pendingGroup = Undo.GetCurrentGroup();
             pendingName = undoName;
@@ -1104,10 +1108,15 @@ namespace Hindsight.Editor
             foreach (HashSet<string> ids in touched.Values) undoTouched.UnionWith(ids);
             CommitPending();
             undoTouched = null;
-            // The siblings moved up or down with them, as after a jump (Adopt).
+            // Where they are now, for the ones that came back or have another parent.
             foreach (HashSet<string> ids in touched.Values)
                 foreach (string id in ids)
                     if (knownObjects.TryGetValue(id, out ObjectSnapshot now)) parents.Add(ParentKey(now));
+            TakeInOrder(parents);
+        }
+
+        private static void TakeInOrder(HashSet<string> parents)
+        {
             foreach (string parent in parents)
                 if (childrenOf.TryGetValue(parent, out HashSet<string> children))
                     foreach (string child in children)
