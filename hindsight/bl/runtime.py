@@ -1162,6 +1162,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     removed = h.push(step)
     _apply_to_state(st, step)
     h.note(uid, st)
+    if not st.values:            # Record everything is off: which mesh its steps are of is known all the same (#500)
+        datarec.baseline(obj, uid, _mesh_read=True)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
@@ -1885,11 +1887,19 @@ def changed_since(context, everywhere: bool) -> bool:
     return any(x.away() for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
 
 
+OTHER_MESH_TEXT = ('"{name}" uses another mesh than the one its steps were made on, and that change is not recorded: '
+                   "the slider stays where it is, so that mesh is not written over.")
+
+
 def _bases_right(moves, final: bool) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+        for u in {e.target for e in span if e.meta.get("kind", DELTA) != DATA}:
+            if datarec.uses_other_mesh(u):      # and that couldn't be recorded: these steps are of the mesh it had
+                tell(OTHER_MESH_TEXT.format(name=find_object(u).name))
+                return False
         for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
             st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back

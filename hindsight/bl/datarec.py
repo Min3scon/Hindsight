@@ -296,16 +296,19 @@ def record_new_mesh(ob, uid: str, came) -> bool:
         del _AS_IT_CAME[uid]
 
 
+def uses_other_mesh(uid: str) -> bool:
+    """Does the object use another mesh than the one its state was read from? By our id on the mesh, which stays through
+    Blender's undo, a rename, and save and open (a copied mesh still has its original's: find gives the original)."""
+    st = _rt()._STATES.get(uid)
+    was = st.values.get(("rna", "data")) if st is not None else None
+    ob = idmap.find(uid) if isinstance(was, str) else None
+    return isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.find(was) != ob.data
+
+
 def mesh_unrecorded(uid: str) -> bool:
     """Did the object get another mesh while Record everything is off for it? Sculpting is still recorded then, but
     not on a mesh its history doesn't know."""
-    rt = _rt()
-    st = rt._STATES.get(uid)
-    was = st.values.get(("rna", "data")) if st is not None else None
-    if not isinstance(was, str) or uid in rt.reg().everything or not scope_everything():
-        return False
-    ob = idmap.find(uid)
-    return isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.find(was) != ob.data     # (a copy still has its id)
+    return scope_everything() and uid not in _rt().reg().everything and uses_other_mesh(uid)
 
 
 def tracked_uids() -> set:
@@ -2440,6 +2443,10 @@ def prime() -> None:
                     snap = meshio.read_snapshot(me)
                 if snap is not None:
                     _rt()._STATES[uid] = MeshState(snap.counts, snap.arrays, _state(uid).values)
+        for uid in {m for h in _rt().reg().all() for m in h.members} - tracked_uids():
+            idb = idmap.find(uid)
+            if isinstance(idb, bpy.types.Object) and idb.type == "MESH":
+                baseline(idb, uid, _mesh_read=True)      # #500: the mesh its steps are of, also while it isn't recorded
 
 
 def left_at(h):
