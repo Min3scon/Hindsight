@@ -1670,11 +1670,12 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
-    h.waits = h.stuck is not None       # a script that jumps has chosen where to go on (#496)
+    waits, h.waits = h.waits, h.stuck is not None       # a script that jumps has chosen where to go on (#496)
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
     except Exception:
+        h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
@@ -3308,19 +3309,29 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
         from . import joinsep
         states = {m: ensure_state(o) for m, o in found.items()}
         was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+
+        def back():
+            h.cursor = was
+            for m, (snap, values) in kept.items():
+                states[m].set_snapshot(snap)
+                states[m].values = dict(values)
+        stuck, h.stuck, h._span = h.stuck, None, None       # #628: what can't be shown can mostly still be played in memory
         try:
-            h.goto(h.reach()[1], states, join_hook=joinsep.join_states)     # (a stuck one: the mesh as the file has it)
-            if h.stuck is not None and h.entries[h.cursor] is h.stuck:      # #628
-                h.stuck = h._span = None
+            try:
+                h.goto(h.reach()[1], states, join_hook=joinsep.join_states)
+            except Exception:
+                if stuck is None:
+                    raise
+            if h.future_count() and stuck is not None:      # not in memory either: a wall keeps them
+                back()
+                h.goto(next(i for i, e in enumerate(h.entries) if e is stuck), states, join_hook=joinsep.join_states)
                 _wall_off(h, h.members[0])
                 _journal("META", {"hist": h.uid, "file_at": h.cursor})
             if h.future_count():        # a step there can't be read: recording now would cut the later ones
                 raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
         except Exception:
-            h.cursor = was
-            for m, (snap, values) in kept.items():
-                states[m].set_snapshot(snap)
-                states[m].values = values
+            back()
+            h.stuck, h._span = stuck, None
             if h.held():
                 return 0
             raise
