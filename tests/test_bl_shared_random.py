@@ -419,6 +419,20 @@ def test_a_mesh_of_its_own_taken_back():
     assert not (f := random_session(50)), f
 
 
+def test_the_first_stroke_after_a_change_of_mesh_is_one_step():
+    """The file recorded: A takes the mesh Z records, then a stroke on it: one step of A for each click
+    (that A's mesh state is of another mesh from here on is part of the stroke)."""
+    FIXED["one step"] = (True, True, "stroke A, link A Z, stroke A")
+    try:
+        got = fixed_session("one step")
+    finally:
+        del FIXED["one step"]
+    a = rt.obj_uid(bpy.data.objects["A"])
+    steps = [e.meta["label"] for e in rt.reg().history_for(a).entries if e.target == a]
+    assert len(steps) == 3 and "Change" not in steps, steps
+    assert not set(got) - {"two"}, got          # two: #499, Z takes the same stroke a second time
+
+
 def test_an_object_that_came_back_to_a_shared_mesh():
     got = {n: fixed_session(n) for n in CAME_BACK}
     assert not any(set(v) - {"two"} for v in got.values()), got       # two: #499, the first stroke on the other mesh
@@ -426,5 +440,6 @@ def test_an_object_that_came_back_to_a_shared_mesh():
 if __name__ == "__main__":
     H.run(test_sessions_on_a_shared_mesh)
     H.run(test_a_mesh_of_its_own_taken_back)
+    H.run(test_the_first_stroke_after_a_change_of_mesh_is_one_step)
     H.run(test_an_object_that_came_back_to_a_shared_mesh)
     H.finish()

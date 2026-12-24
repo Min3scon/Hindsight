@@ -1263,9 +1263,9 @@ def _leave_shared(obj, uid) -> None:
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
            _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = (),
-           _undo: bool = False):
+           _undo: bool = False, _switch: dict | None = None):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: Blender's undo
-    or redo changed it, not the user: never a step."""
+    or redo changed it, not the user: never a step. _switch: the states of datarec.stroke_through, for the step."""
     if obj is None or obj.type != "MESH":
         return None
     uid = obj_uid(obj, create=True)
@@ -1292,8 +1292,17 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             step = commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo)
             _take_mesh(uid, ou)
             return step
-        if obj.data.users > 1 and not _undo:
-            datarec.stroke_through(obj, uid, label or "Change")
+        old = _STATES.get(uid)
+        if obj.data.users > 1 and not _undo and _switch is None and (sw := datarec.stroke_through(obj, uid)):
+            step = None
+            try:
+                step = commit(obj, label, mode, full, _edit, _mr_step, _deep, _pause_end, _from, _undo, sw)
+            finally:
+                if step is None:
+                    _STATES[uid] = old      # no stroke: its state is still of the mesh it left
+                else:
+                    _OWN.pop(uid, None)
+            return step
     if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1431,6 +1440,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     made_on = _made_on(obj, uid, st)
     if _other_mesh_before(uid, h, obj.data):
         step.extra[MOVED] = True
+    if _switch is not None:
+        step.extra.update({"mesh": "switched", SNAPSHOTS_KEY: _switch})
     _STEPS_ON[step.seq] = obj.data.session_uid
     removed = h.push(step)
     _apply_to_state(st, step)
@@ -2130,9 +2141,15 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
         step, target = h.step(i) if h.cursor == near else None, es[i].target
         if step is None:
             return                      # a step before the change of mesh, or the change itself, can't be crossed
+        stroke = kinds[i] == "switched" and step.kind != DATA       # #641: a stroke that holds the switch before it
+        if stroke and fwd and target in states:
+            states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after"])
+            h.note(target, states[target])
         part = cross(far)
         if h.cursor != far:
             return
+        if stroke:
+            yield part
         if kinds[i] != "switched":
             yield part
             ob = find_object(target)
@@ -2145,7 +2162,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
                 h.note(target, states[target])
                 datarec._MESH_OF[target] = ob.data.as_pointer()
             continue
-        if target in states:            # D197: a DATA step with no records, so its state is set here
+        if target in states and not (stroke and fwd):       # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
             h.note(target, states[target])
         ob = find_object(target)

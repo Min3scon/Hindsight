@@ -542,19 +542,18 @@ def _of_mesh_left(h, uid: str) -> bool:
     return False
 
 
-def stroke_through(ob, uid: str, label: str) -> None:
+def stroke_through(ob, uid: str) -> dict | None:
     """#641: a stroke through ob on a mesh another object records: it is a step of ob, made on the state that object
-    has, not on ob's own, which is still of the mesh ob left. The owner stays the owner"""
+    has, not on ob's own, which is still of the mesh ob left. The owner stays the owner. Returns both states for the
+    stroke's step: the change of mesh is a step already, so this switch (#157) is no step of its own"""
     keep, rt = _MESH_OWNER.get(ob.data.as_pointer()), _rt()
     mine, its, h = rt._STATES.get(uid), rt._STATES.get(keep), rt.reg().history_for(uid)
     if UNDOING[0] or keep in (None, uid) or None in (mine, its, h) or not (its.counts and mine.counts) \
             or not _of_mesh_left(h, uid):
-        return
-    _SWITCHES[uid] = mine.to_snapshot()
+        return None
     s = its.to_snapshot()
     rt._STATES[uid] = MeshState(s.counts, s.arrays, mine.values)
-    rt._OWN.pop(uid, None)
-    commit(label, [uid], mesh=False)        # the switch of its mesh state goes before the stroke
+    return {"before": mine.to_snapshot(), "after": s}
 
 
 def mesh_owned_elsewhere(ob) -> bool:
@@ -1237,7 +1236,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             # D196: back before its switch, only a step of its own cuts the switch ahead, so it is made again
             ahead = next_switch(h, uid, h.cursor)
             step = h.step(ahead) if ahead is not None else None
-            if step is not None:
+            if step is not None and step.kind != DATA and mesh_owned_elsewhere(idb):
+                pass                    # #641: part of a stroke through it: the next such stroke makes it again
+            elif step is not None:
                 sw = step.extra[SNAPSHOTS_KEY]["before"]
             elif ahead is not None and not h.held():
                 # no memory to read it: recording now would cut it and not make it again, so the change waits
