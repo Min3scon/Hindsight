@@ -34,6 +34,13 @@ namespace Hindsight.Editor
             return Meta.ToRecord(h.Metas[index], h.Steps[index]);
         }
 
+        /// <summary>The first step's own bytes, or null: other ones when the oldest steps went and the rest got new numbers.</summary>
+        internal byte[] FirstStep(string sceneId)
+        {
+            List<byte[]> steps = History(sceneId).Steps;
+            return steps.Count > 0 ? steps[0] : null;
+        }
+
         private static string CompactPath(string path) => path + ".compact";
 
         private void Open(string path, string oldJournal)
