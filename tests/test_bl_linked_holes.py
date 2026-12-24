@@ -179,10 +179,16 @@ def test_8_no_step_for_the_mesh_it_was_linked_to():
     session("stroke B, link B Z, start B, ends B, sweep", other=True, wrong=("never", "two", "stopped"))
 
 
+def test_9_a_recovered_step_goes_with_the_deleted_object():
+    """Seed 3: a step that came back after a crash was crossed while its object was joined away; the object came back
+    without it, and the step was undone from a shape it wasn't made against."""
+    session("stroke C 4, crash B, join A Z, slider B", users=3, other=True, to=4)
+
+
 if __name__ == "__main__":
     for t in (test_1_first_object_deleted, test_2_linked_to_another_mesh, test_2_with_the_newest_stroke,
               test_2_kept_onto_a_recorded_mesh, test_2_newest_onto_a_recorded_mesh,
               test_3_a_stroke_on_the_older_one_after_opening, test_4_kept_states_are_saved, test_5_global_moves_the_others,
               test_6_a_step_beside_which_nothing_is_noted, test_7_what_is_written_is_what_was_checked,
-              test_8_no_step_for_the_mesh_it_was_linked_to):
+              test_8_no_step_for_the_mesh_it_was_linked_to, test_9_a_recovered_step_goes_with_the_deleted_object):
         H.run(t)

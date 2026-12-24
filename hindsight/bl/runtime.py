@@ -3761,6 +3761,9 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
     if h.future_count() and not h.held() and (always or any(_changed_while_paused(o, m) for m, o in found.items())):
         from . import joinsep
         states = {m: ensure_state(o) for m, o in found.items()}
+        # #597: a deleted one goes along, or it comes back without these steps and they are undone from a wrong shape
+        away = {m: st for m in h.members if m not in found and (st := own_state(m)) is not None and st.values}
+        states.update(away)
         was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
         try:
             h.goto(len(h.entries), states, join_hook=joinsep.join_states)
@@ -3775,6 +3778,8 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
                 return 0
             raise
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+        h.loose |= {e.target for e in h.entries[was:] if e.meta.get("kind") != DATA and find_object(e.target) is None}
+        states = {m: st for m, st in states.items() if m not in away}
         for m, st in states.items():
             if multires.MR_KEY in st.light:
                 multires.rebase(m, st.light[multires.MR_KEY])
