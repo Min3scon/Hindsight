@@ -441,10 +441,14 @@ def _ids_from(recs) -> None:
     again without Hindsight, with other names: then nobody can say whose they are (#607)."""
     want = {}
     for _t, header, _p in recs:
-        if not header.get("ids") or not _J["bare"] and not (
+        if "ids" not in header or not _J["bare"] and not (
                 _J["named"] and _file_of(_J["named"])[2] and persist._same_file(header.get("file"), _J["named"]["file"])):
             continue
-        want.update({tuple(name): u for u, name in header["ids"].items()})
+        names = {tuple(n): u for u, n in header["ids"].items()
+                 if u and type(n) is list and len(n) == 2 and n[0] in idmap.COLLECTIONS and type(n[1]) is str}
+        if len(names) != len(header["ids"]):        # the steps would be in the history without their object
+            raise ValueError("the crash record's names are damaged")
+        want.update(names)
     for c in {c for c, _name in want}:
         for idb in getattr(bpy.data, c, ()):
             u = want.get((c, idb.name)) if idb.library is None else None
