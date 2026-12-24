@@ -43,7 +43,25 @@ FIXED = {
 
 # What is wrong on this branch until the mesh has its own history (pieces 2 to 5 of it). The test stays red until the
 # list is empty; it says so when what it finds isn't this list.
-EXPECTED = {}
+EXPECTED = {
+    "clicks of #597": "never two",
+    "G1 file recorded": "never two lost refused",
+    "G2 file recorded": "never two",
+    "G3 file recorded, Edit Mode, crash": "never two",
+    "changed_through_the_copy_too, weights": "never",
+    "made_single_user, weights": "never",
+    "given_another_mesh, weights": "never",
+    "given_another_mesh, key": "last",
+    "taken_out_of_its_collection, weights": "never",
+    "taken_out_of_its_collection, key": "never",
+    "its_making_undone, weights": "never",
+    "its_making_undone, key": "never",
+    "its_history_cut_by_a_change, weights": "never",
+    "its_history_cut_by_a_change, key": "last",
+    "seed 0": "last none",
+    "seed 1": "two",
+    "seed 3": "two",
+}
 
 
 def shape(ob):
