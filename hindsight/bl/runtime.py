@@ -176,6 +176,7 @@ def set_registry(r: Registry) -> None:
     _GEN[0] += 1
     _STATES.clear()
     _OWN.clear()
+    _STEPS_ON.clear()
     multires._BASE.clear()
     multires._PLAIN.clear()
     _DIRTY.clear()
@@ -938,6 +939,17 @@ def _takes_strokes(o) -> bool:
     return not multires.active(o) and not _blocking(o)
 
 
+_STEPS_ON: dict = {}                    # uid -> session_uid of the mesh its last step was made on
+MOVED = "moved"                         # extra: this step was the first one on another mesh than the step before it
+
+
+def _was_elsewhere(ou, h, me) -> bool:
+    """#641: does ou's history hold steps of another mesh than me? A jump over another user's stroke on me would cross
+    them too, and write that mesh's shape into me: such a history takes no strokes of others."""
+    return _STEPS_ON.get(ou, me.session_uid) != me.session_uid or any(
+        e.target == ou and (e.meta.get("extra") or {}).get(MOVED) for e in h.entries)
+
+
 def _shared_owner(obj, uid):
     """D104: the object whose history records obj's mesh when obj shares it with others (a linked
     duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
@@ -948,7 +960,7 @@ def _shared_owner(obj, uid):
     h = _REG.history_for(uid)
     if h is not None and h.members and h.members[0] != uid:
         o = find_object(h.members[0])
-        if o is not None and o.data == me and _takes_strokes(o):
+        if o is not None and o.data == me and _takes_strokes(o) and not _was_elsewhere(h.members[0], h, me):
             return o, h.members[0]
     if h is not None and any(e.target == uid for e in h.entries):
         return None                       # obj records this mesh itself
@@ -958,7 +970,7 @@ def _shared_owner(obj, uid):
             continue
         ou = obj_uid(o)
         ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled or not _takes_strokes(o):
+        if ho is None or not ho.entries or ou in _REG.disabled or not _takes_strokes(o) or _was_elsewhere(ou, ho, me):
             continue
         key = (o.name,)
         if best is None or key < best[0]:
@@ -1411,6 +1423,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if uid not in h.sums:
         h.note(uid, st)
     made_on = _made_on(obj, uid, st)
+    if _STEPS_ON.get(uid, obj.data.session_uid) != obj.data.session_uid:
+        step.extra[MOVED] = True
+    _STEPS_ON[uid] = obj.data.session_uid
     removed = h.push(step)
     _apply_to_state(st, step)
     h.note(uid, st)

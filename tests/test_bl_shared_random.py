@@ -46,6 +46,14 @@ FIXED = {
     "G3 saved and opened": (False, False, "stroke B, stroke A, reopen B, stroke B, start B, sweep"),
     "G3 crash": (False, False, "stroke B, stroke A, crash B, ends B, stroke B, start B, sweep"),
 }
+# #641: A was stroked on another mesh in between, so its steps are of two meshes: B's stroke isn't recorded with them
+CAME_BACK = {
+    "came back, then B's stroke": (False, False, "stroke A, link A Z, stroke A, link A B, stroke B, start B, ends B, sweep"),
+    "came back twice": (False, False, "stroke A, link A Z, stroke A, link A B, link A Z, stroke A, link A B, stroke B, start B, ends B, sweep"),
+    "came back, three users": (False, False, "copy B, stroke A, link A Z, stroke A, link A B, stroke B, start B, ends B, sweep"),
+    "came back, A's stroke, B's stroke": (False, False, "stroke A, link A Z, stroke A, link A B, stroke A, stroke B, start B, ends B, sweep"),
+    "came back, saved and opened": (False, False, "stroke A, link A Z, stroke A, link A B, reopen B, stroke B, start B, ends B, sweep"),
+}
 
 # How many sessions have a smaller fault of #499 today (no step, two steps, another shape at the end, a refusal): one more is
 # a new fault. The rest is never right: a shape the mesh never had, steps out of reach, an error. HS_SEEDS with no number
@@ -356,7 +364,7 @@ def random_session(seed):
 
 @same_ids()
 def fixed_session(name):
-    recorded, on, clicks = FIXED[name]
+    recorded, on, clicks = FIXED.get(name) or CAME_BACK[name]
     return Session(random.Random(1), not recorded, on, 2, "Z" in clicks).run([tuple(c.split()) for c in clicks.split(", ")])
 
 
@@ -406,6 +414,11 @@ def test_sessions_on_a_shared_mesh():
     assert sum("stopped" in v for v in found.values()) <= 1, f"more than the one session the control is stopped in: {found}"
 
 
+def test_an_object_that_came_back_to_a_shared_mesh():
+    got = {n: fixed_session(n) for n in CAME_BACK}
+    assert not any(set(v) - {"two"} for v in got.values()), got       # two: #499, the first stroke on the other mesh
+
 if __name__ == "__main__":
     H.run(test_sessions_on_a_shared_mesh)
+    H.run(test_an_object_that_came_back_to_a_shared_mesh)
     H.finish()
