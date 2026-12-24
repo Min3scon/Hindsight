@@ -6,6 +6,7 @@ Real processes: the children are the person's Blender and are killed; this one o
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import glob
 import pickle
+import re
 import shutil
 import time
 from unittest import mock
@@ -151,7 +152,7 @@ def child(role, path):
     datarec.set_file_tracked(False)
     datarec.set_tracked(b, True)
     strokes(b, 1)
-    if role == "scene":                 # another one than D is added to: its steps don't know D
+    if role in ("scene", "scene too"):  # another one than D is added to: its steps don't know D
         datarec.set_tracked(bpy.data.scenes.new("Other"), True)
     if role == "removed":
         datarec.set_tracked(bpy.context.scene, True)
@@ -186,10 +187,10 @@ def child(role, path):
         a.name = "Another name"
     elif role == "swapped":
         a.name, c.name, a.name = "for now", "A", "C"
-    elif role in ("added", "added too", "scene"):
+    elif role in ("added", "added too", "scene", "scene too"):
         d = H.make_mesh(300, name="D")
         name[d] = "D"
-        done = [a, d] if role == "added too" else [d]
+        done = [a, d] if role.endswith("too") else [d]
     elif role == "appended":            # comes with B's id
         done = [b]
         with bpy.data.libraries.load(path + ".lib.blend") as (_there, here):
@@ -280,8 +281,9 @@ def total():
 
 def told(n, gone=0):
     text = " | ".join(R.notes())
-    assert (f"{n} unsaved step" in text and "brought back" in text) if n else "brought back" not in text, text
+    assert re.findall(r"(\d+) unsaved steps? (?:was|were) brought back", text) == ([str(n)] if n else []), text
     assert (f"{gone} unsaved steps were kept, but can't be shown" in text) == bool(gone), text
+    assert text.count("can't be shown") == bool(gone), text          # said once, and not of the steps that are shown
 
 
 def every_object(role, want, n):
@@ -450,16 +452,16 @@ def test_saved_again_without_hindsight_under_other_names():
 
 
 def test_an_object_added_while_another_scene_is_recorded():
-    path = crash("scene")
-    opened(path)
-    assert "D" not in bpy.data.objects
-    shapes(path)
-    text = " | ".join(R.notes())
-    assert "2 unsaved steps were kept, but can't be shown" in text, text
-    n = total()
-    bpy.ops.wm.save_mainfile()
-    bpy.ops.wm.open_mainfile(filepath=path)
-    assert total() == n >= 3, "the save dropped steps"
+    for role, n in (("scene", 0), ("scene too", 2)):
+        path = crash(role)
+        opened(path)
+        assert "D" not in bpy.data.objects
+        shapes(path)
+        told(n, 2)
+        n = total()
+        bpy.ops.wm.save_mainfile()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        assert total() == n >= 3, "the save dropped steps"
 
 
 def test_an_object_the_recorded_scene_took_away():
