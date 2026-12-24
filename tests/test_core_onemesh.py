@@ -387,6 +387,71 @@ def test_hostile_input_is_refused():
         assert res.entries is None and res.reason, args
 
 
+def dab(rng, shape):
+    """A brush stroke with a soft edge, now and then on the mask."""
+    p = shape[POS].reshape(-1, 3)
+    d, r = np.linalg.norm(p - p[rng.integers(len(p))], axis=1), rng.uniform(0.1, 0.6)
+    rows = np.flatnonzero(d < r)
+    soft = ((1 - (d[rows] / r) ** 2) ** 2).astype(np.float32)
+    new = {k: v.copy() for k, v in shape.items()}
+    if rng.random() < 0.1:
+        m = new.setdefault(MASK, np.zeros(len(p), np.float32))
+        m[rows] = np.minimum(1, m[rows] + soft * np.float32(rng.uniform(0.2, 1)))
+    else:
+        new[POS].reshape(-1, 3)[rows] += (soft[:, None] * rng.normal(0, 0.15, 3)).astype(np.float32)
+    return new
+
+
+def long_session(seed, objects=2):
+    """40 to 200 strokes on a body that `objects` objects share, 5 to 60 of them recorded twice: (truth, lists, cursors, file)."""
+    rng = np.random.default_rng(seed)
+    v = rng.normal(0, 1, (int(rng.integers(500, 20001)), 3))
+    v /= np.linalg.norm(v, axis=1)[:, None]
+    truth, lists, log, twice = [{POS: v.astype(np.float32).ravel()}], [[] for _ in range(objects)], [], int(rng.integers(5, 61))
+    for q in range(int(rng.integers(40, 201))):
+        who, now, run = int(rng.integers(objects)), truth[-1], []
+        for w, ds, dbl in reversed(log):
+            if w == who:
+                break
+            run += [] if dbl else [ds]
+        if dbl := bool(run) and twice > 0:
+            old, new, twice = now, now, twice - 1
+            for ds in run:
+                old = play(old, ds, -1, ADD)
+        else:
+            old, new = now, dab(rng, now)
+        ds = between(old, new, ADD)
+        lists[who].append(Step(q + 2, "Stroke", "SCULPT", "ob%d" % who, 0.0, DELTA, deltas=ds))
+        log.append((who, ds, dbl)); truth.append(new)
+    at = [len(log), int(rng.integers(1, len(log))), 0][seed % 3]
+    file = truth[at]
+    for _w, ds, dbl in log[at:]:
+        if dbl:                 # the slider went back over it: taken off once too often
+            file = play(file, ds, -1, ADD)
+    assert sum(t[2] for t in log) >= 5
+    return truth, lists, [sum(t[0] == w for t in log[:at]) for w in range(objects)], file
+
+
+def test_long_sessions(known=True):
+    good, wrong, why, n = 0, [], {}, max(3, COUNT // 10)
+    for seed in range(n):
+        with np.errstate(all="ignore"):
+            truth, lists, cursors, file = long_session(seed)
+            res = convert(lists, cursors, file, [(1, snap(truth[0]))] if known else ())
+            if res.entries is None:
+                why[res.reason] = why.get(res.reason, 0) + 1
+            elif len(res.entries) + 1 == len(truth) and all(map(same, shapes(res), truth)):
+                good += 1
+            else:
+                wrong.append(seed)
+    print(f"  long sessions, {'a whole mesh at the start' if known else 'no whole mesh'}: {good} of {n} bit for bit, {len(wrong)} wrong {wrong[:8]}, refused: {why}")
+    assert not wrong and (good == n or not known)
+
+
+def test_long_sessions_without_a_whole_mesh():
+    test_long_sessions(False)
+
+
 def test_nothing_recorded():
     a = fresh(np.random.default_rng(1), 9)
     res = convert([[], []], [0, 0], a)
@@ -397,6 +462,7 @@ for t in (test_the_same_shear_on_both_objects, test_a_double_is_repaired_and_sta
           test_a_big_stroke_can_need_a_whole_mesh, test_small_strokes_need_a_whole_mesh,
           test_the_same_change_made_twice_is_no_double, test_pixels_and_values_stay_where_they_belong,
           test_hostile_input_is_refused, test_nothing_recorded, test_made_up_sessions_bit_for_bit,
-          test_made_up_sessions_with_the_same_change_made_twice):
+          test_made_up_sessions_with_the_same_change_made_twice, test_long_sessions,
+          test_long_sessions_without_a_whole_mesh):
     R.run(t)
 R.finish()
