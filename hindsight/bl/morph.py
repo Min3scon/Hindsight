@@ -144,6 +144,7 @@ def apply_morph_at(obj, center_local, radius_local: float, strength: float) -> i
     moved = ENGINE.morph_dab(cur, s["start"], s["target"], s["acc"], s["mask"], s["hidden"], cx, cy, cz,
                              float(radius_local), float(strength))
     if moved:
+        runtime.one_in_mode(me)
         with runtime.suspended():
             meshio.write_channel(me, POSITION_KEY, cur)
             me.update()

@@ -69,6 +69,7 @@ def enter(obj, mode):
     vl = bpy.context.view_layer
     if vl.objects.active is not None and vl.objects.active.mode != "OBJECT" and vl.objects.active != obj:
         bpy.ops.object.mode_set(mode="OBJECT")
+    runtime.one_in_mode(obj.data, obj)       # as a click with Lock Object Modes on: never two of one mesh (#648)
     vl.objects.active = obj
     obj.select_set(True)
     bpy.ops.object.mode_set(mode=mode)

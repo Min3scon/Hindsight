@@ -29,6 +29,7 @@ from .ctx import active_object as _ctx_active
 
 UID_PROP = "_hindsight_uid"
 RECORD_MODES = ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT")
+SESSION_MODES = ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT")
 TRACK_MODES = ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT")
 DEBOUNCE = 0.15
 def texture_on() -> bool:
@@ -803,9 +804,33 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
         WEIGHTS_CLAMPED.discard(uid)       # the note goes when a later restore needed no clamping
 
 
+def one_in_mode(me, keep=None) -> None:
+    """#648: Blender damages its own memory when it evaluates two objects of one mesh that are both in Sculpt or a paint
+    mode: all but one (keep, or the active one) leave it. The view layer's objects only."""
+    if me is None or me.users < 2 or IN_HANDLER[0]:       # (a change of mode inside a handler crashes too)
+        return
+    vl = bpy.context.view_layer
+    busy = [o for o in vl.objects if o.data == me and o.mode in SESSION_MODES]
+    was = vl.objects.active
+    if keep is None and busy:
+        keep = was if was in busy else busy[0]
+    with suspended():
+        try:
+            for o in busy:
+                if o != keep:
+                    vl.objects.active = o            # Sculpt Mode is left by the active object, whatever the context says
+                    bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception as e:
+            log.error_once(("one_in_mode", str(e)), f"a linked duplicate could not leave its mode: {e}", e)
+        finally:
+            if vl.objects.active != was:
+                vl.objects.active = was
+
+
 def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
     mark_written(obj)
     me = obj.data
+    one_in_mode(me)
     uid = obj_uid(obj)
     dyn_now = dyntopo_active(obj)
     want = _DYN_WANT.pop(uid, None) if uid is not None else None
@@ -2502,6 +2527,7 @@ def _switch_to(context, ob, mode: str) -> None:
                 vl.objects.active = ob
                 ob.select_set(True)
             if mode in ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT") and ob.mode != mode:
+                one_in_mode(ob.data, ob)
                 bpy.ops.object.mode_set(mode=mode)
         except Exception as e:
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
