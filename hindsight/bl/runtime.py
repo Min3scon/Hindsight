@@ -129,6 +129,7 @@ _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was ru
 _TRACK = {"name": None, "uid": None, "mode": None}
 _SUSPEND = [0]
 IN_HANDLER = [False]          # True while Movie Mode applies a step from a frame-change handler
+_WAITS: dict = {}             # uid -> (state, timer): written by the timer; until then the mesh on screen isn't its place's
 _LAST_UNDO_MATCH = [0.0]
 # Objects whose next commit may be a Blender undo/redo landing on a recorded neighbour. Set by the
 # undo_post/redo_post handler. Without it, a change that happens to reverse the previous step
@@ -831,14 +832,21 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
 
                 def _later():
                     ob = bpy.data.objects.get(name)
-                    if ob is not None:
-                        tmp = MeshState(snap.counts, snap.arrays)
-                        tmp.removed.update(removed)
-                        _write_state(ob, tmp, keys, final)
-                        if mr is not None and st.light.get(multires.MR_KEY) is mr:
-                            st.set_snapshot(tmp.to_snapshot())     # D221: no jump since: the mesh, read back
-                            st.removed.clear()
+                    try:
+                        if ob is not None:
+                            tmp = MeshState(snap.counts, snap.arrays)
+                            tmp.removed.update(removed)
+                            _write_state(ob, tmp, keys, final)
+                            if mr is not None and st.light.get(multires.MR_KEY) is mr:
+                                st.set_snapshot(tmp.to_snapshot())     # D221: no jump since: the mesh, read back
+                                st.removed.clear()
+                    finally:
+                        if _WAITS.get(uid, (None, None))[1] is _later:     # no jump since
+                            del _WAITS[uid]
+                            datarec.refresh_mesh_users(jumped=True)        # what the jump left to it
                     return None
+                uid = obj_uid(obj)
+                _WAITS[uid] = (st, _later)
                 bpy.app.timers.register(_later, first_interval=0.0)
                 st.removed.clear()
                 return
@@ -1666,6 +1674,7 @@ def _multires_stops(h, pos: int) -> list:
 
 
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
+GONE_TEXT = "You can't go {way} past step {n}: the mesh used there is no longer in the file"
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
@@ -1926,7 +1935,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     near = max(lo, min(pos, hi))
     stop = datarec.meshes_reach(h, near)
     if stop != near:
-        tell(DAMAGED_TEXT.format(way="back" if stop > pos else "forward", n=stop))
+        tell(GONE_TEXT.format(way="back" if stop > pos else "forward", n=stop))
         pos = stop
         if acc.get("goals"):
             acc["goals"][id(h)] = pos

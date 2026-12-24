@@ -84,7 +84,9 @@ def forward_past_an_undone_change(kinds, undos, everywhere):
         n = size() if everywhere else len(d.hist("Ball").entries)
         undo(d, undos)
         slide(d, n, 0, *range(n + 1), *range(n, -1, -1), n)
-        return d.hist("Ball").cursor, len(d.hist("Ball").entries)
+        at = d.hist("Ball").cursor
+        assert runtime._TOLD[0] == runtime.GONE_TEXT.format(way="forward", n=at), runtime._TOLD
+        return at, len(d.hist("Ball").entries)
 
 
 def test_strokes_around_an_undone_change_of_mesh():

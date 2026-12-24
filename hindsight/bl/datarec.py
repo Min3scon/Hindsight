@@ -344,7 +344,11 @@ def refresh_mesh_users(jumped: bool = False) -> None:
     the owner recorded it when the owner is gone, D189)."""
     with idmap.frame():
         # jumped: only where the jump left an object with a mesh nobody records (a change of mesh crossed). An owner
-        # that is gone keeps its mesh: it comes back with the slider, and its steps go on from its state (D44)
+        # that is gone keeps its mesh: it comes back with the slider, and its steps go on from its state (D44). Not while
+        # a mesh waits for its timer (Movie Mode): the one on screen is of the place before, the timer asks again
+        rt = _rt()
+        if jumped and any(rt._STATES.get(u) is st for u, (st, _t) in rt._WAITS.items()):
+            return
         if jumped and not any(isinstance(ob := idmap.find(u), bpy.types.Object) and ob.type == "MESH" and ob.data is not None
                               and ob.data.as_pointer() not in _MESH_OWNER for u in tracked_uids()):
             return
@@ -2403,6 +2407,9 @@ def make_mesh(name: str, mu, snap, rest):
     from . import meshio
     me = bpy.data.meshes.new(name)
     meshio.write_snapshot(me, snap)
+    ptr = me.as_pointer()           # can be the address of a mesh that is gone: what was recorded there isn't of this one
+    _MESH_OWNER.pop(ptr, None)
+    _MESH_OF.update({u: 0 for u, p in _MESH_OF.items() if p == ptr})
     mats, props, keys, anim, keys_anim, keys_uid, lists = (list(rest or ()) + [None] * 7)[:7]
     for ref in mats or ():
         me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
