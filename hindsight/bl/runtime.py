@@ -1107,7 +1107,53 @@ def own_to_bytes() -> bytes:
         SNAPSHOTS_KEY: {u: st.to_snapshot() for u, (_hid, st, _me) in own.items() if st is not None}}), effort=0)
 
 
-def own_after_load(saved=None) -> None:
+def _made_on(obj, uid, st):
+    """[the user whose steps made the mesh obj's first mesh step is recorded on, _own_at of its history, st's sums]. The
+    file has no kept state for an object without mesh steps, so the crash journal says it (#597)."""
+    if obj.data.users > 1 and _own_steps(uid) is None:
+        for o in bpy.data.objects:
+            u = any_uid(o) if o != obj and o.data == obj.data else None
+            h = _own_steps(u) if u else None
+            if h is not None and h is not _REG.history_for(uid) and not _kept(u):
+                return [u, _own_at(h), st.checksums()]
+    return None
+
+
+def _own_from_journal(made_on: dict) -> None:
+    """made_on: uid -> _made_on of its first mesh step, in the order they were recorded (one can start from another)."""
+    for uid, (by, seq, sums) in made_on.items():
+        h, hb, ob, other = _own_steps(uid), _own_steps(by), find_object(uid), find_object(by)
+        if None in (h, hb, ob, other) or h is hb or ob.data != other.data:
+            continue
+        first = next(i for i, e in enumerate(h.entries) if e.target == uid and e.meta.get("kind") != DATA)
+        if first < h.cursor:
+            continue
+        src = own_state(by) if _kept(by) else ensure_state(other)
+        pos = next((i for i, e in enumerate(hb.entries, 1) if e.seq == seq), None) if seq else 0
+        if src is None or pos is None:
+            continue
+        s, was, loose = src.to_snapshot(), hb.cursor, set(hb.loose)
+        st = MeshState(s.counts, s.arrays, dict(src.values))
+        try:
+            hb.goto(pos, {by: st}, join_hook=_join_hook, final=False)
+            if hb.cursor == pos and sums.items() <= st.checksums().items():
+                _OWN[uid] = (h.uid, MeshState(st.counts, st.arrays), ob.data.session_uid)
+                for p in range(first + 1):          # noted there was the mesh of the save, which no step of uid starts from
+                    h.sums.get(uid, {}).pop(h._id(p), None)
+                h.note(uid, _OWN[uid][1])
+        except Exception as e:      # as without the note: the jump asks before it writes
+            log.error_once(("made_on", str(e)), f"the shape a recovered step was made on can't be made: {e}", e)
+        finally:
+            hb.cursor, hb.loose = was, loose
+
+
+def own_after_load(saved=None, made_on=None) -> None:
+    """_own_after_load, and what the crash journal says about the steps that came back."""
+    _own_after_load(saved)
+    _own_from_journal(made_on or {})
+
+
+def _own_after_load(saved) -> None:
     """saved: own_to_bytes() of the opened file; whoever isn't in it was at the state the mesh shows. A file without
     it holds one mesh: it is the state of the user with the newest step, the others' isn't known."""
     _OWN.clear()
@@ -1323,6 +1369,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     at = h.cursor
     if uid not in h.sums:
         h.note(uid, st)
+    made_on = _made_on(obj, uid, st)
     removed = h.push(step)
     _apply_to_state(st, step)
     h.note(uid, st)
@@ -1338,6 +1385,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
     if removed:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
+    if made_on:
+        _journal("META", {"hist": h.uid, "made_on": {uid: made_on}})
     entry = h.entries[-1]
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
     _enforce(h)

@@ -1022,6 +1022,11 @@ def replay(reg, records: list) -> int:
                 known_members[uid] = list(h.members)
                 for m in h.members:
                     reg.by_object[m] = uid
+            if isinstance(header.get("made_on"), dict):
+                notes = reg.made_on = getattr(reg, "made_on", None) or {}
+                for u, on in header["made_on"].items():
+                    notes.pop(u, None)          # the newest counts, in the order they were recorded
+                    notes[u] = on
             if "enabled" in header:
                 h.enabled = bool(header["enabled"])
             if "morph_target" in header and uid not in stopped:
