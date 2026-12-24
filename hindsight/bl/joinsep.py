@@ -257,6 +257,7 @@ def _recreate(info, snap):
     ob = runtime.find_object(uid)
     if ob is not None:            # still there (e.g. restored by native undo): just reset its mesh
         if ob.mode == "OBJECT":
+            runtime.one_in_mode(ob.data)
             meshio.write_snapshot(ob.data, snap)
         return ob
     me = bpy.data.meshes.new(info.get("mesh_name") or info.get("name") or "Mesh")

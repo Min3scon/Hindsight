@@ -559,7 +559,7 @@ def _mesh_busy(ob) -> bool:
     if getattr(me, "is_editmode", False):
         return True
     try:
-        return any(o is not ob and o.data == me and o.mode != "OBJECT" for o in bpy.context.view_layer.objects)
+        return any(o is not ob and o.data == me and o.mode != "OBJECT" for o in _rt().layer_objects())
     except Exception:
         return False
 
@@ -809,7 +809,7 @@ def _selected_uids() -> set:
     tracked = tracked_uids()
     try:
         vl = bpy.context.view_layer
-        obs = [o for o in vl.objects if o.select_get()]
+        obs = [o for o in _rt().layer_objects() if o.select_get()]
         act = vl.objects.active
         if act is not None:
             obs.append(act)
@@ -923,7 +923,7 @@ def _edit_step(label: str, deep: bool = True) -> None:
     rt = _rt()
     active = rt._active()
     try:
-        editing = [o for o in bpy.context.view_layer.objects if o.mode == "EDIT" and o.type == "MESH"]
+        editing = [o for o in rt.layer_objects() if o.mode == "EDIT" and o.type == "MESH"]
     except Exception:
         editing = [active] if active is not None else []
     editing.sort(key=lambda o: o != active)          # the active object first

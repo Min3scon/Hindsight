@@ -804,27 +804,53 @@ def _clamp_state_weights(obj, st: MeshState) -> None:
         WEIGHTS_CLAMPED.discard(uid)       # the note goes when a later restore needed no clamping
 
 
+def layer_objects() -> list:
+    """The view layer's objects. Its list keeps an empty place (None) for one just removed until Blender evaluates."""
+    return [o for o in bpy.context.view_layer.objects if o is not None]
+
+
+def set_mode(obs, mode: str) -> None:
+    """Those of obs that are in the view layer go to mode. Blender changes the mode of the view layer's active object,
+    and going to Edit Mode of the selected ones too, whatever temp_override says: both are put back after."""
+    vl = bpy.context.view_layer
+    obs = [o for o in obs if vl.objects.get(o.name) == o]
+    if not obs:
+        return
+    was, picked = vl.objects.active, [o for o in layer_objects() if o.select_get()] if mode == "EDIT" else None
+    try:
+        vl.objects.active = obs[0]
+        if picked is not None:
+            for o in picked:
+                o.select_set(False)
+            for o in obs:
+                o.select_set(True)
+        bpy.ops.object.mode_set(mode=mode)
+    finally:
+        if picked is not None:
+            for o in obs:
+                o.select_set(o in picked)
+            for o in picked:
+                o.select_set(True)
+        if vl.objects.active != was:
+            vl.objects.active = was
+
+
 def one_in_mode(me, keep=None) -> None:
-    """#648: Blender damages its own memory when it evaluates two objects of one mesh that are both in Sculpt or a paint
-    mode: all but one (keep, or the active one) leave it. The view layer's objects only."""
+    """#648: two objects of one mesh in Sculpt or a paint mode at the same time can end Blender: all but one (keep, or
+    the active one) leave it. The view layer's objects only."""
     if me is None or me.users < 2 or IN_HANDLER[0]:       # (a change of mode inside a handler crashes too)
         return
-    vl = bpy.context.view_layer
-    busy = [o for o in vl.objects if o.data == me and o.mode in SESSION_MODES]
-    was = vl.objects.active
+    busy = [o for o in layer_objects() if o.data == me and o.mode in SESSION_MODES]
     if keep is None and busy:
+        was = bpy.context.view_layer.objects.active
         keep = was if was in busy else busy[0]
     with suspended():
         try:
             for o in busy:
                 if o != keep:
-                    vl.objects.active = o            # Sculpt Mode is left by the active object, whatever the context says
-                    bpy.ops.object.mode_set(mode="OBJECT")
+                    set_mode([o], "OBJECT")
         except Exception as e:
             log.error_once(("one_in_mode", str(e)), f"a linked duplicate could not leave its mode: {e}", e)
-        finally:
-            if vl.objects.active != was:
-                vl.objects.active = was
 
 
 def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
@@ -2026,8 +2052,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
                 relink_last = (h.cursor < b) == (mine and datarec.next_switch(h, target, max(b, h.cursor)) is None)
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
-                    with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
-                        bpy.ops.object.mode_set(mode="OBJECT")
+                    with suspended():
+                        set_mode([ob], "OBJECT")
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys)
             if not mesh_keys:
@@ -2038,8 +2064,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
             editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
             if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="OBJECT")
+                editors = [editor] + [o for o in layer_objects() if o != editor and o.mode == "EDIT" and o.type == ob.type]
+                with suspended():
+                    set_mode(editors, "OBJECT")         # Blender takes them all out together
             # in every mode: without it any undo that left the values alone was taken for this jump's (#446)
             fp = pushing and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
@@ -2062,8 +2089,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob) if final else None     # a drag: read once, at its end
             if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="EDIT")
+                with suspended():
+                    set_mode(editors, "EDIT")
             if relink_last:
                 datarec.write(ob, st, data_keys)
     for m in states:
@@ -2222,7 +2249,7 @@ def _mesh_editor(ob):
     me = getattr(ob, "data", None)
     if me is None or not getattr(me, "is_editmode", False):
         return None
-    for o in bpy.context.view_layer.objects:
+    for o in layer_objects():
         if o.data == me and o.mode == "EDIT":
             return o
     return None
@@ -2237,7 +2264,7 @@ def _leave_edit_for_push(context, final: bool, keep: bool = True):
     ob = _ctx_active(context)
     if not final or IN_HANDLER[0] or not datarec.can_push() or ob is None or ob.mode != "EDIT":
         return None
-    obs = [o for o in context.view_layer.objects if o.mode == "EDIT"]
+    obs = [o for o in layer_objects() if o.mode == "EDIT"]
     if not any(datarec.is_tracked(o) for o in obs):
         return None
     with suspended():

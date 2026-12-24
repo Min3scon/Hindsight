@@ -261,8 +261,7 @@ def _remove_object(ob) -> None:
         datarec.TOUCHED[0] |= datarec.tracked_uids()    # nothing names what changes with it while a frame is evaluated
     with contextlib.suppress(Exception):
         if ob.mode != "OBJECT":             # also one in Edit Mode beside the active object
-            with bpy.context.temp_override(object=ob, active_object=ob):
-                bpy.ops.object.mode_set(mode="OBJECT")
+            runtime.set_mode([ob], "OBJECT")
     addresses.remove(ob)                 # its data stays (it may come back)
 
 

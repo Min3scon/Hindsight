@@ -1050,7 +1050,7 @@ def _at_every_step(measure) -> bool:
     vl = ctx.view_layer
     act = vl.objects.active
     act, mode = (act.name, act.mode) if act is not None else (None, "OBJECT")
-    sel = {o.name for o in vl.objects if o.select_get()}
+    sel = {o.name for o in runtime.layer_objects() if o.select_get()}
     from . import movie as mv
     sc = ctx.scene
     keyed = mv._step_fcurve(sc) is not None
@@ -1099,7 +1099,7 @@ def _at_every_step(measure) -> bool:
                 runtime.goto._movie = movie
                 mv._BUSY[0] = busy
             vl.update()                                    # its objects again, after those made and removed
-            for o in vl.objects:                           # one made again on the way: selected,
+            for o in runtime.layer_objects():              # one made again on the way: selected,
                 if o.name in sel and not o.select_get():   # active and in its mode as before
                     o.select_set(True)
             ob = vl.objects.get(act) if act is not None else None
@@ -1107,6 +1107,7 @@ def _at_every_step(measure) -> bool:
                 vl.objects.active = ob
             if ob is not None and ob.mode != mode:
                 try:
+                    runtime.one_in_mode(ob.data, ob)
                     bpy.ops.object.mode_set(mode=mode)
                 except RuntimeError as e:
                     log.error_once(("camrig_mode", str(e)), f"framing could not go back to {mode}: {e}", e)
