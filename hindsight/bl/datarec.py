@@ -1879,7 +1879,8 @@ def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
     for k, (o, n) in want.items():
         do, dn = diff[k]
         for x, y in ((o, do), (n, dn)):
-            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y)):
+            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y) and not (
+                    k[1].startswith(adapters.loose.SNAP_PREFIX) and adapters.loose.same_snapshot(x, y))):
                 return False
     return True
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import os
 
 import bpy
@@ -184,6 +185,25 @@ def forget_snapshots() -> None:
     _LEFT.clear()
     _UNMATCHED.clear()
     _SNAP_READ[0] = False
+
+
+@functools.lru_cache(maxsize=256)
+def _record_digest(did: str, _known: bool, body: str) -> bytes:
+    """The digest of a record's blocks (_known: its DNA has been read, which the digest needs to be exact)."""
+    from .. import multires
+    raw = _unb64(body)
+    return _digest(raw, multires.blend_blocks(raw), _DINFO.get(did, ((), {})))
+
+
+def same_snapshot(a, b) -> bool:
+    """#602: two records of one datablock hold the same data. Their bytes can't be compared: they hold the memory
+    addresses the datablock had when each was written."""
+    if not (isinstance(a, list) and isinstance(b, list) and len(a) == len(b) >= 5 and a[:2] == b[:2] and a[3:] == b[3:]):
+        return False
+    try:
+        return a[2] == b[2] or len({_record_digest(r[1], r[1] in _DINFO, r[2]) for r in (a, b)}) == 1
+    except Exception:       # a record that can't be read: a change, never a lost one
+        return False
 
 
 def _with_dna(rec, values, recorded):
