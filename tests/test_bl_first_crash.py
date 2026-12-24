@@ -90,14 +90,13 @@ def child(role, path, n):
         R.stroke(ob, 1, first)
         R.save(ob, path)
     elif role == "names fail":
-        given, left = idmap.given, [1]
+        append, left = journal.Journal.append, [1]
 
-        def broken(everything):
-            out = given(everything)         # handed out, and then not written down
-            if left:
-                raise KeyError("planted %d" % left.pop())
-            return out
-        idmap.given = broken
+        def broken(self, rtype, header, payload=b""):
+            if left and header.get("ids"):      # handed out, and then not written down
+                raise OSError("planted %d" % left.pop())
+            return append(self, rtype, header, payload)
+        journal.Journal.append = broken
     elif role == "linked":
         runtime.history_of(next(o for o in bpy.data.objects if o.library))      # the panel asks for the active object's
     elif role == "later":

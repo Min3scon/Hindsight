@@ -1,8 +1,9 @@
 """#592: a file saved without any step, three real strokes, Blender killed; the file opened again has them.
 
-args: phase=make|check|autosave|recover  dir=<folder for the file and the expected states>  start=plain|added
+args: phase=make|check|autosave|recover  dir=<folder for the file and the expected states>  start=plain|added|other
   make      plain: the file is made by a Blender without the add-on, then opened here
             added: a sphere is added here and saved at once, which is a step in the file (#591)
+            other: like plain, then a stroke on a second object and a save; the three strokes are on the first (#607)
   check     opens it with File > Open, or finds it open when blend=<file> gave it at the start (the double click)
   autosave  waits for the file Blender writes on its own timer (the shortest is one minute) before the kill
   recover   File > Recover > Auto Save of that one, a stroke, a save; the file saved before it still gets its steps
@@ -48,7 +49,14 @@ def steps():
     return sum(len(h.entries) for h in C.mod("runtime").reg().all())
 
 
-def make(d, folder, autosave=False, added=False):
+def pick(d, name):
+    with d.override():
+        for ob in bpy.data.objects:
+            ob.select_set(ob.name == name)
+        bpy.context.view_layer.objects.active = bpy.data.objects[name]
+
+
+def make(d, folder, autosave=False, added=False, other=False):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "first.blend")
     yield 1.0
@@ -73,6 +81,23 @@ def make(d, folder, autosave=False, added=False):
         held = steps()
         d.check("made by a Blender without the add-on: no Hindsight data in the file",
                 held == 0 and len(holds) == 1 and holds[0].startswith("HOLDS [] of "), (held, holds))
+    if other:
+        with d.override():
+            bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.2, location=(30, 0, 0))
+            bpy.context.active_object.name = "Before"
+        pick(d, "Before")
+        yield 1.0
+        C.frame_view(d)
+        C.set_mode(d, "SCULPT")
+        yield 0.6
+        yield from C.real_stroke(d, 0)
+        C.set_mode(d, "OBJECT")
+        with d.override():
+            bpy.ops.wm.save_mainfile()
+        held, holds = steps(), factory(HOLDS, path)
+        d.check("saved with a step of the other object, and nothing in the file says anything of Blob",
+                held > 0 and len(holds) == 1 and "'Before'" in holds[0] and "'Blob'" not in holds[0], (held, holds))
+        pick(d, "Blob")
     yield 1.5
     C.frame_view(d)
     C.set_mode(d, "SCULPT")
@@ -177,4 +202,4 @@ def run(d):
         yield 0.3
         yield from (check if phase == "check" else recover)(d, exp)
     else:
-        yield from make(d, folder, phase == "autosave", d.args.get("start") == "added")
+        yield from make(d, folder, phase == "autosave", d.args.get("start") == "added", d.args.get("start") == "other")

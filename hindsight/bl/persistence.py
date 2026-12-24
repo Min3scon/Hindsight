@@ -1367,7 +1367,9 @@ def on_load_post(*args) -> None:
                     notes = list(runtime.load_notes)
                     with contextlib.suppress(Exception):
                         _keep_last_saved(text)       # format 5's parts went from Blender as they were read
+                    file = getattr(reg, "file", None)
                     reg = _load_registry(path, text) or Registry()
+                    reg.file = file         # a file without a history: _not_back knows its records by this (#607)
                     runtime.load_notes[:] = notes
         if recover and failed is not None:
             with contextlib.suppress(Exception):
