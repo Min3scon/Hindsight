@@ -331,13 +331,17 @@ def _socket_value(sock):
         return None
 
 
-def _driven_sockets(nt) -> dict:
-    """The sockets a driver sets, by pointer -> which items: a path can name a socket by number or by name."""
+def _driven_sockets(nt, anim) -> dict:
+    """The sockets a driver sets, by pointer -> which items: a path can name a socket by number or by name. A list with
+    only some items keyed counts too (what is keyed whole is not in here)."""
     out = {}
-    for p, idx in driven_slots(nt).items():
+    driven = driven_slots(nt)
+    for p, idx in anim.items():
         if p.endswith(".default_value"):
-            with contextlib.suppress(Exception):        # its node or socket is gone
-                out.setdefault(nt.path_resolve(p.rpartition(".")[0]).as_pointer(), set()).update(idx)
+            with contextlib.suppress(Exception):        # its node or socket is gone, or one keyed number
+                sock = nt.path_resolve(p.rpartition(".")[0])
+                if p in driven or len(sock.default_value) > len(idx):
+                    out.setdefault(sock.as_pointer(), set()).update(idx)
     return out
 
 
@@ -347,7 +351,7 @@ def capture_tree(nt) -> dict:
     nodes = []
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
-    driven = _driven_sockets(nt)
+    driven = _driven_sockets(nt, anim)
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
