@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).
+
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
