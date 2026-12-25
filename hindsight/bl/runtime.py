@@ -1307,21 +1307,16 @@ def _plays_alone(h, lo: int, hi: int) -> bool:
 
 def keep_later(h) -> bool:
     """A change where no position is on screen (Blender's undo left something no step has) goes after the last step, so
-    none is cut: the states go there, Blender's data stays, and every difference is recorded from there. False: a step
-    in between can't be crossed that way, so the user is asked."""
+    none is cut and nothing is asked: the states go there, Blender's data stays, and every difference is recorded from
+    there. A step that can't be played: a wall keeps the later ones."""
     loose = set(h.loose)
     keep_ahead(h)                           # one that can't be read isn't asked about: it stays, behind a wall (#643)
-    n = h.future_count()
-    if n and not _plays_alone(h, h.cursor, len(h.entries)):
-        for u in h.members:
-            _PENDING_TRUNCATE[u] = n
-        _ask_truncate(n)
-        return False
-    if n:
+    if h.future_count():
+        from . import joinsep
         states = {m: _STATES[m] for m in h.members if m in _STATES}
         was = {m: st.copy() for m, st in states.items()}
         try:
-            loose |= {u for u, keys in h.goto(len(h.entries), states, final=False).items() if datarec.split_keys(keys)[0]}
+            loose |= {u for u, keys in h.goto(len(h.entries), states, final=False, join_hook=joinsep.join_states).items() if datarec.split_keys(keys)[0]}
             _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
         except Exception as e:              # out of here it would switch recording off for the session (#500)
             log.error_once(("keep_later", h.uid, str(e)), f"could not go past the later steps of {_name_of(h)}: {e}", e)
@@ -1406,7 +1401,6 @@ def _revert(obj, st: MeshState, step: Step) -> None:
         _write_state(obj, st, {"__TOPO__"})
 
 
-# The only caller is keep_later (#500): a far stroke goes after the later steps and never asks (#647)
 def _ask_truncate(n: int) -> None:
     if bpy.app.background:
         return
