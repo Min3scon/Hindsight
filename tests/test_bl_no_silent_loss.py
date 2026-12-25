@@ -1130,6 +1130,52 @@ def test_next_change_of_a_shared_action_is_one_step():
         assert len(datarec.finish_operation("Key")) == 1, (a, b)
 
 
+def test_a_shared_group_and_particles_changed_while_off_are_taken_in():
+    """Two objects use one node group (each in its own material) or one particle settings; one of them has a history,
+    and the value changes while that is off. The whole file switched on: one step takes it in, the next change is one."""
+    for kind in ("group", "particles"):
+        for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            g = bpy.data.node_groups.new("G", "ShaderNodeTree")
+            g.nodes.new("ShaderNodeValue").name = "V"
+            for n in (a, b):
+                me = bpy.data.meshes.new(n)
+                me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+                ob = bpy.data.objects.new(n, me)
+                bpy.context.scene.collection.objects.link(ob)
+                if kind == "group":
+                    m = bpy.data.materials.new(n)
+                    m.use_nodes = True
+                    m.node_tree.nodes.new("ShaderNodeGroup").node_tree = g
+                    me.materials.append(m)
+                else:
+                    ob.modifiers.new("P", "PARTICLE_SYSTEM")
+                    if n == a:
+                        ps = ob.particle_systems[0].settings
+                    ob.particle_systems[0].settings = ps
+
+            def put(v):
+                if kind == "group":
+                    g.nodes["V"].outputs[0].default_value = v
+                else:
+                    ps.normal_factor = v
+                bpy.context.view_layer.update()
+            ob = bpy.data.objects[b]
+            bpy.context.view_layer.objects.active = ob
+            datarec.set_tracked(ob, True)
+            put(0.3)
+            assert len(datarec.finish_operation("Change")) == 1, (kind, b)
+            datarec.set_tracked(ob, False)
+            put(0.77)
+            datarec.set_file_tracked(True)
+            h = runtime.history_of(ob)
+            took = [h.step(i).label for i in range(len(h.entries))]
+            assert took == ["Change", datarec.CHANGES_WHILE_OFF], (kind, a, b, took)
+            put(0.55)
+            assert len(datarec.finish_operation("Change")) == 1, (kind, a, b)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -1156,6 +1202,7 @@ if __name__ == "__main__":
               test_a_shared_material_changed_while_off_is_taken_in,
               test_a_shared_change_two_recorded_is_taken_in_once,
               test_a_shared_mesh_two_recorded_keeps_its_places,
-              test_next_change_of_a_shared_action_is_one_step):
+              test_next_change_of_a_shared_action_is_one_step,
+              test_a_shared_group_and_particles_changed_while_off_are_taken_in):
         H.run(t)
     H.finish()
