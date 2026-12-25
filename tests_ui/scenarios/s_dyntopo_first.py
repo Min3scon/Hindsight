@@ -3,8 +3,15 @@
 The clicks of the issue: no steps yet, Dyntopo on, two real strokes, Object Mode, G X 1. The visit and the move are
 two steps, and the start of the slider is the mesh from before the strokes. Then twice a visit that leaves nothing:
 Dyntopo only switched on and off on a mesh of triangles, and everything taken back with Ctrl+Z.
+
+Last, rows of clicks with Ctrl+Z and Ctrl+Shift+Z in and after visits, first in Blender without the add-on, then with
+it: each key ends at the same mode, Dyntopo on or off, mesh and place, and the list keeps every step. Only these:
+--arg part=undo.
 """
 
+import hashlib
+
+import addon_utils
 import bpy
 
 import common as C
@@ -36,10 +43,113 @@ def _toggle(d):
     _push(d, "Dyntopo on")
 
 
+# S Sculpt Mode, O Object Mode, D Dyntopo on or off, 1 a stroke, m a move, u Ctrl+Z, r Ctrl+Shift+Z
+ROWS = {
+    "a second visit": "SD11OS1" + "ur" + "u" * 7 + "r" * 7,
+    "in the first visit": "SD11" + "uurr" + "uuuu" + "rrrr",
+    "one stroke": "SD1" + "uruu" + "rr",
+    "right after Object Mode": "SD11O" + "u" * 5 + "r" * 5,
+    "Sculpt Mode again": "SD11OS" + "uurr",
+    "a stroke before": "S1D11OS1" + "u" * 8 + "r" * 8,
+    "a stroke after": "SD11D1" + "u" * 6 + "r" * 6,
+    "a move after": "SD11Om" + "u" * 6 + "r" * 6,
+}
+PLAYS = [("own history", False, False, tuple(ROWS)),
+         ("Record Dyntopo on", True, False, ("a second visit", "in the first visit", "a stroke before", "a stroke after")),
+         ("Global history", False, True, ("a second visit", "a stroke before", "a move after"))]
+
+
+def _shape(d):
+    """The mesh, whatever the order of its points."""
+    with d.override():
+        ob = bpy.context.active_object
+        if ob.mode == "SCULPT" and ob.use_dynamic_topology_sculpting:
+            bpy.ops.ed.flush_edits()
+        me = ob.data
+        co = sorted(tuple(round(x, 5) for x in v.co) for v in me.vertices)
+        return len(co), len(me.polygons), hashlib.sha1(repr(co).encode()).hexdigest()[:12]
+
+
+def _play(d, clicks, look, out):
+    """Generator: the clicks on a new sphere. out gets (mode, Dyntopo, number of the mesh, place) after each and what
+    look returns. The meshes are numbered as the clicks before the first Ctrl+Z made them, any other one is -1."""
+    win, area, reg, ui, space = d.view3d()
+    ob = C.fresh_sphere(d, segments=32, rings=16)
+    ts = bpy.context.scene.tool_settings.sculpt
+    ts.detail_type_method, ts.detail_size = "RELATIVE", 4.0
+    _push(d, "Add")
+    yield 0.4
+    shapes, strokes, first = [_shape(d)], 0, True
+    for c in clicks:
+        if c == "1":
+            yield from C.real_stroke(d, strokes)
+            strokes += 1
+        elif c in "ur":
+            first = False
+            d.key("Z", ctrl=True, shift=c == "r", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
+        else:
+            with d.override():               # True: with its undo step, as from the menu
+                if c == "D":
+                    bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True)
+                elif c == "m":
+                    bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(1, 0, 0))
+                else:
+                    bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT"}[c])
+        yield 0.7
+        ob, shape = bpy.context.view_layer.objects.active, _shape(d)
+        if first and shape not in shapes:
+            shapes.append(shape)
+        out.append(((ob.mode, bool(ob.use_dynamic_topology_sculpting), shapes.index(shape) if shape in shapes else -1,
+                     round(ob.location.x)), look(ob)))
+    if ob.mode != "OBJECT":
+        _mode(d, "OBJECT")
+        yield 0.6
+
+
+def _undo_rows(d):
+    addon_utils.disable(C.PKG)
+    alone = {}
+    for name, clicks in ROWS.items():
+        yield from _play(d, clicks, lambda ob: None, alone.setdefault(name, []))
+    addon_utils.enable(C.PKG)
+    yield 1.0
+    prefs = C.mod("prefs").get_prefs()
+    prefs.record_scope = "EVERYTHING"
+
+    def look(ob):
+        i = C.info(d) or {}
+        return i.get("pos", 0), _labels(ob)
+
+    for what, record, use_global, names in PLAYS:
+        prefs.record_dyntopo = record
+        bpy.context.scene.hindsight.use_global = use_global
+        for name in names:
+            got, clicks = [], ROWS[name]
+            yield from _play(d, clicks, look, got)
+            n = min(clicks.index("u"), clicks.index("r"))
+            table = [(c, *a[0], *b[0], *b[1]) for c, a, b in zip(clicks, alone[name], got)]
+            d.note(f"{what}, {name}", table)
+            d.check(f"{what}, {name}: each key as in Blender alone", [a[0] for a in alone[name]] == [b[0] for b in got],
+                    [(k, *t) for k, t in enumerate(table) if t[1:5] != t[5:9]])
+            d.check(f"{what}, {name}: Ctrl+Z and redo keep the list, and all redone is the last step",
+                    all(b[1][1] == got[n - 1][1][1] for b in got[n:]) and (got[-1][0] != got[n - 1][0]
+                                                                          or got[-1][1] == got[n - 1][1]),
+                    [b[1] for b in got[n - 1:]])
+    prefs.record_dyntopo = False
+    bpy.context.scene.hindsight.use_global = False
+
+
 def run(d):
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
+    if d.args.get("part") != "undo":
+        yield from _first(d)
+    yield from _undo_rows(d)
+    d.check("no error in the console", "Traceback" not in d.console(), d.console()[-600:])
+
+
+def _first(d):
     prefs = C.mod("prefs").get_prefs()
     prefs.record_dyntopo = False
     prefs.record_scope = "EVERYTHING"
@@ -135,4 +245,3 @@ def run(d):
     yield 1.0
     d.check("a visit taken back with Ctrl+Z is no step and nothing is held for it",
             _labels(ob) == [] and not C.mod("runtime")._PAUSED, (_labels(ob), C.mod("runtime")._PAUSED))
-    d.check("no error in the console", "Traceback" not in d.console(), d.console()[-600:])

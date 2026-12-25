@@ -87,6 +87,7 @@ def _flush_dyntopo(obj) -> bool:
 
 _PAUSED: set = set()      # D153: uids in a Dyntopo visit that pauses recording (the baseline before it is kept)
 _UNDONE: dict = {}        # uid in _PAUSED -> (mode, mesh) where Blender's undo left its visit: no step until that changes
+_DYN_NATIVE: set = set()  # uids Dyntopo was on for since Hindsight last wrote their mesh: Ctrl+Z is Blender's (undo_is_blenders)
 DYNTOPO_VISIT_LABEL = "Dyntopo"
 
 
@@ -102,6 +103,8 @@ def _keep_paused_baseline(obj, uid, st) -> bool:
         return False
     _PAUSED.add(uid)
     _UNDONE.pop(uid, None)
+    if uid not in _WROTE:
+        _DYN_NATIVE.add(uid)
     return True
 
 
@@ -157,10 +160,17 @@ def mark_written(obj) -> None:
     uid = obj_uid(obj)
     if uid is not None:
         _WROTE.add(uid)
+        _DYN_NATIVE.discard(uid)
 
 
 def wrote(obj) -> bool:
     return obj_uid(obj) in _WROTE
+
+
+def undo_is_blenders(obj) -> bool:
+    """In and after a Dyntopo visit Ctrl+Z and redo are Blender's own, one action at a time: the visit is one step
+    however many strokes it has. The history follows (_after_native_undo). Not once Hindsight wrote the mesh."""
+    return obj is not None and obj_uid(obj) in _DYN_NATIVE
 _UID_CACHE: dict = {}
 _PENDING_TRUNCATE: dict = {}  # object uid -> number of future steps awaiting confirmation
 missing_message = [None]      # history folder missing for this file, set by persistence
@@ -188,6 +198,7 @@ def set_registry(r: Registry) -> None:
     _WROTE.clear()
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
+    _DYN_NATIVE.clear()
     _PAUSED.clear()                 # a visit ends with its file: the opened one's mesh is read anew (#579)
     _UNDONE.clear()
     WEIGHTS_CLAMPED.clear()
@@ -1044,6 +1055,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if not _flush_dyntopo(obj):
             return None
         full = True                          # Dyntopo changes the topology: compare all of it
+        if uid not in _WROTE:
+            _DYN_NATIVE.add(uid)
     elif _DYN_LAST.get(uid):
         full = True                          # 4.2 renumbers the points when Dyntopo ends: positions alone tear the mesh
     src = None
@@ -2241,6 +2254,9 @@ def step_list(context, around: int = 12) -> list:
 
 
 def step(context, delta: int) -> bool:
+    if not stroke_running() and not _movie_locked(context):    # goto makes these steps first: one back counts from them
+        end_paused(now=True)
+        _commit_dirty(0.0)
     info = scrub_info(context)
     if info is None or info["locked"]:
         return False
