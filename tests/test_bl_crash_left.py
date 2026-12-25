@@ -35,9 +35,9 @@ def now():
 
 def work(what, known):
     for name in what:
-        if name == "+":              # the slider of B to its last step
+        if name in "+-":             # the slider of B to its last step, or one back
             h = runtime.history_of(bpy.data.objects["B"])
-            runtime._goto_history(h, len(h.entries), True)
+            runtime._goto_history(h, len(h.entries) if name == "+" else h.cursor - 1, True)
             continue
         ob = bpy.data.objects[name]
         if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
@@ -148,6 +148,7 @@ def test_each_object_stands_where_it_stood_at_the_crash():
             (False, "LC", "B/+A", {"A": ([1, 6], 2), "B": ([4, 5], 2)}),
             (False, "LCS", "B/A/", {"A": ([1, 6], 2), "B": ([4, 5], 1)}),
             (False, "CC", "B/A", {"A": ([1, 6], 2), "B": ([4, 5], 2)}),
+            (False, "C", "BB-", {"A": ([1, 2, 3], 3), "B": ([4, 5, 6], 2)}),             # between two steps nobody saved
             (True, "VC", "A/A", {"A": ([1, 6], 2), "B": ([4], 0)}),                      # #680
             (True, "LCS", "B/A/", {"A": ([1, 6], 2), "B": ([4, 5], 0)}),
             (True, "CS", "A/B", {"A": ([1, 5], 2), "B": ([4, 6], 0)}))):

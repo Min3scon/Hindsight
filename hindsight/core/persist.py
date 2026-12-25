@@ -791,6 +791,13 @@ def _group(e) -> int:
 # record is missing). It wants a list, fails, keeps the record whole and asks for an update (its on_load_post).
 NEWER = 2
 
+# The fields #637 gave the records -> whether a value is one this version writes there (replay)
+_WRITTEN = {
+    "last": lambda v: v is None or type(v) is str and v.isdecimal() and len(v) == 6,
+    "lost": lambda v: type(v) is dict and all(type(at) is int for at in v.values()),
+    **dict.fromkeys(("had", "no", "after"), lambda v: type(v) is int),
+    **dict.fromkeys(("left", "alone"), lambda v: v is True)}
+
 
 def replay(reg, records: list) -> int:
     """Apply journal records after the last SAVE onto reg. Returns records applied.
@@ -827,6 +834,8 @@ def replay(reg, records: list) -> int:
     - The steps of one operation in several histories are one global position (extra "op"). When one
       of them is left out, the others go too, with what follows them, so the global timeline never
       plays half an operation.
+    A changed record can have anything in these fields: what no Hindsight writes there reads as a missing record
+    (``_WRITTEN``), and what is there plays.
     A META record with "resync" and no history (written when a recovered file is opened) says that the
     session went on from the recovered state, so all of this bookkeeping starts again there.
     Records carry the id of the session that wrote them ("s"). The session named by the last SAVE (or a
@@ -1015,6 +1024,9 @@ def replay(reg, records: list) -> int:
     applied = 0
     for rtype, header, payload in records[start:]:
         header = header or {}
+        odd = [k for k, ok in _WRITTEN.items() if k in header and not ok(header[k])]
+        if odd:                     # a changed record: read without them, and told like a missing one (#637)
+            header = {k: 0 if k in odd else v for k, v in header.items() if k == "had" or k not in odd}
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
             first_version()
@@ -1027,6 +1039,8 @@ def replay(reg, records: list) -> int:
             owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
             last = 0
             resync()
+        if odd:
+            missing, known = missing + 1, True
         if "last" in header:
             last = inf if header["last"] is None else int(header["last"])       # None: cut short, so there is one
             continue

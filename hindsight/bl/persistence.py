@@ -222,7 +222,7 @@ def _others_steps(p: str) -> bool:
 
 
 def _was_left(recs) -> bool:
-    return recs[-1][0] == "META" and bool(recs[-1][1].get("left"))
+    return recs[-1][0] == "META" and recs[-1][1].get("left") is True
 
 
 def current_journal():

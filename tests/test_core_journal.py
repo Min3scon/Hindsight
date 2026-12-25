@@ -895,6 +895,54 @@ def test_a_missing_record_ends_only_what_stands_on_it():
     assert on == [1, 2, 3, 4, 5, 6, 9, 10], on
 
 
+def test_a_field_of_a_wrong_type_costs_no_step():
+    """#637: a changed record. A value no Hindsight writes there reads as "some steps are missing": everything there is plays and it is told."""
+    from hindsight.core.persist import replay
+    six, seven = _numbered(6, 5, 1, 5), _numbered(7, 6, 2, 6)
+
+    def on(rec, **field):
+        return rec[0], dict(rec[1], **field), rec[2]
+    places = {
+        "last": lambda v: [("META", {"last": v}, b""), six, seven],
+        "had": lambda v: [six, ("META", {"resync": True, "s": "s2", "had": v}, b""), _numbered(7, 6, 1, 6, s="s2")],
+        "had, a branch": lambda v: [_numbered(6, 2, 1, 2), ("META", {"resync": True, "s": "s2", "had": v}, b""),
+                                    ("META", {"hist": "H1", "branch": True, "members": 2, "s": "s2"}, b""), _numbered(7, 3, 1, 6, s="s2")],
+        "no": lambda v: [on(six, no=v), seven],
+        "after": lambda v: [six, on(seven, after=v)],
+        "lost": lambda v: [six, on(seven, lost=v)],
+        "from": lambda v: [six, on(seven, **{"from": v})],
+        "s": lambda v: [six, ("META", {"resync": True, "s": v, "had": 1}, b""), _numbered(7, 6, 1, 6, s=v)],
+        "left": lambda v: [_numbered(6, 2, 1, 2), _numbered(7, 3, 2, 6), ("META", {"left": v}, b"")],
+        "script": lambda v: [six, seven, ("META", {"left": True, "script": v}, b"")],
+        "alone": lambda v: [six, seven, ("TRUNC", {"hist": "H1", "keep": 6, "after": 6, "s": "s1", "no": 3, "alone": v}, b"")],
+        "stuck": lambda v: [six, seven, ("META", {"hist": "H1", "stuck": v}, b"")],
+        "branch": lambda v: [six, seven, ("META", {"hist": "H1", "branch": v, "members": 2}, b"")]}
+    right = {"last": (None, "000002"), "lost": ({"H1": -1}, {})}
+    quiet = {"from", "s", "script", "stuck", "branch"}      # these raise nothing: compared, or only yes or no
+    values = ([1], [], {}, {"a": "b"}, {"H1": "x"}, {"H1": [1]}, {"H1": None}, "x", "", "1" * 5000, "\u00b2", 1.5, True, False, None,
+              json.loads("1e999"), json.loads("NaN"))
+    wrong, n = [], 0
+    for name, records in places.items():
+        for v in values:
+            if v in right.get(name, ()) or name in ("left", "alone") and v is True or name == "s" and v != v:
+                continue
+            n += 1
+            reg, h = _saved_history(5, 5)
+            reg.save_id = "X"
+            try:
+                replay(reg, [("SAVE", {"save_id": "X", "s": "s1"}, b""), *records(v)])
+            except Exception as e:
+                wrong.append(f"{name} {str(v)[:20]!r}: {e!r}"[:150])
+                continue
+            got = [e.seq for e in (h.branch or (0, h.entries))[1]]
+            if got != ([1, 2, 6, 7] if name in ("left", "had, a branch") else [1, 2, 3, 4, 5, 6, 7]):
+                wrong.append(f"{name} {str(v)[:20]!r}: steps {got}")
+            elif name not in quiet and not reg.replay_report["stopped"]:
+                wrong.append(f"{name} {str(v)[:20]!r}: not told")
+    print(f"RESULT {n - len(wrong)} of {n} wrong types safe")
+    assert not wrong, "\n".join(wrong)
+
+
 def test_steps_after_a_missing_drop_are_kept():
     """#637: Delete earlier steps took three away and its record is missing: the next steps count from the new start and stand on step 5."""
     got = _replayed(_numbered(6, 2, 2, 5), _numbered(7, 3, 3, 6))
@@ -1137,6 +1185,7 @@ TESTS = [
     test_replay_after_save,
     test_replay_semantics,
     test_a_missing_record_ends_only_what_stands_on_it,
+    test_a_field_of_a_wrong_type_costs_no_step,
     test_steps_after_a_missing_drop_are_kept,
     test_a_session_takes_over_a_record_only_at_the_same_save,
     test_replay_keeps_the_saved_state_through_drops,
