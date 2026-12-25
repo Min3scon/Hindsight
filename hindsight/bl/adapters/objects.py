@@ -30,15 +30,6 @@ from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
 
-def place(idb) -> dict:
-    out = {}
-    if kind_on("collections"):
-        out["collections"] = sorted(_coll_ref(c) for c in users_collection(idb))
-    if kind_on("visibility"):
-        out["hide"] = _hidden(idb)      # D56: per view layer, not only the one the window shows
-    return out
-
-
 class ObjectAdapter(Adapter):
     """Object data that isn't a plain property: the collections it is in, its view-layer hide state
     (the eye in the outliner) and its constraint stack."""
@@ -46,7 +37,11 @@ class ObjectAdapter(Adapter):
     id_types = ("Object",)
 
     def capture(self, idb) -> dict:
-        out = place(idb)
+        out = {}
+        if kind_on("collections"):
+            out["collections"] = sorted(_coll_ref(c) for c in users_collection(idb))
+        if kind_on("visibility"):
+            out["hide"] = _hidden(idb)      # D56: per view layer, not only the one the window shows
         if kind_on("constraints"):
             anim = animated_paths(idb)
             out["constraints"] = [{"type": c.type, "name": c.name, "values": struct_values(c, anim=anim)}

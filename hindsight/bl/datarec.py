@@ -1777,22 +1777,23 @@ def resolve_missing_refs() -> None:
     adapters.drop_recreated_orphans()
 
 
-def unrecorded(uids) -> dict:
+def unrecorded(uids, before=None) -> dict:
     """#793: uid -> {(adapter, path): (recorded, now)} that differs: all of what a jump moves (uids), what waits for a look and
     the scenes; if it moves a scene, also where every object is and is hidden (reading all of them is 4 times the jump)."""
-    out = {}
+    out, A = {}, adapters.objects
     with idmap.frame():
+        tracked, full = tracked_uids(), {*uids, *_DIRTY, *map(idmap.uid_of, bpy.data.scenes)}
         wide = not all(isinstance(idmap.find(u), bpy.types.Object) for u in uids)
-        full = {*uids, *_DIRTY, *map(idmap.uid_of, bpy.data.scenes)}
-        for u in tracked_uids() if wide else tracked_uids() & full:
+        if wide and before is not None and tracked - before.keys():
+            full |= tracked - before.keys()     # brought back by the jump; a pose has its bones once evaluated
+            bpy.context.view_layer.update()
+        for u in tracked if wide else tracked & full:
             idb, st = idmap.find(u), _rt()._STATES.get(u)
             if idb is None or st is None or not st.values or is_linked(idb):
                 continue
-            if u in full:
-                out[u] = _diff(st.values, capture(idb))
-            else:
-                now = {("object", p): v for p, v in adapters.objects.place(idb).items()}
-                out[u] = {k: (st.values.get(k, MISSING), v) for k, v in now.items() if st.values.get(k, MISSING) != v}
+            old, now = st.values, capture(idb) if u in full else {
+                ("object", "collections"): sorted(map(A._coll_ref, A.users_collection(idb))), ("object", "hide"): A._hidden(idb)}
+            out[u] = _diff(old if u in full else {k: old.get(k, v) for k, v in now.items()}, now)
     return out
 
 
@@ -1801,7 +1802,7 @@ def settle_jump(uids, before: dict) -> None:
     step that cuts every step ahead. What differed before the jump is the person's and stays."""
     adapters.forget_loose_groups()
     adapters.forget_loose_data()
-    for u, diff in unrecorded(uids).items():
+    for u, diff in unrecorded(uids, before).items():
         rest = {k: v for k, (_was, v) in diff.items() if k not in before.get(u, ())}
         for k, v in rest.items():
             _state(u).values.pop(k, None)
