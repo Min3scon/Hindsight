@@ -643,12 +643,16 @@ namespace Hindsight.Editor
 
         /// <summary>The known objects under <paramref name="key"/> (an object ID or a scene's root key) that
         /// Unity has destroyed, with their known descendants.</summary>
+        /// <summary>Deleted, or moved into another scene.</summary>
+        private static bool IsGone(ObjectSnapshot snapshot)
+            => snapshot.Target == null || SceneIdOf(snapshot.Target.scene) != snapshot.SceneId;
+
         private static void CollectDestroyedFrom(SessionId instanceId, List<ObjectSnapshot> gone, HashSet<string> visited, bool throughLive)
         {
             if (!objectIds.TryGetValue(instanceId, out string objectId) || !visited.Add(objectId)
                 || !knownObjects.TryGetValue(objectId, out ObjectSnapshot snapshot)) return;
-            if (snapshot.Target == null) gone.Add(snapshot);
-            if (snapshot.Target == null || throughLive) CollectDestroyed(objectId, gone, visited, throughLive);
+            if (IsGone(snapshot)) gone.Add(snapshot);
+            if (IsGone(snapshot) || throughLive) CollectDestroyed(objectId, gone, visited, throughLive);
         }
 
         private static void CollectDestroyed(string key, List<ObjectSnapshot> gone, HashSet<string> visited, bool throughLive)
@@ -657,8 +661,8 @@ namespace Hindsight.Editor
             foreach (string childId in children)
             {
                 if (!visited.Add(childId) || !knownObjects.TryGetValue(childId, out ObjectSnapshot child)) continue;
-                if (child.Target == null) gone.Add(child);
-                if (child.Target == null || throughLive) CollectDestroyed(childId, gone, visited, throughLive);
+                if (IsGone(child)) gone.Add(child);
+                if (IsGone(child) || throughLive) CollectDestroyed(childId, gone, visited, throughLive);
             }
         }
 
@@ -924,7 +928,7 @@ namespace Hindsight.Editor
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy); return IsCaptureScene(hierarchy.scene);
                 case ObjectChangeKind.ChangeGameObjectParent:
-                    stream.GetChangeGameObjectParentEvent(i, out var parent); return IsCaptureScene(parent.newScene);
+                    stream.GetChangeGameObjectParentEvent(i, out var parent); return IsCaptureScene(parent.newScene) || IsCaptureScene(parent.previousScene);
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs); return IsCaptureScene(prefabs.scene);
                 case ObjectChangeKind.ChangeChildrenOrder:
@@ -963,7 +967,13 @@ namespace Hindsight.Editor
                     break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
-                    if (IsCaptureScene(parent.newScene) && !Adopted(SessionId.Of(parent))) dirtyObjects.Add(SessionId.Of(parent));
+                    if (parent.previousScene != parent.newScene)
+                    {
+                        // Dragged into another open scene: it is gone from the one it left (#662).
+                        destroyedRoots.Add(SessionId.Of(parent));
+                        if (IsCaptureScene(parent.newScene)) createdRoots.Add(SessionId.Of(parent));
+                    }
+                    else if (IsCaptureScene(parent.newScene) && !Adopted(SessionId.Of(parent))) dirtyObjects.Add(SessionId.Of(parent));
                     break;
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
@@ -1305,11 +1315,23 @@ namespace Hindsight.Editor
                 foreach (ObjectSnapshot snapshot in gone)
                 {
                     RemoveKnown(snapshot);
-                    if (!goneIn.TryGetValue(snapshot.SceneId, out StringBuilder ids))
-                        goneIn[snapshot.SceneId] = ids = new StringBuilder(SessionState.GetString(GoneKey + snapshot.SceneId, string.Empty));
-                    ids.Append(snapshot.InstanceId).Append(',');
-                    // Unity's undo or redo brings it back as the same instance, also after a script reload emptied objectIds (#522).
-                    SessionState.SetString(RestoredKey + snapshot.InstanceId, snapshot.ObjectId);
+                    if (snapshot.Target != null)
+                    {
+                        // Moved: the other scene gives it an ID of its own; if it comes back here, it has this one again.
+                        SessionState.EraseString(RestoredKey + snapshot.InstanceId);
+                        SessionState.SetString("Hindsight.ObjectSession." + snapshot.SceneId + "." + snapshot.InstanceId, snapshot.ObjectId);
+                        ephemeralIdentities.Remove(snapshot.InstanceId);
+                        restoredObjects.Remove(snapshot.InstanceId);
+                        objectIds.Remove(snapshot.InstanceId);
+                    }
+                    else
+                    {
+                        if (!goneIn.TryGetValue(snapshot.SceneId, out StringBuilder ids))
+                            goneIn[snapshot.SceneId] = ids = new StringBuilder(SessionState.GetString(GoneKey + snapshot.SceneId, string.Empty));
+                        ids.Append(snapshot.InstanceId).Append(',');
+                        // Unity's undo or redo brings it back as the same instance, also after a script reload emptied objectIds (#522).
+                        SessionState.SetString(RestoredKey + snapshot.InstanceId, snapshot.ObjectId);
+                    }
                     var deleted = new ObjectChange
                     {
                         ObjectId = snapshot.ObjectId, Type = ObjectChangeType.Deleted, Before = ToState(snapshot),
