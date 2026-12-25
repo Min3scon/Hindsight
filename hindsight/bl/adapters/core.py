@@ -129,6 +129,26 @@ def animated_slots(idb) -> dict:
     return out
 
 
+def on_curve(idb, path: str, v) -> set:
+    """The items of a value that are what the F-curves of the action played give at the scene's frame (#723)."""
+    ad, out, items = idb.animation_data, set(), v if isinstance(v, list) else [v]
+    # shortcut: what NLA strips give isn't worked out (evaluate has no strips), when a keyed strip is reported
+    for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad.action is not None else ():
+        i = f.array_index
+        if f.data_path == path and _live(f) and i < len(items) and isinstance(items[i], (int, float)):
+            y = f.evaluate(bpy.context.scene.frame_current_final)
+            if isinstance(items[i], int):                   # as Blender sets a switch or a whole number
+                y = y > 0.999999 if isinstance(items[i], bool) else int(y)
+            if math.isclose(items[i], y, rel_tol=1e-6, abs_tol=1e-6):
+                out.add(i)
+    return out
+
+
+class Keyed(dict):
+    """A record with values that their curves give now. `marked`: the same record with ANIMATED for those."""
+    marked = None
+
+
 def animated_paths(idb) -> dict:
     """RNA paths an animation, an NLA strip or a driver sets on this datablock -> which items of them.
     Their values change with the frame, not with the user (Tier 4 records the animation itself)."""
@@ -248,7 +268,7 @@ def put_each(items, put, failed) -> None:
 def same(a, b) -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
     equals the same NaN), lists element by element, everything else by type and value."""
-    if type(a) is not type(b):
+    if type(a) is not type(b) and not (isinstance(a, dict) and isinstance(b, dict)):
         return False
     if isinstance(a, float):
         return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
@@ -351,6 +371,7 @@ class Adapter:
 
 def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
+    b = getattr(b, "marked", b)         # what its curve gives now is nobody's change (#723)
     if a == ANIMATED or b == ANIMATED or same(a, b):
         return False
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():

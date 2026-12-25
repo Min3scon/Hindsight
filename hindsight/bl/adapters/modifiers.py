@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from ...core.types import MISSING
 from .. import idmap
-from .core import ANIMATED, refused, _UI_PROPS, animated_paths, driven_slots, set_struct_values, struct_values, without_driven
+from .core import ANIMATED, refused, _UI_PROPS, animated_paths, driven_slots, on_curve, Keyed, set_struct_values, struct_values, without_driven
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props
@@ -48,10 +48,31 @@ def modifier_values(ob) -> dict:
             pr = _particles(m)
             if pr is not None:
                 rec["particles"] = {"seed": pr["seed"], "settings": pr["settings"]}
-            out[MOD_PREFIX + m.name] = rec
+            out[MOD_PREFIX + m.name] = _keyed(ob, m, rec, anim) if anim else rec
         except Exception:
             continue
     return out
+
+
+def _keyed(ob, m, rec: dict, anim) -> dict:
+    """The record, Keyed where a curve gives a Bevel's width or a Geometry Nodes input at this frame."""
+    base, marked = m.path_from_id(), dict(rec)
+    for k in ("width", "width_pct") if m.type == "BEVEL" else ():       # (one number under two names)
+        if f"{base}.{k}" in anim and on_curve(ob, f"{base}.{k}", m.width):
+            marked["values"] = {**rec["values"], "width": ANIMATED, "width_pct": ANIMATED}
+    for k, v in rec.get("custom", {}).items():
+        p = f'{base}["{bpy.utils.escape_identifier(k)}"]'
+        if p in anim and (on := on_curve(ob, p, v)):
+            marked["custom"] = {**marked["custom"], k: without_driven(v, on)}
+    for k, r in (rec.get("gn") or {}).items():
+        p = f"{base}.properties.inputs.{k}.value"
+        if p in anim and "value" in r and (on := on_curve(ob, p, r["value"])):
+            marked["gn"] = {**marked["gn"], k: {**r, "value": without_driven(r["value"], on)}}
+    if marked == rec:
+        return rec
+    rec = Keyed(rec)
+    rec.marked = marked
+    return rec
 
 
 def write_modifiers(ob, values: dict, recorded=None) -> None:
