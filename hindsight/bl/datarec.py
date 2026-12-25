@@ -979,17 +979,21 @@ def _fast_diff_ok() -> bool:
     return True
 
 
-_GIVEN_BACK: set = set()     # (datablock, key) of values a driver gave back by breaking (_driver_broke)
+_LEFT: dict = {}     # datablock -> {key: what a driver of it that broke by itself left there}
 
 
-def _driver_broke(uid: str, st, hidden: dict) -> None:
-    """A driver that breaks by itself (what it reads became 0) gives its value back and nobody changed the driver: what
-    Blender shows is the known value now, in no step, and the next change of it is the person's. The same when it runs
-    again. Not for a number no driver gave back: a step from before #715 lacks it, the jump takes it from here."""
+def _driver_broke(uid: str, st, changes: dict, hidden: dict) -> None:
+    """Whose a value is, the record says: ANIMATED the driver's, a number the person's. A driver that breaks by itself or
+    runs again is no step, another value than it left is. (A number no driver gave back is of a file from before #715.)"""
     for k, (a, b) in hidden.items():
-        if (uid, k) in _GIVEN_BACK or adapters.ANIMATED in repr(a):
-            _GIVEN_BACK.add((uid, k))
-            st.values[k] = b
+        left = _LEFT.setdefault(uid, {})
+        was, now = (repr(v).count(adapters.ANIMATED) for v in (a, b))
+        if k in left and now <= was and adapters.ADAPTERS[k[0]].changed(k[1], left[k], b):
+            changes[k], left[k] = (a, b), a
+        elif k in left or now < was:
+            left[k] = b
+            if now > was:
+                st.values[k] = b
 
 
 def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
@@ -1200,7 +1204,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = capture(idb)
             hidden = {}
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
-            _driver_broke(uid, st, hidden)
+            _driver_broke(uid, st, changes, hidden)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1521,11 +1525,23 @@ def let_drivers_run() -> None:
     """The end of a jump that wrote keyframes or drivers. A step made before #681 or #715 doesn't hold the value its
     driver took over: what the driver left is no change the person made, so the value goes back to the last one
     recorded. Blender runs a broken driver once before it calls it invalid, and that writes 0 (#715): first let it,
-    once for all of them."""
+    once for all of them. One that broke by itself runs again where the value is the driver's."""
+    again = []
+    for uid, left in _LEFT.items():
+        st = _rt()._STATES.get(uid)
+        if st is not None:
+            _PLAYED[uid] = (st, True)
+            again += [idmap.find(u) for k in left if adapters.ANIMATED in repr(st.values.get(k))
+                      for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = sorted(_PLAYED.items(), key=lambda kv: kv[1][1])
     _PLAYED.clear()
     ran = False
     with _rt().suspended():
+        for x in again:
+            again += filter(None, (getattr(x, n, None) for n in ("data", "shape_keys", "node_tree", "world")))
+            for f in getattr(getattr(x, "animation_data", None), "drivers", ()):
+                if not f.driver.is_valid:       # (Blender tries it again only when it is set)
+                    f.driver.expression = f.driver.expression
         for uid, (st, driver) in played:
             if driver and not ran:      # (only then, and after the others: else 4.2 plays the keyframes over them)
                 ran = True
@@ -1534,9 +1550,12 @@ def let_drivers_run() -> None:
             idb = idmap.find(uid)
             if idb is None:
                 continue
-            back = {}
-            for (aid, p), (a, b) in _diff(st.values, capture(idb, ("rna", "object"))).items():
-                if aid in ("rna", "object") and MISSING not in (a, b):
+            back, left = {}, _LEFT.get(uid, {})
+            aids = {"rna", "object", *(k[0] for k in left)}
+            new = capture(idb, aids)
+            left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
+            for (aid, p), (a, b) in _diff(st.values, new).items():
+                if aid in aids and MISSING not in (a, b):
                     back.setdefault(aid, {})[p] = a
             for aid, vals in back.items():
                 try:
@@ -2208,6 +2227,7 @@ def forget() -> None:
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
+    _LEFT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()
