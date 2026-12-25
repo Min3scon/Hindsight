@@ -253,7 +253,8 @@ def test_global_timeline_is_built_once_until_it_changes():
         H.fake_stroke(b, 60)
         assert H.commit(b) is not None
         assert shown() == fresh()
-        runtime.delete_past(C, a)                    # steps dropped from the start
+        runtime.goto(C, 3)                           # the stroke on b left a's undone steps before it (#532)
+        assert runtime.delete_past(C, a) == 2        # steps dropped from the start
         assert shown() == fresh()
         H.enter(b, "OBJECT")                         # an object excluded by Collection Filtering
         sh = C.scene.hindsight

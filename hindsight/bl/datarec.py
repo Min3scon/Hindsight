@@ -1465,6 +1465,10 @@ def leave_undone(steps: list) -> None:
         _LEAVING[0] = True
         try:
             _commit("Undo", back, True)
+            for u in back:              # a mesh recorded only by its strokes: _commit looks at tracked objects alone
+                ob, h = idmap.find(u), reg.history_for(u)
+                if ob is not None and h is not None and u in h.loose:
+                    rt.commit(ob, "Undo")
         finally:
             _LEAVING[0], rt.OP_GROUP[0] = False, was
 

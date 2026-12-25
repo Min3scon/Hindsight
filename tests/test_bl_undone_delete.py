@@ -165,6 +165,30 @@ def test_a_stroke_after_an_undone_delete():
         last_is_the_screen(d)
 
 
+def test_a_stroke_after_undone_strokes_on_another_mesh():
+    """With Record everything off too: what the slider shows last is what was on screen after the stroke"""
+    H.fresh()
+    a, b = (H.make_mesh(300, name=n, location=(x, 0, 0)) for n, x in (("A", -2), ("B", 2)))
+    runtime.set_global(C, True)
+    try:
+        for i, ob in enumerate((a, b, a, b, a, a)):
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, i)
+            assert H.commit(ob) is not None
+        runtime.goto(C, 3)
+        H.enter(b, "SCULPT")
+        H.fake_stroke(b, 60)
+        assert H.commit(b) is not None
+        look = lambda: [[tuple(v.co) for v in o.data.vertices] for o in (a, b)]       # noqa: E731
+        now, end = look(), size()
+        assert runtime._gpos(runtime._visible_uids(), runtime._groups(runtime._visible_uids())) == end == 6
+        go(0, True)
+        go(end, True)
+        assert look() == now, "the last position is not what was on screen"
+    finally:
+        runtime.set_global(C, False)
+
+
 def undone_then_changed(prepare, delete, undo, change, names=("Ball",), saved=False, everywhere=True):
     """Something deleted by mistake, brought back, worked on: that work is the last position, and at every one of its own"""
     with desk(*names) as d:
