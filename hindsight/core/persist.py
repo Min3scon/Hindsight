@@ -872,6 +872,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch, its deleted steps), not taken when the file was opened
     before = {}      # uid -> (members, view, branch, skew) before the join that is being read; "torn": it did begin (#639)
+    apart = set()    # histories whose join was taken back: what the session wrote of its members since is of the joined one
     number, missing = 0, 0      # of the last STEP, DROP or RESET; how many are missing that no writer knew of
     known = False    # a record since then said "lost": the next number left out is that one
     unsure = set()   # histories a missing record may have changed: what stands on their start may not fit
@@ -935,6 +936,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         left_ops.update(_group(e) for e in new)
         for u in ids - {uid}:
             stopped.setdefault(u, 0)
+        apart.update(ids)
         before.clear()
         joined.clear()
 
@@ -980,7 +982,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         settle_all()
         for u in filed:
             gone[u] = skew.get(u, 0)
-        skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); unsure.clear()
+        skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); unsure.clear(); apart.clear()
         for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
             offered[u] = (at, view(reg.histories[u]), gone.pop(u))
             show(reg.histories[u], v)
@@ -1198,10 +1200,11 @@ def replay(reg, records: list, follow: bool = True) -> int:
             if header.get("members") is not None:
                 if not header["members"] and uid in before:
                     before["torn"] = True
-                h.members = list(header["members"])
-                known_members[uid] = list(h.members)
-                for m in h.members:
-                    reg.by_object[m] = uid
+                if uid not in apart:
+                    h.members = list(header["members"])
+                    known_members[uid] = list(h.members)
+                    for m in h.members:
+                        reg.by_object[m] = uid
             if "enabled" in header:
                 h.enabled = bool(header["enabled"])
             if "morph_target" in header and uid not in stopped:
