@@ -1491,7 +1491,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             # A step made before #681 or #715 doesn't hold the value its driver took over: what the driver left is no
-            # change the person made, so the value goes back to the last one recorded
+            # change the person made, so the value goes back to the last one recorded. Blender runs a broken driver once
+            # before it calls it invalid, and that writes 0 (#715): first let it
+            with contextlib.suppress(Exception):
+                bpy.context.view_layer.update()
             back = {}
             for (aid, p), (a, b) in _diff(st.values, capture(idb)).items():
                 if aid in ("rna", "object") and MISSING not in (a, b):
