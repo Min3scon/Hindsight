@@ -3,9 +3,10 @@ it the value is what it was. On each kind of property, with an object's own hist
 and opening the file in between."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
+from unittest import mock
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, idmap, prefs, runtime
+from hindsight.bl import adapters, datarec, idmap, prefs, runtime
 
 C, D = bpy.context, bpy.data
 A = lambda: D.objects["A"]
@@ -67,7 +68,6 @@ def drivers(idb):
 
 
 def fcurves(idb):
-    from hindsight.bl import adapters
     ad = idb.animation_data
     return [(f.data_path, f.array_index, [tuple(k.co) for k in f.keyframe_points])
             for f in adapters._fcurves(ad.action, getattr(ad, "action_slot", None))] if ad and ad.action else []
@@ -292,6 +292,26 @@ def test_a_step_from_before_681_is_not_cut():
     assert not s.wrong, s.wrong
 
 
+def test_a_modifier_with_a_keyframe_keeps_what_its_driver_left():
+    """4.2 too, walked, saved and opened: the value is recorded, and following the keyframe again would put the keyframe's there."""
+    s = Session("modifier", False)
+    keyed(s)
+    s.walk()
+    s.reopen(4)
+    s.walk("opened, ")
+    bad = [w for w in s.wrong if w.startswith("opened, 3:")]     # 4.2: other places are wrong, #694
+    assert not bad, bad
+
+
+def test_a_step_with_a_driver_holds_no_value_that_stayed():
+    """An adapter that compares in its own way sends every value through _diff."""
+    s = Session("one axis", False)
+    with mock.patch.object(datarec, "_fast_diff_ok", lambda: False):
+        s.do("Add Driver", lambda: add(s.name))
+    stayed = [(r.adapter, p) for r in s.history().step(0).records for p, ch in r.changes.items() if adapters.same(*ch)]
+    assert not stayed, stayed
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["rows"]:       # in the Blender binary argv holds its own arguments
         for label, wrong in rows(sys.argv[2:]):
@@ -300,6 +320,7 @@ if __name__ == "__main__":
         os._exit(0)
     for test in (test_a_driver_that_is_the_last_step, test_a_driver_changed_muted_and_removed,
                  test_a_driver_on_a_keyed_channel, test_a_driver_whose_source_is_deleted,
-                 test_a_step_from_before_681_is_not_cut):
+                 test_a_step_from_before_681_is_not_cut, test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
+                 test_a_step_with_a_driver_holds_no_value_that_stayed):
         H.run(test)
     H.finish()
