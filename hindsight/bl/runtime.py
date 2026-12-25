@@ -1092,7 +1092,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 # Never throw the stroke away and never cut that many steps: it goes after the last one.
                 _DYN_LAST[uid] = was
                 for x in _REG.all() if use_global(bpy.context) else [h]:
-                    x.waits = x.enabled and x.future_count() > 0
+                    if x.enabled and x.future_count() and not x.waits:
+                        x.waits = x.entries[x.cursor]     # if they can't be played now, the change goes after them later
                 if not after_recovered(h, label, True):
                     return None
                 log.info(KEPT_LATER_TEXT.format(n=fut))

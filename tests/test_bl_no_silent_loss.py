@@ -135,6 +135,41 @@ def test_sculpt_after_going_back_over_many_steps_with_global_history():
             H.assert_same(H.snapshot(o), w, f"position {i}, {o.name}")
 
 
+def test_sculpt_after_going_back_when_memory_is_short():
+    """The later steps can't be played right now: the stroke stays on the mesh, they are marked as steps that wait (a save
+    keeps that), and with memory back the stroke is the last step."""
+    H.fresh()
+    ob = H.make_mesh(1500, name="Cube")
+    H.enter(ob, "SCULPT")
+    for s in range(12):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+    last = H.snapshot(ob)
+    runtime.goto(C, 1)
+    h = runtime.history_of(ob)
+    H.fake_stroke(ob, 700, n=60)
+    done = H.snapshot(ob)
+
+    def short(*a, **k):
+        raise MemoryError("planted")
+    h.goto = short
+    try:
+        runtime.commit(ob)
+        raise AssertionError("the planted fault was not reached")
+    except MemoryError:
+        pass
+    finally:
+        del h.goto
+    H.assert_same(H.snapshot(ob), done, "the stroke stays on the mesh")
+    assert (h.cursor, len(h.entries), h.waits_at()) == (1, 12, 1), (h.cursor, len(h.entries), h.waits_at())
+    assert runtime.commit(ob) is not None
+    assert (h.cursor, len(h.entries), h.waits) == (13, 13, False), (h.cursor, len(h.entries), h.waits)
+    runtime.goto(C, 12)
+    H.assert_same(H.snapshot(ob), last, "the last of the later steps")
+    runtime.goto(C, 13)
+    H.assert_same(H.snapshot(ob), done, "the stroke")
+
+
 def test_save_while_paused():
     ob, h, states = paused_in_the_middle(4, 1)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "paused.blend"))
@@ -190,6 +225,7 @@ if __name__ == "__main__":
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
               test_delete_earlier_steps_asks, test_sculpt_after_going_back_over_many_steps,
               test_sculpt_after_going_back_over_exactly_ten_steps, test_sculpt_after_going_back_to_the_start_and_a_save,
-              test_sculpt_after_going_back_over_many_steps_with_global_history):
+              test_sculpt_after_going_back_over_many_steps_with_global_history,
+              test_sculpt_after_going_back_when_memory_is_short):
         H.run(t)
     H.finish()
