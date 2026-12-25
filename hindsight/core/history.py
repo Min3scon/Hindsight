@@ -200,7 +200,8 @@ class History:
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
         self.stood = None       # persist.replay: the step it stood on when the session crashed (#671)
         self.branch = None      # (position, entries, morph target, unknown) the session went on with below the file's state (#637)
-        self.gone = 0           # how many of the oldest steps couldn't be read from the file (persist._put_history)
+        self.gone = 0           # how many of the file's steps lie below the first one here: unreadable, deleted or cleared
+        self.below = 0          # the number of the step deleted or cleared last, right below the first one here; 0: none
         self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
@@ -295,6 +296,7 @@ class History:
         n = max(0, min(int(n), len(self.entries)))
         if n == 0:
             return 0
+        self.gone, self.below = self.gone + n, self.entries[n - 1].seq
         del self.entries[:n]
         self.cursor = max(0, self.cursor - n)
         if self.morph_target is not None:
@@ -306,6 +308,7 @@ class History:
         return self.drop_oldest(self.cursor)
 
     def reset(self) -> None:
+        self.drop_oldest(self.cursor)
         self.entries = []
         self.cursor = 0
         self.morph_target = None

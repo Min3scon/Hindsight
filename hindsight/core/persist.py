@@ -797,7 +797,7 @@ _WRITTEN = {
     "last": lambda v: v is None or type(v) is str and v.isdecimal() and len(v) == 6,
     "end": lambda v: v in ("0", "1", "2"),
     "lost": lambda v: type(v) is dict and all(type(at) is int for at in v.values()),
-    **dict.fromkeys(("had", "no", "after"), lambda v: type(v) is int),
+    **dict.fromkeys(("had", "no", "after", "under"), lambda v: type(v) is int),
     **dict.fromkeys(("left", "alone"), lambda v: v is True)}
 
 
@@ -829,8 +829,9 @@ def replay(reg, records: list) -> int:
       missing ("lost"; -1: before the first step, -2: where the file's mesh is, 10**9: that a branch was taken), for what no name can tell.
       The disk stayed full: "last" in the META after the SAVE or "resync" of the session has the number of the newest step it couldn't write;
       with "end" 1 or 2 the session was left without saving (2: a script) after that number, and META "left" had no room.
-    - A step made straight on the file's state plays there also when the step it names can't be read from the file any more
-      (``History.gone``); what stands on one of the others that are gone doesn't.
+    - Places are counted in the file: a record says how many of the file's steps lay "under" the first one its session had
+      (unreadable, deleted, cleared), ``History.gone`` how many do now, whenever a step was damaged. A step whose "after" is
+      gone plays only at the lowest place that is here, when that is its own and the step below it was one of the file's.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -897,7 +898,7 @@ def replay(reg, records: list) -> int:
     holes, sure = 0, {}      # times a number was left out; uid -> how many of them can't have changed that history: what
     #                          stands on the start of another may not fit
     waiting = {}     # `offered` as the session that writes now found it
-    adrift = set()   # histories with a step that stands on none that is there: what follows one isn't on the file's state
+    first = reg.next_seq     # the file's own steps have lower numbers
     ended = None     # `left` as "last" says it, for the session `last` is of
     left = None      # the last record of the session that writes now, if it says that it ended without saving
     spot = {}        # uid -> [steps dropped, {step number: its place, those counted}], see place()
@@ -1025,8 +1026,6 @@ def replay(reg, records: list) -> int:
         if left:
             leave()
         skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
-        for h in reg.histories.values():
-            h.gone = 0                          # it counts from what it opened with
         holes = 0
         for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
             offered[u] = (at, view(reg.histories[u]))
@@ -1075,16 +1074,16 @@ def replay(reg, records: list) -> int:
             absorbed.clear()
         for u, at in header.get("lost", {}).items():
             lost[u] = min(at, lost.get(u, at))
+        if "under" in header and uid in reg.histories:
+            skew[uid] = header["under"] - reg.histories[uid].gone
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
         after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
-        if after is not None and (after or at + skew.get(uid, -reg.histories[uid].gone) < 0):
+        if after is not None and (after and at or uid not in lost and sure.get(uid, 0) == holes):
             h = reg.histories[uid]
             n = place(h, after) if after else None
-            if n is None and after and at == h.gone + h.cursor and h.gone and uid not in adrift | filed.keys() and (
-                    sure.get(uid, 0) == holes and uid not in lost):
-                n = h.cursor                         # the step it names was the last of the file's state, and is damaged there
+            if n is None and at + skew.get(uid, 0) == 0 and after < first:
+                n = 0
             if n is None:
-                adrift.add(uid)
                 if uid not in stopped:
                     gaps.add(uid)
                 stopped.setdefault(uid, 0)
@@ -1163,22 +1162,17 @@ def replay(reg, records: list) -> int:
             off_branch(h)
             if uid in stopped:
                 continue
-            gone = max(0, min(int(header.get("n", 0)), h.gone))      # the oldest: those that can't be read from the file
-            h.gone -= gone
-            if uid in skew:
-                skew[uid] += gone
-            k = skew.get(uid, 0)
-            n = max(0, min(int(header.get("n", 0)) - gone, len(h.entries) - k))
+            n = skew.get(uid, 0) + (0 if "under" in header else int(header.get("n", 0)))      # "under" counts them already
+            n = max(0, min(n, len(h.entries)))
             d = min(n, h.cursor)                     # only steps before the saved state may go
             mt = h.morph_target
             if d:
                 h.drop_oldest(d)
                 if uid in spot:
                     spot[uid][0] += d
-            if mt is not None and mt - k < n:
+            if mt is not None and mt < n:
                 h.morph_target = None                # the session dropped its morph target
-            if n > d:
-                skew[uid] = k + n - d
+            skew[uid] = n - d
             if uid in live:
                 live[uid] = max(0, live[uid] - d)
             _clamp_hist(h)
@@ -1188,8 +1182,10 @@ def replay(reg, records: list) -> int:
             h = get_hist(uid)
             settle(h)
             off_branch(h)
-            clean = uid not in stopped and not skew.get(uid)
             at = header.get("at")
+            if at is not None and "under" in header:
+                skew[uid] -= int(at)             # as it was before the clear
+            clean = uid not in stopped and not skew.get(uid)
             where = live.get(uid, h.cursor) if at is None else int(at) + skew.get(uid, 0)
             for i, e in enumerate(h.entries):
                 home[e.seq] = (i < h.cursor, clean)
@@ -1211,7 +1207,7 @@ def replay(reg, records: list) -> int:
                     rec = reg.saved.get(m)
                     reg.saved[m] = dict(rec, mesh=fp) if isinstance(rec, dict) else {"mesh": fp}
             h.entries = []
-            h.cursor = h.gone = 0
+            h.cursor, h.gone = 0, header.get("under", 0)
             h.morph_target = None
             spot.pop(uid, None)
             skew.pop(uid, None)

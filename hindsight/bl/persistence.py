@@ -503,9 +503,11 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     if rtype in ("STEP", "DROP", "RESET"):
         _J["no"] += 1
         header["no"] = _J["no"]                 # a number left out: that record is missing
-    if rtype in ("STEP", "TRUNC") and (h := runtime.reg().histories.get(header["hist"])) is not None:
-        at = header["at" if rtype == "STEP" else "keep"]
-        header["after"] = h.entries[at - 1].seq if at else 0        # the step it stands on (core.persist.replay)
+    if (h := runtime.reg().histories.get(header.get("hist"))) is not None:
+        header["under"] = h.gone                # where its places start in the file (core.persist.replay)
+        if rtype in ("STEP", "TRUNC"):
+            at = header["at" if rtype == "STEP" else "keep"]
+            header["after"] = h.entries[at - 1].seq if at else h.below      # the step it stands on
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
@@ -562,6 +564,8 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     j.append("SAVE", header)
     j.flush(fsync=True)
     j.room_for_last()
+    for h in runtime.reg().all():
+        h.gone = h.below = 0        # the file starts with its first step now
     _J["lost"].clear()
     _J["no"], _J["from"] = 0, None
 
