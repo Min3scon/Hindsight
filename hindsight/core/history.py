@@ -30,10 +30,11 @@ class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "sums", "at")
+    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "sums", "at", "mesh")
 
-    def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
+    def __init__(self, counts: dict, arrays: dict, values: dict | None = None, mesh: int | None = None):
         self.counts = dict(counts)
+        self.mesh = mesh              # #655: session_uid of the mesh it was read from (None: not known)
         self._arrays = dict(arrays)   # key -> flat native array, not copied: read-only where a step holds it (_ensure)
         self._topo = None             # R069: {topology key: topopack.pack_array(...)} while packed
         self.removed = set()          # keys whose attribute must be deleted from the mesh
@@ -45,7 +46,7 @@ class MeshState:
     def copy(self) -> MeshState:
         """Its own channels; the topology, which nothing writes in place, is shared."""
         from .topopack import TOPO_KEYS
-        return MeshState(self.counts, {k: a if k in TOPO_KEYS else a.copy() for k, a in self.arrays.items()}, self.values)
+        return MeshState(self.counts, {k: a if k in TOPO_KEYS else a.copy() for k, a in self.arrays.items()}, self.values, self.mesh)
 
     def checksums(self) -> dict:
         """{key: xxh3-128} of every array; only those written or replaced since the last call are read."""

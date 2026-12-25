@@ -115,6 +115,12 @@ def walk(way, linked, everything, own, drag, mode) -> list:
         a = pos()
         move(p, own, drag, a)
         now = shapes()
+        if not everything and pos() != p:
+            # its own steps are of a mesh the copy no longer uses and no step holds that change: the jump stops and
+            # says so (test_bl_mesh_own); a click then changes nothing, a drag stays at the last place it could show
+            if not drag and (pos() != a or now != seen[a]):
+                bad.append((i, a, p, "stopped, but moved"))
+            p = pos()
         settle()
         if steps() != first:
             return [(i, a, p, "steps", len(first), len(steps()), [v[1] for s, v in steps().items() if s not in first])]

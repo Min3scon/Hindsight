@@ -596,7 +596,7 @@ def refresh_state_any_mode(obj) -> MeshState:
     uid = obj_uid(obj, create=True)
     old = _STATES.get(uid)
     snap = read_mesh_snapshot(obj)
-    st = MeshState(snap.counts, snap.arrays, old.values if old is not None else None)
+    st = MeshState(snap.counts, snap.arrays, old.values if old is not None else None, obj.data.session_uid)
     _STATES[uid] = st
     return st
 
@@ -614,7 +614,7 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
         if dyntopo_active(obj) and not stroke_running():
             _flush_dyntopo(obj)          # D145: the mesh as Dyntopo has it, not as it was last written back
         snap = datarec._AS_IT_CAME.get(uid) or read_mesh_snapshot(obj)
-        st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
+        st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None, obj.data.session_uid)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
     return st
@@ -967,7 +967,7 @@ def _take_mesh(uid, owner) -> None:
     """D104: uid's recorded mesh is its owner's. Its values stay its own: with one table for both, the next step of
     each object took the other's name (#500)."""
     mine, st = _STATES.get(uid), _STATES[owner]
-    new = _STATES[uid] = MeshState(st.counts, st._arrays, mine.values if mine is not None else None)
+    new = _STATES[uid] = MeshState(st.counts, st._arrays, mine.values if mine is not None else None, st.mesh)
     new._topo = st._topo
 
 
@@ -1026,6 +1026,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     st = _STATES.get(uid)
     if st is not None and multires.MR_KEY in st.light and _mr_step is None:
         st = ensure_state(obj, refresh=True)      # the state held a Multires snapshot: read the mesh again
+    if st is not None and st.counts and st.mesh not in (None, obj.data.session_uid) and not is_paused(uid):
+        # #655: a state of another mesh is never compared with this one (that was a step of the whole mesh, and the
+        # undone ones dropped): the change of mesh is recorded first if no step holds it yet, else the mesh is read
+        if uid in datarec.tracked_uids() and OP_GROUP[0] is None and idmap.find(st.values.get(("rna", "data"))) != obj.data:
+            datarec.finish_operation(label or "Change")
+        if _STATES[uid].mesh != obj.data.session_uid:
+            ensure_state(obj, refresh=True, force=True)
+        return None
     if st is None or not st.counts:          # no mesh baseline yet (or data values only)
         ensure_state(obj, refresh=True)
         return None
@@ -1048,7 +1056,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             _NATIVE_PENDING.discard(uid)
             _CAME[uid] = obj.data.as_pointer(), read_mesh_snapshot(obj)
             return None
-        st = MeshState(came[1].counts, came[1].arrays, st.values)
+        st = MeshState(came[1].counts, came[1].arrays, st.values, obj.data.session_uid)
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
         return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
     if h is None and mode not in RECORD_MODES and not _edit and not extras_on(obj):
@@ -1816,9 +1824,9 @@ def _hand_over(uid: str, ob, states: dict) -> None:
 def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
-    of the mesh it leaves, what is written after it of the mesh it starts. #375: a change of mesh of an object whose
-    mesh steps are crossed too is a part of its own, so each mesh step is written to the mesh it was recorded on, never
-    to a later one. D233: at has what was there before the part: the cursor, the mesh state of each of movers and of
+    of the mesh it leaves, what is written after it of the mesh it starts. #375, #655: every change of mesh
+    is a part of its own, so each mesh step is written to the mesh it was recorded on, never to a later one, and the
+    object's state is read again after it, also when the jump crosses nothing else. D233: at has what was there before the part: the cursor, the mesh state of each of movers and of
     each object written whole (for _owner_merge and _put_right), and the marks of the history"""
     es, fwd = h.entries, pos > h.cursor
 
@@ -1827,9 +1835,8 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
                   held={m: states[m].to_snapshot() for m in set(movers) | h.loose & states.keys()})
         return at["cursor"], h.goto(to, states, join_hook=_join_hook, final=final)
     span = range(min(h.cursor, pos), max(h.cursor, pos))
-    edited = {es[i].target for i in span if es[i].meta.get("kind") != DATA}
     kinds = {i: (es[i].meta.get("extra") or {}).get("mesh") for i in span}
-    cuts = [i for i in span if datarec.is_switch(es[i].meta) or kinds[i] and es[i].target in edited]
+    cuts = [i for i in span if kinds[i]]
     for i in (cuts if fwd else cuts[::-1]):
         near, far = (i, i + 1) if fwd else (i + 1, i)
         yield cross(near)
@@ -1842,11 +1849,10 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
         if kinds[i] != "switched":
             yield part
             ob = find_object(target)
-            # D230: its state is of the mesh it uses now. #303: and going back onto a mesh no other object records: it
-            # records it from here on, and its state can be of another mesh (a later change of mesh read that one), so
-            # its steps before this one would be undone from the wrong shape. The mesh holds every step up to here
-            if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
-                                   and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
+            # D230, #303, #655: its state is of the mesh it uses now, back and forward, also when another object
+            # records that mesh: else its next steps, and the next look at it, start from the wrong shape. The mesh
+            # holds every step up to here
+            if ob is not None and (kinds[i] == datarec.READ or ob.type == "MESH" and ob.mode != "EDIT"):
                 states[target] = ensure_state(ob, refresh=True, force=True)
                 h.note(target, states[target])
                 datarec._MESH_OF[target] = ob.data.as_pointer()
