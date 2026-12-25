@@ -341,8 +341,11 @@ def capture_tree(nt) -> dict:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
-        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") and n.outputs:
-            ov = core.without_driven(_socket_value(n.outputs[0]), driven.get(n.outputs[0].as_pointer()))
+        # shortcut: a keyed Value or RGB node is still read (older files hold it: leaving it out would be a step on opening)
+        if n.outputs and n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "ShaderNodeNormal", "CompositorNodeNormal"):
+            idx = (anim.get(f"{pre}outputs[0].default_value") if n.bl_idname.endswith("NodeNormal")
+                   else driven.get(n.outputs[0].as_pointer()))
+            ov = core.without_driven(_socket_value(n.outputs[0]), idx)
             if ov is not None:
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
@@ -485,7 +488,7 @@ def write_tree(nt, tree: dict) -> None:
                     _set_socket(sock, v)
                 except Exception:
                     refused()
-        if "out" in rec and node.outputs:
+        if "out" in rec and node.outputs and rec["out"] != ANIMATED:
             try:
                 _set_socket(node.outputs[0], rec["out"])
             except Exception:

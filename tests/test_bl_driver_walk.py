@@ -25,6 +25,10 @@ TARGETS = {          # what is driven -> datablock, path, item
     "Solidify": (lambda: D.objects["A"], 'modifiers["Solidify"].thickness'),
     "Geometry Nodes input": (lambda: D.objects["A"], GN % 1),
     "roughness": (lambda: D.materials["Paint"], "roughness"),
+    "ramp input": (NODES, 'nodes["Ramp"].inputs[0].default_value'),
+    "ramp handle": (NODES, 'nodes["Ramp"].color_ramp.elements[1].position'),
+    "one item of a ramp handle": (NODES, 'nodes["Ramp"].color_ramp.elements[1].color', 1),
+    "one item of a Normal node": (NODES, 'nodes["Normal"].outputs[0].default_value', 1),
 }
 KNOWN = {"roughness": 716}            # the material's own values
 BESIDE = {           # a value nobody drives, next to the driven one
@@ -32,6 +36,8 @@ BESIDE = {           # a value nobody drives, next to the driven one
     "one item of RGB by name": 'nodes["RGB"].outputs[0].default_value[0]',
     "one item of an input": 'nodes["Vec"].inputs[0].default_value[0]', "Bevel": 'modifiers["Bevel"].segments',
     "Solidify": 'modifiers["Solidify"].offset', "Geometry Nodes input": GN % 2,
+    "ramp input": 'nodes["Ramp"].color_ramp.elements[0].color[0]', "ramp handle": 'nodes["Ramp"].color_ramp.elements[1].color[0]',
+    "one item of a ramp handle": 'nodes["Ramp"].color_ramp.elements[1].color[0]',
 }
 
 
@@ -98,7 +104,8 @@ def scene(use_global=False):
     m = D.materials.new("Paint")
     m.use_nodes = True
     for t, n in (("ShaderNodeValue", "Value"), ("ShaderNodeMath", "Math"), ("ShaderNodeRGB", "RGB"),
-                 ("ShaderNodeVectorMath", "Vec"), ("ShaderNodeSeparateXYZ", "Sep")):
+                 ("ShaderNodeVectorMath", "Vec"), ("ShaderNodeSeparateXYZ", "Sep"), ("ShaderNodeValToRGB", "Ramp"),
+                 ("ShaderNodeRGBCurve", "Curve"), ("ShaderNodeNormal", "Normal")):
         m.node_tree.nodes.new(t).name = n
     a.data.materials.append(m)
     datarec.set_file_tracked(True)
