@@ -335,7 +335,7 @@ def test_the_status_bar_says_the_later_steps_are_kept():
         assert runtime.commit(ob, label="Clay Strips") is not None
     finally:
         runtime.flash_status = was
-    assert any("11 later steps are kept" in t for t in said), said
+    assert any("11 later steps are kept" in t and "not at the end" not in t for t in said), said
     assert h.entries[-1].meta.get("label") == "Clay Strips", h.entries[-1].meta
 
 
@@ -521,16 +521,20 @@ def test_another_object_with_a_step_that_cannot_be_read():
     """B's later steps can't be played: the stroke on A is recorded, B stays as it is on screen with all its steps, they
     wait, and the log says it."""
     a, b, shown = far_back_with_b(lambda b, k: H.fake_stroke(b, 50 + k, n=40))
-    h, said, was = runtime.history_of(b), [], runtime.log.error_once
+    h, said, was, flash, shown_text = runtime.history_of(b), [], runtime.log.error_once, runtime.flash_status, []
 
     def no(*_a, **_k):
         raise ValueError("planted: damaged")
     h.goto, runtime.log.error_once = no, lambda key, text, *_a: said.append(text)
+    runtime.flash_status = lambda text, *_a, **_k: shown_text.append(text)
     try:
         assert runtime.commit(a, label="Sculpt") is not None, "the stroke on A is recorded"
     finally:
         del h.goto
-        runtime.log.error_once = was
+        runtime.log.error_once, runtime.flash_status = was, flash
+    at = runtime.scrub_info(C)
+    assert at["pos"] < at["len"], at
+    assert len(shown_text) == 1 and "slider is not at the end" in shown_text[0] and "'B'" in shown_text[0], shown_text
     assert any("could not play the steps of" in t and "B" in t for t in said), said
     assert (h.cursor, len(h.entries)) == (0, 2) and h.waits, (h.cursor, len(h.entries), h.waits)
     for o, w in zip((a, b), shown[-1]):

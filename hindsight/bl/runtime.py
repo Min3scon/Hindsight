@@ -1178,9 +1178,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                     log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
                     _put_back_far(obj, step, hists, dirty)
                     return None
-                log.info(KEPT_LATER_TEXT.format(n=fut))
+                text = KEPT_LATER_TEXT.format(n=fut)
+                if behind := [_name_of(x) for x, *_ in hists if x.future_count()]:
+                    text += BEHIND_TEXT.format(names=", ".join(behind))
+                log.info(text)
                 with contextlib.suppress(Exception):
-                    flash_status("Hindsight: " + KEPT_LATER_TEXT.format(n=fut), 10.0)
+                    flash_status("Hindsight: " + text, 10.0)
                 return h.step(len(h.entries) - 1)
     else:
         h = _REG.create(uid)
@@ -1209,7 +1212,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     return step
 
 
-PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back and they are all kept. "
+PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back. "
                  "Close something and make it again")
 
 
@@ -1236,6 +1239,7 @@ def _put_back_far(obj, step: Step, hists, dirty) -> None:
 
 
 KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, as the last step"
+BEHIND_TEXT = ". The slider is not at the end: the later steps of {names} could not be played"
 
 
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
