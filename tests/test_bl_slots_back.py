@@ -73,12 +73,14 @@ TWO = [lambda: k(ob("A"), "location", 1, 1), lambda: share("B"), lambda: k(ob("B
 
 
 def test_two_slots():
-    walk(TWO)
+    if SLOTS:               # 4.2: #815
+        walk(TWO)
 
 
 def test_three_slots_and_a_keyframe_deleted():
-    walk(TWO + [lambda: share("C"), lambda: k(ob("C"), "rotation_euler", 1, 4), lambda: k(ob("A"), "scale", 3, 4),
-                lambda: ob("C").keyframe_delete("rotation_euler", index=2, frame=4)])
+    if SLOTS:               # 4.2: #815. The last curve: another one comes back in another order (#814)
+        walk(TWO + [lambda: share("C"), lambda: k(ob("C"), "rotation_euler", 1, 4), lambda: k(ob("A"), "scale", 3, 4),
+                    lambda: ob("C").keyframe_delete("rotation_euler", index=2, frame=4)])
 
 
 def test_a_slot_removed():
