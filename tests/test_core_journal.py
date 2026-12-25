@@ -1102,7 +1102,39 @@ def test_embed_base64():
     _assert_reg_matches(reg2, originals, reg)
 
 
+def test_many_damaged_records_are_read_in_one_pass():
+    """#646: every other record has a wrong byte: the sound ones come back, and the file isn't read again for each."""
+    import io
+    from hindsight.core import journal as J
+
+    class Counted(io.BytesIO):
+        n = 0
+
+        def read(self, size=-1):
+            out = super().read(size)
+            self.n += len(out)
+            return out
+
+    d = tempfile.mkdtemp(prefix="hs_many_")
+    try:
+        path = os.path.join(d, "m.hsj")
+        with J.Journal(path) as j:
+            for i in range(6000):
+                j.append("META", {"hist": "%016x" % i})
+        data = bytearray(open(path, "rb").read())
+        size = len(data) // 6000
+        for i in range(1, 6000, 2):
+            data[i * size + 25] ^= 1
+        fh = Counted(bytes(data))
+        found = [rec[2] for rec in J._scan(fh, len(data), True)]
+        assert (len(found) - found.count(None), found.count(None)) == (3000, 3000), len(found)
+        assert fh.n < 100 * len(data), "%d times the file" % (fh.n // len(data))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 TESTS = [
+    test_many_damaged_records_are_read_in_one_pass,
     test_append_read_roundtrip,
     test_crash_tolerance, test_a_damaged_end_is_no_half_written_one, test_a_damaged_record_is_kept,
     test_atomic_write,

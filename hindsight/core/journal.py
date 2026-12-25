@@ -80,25 +80,26 @@ def _one(fh, pos: int, limit: int, want_payload: bool):
     return pos, end, code, hbytes, payload
 
 
-def _next_sound(fh, pos: int, limit: int):
-    """Where the first sound record after pos starts, None without one. Gives up after reading eight times the file:
-    a made-up one could name a long record at every fourth byte."""
-    work, at = 8 * limit, pos + 1
+def _next_sound(fh, pos: int, limit: int, work: int):
+    """Where the first sound record after pos starts (None without one), and what is left of `work`, the bytes that
+    may still be read."""
+    at = pos + 1
     while at < limit and work > 0:
         fh.seek(at)
-        chunk = fh.read(min(_CHUNK, limit - at))
+        chunk = fh.read(min(2 ** 12, limit - at))
         work -= len(chunk)
         i = chunk.find(MAGIC)
         while i >= 0 and work > 0:
             fh.seek(at + i)
-            if _one(fh, at + i, limit, False):
-                return at + i
+            sound = _one(fh, at + i, limit, False)
             work -= max(0, fh.tell() - at - i)
+            if sound:
+                return at + i, work
             i = chunk.find(MAGIC, i + 1)
         if len(chunk) < len(MAGIC):
-            return None
+            break
         at += len(chunk) - len(MAGIC) + 1
-    return None
+    return None, work
 
 
 def damaged(raw: bytes) -> list:
@@ -114,7 +115,7 @@ def damaged(raw: bytes) -> list:
                 cut = p + _HEAD.size + hlen
                 head, body = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size]
         if head is None:
-            end = raw.find(MAGIC, p + 1)
+            end = raw.find(MAGIC, p + 1) if len(out) < 10000 else -1       # so many: the rest is one
             end = len(raw) if end < 0 else end
             # its type or lengths are damaged: the ones its size gives are right if the checksum says so
             with contextlib.suppress(ValueError, struct.error, RecursionError):
@@ -155,15 +156,16 @@ def _scan(fh, limit: int, want_payload: bool):
     Damaged bytes (#646): type_code None, the bytes as payload."""
     pos = 0
     at = None                     # where fh is (records are read in order: no seek between them)
+    work = 8 * limit + 2 ** 28    # bytes to read behind all damage together; what is left after them is one damaged piece
     while True:
         if pos != at:
             fh.seek(pos)
         rec = _one(fh, pos, limit, want_payload)
         if rec is None:
-            end = _next_sound(fh, pos, limit) if pos < limit else None
+            end, work = _next_sound(fh, pos, limit, work - max(0, fh.tell() - pos))
             fh.seek(pos)
             raw = fh.read((end or limit) - pos)
-            if not raw or end is None and _half(raw):
+            if not raw or end is None and work > 0 and _half(raw):
                 return
             rec = pos, pos + len(raw), None, b"", raw
         yield rec
