@@ -676,6 +676,7 @@ def test_a_stroke_in_a_visit_is_known_without_reading_the_mesh():
         assert runtime.undo_is_blenders(ob) and not asks, "the stroke the timer hasn't seen yet"
         runtime.commit(ob)
         assert runtime.undo_is_blenders(ob) and not asks, "the stroke the timer has seen"
+        runtime._STROKE_SEEN.add(uid)                # undone before the timer saw its end
         runtime._after_native_undo()
         assert runtime.undo_is_blenders(ob) and len(asks) == 1, "after Blender's undo the mesh says it"
         runtime._STROKE_SEEN.add(uid)
@@ -913,6 +914,28 @@ def test_global_undo_off_in_a_running_visit_one_key_is_one_step():
     assert [o[0] for o in out] == [n - 1, n - 2, n - 1, n] and all(o[1] == out[0][1] and len(o[1]) == n for o in out), (at, out)
 
 
+def test_the_keys_at_the_edges_of_a_visit():
+    """#579: with a redo waiting the next Ctrl+Z in a visit is Blender's too; with Undo Steps 0 it is Hindsight's; once
+    the visit is left the keys are Hindsight's, also with a redo of Blender's waiting."""
+    edit = C.preferences.edit
+    one_undo_list()
+    for c in "SxDss":
+        at = click(c)
+    out = [click(c) for c in "zz"]
+    assert out == [at, at], (at, out)
+    click("s")
+    was = edit.undo_steps
+    try:
+        edit.undo_steps = 0
+        assert [runtime.undo_is_blenders(C.active_object, d) for d in (-1, 1)] == [False, True]
+    finally:
+        edit.undo_steps = was
+    for c in "OSxu":
+        click(c)
+    assert C.active_object.mode == "SCULPT" and bpy.ops.ed.redo.poll()
+    assert not runtime.undo_is_blenders(C.active_object)
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
@@ -1038,6 +1061,7 @@ if __name__ == "__main__":
               test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty,
               test_an_undone_visit_in_another_order_is_no_step, test_an_order_is_no_change_but_a_deletion_is,
               test_global_undo_off_in_a_running_visit_one_key_is_one_step,
+              test_the_keys_at_the_edges_of_a_visit,
               test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
