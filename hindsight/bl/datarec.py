@@ -134,6 +134,7 @@ def set_file_tracked(on: bool) -> int:
         if on:      # those with a history first: they take in what changed on shared data they recorded
             old = {u: x for x in todo if (u := idmap.claim(x)) is not None and (h := r.history_for(u)) and h.entries}
             r.everything.update(old)    # all of them before the first is read: who records what is worked out once
+            refresh_mesh_users()
             for u, x in old.items():
                 r.everything.discard(u)     # (it was off: set_tracked puts it back)
                 set_tracked(x, True, _refresh=False)
@@ -194,7 +195,8 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         if not was_on and h is not None and h.entries and _state(uid).values:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            refresh_mesh_users()
+            if _refresh:        # (set_file_tracked did, once for all)
+                refresh_mesh_users()
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" \
                     and not mesh_owned_elsewhere(idb):      # (its mesh is taken in by the object that records it)
                 _MESH_DIRTY.add(uid)
