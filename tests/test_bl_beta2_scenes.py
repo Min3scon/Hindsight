@@ -1,0 +1,115 @@
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+"""#569, #765: a file recorded with Record everything in beta 2, which noted no scene's name, no scene setting and no
+custom property. Whatever slider goes to whatever place: no scene leaves the file, no step is cut, and what beta 2
+didn't note keeps its value. The files are beta 2's own (tests/fixtures/beta2/make_beta2_scenes.py)."""
+import shutil
+import tempfile
+
+import bpy
+
+import tests.harness as H
+from hindsight.bl import datarec, idmap, prefs, runtime
+
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "beta2")
+TMP = tempfile.mkdtemp(prefix="hindsight_beta2_scenes_")
+OBJECTS = (["Del", "O"], ["O"], ["New", "O"])       # the first scene's, at beta 2's places
+
+
+def steps():
+    return {h.uid: [e.seq for e in h.entries] for h in runtime.reg().histories.values() if h.entries}
+
+
+def look():
+    datarec.tick(flush=True)
+    bpy.context.view_layer.update()
+    datarec.tick(flush=True)
+
+
+def change(f):
+    """One change by the person, at the end of every history: nothing recorded before it goes."""
+    was = steps()
+    f()
+    bpy.context.view_layer.update()
+    datarec.finish_operation("mine")
+    now = steps()
+    assert sum(map(len, now.values())) > sum(map(len, was.values())), "the change isn't recorded"
+    assert all(now[u][:len(v)] == v for u, v in was.items()), ("a new change cut steps", was, now)
+    return now
+
+
+def check(two, want, what):
+    assert steps() == want, (what, "steps", {u: len(v) for u, v in want.items()}, {u: len(v) for u, v in steps().items()})
+    assert [s.name for s in bpy.data.scenes] == (["Scene", "Two"] if two else ["Scene"]), (what, list(bpy.data.scenes))
+    sc = bpy.data.scenes["Scene"]
+    assert sc.render.resolution_x == 777 and "O" in sc.objects, (what, sc.render.resolution_x, list(sc.objects))
+    assert bpy.data.objects["O"]["note"] == 5, (what, dict(bpy.data.objects["O"]))
+    if two:
+        s2 = bpy.data.scenes["Two"]
+        assert list(s2.objects.keys()) == ["T"] and s2.view_settings.exposure == 0.5, (what, list(s2.objects))
+
+
+def rounds(name, timeline):
+    two = name == "two_scenes"
+    blend = os.path.join(TMP, f"{name}_{timeline}.blend")
+    shutil.copy(os.path.join(FIX, name + ".blend"), blend)
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    for r in range(3):
+        bpy.ops.wm.open_mainfile(filepath=blend)
+        look()
+        what = (name, timeline, r)
+        bpy.context.scene.hindsight.use_global = timeline == "global"
+        sc, o = bpy.data.scenes["Scene"], bpy.data.objects["O"]
+        change(lambda: setattr(sc.view_settings, "exposure", 1.0 + r))
+        want = change(lambda: setattr(o, "location", (7, 8, r)))
+        for who in ("global",) if timeline == "global" else ("Scene", "O"):
+            h = None if who == "global" else hist(who)
+            n = len(runtime._groups(runtime._visible_uids())) if h is None else len(h.entries)
+            for p in [*range(n, -1, -1), *range(n + 1), 0]:
+                runtime.global_goto(bpy.context, p) if h is None else runtime._goto_history(h, p, True)
+                look()
+                check(two, want, (*what, who, p))
+                if who == "Scene":
+                    assert sorted(bpy.data.scenes["Scene"].objects.keys()) == OBJECTS[min(p, 2)], (*what, who, p)
+            bpy.ops.wm.save_mainfile()
+            check(two, want, (*what, who, "saved at 0"))
+            bpy.ops.wm.open_mainfile(filepath=blend)
+            look()
+            check(two, want, (*what, who, "opened at 0"))
+            h = None if who == "global" else hist(who)
+            runtime.global_goto(bpy.context, n) if h is None else runtime._goto_history(h, n, True)
+            look()
+            check(two, want, (*what, who, "back at the end"))
+            assert bpy.data.scenes["Scene"].view_settings.exposure == 1.0 + r, (*what, who)
+            assert list(bpy.data.objects["O"].location) == [7, 8, r], (*what, who)
+        bpy.ops.wm.save_mainfile()
+
+
+def hist(name):
+    x = bpy.data.scenes.get(name) or bpy.data.objects[name]
+    return next(h for h in runtime.reg().histories.values() if idmap.uid_of(x) in h.members)
+
+
+def test_one_scene_own():
+    rounds("one_scene", "own")
+
+
+def test_one_scene_global():
+    rounds("one_scene", "global")
+
+
+def test_two_scenes_own():
+    rounds("two_scenes", "own")
+
+
+def test_two_scenes_global():
+    rounds("two_scenes", "global")
+
+
+if __name__ == "__main__":
+    try:
+        for t in (test_one_scene_own, test_one_scene_global, test_two_scenes_own, test_two_scenes_global):
+            H.run(t)
+    finally:
+        shutil.rmtree(TMP, ignore_errors=True)
+    H.finish()

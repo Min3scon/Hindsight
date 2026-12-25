@@ -1263,7 +1263,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
-        if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
+        if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
@@ -1371,6 +1371,8 @@ def scene_here(uid: str, sc, st):
     name = st.values.get(("scene", adapters.SCENE_NAME))
     if sc is not None and not isinstance(sc, bpy.types.Scene):
         return sc
+    if name is None and sc is not None and (("scene", "objects") in st.values or ("scene", "collections") in st.values):
+        return sc          # #765: beta 2 didn't note the name. Not known, never "not made yet": that has no values at all
     try:
         if name is None:
             if sc is not None:
